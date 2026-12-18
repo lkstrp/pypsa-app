@@ -4,7 +4,7 @@ import * as React from "react"
 import { Select as SelectPrimitive } from "@base-ui/react/select"
 
 import { cn } from "@/lib/utils"
-import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
+import { ChevronDownIcon, ChevronsUpDownIcon, CheckIcon, ChevronUpIcon } from "lucide-react"
 
 const Select = SelectPrimitive.Root
 
@@ -31,10 +31,13 @@ function SelectValue({ className, ...props }: SelectPrimitive.Value.Props) {
 function SelectTrigger({
   className,
   size = "default",
+  chevrons = false,
   children,
   ...props
 }: SelectPrimitive.Trigger.Props & {
   size?: "sm" | "default"
+  /** The up-down chevrons of a compact select, sized to its value, in place of the down chevron. */
+  chevrons?: boolean
 }) {
   return (
     <SelectPrimitive.Trigger
@@ -48,7 +51,13 @@ function SelectTrigger({
     >
       {children}
       <SelectPrimitive.Icon
-        render={<ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />}
+        render={
+          chevrons ? (
+            <ChevronsUpDownIcon className="pointer-events-none size-3.5 text-muted-foreground" />
+          ) : (
+            <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
+          )
+        }
       />
     </SelectPrimitive.Trigger>
   )

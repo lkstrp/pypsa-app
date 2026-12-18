@@ -1,4 +1,4 @@
-"""Loading a folder of node files into one validated `Graph`."""
+"""Loading a folder of node files as one validated `Graph`."""
 
 from __future__ import annotations
 

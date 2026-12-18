@@ -4,7 +4,7 @@
  */
 export { ChartView } from "./ChartView"
 
-export { categoryAxisChrome, tooltipCard, valueAxisChrome } from "./compilers/theme"
+export { categoryAxisChrome, tooltipCard } from "./compilers/theme"
 export { ChartPill, CHART_PILL_HOVER_REVEAL_CLASSES } from "./ChartPill"
 export { WIDTH_CLASSES, type WidthClass } from "./width"
 export { ChartFrame } from "./ChartFrame"

@@ -2,6 +2,7 @@
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { FileText, Folder, GitBranch, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { Row } from "@/components/list-rows"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { useBrowseDirectory } from "@/lib/api/queries"
@@ -144,7 +145,7 @@ export const FileChooser = memo(function FileChooser({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5">
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border">
+      <Card variant="outline" className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <PathBar path={shown?.path ?? cwd ?? ""} onNavigate={navigate} />
         <div className="h-px shrink-0 overflow-hidden bg-border">
           {isFetching && <div className="h-full w-full animate-pulse bg-primary" />}
@@ -215,7 +216,7 @@ export const FileChooser = memo(function FileChooser({
             )
           })}
         </div>
-      </div>
+      </Card>
       <div className="flex shrink-0 flex-col-reverse gap-2 pt-1 md:flex-row md:items-center">
         <span
           className="min-w-0 truncate font-mono text-xs text-muted-foreground md:mr-auto"

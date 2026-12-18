@@ -12,6 +12,8 @@ import { Spinner } from "@/components/ui/spinner"
 import {
   TableBody,
   TableCell,
+  PINNED_CELL,
+  PINNED_CELL_CANVAS,
   TableComponent,
   TableHead,
   TableHeader,
@@ -19,13 +21,7 @@ import {
 } from "@/components/ui/table"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { TableSkeleton } from "@/components/skeletons"
-import {
-  ColumnsMenu,
-  Pager,
-  PINNED_CELL,
-  SearchInput,
-  SortButton,
-} from "@/components/list-controls"
+import { ColumnsMenu, Pager, SearchInput, SortButton } from "@/components/list-controls"
 import { ComponentValue } from "@/components/ComponentValue"
 import { useNetworkDetail, useComponentData } from "@/lib/api/queries"
 import { useCarrierColors } from "@/lib/registry/carriers"
@@ -221,7 +217,7 @@ function ComponentTable({
           <TableSkeleton rows={8} columns={6} />
         ) : (
           <TableComponent className="tabular-nums">
-            <TableHeader className="sticky top-0 z-sticky bg-card shadow-header-rule">
+            <TableHeader variant="sticky">
               <TableRow className="group/row">
                 <TableHead className={cn(PINNED_CELL, "z-pinned")}>
                   <SortButton field="index" sortBy={sortBy} sortDir={sortDir} onSort={toggleSort}>
@@ -271,6 +267,7 @@ function ComponentTable({
                 return (
                   <TableRow
                     key={rowId}
+                    variant="canvas"
                     role="button"
                     tabIndex={0}
                     aria-current={selected ? "true" : undefined}
@@ -283,20 +280,9 @@ function ComponentTable({
                       e.preventDefault()
                       activate()
                     }}
-                    className={cn(
-                      "group/row cursor-pointer focus-visible:-outline-offset-2",
-                      selected && "bg-accent",
-                    )}
+                    className="cursor-pointer focus-visible:-outline-offset-2"
                   >
-                    <TableCell
-                      className={cn(
-                        PINNED_CELL,
-                        "bg-background font-medium group-hover/row:bg-row-hover-canvas",
-                        selected && "bg-accent group-hover/row:bg-accent",
-                      )}
-                    >
-                      {rowId}
-                    </TableCell>
+                    <TableCell className={cn(PINNED_CELL_CANVAS, "font-medium")}>{rowId}</TableCell>
                     {visibleColumns.map(([col, ci]) => (
                       <TableCell key={col}>
                         <ComponentValue

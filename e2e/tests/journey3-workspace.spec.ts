@@ -92,7 +92,7 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
   expect((await workerScript).headers()["content-type"]).toContain("text/javascript")
 
   // The command bar opens the run beside the target pane with Mod+Enter.
-  await page.getByRole("button", { name: "Find and open…" }).click()
+  await page.getByRole("button", { name: "Type a command or search…" }).click()
   await page.getByPlaceholder("Search commands…").fill("config.yaml")
   await expect(page.getByRole("option", { name: /config\.yaml/ })).toBeVisible()
   await page.keyboard.press("ControlOrMeta+Enter")

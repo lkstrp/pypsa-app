@@ -1,6 +1,8 @@
 /** Full-viewport overlay that resolves a dragged rectangle, or null on Esc. */
 import { useEffect, useState, type CSSProperties, type PointerEvent } from "react"
 import { createPortal } from "react-dom"
+import { Badge } from "@/components/ui/badge"
+import { Surface } from "@/components/ui/surface"
 import { CAPTURE_EXCLUDE, type CaptureRect } from "./capture"
 
 const MIN_SIZE = 8
@@ -78,24 +80,33 @@ export function RegionSelector({ onDone }: { onDone: (rect: CaptureRect | null) 
     >
       {rect ? (
         <>
-          <div
-            className="pointer-events-none absolute top-(--y) left-(--x) h-(--h) w-(--w) rounded-sm shadow-capture-dim outline-2 outline-primary"
+          <Surface
+            variant="capture"
+            className="pointer-events-none absolute top-(--y) left-(--x) h-(--h) w-(--w) outline-2 outline-primary"
             style={box}
           />
-          <div
-            className="pointer-events-none absolute top-(--below) left-(--x) rounded-md bg-foreground px-3 py-1.5 font-mono text-xs text-background"
+          <Badge
+            variant="tag"
+            size="lg"
+            className="pointer-events-none absolute top-(--below) left-(--x) h-auto px-3 py-1.5"
             style={box}
           >
-            {Math.round(rect.width * dpr)} × {Math.round(rect.height * dpr)} px
-          </div>
+            <span className="font-mono">
+              {Math.round(rect.width * dpr)} × {Math.round(rect.height * dpr)} px
+            </span>
+          </Badge>
         </>
       ) : (
         <div className="pointer-events-none absolute inset-0 bg-(--scrim)" />
       )}
-      <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 rounded-md bg-foreground px-3 py-1.5 text-xs whitespace-nowrap text-background">
+      <Badge
+        variant="tag"
+        size="lg"
+        className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 h-auto px-3 py-1.5"
+      >
         Drag over the page to capture
         <span className="hidden pointer-fine:inline"> · Esc cancel</span>
-      </div>
+      </Badge>
     </div>,
     document.body,
   )

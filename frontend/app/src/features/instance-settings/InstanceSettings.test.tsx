@@ -138,9 +138,27 @@ describe("InstanceSettings rows", () => {
     setup([field("one"), field("two", { category: "Network" })])
     await screen.findByLabelText("one")
     expect(screen.queryByLabelText("two")).toBeNull()
-    await userEvent.click(screen.getByRole("button", { name: "Network" }))
+    await userEvent.click(screen.getByRole("tab", { name: "Network" }))
     expect(screen.getByLabelText("two")).toBeInTheDocument()
     expect(screen.queryByLabelText("one")).toBeNull()
+  })
+
+  it("lays the rail out as a column from md up", async () => {
+    setup([field("one"), field("two", { category: "Network" })])
+    await screen.findByLabelText("one")
+    expect(screen.getByRole("tablist")).toHaveAttribute("aria-orientation", "vertical")
+  })
+
+  it("lays the rail out as a row below md", async () => {
+    const width = window.innerWidth
+    window.innerWidth = 500
+    try {
+      setup([field("one"), field("two", { category: "Network" })])
+      await screen.findByLabelText("one")
+      expect(screen.getByRole("tablist")).not.toHaveAttribute("aria-orientation", "vertical")
+    } finally {
+      window.innerWidth = width
+    }
   })
 })
 

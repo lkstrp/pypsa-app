@@ -48,7 +48,7 @@ class Received(_State):
 
 
 class Report(_State):
-    """How a branch ended, addressed to the step that spawned it."""
+    """How a branch ended, addressed to the step holding the branch."""
 
     branch_id: str
     outcome: Outcome
@@ -68,14 +68,17 @@ class Step(_State):
     thread: tuple[JsonValue, ...]
     events: tuple[JsonValue, ...]
     reports: tuple[Report, ...]
+    values: dict[str, JsonValue]
+    """What the step's tools recorded, under keys its node declares in `writes`."""
 
 
 class Branch(_State):
     id: str
     parent_id: str | None
     spawning_step_id: str | None
+    holder_id: str | None
+    """The step the report lands on, None for main. A blocking call's is its spawner."""
     blocking: bool
-    scope: dict[str, JsonValue]
     step_ids: tuple[str, ...]
     report: Report | None
     """None while the branch is open."""

@@ -1,3 +1,5 @@
+from _reports import RunResult
+
 from contextgraph import Fields, Job
 
 
@@ -5,12 +7,7 @@ class Accepts(Fields):
     bundle_hash: str
 
 
-class Report(Fields):
-    run_id: str
-    verdict: str
-
-
 def dispatch_study_run(bundle_hash: str) -> None: ...
 
 
-node = Job(id="study_run", accepts=Accepts, report=Report, run=dispatch_study_run)
+node = Job(id="study_run", accepts=Accepts, report=RunResult, run=dispatch_study_run)

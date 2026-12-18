@@ -443,7 +443,7 @@ describe("AgentModelsPanel test connection", () => {
         ? withRow("openai/gpt-4o", { probe_status: "ok", probe_checked_at: minutesAgo(0) })
         : MODELS,
     )
-    await screen.findByText("gpt-4o")
+    await screen.findByText("openai/gpt-4o")
     expect(screen.queryByText("Verified")).toBeNull()
 
     await userEvent.type(screen.getByLabelText("API key"), "sk-new")
@@ -456,7 +456,7 @@ describe("AgentModelsPanel test connection", () => {
 describe("AgentModelsPanel model table", () => {
   it("groups by prefix, opens groups holding an enabled model, and shows the enabled count", async () => {
     setup()
-    await screen.findByText("gpt-4o")
+    await screen.findByText("openai/gpt-4o")
 
     // Group headers are the only buttons carrying aria-expanded, unlike the star and switch controls inside the rows.
     const headers = screen
@@ -464,7 +464,7 @@ describe("AgentModelsPanel model table", () => {
       .filter((b) => b.getAttribute("aria-expanded") !== null)
     const headerFor = (text: string) => headers.find((b) => b.textContent === text)
 
-    const unlabelled = headerFor("1 enabled")
+    const unlabelled = headerFor("Other1 enabled")
     expect(unlabelled).toHaveAttribute("aria-expanded", "true")
 
     const openai = headerFor("openai1 enabled")
@@ -473,14 +473,14 @@ describe("AgentModelsPanel model table", () => {
     const anthropic = headerFor("anthropic0 enabled")
     expect(anthropic).toHaveAttribute("aria-expanded", "false")
 
-    expect(screen.queryByText("claude-3")).toBeNull()
-    expect(screen.getByText("gpt-4o-mini")).toBeInTheDocument()
+    expect(screen.queryByText("anthropic/claude-3")).toBeNull()
+    expect(screen.getByText("openai/gpt-4o-mini")).toBeInTheDocument()
     expect(screen.getByText("mistral-large")).toBeInTheDocument()
   })
 
   it("badges an unlisted row and formats context length, or a dash when null", async () => {
     setup()
-    await screen.findByText("gpt-4o")
+    await screen.findByText("openai/gpt-4o")
     expect(screen.getByText("Unlisted")).toBeInTheDocument()
     expect(screen.getAllByText("128k").length).toBeGreaterThan(0)
     expect(screen.getByText("–")).toBeInTheDocument()
@@ -488,9 +488,9 @@ describe("AgentModelsPanel model table", () => {
 
   it("badges a verified model with when it was checked", async () => {
     setup(withRow("openai/gpt-4o", { probe_status: "ok", probe_checked_at: minutesAgo(5) }))
-    await screen.findByText("gpt-4o")
+    await screen.findByText("openai/gpt-4o")
     expect(screen.getByText("Verified")).toBeInTheDocument()
-    expect(screen.getByText("checked 5 minutes ago")).toBeInTheDocument()
+    expect(screen.getByText("checked 5 min ago")).toBeInTheDocument()
   })
 
   it("badges a refused model with its message and check time", async () => {
@@ -504,12 +504,12 @@ describe("AgentModelsPanel model table", () => {
     await screen.findByText("mistral-large")
     expect(screen.getByText("Refused")).toBeInTheDocument()
     expect(screen.getByText("model not found")).toBeInTheDocument()
-    expect(screen.getByText("checked 2 minutes ago")).toBeInTheDocument()
+    expect(screen.getByText("checked 2 min ago")).toBeInTheDocument()
   })
 
   it("shows no probe badge for a model that was never probed", async () => {
     setup()
-    await screen.findByText("gpt-4o")
+    await screen.findByText("openai/gpt-4o")
     expect(screen.queryByText("Verified")).toBeNull()
     expect(screen.queryByText("Refused")).toBeNull()
   })
@@ -537,7 +537,7 @@ describe("AgentModelsPanel model table", () => {
 
   it("adds a typed model id the endpoint does not list, then clears the field", async () => {
     setup()
-    await screen.findByText("gpt-4o")
+    await screen.findByText("openai/gpt-4o")
     const field = screen.getByLabelText("Add model id")
     expect(field).toHaveAttribute("placeholder", "gpt-4o-mini")
     expect(
@@ -559,7 +559,7 @@ describe("AgentModelsPanel model table", () => {
 
   it("adds on Enter and never from the search box", async () => {
     setup()
-    await screen.findByText("gpt-4o")
+    await screen.findByText("openai/gpt-4o")
     await userEvent.type(screen.getByLabelText("Search models"), "gpt-5.6-sol")
     expect(screen.queryByRole("button", { name: /^Enable gpt-5/ })).toBeNull()
     expect(apiRequests(http).some((r) => r.method === "PATCH")).toBe(false)
@@ -581,7 +581,7 @@ describe("AgentModelsPanel model table", () => {
 
   it("shows no notice when a default exists, even with a stale refusal", async () => {
     setup({ ...MODELS, bootstrap_refusal: { message: "old refusal", checked_at: minutesAgo(3) } })
-    await screen.findByText("gpt-4o")
+    await screen.findByText("openai/gpt-4o")
     expect(screen.queryByText("No default model yet")).toBeNull()
   })
 
@@ -592,14 +592,14 @@ describe("AgentModelsPanel model table", () => {
 
   it("disables the default row's switch behind a tooltip", async () => {
     setup()
-    await screen.findByText("gpt-4o")
+    await screen.findByText("openai/gpt-4o")
     const defaultSwitch = screen.getByRole("switch", { name: "Disable openai/gpt-4o" })
     expect(defaultSwitch).toHaveAttribute("aria-disabled", "true")
   })
 
   it("sends enabled in the PATCH body when a switch is toggled", async () => {
     setup()
-    await screen.findByText("gpt-4o-mini")
+    await screen.findByText("openai/gpt-4o-mini")
     const toggle = screen.getByRole("switch", { name: "Enable openai/gpt-4o-mini" })
     await userEvent.click(toggle)
 
@@ -621,10 +621,10 @@ describe("AgentModelsPanel model table", () => {
 
   it("hides disabled rows behind the Enabled filter", async () => {
     setup()
-    await screen.findByText("gpt-4o-mini")
+    await screen.findByText("openai/gpt-4o-mini")
     await userEvent.click(screen.getByRole("button", { name: "Enabled" }))
-    expect(screen.queryByText("gpt-4o-mini")).toBeNull()
-    expect(screen.getByText("gpt-4o")).toBeInTheDocument()
+    expect(screen.queryByText("openai/gpt-4o-mini")).toBeNull()
+    expect(screen.getByText("openai/gpt-4o")).toBeInTheDocument()
   })
 
   it("keeps a group open after the invalidation refetch reports its last enabled model disabled", async () => {
@@ -636,7 +636,7 @@ describe("AgentModelsPanel model table", () => {
         .getAllByRole("button")
         .filter((b) => b.getAttribute("aria-expanded") !== null)
         .find((b) => b.textContent === text)
-    expect(headerFor("1 enabled")).toHaveAttribute("aria-expanded", "true")
+    expect(headerFor("Other1 enabled")).toHaveAttribute("aria-expanded", "true")
 
     // The PATCH's invalidation triggers a refetch, which this stubbed route
     // answers with the unlabelled group's only enabled model disabled.
@@ -648,15 +648,15 @@ describe("AgentModelsPanel model table", () => {
     await userEvent.click(toggle)
 
     await screen.findByRole("switch", { name: "Enable mistral-large" })
-    expect(headerFor("0 enabled")).toHaveAttribute("aria-expanded", "true")
+    expect(headerFor("Other0 enabled")).toHaveAttribute("aria-expanded", "true")
   })
 
   it("narrows by id substring and opens every matching group", async () => {
     setup()
-    await screen.findByText("gpt-4o")
+    await screen.findByText("openai/gpt-4o")
     // The anthropic group starts collapsed, so a search matching it must force it open.
     await userEvent.type(screen.getByLabelText("Search models"), "claude")
-    expect(await screen.findByText("claude-3")).toBeInTheDocument()
-    expect(screen.queryByText("gpt-4o", { exact: true })).toBeNull()
+    expect(await screen.findByText("anthropic/claude-3")).toBeInTheDocument()
+    expect(screen.queryByText("openai/gpt-4o", { exact: true })).toBeNull()
   })
 })

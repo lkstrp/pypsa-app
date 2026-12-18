@@ -1,8 +1,9 @@
 import type { ReactNode } from "react"
 import { Link } from "react-router"
+import { Badge } from "@/components/ui/badge"
 
 const CHIP_CLASS =
-  "inline-flex w-fit items-center gap-1.5 rounded-md border bg-card px-2 py-0.5 text-xs hover:bg-accent disabled:pointer-events-none disabled:opacity-60"
+  "h-auto overflow-visible px-2 py-0.5 whitespace-normal disabled:pointer-events-none disabled:opacity-60"
 
 /**
  * A settled monitor's outcome as an inline chip, a run or clone
@@ -41,23 +42,23 @@ export function MonitorChip({
   )
 
   const chip = to ? (
-    <Link to={to} title={title} className={CHIP_CLASS}>
+    <Badge variant="chip" size="lg" render={<Link to={to} />} title={title} className={CHIP_CLASS}>
       {content}
-    </Link>
+    </Badge>
   ) : onClick ? (
-    <button
-      type="button"
+    <Badge
+      variant="chip"
+      size="lg"
+      render={<button type="button" disabled={disabled} onClick={onClick} />}
       title={title}
-      disabled={disabled}
-      onClick={onClick}
       className={CHIP_CLASS}
     >
       {content}
-    </button>
+    </Badge>
   ) : (
-    <span title={title} className={CHIP_CLASS}>
+    <Badge variant="chip" size="lg" render={<span />} title={title} className={CHIP_CLASS}>
       {content}
-    </span>
+    </Badge>
   )
 
   if (!detail) return chip

@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from "react"
 import { Navigate } from "react-router"
-import { ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -42,8 +41,8 @@ export default function SetupPage() {
       title="Create the first admin"
       description="This account administers the deployment."
     >
-      <form onSubmit={onSubmit} className="flex flex-col gap-6">
-        <FieldGroup>
+      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <FieldGroup className="gap-3">
           <Field>
             <FieldLabel htmlFor="username">Username</FieldLabel>
             <Input
@@ -77,8 +76,12 @@ export default function SetupPage() {
           />
           {error && <FieldError>{error}</FieldError>}
           <Field>
-            <Button type="submit" size="lg" disabled={pending || setup.isSuccess || !valid}>
-              <ShieldCheck className="size-4" />
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full"
+              disabled={pending || setup.isSuccess || !valid}
+            >
               Create admin account
             </Button>
           </Field>

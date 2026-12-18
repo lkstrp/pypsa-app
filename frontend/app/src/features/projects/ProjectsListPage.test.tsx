@@ -259,6 +259,9 @@ describe("ProjectsListPage", () => {
     ).toBeInTheDocument()
     // The header action and the empty state's own call to action, and nothing else.
     expect(screen.getAllByRole("button", { name: /^create project$/i })).toHaveLength(2)
+    // The empty block replaces the table, so no search or column header is left over.
+    expect(screen.queryByRole("table")).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText(/search projects/i)).not.toBeInTheDocument()
   })
 })
 

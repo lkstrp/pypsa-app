@@ -1,8 +1,5 @@
-from contextgraph import Fields, Interactive
+from _reports import Answer
 
-
-class Answer(Fields):
-    answer: str
-
+from contextgraph import Interactive
 
 node = Interactive(id="ask", report=Answer)

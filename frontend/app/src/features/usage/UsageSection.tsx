@@ -14,12 +14,9 @@ import { useMeUsage, useMeWallet } from "@/lib/api/queries"
 import type { MeUsageResponse, MeWalletResponse, MeterUsage } from "@/lib/api/types"
 import { useMoney } from "@/lib/stores/auth"
 import { cn } from "@/lib/utils"
-import { DailyUsageChart } from "./DailyUsageChart"
-import { MonthNavigator } from "./MonthNavigator"
 import { formatQuantity, meterLabel, METERS } from "./meters"
 import { currentUtcMonth } from "./month"
-import { NoPrices } from "./NoPrices"
-import { UsageLegend } from "./UsageLegend"
+import { SETTINGS_CHART, UsageView } from "./UsageView"
 import { balanceTone, BALANCE_TONE_CLASS } from "./tone"
 
 const topUpDate = (iso: string) =>
@@ -103,7 +100,7 @@ function MeterRows({ usage, priced }: { usage: MeterUsage; priced: boolean }) {
 function Breakdown({ usage }: { usage: MeUsageResponse }) {
   const ordered = METERS.flatMap((meter) => usage.meters.filter((m) => m.meter === meter))
   return (
-    <Table className="table-fixed">
+    <Table className="mt-3 table-fixed">
       <TableHeader>
         <TableRow>
           <TableHead>Meter</TableHead>
@@ -123,7 +120,7 @@ function Projects({ usage }: { usage: MeUsageResponse }) {
   const projects = usage.projects.filter((p) => p.project_id !== null)
   if (projects.length === 0) return null
   return (
-    <p className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+    <p className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-xs">
       <span className="text-muted-foreground">By project:</span>
       {projects.map((p) => (
         <Link
@@ -158,35 +155,27 @@ export function UsageSection() {
       : usage.meters.map((m) => formatQuantity(m.quantity, m.unit)).join(" · ")
     : undefined
   return (
-    <div className="flex flex-col gap-4">
-      <MonthNavigator
-        month={selected}
-        firstMonth={usage?.first_month ?? null}
-        onChange={setMonth}
-        total={total}
-      />
-      {wallet?.gating && <BalanceLine wallet={wallet} />}
+    <UsageView
+      month={selected}
+      firstMonth={usage?.first_month ?? null}
+      onMonthChange={setMonth}
+      total={total}
+      summary={wallet?.gating ? <BalanceLine wallet={wallet} /> : undefined}
+      daily={usage?.daily ?? []}
+      currency={usage?.currency ?? ""}
+      priced={(usage?.priced ?? true) || usage?.meters.length === 0}
+      legend={usage?.meters}
+      chartClassName={SETTINGS_CHART}
+    >
       {usage &&
         (usage.meters.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No usage in this month.</p>
+          <p className="mt-3 text-sm text-muted-foreground">No usage in this month.</p>
         ) : (
           <>
-            {usage.priced ? (
-              <>
-                <DailyUsageChart
-                  daily={usage.daily}
-                  month={usage.month}
-                  currency={usage.currency}
-                />
-                <UsageLegend meters={usage.meters} />
-              </>
-            ) : (
-              <NoPrices />
-            )}
             <Breakdown usage={usage} />
             <Projects usage={usage} />
           </>
         ))}
-    </div>
+    </UsageView>
   )
 }

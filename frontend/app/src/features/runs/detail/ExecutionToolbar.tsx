@@ -2,6 +2,7 @@ import { ChevronDown } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Item } from "@/components/ui/item"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Switch } from "@/components/ui/switch"
 
@@ -39,13 +40,15 @@ export function ExecutionToolbar({
         </PopoverTrigger>
         <PopoverContent align="start" className="max-h-72 w-60 gap-1 overflow-y-auto p-1.5">
           {allRules.map((rule) => (
-            <label
+            <Item
               key={rule}
-              className="flex cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 font-mono text-xs hover:bg-muted"
+              variant="option"
+              render={<label />}
+              className="cursor-pointer flex-nowrap font-mono text-xs"
             >
               <Checkbox checked={picked.has(rule)} onCheckedChange={() => toggle(rule)} />
               <span className="truncate">{rule}</span>
-            </label>
+            </Item>
           ))}
         </PopoverContent>
       </Popover>

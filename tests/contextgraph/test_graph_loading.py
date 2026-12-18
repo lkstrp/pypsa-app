@@ -4,13 +4,35 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from contextgraph import Facts, Graph, GraphError, NodeKind, Rule, load_graph
+from contextgraph import (
+    CallStatus,
+    CallView,
+    Facts,
+    Graph,
+    GraphError,
+    NodeKind,
+    Rule,
+    StepView,
+    load_graph,
+)
+
+if TYPE_CHECKING:
+    from pydantic import JsonValue
 
 _NO_FACTS = Facts((), None, "s")
+_EMPTY = StepView(received={}, values={}, calls={})
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "contextgraph"
+
+
+def _view(
+    values: dict[str, JsonValue] | None = None,
+    calls: dict[str, CallView] | None = None,
+) -> StepView:
+    return StepView(received={}, values=values or {}, calls=calls or {})
 
 
 @pytest.fixture(scope="module")
@@ -39,8 +61,8 @@ def test_valid_graph_answers_edges(graph: Graph) -> None:
     assert home_next[0].when is None
     condition = home_next[1].when
     assert condition is not None
-    assert condition({"study_type": "capacity"}, _NO_FACTS) is True
-    assert condition({}, _NO_FACTS) is False
+    assert condition(_view(values={"study_type": "capacity"}), _NO_FACTS) is True
+    assert condition(_EMPTY, _NO_FACTS) is False
 
     assert [(e.target, e.blocking) for e in graph.spawn_edges("home")] == [
         ("investigate", False)
@@ -55,7 +77,6 @@ def test_valid_graph_answers_edges(graph: Graph) -> None:
 def test_valid_graph_answers_node_definitions(graph: Graph) -> None:
     plan = graph.node("plan")
     assert plan.id == "plan"
-    assert plan.reads == ("study_type",)
     assert plan.writes == ("plan",)
     assert plan.accepts is not None
     assert set(plan.accepts.model_fields) == {"study_type"}
@@ -101,13 +122,12 @@ _BROKEN: list[tuple[str, set[tuple[Rule, str]]]] = [
     ("broken-main-dead-end", {(Rule.MAIN_BRANCH, "end")}),
     ("broken-spawn-never-reports", {(Rule.REACHES_REPORT, "side")}),
     ("broken-nonblocking-interactive", {(Rule.BLOCKING_SPAWN, "home")}),
-    ("broken-unwritten-key", {(Rule.SCOPE_KEY, "home")}),
     ("broken-missing-prose", {(Rule.PROSE_FILE, "home")}),
     ("broken-job-with-prose", {(Rule.PROSE_FILE, "work")}),
     ("broken-orphan-prose", {(Rule.PROSE_FILE, "stray")}),
     ("broken-model-with-run", {(Rule.NODE_FILE, "home")}),
     ("broken-malformed-fact", {(Rule.NODE_FILE, "home")}),
-    ("broken-unreported-mapping", {(Rule.REPORT_MAPPING, "home")}),
+    ("broken-report-shape", {(Rule.REPORT_SHAPE, "home")}),
 ]
 
 
@@ -142,15 +162,21 @@ def test_every_check_reports_in_one_error(tmp_path: Path) -> None:
     folder = _write(
         tmp_path,
         {
-            "home.py": "from contextgraph import Interactive, Next\n"
-            "node = Interactive(id='home', reads=('k',), next=(Next('home'),))\n",
+            "home.py": "from contextgraph import Fields, Interactive, Next, Spawn\n"
+            "class A(Fields):\n    a: str\n"
+            "node = Interactive(id='home', next=(Next('home'),),\n"
+            "    spawn=(Spawn('side', blocking=False, report=A),))\n",
+            "side.py": "from contextgraph import Autonomous, Fields\n"
+            "class B(Fields):\n    b: str\n"
+            "node = Autonomous(id='side', report=B)\n",
+            "side.md": "side\n",
         },
     )
     with pytest.raises(GraphError) as caught:
         load_graph(folder)
     assert {(v.rule, v.node) for v in caught.value.violations} == {
         (Rule.ENTRY, "<graph>"),
-        (Rule.SCOPE_KEY, "home"),
+        (Rule.REPORT_SHAPE, "home"),
         (Rule.PROSE_FILE, "home"),
     }
 
@@ -159,15 +185,19 @@ def test_nonblocking_spawn_catches_an_interactive_grandchild(tmp_path: Path) -> 
     folder = _write(
         tmp_path,
         {
-            "home.py": "from contextgraph import Interactive, Next, Spawn\n"
-            "node = Interactive(id='home', entry=True, next=(Next('home'),),\n"
-            "    spawn=(Spawn('side', blocking=False),))\n",
-            "side.py": "from contextgraph import Autonomous, Fields, Spawn\n"
+            "_reports.py": "from contextgraph import Fields\n"
             "class Done(Fields):\n    ok: bool\n"
+            "class Answer(Fields):\n    answer: str\n",
+            "home.py": "from _reports import Done\n"
+            "from contextgraph import Interactive, Next, Spawn\n"
+            "node = Interactive(id='home', entry=True, next=(Next('home'),),\n"
+            "    spawn=(Spawn('side', blocking=False, report=Done),))\n",
+            "side.py": "from _reports import Answer, Done\n"
+            "from contextgraph import Autonomous, Spawn\n"
             "node = Autonomous(id='side', report=Done,\n"
-            "    spawn=(Spawn('ask', blocking=True),))\n",
-            "ask.py": "from contextgraph import Fields, Interactive\n"
-            "class Answer(Fields):\n    answer: str\n"
+            "    spawn=(Spawn('ask', blocking=True, report=Answer),))\n",
+            "ask.py": "from _reports import Answer\n"
+            "from contextgraph import Interactive\n"
             "node = Interactive(id='ask', report=Answer)\n",
             "home.md": "home\n",
             "side.md": "side\n",
@@ -181,6 +211,46 @@ def test_nonblocking_spawn_catches_an_interactive_grandchild(tmp_path: Path) -> 
     }
 
 
+def test_a_report_mismatch_two_next_hops_past_the_target_is_caught(
+    tmp_path: Path,
+) -> None:
+    folder = _write(
+        tmp_path,
+        {
+            "_reports.py": "from contextgraph import Fields\n"
+            "class Expected(Fields):\n    a: str\n"
+            "class Other(Fields):\n    b: str\n",
+            "home.py": "from _reports import Expected\n"
+            "from contextgraph import Interactive, Next, Spawn\n"
+            "node = Interactive(id='home', entry=True, next=(Next('home'),),\n"
+            "    spawn=(Spawn('one', blocking=False, report=Expected),))\n",
+            "one.py": "from _reports import Expected\n"
+            "from contextgraph import Autonomous, Next\n"
+            "node = Autonomous(id='one', next=(Next('two'),), report=Expected)\n",
+            "two.py": "from contextgraph import Autonomous, Next\n"
+            "node = Autonomous(id='two', next=(Next('three'),))\n",
+            "three.py": "from _reports import Other\n"
+            "from contextgraph import Autonomous\n"
+            "node = Autonomous(id='three', report=Other)\n",
+            "home.md": "home\n",
+            "one.md": "one\n",
+            "two.md": "two\n",
+            "three.md": "three\n",
+        },
+    )
+    with pytest.raises(GraphError) as caught:
+        load_graph(folder)
+    assert [(v.rule, v.node) for v in caught.value.violations] == [
+        (Rule.REPORT_SHAPE, "home")
+    ]
+    assert "'three' reports Other" in str(caught.value)
+
+
+@pytest.mark.parametrize("name", ["valid", "session", "revised", "today"])
+def test_every_valid_fixture_loads(name: str) -> None:
+    assert load_graph(FIXTURES / name).ids
+
+
 # --- underscore helper modules ------------------------------------------------
 
 
@@ -189,8 +259,19 @@ def test_helper_module_is_no_node_and_its_condition_works() -> None:
     assert graph.ids == {"home", "ship", "check", "scan", "wrap"}
     condition = graph.next_edges("home")[0].when
     assert condition is not None
-    assert condition({"specs": "settled"}, _NO_FACTS) is True
-    assert condition({}, _NO_FACTS) is False
+    assert condition(_view(values={"specs": "settled"}), _NO_FACTS) is True
+    assert condition(_EMPTY, _NO_FACTS) is False
+    verified = graph.next_edges("home")[2].when
+    assert verified is not None
+    check = CallView("b1", CallStatus.DONE, {"verdict": "ok"})
+    assert verified(_view(calls={"check": check}), _NO_FACTS) is True
+    for call in (
+        CallView("b1", CallStatus.DONE, {"verdict": "bad"}),
+        CallView("b1", CallStatus.FAILED, {}),
+        CallView("b1", CallStatus.PENDING, {}),
+    ):
+        assert verified(_view(calls={"check": call}), _NO_FACTS) is False
+    assert verified(_EMPTY, _NO_FACTS) is False
 
 
 def test_each_folder_gets_its_own_helper(tmp_path: Path) -> None:
@@ -198,7 +279,7 @@ def test_each_folder_gets_its_own_helper(tmp_path: Path) -> None:
     folder = _write(
         tmp_path,
         {
-            "_conditions.py": "def specs_settled(scope, facts):\n    return True\n",
+            "_conditions.py": "def specs_settled(view, facts):\n    return True\n",
             "home.py": "from _conditions import specs_settled\n"
             "from contextgraph import Interactive, Next\n"
             "node = Interactive(id='home', entry=True,\n"
@@ -211,8 +292,8 @@ def test_each_folder_gets_its_own_helper(tmp_path: Path) -> None:
     second_when = second.next_edges("home")[0].when
     assert first_when is not None
     assert second_when is not None
-    assert first_when({}, _NO_FACTS) is False
-    assert second_when({}, _NO_FACTS) is True
+    assert first_when(_EMPTY, _NO_FACTS) is False
+    assert second_when(_EMPTY, _NO_FACTS) is True
     assert "_conditions" not in sys.modules
 
 

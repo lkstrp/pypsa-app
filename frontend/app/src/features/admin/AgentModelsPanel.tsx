@@ -12,12 +12,14 @@
  * only the model table carries its own `Card`, so either caller can drop
  * this straight into a plain section without doubling up on containers.
  */
-import { useMemo, useRef, useState } from "react"
+import { Fragment, useMemo, useRef, useState } from "react"
 import { ChevronRight, Loader2, Plus, RefreshCw, Star } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
+import { Item } from "@/components/ui/item"
+import { Separator } from "@/components/ui/separator"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { FieldDescription, FieldError } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -45,7 +47,7 @@ import {
 } from "@/lib/api/queries"
 import { ApiError } from "@/lib/api/errors"
 import { LockedHint } from "@/features/instance-settings"
-import { compactTokens, formatRelative } from "@/lib/format"
+import { compactTokens, formatRelative, formatRelativeShort } from "@/lib/format"
 import { splitModelId } from "@/lib/model-names"
 import { cn } from "@/lib/utils"
 
@@ -191,7 +193,7 @@ function ConnectionForm() {
         </div>
         {errors.key && <FieldError className="text-xs">{errors.key}</FieldError>}
       </div>
-      <div>
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="outline"
           onClick={runTest}
@@ -200,23 +202,21 @@ function ConnectionForm() {
           {test.isPending && <Loader2 className="size-4 animate-spin" />}
           Test connection
         </Button>
-      </div>
-      {result && (
-        <p
-          role="status"
-          className={cn(
-            "text-sm",
-            result.outcome === "ok" ? "text-muted-foreground" : "text-warning",
-          )}
-        >
-          {testLine(result)}
-        </p>
-      )}
-      <div>
         <Button onClick={save} disabled={!changed || saving}>
           {saving && <Loader2 className="size-4 animate-spin" />}
           Save
         </Button>
+        {result && (
+          <p
+            role="status"
+            className={cn(
+              "text-xs",
+              result.outcome === "ok" ? "text-muted-foreground" : "text-warning",
+            )}
+          >
+            {testLine(result)}
+          </p>
+        )}
       </div>
     </div>
   )
@@ -243,36 +243,40 @@ function AddModelField() {
 
   return (
     <form
-      className="flex items-end gap-2"
+      className="flex flex-col gap-1.5"
       onSubmit={(e) => {
         e.preventDefault()
         submit()
       }}
     >
-      <div className="flex max-w-sm flex-1 flex-col gap-1.5">
-        <Label htmlFor="agent-add-model">Add model id</Label>
+      <Label htmlFor="agent-add-model">Add model id</Label>
+      <div className="flex items-center gap-2">
         <Input
           id="agent-add-model"
+          className="max-w-60"
           value={id}
           onChange={(e) => setId(e.target.value)}
           placeholder="gpt-4o-mini"
           aria-describedby="agent-add-model-description"
         />
-        <FieldDescription id="agent-add-model-description">
-          For a model the endpoint serves without listing it.
-        </FieldDescription>
+        <Button type="submit" variant="outline" disabled={trimmed === "" || add.isPending}>
+          {add.isPending ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <Plus className="size-4" />
+          )}
+          Enable model
+        </Button>
       </div>
-      <Button type="submit" variant="outline" disabled={trimmed === "" || add.isPending}>
-        {add.isPending ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
-        Enable model
-      </Button>
+      <FieldDescription id="agent-add-model-description">
+        For a model the endpoint serves without listing it.
+      </FieldDescription>
     </form>
   )
 }
 
 function ModelRow({ model }: { model: AgentModelEntry }) {
   const update = useUpdateAgentModel()
-  const { prefix, name } = splitModelId(model.id)
 
   const switchEl = (
     <Switch
@@ -283,83 +287,45 @@ function ModelRow({ model }: { model: AgentModelEntry }) {
     />
   )
 
-  return (
-    <div className="flex items-center gap-3 border-b px-3 py-2 text-sm last:border-b-0">
-      <div className="flex w-6 shrink-0 justify-center">
-        {model.enabled && (
-          <button
-            type="button"
-            aria-label={
-              model.default ? `${model.id} is the default model` : `Make ${model.id} the default`
-            }
-            aria-pressed={model.default}
-            disabled={model.default}
-            onClick={() =>
-              update.mutate(
-                { id: model.id, default: true },
-                {
-                  onSuccess: (view) => {
-                    // The star moves even for a refused model.
-                    const row = view.models.find((m) => m.id === model.id)
-                    if (row?.probe_status === "refused") {
-                      toast.warning(
-                        `${model.id} is now the default, but the provider refused it${row.probe_message ? `: ${row.probe_message}` : ""}`,
-                      )
-                    }
-                  },
+  const star = (
+    <div className="flex w-6 shrink-0 justify-center">
+      {model.enabled && (
+        <button
+          type="button"
+          aria-label={
+            model.default ? `${model.id} is the default model` : `Make ${model.id} the default`
+          }
+          aria-pressed={model.default}
+          disabled={model.default}
+          onClick={() =>
+            update.mutate(
+              { id: model.id, default: true },
+              {
+                onSuccess: (view) => {
+                  // The star moves even for a refused model.
+                  const row = view.models.find((m) => m.id === model.id)
+                  if (row?.probe_status === "refused") {
+                    toast.warning(
+                      `${model.id} is now the default, but the provider refused it${row.probe_message ? `: ${row.probe_message}` : ""}`,
+                    )
+                  }
                 },
-              )
-            }
-            className="text-muted-foreground hover:text-foreground disabled:cursor-default"
-          >
-            <Star className="size-4" fill={model.default ? "currentColor" : "none"} />
-          </button>
-        )}
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="flex min-w-0 items-baseline gap-2">
-          {/* Only the prefix shrinks when the row is tight, never the name. */}
-          <span className="shrink-0 truncate font-medium">{name}</span>
-          {prefix && (
-            <span className="min-w-0 truncate text-xs text-muted-foreground">{prefix}</span>
+              },
+            )
+          }
+          className={cn(
+            "disabled:cursor-default",
+            model.default ? "text-warning" : "text-muted-foreground hover:text-foreground",
           )}
-          {model.probe_status === "ok" && (
-            <Badge variant="success" className="shrink-0 self-center">
-              Verified
-            </Badge>
-          )}
-          {model.probe_status === "refused" && (
-            <Badge variant="destructive" className="shrink-0 self-center">
-              Refused
-            </Badge>
-          )}
-          {!model.available && (
-            <Tooltip>
-              <TooltipTrigger render={<span className="shrink-0 self-center" />}>
-                <Badge variant="secondary">Unlisted</Badge>
-              </TooltipTrigger>
-              <TooltipContent>
-                Not in the endpoint's model list, offered to the assistant anyway
-              </TooltipContent>
-            </Tooltip>
-          )}
-        </div>
-        {model.probe_status && (
-          <div className="flex min-w-0 items-baseline gap-2 text-xs text-muted-foreground">
-            {model.probe_status === "refused" && model.probe_message && (
-              <span className="min-w-0 truncate text-destructive" title={model.probe_message}>
-                {model.probe_message}
-              </span>
-            )}
-            {model.probe_checked_at && (
-              <span className="shrink-0">checked {formatRelative(model.probe_checked_at)}</span>
-            )}
-          </div>
-        )}
-      </div>
-      <span className="w-14 shrink-0 text-right text-xs text-muted-foreground">
-        {model.context_length !== null ? compactTokens(model.context_length) : "–"}
-      </span>
+        >
+          <Star className="size-3.5" fill={model.default ? "currentColor" : "none"} />
+        </button>
+      )}
+    </div>
+  )
+
+  return (
+    <Item variant="row" size="xs" className="flex-nowrap gap-3 rounded-none py-1.5">
       {model.default ? (
         <Tooltip>
           <TooltipTrigger render={<span />}>{switchEl}</TooltipTrigger>
@@ -368,7 +334,38 @@ function ModelRow({ model }: { model: AgentModelEntry }) {
       ) : (
         switchEl
       )}
-    </div>
+      {star}
+      <div className="flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="min-w-0 truncate font-mono text-xs font-medium" title={model.id}>
+          {model.id}
+        </span>
+        {model.probe_status === "refused" && model.probe_message && (
+          <span className="min-w-0 truncate text-xs text-destructive" title={model.probe_message}>
+            {model.probe_message}
+          </span>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+        {model.probe_status === "ok" && <Badge variant="success">Verified</Badge>}
+        {model.probe_status === "refused" && <Badge variant="destructive">Refused</Badge>}
+        {!model.available && (
+          <Tooltip>
+            <TooltipTrigger render={<span />}>
+              <Badge variant="secondary">Unlisted</Badge>
+            </TooltipTrigger>
+            <TooltipContent>
+              Not in the endpoint's model list, offered to the assistant anyway
+            </TooltipContent>
+          </Tooltip>
+        )}
+        <span className="w-10 text-right tabular-nums">
+          {model.context_length !== null ? compactTokens(model.context_length) : "–"}
+        </span>
+        <span className="w-28 truncate text-right whitespace-nowrap max-md:hidden">
+          {model.probe_checked_at ? `checked ${formatRelativeShort(model.probe_checked_at)}` : ""}
+        </span>
+      </div>
+    </Item>
   )
 }
 
@@ -386,18 +383,30 @@ function GroupSection({
   const enabledCount = models.filter((m) => m.enabled).length
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
-      <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 border-b bg-muted/40 px-3 py-1.5 text-left text-xs font-medium text-muted-foreground">
+      <CollapsibleTrigger
+        render={
+          <Item
+            variant="muted"
+            size="xs"
+            render={<button type="button" />}
+            className="flex-nowrap justify-between rounded-none py-1.5 text-left text-xs font-medium text-muted-foreground"
+          />
+        }
+      >
         <span className="flex min-w-0 items-center gap-1.5">
           <ChevronRight
             className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")}
           />
-          <span className="truncate">{prefix}</span>
+          <span className="truncate">{prefix || "Other"}</span>
         </span>
         <span className="shrink-0">{enabledCount} enabled</span>
       </CollapsibleTrigger>
       <CollapsibleContent>
         {models.map((model) => (
-          <ModelRow key={model.id} model={model} />
+          <Fragment key={model.id}>
+            <Separator />
+            <ModelRow model={model} />
+          </Fragment>
         ))}
       </CollapsibleContent>
     </Collapsible>
@@ -459,37 +468,6 @@ export function AgentModelsPanel() {
       <ConnectionForm />
 
       <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <SearchInput
-              className="w-56"
-              inputClassName="h-8"
-              value={search}
-              onChange={setSearch}
-              placeholder="Search models"
-              aria-label="Search models"
-            />
-            <ToggleGroup
-              variant="outline"
-              spacing={0}
-              size="sm"
-              value={[enabledOnly ? "enabled" : "all"]}
-              onValueChange={(v) => v[0] && setEnabledOnly(v[0] === "enabled")}
-            >
-              <ToggleGroupItem value="all">All</ToggleGroupItem>
-              <ToggleGroupItem value="enabled">Enabled</ToggleGroupItem>
-            </ToggleGroup>
-            <Button variant="outline" size="sm" onClick={onRefresh} disabled={isFetching}>
-              {isFetching ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="size-3.5" />
-              )}
-              Refresh
-            </Button>
-          </div>
-        </div>
-
         {data?.error && (
           <Alert variant="destructive">
             <AlertDescription>{data.error}</AlertDescription>
@@ -508,17 +486,48 @@ export function AgentModelsPanel() {
         )}
 
         {!isPending && (
-          <Card className="gap-0 py-0">
-            {groups.map(([prefix, groupModels]) => (
-              <GroupSection
-                key={prefix}
-                prefix={prefix}
-                models={groupModels}
-                open={
-                  searching ? true : (openOverrides[prefix] ?? defaultOpen.get(prefix) ?? false)
-                }
-                onOpenChange={(open) => setOpenOverrides((prev) => ({ ...prev, [prefix]: open }))}
+          <Card variant="list">
+            <div className="flex items-center gap-2 p-2.5">
+              <SearchInput
+                className="min-w-0 flex-1"
+                inputClassName="h-7"
+                value={search}
+                onChange={setSearch}
+                placeholder="Search models"
+                aria-label="Search models"
               />
+              <ToggleGroup
+                variant="segmented"
+                size="sm"
+                spacing={0}
+                aria-label="Show models"
+                value={[enabledOnly ? "enabled" : "all"]}
+                onValueChange={(v) => v[0] && setEnabledOnly(v[0] === "enabled")}
+              >
+                <ToggleGroupItem value="all">All</ToggleGroupItem>
+                <ToggleGroupItem value="enabled">Enabled</ToggleGroupItem>
+              </ToggleGroup>
+              <Button variant="outline" size="sm" onClick={onRefresh} disabled={isFetching}>
+                {isFetching ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="size-3.5" />
+                )}
+                Refresh
+              </Button>
+            </div>
+            {groups.map(([prefix, groupModels]) => (
+              <Fragment key={prefix}>
+                <Separator />
+                <GroupSection
+                  prefix={prefix}
+                  models={groupModels}
+                  open={
+                    searching ? true : (openOverrides[prefix] ?? defaultOpen.get(prefix) ?? false)
+                  }
+                  onOpenChange={(open) => setOpenOverrides((prev) => ({ ...prev, [prefix]: open }))}
+                />
+              </Fragment>
             ))}
           </Card>
         )}

@@ -27,8 +27,8 @@ export function ResendForm({
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-6">
-      <FieldGroup>
+    <form onSubmit={onSubmit} className="flex flex-col gap-4">
+      <FieldGroup className="gap-3">
         <Field>
           <FieldLabel htmlFor="resend-email">Email</FieldLabel>
           <Input
@@ -36,6 +36,7 @@ export function ResendForm({
             id="resend-email"
             type="email"
             autoComplete="email"
+            placeholder="you@example.org"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -43,7 +44,7 @@ export function ResendForm({
         </Field>
         {error && <FieldError>{error}</FieldError>}
         <Field>
-          <Button type="submit" size="lg" disabled={pending || !email.trim()}>
+          <Button type="submit" size="lg" className="w-full" disabled={pending || !email.trim()}>
             {pending && <Loader2 className="size-4 animate-spin" />}
             Send a new link
           </Button>

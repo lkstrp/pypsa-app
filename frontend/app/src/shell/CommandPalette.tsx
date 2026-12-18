@@ -185,7 +185,7 @@ export function CommandPalette() {
       className="flex h-8 w-full max-w-md min-w-0 items-center gap-2 rounded-lg border border-input/30 bg-input/30 px-2 text-sm text-muted-foreground hover:bg-input/50"
     >
       <Search className="size-4 shrink-0 opacity-50" />
-      <span className="min-w-0 flex-1 truncate text-left">Find and open…</span>
+      <span className="min-w-0 flex-1 truncate text-left">Type a command or search…</span>
       <Kbd className="max-md:hidden">{KEYS.palette}</Kbd>
     </button>
   )
@@ -194,7 +194,7 @@ export function CommandPalette() {
     // The bar would truncate to a stub on a phone's title bar, so it is a button there.
     return (
       <>
-        <IconButton label="Find and open…" side="bottom" onClick={() => setOpen(!open)}>
+        <IconButton label="Type a command or search…" side="bottom" onClick={() => setOpen(!open)}>
           <Search className="size-4" />
         </IconButton>
         <CommandDialog open={open} onOpenChange={setOpen}>

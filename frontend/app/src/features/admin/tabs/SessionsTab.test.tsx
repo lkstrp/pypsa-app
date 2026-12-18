@@ -73,6 +73,7 @@ describe("SessionsTab", () => {
     })
     renderApp(<SessionsTab />, { stub: http })
     expect(await screen.findByText("No assistant sessions")).toBeInTheDocument()
+    expect(screen.getByPlaceholderText("Search sessions…")).toBeInTheDocument()
   })
 
   it("offers to clear filters when q matches nothing", async () => {

@@ -15,9 +15,8 @@ class Rule(StrEnum):
     MAIN_BRANCH = "main-branch"
     REACHES_REPORT = "reaches-report"
     BLOCKING_SPAWN = "blocking-spawn"
-    SCOPE_KEY = "scope-key"
+    REPORT_SHAPE = "report-shape"
     PROSE_FILE = "prose-file"
-    REPORT_MAPPING = "report-mapping"
 
 
 class Violation(BaseModel):
@@ -51,10 +50,11 @@ class Refusal(StrEnum):
     STEP_CLOSED = "step-closed"
     STEP_WAITING = "step-waiting"
     BLOCKED_BY_SIDE_BRANCH = "blocked-by-side-branch"
-    SCOPE_KEY_UNDECLARED = "scope-key-undeclared"
+    WRITE_UNDECLARED = "write-undeclared"
     MAIN_CANNOT_REPORT = "main-cannot-report"
     NOT_REPORTABLE = "not-reportable"
-    NOT_SPAWNER = "not-spawner"
+    NOT_HOLDER = "not-holder"
+    HANDLE_MISMATCH = "handle-mismatch"
     MAIN_CANNOT_END = "main-cannot-end"
     BRANCH_CLOSED = "branch-closed"
     NOTHING_TO_WAIT_FOR = "nothing-to-wait-for"

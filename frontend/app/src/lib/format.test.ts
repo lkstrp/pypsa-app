@@ -10,6 +10,7 @@ import {
   formatNumber,
   formatRelative,
   formatRelativeDetailed,
+  formatRelativeShort,
   formatSeconds,
   relativeDateGroup,
 } from "./format"
@@ -353,5 +354,21 @@ describe("compactTokens", () => {
     expect(compactTokens(1_000_000)).toBe("1M")
     expect(compactTokens(5_100_000)).toBe("5.1M")
     expect(compactTokens(12_345_678)).toBe("12.3M")
+  })
+})
+
+describe("formatRelativeShort", () => {
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
+
+  it("marks missing values and passes through non-dates", () => {
+    expect(formatRelativeShort(null)).toBe("–")
+    expect(formatRelativeShort("not-a-date")).toBe("not-a-date")
+  })
+
+  it("uses the short unit for each age", () => {
+    expect(formatRelativeShort(ago(10_000))).toBe("just now")
+    expect(formatRelativeShort(ago(5 * 60_000))).toBe("5 min ago")
+    expect(formatRelativeShort(ago(2 * 3_600_000))).toBe("2 h ago")
+    expect(formatRelativeShort(ago(3 * 86_400_000))).toBe("3 d ago")
   })
 })

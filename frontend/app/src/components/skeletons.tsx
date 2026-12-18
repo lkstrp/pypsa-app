@@ -2,6 +2,7 @@
  * Loading placeholders for the routed pages, all built on the shared Skeleton.
  * They hold the layout while a query settles so the page does not flash empty.
  */
+import type { CSSProperties } from "react"
 import { Card } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -13,7 +14,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 
-/** Centered fading bars, the fallback while a route chunk loads. */
+/** The fallback while a route chunk loads: centered fading bars. */
 export function PageSkeleton() {
   return (
     <div className="flex h-viewport-60 flex-col items-center justify-center gap-3">
@@ -24,9 +25,11 @@ export function PageSkeleton() {
   )
 }
 
+// The first column's bar varies by row; every other column is 86px.
+const FIRST_COLUMN_WIDTHS = [150, 190, 120, 170, 140, 180]
+
 /**
- * Placeholder body rows at the list-table geometry. Rendered inside a
- * `TableBody`, so ListTable can draw it under its own real header.
+ * Placeholder body rows for use inside a `TableBody`, under ListTable's real header.
  */
 export function SkeletonRows({ rows, columns }: { rows: number; columns: number }) {
   return (
@@ -34,8 +37,15 @@ export function SkeletonRows({ rows, columns }: { rows: number; columns: number 
       {Array.from({ length: rows }).map((_, r) => (
         <TableRow key={r}>
           {Array.from({ length: columns }).map((_, c) => (
-            <TableCell key={c} className="px-4 py-3">
-              <Skeleton className="h-4 w-24" />
+            <TableCell key={c} className="py-2.75">
+              <Skeleton
+                className="h-2.5 w-(--skeleton-w)"
+                style={
+                  {
+                    "--skeleton-w": `${c === 0 ? FIRST_COLUMN_WIDTHS[r % 6] : 86}px`,
+                  } as CSSProperties
+                }
+              />
             </TableCell>
           ))}
         </TableRow>
@@ -44,25 +54,23 @@ export function SkeletonRows({ rows, columns }: { rows: number; columns: number 
   )
 }
 
-/** The shape of a list table before its columns are even known. */
+/** The shape of a list table before its columns are even known: 9px header bars over the rows. */
 export function TableSkeleton({ rows = 5, columns = 6 }: { rows?: number; columns?: number }) {
   return (
-    <Card className="gap-0 py-0">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            {Array.from({ length: columns }).map((_, i) => (
-              <TableHead key={i} className="px-4">
-                <Skeleton className="h-4 w-16" />
-              </TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <SkeletonRows rows={rows} columns={columns} />
-        </TableBody>
-      </Table>
-    </Card>
+    <Table>
+      <TableHeader>
+        <TableRow>
+          {Array.from({ length: columns }).map((_, i) => (
+            <TableHead key={i}>
+              <Skeleton className="h-2.25 w-14" />
+            </TableHead>
+          ))}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        <SkeletonRows rows={rows} columns={columns} />
+      </TableBody>
+    </Table>
   )
 }
 
@@ -72,7 +80,7 @@ export function DetailSkeleton() {
     <div className="flex h-full flex-col gap-4 p-6">
       <Card className="gap-4 p-4">
         <div className="flex items-center gap-4">
-          <Skeleton className="h-6 w-20 rounded-full" />
+          <Skeleton shape="pill" className="h-6 w-20" />
           <Skeleton className="h-5 w-64" />
         </div>
         <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -82,7 +90,7 @@ export function DetailSkeleton() {
           <Skeleton className="h-4 w-20" />
         </div>
       </Card>
-      <Skeleton className="min-h-0 flex-1 rounded-lg" />
+      <Skeleton shape="block" className="min-h-0 flex-1" />
     </div>
   )
 }

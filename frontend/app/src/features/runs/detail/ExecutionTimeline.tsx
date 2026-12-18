@@ -2,6 +2,14 @@ import type { ReactNode } from "react"
 import type { RunJob } from "@/lib/api/types"
 import { formatSeconds } from "@/lib/format"
 import { useBoxSize } from "@/features/charts"
+import {
+  TimelineBar,
+  TimelineHeader,
+  TimelineLabel,
+  TimelineLine,
+  TimelinePeek,
+  TimelineTrack,
+} from "@/components/ui/timeline"
 import { cn } from "@/lib/utils"
 import { PEEK_HEIGHT_PX } from "./JobPeek"
 import { RowHoverCard } from "./RowHoverCard"
@@ -24,22 +32,6 @@ const BAR_GAP_PX = 1 // keeps parallel bars apart inside their 8 px lanes
 // Status is never color alone: failed bars carry diagonal stripes, running bars pulse.
 const FAILED_STRIPES =
   "repeating-linear-gradient(135deg, transparent 0 3px, var(--background) 3px 6px)"
-
-const STATUS_BAR: Record<RunJob["status"], string> = {
-  COMPLETED: "bg-primary",
-  FAILED: "bg-destructive",
-  RUNNING: "bg-info animate-pulse",
-  // Never drawn: a QUEUED job has no started_at, so barGeometry returns null.
-  QUEUED: "bg-muted",
-}
-
-// A cached job keeps its status colour as an outline, with no fill.
-const CACHED_BAR: Record<RunJob["status"], string> = {
-  COMPLETED: "border border-primary bg-transparent",
-  FAILED: "border border-destructive bg-transparent",
-  RUNNING: "border border-info bg-transparent",
-  QUEUED: "border border-muted-foreground bg-transparent",
-}
 
 interface ExecutionTimelineProps {
   rows: TimelineRow[]
@@ -166,18 +158,17 @@ export function ExecutionTimeline({
   return (
     <div className="relative isolate flex min-w-0">
       {peekIndex !== null && (
-        <div
-          className="absolute inset-x-0 z-raised bg-background"
+        <TimelinePeek
           style={{
             top: headerPx + layout.rows[peekIndex]!.top + layout.rows[peekIndex]!.height,
             height: PEEK_HEIGHT_PX,
           }}
         >
           {peek}
-        </div>
+        </TimelinePeek>
       )}
       <div className="w-40 shrink-0">
-        <div className={cn("sticky top-0 z-raised bg-background", headerClass)} />
+        <TimelineHeader className={headerClass} />
         {rows.map((row, index) => {
           const rowLayout = layout.rows[index]!
           const pressed =
@@ -186,13 +177,9 @@ export function ExecutionTimeline({
           return (
             <div key={row.depth}>
               <RowHoverCard row={row} now={now}>
-                <button
-                  type="button"
+                <TimelineLabel
                   aria-pressed={pressed}
-                  className={cn(
-                    "flex w-full items-start px-2 text-left font-mono text-xs hover:bg-muted focus-visible:-outline-offset-2",
-                    pressed && "bg-muted font-medium",
-                  )}
+                  className="flex w-full items-start px-2 text-left font-mono text-xs focus-visible:-outline-offset-2"
                   style={{ height: rowLayout.height }}
                   onClick={() => onPickRow(row.depth)}
                 >
@@ -203,21 +190,17 @@ export function ExecutionTimeline({
                     <span className="truncate">{row.label}</span>
                     <span className="text-muted-foreground">{row.count}</span>
                   </span>
-                </button>
+                </TimelineLabel>
               </RowHoverCard>
               {index === peekIndex && <div style={{ height: PEEK_HEIGHT_PX }} />}
             </div>
           )
         })}
       </div>
-      <div ref={trackRef} className="relative mr-3 min-w-0 flex-1 border-l">
-        <div className={cn("sticky top-0 z-raised bg-background", headerClass)}>
+      <TimelineTrack ref={trackRef} className="mr-3 min-w-0 flex-1">
+        <TimelineHeader className={headerClass}>
           {ticks.map((tick) => (
-            <div
-              key={tick.percent}
-              className="absolute inset-y-0 border-l border-border/50"
-              style={{ left: `${tick.percent}%` }}
-            />
+            <TimelineLine key={tick.percent} style={{ left: `${tick.percent}%` }} />
           ))}
           {ticks
             .filter((tick) => tick.showLabel)
@@ -241,20 +224,13 @@ export function ExecutionTimeline({
               {failureText}
             </span>
           )}
-        </div>
+        </TimelineHeader>
         <div className="relative" style={{ height: chartHeight }}>
           {ticks.map((tick) => (
-            <div
-              key={tick.percent}
-              className="absolute inset-y-0 border-l border-border/50"
-              style={{ left: `${tick.percent}%` }}
-            />
+            <TimelineLine key={tick.percent} style={{ left: `${tick.percent}%` }} />
           ))}
           {failedPercent !== null && (
-            <div
-              className="absolute inset-y-0 border-l border-dashed border-destructive"
-              style={{ left: `${failedPercent}%` }}
-            />
+            <TimelineLine variant="failure" style={{ left: `${failedPercent}%` }} />
           )}
           <svg
             className="pointer-events-none absolute inset-0 size-full overflow-visible"
@@ -300,16 +276,15 @@ export function ExecutionTimeline({
               const labelWithStatus = `${label}, ${job.status.toLowerCase()}`
               const isSelected = job.snakemake_job_id === selectedJob
               return (
-                <button
+                <TimelineBar
                   key={job.snakemake_job_id}
-                  type="button"
+                  status={job.status}
+                  cached={isCached(job)}
+                  selected={isSelected}
                   className={cn(
-                    "absolute min-w-1.5 rounded-xs focus-visible:-outline-offset-2",
-                    STATUS_BAR[job.status],
+                    "absolute min-w-1.5 focus-visible:-outline-offset-2",
                     picked && !full.has(job.snakemake_job_id) && "opacity-30",
-                    isCached(job) && CACHED_BAR[job.status],
                     dimCached && isCached(job) && "opacity-40",
-                    isSelected && "ring-2 ring-inset ring-foreground",
                   )}
                   style={{
                     left: `${geometry.left}%`,
@@ -328,7 +303,7 @@ export function ExecutionTimeline({
             }),
           )}
         </div>
-      </div>
+      </TimelineTrack>
     </div>
   )
 }

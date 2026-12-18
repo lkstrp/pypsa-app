@@ -20,7 +20,7 @@ export function LockedHint({ field }: { field: SettingField }) {
           />
         }
       >
-        <Lock className="size-4" />
+        <Lock className="size-3.5" />
       </TooltipTrigger>
       <TooltipContent>{text}</TooltipContent>
     </Tooltip>

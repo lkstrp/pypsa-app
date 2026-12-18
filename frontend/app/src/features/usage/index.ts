@@ -1,10 +1,6 @@
 /** The usage feature shared by the Settings section, rail cue and admin tab. */
-export { MonthNavigator } from "./MonthNavigator"
 export { currentUtcMonth } from "./month"
-export { DailyUsageChart } from "./DailyUsageChart"
-
-export { METERS, meterLabel, formatQuantity, totalsFromDaily } from "./meters"
-export { UsageLegend } from "./UsageLegend"
+export { METERS, meterLabel, formatQuantity } from "./meters"
+export { UsageView, ADMIN_CHART } from "./UsageView"
 export { balanceTone, BALANCE_TONE_CLASS } from "./tone"
 export { UsageSection } from "./UsageSection"
-export { NoPrices } from "./NoPrices"

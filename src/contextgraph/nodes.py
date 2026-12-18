@@ -8,26 +8,70 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from enum import StrEnum
-from typing import Any, ClassVar
+from types import UnionType
+from typing import Any, ClassVar, Union, get_args, get_origin
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from contextgraph.facts import Facts
+from contextgraph.view import StepView
 
 _CONFIG = ConfigDict(
     frozen=True, extra="forbid", strict=True, arbitrary_types_allowed=True
 )
 
-Condition = Callable[[Mapping[str, object], Facts], bool]
-"""An edge condition, a function over the branch scope and the node's declared facts."""
+Condition = Callable[[StepView, Facts], bool]
+"""An edge condition, a function over the step's view and the node's declared facts."""
 
 
 class Fields(BaseModel):
     """The base of the fields a node accepts or reports."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+
+type Handle[R: Fields] = str
+"""The id of a non-blocking call whose report has shape `R`, passed on by a handover."""
+
+
+def handle_fields(model: type[Fields] | None) -> dict[str, type[Fields]]:
+    """Map each field typed `Handle[R]` or `Handle[R] | None` to its shape `R`.
+
+    Raise TypeError for a `Handle` inside a container such as `list[Handle[R]]`,
+    which a handover could not pass on.
+    """
+    if model is None:
+        return {}
+    found: dict[str, type[Fields]] = {}
+    for name, info in model.model_fields.items():
+        stack = [info.annotation]
+        while stack:
+            arg = stack.pop()
+            if get_origin(arg) is Handle:
+                (shape,) = get_args(arg)
+                found[name] = shape
+            elif get_origin(arg) in (Union, UnionType):
+                stack.extend(get_args(arg))
+            elif _holds_handle(arg):
+                where = f"field {name!r} of {model.__name__}"
+                msg = f"{where} has a Handle inside a container"
+                raise TypeError(msg)
+    return found
+
+
+def _holds_handle(annotation: object) -> bool:
+    return any(
+        get_origin(arg) is Handle or _holds_handle(arg) for arg in get_args(annotation)
+    )
 
 
 class NodeKind(StrEnum):
@@ -51,16 +95,15 @@ class Next(BaseModel):
 class Spawn(BaseModel):
     """A side-branch edge to `target`, a blocking one holds the spawner's `next`.
 
-    `into` maps a report field to a scope key of the spawning branch, which a `done`
-    report fills.
+    `report` is the shape every report ending the side branch has.
     """
 
     model_config = _CONFIG
 
     target: str
     blocking: bool
+    report: type[Fields]
     when: Condition | None = None
-    into: dict[str, str] = {}
 
     def __init__(
         self,
@@ -68,16 +111,10 @@ class Spawn(BaseModel):
         /,
         *,
         blocking: bool,
+        report: type[Fields],
         when: Condition | None = None,
-        into: dict[str, str] | None = None,
     ) -> None:
-        super().__init__(target=target, blocking=blocking, when=when, into=into or {})
-
-    @field_validator("into")
-    @classmethod
-    def _distinct_keys(cls, into: dict[str, str]) -> dict[str, str]:
-        _unique(tuple(into.values()), "mapped scope key")
-        return into
+        super().__init__(target=target, blocking=blocking, report=report, when=when)
 
 
 def _unique(values: tuple[str, ...], what: str) -> tuple[str, ...]:
@@ -101,7 +138,6 @@ class Node(BaseModel):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     entry: bool = False
     accepts: type[Fields] | None = None
-    reads: tuple[str, ...] = ()
     facts: tuple[str, ...] = ()
     writes: tuple[str, ...] = ()
     tools: tuple[Any, ...] = ()
@@ -117,10 +153,25 @@ class Node(BaseModel):
             raise ValueError(msg)
         return data
 
-    @field_validator("reads", "writes")
+    @field_validator("accepts", "report")
+    @classmethod
+    def _plain_handles(
+        cls, model: type[Fields] | None, info: ValidationInfo
+    ) -> type[Fields] | None:
+        try:
+            handles = handle_fields(model)
+        except TypeError as exc:
+            raise ValueError(str(exc)) from exc
+        if info.field_name == "report" and handles:
+            names = ", ".join(sorted(handles))
+            msg = f"report cannot carry handle {names}, only a next handover passes one"
+            raise ValueError(msg)
+        return model
+
+    @field_validator("writes")
     @classmethod
     def _unique_keys(cls, keys: tuple[str, ...]) -> tuple[str, ...]:
-        return _unique(keys, "scope key")
+        return _unique(keys, "written key")
 
     @field_validator("facts")
     @classmethod

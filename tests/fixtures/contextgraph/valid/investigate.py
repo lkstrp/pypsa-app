@@ -1,9 +1,5 @@
-from contextgraph import Autonomous, Fields
+from _reports import Finding
 
-
-class Finding(Fields):
-    dataset: str
-    usable: bool
-
+from contextgraph import Autonomous
 
 node = Autonomous(id="investigate", report=Finding)

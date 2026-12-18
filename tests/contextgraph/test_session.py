@@ -136,7 +136,7 @@ def test_returning_to_a_node_makes_a_new_step(session: Session) -> None:
     assert {session.step(s).node_id for s in steps} == {"home"}
 
 
-def test_conditions_read_the_branch_scope(session: Session) -> None:
+def test_conditions_read_the_steps_values(session: Session) -> None:
     assert session.available("s1").next == ("home",)
     session.write("s1", "study_type", "capacity")
     assert session.available("s1").next == ("home", "plan")
@@ -159,7 +159,8 @@ def test_spawn_leaves_the_step_open_and_gives_the_brief_only(
         "s1",
         False,
     )
-    assert branch.scope == {}
+    assert session.step(branch.step_ids[0]).values == {}
+    assert session.step("s1").values == {"study_type": "capacity"}
     first = session.step(branch.step_ids[0])
     assert first.id == "s2"
     assert first.node_id == "lookup"
@@ -194,25 +195,41 @@ def test_nesting_has_no_depth_limit(session: Session) -> None:
     assert session.branch(lookup_id).parent_id == run_id
 
 
-# scope
+# step values
 
 
-def test_write_goes_to_the_steps_own_branch(session: Session) -> None:
+def test_write_lands_on_the_steps_values(session: Session) -> None:
     session.write("s1", "study_type", "capacity")
-    assert session.branch("main").scope == {"study_type": "capacity"}
+    assert session.step("s1").values == {"study_type": "capacity"}
+    assert session.view("s1").values == {"study_type": "capacity"}
 
 
-def test_a_side_step_writes_only_its_own_branch(session: Session) -> None:
-    _, run_id, run_step = run_branch(session)
+def test_the_next_step_starts_with_empty_values(session: Session) -> None:
+    session.write("s1", "study_type", "capacity")
+    second = session.take_next("s1", "home")
+    assert session.step(second).values == {}
+    assert session.step("s1").values == {"study_type": "capacity"}
+
+
+def test_a_side_step_writes_only_its_own_values(session: Session) -> None:
+    at, _, run_step = run_branch(session)
     session.write(run_step, "result", "ok")
-    assert session.branch(run_id).scope == {"result": "ok"}
-    assert session.branch("main").scope == {"study_type": "capacity"}
+    assert session.step(run_step).values == {"result": "ok"}
+    assert session.step("s1").values == {"study_type": "capacity"}
+    assert session.step(at).values == {}
+
+
+def test_a_refused_write_saves_nothing(session: Session) -> None:
+    before = session.state
+    assert refusal_of(session.write, "s1", "result", "ok") == Refusal.WRITE_UNDECLARED
+    assert refusal_of(session.write, "s1", "study_type", float("nan")) == (
+        Refusal.NON_FINITE
+    )
+    assert session.state == before
 
 
 def test_write_of_an_undeclared_key_is_refused(session: Session) -> None:
-    assert refusal_of(session.write, "s1", "result", "ok") == (
-        Refusal.SCOPE_KEY_UNDECLARED
-    )
+    assert refusal_of(session.write, "s1", "result", "ok") == Refusal.WRITE_UNDECLARED
 
 
 def test_write_on_a_closed_step_is_refused(session: Session) -> None:
@@ -295,16 +312,14 @@ def test_report_fields_must_match_the_report_model(session: Session) -> None:
     assert refusal_of(session.report, step, {"found": 1}) == Refusal.FIELDS_MISMATCH
 
 
-def test_non_blocking_report_lands_on_the_parents_current_open_step(
+def test_non_blocking_report_lands_on_the_open_spawning_step(
     session: Session,
 ) -> None:
-    session.write("s1", "study_type", "capacity")
     branch_id = session.spawn("s1", "lookup", {"query": "q"})
     lookup_step = session.branch(branch_id).step_ids[0]
-    current = session.take_next("s1", "home")
     landed = session.report(lookup_step, {"found": "yes"}, note="n")
-    assert landed == current
-    report = session.step(current).reports[0]
+    assert landed == "s1"
+    report = session.step("s1").reports[0]
     assert (report.branch_id, report.outcome, report.fields, report.note) == (
         branch_id,
         Outcome.DONE,
@@ -312,7 +327,6 @@ def test_non_blocking_report_lands_on_the_parents_current_open_step(
         "n",
     )
     assert report.step_id == lookup_step
-    assert session.step("s1").reports == ()
     assert session.step(lookup_step).status is StepStatus.CLOSED
     assert session.branch(branch_id).report == report
 
@@ -382,37 +396,36 @@ def test_a_non_blocking_branch_does_not_hold_next(session: Session) -> None:
 def test_report_cancels_open_non_blocking_descendants_depth_first(
     session: Session,
 ) -> None:
-    _, run_id, run_step = run_branch(session)
-    near = session.spawn(run_step, "lookup", {"query": "a"})
-    far = session.spawn(run_step, "lookup", {"query": "b"})
-    session.write(run_step, "result", "ok")
-    summarise = session.take_next(run_step, "summarise")
-    session.report(summarise, {"summary": "s"})
+    reporting = session.spawn("s1", "lookup", {"query": "r"})
+    reporting_step = session.branch(reporting).step_ids[0]
+    near = session.spawn(reporting_step, "lookup", {"query": "a"})
+    near_step = session.branch(near).step_ids[0]
+    far = session.spawn(near_step, "lookup", {"query": "b"})
+    session.report(reporting_step, {"found": "x"})
 
     for branch_id in (near, far):
         branch = session.branch(branch_id)
         assert branch.report is not None
         assert branch.report.outcome is Outcome.CANCELLED
         assert session.step(branch.step_ids[0]).status is StepStatus.CLOSED
-    # The lookups' cancelled reports land on `summarise`, run's step before it closed.
-    reports = session.step(summarise).reports
-    assert [r.outcome for r in reports] == [Outcome.CANCELLED, Outcome.CANCELLED]
-    assert session.branch(run_id).report is not None
+    # Each cancelled report lands on the step that spawned its call.
+    assert [r.branch_id for r in session.step(near_step).reports] == [far]
+    assert [r.branch_id for r in session.step(reporting_step).reports] == [near]
+    assert [r.branch_id for r in session.step("s1").reports] == [reporting]
 
 
 def test_report_leaves_branches_that_are_not_its_descendants_open(
     session: Session,
 ) -> None:
-    lookup_branch = session.spawn("s1", "lookup", {"query": "q"})
-    _, _, run_step = run_branch(session)
-    deep = session.spawn(run_step, "lookup", {"query": "deep"})
-    session.write(run_step, "result", "ok")
-    summarise = session.take_next(run_step, "summarise")
-    session.report(summarise, {"summary": "s"})
+    sibling = session.spawn("s1", "lookup", {"query": "q"})
+    reporting = session.spawn("s1", "lookup", {"query": "r"})
+    reporting_step = session.branch(reporting).step_ids[0]
+    deep = session.spawn(reporting_step, "lookup", {"query": "deep"})
+    session.report(reporting_step, {"found": "x"})
     assert session.branch(deep).report is not None
     assert session.branch(deep).report.outcome is Outcome.CANCELLED
-    # The shallow lookup is not a descendant of run, so it stays open.
-    assert session.branch(lookup_branch).report is None
+    # The sibling is not a descendant of the reporting branch, so it stays open.
+    assert session.branch(sibling).report is None
 
 
 # holder
@@ -460,15 +473,22 @@ class _AliasingStore:
         self.states[state.session_id] = state
 
 
-def test_a_condition_cannot_change_stored_scope_on_an_aliasing_store(
+def test_a_view_cannot_change_stored_state_on_an_aliasing_store(
     graph: Any,
 ) -> None:
     session = Engine(graph, _AliasingStore()).start("home")
     session.write("s1", "study_type", [1])
     before = session.state.model_dump()
-    scope = session._scope(session.state, "s1")
-    scope["study_type"].append(2)  # what a condition could do before returning False
+    view = session.view("s1")
+    view.values["study_type"].append(2)  # what a condition could do
+    with pytest.raises(TypeError):
+        view.values["other"] = 1  # type: ignore[index]
     assert session.state.model_dump() == before
+
+
+def test_view_of_an_unknown_step_raises_key_error(session: Session) -> None:
+    with pytest.raises(KeyError):
+        session.view("nope")
 
 
 @pytest.mark.parametrize("container", [set, frozenset])

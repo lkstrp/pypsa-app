@@ -44,10 +44,10 @@ describe("AppShell chat toggle", () => {
     return renderApp(
       <Routes>
         <Route element={<AppShell />}>
-          <Route path="admin" element={null} />
+          <Route path="admin/:resource" element={null} />
         </Route>
       </Routes>,
-      { route: "/admin", stub },
+      { route: "/admin/users", stub },
     )
   }
 
@@ -80,6 +80,7 @@ describe("AppShell chat toggle", () => {
   it("names a global page in the title bar", () => {
     renderGlobal()
     expect(screen.getByRole("heading", { name: "Admin" })).toBeInTheDocument()
+    expect(screen.queryByText("All projects")).not.toBeInTheDocument()
   })
 
   it("closes an open flyout on a global page", () => {

@@ -1,8 +1,5 @@
-from contextgraph import Fields, Job
+from _reports import Count
 
+from contextgraph import Job
 
-class Report(Fields):
-    count: int
-
-
-node = Job(id="scan", report=Report)
+node = Job(id="scan", report=Count)

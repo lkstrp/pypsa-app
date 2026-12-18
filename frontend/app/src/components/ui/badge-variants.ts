@@ -17,6 +17,8 @@ export const badgeVariants = cva(
         success: "bg-success/10 text-success",
         warning: "bg-warning/10 text-warning",
         muted: "bg-secondary text-muted-foreground",
+        chip: "border-border bg-card font-normal hover:bg-accent",
+        tag: "bg-foreground font-normal text-background",
       },
       size: {
         sm: "h-4 min-w-4 px-1 text-2xs tabular-nums",

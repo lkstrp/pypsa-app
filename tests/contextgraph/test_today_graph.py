@@ -28,7 +28,8 @@ def test_chat_is_the_only_entry(today: Graph) -> None:
     assert today.entries == ("chat",)
 
 
-def test_the_shared_helper_module_is_not_a_node(today: Graph) -> None:
+def test_the_shared_helper_modules_are_not_nodes(today: Graph) -> None:
+    assert "_reports" not in today.ids
     assert "_conditions" not in today.ids
 
 

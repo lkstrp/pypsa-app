@@ -102,6 +102,15 @@ describe("UsageTab", () => {
     expect(within(first).getByText("-2.00 EUR")).toHaveClass("text-destructive")
   })
 
+  it("tones a balance under a tenth of the credit as a warning, not destructive", async () => {
+    const [, small] = USAGE.users
+    setup({ ...USAGE, users: [{ ...small!, balance: 500_000, monthly_credit: 10_000_000 }] })
+    const [first] = await rows()
+    const balance = within(first).getByText("0.50 EUR")
+    expect(balance).toHaveClass("text-warning")
+    expect(balance).not.toHaveClass("text-destructive")
+  })
+
   it("opens the Wallet dialog from the row menu", async () => {
     setup()
     const [first] = await rows()

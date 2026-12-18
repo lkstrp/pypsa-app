@@ -1,4 +1,4 @@
-import { Server, Trash2 } from "lucide-react"
+import { Play, Trash2 } from "lucide-react"
 import { useNavigate } from "react-router"
 import type { ListColumn } from "@/components/list-controls"
 import { ListPage, type FacetDef } from "@/components/list-page"
@@ -18,12 +18,12 @@ const RUN_COLUMNS: ListColumn<RunSummary>[] = [
     label: "Status",
     cell: (r) => <RunStatusBadge status={r.status} cancelling={r.cancelling} />,
   },
-  { value: "backend", label: "Backend", cellClassName: "text-sm", cell: (r) => r.backend.name },
+  { value: "backend", label: "Backend", cellClassName: "font-mono", cell: (r) => r.backend.name },
   {
     value: "cost",
     label: "Cost",
     className: "hidden lg:table-cell",
-    cellClassName: "tabular-nums",
+    numeric: true,
     sortField: "cost",
     cell: (r) => (r.cost.amount > 0 ? formatMoney(r.cost.amount, r.cost.currency) : "–"),
   },
@@ -45,7 +45,6 @@ export function RunsTab() {
     {
       name: "backend",
       title: "Backend",
-      icon: Server,
       options: (backends ?? []).map((b) => ({ value: b.id, label: b.name })),
     },
   ]
@@ -64,7 +63,7 @@ export function RunsTab() {
         sortField: "workflow",
         cell: (r) => (
           <button
-            className="max-w-72 truncate font-medium hover:underline"
+            className="max-w-72 truncate font-mono font-medium hover:underline"
             onClick={() => navigate(tabHref({ kind: "run", runId: r.id, projectId: r.project_id }))}
           >
             {r.workflow}
@@ -76,17 +75,19 @@ export function RunsTab() {
       rowMenu={(r) => (
         <IconButton
           label="Delete run"
+          variant="muted"
           size="icon"
           className="size-7"
           onClick={() =>
             showDialog({ kind: "delete-run", id: r.id, label: r.workflow, admin: true })
           }
         >
-          <Trash2 className="size-4" />
+          <Trash2 className="size-3.5" />
         </IconButton>
       )}
-      empty={{ title: "No runs on this server." }}
+      empty={{ icon: Play, title: "No runs on this server." }}
       filteredEmpty="No runs match this filter."
+      toolbarWhenEmpty
     />
   )
 }

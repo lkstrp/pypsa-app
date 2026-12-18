@@ -52,7 +52,7 @@ export function MonthNavigator({
       >
         <ChevronLeft />
       </IconButton>
-      <span className="min-w-32 text-center text-sm font-medium">{label(month)}</span>
+      <span className="min-w-28 text-center text-sm font-semibold">{label(month)}</span>
       <IconButton
         label="Next month"
         disabled={month >= current}
@@ -61,7 +61,7 @@ export function MonthNavigator({
         <ChevronRight />
       </IconButton>
       {total !== undefined && (
-        <span className="ml-auto text-sm font-medium tabular-nums">{total}</span>
+        <span className="ml-auto text-dialog font-semibold tabular-nums">{total}</span>
       )}
     </div>
   )

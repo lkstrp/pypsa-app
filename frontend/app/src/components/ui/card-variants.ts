@@ -7,7 +7,18 @@ export const cardVariants = cva(
       variant: {
         default: "overflow-hidden rounded-2xl bg-card ring-1 ring-foreground/10",
         surface: "overflow-hidden rounded-(--radius-surface) bg-background shadow-pane",
+        stat: "overflow-hidden rounded-(--radius-surface) bg-card ring-1 ring-foreground/10",
+        list: "gap-0 overflow-hidden rounded-(--radius-surface) border bg-card py-0",
         pop: "rounded-(--radius-surface) bg-card shadow-pop",
+        outline: "gap-0 rounded-lg border py-0",
+        embed: "gap-0 rounded-lg border border-border bg-card py-0",
+        well: "gap-0 rounded-md bg-muted py-0",
+        tile: "gap-0 rounded-md border bg-card py-0",
+        slot: "gap-0 rounded-t-md bg-muted/40 py-0",
+        code: "gap-0 rounded-md border bg-surface-low py-0",
+        log: "gap-0 border-t bg-surface-low py-0",
+        fault: "gap-0 rounded-md bg-destructive/5 py-0",
+        band: "gap-0 overflow-hidden border-y bg-muted/20 py-0",
       },
     },
     defaultVariants: {

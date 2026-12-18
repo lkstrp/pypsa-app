@@ -1,3 +1,5 @@
+from _reports import RunReport
+
 from contextgraph import Fields, Interactive, Next, Spawn
 
 
@@ -12,9 +14,8 @@ def search_datasets(query: str) -> list[str]:
 node = Interactive(
     id="plan",
     accepts=Accepts,
-    reads=("study_type",),
     writes=("plan",),
     tools=(search_datasets,),
     next=(Next("home"),),
-    spawn=(Spawn("run", blocking=True),),
+    spawn=(Spawn("run", blocking=True, report=RunReport),),
 )

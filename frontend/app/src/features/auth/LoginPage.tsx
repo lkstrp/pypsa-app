@@ -74,8 +74,8 @@ export default function LoginPage() {
 
   return (
     <AuthLayout title="Sign in to your account" description="Enter your credentials to continue">
-      <form onSubmit={onSubmit} className="flex flex-col gap-6">
-        <FieldGroup className="gap-7">
+      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <FieldGroup className="gap-3">
           {passwordLoginEnabled && (
             <>
               <Field>
@@ -95,7 +95,7 @@ export default function LoginPage() {
                   <button
                     type="button"
                     onClick={() => toast.error("Password recovery is not available yet.")}
-                    className="ml-auto text-sm text-muted-foreground underline-offset-4 hover:underline"
+                    className="ml-auto text-xs text-muted-foreground underline underline-offset-2"
                   >
                     Forgot your password?
                   </button>
@@ -123,9 +123,10 @@ export default function LoginPage() {
                   </IconButton>
                 </div>
               </Field>
+              {error && <FieldError className="-mt-1 text-xs">{error}</FieldError>}
             </>
           )}
-          {error && <FieldError>{error}</FieldError>}
+          {!passwordLoginEnabled && error && <FieldError className="text-xs">{error}</FieldError>}
           {passwordLoginEnabled && (
             <Field>
               <Button
@@ -138,7 +139,9 @@ export default function LoginPage() {
               </Button>
             </Field>
           )}
-          {passwordLoginEnabled && oidcEnabled && <FieldSeparator>Or continue with</FieldSeparator>}
+          {passwordLoginEnabled && oidcEnabled && (
+            <FieldSeparator className="my-0.5 h-4 text-xs">Or continue with</FieldSeparator>
+          )}
           {oidcEnabled && (
             <Field>
               <Button
@@ -159,17 +162,14 @@ export default function LoginPage() {
           <div className="text-center text-sm text-muted-foreground">
             Don't have an account?{" "}
             {registrationEnabled ? (
-              <Link
-                to="/register"
-                className="font-medium text-foreground underline-offset-4 hover:underline"
-              >
+              <Link to="/register" className="text-foreground underline underline-offset-2">
                 Sign up
               </Link>
             ) : (
               <button
                 type="button"
                 onClick={() => toast.error("Sign up is not available yet.")}
-                className="font-medium text-foreground underline underline-offset-4"
+                className="text-foreground underline underline-offset-2"
               >
                 Sign up
               </button>

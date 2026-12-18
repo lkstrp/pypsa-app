@@ -64,6 +64,16 @@ export function formatDate(iso: string | null | undefined): string {
   }
 }
 
+/** The calendar day alone, like "1 Sep 2026". */
+export function formatDay(iso: string | null | undefined): string {
+  if (!iso) return "–"
+  try {
+    return formatDateFns(parseServerDate(iso), "d MMM yyyy")
+  } catch {
+    return iso
+  }
+}
+
 export function formatRelative(iso: string | null | undefined): string {
   if (!iso) return "–"
   try {
@@ -71,6 +81,18 @@ export function formatRelative(iso: string | null | undefined): string {
   } catch {
     return iso
   }
+}
+
+/** Short age like "2 h ago", "5 min ago", "3 d ago", "just now" under a minute. */
+export function formatRelativeShort(iso: string | null | undefined): string {
+  if (!iso) return "–"
+  const date = parseServerDate(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const seconds = Math.max(0, (Date.now() - date.getTime()) / 1000)
+  if (seconds < 60) return "just now"
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`
+  return `${Math.floor(seconds / 86400)} d ago`
 }
 
 export type DateGroup = "Today" | "Yesterday" | "Previous 7 days" | "Older"

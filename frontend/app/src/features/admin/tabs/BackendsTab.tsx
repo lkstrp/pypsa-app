@@ -1,4 +1,4 @@
-import { KeyRound, MoreHorizontal } from "lucide-react"
+import { KeyRound, MoreHorizontal, Server } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import {
   DropdownMenu,
@@ -6,7 +6,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty"
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { ListTable, type ListColumn } from "@/components/list-controls"
 import { IconButton } from "@/components/icon-button"
 import { DateTime } from "@/components/date-time"
@@ -29,14 +29,15 @@ const BACKEND_COLUMNS: ListColumn<BackendResponse>[] = [
     value: "created",
     label: "Created",
     className: "hidden md:table-cell",
-    cellClassName: "text-sm text-muted-foreground",
-    cell: (b) => <DateTime value={b.created_at} variant="absolute" />,
+    numeric: true,
+    cellClassName: "text-muted-foreground",
+    cell: (b) => <DateTime value={b.created_at} variant="day" />,
   },
   {
     value: "access",
     label: "Access",
     className: "hidden md:table-cell",
-    cellClassName: "text-sm text-muted-foreground",
+    cellClassName: "text-muted-foreground",
     cell: (b) => {
       const n = b.allowlist_user_ids.length
       return n === 0 ? "All members" : `${n} users`
@@ -54,7 +55,7 @@ export function BackendsTab() {
       isLoading={isPending}
       primaryHeader="Name"
       rowKey={(b) => b.id}
-      renderPrimaryCell={(b) => <span className="font-medium">{b.name}</span>}
+      renderPrimaryCell={(b) => <span className="font-mono font-medium">{b.name}</span>}
       rowMenu={(b) => (
         <div className="flex justify-end">
           <DropdownMenu>
@@ -75,11 +76,13 @@ export function BackendsTab() {
         </div>
       )}
       empty={
-        <Empty className="border-0 py-0">
+        <Empty className="border-0 py-20">
           <EmptyHeader>
-            <EmptyDescription>
-              No backends configured. Add one in the server configuration.
-            </EmptyDescription>
+            <EmptyMedia variant="icon">
+              <Server />
+            </EmptyMedia>
+            <EmptyTitle>No backends configured</EmptyTitle>
+            <EmptyDescription>Add one in the server configuration.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       }

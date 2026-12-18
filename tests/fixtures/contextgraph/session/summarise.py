@@ -1,10 +1,9 @@
-from contextgraph import Autonomous, Fields, Spawn
+from _reports import Approval, Summary
 
-
-class Report(Fields):
-    summary: str
-
+from contextgraph import Autonomous, Spawn
 
 node = Autonomous(
-    id="summarise", report=Report, spawn=(Spawn("confirm", blocking=True),)
+    id="summarise",
+    report=Summary,
+    spawn=(Spawn("confirm", blocking=True, report=Approval),),
 )

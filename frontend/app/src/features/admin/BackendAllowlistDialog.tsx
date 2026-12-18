@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { Item } from "@/components/ui/item"
 import { Spinner } from "@/components/ui/spinner"
 import type { DialogProps } from "@/lib/stores/dialogs"
 import { useAdminBackends, useAdminUsers, useSetBackendAllowlist } from "@/lib/api/queries"
@@ -95,20 +96,25 @@ export function BackendAllowlistDialog({
             <DialogBody className="max-h-80">
               <div className="flex flex-col gap-0.5">
                 {filteredUsers.map((u) => (
-                  <label
+                  <Item
                     key={u.id}
-                    className="-mx-2 flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted/50"
+                    variant="row"
+                    size="xs"
+                    className="flex-nowrap"
+                    render={<label />}
                   >
                     <Checkbox
                       aria-label={u.username}
                       checked={checked?.has(u.id) ?? false}
                       onCheckedChange={(isChecked) => toggle(u.id, isChecked)}
                     />
-                    <span className="flex-1 truncate font-medium">{u.username}</span>
+                    <span className="max-w-1/2 shrink-0 truncate font-medium">{u.username}</span>
                     {u.email && (
-                      <span className="truncate text-xs text-muted-foreground">{u.email}</span>
+                      <span className="ml-auto truncate text-xs text-muted-foreground">
+                        {u.email}
+                      </span>
                     )}
-                  </label>
+                  </Item>
                 ))}
                 {filteredUsers.length === 0 && (
                   <p className="py-4 text-center text-sm text-muted-foreground">No users match.</p>

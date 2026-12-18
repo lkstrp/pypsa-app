@@ -12,28 +12,12 @@ import { LoginPage, RegisterPage, SetupPage, VerifyPage } from "@/features/auth"
 import { recordRoute } from "@/lib/evidence"
 import { queryClient } from "@/lib/api/query-client"
 
-const ProjectsListPage = lazy(() => import("@/features/projects/ProjectsListPage"))
+const ProjectsPage = lazy(() => import("@/features/projects/ProjectsPage"))
 const WorkspaceShell = lazy(() => import("@/workspace/WorkspaceShell"))
 const HomeSurface = lazy(() => import("@/features/home").then((m) => ({ default: m.HomeSurface })))
 const AssistantColumn = lazy(() => import("@/features/assistant/AssistantColumn"))
 const NewProjectColumn = lazy(() => import("@/features/assistant/NewProjectColumn"))
 const AdminPage = lazy(() => import("@/features/admin/AdminPage"))
-
-/** The projects page beside the assistant column. */
-function ProjectsWithColumn() {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col bg-ground md:flex-row">
-      <aside className="shrink-0 md:order-2 md:w-1/4 md:max-w-2/5 md:min-w-75">
-        <Suspense fallback={<Spinner />}>
-          <NewProjectColumn />
-        </Suspense>
-      </aside>
-      <div className="min-h-0 min-w-0 flex-1 bg-editor md:order-1">
-        <ProjectsListPage />
-      </div>
-    </div>
-  )
-}
 
 /**
  * The route table, exported for tests — BrowserRouter is the app's own concern.
@@ -53,7 +37,7 @@ export function AppRoutes() {
         <Route path="/setup" element={<SetupPage />} />
         <Route element={<RootLayout />}>
           <Route index element={<Navigate to="/projects" replace />} />
-          <Route path="projects" element={<ProjectsWithColumn />} />
+          <Route path="projects" element={<ProjectsPage column={<NewProjectColumn />} />} />
           <Route
             path="projects/:projectId/*"
             element={
@@ -65,7 +49,7 @@ export function AppRoutes() {
           />
           <Route path="admin" element={<Navigate to="/admin/users" replace />} />
           <Route path="admin/:resource" element={<AdminPage />} />
-          <Route path="*" element={<NotFound />} />
+          <Route path="*" element={<NotFound framed />} />
         </Route>
       </Routes>
     </QueryBoundary>

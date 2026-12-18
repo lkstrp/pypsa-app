@@ -1,0 +1,34 @@
+import { mergeProps } from "@base-ui/react/merge-props"
+import { useRender } from "@base-ui/react/use-render"
+import { cva, type VariantProps } from "class-variance-authority"
+
+import { cn } from "@/lib/utils"
+
+const surfaceVariants = cva("", {
+  variants: {
+    variant: {
+      round: "rounded-lg transition-shadow data-ringed:ring-2 data-ringed:ring-primary",
+      edges: "border-y border-transparent data-overflow:border-border",
+      thumb: "rounded-sm border object-cover",
+      drop: "rounded-sm border-2 border-dashed bg-popover",
+      capture: "rounded-sm shadow-capture-dim",
+    },
+  },
+})
+
+/** The looks no other `ui/` component carries: one variant per look, on any element via `render`. */
+function Surface({
+  className,
+  variant,
+  render,
+  ...props
+}: useRender.ComponentProps<"div"> & VariantProps<typeof surfaceVariants>) {
+  return useRender({
+    defaultTagName: "div",
+    props: mergeProps<"div">({ className: cn(surfaceVariants({ variant }), className) }, props),
+    render,
+    state: { slot: "surface", variant },
+  })
+}
+
+export { Surface }

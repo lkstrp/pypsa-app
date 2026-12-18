@@ -4,7 +4,6 @@
  * Global concerns like run completion notices and dialogs live here so pages
  * stay pure content.
  */
-import { cn } from "@/lib/utils"
 import { Suspense, useEffect, useState } from "react"
 import { Outlet, useLocation } from "react-router"
 import { ExternalLink, X } from "lucide-react"
@@ -85,7 +84,6 @@ export function AppShell() {
   // The project on screen is the freshest recent.
   const projectId = useProjectId()
   const scope = usePageScope()
-  const inWorkspace = projectId !== undefined
   useEffect(() => {
     if (projectId) useShellStore.getState().visitProject(projectId)
   }, [projectId])
@@ -99,7 +97,7 @@ export function AppShell() {
           <div className="flex min-w-0 flex-1 flex-col bg-ground">
             <TitleBar commandBar={<CommandPalette />} />
             <div className="relative flex min-h-0 flex-1 flex-col">
-              <main className={cn("flex min-h-0 flex-1 flex-col", !inWorkspace && "bg-editor")}>
+              <main className="flex min-h-0 flex-1 flex-col">
                 <Suspense fallback={<PageSkeleton />}>
                   <Outlet />
                 </Suspense>

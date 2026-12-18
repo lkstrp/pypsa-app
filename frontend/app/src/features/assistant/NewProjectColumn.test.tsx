@@ -209,7 +209,7 @@ describe("NewProjectColumn", () => {
     http.route("/api/v1/admin/users", { data: [], meta: LIST_META })
     setup("/admin/users", { ...ME, role: "admin" })
 
-    expect(await screen.findByRole("heading", { name: "Administration" })).toBeInTheDocument()
+    expect(await screen.findByRole("tablist", { name: "Resources" })).toBeInTheDocument()
     expect(screen.queryByTestId("assistant-header")).not.toBeInTheDocument()
   })
 })

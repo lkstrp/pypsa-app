@@ -1,4 +1,5 @@
 import {
+  Folder,
   FolderOpen,
   FolderPlus,
   Loader2,
@@ -43,7 +44,7 @@ const COLUMNS: ListColumn<ProjectResponse>[] = [
     value: "description",
     label: "Description",
     className: "hidden md:table-cell",
-    cellClassName: "max-w-xs truncate text-xs text-muted-foreground",
+    cellClassName: "max-w-62.5 truncate text-muted-foreground",
     cell: (p) => p.description || "–",
   },
   {
@@ -51,8 +52,7 @@ const COLUMNS: ListColumn<ProjectResponse>[] = [
     label: "Role",
     hint: "Your role on this project",
     className: "hidden lg:table-cell",
-    cellClassName: "text-sm",
-    cell: (p) => <Badge variant="secondary">{ROLE_LABEL[p.effective_role]}</Badge>,
+    cell: (p) => <Badge variant="outline">{ROLE_LABEL[p.effective_role]}</Badge>,
   },
   createdColumn(),
 ]
@@ -69,7 +69,7 @@ function ModelSelect({ choice }: { choice: ReturnType<typeof useModelChoice> }) 
   if (choice.models.length === 0) return null
   return (
     <>
-      <FieldLabel htmlFor="project-model" className="text-sm">
+      <FieldLabel htmlFor="project-model" className="text-sm text-muted-foreground">
         Model
       </FieldLabel>
       <Select
@@ -78,10 +78,7 @@ function ModelSelect({ choice }: { choice: ReturnType<typeof useModelChoice> }) 
         // Without items the trigger shows the raw id instead of the display name.
         items={choice.models.map((m) => ({ value: m.id, label: m.display_name }))}
       >
-        <SelectTrigger
-          id="project-model"
-          className="min-w-0 flex-1 md:w-44 md:min-w-32 md:max-w-full md:flex-none"
-        >
+        <SelectTrigger id="project-model" chevrons className="min-w-0 max-w-full">
           <SelectValue className="truncate" />
         </SelectTrigger>
         <SelectContent>
@@ -205,6 +202,7 @@ export default function ProjectsListPage() {
           onRowClick={(p) => navigate(`/projects/${p.id}`)}
           rowMenu={projectRowMenu}
           empty={{
+            icon: Folder,
             title: "No projects yet",
             description:
               "A project keeps the networks, runs, reports and chats of one piece of work together.",
