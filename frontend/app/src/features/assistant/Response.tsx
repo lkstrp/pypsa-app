@@ -91,11 +91,7 @@ function Response({ children, className }: ResponseProps) {
   }, [children])
 
   return (
-    <div
-      ref={ref}
-      data-slot="ai-response"
-      className={cn("text-sm leading-relaxed break-words", className)}
-    >
+    <div ref={ref} data-slot="ai-response" className={cn("text-thread break-words", className)}>
       <Streamdown
         parseIncompleteMarkdown
         lineNumbers={false}

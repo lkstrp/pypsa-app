@@ -71,7 +71,7 @@ Three tiers, each built only from the one before:
 
 ## 2. Layout and hierarchy
 
-- Shell: `DevBanner` > the `Rail` beside a column of title bar slot and routed page. The rail, the title bar, the stage background and the assistant column sit on `bg-ground`, a step darker than `bg-editor`. Each pane is a `bg-editor` card with `--radius-surface`; the transparent gaps between panes are the resize handles, `--stage-gap` wide, with a primary line on hover, drag and drop-over (`workspace/stage/Stage.tsx`). Below `md` the stage shows only the default target pane; below `md` the rail gives way to a top-left `MobileMenu`. Every page
+- Shell: `DevBanner` > the `Rail` beside a column of title bar slot and routed page. The rail, the title bar and the stage background sit on `bg-ground`, and the assistant column paints nothing and inherits it, a step darker than `bg-editor`. Each pane is a `bg-editor` card with `--radius-surface`; the transparent gaps between panes are the resize handles, `--stage-gap` wide, with a primary line on hover, drag and drop-over (`workspace/stage/Stage.tsx`). Below `md` the stage shows only the default target pane; below `md` the rail gives way to a top-left `MobileMenu`. Every page
   has the title bar row (`shell/TitleBar.tsx`): the project switcher,
   command bar, undo, redo and On stage on a project, the page title on a global page. On `md` and up the
   assistant column is always there; below `md` the title bar carries the stage/assistant toggle.
@@ -121,15 +121,22 @@ Three tiers, each built only from the one before:
   | Card        | `surface`                                      | `--background`, `--pane-shadow`, `--radius-surface`, overflow hidden. A global page is one filling the stage (`shell-layout`)                                                                                                  |
   | Card        | `pop`                                          | `--card`, `--pop-shadow`, `--radius-surface`. Popover-like content slots share its `--pop-shadow` and `--radius-surface` through the `[data-slot]` block in `src/index.css`; dialog radii are in §3 Overlays (`over-switcher`) |
   | AuthPanel   | (one)                                          | `--muted` right half of the signed-out pages, hidden below `lg`; the large logo inset 96px, `object-contain` (`auth-login`)                                                                                                    |
-  | AuthForm    | (one)                                          | Form column of the signed-out pages: 5px label gap, 10px input indent, page-coloured dark fills, `text-xs` hints (`auth-login`) |
+  | AuthForm    | (one)                                          | Form column of the signed-out pages: 5px label gap, 10px input indent, page-coloured dark fills, `text-xs` hints (`auth-login`)                                                                                                |
   | Tabs        | `pill`                                         | 26px, `0 9px`, `--radius-control`, 12.5px. Inactive muted, active on `--accent`. `data-preview` is italic; `data-more` is the 11px "N more" pill, radius 999, on `--accent` (`shell-tabs`, `global-admin-users`)               |
   | Tabs        | `nav` (vertical)                               | 30px. Active on `--background` with `--pane-shadow`; the list sits on `--ground` (`over-settings-general`)                                                                                                                     |
   | Button      | `dock`                                         | 28x28, `--radius-control`. Hover foreground 8%; current is primary 14% with primary text (`shell-home`)                                                                                                                        |
+  | Button      | `solid`                                        | `--foreground` fill, `--background` text, fades to 85% on hover. The composer's Stop, a filled square in a 30px pill (`asst-working`)                                                                                          |
+  | Button      | `send`                                         | the `default` primary fill that stays at full strength while disabled, so an empty composer's Send does not dim (`asst-idle`)                                                                                                  |
+  | Button      | `link-destructive`                             | destructive text, underlined, no fill, for an action inside an error line (`asst-thread-parts`)                                                                                                                                |
   | Button      | `command`                                      | 380x28, `--radius-control`, `--background`, `--pane-shadow`, `0 9px`, muted placeholder, `Kbd` on the right (`shell-home`)                                                                                                     |
-  | InputGroup  | `composer`                                     | `--radius-dialog`, `12px 10px 8px 14px`, `--card`, `shadow-composer`. Disabled: `--pane-shadow` at opacity .45 (`asst-idle`, `asst-gate`)                                                                                      |
+  | InputGroup  | `composer`                                     | `--radius-dialog`, `12px 10px 8px 14px`, `--card`, `shadow-composer`. Disabled: keeps `--card`, takes `--pane-shadow`; placeholder at opacity .7, the button row at .5 and Send at .45 (`asst-gate`)                           |
   | Item        | `bubble`                                       | `--muted`, radius 16, `7px 12px` (`asst-working`)                                                                                                                                                                              |
+  | ItemMedia   | `tile`                                         | 28x28, radius 8, `--muted` fill, muted-foreground `size-4` glyph; a card's leading icon (`asst-thread-parts` chart reference)                                                                                                  |
   | Item        | `row`                                          | `6px 12px`, gap 9, `--accent` when current (`over-switcher`)                                                                                                                                                                   |
+  | Skeleton    | `ground`                                       | `--foreground` at 9%, radius 6, for bars on the ground (`asst-loading`)                                                                                                                                                        |
+  | EmptyMedia  | `round`                                        | 36px, `rounded-full`, `--foreground` at 7%, muted-foreground `size-4` glyph; the icon of a column empty state (`asst-gone`, `asst-gate`)                                                                                       |
   | ToggleGroup | `segmented`                                    | `--ground`, radius 10, padding 2. Active on `--background` with `--pane-shadow` (`over-account`)                                                                                                                               |
+  | ChoiceMark  | (component)                                    | 14px `aria-hidden` radio (round) or checkbox (rounded square) of an ask row. Checked: primary fill with a check. Unchecked: `--muted-foreground` border (`asst-ask-inline`)                                                    |
   | Toggle      | `chip` (`shape="pill"`)                        | radius 999, 12px, on state on `--accent` (`asst-idle`, `shell-activity`)                                                                                                                                                       |
   | Badge       | `success`, `destructive`, `warning`, `outline` | radius 6px, 11px text (`global-admin-runs`)                                                                                                                                                                                    |
 
@@ -170,8 +177,8 @@ Three tiers, each built only from the one before:
 
 - Structure rule: surface styling (background, border, shadow, ring and radius classes) lives in `ui/`.
   `src/test/structure/surfaces.test.ts` fails on it in any other source file outside `lib/` and `test/`, unless the file is listed in
-  `SURFACE_DEBT`. The list is debt: phase 2 (shell, workspace, stage), phase 3 (assistant) and phase 4 (global
-  pages, shared non-`ui` components) each empty their entries, and an entry whose file is clean fails as stale.
+  `SURFACE_DEBT`. The list is debt: phase 2 (shell, workspace, stage) empties its entries, phases 3 (assistant)
+  and 4 (global pages, shared non-`ui` components) are done, and an entry whose file is clean fails as stale.
   Renderer contents (map, charts, reports) wait on their own issues. The two files with a radius debt, `Stage`
   and `Pane`, carry an `.oxlintrc.json` override of `radius-token` until phase 2. A new screen never adds an
   entry.
@@ -307,7 +314,7 @@ Three tiers, each built only from the one before:
 - Overlays keep the shadcn `tw-animate-css` defaults (`@import "tw-animate-css"` in `src/index.css`).
 - Transitions only on color, opacity, transform, 120 to 200 ms (`transition-colors`,
   `transition-opacity` in `features/assistant/ChatMessage.tsx`). `animate-spin` for spinners, `animate-pulse` for skeletons.
-- Exempt: the reply logo's thinking pulse and closing spin (`features/assistant/ThinkingLogo.tsx`),
+- Exempt: the reply logo's thinking pulse (`features/assistant/ThinkingLogo.tsx`),
   replaced by the static logo and a muted `Thinking…` under `prefers-reduced-motion`.
 
 ## 8. Accessibility and responsive

@@ -113,7 +113,7 @@ function MonitorRunRow({ monitor }: { monitor: MonitorResponse }) {
   const content = (
     <>
       <Play className="size-3 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate font-medium">{monitor.name}</span>
+      <span className="min-w-0 flex-1 truncate font-mono">{monitor.name}</span>
       {status && <RunStatusBadge status={status} />}
       <span className="shrink-0 tabular-nums text-muted-foreground">
         {formatClock(monitor.started_at, monitor.settled_at)}
@@ -131,10 +131,7 @@ function MonitorRunRow({ monitor }: { monitor: MonitorResponse }) {
   }
 
   return (
-    <Link
-      to={tabHref({ kind: "run", runId: monitor.subject_id, projectId })}
-      className={`${ROW_CLASS} hover:bg-accent`}
-    >
+    <Link to={tabHref({ kind: "run", runId: monitor.subject_id, projectId })} className={ROW_CLASS}>
       {content}
       <ChevronRight className="size-3 shrink-0 text-muted-foreground" />
     </Link>
@@ -155,7 +152,7 @@ function MonitorCloneRow({ monitor }: { monitor: MonitorResponse }) {
       ) : (
         <ListChecks className="size-3 shrink-0 text-muted-foreground" />
       )}
-      <span className="min-w-0 flex-1 truncate font-medium">{monitor.name}</span>
+      <span className="min-w-0 flex-1 truncate font-mono">{monitor.name}</span>
       {settled && <span className="shrink-0 text-muted-foreground">{settled}</span>}
       <span className="shrink-0 tabular-nums text-muted-foreground">
         {formatClock(monitor.started_at, monitor.settled_at)}

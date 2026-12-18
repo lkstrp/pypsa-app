@@ -1,5 +1,5 @@
 /** ChatPane tests: ChatPane.turn.test.tsx. */
-import { act, fireEvent, screen, waitFor } from "@testing-library/react"
+import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 import { stubClipboard, type RecordedRequest } from "@/test/query-harness"
@@ -23,7 +23,7 @@ import {
 installChatPaneLifecycle()
 
 describe("ChatPane turn header", () => {
-  it("heads the assistant turn with the logo alone and leaves the user turn bare", async () => {
+  it("leaves a finished assistant turn and the user turn without a logo", async () => {
     setup({
       messages: [
         userMessage("Compare my networks"),
@@ -39,52 +39,22 @@ describe("ChatPane turn header", () => {
     expect(turns.some((t) => t.textContent?.includes("Assistant"))).toBe(false)
     const user = turns.find((t) => t.getAttribute("data-from") === "user")!
     const assistant = turns.find((t) => t.getAttribute("data-from") === "assistant")!
-    expect(assistant.querySelector('[data-slot="logo-bars"]')).not.toBeNull()
+    expect(assistant.querySelector('[data-slot="logo-bars"]')).toBeNull()
     expect(user.querySelector('[data-slot="logo-bars"]')).toBeNull()
-    expect(user.querySelector('[data-slot="ai-message-content"]')).toHaveClass("bg-primary/10")
+    expect(user.querySelector('[data-slot="ai-message-content"]')).toHaveClass("bg-muted")
   })
 })
 
 describe("ChatPane live turn", () => {
-  const logo = () => document.querySelector('[data-slot="thinking-logo"]')!
-
-  it("pulses the logo until the turn has something to show, then spins it once", async () => {
+  it("pulses the logo until the turn has something to show, then drops it", async () => {
     setup({ messages: [streamingMessage] })
     await settled()
     expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy()
 
     act(() => source().emit({ event: "text-delta", message_id: "m2", delta: "Two networks." }))
-    // The text and the spin start together.
     expect(await screen.findByText("Two networks.")).toBeTruthy()
     expect(screen.queryByRole("status", { name: "Thinking" })).toBeNull()
-    expect(logo()).toHaveClass("animate-logo-spin")
-
-    fireEvent.animationEnd(logo())
-    expect(logo()).not.toHaveClass("animate-logo-spin")
-  })
-
-  it("finishes the spin after the turn hands over to its persisted row", async () => {
-    setup({ messages: [streamingMessage] })
-    await settled()
-
-    act(() => {
-      source().emit({ event: "text-delta", message_id: "m2", delta: "Done." })
-      source().emit(
-        settledFrame("m2", "complete", {
-          parts: { version: 1, parts: [{ type: "text", text: "Done." }] },
-        }),
-      )
-    })
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull())
-    expect(await screen.findByText("Done.")).toBeTruthy()
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    })
-
-    // Still mid-spin, a remount would have snapped it to rest.
-    expect(logo()).toHaveClass("animate-logo-spin")
-    fireEvent.animationEnd(logo())
-    expect(logo()).not.toHaveClass("animate-logo-spin")
+    expect(document.querySelector('[data-slot="thinking-logo"]')).toBeNull()
   })
 })
 

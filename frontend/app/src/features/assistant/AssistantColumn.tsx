@@ -1,6 +1,6 @@
 /** The assistant column of a project workspace, scoped to that project's sessions. */
 import { useNavigate } from "react-router"
-import { History, Settings } from "lucide-react"
+import { History, Loader2, MessageSquare, Settings, TriangleAlert } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -17,7 +17,9 @@ import { revealChartRef } from "@/features/boards"
 import { layoutCallbacks } from "@/workspace"
 import { ChatHistoryPopover } from "./ChatHistoryPopover"
 import { ChatPane } from "./ChatPane"
+import { ModelSettingsHint } from "./ModelSettingsHint"
 import { NewChatComposer } from "./NewChatComposer"
+import { PromptInput } from "./PromptInput"
 import { useProject, useSessionView } from "@/lib/api/queries"
 import { modelsTarget } from "@/lib/model-names"
 import { canEdit } from "@/lib/roles"
@@ -35,7 +37,7 @@ const READY: AssistantStatus = { phrase: "ready", busy: false }
 export default function AssistantColumn({ projectId }: { projectId: string }) {
   const choice = useActiveSessions((s) => s.activeSessions[projectId])
   return (
-    <div className="flex h-full min-h-0 flex-col bg-ground text-ground-foreground">
+    <div className="flex h-full min-h-0 flex-col text-ground-foreground">
       <QueryBoundary
         resetKey={`${projectId}:${choice}`}
         className="min-h-0 flex-1"
@@ -54,11 +56,14 @@ function SessionGone({ projectId }: { projectId: string }) {
       <AssistantHeader status={READY} />
       <Empty className="border-0">
         <EmptyHeader>
-          <EmptyTitle>This chat is no longer available</EmptyTitle>
+          <EmptyMedia variant="round">
+            <MessageSquare />
+          </EmptyMedia>
+          <EmptyTitle className="font-semibold">This chat is no longer available</EmptyTitle>
           <EmptyDescription>It may have been deleted.</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button size="sm" onClick={() => startNewChat(projectId)}>
+          <Button variant="outline" onClick={() => startNewChat(projectId)}>
             Start chat
           </Button>
         </EmptyContent>
@@ -69,10 +74,10 @@ function SessionGone({ projectId }: { projectId: string }) {
 
 function ColumnLoading() {
   return (
-    <div className="flex flex-col gap-3 p-4" data-testid="panel-loading">
-      <Skeleton className="h-4 w-48" />
-      <Skeleton className="h-3 w-32 opacity-60" />
-      <Skeleton className="h-3 w-56 opacity-40" />
+    <div className="flex flex-col gap-2.5 px-3.5 pt-3.5" data-testid="panel-loading">
+      <Skeleton variant="ground" className="h-2.5 w-7/10" />
+      <Skeleton variant="ground" className="h-2.5 w-11/12" />
+      <Skeleton variant="ground" className="h-2.5 w-27/50" />
     </div>
   )
 }
@@ -113,7 +118,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
         activeId={active?.id}
         canEdit={canStartSession}
         trigger={
-          <IconButton label="History">
+          <IconButton label="History" variant="muted">
             <History className="size-4" />
           </IconButton>
         }
@@ -124,10 +129,19 @@ function ColumnBody({ projectId }: { projectId: string }) {
   )
 
   // Until the list loads, whether the gate applies is unknown, so neither it nor the history shows.
-  if (gate.kind === "undecided")
+  if (gate.kind === "undecided" || (gate.kind === "none" && activeId === undefined))
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <AssistantHeader status={status} />
+        <AssistantHeader
+          status={status}
+          statusSlot={
+            <Loader2
+              role="status"
+              aria-label="Loading"
+              className="size-3 animate-spin text-ground-muted"
+            />
+          }
+        />
         <ColumnLoading />
       </div>
     )
@@ -140,17 +154,17 @@ function ColumnBody({ projectId }: { projectId: string }) {
         <Empty className="border-0">
           {model && (
             <EmptyHeader>
-              <EmptyMedia variant="icon">
+              <EmptyMedia variant="round">
                 <Settings />
               </EmptyMedia>
-              <EmptyTitle>{model.title}</EmptyTitle>
+              <EmptyTitle className="font-semibold">{model.title}</EmptyTitle>
               <EmptyDescription>{model.description}</EmptyDescription>
             </EmptyHeader>
           )}
           {model?.action && modelManagement && (
             <EmptyContent>
               <Button
-                size="sm"
+                variant="outline"
                 onClick={() => {
                   const target = modelsTarget(modelManagement)
                   if (target.kind === "dialog") openSettings(target.section)
@@ -164,6 +178,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
           {gate.pixi && (
             <EmptyContent>
               <Alert variant="destructive" className="text-left">
+                <TriangleAlert />
                 <AlertTitle>pixi not found</AlertTitle>
                 <AlertDescription>
                   The assistant needs pixi to run workflows.{" "}
@@ -176,6 +191,23 @@ function ColumnBody({ projectId }: { projectId: string }) {
             </EmptyContent>
           )}
         </Empty>
+        <div className="shrink-0 px-2 pt-1.5 pb-2">
+          <PromptInput
+            className="w-full"
+            disabled
+            value=""
+            onChange={() => {}}
+            onSubmit={() => {}}
+            status="ready"
+            onStop={() => {}}
+            placeholder={model ? "No working model yet" : "Assistant unavailable"}
+            hint={
+              model && (
+                <ModelSettingsHint link="Manage models" ask="Ask an admin to enable a model" />
+              )
+            }
+          />
+        </div>
       </div>
     )
   }
@@ -184,9 +216,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
     <div className="flex h-full min-h-0 flex-col">
       <AssistantHeader status={status} action={headerAction} />
       <QueryBoundary resetKey={activeId ?? projectId} className="min-h-0 flex-1">
-        {activeId === undefined ? (
-          <ColumnLoading />
-        ) : activeId ? (
+        {activeId ? (
           <ChatPane key={activeId} sessionId={activeId} projectId={projectId} view={view} />
         ) : (
           <NewChatComposer

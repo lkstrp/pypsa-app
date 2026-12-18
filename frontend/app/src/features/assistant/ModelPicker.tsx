@@ -1,14 +1,12 @@
 /**
- * The model shown with the composer, session-agnostic. A single configured model
- * renders as a plain label, two or more become a searchable Popover + Command
- * picker. `onChange` gets the raw model string. The default-to-null mapping stays
- * with the caller, so the session follows a later change of the instance default.
- * Nothing renders without a value.
+ * The composer's model picker: a plain label for one model, a searchable picker for more.
+ * `onChange` gets the raw model string, so the caller maps the default to null.
  */
 import { useState } from "react"
-import { Check, ChevronDown } from "lucide-react"
+import { Check, ChevronsUpDown } from "lucide-react"
 import { Link } from "react-router"
-import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button-variants"
 import {
   Command,
   CommandEmpty,
@@ -17,14 +15,17 @@ import {
   CommandList,
 } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Separator } from "@/components/ui/separator"
 import { commandScore } from "@/lib/command-score"
 import { modelsTarget, shortNames, splitModelId } from "@/lib/model-names"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/stores/auth"
 import { openSettings } from "@/lib/stores/dialogs"
 
-const footerClass =
-  "block w-full border-t px-3 py-2 text-left text-xs text-muted-foreground hover:bg-list-item-hover hover:text-foreground"
+const footerClass = cn(
+  buttonVariants({ variant: "muted", size: "xs" }),
+  "h-8 w-full justify-start rounded-none px-3",
+)
 
 /** cmdk-style ranking over the full id plus its short name, matching the palette's own filter. */
 function filterModels(
@@ -80,15 +81,12 @@ export function ModelPicker({
     >
       <PopoverTrigger
         title={value}
-        className={cn(
-          "flex h-7 max-w-40 items-center gap-1 rounded-md border border-transparent bg-transparent px-2 text-xs text-muted-foreground outline-hidden hover:bg-list-item-hover focus-visible:ring-2 focus-visible:ring-ring",
-          className,
-        )}
+        render={<Button variant="muted" size="xs" className={cn("max-w-40", className)} />}
       >
         <span className="truncate">{label}</span>
-        <ChevronDown className="size-3.5 shrink-0" />
+        <ChevronsUpDown />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 p-0">
+      <PopoverContent align="end" className="w-64 gap-0 p-0">
         <Command items={filtered} value={query} onValueChange={setQuery}>
           <CommandInput placeholder="Search models…" />
           <CommandList>
@@ -100,6 +98,7 @@ export function ModelPicker({
                 <CommandItem
                   key={id}
                   value={id}
+                  aria-current={id === value ? "true" : undefined}
                   onClick={() => {
                     onChange(id)
                     setOpen(false)
@@ -107,18 +106,23 @@ export function ModelPicker({
                   }}
                 >
                   <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate">{names[id]}</span>
+                    <span className="flex min-w-0 items-baseline gap-1.5">
+                      <span className="truncate">{names[id]}</span>
+                      {isDefault && (
+                        <span className="shrink-0 text-xs text-muted-foreground">default</span>
+                      )}
+                    </span>
                     {prefix && (
                       <span className="truncate text-xs text-muted-foreground">{prefix}</span>
                     )}
                   </div>
-                  {isDefault && <Badge variant="secondary">default</Badge>}
                   {id === value && <Check className="size-4 shrink-0" aria-label="Current model" />}
                 </CommandItem>
               )
             })}
           </CommandList>
         </Command>
+        {target && <Separator />}
         {target &&
           (target.kind === "dialog" ? (
             <button

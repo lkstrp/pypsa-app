@@ -42,7 +42,10 @@ function optionLabel(q: Extract<Question, { kind: "choice" }>, value: string): s
 export function AnswerCards({ answers }: { answers: AnswerPart[] }) {
   const { questions } = useContext(AskContext)
   return (
-    <EmbedCard data-testid="answer-cards" className="flex w-full flex-col divide-y overflow-hidden">
+    <EmbedCard
+      data-testid="answer-cards"
+      className="flex w-fit max-w-11/12 flex-col divide-y self-end overflow-hidden"
+    >
       {answers.map((a) => {
         const q = questions.get(a.question_id)
         const skipped = a.values.length === 0

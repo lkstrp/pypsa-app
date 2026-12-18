@@ -178,6 +178,19 @@ describe("reply logo", () => {
     expect(document.querySelector('[data-slot="thinking-pulse"]')).toBeNull()
   })
 
+  it("shows the logo for a streaming reply with only tool calls, and none once it completes", () => {
+    const calls: MessagePart[] = [
+      { type: "tool-call", id: "t1", name: "read_network", args: {}, summary: "" },
+    ]
+    const { unmount } = renderTurn({ ...streamingTurn, parts: calls })
+    expect(screen.getByRole("status", { name: "Thinking" })).toBeInTheDocument()
+    unmount()
+
+    renderTurn(assistantTurn([...calls, { type: "text", text: "Done." }]))
+    expect(document.querySelector('[data-slot="thinking-logo"]')).toBeNull()
+    expect(document.querySelector('[data-slot="logo-bars"]')).toBeNull()
+  })
+
   it("pulses the dots while thinking", () => {
     renderTurn(streamingTurn)
 
@@ -531,6 +544,15 @@ describe("turn actions", () => {
 
     await waitFor(() => expect(screen.queryByRole("button")).not.toBeInTheDocument())
     expect(document.querySelector('[data-slot="ai-turn-actions"]')).toBeNull()
+  })
+
+  it("stacks an older turn's revealed actions under the next turn", async () => {
+    renderTurn(assistantTurn([{ type: "text", text: "The answer" }]))
+
+    await screen.findByText("The answer")
+    const row = document.querySelector('[data-slot="ai-turn-actions"]')
+    expect(row).toHaveClass("absolute")
+    expect(row?.className).not.toMatch(/(^|\s)z-/)
   })
 })
 

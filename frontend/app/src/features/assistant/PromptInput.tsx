@@ -1,8 +1,8 @@
-import { ArrowUp, Mic, Plus, Square } from "lucide-react"
+import { ArrowUp, Mic, Plus } from "lucide-react"
 import { useEffect, useRef } from "react"
 import type { FormEvent, KeyboardEvent, ReactNode } from "react"
 import { Button } from "@/components/ui/button"
-import { Textarea } from "@/components/ui/textarea"
+import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group"
 import type { OutgoingMessage } from "@/lib/api/queries"
 import { cn } from "@/lib/utils"
 
@@ -20,13 +20,12 @@ interface PromptInputProps {
   modelSlot?: ReactNode
   /** Lets Send fire on empty text, for a turn that carries no words of its own. */
   allowEmpty?: boolean
+  /** A muted 12px line centred under the composer. */
+  hint?: ReactNode
 }
 
 /**
- * Chat composer. A glass box with the textarea on top and a toolbar
- * below: attach/dictate affordances on the left, the model picker and the
- * send button on the right. Enter sends, Shift+Enter breaks the line, and the
- * send button turns into a stop button for as long as a turn is streaming.
+ * Chat composer. Enter sends, Shift+Enter breaks the line, and send becomes stop while streaming.
  */
 function PromptInput({
   onSubmit,
@@ -40,6 +39,7 @@ function PromptInput({
   autoFocus,
   modelSlot,
   allowEmpty = false,
+  hint,
 }: PromptInputProps) {
   const streaming = status === "streaming"
   const canSubmit = !disabled && !streaming && (value.trim().length > 0 || allowEmpty)
@@ -76,61 +76,82 @@ function PromptInput({
 
   return (
     <div className={cn("relative", className)}>
-      <form
-        data-slot="ai-prompt-input"
-        onSubmit={submit}
-        className="flex flex-col gap-1.5 border border-border bg-background/80 p-1.5 shadow-sm backdrop-blur has-[textarea:focus]:border-ring has-[textarea:focus]:ring-2 has-[textarea:focus]:ring-ring"
-      >
-        <Textarea
-          ref={textareaRef}
-          data-slot="ai-prompt-input-textarea"
-          value={value}
-          rows={1}
-          disabled={disabled}
-          placeholder={placeholder}
-          autoFocus={autoFocus}
-          onChange={(event) => onChange(event.target.value)}
-          onKeyDown={handleKeyDown}
-          className="max-h-48 min-h-8 resize-none border-transparent bg-transparent px-2 py-1.5 text-sm focus-visible:border-transparent focus-visible:ring-0 md:text-sm dark:bg-transparent"
-        />
-        <div className="flex items-center gap-1">
-          {/* Visual stubs: the affordances are discoverable before the features
-              behind them (file upload, dictation) are wired up. */}
-          <Button type="button" size="icon" variant="muted" shape="pill" aria-label="Attach">
-            <Plus />
-          </Button>
-          <Button type="button" size="icon" variant="muted" shape="pill" aria-label="Dictate">
-            <Mic />
-          </Button>
-          <div className="ml-auto flex items-center gap-1">
-            {modelSlot}
-            {streaming ? (
+      <form data-slot="ai-prompt-input" onSubmit={submit}>
+        <InputGroup variant="composer">
+          <InputGroupTextarea
+            ref={textareaRef}
+            value={value}
+            rows={1}
+            disabled={disabled}
+            placeholder={placeholder}
+            autoFocus={autoFocus}
+            onChange={(event) => onChange(event.target.value)}
+            onKeyDown={handleKeyDown}
+            className="max-h-48 min-h-5 p-0 text-sm disabled:opacity-100 disabled:placeholder:opacity-70 md:text-sm"
+          />
+          <InputGroupAddon
+            align="block-end"
+            className="mt-3.5 gap-1 p-0 group-has-[textarea:disabled]/input-group:opacity-50"
+          >
+            {/* Visual stubs until file upload and dictation are wired up. */}
+            <Button
+              type="button"
+              size="icon"
+              variant="muted"
+              shape="pill"
+              className="size-6.5"
+              aria-label="Attach"
+            >
+              <Plus />
+            </Button>
+            <div className="ml-auto flex items-center gap-1.5">
+              {modelSlot}
               <Button
-                data-slot="ai-prompt-input-stop"
                 type="button"
                 size="icon"
-                variant="secondary"
+                variant="muted"
                 shape="pill"
-                aria-label="Stop"
-                onClick={onStop}
+                className="size-7.5"
+                aria-label="Dictate"
               >
-                <Square className="fill-current" />
+                <Mic />
               </Button>
-            ) : (
-              <Button
-                data-slot="ai-prompt-input-submit"
-                type="submit"
-                size="icon"
-                aria-label="Send"
-                shape="pill"
-                disabled={!canSubmit}
-              >
-                <ArrowUp />
-              </Button>
-            )}
-          </div>
-        </div>
+              {streaming ? (
+                <Button
+                  data-slot="ai-prompt-input-stop"
+                  type="button"
+                  size="icon"
+                  variant="solid"
+                  shape="pill"
+                  className="size-7.5"
+                  aria-label="Stop"
+                  onClick={onStop}
+                >
+                  <svg viewBox="0 0 24 24" className="size-3.5" aria-hidden="true">
+                    <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />
+                  </svg>
+                </Button>
+              ) : (
+                <span className="flex group-has-[textarea:disabled]/input-group:opacity-45">
+                  <Button
+                    data-slot="ai-prompt-input-submit"
+                    type="submit"
+                    size="icon"
+                    variant="send"
+                    shape="pill"
+                    className="size-7.5"
+                    aria-label="Send"
+                    disabled={!canSubmit}
+                  >
+                    <ArrowUp />
+                  </Button>
+                </span>
+              )}
+            </div>
+          </InputGroupAddon>
+        </InputGroup>
       </form>
+      {hint && <p className="mt-2 text-center text-xs text-muted-foreground">{hint}</p>}
     </div>
   )
 }

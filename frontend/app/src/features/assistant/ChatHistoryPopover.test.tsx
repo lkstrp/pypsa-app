@@ -165,6 +165,22 @@ describe("ChatHistoryPopover", () => {
     )
   })
 
+  it("marks only the current chat row with aria-current", async () => {
+    routes(GROUPED)
+    renderPanel()
+    await ready()
+
+    await openHistory()
+    const listbox = await screen.findByRole("listbox", { name: "Chats" })
+    expect(within(listbox).getByRole("option", { name: /Grid capacity/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    )
+    expect(within(listbox).getByRole("option", { name: /Cost curve/ })).not.toHaveAttribute(
+      "aria-current",
+    )
+  })
+
   it("narrows options by search, and shows No chats match for no hits", async () => {
     routes(TWO)
     renderPanel()

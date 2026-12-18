@@ -1,6 +1,6 @@
 /** The chat-history popover, hand-rolled because the Autocomplete's key handling would swallow a row's overflow menu and rename input. */
 import { type KeyboardEvent, type ReactElement, useMemo, useState } from "react"
-import { Check, Ellipsis, MessageSquare, Pencil, Plus, Trash2 } from "lucide-react"
+import { Check, Ellipsis, MessageSquare, Pencil, Plus, Search, Trash2 } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,7 +10,9 @@ import {
 import { IconButton } from "@/components/icon-button"
 import { RenameInput } from "@/components/rename-input"
 import { Input } from "@/components/ui/input"
+import { Item } from "@/components/ui/item"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Separator } from "@/components/ui/separator"
 import { useUpdateAgentSession } from "@/lib/api/queries"
 import { dayGroupLabel } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -43,7 +45,10 @@ export function ChatHistoryPopover({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
   // Only opening, a search edit or a new activeId drops the pick, a refetched list keeps it.
-  const [pick, setPick] = useState<{ activeId: string | undefined; id: string | undefined }>()
+  const [pick, setPick] = useState<{
+    activeId: string | undefined
+    id: string | undefined
+  }>()
   const highlightedId = pick && pick.activeId === activeId ? pick.id : undefined
   const setHighlightedId = (id: string | undefined) => setPick({ activeId, id })
   const onOpenChange = (next: boolean) => {
@@ -100,9 +105,14 @@ export function ChatHistoryPopover({
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="start" className="w-80 p-0">
-        <div className="p-2 pb-1.5">
+      <PopoverContent align="start" className="w-80 gap-0 p-0">
+        <div className="relative p-2 pb-1.5">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 opacity-50"
+            aria-hidden="true"
+          />
           <Input
+            className="pl-8"
             autoFocus
             aria-label="Search chats"
             aria-activedescendant={highlightedRow ? optionId(highlightedRow.id) : undefined}
@@ -117,17 +127,18 @@ export function ChatHistoryPopover({
         </div>
         {canEdit && (
           <div className="px-1 pb-1">
-            <button
-              type="button"
+            <Item
+              variant="row"
+              render={<button type="button" />}
               onClick={() => {
                 onNewChat()
                 setOpen(false)
               }}
-              className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-sm outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              className="cursor-pointer"
             >
               <Plus className="size-4 shrink-0 text-muted-foreground" />
               New conversation
-            </button>
+            </Item>
           </div>
         )}
         <ul role="listbox" aria-label="Chats" className="max-h-80 overflow-y-auto px-1">
@@ -158,9 +169,8 @@ export function ChatHistoryPopover({
             ))
           )}
         </ul>
-        <div className="border-t border-chrome-border px-2 py-1.5 text-xs text-muted-foreground">
-          All chats ({sessions.length})
-        </div>
+        <Separator />
+        <div className="px-3 py-2 text-xs text-muted-foreground">All chats ({sessions.length})</div>
       </PopoverContent>
     </Popover>
   )
@@ -186,14 +196,17 @@ function HistoryRow({
 
   // Keep the Actions menu mounted during rename, or Base UI's focus-restore races autoFocus and a spurious blur cancels it.
   return (
-    <li
+    <Item
+      variant="row"
+      render={<li />}
       id={optionId(session.id)}
       role="option"
       aria-selected={active}
+      aria-current={active ? "true" : undefined}
+      data-highlighted={highlighted ? "" : undefined}
       onClick={renaming ? undefined : onSelect}
       className={cn(
-        "group/row flex cursor-default items-center gap-1.5 rounded-md px-2 py-1.5 text-sm select-none",
-        highlighted && "bg-muted",
+        "group/row cursor-default flex-nowrap select-none data-highlighted:outline-2 data-highlighted:-outline-offset-2 data-highlighted:outline-ring",
       )}
     >
       {renaming ? (
@@ -216,7 +229,7 @@ function HistoryRow({
         <>
           <MessageSquare className="size-4 shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate">{session.name}</span>
-          {active && <Check className="size-4 shrink-0" aria-label="Active" />}
+          {active && <Check className="ml-auto size-4 shrink-0" aria-label="Active" />}
         </>
       )}
       {canEdit && (
@@ -259,6 +272,6 @@ function HistoryRow({
           </DropdownMenu>
         </span>
       )}
-    </li>
+    </Item>
   )
 }

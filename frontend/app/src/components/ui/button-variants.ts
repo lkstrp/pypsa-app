@@ -13,6 +13,7 @@ export const buttonVariants = cva(
           "bg-clip-border bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
         ghost:
           "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
+        solid: "bg-foreground text-background hover:bg-foreground/85",
         muted:
           "text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
         inverse:
@@ -21,6 +22,10 @@ export const buttonVariants = cva(
           "bg-clip-border bg-destructive/10 text-destructive hover:bg-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30",
         danger: "bg-destructive text-destructive-foreground hover:bg-destructive/85",
         link: "text-primary underline-offset-4 hover:underline",
+        "link-destructive":
+          "text-destructive underline underline-offset-4 hover:text-destructive/80",
+        // The primary action that stays at full strength while it cannot fire yet.
+        send: "bg-primary text-primary-foreground hover:bg-primary/80 disabled:opacity-100",
         dock: "size-7 rounded-(--radius-control) p-0 hover:bg-foreground/8 aria-[current]:bg-primary/14 aria-[current]:text-primary aria-pressed:bg-primary/14 aria-pressed:text-primary data-active:bg-primary/14 data-active:text-primary",
         tile: "border-border border-dashed text-xs font-normal text-muted-foreground hover:bg-muted",
         chip: "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30",

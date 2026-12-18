@@ -57,7 +57,7 @@ export function NewChatComposer({
   )
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-end gap-2 px-3 pb-3">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col justify-end gap-2 px-2 pt-1.5 pb-2">
       <p className="px-1 text-sm text-ground-muted">What should we look at?</p>
       <PromptInput
         className="w-full"
@@ -69,14 +69,16 @@ export function NewChatComposer({
         disabled={sending || noWorkingModel}
         placeholder={noWorkingModel ? "No working model yet" : "Ask about your networks…"}
         modelSlot={
-          <ModelPicker value={pendingModel ?? agentModels[0]} onChange={setPendingModel} />
+          noWorkingModel ? undefined : (
+            <ModelPicker value={pendingModel ?? agentModels[0]} onChange={setPendingModel} />
+          )
+        }
+        hint={
+          noWorkingModel ? (
+            <ModelSettingsHint link="Manage models" ask="Ask an admin to enable a model" />
+          ) : undefined
         }
       />
-      {noWorkingModel && (
-        <p className="text-xs text-ground-muted">
-          <ModelSettingsHint link="Manage models" ask="Ask an admin to enable a model" />
-        </p>
-      )}
     </div>
   )
 }

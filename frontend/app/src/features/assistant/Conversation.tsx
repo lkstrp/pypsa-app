@@ -14,11 +14,9 @@ interface ConversationProps {
 }
 
 /**
- * How far below the viewport's top edge the log end must sit at the very bottom
- * for the reply to count as in view: the log's bottom padding (`p-4`) plus one
- * line of reply text (`text-sm leading-relaxed`).
+ * Log bottom padding (6px) plus one reply line (`text-thread`) for the reply to count as in view.
  */
-const LOG_END_MIN_VISIBLE = 16 + 24
+const LOG_END_MIN_VISIBLE = 6 + 21
 
 /**
  * Follow to the very bottom while the reply's last line stays in view there, else
@@ -67,9 +65,13 @@ function ConversationContent({
   children,
   footer,
 }: ConversationProps & { footer?: ReactNode }) {
+  // A short log sits at the bottom of the column, next to the composer.
   return (
-    <StickToBottom.Content data-slot="ai-conversation-content">
-      <div role="log" className={cn("flex flex-col gap-4 p-4", className)}>
+    <StickToBottom.Content
+      data-slot="ai-conversation-content"
+      className="flex min-h-full flex-col justify-end"
+    >
+      <div role="log" className={cn("flex flex-col gap-4 px-3.5 pt-2 pb-1.5", className)}>
         {children}
       </div>
       {footer}

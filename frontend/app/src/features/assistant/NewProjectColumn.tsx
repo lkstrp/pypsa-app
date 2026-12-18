@@ -14,7 +14,7 @@ export default function NewProjectColumn() {
   return (
     <div
       data-testid="new-project-column"
-      className="flex min-h-0 flex-col bg-ground text-ground-foreground md:h-full"
+      className="flex min-h-0 flex-col text-ground-foreground md:h-full"
     >
       <div className="hidden md:block">
         <AssistantHeader status={sending ? THINKING : READY} />

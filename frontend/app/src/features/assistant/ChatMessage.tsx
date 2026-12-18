@@ -11,6 +11,7 @@ import {
   Unplug,
 } from "lucide-react"
 import { memo, useEffect, useRef, useState } from "react"
+import { cn } from "@/lib/utils"
 import { ModelSettingsHint } from "./ModelSettingsHint"
 import { Message, MessageContent } from "./Message"
 import { Response } from "./Response"
@@ -99,7 +100,7 @@ export const ChatMessage = memo(function ChatMessage({
     const answers = view.parts.flatMap((p) => (p.type === "answer" ? [p] : []))
     return (
       <Message from="user">
-        <div className="group flex max-w-80p flex-col items-end gap-1">
+        <div className="group relative flex w-full flex-col items-start gap-1">
           {answers.length > 0 && <AnswerCards answers={answers} />}
           {text && (
             <MessageContent className="max-w-full whitespace-pre-wrap">{text}</MessageContent>
@@ -116,10 +117,8 @@ export const ChatMessage = memo(function ChatMessage({
 
   return (
     <Message from="assistant">
-      <MessageContent className="group flex flex-col gap-1">
-        <div className="flex items-center gap-2">
-          <ThinkingLogo thinking={thinking} />
-        </div>
+      <MessageContent className="group relative flex flex-col gap-2">
+        {thinking && <ThinkingLogo />}
         {view.parts.map((part, i) => {
           if (part.type === "tool-call") return null
           return (
@@ -133,11 +132,11 @@ export const ChatMessage = memo(function ChatMessage({
         })}
         {view.parts.some((p) => p.type === "compaction") && <CompactionMarker />}
         {view.status === "cancelled" && (
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <CircleStop className="size-3.5" />
-            Stopped
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <CircleStop className="size-3.5 shrink-0" />
+            <span className="grow">Stopped</span>
             {canRegenerate && (
-              <Button variant="outline" size="xs" onClick={() => onRegenerate?.(view.id)}>
+              <Button variant="outline" size="sm" onClick={() => onRegenerate?.(view.id)}>
                 <RotateCw />
                 Retry
               </Button>
@@ -147,7 +146,7 @@ export const ChatMessage = memo(function ChatMessage({
         {view.status === "error" && (
           <div className="flex items-center gap-2 text-xs text-destructive">
             <TriangleAlert className="size-3.5 shrink-0" />
-            {view.error ?? "Something went wrong"}
+            <span className="min-w-0 grow">{view.error ?? "Something went wrong"}</span>
             {view.configError && (
               <ModelSettingsHint
                 link="Check model settings"
@@ -157,12 +156,22 @@ export const ChatMessage = memo(function ChatMessage({
               />
             )}
             {view.budgetRefusal ? (
-              <Button variant="link" size="xs" onClick={() => openSettings("usage")}>
+              <Button
+                variant="link-destructive"
+                size="sm"
+                className="shrink-0"
+                onClick={() => openSettings("usage")}
+              >
                 View usage
               </Button>
             ) : (
               canRegenerate && (
-                <Button variant="outline" size="xs" onClick={() => onRegenerate?.(view.id)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="shrink-0"
+                  onClick={() => onRegenerate?.(view.id)}
+                >
                   <RotateCw />
                   Retry
                 </Button>
@@ -173,9 +182,9 @@ export const ChatMessage = memo(function ChatMessage({
         {view.status === "interrupted" && (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Unplug className="size-3.5 shrink-0" />
-            Interrupted by a server restart
+            <span className="grow">Interrupted by a server restart</span>
             {canRegenerate && (
-              <Button variant="outline" size="xs" onClick={() => onRegenerate?.(view.id)}>
+              <Button variant="outline" size="sm" onClick={() => onRegenerate?.(view.id)}>
                 <RotateCw />
                 Retry
               </Button>
@@ -294,11 +303,15 @@ function TurnActions({
   return (
     <div
       data-slot="ai-turn-actions"
-      className={`flex items-center gap-2 text-2xs text-muted-foreground ${
+      className={cn(
+        "flex items-center gap-1 text-xs text-muted-foreground",
         isLast
-          ? ""
-          : "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
-      }`}
+          ? "-mt-1.5"
+          : // Older turns reveal their actions over the gap below, so they add no height. The 24px row
+            // starts 4px up, which keeps its 16px of icons and text inside the 16px gap. No z-index, so
+            // the next turn paints over the row's last 4px and keeps the clicks there.
+            "pointer-events-none absolute top-full left-0 -translate-y-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+      )}
     >
       {text && (
         <IconButton
@@ -365,7 +378,7 @@ function TurnActions({
       )}
       {view.createdAt && (
         <Tooltip>
-          <TooltipTrigger render={<span />}>
+          <TooltipTrigger render={<span className="ml-auto" />}>
             {format(parseServerDate(view.createdAt), "d MMM, HH:mm")}
           </TooltipTrigger>
           <TooltipContent>
@@ -393,24 +406,36 @@ function PartView({
     case "text":
       return <Response>{hideTrailing ? hideTrailingRef(part.text) : part.text}</Response>
     case "change-card":
-      return <ChangeCard part={part} />
+      return (
+        <div className="my-2">
+          <ChangeCard part={part} />
+        </div>
+      )
     case "report-ref":
       return (
-        <div>
+        <div className="text-xs">
           <ReferenceChip kind="report" id={part.report_id} />
         </div>
       )
     case "chart":
       return <ChatChart part={part} />
     case "chart-ref":
-      return <ChartRefCard part={part} />
+      return (
+        <div className="my-2">
+          <ChartRefCard part={part} />
+        </div>
+      )
     case "layout":
       return <LayoutLines part={part} />
     case "compaction":
       // Rendered once after all other parts, see ChatMessage.
       return null
     case "ask":
-      return <AskCards messageId={messageId} questions={part.questions} />
+      return (
+        <div className="my-2">
+          <AskCards messageId={messageId} questions={part.questions} />
+        </div>
+      )
     case "feedback-draft":
       return <FeedbackDraftCard part={part} />
     case "answer":
