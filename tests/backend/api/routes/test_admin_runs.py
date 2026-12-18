@@ -26,6 +26,7 @@ from pypsa_app.backend.models import (
     RunStatus,
 )
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.users import (
     add_member,
@@ -183,15 +184,9 @@ def test_admin_delete_removes_the_row_even_when_delete_job_raises(
         assert fresh.get(Run, run_id) is None
 
 
-def test_admin_delete_of_an_active_run_fires_the_owners_callback_once(
+def test_admin_delete_of_an_active_run_records_the_owners_callback_once(
     app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pypsa_app.backend.services.runs import callback as callback_module
-
-    calls: list[tuple[str, dict]] = []
-    monkeypatch.setattr(
-        callback_module, "_post", lambda url, payload: calls.append((url, payload))
-    )
     install_fake_backend(FakeComputeBackend())
     run = add_run(db, add_project(db, add_user(db)), RunStatus.RUNNING)
     run.callback_url = "https://example.invalid/hook"
@@ -201,12 +196,14 @@ def test_admin_delete_of_an_active_run_fires_the_owners_callback_once(
     res = TestClient(app).delete(f"/admin/runs/{run_id}")
 
     assert res.status_code == 200
-    assert calls == [
+    rows = outbox_for(db, run_id)
+    assert [(row.url, row.payload["data"]) for row in rows] == [
         (
             "https://example.invalid/hook",
             {"run_id": str(run_id), "status": "CANCELLED"},
         )
     ]
+    assert len(open_callback_jobs(db, run_id)) == 1
 
 
 def test_admin_delete_unknown_run_is_404(app: FastAPI) -> None:

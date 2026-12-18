@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.services.metering.compute import meter_spec, record_run_samples
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
-from pypsa_app.backend.services.runs.callback import send_pending
 from pypsa_app.backend.services.runs.compute.kinds.base import UsageSource
 from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.settings import settings
@@ -95,8 +94,6 @@ async def _enforce_wallet(db: Session, run: Run, warning: SoftWarning) -> None:
     if settings.billing.enabled and run.user_id is not None:
         for settled in enforce_wallet(db, run.user_id, warning):
             await stop_job(settled.run_id)
-            if settled.callback is not None:
-                send_pending(settled.callback)
 
 
 async def _record_usage(

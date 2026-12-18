@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import ComputeBackendRow, Run, RunStatus
 from pypsa_app.backend.services.runs.backends_file import load_backends_file
-from pypsa_app.backend.services.runs.callback import PendingCallback
 from pypsa_app.backend.services.runs.compute.kinds.base import BackendSpec
 from pypsa_app.backend.services.runs.compute.kinds.local import RESERVED_LOCAL_NAME
 from pypsa_app.backend.services.runs.compute.kinds.registry import (
@@ -78,9 +77,8 @@ def load_configured_backends(db: Session) -> list[ComputeBackendRow]:
 
 
 class OrphanedRuns(NamedTuple):
-    """What `fail_orphaned_runs` leaves for the caller to send after commit."""
+    """What `fail_orphaned_runs` leaves for the caller to stop after commit."""
 
-    callbacks: list[PendingCallback]
     # Every settled run, a QUEUED one may have a job if its worker died early.
     stop_ids: list[uuid.UUID]
 
@@ -98,7 +96,7 @@ def fail_orphaned_runs(db: Session) -> OrphanedRuns:
             Run.status.in_((RunStatus.QUEUED, RunStatus.RUNNING)),
         )
     ).all()
-    outcome = OrphanedRuns(callbacks=[], stop_ids=[])
+    outcome = OrphanedRuns(stop_ids=[])
     for run_id, kind_name, backend_name in orphans:
         kind = kind_for(kind_name)
         if kind is None:
@@ -113,8 +111,6 @@ def fail_orphaned_runs(db: Session) -> OrphanedRuns:
         won = kind.on_orphan(db, run) if run is not None else None
         if won is None:
             continue
-        if won.callback is not None:
-            outcome.callbacks.append(won.callback)
         outcome.stop_ids.append(run_id)
     db.commit()
     if outcome.stop_ids:

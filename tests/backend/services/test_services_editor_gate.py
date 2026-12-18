@@ -202,7 +202,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         OWNER,
     ),
     "delete.delete_project": (
-        lambda s, a: delete.delete_project(s.db, a, add_task=lambda *_a, **_k: None),
+        lambda s, a: delete.delete_project(s.db, a),
         OWNER,
     ),
     "ingest.stage_upload_file": (
@@ -280,9 +280,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
     ),
     "control.cancel_run": (lambda s, a: control.cancel_run(s.db, a, s.run()), EDITOR),
     "control.cancel_and_follow_up": (
-        lambda s, a: control.cancel_and_follow_up(
-            s.db, a, s.run(), add_task=lambda *_a, **_k: None
-        ),
+        lambda s, a: control.cancel_and_follow_up(s.db, a, s.run()),
         EDITOR,
     ),
     "control.cancel_session_run": (
@@ -290,9 +288,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         EDITOR,
     ),
     "control.delete_run": (
-        lambda s, a: control.delete_run(
-            s.db, a, s.run(), add_task=lambda *_a, **_k: None
-        ),
+        lambda s, a: control.delete_run(s.db, a, s.run()),
         EDITOR,
     ),
     "dispatch.dispatch_run": (

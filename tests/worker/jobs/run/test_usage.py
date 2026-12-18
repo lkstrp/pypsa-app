@@ -36,6 +36,7 @@ from pypsa_app.worker.jobs.run import (
 )
 from runner import _control as control
 from runner._models import JobStatusResponse, UsageSample
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
 from tests.support.timing import FakeClock, fast_timing
@@ -290,6 +291,28 @@ async def test_a_hard_wallet_overdrawn_by_a_sample_cancels_the_users_runs(
     for row in (db.get(Run, run.id), db.get(Run, sibling.id)):
         assert row.status is RunStatus.CANCELLED
         assert row.status_reason == REASON_BUDGET
+
+
+async def test_a_budget_cancel_writes_one_callback_per_settled_run_with_a_url(
+    db: Session,
+) -> None:
+    run, sibling, _ = _overdraw_setup(db, hard=True)
+    hooked = _queued_run(
+        db,
+        _project(db),
+        run.backend,
+        user_id=run.user_id,
+        callback_url="http://listener.invalid/hook",
+    )
+
+    await _execute(run)
+
+    assert [r.payload["data"]["status"] for r in outbox_for(db, hooked.id)] == [
+        "CANCELLED"
+    ]
+    assert len(open_callback_jobs(db, hooked.id)) == 1
+    assert outbox_for(db, sibling.id) == []
+    assert outbox_for(db, run.id) == []
 
 
 async def test_a_budget_cancel_stops_the_backend_job_of_a_settled_run(

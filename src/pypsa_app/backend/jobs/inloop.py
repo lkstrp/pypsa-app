@@ -14,6 +14,12 @@ class JobRef(Protocol):
     """The part of a claimed worker job a runner reads, without importing the model."""
 
     @property
+    def id(self) -> uuid.UUID: ...
+
+    @property
+    def attempts(self) -> int: ...
+
+    @property
     def ref_id(self) -> uuid.UUID: ...
 
 

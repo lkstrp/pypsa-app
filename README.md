@@ -55,7 +55,7 @@ refused. The data directory and database are private to your user (0700 and 0600
 
 Contributors working on the assistant or project context run `make local` instead: the same local
 mode with reload and the vite dev server, no Docker. See
-[docs/dev/development.md](docs/dev/development.md#developer-loop).
+[CONTRIBUTING.md](CONTRIBUTING.md#developer-loop).
 
 ## Documentation
 

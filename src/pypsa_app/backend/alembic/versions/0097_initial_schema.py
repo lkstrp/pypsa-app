@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0096
+Revision ID: 0097
 Revises:
-Create Date: 2026-12-15 11:16:04.084345
+Create Date: 2026-12-17 11:25:41.734529
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0096"
+revision: str = "0097"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -46,6 +46,30 @@ def upgrade() -> None:
             unique=True,
             sqlite_where=sa.text("is_default = 1"),
             postgresql_where=sa.text("is_default"),
+        )
+
+    op.create_table(
+        "callbacks",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("run_id", sa.Uuid(), nullable=False),
+        sa.Column("url", sa.String(length=512), nullable=False),
+        sa.Column("payload", sa.JSON(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(),
+            server_default=sa.text("(CURRENT_TIMESTAMP)"),
+            nullable=False,
+        ),
+        sa.Column("attempts", sa.Integer(), server_default="0", nullable=False),
+        sa.Column("sent_at", sa.TIMESTAMP(), nullable=True),
+        sa.Column("failed_at", sa.TIMESTAMP(), nullable=True),
+        sa.Column("last_status", sa.Integer(), nullable=True),
+        sa.Column("last_error", sa.Text(), nullable=True),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    with op.batch_alter_table("callbacks", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_callbacks_run_id"), ["run_id"], unique=False
         )
 
     op.create_table(

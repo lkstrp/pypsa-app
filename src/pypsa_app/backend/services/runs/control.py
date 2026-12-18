@@ -26,7 +26,6 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.boards.rows import drop_board
-from pypsa_app.backend.services.runs.callback import send_async, send_pending
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES, transition
 from pypsa_app.backend.services.runs.storage import delete_run_storage
@@ -34,13 +33,11 @@ from pypsa_app.backend.workdir.paths import project_dir
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Callable
 
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import User
     from pypsa_app.backend.services.access.policy import Access
-    from pypsa_app.backend.services.runs.callback import PendingCallback
 
 logger = logging.getLogger(__name__)
 
@@ -113,7 +110,6 @@ class _Target(NamedTuple):
 
 
 class CancelOutcome(NamedTuple):
-    callback: PendingCallback | None
     # False when the worker holds the run and settles the row itself.
     settled: bool
 
@@ -129,7 +125,7 @@ def cancel_run(db: Session, access: Access, run: Run) -> CancelOutcome | None:
     target = queue.request_cancel(db, "run", run.id)
     if target.held:
         db.commit()
-        return CancelOutcome(None, settled=False)
+        return CancelOutcome(settled=False)
     won = transition(db, run.id, RunStatus.CANCELLED)
     if won is not None:
         # ``wake`` reuses an open stop job, so a repeated cancel adds none.
@@ -137,27 +133,16 @@ def cancel_run(db: Session, access: Access, run: Run) -> CancelOutcome | None:
     db.commit()
     if won is None:
         return None
-    return CancelOutcome(won.callback, settled=True)
+    return CancelOutcome(settled=True)
 
 
-def schedule_callback(
-    add_task: Callable[..., object], pending: PendingCallback | None
-) -> None:
-    """Queue a settled run's completion callback, the one seam routes queue it by."""
-    if pending is not None:
-        add_task(send_pending, pending)
-
-
-def cancel_and_follow_up(
-    db: Session, access: Access, run: Run, *, add_task: Callable[..., object]
-) -> MessageResponse:
-    """Cancel the run and queue its callback once it is settled."""
+def cancel_and_follow_up(db: Session, access: Access, run: Run) -> MessageResponse:
+    """Cancel the run and say whether it settled, was already done or is pending."""
     outcome = cancel_run(db, access, run)
     if outcome is None:
         return MessageResponse(message="Run already finished")
     if not outcome.settled:
         return MessageResponse(message="Run cancellation requested")
-    schedule_callback(add_task, outcome.callback)
     return MessageResponse(message="Run cancelled")
 
 
@@ -175,30 +160,22 @@ def cancel_session_run(
     return cancel_run(db, access, run)
 
 
-class _Settled(NamedTuple):
-    target: _Target | None
-    # None without a callback_url, for a terminal run, or when another writer won.
-    callback: PendingCallback | None
-
-
-def _settle_for_delete(db: Session, run: Run) -> _Settled:
+def _settle_for_delete(db: Session, run: Run) -> _Target | None:
     """The DB half before the backend call: settle an active run CANCELLED, revoke
     its store token and load the backend and workdir.
 
     The token goes first, so a row kept for a retried delete grants no store writes.
+    The CANCELLED callback is in the outbox once this commits.
     """
-    callback = None
     if run.status not in TERMINAL_STATUSES:
-        won = transition(db, run.id, RunStatus.CANCELLED)
+        transition(db, run.id, RunStatus.CANCELLED)
         db.commit()
-        if won is not None:
-            callback = won.callback
     if run.store_token_hash is not None:
         run.store_token_hash = None
         db.commit()
     if run.project is None or run.backend is None:
-        return _Settled(None, callback)
-    return _Settled(_Target(run.backend, str(project_dir(run.project))), callback)
+        return None
+    return _Target(run.backend, str(project_dir(run.project)))
 
 
 def _remove_row(db: Session, run: Run) -> None:
@@ -208,65 +185,53 @@ def _remove_row(db: Session, run: Run) -> None:
     db.commit()
 
 
-async def release_run(
-    db: Session, run: Run, *, add_task: Callable[..., object]
-) -> None:
-    """Settle an active run CANCELLED, queue its callback, remove its job and logs.
+async def release_run(db: Session, run: Run) -> None:
+    """Settle an active run CANCELLED, remove its job and logs.
 
-    The job removal is best-effort: a project delete goes ahead whatever the backend
+    The job removal is best-effort, so a project delete goes ahead whatever the backend
     answers.
     """
-    settled = await run_in_threadpool(_settle_for_delete, db, run)
-    schedule_callback(add_task, settled.callback)
+    target = await run_in_threadpool(_settle_for_delete, db, run)
     run_id = run.id
 
-    await _best_effort_backend_delete(run_id, settled.target)
+    await _best_effort_backend_delete(run_id, target)
     await run_in_threadpool(delete_run_storage, run_id)
 
 
-async def _delete_run(
-    db: Session, run: Run, *, add_task: Callable[..., object], force: bool
-) -> MessageResponse:
+async def _delete_run(db: Session, run: Run, *, force: bool) -> MessageResponse:
     """Settle the run, remove its job, logs and row.
 
     When the backend cannot remove the job, the row and logs stay so a second delete
-    retries the stop, and the CANCELLED callback goes out before the error since the
-    response's background tasks never run. ``force`` removes the row regardless.
+    retries the stop. ``force`` removes the row regardless. The CANCELLED callback is
+    already in the outbox either way.
     """
-    settled = await run_in_threadpool(_settle_for_delete, db, run)
+    target = await run_in_threadpool(_settle_for_delete, db, run)
     run_id = run.id
     try:
-        await _backend_delete(run_id, settled.target)
+        await _backend_delete(run_id, target)
     except UnavailableError:
         if not force:
-            if settled.callback is not None:
-                await send_async(settled.callback)
             raise
         logger.warning("Removing run %s with its job left behind", run_id)
-    schedule_callback(add_task, settled.callback)
     await run_in_threadpool(delete_run_storage, run_id)
     await run_in_threadpool(_remove_row, db, run)
     return MessageResponse(message="Run removed")
 
 
-async def delete_run(
-    db: Session, access: Access, run: Run, *, add_task: Callable[..., object]
-) -> MessageResponse:
+async def delete_run(db: Session, access: Access, run: Run) -> MessageResponse:
     """`_delete_run` for an editor of the run's project, refused while the backend
     cannot remove the job.
     """
     require(access, ProjectRole.EDITOR)
-    return await _delete_run(db, run, add_task=add_task, force=False)
+    return await _delete_run(db, run, force=False)
 
 
-async def admin_delete_run(
-    db: Session, admin: User, run: Run, *, add_task: Callable[..., object]
-) -> MessageResponse:
+async def admin_delete_run(db: Session, admin: User, run: Run) -> MessageResponse:
     """Delete any run on an admin's behalf, even when its backend cannot remove the
     job; the route's access ladder audited it.
     """
     run_id = run.id
-    response = await _delete_run(db, run, add_task=add_task, force=True)
+    response = await _delete_run(db, run, force=True)
     logger.info("Run deleted by admin: %s by %s", run_id, admin.username)
     return response
 
@@ -279,6 +244,5 @@ __all__ = [
     "cancel_session_run",
     "delete_run",
     "release_run",
-    "schedule_callback",
     "stop_job",
 ]

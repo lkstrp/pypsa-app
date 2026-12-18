@@ -115,7 +115,7 @@ while a run stays QUEUED and retries every 10 s.
 A worker claims only the capacities in `PYPSA_APP_RUNS_WORKER_KINDS` (default `run,task,turn,io`), at most `PYPSA_APP_RUNS_WORKER_RUNS` runs
 and `PYPSA_APP_RUNS_WORKER_TASKS` short `task` jobs at once (default 2 each; 0 never claims that kind);
 `PYPSA_APP_RUNS_WORKER_TURNS` caps assistant turns and `PYPSA_APP_RUNS_WORKER_IO` (default 8) the
-backend stops of cancelled runs. A worker claiming `run` or `task` must also claim `io`, with `PYPSA_APP_RUNS_WORKER_IO` above 0. A project has at most one
+backend stops of cancelled runs and run callbacks. A worker claiming `run` or `task` must also claim `io`, with `PYPSA_APP_RUNS_WORKER_IO` above 0. A project has at most one
 live job: a second run, or a workflow clone, on the same project waits QUEUED.
 
 Compute backends themselves (`compose/backends.yaml`, `slurm-ssh`) are covered in
@@ -179,3 +179,22 @@ curl -X POST http://localhost:8000/api/v1/runs/ \
   -H "Content-Type: application/json" \
   -d '{"project_id": "<project-uuid>", "configfile": "config/test/config.validator.yaml", "backend_id": "<backend-uuid>"}'
 ```
+
+### Run callbacks
+
+A run created with a `callback_url` gets a POST when it settles, with a 5 s timeout and no
+redirects followed:
+
+```json
+{"type": "run.settled", "timestamp": "<ISO 8601 settle time>", "data": {"run_id": "...", "status": "..."}}
+```
+
+Headers are `webhook-id`, stable across retries, and `webhook-timestamp`, the unix seconds of the
+attempt. Delivery is at-least-once, so receivers deduplicate on `webhook-id`. There is no signing
+yet.
+
+A 2xx ends delivery, and so does a 410, as a final refusal. Every other status, including 3xx and
+other 4xx, and every network error retries with a backoff of 30 s doubling to a 5 h cap. A 429 or
+503 with `Retry-After` (seconds or an HTTP date) sets the next attempt to that time, clamped to the
+cap. After 12 retries (13 POSTs, about 19 h) the callback is marked failed. The callback host must
+match the allowed callback domains setting.

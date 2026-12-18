@@ -28,7 +28,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.runs import control, tokens
 from pypsa_app.backend.services.runs.compute import resolve
 from pypsa_app.worker.jobs import CARRIER
-from tests.support.callbacks import TaskQueue, record_callbacks
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
 from tests.support.users import editor_access
@@ -113,7 +113,7 @@ async def test_cancel_running_settles_the_row_and_stops_the_job_only(
     outcome = control.cancel_run(db, editor_access(run.project), run)
 
     assert outcome is not None
-    assert outcome.callback is not None
+    assert len(outbox_for(db, run.id)) == 1
     row = _load(run.id)
     assert row.status == RunStatus.CANCELLED
     assert row.status_reason is None
@@ -168,17 +168,10 @@ def test_cancel_and_follow_up_schedules_nothing_when_the_transition_is_lost(
         assert row is not None
         row.status = RunStatus.FAILED
         other.commit()
-    scheduled: list[tuple[object, ...]] = []
 
-    response = control.cancel_and_follow_up(
-        db,
-        editor_access(run.project),
-        run,
-        add_task=lambda *args, **kwargs: scheduled.append(args),
-    )
+    response = control.cancel_and_follow_up(db, editor_access(run.project), run)
 
     assert response.message == "Run already finished"
-    assert scheduled == []
     assert _open_stops(run.id) == []
 
 
@@ -187,18 +180,11 @@ def test_cancel_and_follow_up_enqueues_the_stop_after_a_won_cancel(
 ) -> None:
     install_fake_backend(FakeComputeBackend())
     run = _local_run(db)
-    scheduled: list[tuple[object, ...]] = []
 
-    control.cancel_and_follow_up(
-        db,
-        editor_access(run.project),
-        run,
-        add_task=lambda *args, **kwargs: scheduled.append(args),
-    )
+    control.cancel_and_follow_up(db, editor_access(run.project), run)
 
     assert _load(run.id).status == RunStatus.CANCELLED
     _assert_one_open_stop(run.id)
-    assert scheduled == []
 
 
 def test_a_repeated_cancel_keeps_one_open_stop(
@@ -249,9 +235,7 @@ async def test_delete_run_in_local_mode_fires_the_backend_delete(
     run = _local_run(db)
     run_id = run.id
 
-    await control.delete_run(
-        db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
-    )
+    await control.delete_run(db, editor_access(run.project), run)
 
     assert fake.deleted == [str(run_id)]
 
@@ -273,32 +257,28 @@ async def test_delete_run_keeps_the_row_when_the_backend_delete_fails(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
-    recorder = record_callbacks()
     run = _local_run(db)
     run.callback_url = "https://example.invalid/hook"
     db.commit()
     run_id = run.id
-    tasks = TaskQueue()
 
     with pytest.raises(UnavailableError):
-        await control.delete_run(
-            db, editor_access(run.project), run, add_task=tasks.add_task
-        )
+        await control.delete_run(db, editor_access(run.project), run)
 
     assert _load(run_id).status == RunStatus.CANCELLED
-    assert [pending.payload for pending in recorder.awaited] == [
+    rows = outbox_for(db, run_id)
+    assert [row.payload["data"] for row in rows] == [
         {"run_id": str(run_id), "status": "CANCELLED"}
     ]
+    assert len(open_callback_jobs(db, run_id)) == 1
 
     fake.error = None
-    await control.delete_run(
-        db, editor_access(run.project), run, add_task=tasks.add_task
-    )
-    await tasks.run()
+    await control.delete_run(db, editor_access(run.project), run)
 
     assert fake.deleted == [str(run_id)]
     assert db.get(Run, run_id) is None
-    assert recorder.sent == []
+    # The retried delete settles nothing again.
+    assert len(outbox_for(db, run_id)) == 1
 
 
 async def test_delete_run_counts_a_job_already_gone_as_removed(
@@ -308,9 +288,7 @@ async def test_delete_run_counts_a_job_already_gone_as_removed(
     run = _local_run(db)
     run_id = run.id
 
-    await control.delete_run(
-        db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
-    )
+    await control.delete_run(db, editor_access(run.project), run)
 
     assert db.get(Run, run_id) is None
 
@@ -321,7 +299,7 @@ async def test_release_run_goes_ahead_when_the_backend_delete_fails(
     install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
     run = _local_run(db)
 
-    await control.release_run(db, run, add_task=lambda *_a, **_k: None)
+    await control.release_run(db, run)
 
     assert _load(run.id).status == RunStatus.CANCELLED
 
@@ -333,9 +311,7 @@ async def test_delete_run_settles_an_active_run_cancelled_and_closes_its_job(
     run = _local_run(db)
     run_id = run.id
 
-    await control.delete_run(
-        db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
-    )
+    await control.delete_run(db, editor_access(run.project), run)
 
     assert db.get(Run, run_id) is None
     assert queue.open_job(db, "run", run_id) is None
@@ -348,7 +324,7 @@ async def test_release_run_settles_an_active_run_and_leaves_the_row(
     run = _local_run(db)
     run_id = run.id
 
-    await control.release_run(db, run, add_task=lambda *_a, **_k: None)
+    await control.release_run(db, run)
 
     assert fake.deleted == [str(run_id)]
     row = db.get(Run, run_id)
@@ -356,25 +332,24 @@ async def test_release_run_settles_an_active_run_and_leaves_the_row(
     assert row.status == RunStatus.CANCELLED
 
 
-async def test_delete_run_sends_the_cancelled_callback_of_an_active_run(
+async def test_delete_run_records_the_cancelled_callback_of_an_active_run(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_fake_backend(FakeComputeBackend())
-    recorder = record_callbacks()
     run = _local_run(db)
     run.callback_url = "https://example.invalid/hook"
     db.commit()
     run_id = run.id
-    tasks = TaskQueue()
 
-    await control.delete_run(
-        db, editor_access(run.project), run, add_task=tasks.add_task
-    )
-    await tasks.run()
+    await control.delete_run(db, editor_access(run.project), run)
 
-    assert [pending.payload for pending in recorder.sent] == [
+    # The row outlives the deleted run.
+    assert db.get(Run, run_id) is None
+    rows = outbox_for(db, run_id)
+    assert [row.payload["data"] for row in rows] == [
         {"run_id": str(run_id), "status": "CANCELLED"}
     ]
+    assert len(open_callback_jobs(db, run_id)) == 1
 
 
 async def test_release_run_leaves_a_terminal_run_as_it_was(
@@ -386,7 +361,7 @@ async def test_release_run_leaves_a_terminal_run_as_it_was(
     assert queue.mark_done(db, "run", run.id)
     db.commit()
 
-    await control.release_run(db, run, add_task=lambda *_a, **_k: None)
+    await control.release_run(db, run)
 
     row = _load(run.id)
     assert row.status == RunStatus.FAILED
@@ -405,53 +380,45 @@ async def test_release_run_loses_to_a_terminal_write_from_another_session(
         row.status_reason = "boom"
         other.commit()
 
-    await control.release_run(db, run, add_task=lambda *_a, **_k: None)
+    await control.release_run(db, run)
 
     row = _load(run.id)
     assert row.status == RunStatus.FAILED
     assert row.status_reason == "boom"
 
 
-async def test_delete_of_a_terminal_run_sends_no_callback(
+async def test_delete_of_a_terminal_run_records_no_callback(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_fake_backend(FakeComputeBackend())
-    recorder = record_callbacks()
     run = _local_run(db, RunStatus.COMPLETED)
     run.callback_url = "https://example.invalid/hook"
     assert queue.mark_done(db, "run", run.id)
     db.commit()
-    tasks = TaskQueue()
+    run_id = run.id
 
-    await control.delete_run(
-        db, editor_access(run.project), run, add_task=tasks.add_task
-    )
-    await tasks.run()
+    await control.delete_run(db, editor_access(run.project), run)
 
-    assert recorder.sent == []
+    assert outbox_for(db, run_id) == []
 
 
-async def test_delete_that_loses_the_settle_race_sends_no_callback(
+async def test_delete_that_loses_the_settle_race_records_no_callback(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_fake_backend(FakeComputeBackend())
-    recorder = record_callbacks()
     run = _local_run(db)
     run.callback_url = "https://example.invalid/hook"
     db.commit()
+    run_id = run.id
     with new_session() as other:
         row = other.get(Run, run.id)
         assert row is not None
         row.status = RunStatus.FAILED
         other.commit()
-    tasks = TaskQueue()
 
-    await control.delete_run(
-        db, editor_access(run.project), run, add_task=tasks.add_task
-    )
-    await tasks.run()
+    await control.delete_run(db, editor_access(run.project), run)
 
-    assert recorder.sent == []
+    assert outbox_for(db, run_id) == []
 
 
 async def test_stop_job_asks_the_backend_in_server_mode(
@@ -507,20 +474,15 @@ def test_cancel_of_an_unclaimed_queued_run_settles_it_and_enqueues_the_stop(
     run = _local_run(db, RunStatus.QUEUED)
     run.callback_url = "https://example.invalid/hook"
     db.commit()
-    scheduled: list[tuple[object, ...]] = []
 
-    response = control.cancel_and_follow_up(
-        db,
-        editor_access(run.project),
-        run,
-        add_task=lambda *args, **kwargs: scheduled.append(args),
-    )
+    response = control.cancel_and_follow_up(db, editor_access(run.project), run)
 
     assert response.message == "Run cancelled"
     assert _load(run.id).status == RunStatus.CANCELLED
     assert queue.open_job(db, "run", run.id) is None
     _assert_one_open_stop(run.id)
-    assert [task[0] for task in scheduled] == [control.send_pending]
+    assert len(outbox_for(db, run.id)) == 1
+    assert len(open_callback_jobs(db, run.id)) == 1
 
 
 def test_cancel_of_a_held_run_only_flags_the_job(
@@ -531,17 +493,11 @@ def test_cancel_of_a_held_run_only_flags_the_job(
     run.callback_url = "https://example.invalid/hook"
     db.commit()
     _hold(db, run)
-    scheduled: list[tuple[object, ...]] = []
 
-    response = control.cancel_and_follow_up(
-        db,
-        editor_access(run.project),
-        run,
-        add_task=lambda *args, **kwargs: scheduled.append(args),
-    )
+    response = control.cancel_and_follow_up(db, editor_access(run.project), run)
 
     assert response.message == "Run cancellation requested"
-    assert scheduled == []
+    assert outbox_for(db, run.id) == []
     assert fake.cancelled == []
     assert _load(run.id).status == RunStatus.RUNNING
     job = queue.open_job(db, "run", run.id)
@@ -549,7 +505,7 @@ def test_cancel_of_a_held_run_only_flags_the_job(
     assert job.cancel_requested is True
     assert _open_stops(run.id) == []
     outcome = control.cancel_run(db, editor_access(run.project), run)
-    assert outcome == control.CancelOutcome(None, settled=False)
+    assert outcome == control.CancelOutcome(settled=False)
 
 
 def test_cancel_of_a_run_with_an_expired_lease_settles_it(
@@ -577,17 +533,10 @@ def test_cancel_of_a_terminal_run_is_a_no_op(
     run = _local_run(db, RunStatus.COMPLETED)
     assert queue.mark_done(db, "run", run.id)
     db.commit()
-    scheduled: list[tuple[object, ...]] = []
 
-    response = control.cancel_and_follow_up(
-        db,
-        editor_access(run.project),
-        run,
-        add_task=lambda *args, **kwargs: scheduled.append(args),
-    )
+    response = control.cancel_and_follow_up(db, editor_access(run.project), run)
 
     assert response.message == "Run already finished"
-    assert scheduled == []
     assert fake.cancelled == []
     assert _load(run.id).status == RunStatus.COMPLETED
 
@@ -651,9 +600,7 @@ async def test_delete_run_deletes_its_board_rows_and_only_its_own(
     db.commit()
     kept = str(other.id)
 
-    await control.delete_run(
-        db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
-    )
+    await control.delete_run(db, editor_access(run.project), run)
 
     db.expire_all()
     assert sorted(
@@ -671,9 +618,7 @@ async def test_delete_run_revokes_the_store_token_of_a_retained_run(
     db.commit()
 
     with pytest.raises(UnavailableError):
-        await control.delete_run(
-            db, editor_access(run.project), run, add_task=lambda *_a, **_k: None
-        )
+        await control.delete_run(db, editor_access(run.project), run)
 
     with new_session() as fresh:
         assert fresh.get(Run, run.id) is not None

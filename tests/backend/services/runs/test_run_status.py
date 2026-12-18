@@ -6,6 +6,7 @@ without writing a terminal.
 """
 
 import uuid
+from datetime import UTC
 
 import pytest
 from sqlalchemy import select
@@ -20,6 +21,7 @@ from pypsa_app.backend.services.runs.status import (
     transition,
 )
 from runner._models import JobStatusResponse
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.study import study_of
 
 
@@ -339,3 +341,62 @@ def test_losing_transition_of_a_study_run_enqueues_no_settle_job(
 
     assert lost is None
     assert _settle_jobs(db, run.id) == []
+
+
+def test_terminal_transition_with_a_url_writes_one_row_and_one_job(
+    db: Session,
+) -> None:
+    run = _run(db, RunStatus.RUNNING, callback_url=CALLBACK_URL)
+
+    won = transition(db, run.id, RunStatus.FAILED, reason="boom")
+    db.commit()
+
+    assert won is not None
+    rows = outbox_for(db, run.id)
+    assert len(rows) == 1
+    assert won.callback_id == rows[0].id
+    assert rows[0].url == CALLBACK_URL
+    assert rows[0].payload["type"] == "run.settled"
+    assert rows[0].payload["data"] == {
+        "run_id": str(run.id),
+        "status": RunStatus.FAILED.value,
+    }
+    completed_at = _reload(run.id).completed_at
+    assert completed_at is not None
+    assert rows[0].payload["timestamp"] == completed_at.replace(tzinfo=UTC).isoformat()
+    jobs = open_callback_jobs(db, run.id)
+    assert [job.ref_id for job in jobs] == [rows[0].id]
+    assert jobs[0].group_key is None
+
+
+def test_losing_transition_writes_no_outbox_row(db: Session) -> None:
+    run = _run(db, RunStatus.CANCELLED, callback_url=CALLBACK_URL)
+
+    lost = transition(db, run.id, RunStatus.FAILED)
+    db.commit()
+
+    assert lost is None
+    assert outbox_for(db, run.id) == []
+    assert open_callback_jobs(db, run.id) == []
+
+
+def test_terminal_transition_without_a_url_writes_no_outbox_row(db: Session) -> None:
+    run = _run(db, RunStatus.RUNNING)
+
+    won = transition(db, run.id, RunStatus.COMPLETED)
+    db.commit()
+
+    assert won is not None
+    assert won.callback_id is None
+    assert outbox_for(db, run.id) == []
+
+
+def test_running_transition_writes_no_outbox_row(db: Session) -> None:
+    run = _run(db, RunStatus.QUEUED, callback_url=CALLBACK_URL)
+
+    won = transition(db, run.id, RunStatus.RUNNING)
+    db.commit()
+
+    assert won is not None
+    assert won.callback_id is None
+    assert outbox_for(db, run.id) == []

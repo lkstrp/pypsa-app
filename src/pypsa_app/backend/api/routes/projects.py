@@ -7,7 +7,7 @@ one. Server mode never mounts it.
 
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, Form, Query, UploadFile
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -123,7 +123,6 @@ def update_project_endpoint(
 
 @router.delete("/{project_id}")
 async def delete_project(
-    background_tasks: BackgroundTasks,
     auth: Annotated[Authorized[Project], Depends(require_project)],
     db: Annotated[Session, Depends(get_db)],
 ) -> MessageResponse:
@@ -132,9 +131,7 @@ async def delete_project(
     A registered project's directory is the user's, so deleting one removes
     the rows and the app-owned `.pypsa-app/` inside it, nothing else.
     """
-    return await delete.delete_project(
-        db, auth.access, add_task=background_tasks.add_task
-    )
+    return await delete.delete_project(db, auth.access)
 
 
 @local_router.post("/register", status_code=201)

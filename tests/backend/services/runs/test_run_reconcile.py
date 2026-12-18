@@ -7,7 +7,6 @@ file's helpers.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from datetime import timedelta
@@ -26,16 +25,17 @@ from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
+    CallbackOutbox,
     ComputeBackendRow,
     Instance,
     Run,
     RunStatus,
 )
-from pypsa_app.backend.services.runs import callback, reconcile
+from pypsa_app.backend.services.runs import reconcile
 from pypsa_app.backend.services.runs.backend_sync import LOCAL_BACKEND_NAME
 from pypsa_app.backend.services.runs.exec_host import ExecHostMismatchError
 from pypsa_app.backend.services.runs.status import REASON_NO_WORKER, REASON_TIMED_OUT
-from tests.support.callbacks import RecordingSender, record_callbacks
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
@@ -46,8 +46,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from sqlalchemy.orm import Session
-
-    from pypsa_app.backend.services.runs.callback import PendingCallback
 
 _HOOK = "http://listener.invalid/hook"
 
@@ -138,6 +136,16 @@ def _worker(db: Session, *, kinds: str = ",run,") -> None:
     db.commit()
 
 
+def _written(db: Session) -> dict[uuid.UUID, int]:
+    """Outbox rows per run, every one paired with an open ``callback`` job."""
+    db.expire_all()
+    rows: dict[uuid.UUID, int] = {}
+    for run_id in db.scalars(select(CallbackOutbox.run_id).distinct()):
+        rows[run_id] = len(outbox_for(db, run_id))
+        assert len(open_callback_jobs(db, run_id)) == rows[run_id]
+    return rows
+
+
 def _status(db: Session, run_id: uuid.UUID) -> RunStatus:
     db.expire_all()
     return db.get(Run, run_id).status
@@ -152,9 +160,9 @@ async def test_an_unclaimed_queued_run_past_the_cap_fails_without_a_worker(
 ) -> None:
     run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600)
 
-    callbacks = await reconcile.sweep_stuck_runs()
+    assert await reconcile.sweep_stuck_runs() == 1
 
-    assert [cb.payload["run_id"] for cb in callbacks] == [str(run_id)]
+    assert _written(engine_db) == {run_id: 1}
     assert stopped == []
     engine_db.expire_all()
     row = engine_db.get(Run, run_id)
@@ -165,7 +173,7 @@ async def test_an_unclaimed_queued_run_past_the_cap_fails_without_a_worker(
 async def test_a_queued_run_within_the_cap_is_left_alone(engine_db: Session) -> None:
     run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=1)
 
-    assert await reconcile.sweep_stuck_runs() == []
+    assert await reconcile.sweep_stuck_runs() == 0
     assert _status(engine_db, run_id) == RunStatus.QUEUED
 
 
@@ -174,7 +182,7 @@ async def test_a_live_run_worker_keeps_an_aged_queued_run(engine_db: Session) ->
     run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600)
     _worker(engine_db)
 
-    assert await reconcile.sweep_stuck_runs() == []
+    assert await reconcile.sweep_stuck_runs() == 0
     assert _status(engine_db, run_id) == RunStatus.QUEUED
 
 
@@ -185,7 +193,7 @@ async def test_a_worker_serving_only_tasks_does_not_keep_an_aged_run(
     run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600)
     _worker(engine_db, kinds=",task,")
 
-    assert len(await reconcile.sweep_stuck_runs()) == 1
+    assert await reconcile.sweep_stuck_runs() == 1
     assert _status(engine_db, run_id) == RunStatus.FAILED
 
 
@@ -198,7 +206,7 @@ async def test_a_claimed_queued_run_is_left_alone(
     if with_worker:
         _worker(engine_db)
 
-    assert await reconcile.sweep_stuck_runs() == []
+    assert await reconcile.sweep_stuck_runs() == 0
     assert _status(engine_db, run_id) == RunStatus.QUEUED
 
 
@@ -214,7 +222,7 @@ async def test_a_lapsed_claimed_queued_run_fails_while_no_run_worker_is_live(
         lapsed=True,
     )
 
-    assert len(await reconcile.sweep_stuck_runs()) == 1
+    assert await reconcile.sweep_stuck_runs() == 1
     assert _status(engine_db, run_id) == RunStatus.FAILED
 
 
@@ -231,7 +239,7 @@ async def test_a_lapsed_claimed_queued_run_is_left_alone_with_a_live_worker(
     )
     _worker(engine_db)
 
-    assert await reconcile.sweep_stuck_runs() == []
+    assert await reconcile.sweep_stuck_runs() == 0
     assert _status(engine_db, run_id) == RunStatus.QUEUED
 
 
@@ -241,7 +249,7 @@ async def test_a_queued_run_without_an_open_job_is_left_alone(
 ) -> None:
     run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600, job=False)
 
-    assert await reconcile.sweep_stuck_runs() == []
+    assert await reconcile.sweep_stuck_runs() == 0
     assert _status(engine_db, run_id) == RunStatus.QUEUED
 
 
@@ -258,7 +266,7 @@ async def test_a_launch_that_started_the_run_beats_the_queue_age_write(
 
     before_transition.append(_start)
 
-    assert await reconcile.sweep_stuck_runs() == []
+    assert await reconcile.sweep_stuck_runs() == 0
     engine_db.expire_all()
     row = engine_db.get(Run, run_id)
     assert (row.status, row.status_reason) == (RunStatus.RUNNING, None)
@@ -274,9 +282,9 @@ async def test_a_running_run_past_the_cap_fails_and_its_job_is_stopped(
     run_id = _run(engine_db, status=RunStatus.RUNNING, started_age=3600, claimed=True)
     _worker(engine_db)
 
-    callbacks = await reconcile.sweep_stuck_runs()
+    assert await reconcile.sweep_stuck_runs() == 1
 
-    assert [cb.payload["run_id"] for cb in callbacks] == [str(run_id)]
+    assert _written(engine_db) == {run_id: 1}
     assert stopped == [run_id]
     engine_db.expire_all()
     row = engine_db.get(Run, run_id)
@@ -290,7 +298,7 @@ async def test_a_running_run_within_the_cap_or_without_started_at_is_left_alone(
     young = _run(engine_db, status=RunStatus.RUNNING, started_age=1)
     unstarted = _run(engine_db, status=RunStatus.RUNNING, created_age=3600)
 
-    assert await reconcile.sweep_stuck_runs() == []
+    assert await reconcile.sweep_stuck_runs() == 0
     assert _status(engine_db, young) == RunStatus.RUNNING
     assert _status(engine_db, unstarted) == RunStatus.RUNNING
 
@@ -313,9 +321,9 @@ async def test_a_stop_failure_for_one_run_does_not_drop_the_others(
 
     monkeypatch.setattr(reconcile, "stop_job", _flaky_stop)
 
-    callbacks = await reconcile.sweep_stuck_runs()
+    assert await reconcile.sweep_stuck_runs() == 2
 
-    assert {cb.payload["run_id"] for cb in callbacks} == {str(id_a), str(id_b)}
+    assert _written(engine_db) == {id_a: 1, id_b: 1}
     assert set(stopped) == {id_a, id_b}
     failures = [r for r in caplog.records if r.levelname == "WARNING" and r.exc_info]
     assert [str(id_a) in r.getMessage() for r in failures] == [True]
@@ -338,9 +346,9 @@ async def test_a_run_deleted_mid_sweep_is_skipped_and_the_others_still_settle(
 
     before_transition.append(_delete)
 
-    callbacks = await reconcile.sweep_stuck_runs()
+    assert await reconcile.sweep_stuck_runs() == 1
 
-    assert [cb.payload["run_id"] for cb in callbacks] == [str(survivor)]
+    assert _written(engine_db) == {survivor: 1}
     assert stopped == [survivor]
     engine_db.expire_all()
     row = engine_db.get(Run, survivor)
@@ -352,8 +360,9 @@ async def test_a_run_deleted_mid_sweep_is_skipped_and_the_others_still_settle(
 async def test_a_settled_run_is_not_swept_twice(engine_db: Session) -> None:
     _run(engine_db, status=RunStatus.RUNNING, started_age=3600)
 
-    assert len(await reconcile.sweep_stuck_runs()) == 1
-    assert await reconcile.sweep_stuck_runs() == []
+    assert await reconcile.sweep_stuck_runs() == 1
+    assert await reconcile.sweep_stuck_runs() == 0
+    assert sum(_written(engine_db).values()) == 1
 
 
 @pytest.mark.usefixtures("_caps")
@@ -365,10 +374,9 @@ async def test_one_sweep_settles_aged_queued_and_over_long_running_runs_together
         _run(engine_db, status=RunStatus.RUNNING, started_age=3600) for _ in "ab"
     ]
 
-    callbacks = await reconcile.sweep_stuck_runs()
+    assert await reconcile.sweep_stuck_runs() == 4
 
-    run_ids = [cb.payload["run_id"] for cb in callbacks]
-    assert sorted(run_ids) == sorted(str(i) for i in queued + running)
+    assert _written(engine_db) == dict.fromkeys(queued + running, 1)
     assert set(stopped) == set(running)
     assert len(stopped) == len(running)
     engine_db.expire_all()
@@ -541,7 +549,6 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
         },
     )
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
-    recorder = record_callbacks()
     run_id = _run(engine_db, status=RunStatus.QUEUED)
     local = ComputeBackendRow(name=LOCAL_BACKEND_NAME, type="local")
     engine_db.add(local)
@@ -557,7 +564,7 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
     assert run.status is RunStatus.FAILED
     assert "PYPSA_APP_RUNS_LOCAL_ENABLED" in run.status_reason
     assert engine_db.get(ComputeBackendRow, local.id).is_active is False
-    assert [p.payload["run_id"] for p in recorder.awaited] == [str(run_id)]
+    assert _written(engine_db) == {run_id: 1}
 
 
 def test_lifespan_server_boot_with_an_explicit_missing_backends_file_refuses_to_boot(
@@ -680,53 +687,3 @@ def test_lifespan_server_boot_with_local_off_stops_a_running_local_run(
     engine_db.expire_all()
     assert engine_db.get(Run, run_id).status is RunStatus.FAILED
     assert fake.cancelled == [str(run_id)]
-
-
-def test_lifespan_server_boot_with_local_off_sends_boot_callbacks_concurrently(
-    engine_db: Session,
-    monkeypatch: pytest.MonkeyPatch,
-    fake_session_store,
-    tmp_path: Path,
-) -> None:
-    """The callbacks of runs failed at boot go out together, so a slow endpoint
-    delays readiness by one request, not one per run."""
-    monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
-    backends_path = tmp_path / "backends.yaml"
-    backends_path.write_text(
-        "backends:\n  - {name: cluster, type: slurm-ssh, host: cluster.invalid}\n"
-    )
-    settings_override(
-        infra={"redis_url": "redis://localhost:6379/0", "ratelimit_enabled": False},
-        runs={
-            "exec_runtime": "unsafe-process",
-            "local_enabled": False,
-            "backends_file": str(backends_path),
-        },
-    )
-    cache_module.service.install(SimpleNamespace(ping=lambda: True))
-    in_flight = peak = 0
-
-    class SlowSender(RecordingSender):
-        async def send_async(self, pending: PendingCallback) -> None:
-            nonlocal in_flight, peak
-            in_flight += 1
-            peak = max(peak, in_flight)
-            await asyncio.sleep(0)
-            in_flight -= 1
-            await super().send_async(pending)
-
-    recorder = SlowSender()
-    callback.sender.install(recorder)
-    local = ComputeBackendRow(name=LOCAL_BACKEND_NAME, type="local")
-    engine_db.add(local)
-    engine_db.flush()
-    run_ids = [_run(engine_db, status=RunStatus.QUEUED) for _ in range(3)]
-    for run_id in run_ids:
-        engine_db.get(Run, run_id).backend_id = local.id
-    engine_db.commit()
-
-    with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
-        pass
-
-    assert len(recorder.awaited) == len(run_ids)
-    assert peak == len(run_ids)

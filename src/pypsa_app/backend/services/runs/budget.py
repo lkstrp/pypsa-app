@@ -22,8 +22,6 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.services.runs.callback import PendingCallback
-
 logger = logging.getLogger(__name__)
 
 
@@ -38,7 +36,6 @@ class Settled(NamedTuple):
     """A run settled CANCELLED here, its backend job still to stop."""
 
     run_id: uuid.UUID
-    callback: PendingCallback | None
 
 
 def cancel_for_budget(db: Session, user_id: uuid.UUID) -> list[Settled]:
@@ -58,7 +55,7 @@ def cancel_for_budget(db: Session, user_id: uuid.UUID) -> list[Settled]:
             continue
         won = transition(db, run_id, RunStatus.CANCELLED, reason=REASON_BUDGET)
         if won is not None:
-            settled.append(Settled(run_id, won.callback))
+            settled.append(Settled(run_id))
     db.commit()
     return settled
 

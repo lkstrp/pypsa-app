@@ -6,12 +6,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from dataclasses import replace
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 from fastapi.testclient import TestClient
@@ -48,8 +47,6 @@ from tests.support.worker import IdleWorker
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.services.runs.callback import PendingCallback
-
 
 def add_user(db: Session) -> User:
     user = User(
@@ -69,23 +66,15 @@ async def _ticks(
     reconcile: bool = True,
     phases: tick.TickPhases = tick.REAL_PHASES,
 ) -> None:
-    """Run ``n`` ticks, then await the fire-and-forget tasks they scheduled."""
+    """Run ``n`` ticks."""
     health = health if health is not None else tick.TickHealth()
-    tasks: set[asyncio.Task[Any]] = set()
-
-    def _track(task: asyncio.Task[Any]) -> None:
-        tasks.add(task)
-        task.add_done_callback(tasks.discard)
-
     for _ in range(n):
         await tick.tick_once(
             health,
-            _track,
             log=MemorySessionLog(),
             reconcile=reconcile,
             phases=phases,
         )
-    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 # --- phase ordering and isolation --------------------------------------------
@@ -94,9 +83,9 @@ async def _ticks(
 async def test_tick_runs_phases_in_order(db: Session) -> None:
     calls: list[str] = []
 
-    async def _sweep() -> list[PendingCallback]:
+    async def _sweep() -> int:
         calls.append("sweep")
-        return []
+        return 0
 
     def _evaluate() -> set[uuid.UUID]:
         calls.append("evaluate")
@@ -168,9 +157,9 @@ async def test_failed_reap_counts_once_and_later_phases_still_run(db: Session) -
         msg = "boom-reap"
         raise RuntimeError(msg)
 
-    async def _reconcile() -> list[PendingCallback]:
+    async def _reconcile() -> int:
         calls.append("sweep")
-        return []
+        return 0
 
     phases = replace(tick.REAL_PHASES, reap=_reap, sweep_stuck_runs=_reconcile)
     health = tick.TickHealth()
@@ -184,9 +173,9 @@ async def test_failed_reap_counts_once_and_later_phases_still_run(db: Session) -
 async def test_tick_without_runs_still_evaluates_monitors(db: Session) -> None:
     calls: list[str] = []
 
-    async def _reconcile() -> list[PendingCallback]:
+    async def _reconcile() -> int:
         calls.append("sweep")
-        return []
+        return 0
 
     def _evaluate() -> set[uuid.UUID]:
         calls.append("evaluate")
@@ -206,7 +195,7 @@ async def test_tick_reconcile_failure_does_not_skip_monitor_evaluation(
 ) -> None:
     calls: list[str] = []
 
-    async def _reconcile() -> list[PendingCallback]:
+    async def _reconcile() -> int:
         msg = "boom"
         raise RuntimeError(msg)
 
@@ -229,9 +218,9 @@ async def test_tick_evaluate_failure_counts_once_after_the_earlier_phases_ran(
     """``evaluate_armed`` raising is the last phase's failure, one count."""
     calls: list[str] = []
 
-    async def _reconcile() -> list[PendingCallback]:
+    async def _reconcile() -> int:
         calls.append("sweep")
-        return []
+        return 0
 
     def _evaluate() -> set[uuid.UUID]:
         msg = "boom"
@@ -256,7 +245,7 @@ async def test_tick_evaluate_failure_counts_once_after_the_earlier_phases_ran(
 # Each test drives tick_once directly with stub phases.
 
 
-async def _always_fails() -> list[PendingCallback]:
+async def _always_fails() -> int:
     msg = "boom"
     raise RuntimeError(msg)
 
@@ -265,7 +254,7 @@ async def test_tick_multiple_failed_phases_increment_health_once(db: Session) ->
     """Both phase 1 and phase 2 failing in the same tick still counts as
     exactly one failure against the health counter."""
 
-    async def _reconcile() -> list[PendingCallback]:
+    async def _reconcile() -> int:
         msg = "boom-reconcile"
         raise RuntimeError(msg)
 
@@ -330,13 +319,13 @@ async def test_tick_recovers_after_failures_resets_counter(
     failures_before_recovery = 3
     calls = 0
 
-    async def _fails_then_recovers() -> list[PendingCallback]:
+    async def _fails_then_recovers() -> int:
         nonlocal calls
         calls += 1
         if calls <= failures_before_recovery:
             msg = "boom"
             raise RuntimeError(msg)
-        return []
+        return 0
 
     phases = replace(tick.REAL_PHASES, sweep_stuck_runs=_fails_then_recovers)
     health = tick.TickHealth()
@@ -513,7 +502,6 @@ async def test_the_tick_passes_the_log_to_the_evaluate_phase(db: Session) -> Non
 
     await tick.tick_once(
         tick.TickHealth(),
-        lambda _task: None,
         log=log,
         reconcile=False,
         phases=phases,
