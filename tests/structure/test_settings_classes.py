@@ -32,6 +32,7 @@ BOOT = {
     "infra.telemetry_salt",
     "infra.feedback_sink",
     "infra.feedback_sink_token",
+    "infra.feedback_staff",
     "networks.record_cache_size",
 }
 

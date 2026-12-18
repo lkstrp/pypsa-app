@@ -53,6 +53,11 @@ def build_body(
         if pseudonymized and salt is not None and salt.get_secret_value()
         else None
     )
+    reporter = (
+        user.email
+        if user.email and user.email.lower() in settings.infra.feedback_staff_emails
+        else None
+    )
     body = FeedbackRelayBody(
         kind=report.kind,
         comment=report.comment,
@@ -63,11 +68,14 @@ def build_body(
             mode=settings.mode,
             app_version=__version__,
             user_hash=user_hash,
+            reporter=reporter,
         ),
         diagnostics=report.diagnostics,
         images=report.images,
     )
-    return body.model_dump(mode="json")
+    # The spec sends no `reporter` key at all for non-staff users, not null.
+    exclude = {"context": {"reporter"}} if reporter is None else None
+    return body.model_dump(mode="json", exclude=exclude)
 
 
 def relay(

@@ -725,6 +725,56 @@
               ],
               "title": "Trusted"
             }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "untriaged",
+                    "filed",
+                    "dismissed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 500,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
           }
         ],
         "responses": {
@@ -901,6 +951,55 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox/{feedback_id}/triage": {
+      "put": {
+        "summary": "Set Triage",
+        "operationId": "set_triage_api_inbox__feedback_id__triage_put",
+        "parameters": [
+          {
+            "name": "feedback_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Feedback Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriageIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedbackDetail"
+                }
               }
             }
           },
@@ -3480,6 +3579,18 @@
               }
             ],
             "title": "User Hash"
+          },
+          "reporter": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 254
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporter"
           }
         },
         "type": "object",
@@ -3555,6 +3666,49 @@
             "type": "boolean",
             "title": "Seen",
             "default": false
+          },
+          "reporter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporter"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "untriaged",
+              "filed",
+              "dismissed"
+            ],
+            "title": "Status",
+            "default": "untriaged"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           },
           "has_spans": {
             "type": "boolean",
@@ -3703,6 +3857,49 @@
             "type": "boolean",
             "title": "Seen",
             "default": false
+          },
+          "reporter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reporter"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "untriaged",
+              "filed",
+              "dismissed"
+            ],
+            "title": "Status",
+            "default": "untriaged"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           },
           "has_spans": {
             "type": "boolean",
@@ -5674,6 +5871,48 @@
         "type": "object",
         "title": "TokenTotals",
         "description": "Token usage for one turn, or a running batch total.\n\n`input` already includes the `cache_read` and `cache_write` tokens (the\npydantic-ai and app span convention); pricing and caps rely on it."
+      },
+      "TriageIn": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "untriaged",
+              "filed",
+              "dismissed"
+            ],
+            "title": "Status"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "TriageIn"
       },
       "TrialRow": {
         "properties": {

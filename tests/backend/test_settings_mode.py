@@ -81,6 +81,7 @@ EXPECTED_SERVER_ONLY = {
     "auth.smtp_from_address",
     "infra.sentry_dsn",
     "infra.sentry_environment",
+    "infra.feedback_staff",
     "auth.sharing_instance_visible_enabled",
     "auth.sharing_member_lookup_enabled",
     "billing.enabled",

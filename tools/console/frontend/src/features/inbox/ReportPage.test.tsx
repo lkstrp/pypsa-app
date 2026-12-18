@@ -20,6 +20,10 @@ const DETAIL: Detail = {
   image_count: 2,
   seen: false,
   has_spans: false,
+  reporter: "staff@example.org",
+  status: "filed",
+  issue: 42,
+  note: "Tracked upstream",
   context: {
     service_name: "pypsa-app",
     mode: "server",
@@ -79,6 +83,15 @@ describe("Report page", () => {
     const imgs = screen.getAllByRole("img")
     expect(imgs.map((i) => i.getAttribute("src"))).toEqual(["/api/inbox/f1/images/0", "/api/inbox/f1/images/1"])
     expect(http.requests.some((r) => r.method === "PATCH")).toBe(false)
+  })
+
+  it("shows the reporter, status, issue and note", async () => {
+    renderAt("/inbox/f1")
+    const list = await screen.findByLabelText("Facts")
+    expect(within(list).getByText("staff@example.org")).toBeInTheDocument()
+    expect(within(list).getByText("filed")).toBeInTheDocument()
+    expect(within(list).getByText("#42")).toBeInTheDocument()
+    expect(within(list).getByText("Tracked upstream")).toBeInTheDocument()
   })
 
   it("shows a dash for a report without a user hash", async () => {

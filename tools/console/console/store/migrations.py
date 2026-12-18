@@ -31,9 +31,13 @@ CREATE TABLE feedback (
   kind TEXT NOT NULL CHECK(kind IN ('bug','idea','other')),
   comment TEXT NOT NULL, contact TEXT, context TEXT NOT NULL,
   diagnostics TEXT NOT NULL, session_id TEXT, images TEXT NOT NULL,
-  seen INTEGER NOT NULL DEFAULT 0);
+  seen INTEGER NOT NULL DEFAULT 0, reporter TEXT,
+  status TEXT NOT NULL DEFAULT 'untriaged'
+    CHECK(status IN ('untriaged','filed','dismissed')),
+  issue INTEGER, note TEXT);
 CREATE INDEX feedback_received_at ON feedback (received_at);
 CREATE INDEX feedback_session_id ON feedback (session_id);
+CREATE INDEX feedback_status ON feedback (status, received_at);
 
 CREATE TABLE schedules (
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,

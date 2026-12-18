@@ -1,6 +1,7 @@
 /**
- * The Inbox page, feedback reports newest first, filterable by kind and source
- * through the URL (`?kind=bug&source=dev`). Unseen reports carry a `new` marker.
+ * The Inbox page, feedback reports newest first, filterable by kind, source and
+ * triage status through the URL (`?kind=bug&source=dev&status=filed`). Unseen
+ * reports carry a `new` marker.
  */
 import { useMemo } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
@@ -18,6 +19,12 @@ const KINDS = ["bug", "idea", "other"] as const
 
 const KIND_ITEMS = [{ value: ALL, label: "All kinds" }, ...KINDS.map((k) => ({ value: k, label: k }))]
 
+const STATUSES = ["untriaged", "filed", "dismissed"] as const
+const STATUS_ITEMS = [{ value: ALL, label: "All statuses" }, ...STATUSES.map((s) => ({ value: s, label: s }))]
+
+type Status = (typeof STATUSES)[number]
+const isStatus = (v: string | null): v is Status => STATUSES.includes(v as Status)
+
 type Kind = (typeof KINDS)[number]
 const isKind = (v: string | null): v is Kind => KINDS.includes(v as Kind)
 
@@ -27,8 +34,10 @@ export function InboxPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const rawKind = searchParams.get("kind")
+  const rawStatus = searchParams.get("status")
   const filters: InboxFilters = {
     kind: isKind(rawKind) ? rawKind : undefined,
+    status: isStatus(rawStatus) ? rawStatus : undefined,
     service_name: searchParams.get("source") ?? undefined,
   }
 
@@ -41,7 +50,7 @@ export function InboxPage() {
     return [{ value: ALL, label: "All sources" }, ...names.map((n) => ({ value: n, label: n }))]
   }, [all])
 
-  const setFilter = (key: "kind" | "source", value: string) => {
+  const setFilter = (key: "kind" | "source" | "status", value: string) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev)
       if (value === ALL) next.delete(key)
@@ -87,6 +96,22 @@ export function InboxPage() {
             ))}
           </SelectContent>
         </Select>
+        <Select
+          value={filters.status ?? ALL}
+          onValueChange={(v) => v && setFilter("status", v)}
+          items={STATUS_ITEMS}
+        >
+          <SelectTrigger aria-label="Status" size="sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {STATUS_ITEMS.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
       <main className="min-h-0 flex-1 overflow-auto">
         {isError && !reports ? (
@@ -103,6 +128,10 @@ export function InboxPage() {
                 <TableHead>Kind</TableHead>
                 <TableHead>Source</TableHead>
                 <TableHead>Trust</TableHead>
+                <TableHead>Reporter</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Issue</TableHead>
+                <TableHead>Note</TableHead>
                 <TableHead>Received</TableHead>
                 <TableHead>Session</TableHead>
                 <TableHead className="w-full">Comment</TableHead>
@@ -124,6 +153,14 @@ export function InboxPage() {
                     <Badge variant={report.trusted ? "secondary" : "outline"}>
                       {report.trusted ? "trusted" : "untrusted"}
                     </Badge>
+                  </TableCell>
+                  <TableCell>{report.reporter}</TableCell>
+                  <TableCell>
+                    <Badge variant="outline">{report.status}</Badge>
+                  </TableCell>
+                  <TableCell>{report.issue != null && `#${report.issue}`}</TableCell>
+                  <TableCell className="max-w-48 truncate text-muted-foreground" title={report.note ?? undefined}>
+                    {report.note}
                   </TableCell>
                   <TableCell className="text-muted-foreground">
                     {formatTimestamp(report.received_at)}

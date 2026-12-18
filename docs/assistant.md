@@ -142,13 +142,15 @@ The relay sends `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` as the bearer token when i
 It never reuses the `Authorization` entry of `OTEL_EXPORTER_OTLP_HEADERS`, so a console that takes both traces and
 feedback needs its `CONSOLE_RECEIVER_TOKEN` in both places. Every report carries the service name, mode and
 app version. The dialog's **Include diagnostics** switch gates the rest. The **What's sent** view
-shows the whole report before it leaves.
+shows the report before it leaves; the staff `reporter` below is added by the server and does not
+appear there.
 
 A report always contains:
 
 - the kind, comment and optional contact
 - up to three screenshots
 - the service name, mode and app version
+- the sender's email as `reporter`, when it is listed in `PYPSA_APP_INFRA_FEEDBACK_STAFF`
 
 With **Include diagnostics** on, it also contains:
 
@@ -162,10 +164,11 @@ With **Include diagnostics** on, it also contains:
 
 Project, map and layer names are never sent; the network id is its project path, which usually
 carries its file name. The renderer string is sent on purpose: the
-user agent is already sent, the report is pseudonymous, and **What's sent** shows it so the user can
+user agent is already sent, the report is pseudonymous apart from staff reports, and **What's sent** shows it so the user can
 switch diagnostics off.
 
 With the switch off, the report holds only the always-sent items; the diagnostics fields are empty.
 
 Server mode never sends a transcript, and it sends the user id hashed with
-`PYPSA_APP_INFRA_TELEMETRY_SALT`, or no user id when no salt is set. It strips nothing else.
+`PYPSA_APP_INFRA_TELEMETRY_SALT`, or no user id when no salt is set. A user whose email is in
+`PYPSA_APP_INFRA_FEEDBACK_STAFF` is also named by that email. It strips nothing else.

@@ -203,6 +203,8 @@ async def post_feedback(request: Request) -> dict[str, str]:
         raise RequestValidationError(
             exc.errors(include_url=False, include_context=False, include_input=False)
         ) from exc
+    if not trusted:
+        report.context.reporter = None
     decoded = _decode_images(report)
     # Re-check and take the slot with no await between, so parallel requests
     # that passed the first check cannot all get through.
