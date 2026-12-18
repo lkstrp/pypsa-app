@@ -16,7 +16,7 @@ export function LayoutReadyChip({ projectId }: { projectId: string }) {
       className="pointer-events-none absolute inset-x-0 top-1 z-raised flex justify-center"
     >
       {pending && (
-        <div className="pointer-events-auto flex items-center gap-2 rounded-full border bg-popover py-1 pr-1 pl-3 text-xs text-popover-foreground shadow-(--shadow-overlay)">
+        <div className="pointer-events-auto flex items-center gap-2 rounded-full border bg-popover py-1 pr-1 pl-3 text-xs text-popover-foreground shadow-pop">
           <LayoutPanelLeft aria-hidden className="size-3.5 text-primary" />
           <span>New layout ready</span>
           <Button size="xs" onClick={() => applyPending(projectId)}>

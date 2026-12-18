@@ -62,7 +62,7 @@ export default function AdminPage() {
     <div className="h-full overflow-y-auto">
       <div className="mx-auto flex max-w-6xl flex-col gap-8 px-6 py-10">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Administration</h1>
+          <h1 className="text-title">Administration</h1>
           <p className="text-sm text-muted-foreground">
             Every account, project, run, backend, assistant session and model on this server.
           </p>

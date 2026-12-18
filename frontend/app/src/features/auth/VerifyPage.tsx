@@ -82,6 +82,7 @@ export default function VerifyPage() {
           <Field>
             <FieldLabel htmlFor="verify-password">Password</FieldLabel>
             <PasswordInput
+              size="lg"
               id="verify-password"
               autoComplete="current-password"
               value={password}
@@ -90,7 +91,7 @@ export default function VerifyPage() {
           </Field>
           {error && <FieldError>{error}</FieldError>}
           <Field>
-            <Button type="submit" disabled={pending || !password}>
+            <Button type="submit" size="lg" disabled={pending || !password}>
               {pending && <Loader2 className="size-4 animate-spin" />}
               Confirm email
             </Button>

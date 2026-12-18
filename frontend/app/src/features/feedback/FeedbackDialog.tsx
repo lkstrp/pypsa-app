@@ -391,6 +391,7 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
                       <Button
                         type="button"
                         variant="outline"
+                        size="lg"
                         className="w-full"
                         disabled={sending || atLimit}
                         onClick={() => setPhase("selecting")}

@@ -55,6 +55,14 @@
 @utility shadow-header-rule {
   box-shadow: 0 1px 0 0 var(--border);
 }
+/* Sets --tw-shadow so a focus or invalid ring composes with it, not replaces it. */
+@utility shadow-composer {
+  --tw-shadow:
+    0 8px 26px rgb(0 0 0 / 0.12), 0 0 0 1px color-mix(in oklab, var(--primary) 35%, transparent);
+  box-shadow:
+    var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow),
+    var(--tw-ring-shadow), var(--tw-shadow);
+}
 @utility shadow-tab-active {
   box-shadow: inset 0 1px 0 0 var(--primary);
 }
@@ -268,14 +276,7 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   background-color: transparent;
 }
 
-/* Stock Card is rounded-xl, but DESIGN.md wants every card at 24px so a p-4 +
-   rounded-md child never touches the outer corner. Set here instead of
-   editing the stock ui/ component, so registry re-pulls stay clean. */
-[data-slot="card"] {
-  border-radius: var(--radius-2xl);
-}
-
-/* Feature code may not spell this card radius as a class. */
+/* The 24px card radius, set here because feature code may not spell it as a class. */
 [data-slot="ai-prompt-input"],
 [data-slot="ai-message"][data-from="user"] [data-slot="ai-message-content"] {
   border-radius: var(--radius-2xl);
@@ -289,8 +290,6 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   backdrop-filter: none;
 }
 :is(
-  [data-slot="dialog-content"],
-  [data-slot="alert-dialog-content"],
   [data-slot="sheet-content"][data-side="right"],
   [data-slot="layer-sheet"],
   [data-slot="popover-content"],
@@ -299,8 +298,12 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   [data-slot="select-content"],
   [data-slot="hover-card-content"]
 ) {
-  border-radius: calc(var(--radius) + 2px);
-  box-shadow: var(--shadow-overlay);
+  border-radius: var(--radius-surface);
+  box-shadow: var(--pop-shadow);
+}
+:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]) {
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--pop-shadow);
 }
 
 /* Dialog shell: 24px padding, header, body and footer 20px apart, no footer band.
@@ -344,7 +347,7 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
     max-width: 56rem;
     height: 80vh;
     max-height: calc(100dvh - 2rem);
-    border-radius: calc(var(--radius) + 2px);
+    border-radius: var(--radius-dialog);
   }
 }
 /* Outside the media query, so a 416-640px viewport doesn't squeeze the viewer
@@ -407,17 +410,10 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   padding: 1.5rem 3.5rem 1rem 1.5rem;
 }
 
-/* Segmented control, a ToggleGroup with variant="segmented". no-restyle denies
-   look classes on Toggle*, so the track is drawn here. */
+/* Segmented control, a ToggleGroup with variant="segmented". The track's look
+   lives in ui/toggle-group.tsx; only the item gap is set here. */
 [data-slot="toggle-group"][data-variant="segmented"] {
   gap: 2px;
-  padding: 3px;
-  border-radius: calc(var(--radius) + 2px);
-  background-color: var(--muted);
-}
-[data-slot="toggle-group"][data-variant="segmented"] > [data-slot="toggle-group-item"] {
-  height: 1.875rem;
-  padding-inline: 0.875rem;
 }
 /* Natural width even inside a vertical Field, whose *:w-full would stretch
    the track across the dialog (DESIGN.md §3: never stretched). */

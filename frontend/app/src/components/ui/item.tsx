@@ -39,6 +39,8 @@ const itemVariants = cva(
         default: "border-transparent",
         outline: "border-border",
         muted: "border-transparent bg-muted/50",
+        bubble: "rounded-[16px] border-transparent bg-muted",
+        row: "border-transparent [&[aria-current]:not([aria-current=false])]:bg-accent data-current:bg-accent",
       },
       size: {
         default: "gap-2.5 px-3 py-2.5",
@@ -46,6 +48,11 @@ const itemVariants = cva(
         xs: "gap-2 px-2.5 py-2 in-data-[slot=dropdown-menu-content]:p-0",
       },
     },
+    compoundVariants: [
+      // The size classes come after the variant's in the output, so a variant's own padding is restated here.
+      { variant: "bubble", size: ["default", "sm", "xs"], class: "px-3 py-[7px]" },
+      { variant: "row", size: ["default", "sm", "xs"], class: "gap-[9px] px-3 py-1.5" },
+    ],
     defaultVariants: {
       variant: "default",
       size: "default",
