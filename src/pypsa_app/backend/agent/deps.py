@@ -53,6 +53,7 @@ class TurnDeps:
     monitors: MonitorContext | None = None
     backends: list[BackendInfo] = field(default_factory=list)
     local_mode: bool = False
+    feedback_enabled: bool = False
     halt: str | None = None
     # The report open in the focused tab of the current message, if any.
     focused_report_id: uuid.UUID | None = None

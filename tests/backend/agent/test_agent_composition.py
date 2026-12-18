@@ -11,6 +11,7 @@ from pypsa_app.backend.agent import (
     backends_tools,
     charts_tools,
     exec_tools,
+    feedback_tools,
     knowledge_tools,
     networks_tools,
     policy_tools,
@@ -122,6 +123,7 @@ def _full_request(skills: list[str] | None = None) -> TurnInput:
         prompt="hello",
         skills=skills or [],
         local_mode=True,
+        feedback_enabled=True,
         model=ModelConfig(
             model="claude-sonnet-4-5",
             api_key="k",
@@ -193,6 +195,7 @@ _FAMILY_FILES = {
     "stage": stage_tools,
     "study": study_tools,
     "subagents": subagents,
+    "feedback": feedback_tools,
 }
 
 
@@ -206,6 +209,7 @@ def _on_deps(family: str, project: ProjectDirInfo) -> TurnDeps:
         skills={"study"} if family == "study" else set(),
         local_mode=family == "backends",
         stage=_ONE_PANE if family == "stage" else None,
+        feedback_enabled=family == "feedback",
         view_line="The user's stage has 1 pane." if family == "stage" else None,
     )
 
@@ -260,8 +264,31 @@ def test_exec_instructions_return_the_off_text_on_an_exec_off_turn(
     assert not backticked_tool_mentions(text)
 
 
-def test_only_the_exec_family_has_an_off_text() -> None:
-    assert [f for f in TREE.family_ids if TREE.family_off(f) is not None] == ["exec"]
+def test_only_the_exec_and_feedback_families_have_an_off_text() -> None:
+    assert sorted(f for f in TREE.family_ids if TREE.family_off(f) is not None) == [
+        "exec",
+        "feedback",
+    ]
+
+
+async def test_feedback_off_hides_the_tool_and_says_so(
+    project: ProjectDirInfo,
+) -> None:
+    deps = bare_deps(project=project)
+
+    assert not feedback_tools.available(deps)
+    text = await instructions_text(deps)
+    assert TREE.family_off("feedback") in text
+    assert TREE.family("feedback") not in text
+
+
+async def test_feedback_on_carries_the_family_text(project: ProjectDirInfo) -> None:
+    deps = bare_deps(project=project, feedback_enabled=True)
+
+    assert feedback_tools.available(deps)
+    text = await instructions_text(deps)
+    assert TREE.family("feedback") in text
+    assert TREE.family_off("feedback") not in text
 
 
 async def test_a_real_turn_orders_the_parts_stable_first(
@@ -305,6 +332,7 @@ async def test_a_real_turn_orders_the_parts_stable_first(
         TREE.family("backends"),
         TREE.family("study"),
         TREE.family("skills"),
+        TREE.family_off("feedback"),
         TREE.family("subagents"),
         card_index(fixture_knowledge()),
         TREE.skill("study").body.strip(),
@@ -484,6 +512,8 @@ async def test_registered_tool_names_are_pinned(
         "arrange_stage",
         # skills
         LOAD_TOOL_NAME,
+        # feedback
+        "draft_feedback",
         # subagents
         "delegate",
     }

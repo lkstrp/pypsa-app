@@ -16,6 +16,7 @@ from pypsa_app.backend.agent import (
     backends_tools,
     charts_tools,
     exec_tools,
+    feedback_tools,
     knowledge_tools,
     networks_tools,
     policy_tools,
@@ -64,6 +65,7 @@ FAMILIES: tuple[ModuleType, ...] = (
     backends_tools,
     study_tools,
     skills_tools,
+    feedback_tools,
     subagents,
 )
 

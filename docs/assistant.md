@@ -138,6 +138,8 @@ machine until the user presses Send. Local mode defaults `PYPSA_APP_INFRA_FEEDBA
 endpoint at `https://feedback.pypsa.org/api/feedback`. Server mode has no default and sends nothing until an
 operator sets it. An empty value turns feedback off in either mode and hides the rail item.
 
+The assistant can also draft a report as a card in the thread, and the report goes out only when the user clicks Send.
+
 The relay sends `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` as the bearer token when it is set, and no bearer otherwise.
 It never reuses the `Authorization` entry of `OTEL_EXPORTER_OTLP_HEADERS`, so a console that takes both traces and
 feedback needs its `CONSOLE_RECEIVER_TOKEN` in both places. Every report carries the service name, mode and
@@ -150,6 +152,7 @@ A report always contains:
 - the kind, comment and optional contact
 - up to three screenshots
 - the service name, mode and app version
+- its origin: the dialog, or a card the assistant drafted
 - the sender's email as `reporter`, when it is listed in `PYPSA_APP_INFRA_FEEDBACK_STAFF`
 
 With **Include diagnostics** on, it also contains:
@@ -161,6 +164,8 @@ With **Include diagnostics** on, it also contains:
   project and network ids, the open map's camera and its layers (id, type and visibility), and the
   last visited routes
 - in local mode only, a snapshot of the open chat's transcript
+- for a report the assistant drafted, the drafting turn's id and the tool calls it names: each
+  call's name, arguments and error, in either mode
 
 Project, map and layer names are never sent; the network id is its project path, which usually
 carries its file name. The renderer string is sent on purpose: the
@@ -169,6 +174,6 @@ switch diagnostics off.
 
 With the switch off, the report holds only the always-sent items; the diagnostics fields are empty.
 
-Server mode never sends a transcript, and it sends the user id hashed with
-`PYPSA_APP_INFRA_TELEMETRY_SALT`, or no user id when no salt is set. A user whose email is in
-`PYPSA_APP_INFRA_FEEDBACK_STAFF` is also named by that email. It strips nothing else.
+Server mode never sends a transcript, only a drafted report's tool calls, and it sends the user id
+hashed with `PYPSA_APP_INFRA_TELEMETRY_SALT`, or no user id when no salt is set. A user whose email
+is in `PYPSA_APP_INFRA_FEEDBACK_STAFF` is also named by that email. It strips nothing else.

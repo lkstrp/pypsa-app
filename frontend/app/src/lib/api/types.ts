@@ -102,6 +102,7 @@ export type MapSource = Schemas["MapSource"]
 /** The definitions over run networks, the file-bound ones carrying `files` instead. */
 export type NetworkChartDefinition = Extract<ChartDefinition, { networks: string[] }>
 export type FeedbackReport = Schemas["FeedbackReport"]
+export type FeedbackAssistantContext = Schemas["FeedbackAssistantContext"]
 export type MessagePart = NonNullable<Schemas["AgentMessageParts"]["parts"]>[number]
 export type CloneRefPart = Extract<MessagePart, { type: "clone-ref" }>
 export type ChangeCardPart = Extract<MessagePart, { type: "change-card" }>
@@ -109,6 +110,7 @@ export type ChartPart = Extract<MessagePart, { type: "chart" }>
 export type ChartRefPart = Extract<MessagePart, { type: "chart-ref" }>
 export type AskPart = Extract<MessagePart, { type: "ask" }>
 export type AnswerPart = Extract<MessagePart, { type: "answer" }>
+export type FeedbackDraftPart = Extract<MessagePart, { type: "feedback-draft" }>
 export type Question = AskPart["questions"][number]
 export type QuestionAnswer = Schemas["QuestionAnswer"]
 export type Board = Schemas["Board"]

@@ -101,6 +101,39 @@ describe("Report page", () => {
     expect(within(list).getByText("User").nextElementSibling).toHaveTextContent("–")
   })
 
+  it("shows the origin badge and the assistant section", async () => {
+    http.route("/api/inbox/f1", {
+      ...DETAIL,
+      origin: "assistant",
+      diagnostics: {
+        ...DETAIL.diagnostics,
+        assistant: {
+          message_id: "6f0c1c2e-8a43-4f0e-9d53-0a1b2c3d4e5f",
+          tool_calls: [
+            { name: "run_query", args: '{"q":1}', error: null },
+            { name: "open_map", args: "{}", error: "boom" },
+          ],
+        },
+      },
+    })
+    renderAt("/inbox/f1")
+    const list = await screen.findByLabelText("Facts")
+    expect(within(list).getByText("Origin").nextElementSibling).toHaveTextContent("assistant")
+    const section = screen.getByRole("region", { name: "Assistant" })
+    expect(within(section).getByText("6f0c1c2e-8a43-4f0e-9d53-0a1b2c3d4e5f")).toBeInTheDocument()
+    expect(within(section).getByText("run_query")).toBeInTheDocument()
+    expect(within(section).getByText('{"q":1}')).toBeInTheDocument()
+    expect(within(section).getByText("open_map")).toBeInTheDocument()
+    expect(within(section).getByText("boom")).toBeInTheDocument()
+  })
+
+  it("shows no origin or assistant section without them", async () => {
+    renderAt("/inbox/f1")
+    const list = await screen.findByLabelText("Facts")
+    expect(within(list).queryByText("Origin")).not.toBeInTheDocument()
+    expect(screen.queryByRole("region", { name: "Assistant" })).not.toBeInTheDocument()
+  })
+
   it("shows the client environment", async () => {
     http.route("/api/inbox/f1", {
       ...DETAIL,

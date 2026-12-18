@@ -99,6 +99,35 @@ async def test_richer_diagnostics_are_stored(console_app: Harness) -> None:
     assert detail["diagnostics"]["client_warnings"] == [WARNING]
 
 
+ASSISTANT = {
+    "message_id": "6f0c1c2e-8a43-4f0e-9d53-0a1b2c3d4e5f",
+    "tool_calls": [{"name": "run_query", "args": '{"q": 1}', "error": "boom"}],
+}
+
+
+async def test_origin_and_assistant_context_are_stored_and_shown(
+    console_app: Harness,
+) -> None:
+    _, http, _ = console_app
+    body = _body(origin="assistant", diagnostics={"assistant": ASSISTANT})
+    resp = await http.post("/api/feedback", json=body)
+    assert resp.status_code == 201
+    new_id = resp.json()["id"]
+    detail = (await http.get(f"/api/inbox/{new_id}")).json()
+    assert detail["origin"] == "assistant"
+    assert detail["diagnostics"]["assistant"] == ASSISTANT
+    listed = (await http.get("/api/inbox")).json()
+    assert [r["origin"] for r in listed] == ["assistant"]
+
+
+async def test_a_report_without_origin_has_none(console_app: Harness) -> None:
+    _, http, _ = console_app
+    resp = await http.post("/api/feedback", json=_body())
+    detail = (await http.get(f"/api/inbox/{resp.json()['id']}")).json()
+    assert detail["origin"] is None
+    assert detail["diagnostics"]["assistant"] is None
+
+
 @pytest.mark.parametrize(
     "diagnostics",
     [{}, {"environment": None, "client_warnings": None}, {"client_warnings": []}],
