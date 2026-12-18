@@ -61,6 +61,7 @@ if TYPE_CHECKING:
         Rulegraph,
         RunEvent,
         WorkflowStarted,
+        exception_line,
         parse_events,
     )
     from runner._factory import (
@@ -93,6 +94,7 @@ _LAZY: dict[str, str] = {
         (
             "SCHEMA_VERSION",
             "RunEvent",
+            "exception_line",
             "parse_events",
             "Benchmark",
             "Error",
@@ -195,6 +197,7 @@ __all__ = [
     "build_job_surface",
     "contained_path",
     "control_dirs",
+    "exception_line",
     "hardened_env",
     "is_store_host",
     "live_digests",

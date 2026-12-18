@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+import pytest
+
 from pypsa_app.backend.models import (
     Project,
     Run,
@@ -18,6 +20,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.runs.failures import (
     failed_jobs_block,
+    failure_line,
     innermost_frame,
     status_failed_jobs,
 )
@@ -74,6 +77,46 @@ class TestInnermostFrame:
 
     def test_no_frame(self) -> None:
         assert innermost_frame("ValueError: bad") is None
+
+
+class TestFailureLine:
+    @pytest.mark.parametrize(
+        ("traceback", "expected"),
+        [
+            (
+                (
+                    "RuleException:\n"
+                    'CalledProcessError in file "/w/Snakefile", line 12:\n'
+                    "Command 'false'\n"
+                    "        echo done' returned non-zero exit status 1."
+                ),
+                "CalledProcessError: Command 'false'",
+            ),
+            (
+                (
+                    'ValueError in rule solve in file "/w/Snakefile", line 7:\n'
+                    "bad value\n"
+                    '  File "/w/Snakefile", line 7, in <module>'
+                ),
+                "ValueError: bad value",
+            ),
+            (
+                'WorkflowError:\n  File "/w/Snakefile", line 3, in <module>',
+                "WorkflowError",
+            ),
+            ('WorkflowError in file "/w/Snakefile", line 3.', "WorkflowError"),
+            (
+                "Cancelling snakemake on user request.",
+                "Cancelling snakemake on user request.",
+            ),
+            (_TRACEBACK, _EXCEPTION),
+            ("  \n\n", None),
+        ],
+    )
+    def test_line_for_each_format_error_shape(
+        self, traceback: str, expected: str | None
+    ) -> None:
+        assert failure_line(_job(1, traceback=traceback)) == expected
 
 
 def _enriched(cause: str) -> str:
