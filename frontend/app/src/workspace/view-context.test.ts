@@ -15,8 +15,8 @@ const run: TabDescriptor = { kind: "run", runId: "u1", projectId: P }
 afterEach(resetLayoutStore)
 
 describe("viewContext", () => {
-  it("has no stage for a project without tabs", () => {
-    expect(viewContext(P)).toEqual({ stage: null, focused: null, arrange: true })
+  it("gives an empty stage for a project without a layout slice", () => {
+    expect(viewContext(P)).toEqual({ stage: null, focused: null })
   })
 
   it("sends one pane for tabs sharing a pane, focused at position 1", () => {

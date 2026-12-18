@@ -206,7 +206,7 @@ describe("NewChatComposer", () => {
     expect(projectCreates()).toHaveLength(0)
     expect(http.requests.indexOf(creates()[0])).toBeLessThan(http.requests.indexOf(posts()[0]))
     expect(posts().map((r) => r.body)).toEqual([
-      { content: "First question", context: { stage: null, focused: null, arrange: true } },
+      { content: "First question", context: { stage: null, focused: null } },
     ])
     expect(onStarted).toHaveReturnedWith(1)
     expect(useActiveSessions.getState().activeSessions[PROJECT]).toBe("s9")
@@ -271,7 +271,6 @@ describe("NewChatComposer", () => {
       content: expect.stringContaining("Hello"),
       context: {
         focused: 2,
-        arrange: true,
         stage: {
           type: "split",
           children: [

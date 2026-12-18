@@ -148,7 +148,6 @@ def turn_deps(
         view_line=turn.view.line,
         stage=turn.view.stage,
         focused_pane=turn.view.focused_pane,
-        arrange=turn.view.arrange,
     )
 
 

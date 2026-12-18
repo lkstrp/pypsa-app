@@ -130,7 +130,7 @@ describe("useAgentSessions", () => {
   })
 })
 
-const NO_CONTEXT: MessageContext = { stage: null, focused: null, arrange: true }
+const NO_CONTEXT: MessageContext = { stage: null, focused: null }
 
 describe("useSendAgentMessage", () => {
   it("posts the content and invalidates nothing, the stream announces the new rows", async () => {
@@ -231,7 +231,6 @@ describe("sendAgentMessage", () => {
         tabs: [{ kind: "report", id: "r1", pinned: false, by_assistant: false }],
       },
       focused: 1,
-      arrange: true,
     }
     await sendAgentMessage("s1", { content: "hi", context })
     expect(http.requests.at(-1)).toMatchObject({

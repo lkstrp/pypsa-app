@@ -15,7 +15,6 @@ import { IconButton } from "@/components/icon-button"
 import { useShellStore } from "@/shell/store"
 import { EMPTY_LAYOUT, refKey, type Pane as PaneModel } from "../layout/model"
 import { activeSlice, useLayoutStore } from "../layout/store"
-import { markInteraction } from "./in-use"
 import { closeOtherSurfaces, closeSurface } from "./close"
 import { fitCount, visibleIndexes } from "./fit"
 import { PaneBody } from "./PaneBody"
@@ -66,9 +65,6 @@ export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }
       surfaces.filter((_, j) => j !== i && !pane.tabs[j].pinned),
     )
 
-  // The assistant holds back changes to the pane the user is working in.
-  const markShown = () => markInteraction(projectId, pane.id)
-
   return (
     <div
       data-pane={pane.id}
@@ -77,13 +73,7 @@ export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }
         "flex h-full flex-col overflow-hidden rounded-(--radius-surface) bg-editor",
         lit && "ring-2 ring-inset ring-primary/50",
       )}
-      onPointerDownCapture={() => {
-        useLayoutStore.getState().touchPane(pane.id)
-        markShown()
-      }}
-      onKeyDownCapture={markShown}
-      onWheelCapture={markShown}
-      onPointerMoveCapture={(e) => e.buttons !== 0 && markShown()}
+      onPointerDownCapture={() => useLayoutStore.getState().touchPane(pane.id)}
     >
       <div
         data-tabstrip={pane.id}

@@ -464,8 +464,6 @@ class MessageContext(BaseModel):
     stage: StageNode | None = None
     # 1-based position of the last-used pane, in reading order.
     focused: int | None = Field(default=None, ge=1)
-    # False when the user switched the assistant's stage control off.
-    arrange: bool = True
 
     @model_validator(mode="after")
     def _stage_is_bounded(self) -> Self:

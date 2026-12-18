@@ -89,7 +89,6 @@ const SURFACE_DEBT: string[] = [
   "workspace/Toolbar.tsx",
   "workspace/WorkspaceFrame.tsx",
   "workspace/references/ReferenceChip.tsx",
-  "workspace/stage/LayoutReadyChip.tsx",
   "workspace/stage/Pane.tsx",
   "workspace/stage/PaneBody.tsx",
   "workspace/stage/Pill.tsx",

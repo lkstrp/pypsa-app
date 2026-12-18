@@ -1,6 +1,7 @@
 /**
  * Applies the assistant's layout parts to the stage: once per turn, only the
- * final one, behind the in-use guard, and never one this browser has applied.
+ * final one, at once, and never one this browser has applied. A layout for a
+ * project that is not on screen waits and applies when the project opens.
  */
 import type { LayoutPart } from "@/lib/api/types"
 import { isRecord } from "@/lib/persisted"
@@ -8,17 +9,12 @@ import { readJson, writeJson } from "@/lib/storage"
 import { replayAdds, reconcile, type Adds } from "../layout/assistant"
 import { refKey, type Layout, type SurfaceRef } from "../layout/model"
 import { useLayoutStore } from "../layout/store"
-import { isInUse } from "../stage/in-use"
-import { clearPending, getPending, setPending, usePendingStore, type PendingEntry } from "./pending"
-import { useAssistantPrefs } from "./prefs"
 import { fromWireLayout, fromWireSurface } from "./wire"
 
 /** Session id to the keys of the parts handled there; `[]` means seen with none. */
 export const LAYOUT_APPLIED_KEY = "pypsa-assistant-layout"
 /** Handled keys kept per session, newest last. */
 const KEYS_PER_SESSION = 50
-/** How often a held layout is checked against the user's interaction. */
-const RECHECK_MS = 500
 
 const isRecordOfKeys = (v: unknown): v is Record<string, string[]> =>
   isRecord(v) &&
@@ -57,119 +53,86 @@ function addsOf(part: LayoutPart, projectId: string): Adds | null {
   })
 }
 
-type Attempt = "scheduled" | "held" | "inactive"
+type Entry = { key: string; sessionId: string; part: LayoutPart }
 
-const timers = new Map<string, ReturnType<typeof setInterval>>()
+/** The layout waiting for each inactive project to open; at most one, and a newer one replaces it. */
+const deferred = new Map<string, Entry>()
 /** The key of the latest layout each project received. */
 const newest = new Map<string, string>()
 /** Projects with a write waiting on its view transition. */
 const writing = new Set<string>()
 
-/** The stage after the entry, from the store's current state, or `held` when the guard holds it. */
-function compute(
-  projectId: string,
-  entry: PendingEntry,
-  ignoreInUse: boolean,
-): { layout: Layout } | "held" | "inactive" {
+/** The stage after the entry, from the store's current state, or `inactive` when the project is not on screen. */
+function compute(projectId: string, entry: Entry): { layout: Layout } | "inactive" {
   const state = useLayoutStore.getState()
   const slice = state.projects[projectId]
   if (state.activeProjectId !== projectId || !slice) return "inactive"
   const present = slice.history.present
   const guard = {
-    inUse: ignoreInUse ? () => false : (ref: SurfaceRef) => isInUse(projectId, ref, present),
-    // The tab cap closes only clean tabs, whatever the in-use override says.
     isDirty: (ref: SurfaceRef) => !!slice.dirty[refKey(ref)],
     lastPaneId: slice.lastPaneId,
   }
   const adds = addsOf(entry.part, projectId)
-  const result = adds
+  return adds
     ? replayAdds(present, adds, guard)
     : reconcile(present, fromWireLayout(entry.part.layout, projectId), guard)
-  return "layout" in result ? { layout: result.layout } : "held"
 }
 
-/** Schedules the entry's write when nothing holds it. `ignoreInUse` is the user's own Apply. */
-function attempt(projectId: string, entry: PendingEntry, ignoreInUse: boolean): Attempt {
-  const first = compute(projectId, entry, ignoreInUse)
-  if (first === "held" || first === "inactive") return first
-  // A view transition runs its change later, so decide on the stage and prefs as they are by then.
+/** Schedules the entry's write, or says the project is not on screen. */
+function attempt(projectId: string, entry: Entry): "scheduled" | "inactive" {
+  if (compute(projectId, entry) === "inactive") return "inactive"
+  // A view transition runs its change later, so decide on the stage as it is by then.
   writing.add(projectId)
   animated(() => {
     writing.delete(projectId)
-    commit(projectId, entry, ignoreInUse)
+    commit(projectId, entry)
   })
   return "scheduled"
 }
 
-/** Writes the entry, or keeps it pending when the stage or prefs no longer allow it. */
-function commit(projectId: string, entry: PendingEntry, ignoreInUse: boolean) {
+/** Writes the entry, or defers it when the project went inactive meanwhile. */
+function commit(projectId: string, entry: Entry) {
   // A newer turn's layout arrived while this write waited, and replaces it.
   const latest = newest.get(projectId)
   if (latest !== undefined && latest !== entry.key) {
     record(entry.sessionId, entry.key)
     return
   }
-  const paused = !ignoreInUse && !useAssistantPrefs.getState().arrange
-  const now = paused ? "held" : compute(projectId, entry, ignoreInUse)
-  if (typeof now === "object") {
-    useLayoutStore.getState().applyAssistant(now.layout)
-    record(entry.sessionId, entry.key)
-    if (getPending(projectId)?.key === entry.key) {
-      clearPending(projectId)
-      stopWatching(projectId)
-    }
+  const now = compute(projectId, entry)
+  if (now === "inactive") {
+    deferred.set(projectId, entry)
     return
   }
-  setPending(projectId, entry)
-  watch(projectId)
+  useLayoutStore.getState().applyAssistant(now.layout)
+  record(entry.sessionId, entry.key)
+  if (deferred.get(projectId)?.key === entry.key) deferred.delete(projectId)
 }
 
-function stopWatching(projectId: string) {
-  const timer = timers.get(projectId)
-  if (timer !== undefined) clearInterval(timer)
-  timers.delete(projectId)
-}
-
-/** Re-checks a held layout, so it applies by itself once its surfaces are idle. */
-function watch(projectId: string) {
-  if (timers.has(projectId)) return
-  timers.set(
-    projectId,
-    setInterval(() => {
-      const entry = getPending(projectId)
-      // Paused arranging leaves the layout held, for the chip's Apply only.
-      const due = entry && useAssistantPrefs.getState().arrange && !writing.has(projectId)
-      if (due) attempt(projectId, entry, false)
-      if (!getPending(projectId)) stopWatching(projectId)
-    }, RECHECK_MS),
-  )
-}
-
-/** Drops the held layout a newer one replaces, marked handled so no version switch revives it. */
+/** Records an older deferred layout as handled, so no version switch revives it. */
 function supersede(projectId: string) {
-  const older = getPending(projectId)
+  const older = deferred.get(projectId)
   if (older) record(older.sessionId, older.key)
-  clearPending(projectId)
-  stopWatching(projectId)
+  deferred.delete(projectId)
 }
 
-function receive(projectId: string, entry: PendingEntry) {
+function receive(projectId: string, entry: Entry) {
   newest.set(projectId, entry.key)
-  if (!useAssistantPrefs.getState().arrange) {
-    // Paused, the newer turn is only marked seen, and an older held layout goes with it.
-    record(entry.sessionId, entry.key)
+  if (attempt(projectId, entry) === "scheduled") {
     supersede(projectId)
     return
   }
-  if (attempt(projectId, entry, false) === "scheduled") {
-    // The newer layout supersedes an older held one, written or not.
-    if (getPending(projectId)?.key !== entry.key) supersede(projectId)
-    return
-  }
-  // Held, or the project is not on screen yet, so wait, replacing any older one.
-  setPending(projectId, entry)
-  watch(projectId)
+  // Not on screen yet, so wait for the project to open, replacing any older one.
+  supersede(projectId)
+  deferred.set(projectId, entry)
 }
+
+// A deferred layout applies the moment its project becomes active.
+useLayoutStore.subscribe((state, prev) => {
+  const id = state.activeProjectId
+  if (id === prev.activeProjectId || !id) return
+  const entry = deferred.get(id)
+  if (entry && state.projects[id] && !writing.has(id)) attempt(id, entry)
+})
 
 /** A turn's final layout part, as its message settles. */
 function receiveLayout(projectId: string, sessionId: string, part: LayoutPart, key: string) {
@@ -211,25 +174,9 @@ export function layoutCallbacks(projectId: string, sessionId: string) {
   }
 }
 
-/** Applies the held layout for the chip, whether or not its surfaces are in use. */
-export function applyPending(projectId: string) {
-  const entry = getPending(projectId)
-  if (entry && !writing.has(projectId)) attempt(projectId, entry, true)
-}
-
-/** Drops the held layout for the chip, so it is not offered again. */
-export function dismissPending(projectId: string) {
-  const entry = getPending(projectId)
-  if (!entry) return
-  record(entry.sessionId, entry.key)
-  clearPending(projectId)
-  stopWatching(projectId)
-}
-
-/** Drops all held layouts and timers, for tests. */
+/** Drops all deferred layouts and write state, for tests. */
 export function resetController() {
-  for (const id of [...timers.keys()]) stopWatching(id)
+  deferred.clear()
   newest.clear()
   writing.clear()
-  usePendingStore.setState({ entries: {} })
 }

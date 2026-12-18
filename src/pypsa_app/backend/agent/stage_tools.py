@@ -26,11 +26,11 @@ toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="stage")
 
 
 def available(deps: TurnDeps) -> bool:
-    """Show the stage tools when the browser sent its stage and left control on.
+    """Show the stage tools when the message carried a view context.
 
-    An empty stage counts as sent.
+    An empty stage counts as sent; no view context hides them.
     """
-    return deps.arrange
+    return deps.view_line is not None
 
 
 instructions = family.instructions(toolset, available)
@@ -74,7 +74,7 @@ async def show_on_stage(
     a surface already on the stage brings it to the front where it is. `of` is
     a pane position or a `kind:id` on the stage, and defaults to the pane the
     user used last. Opening panes beside or below is fine at any time; the
-    user's pinned and in-use surfaces stay where they are.
+    user's pinned and unsaved surfaces stay where they are.
     """
     deps = ctx.deps
     plan = _plan(deps)

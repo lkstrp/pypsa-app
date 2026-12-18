@@ -1,12 +1,11 @@
 /**
  * Pure rules for an assistant-made layout: reconcile a desired tree with the
- * present stage under the in-use, pinned and tab-cap guardrails. No store access.
- * The caller passes in what it knows about the user's interaction.
+ * present stage under the pinned, dirty and tab-cap guardrails. No store access.
+ * A dirty surface is carried like a pinned tab and never closed or dropped, so a
+ * layout always applies. The caller passes in which surfaces have unsaved edits.
  */
 import * as M from "./model"
 
-/** A surface counts as in use this long after the last interaction in its pane. */
-export const IN_USE_MS = 2000
 /** Past this many tabs in a pane the oldest assistant tabs are closed. */
 export const PANE_TAB_CAP = 5
 
@@ -17,9 +16,8 @@ export type Adds = {
   anchor: M.SurfaceRef | null
 }[]
 export type Guard = {
-  inUse: (ref: M.SurfaceRef) => boolean
-  /** What the tab cap must not close; defaults to `inUse`. Stays truthful when `inUse` is overridden. */
-  isDirty?: (ref: M.SurfaceRef) => boolean
+  /** A surface with unsaved edits: carried like a pinned tab, never closed. */
+  isDirty: (ref: M.SurfaceRef) => boolean
   lastPaneId: string | null
 }
 
@@ -126,11 +124,7 @@ function fallback(present: M.Layout, wanted: M.Layout, lastPaneId: string | null
   return out
 }
 
-export function reconcile(
-  present: M.Layout,
-  desired: Desired,
-  guard: Guard,
-): { layout: M.Layout } | { held: M.SurfaceRef[] } {
+export function reconcile(present: M.Layout, desired: Desired, guard: Guard): { layout: M.Layout } {
   const wanted = flagged(M.normalize(desired.layout), present)
   const presentPanes = M.listPanes(present)
 
@@ -142,23 +136,13 @@ export function reconcile(
     if (pane && !carriedBy.has(pane.id)) carriedBy.set(pane.id, d.id)
   }
 
-  // 2. A surface in use stays shown in the pane that carries its pane on.
-  const held: M.SurfaceRef[] = []
-  for (const p of presentPanes) {
-    const s = shownRef(p)
-    if (!s || !guard.inUse(s)) continue
-    const d = M.findPane(wanted, carriedBy.get(p.id) ?? "")
-    if (!sameRef(shownRef(d), s)) held.push(s)
-  }
-  if (held.length > 0) return { held }
-
   const over = () => fallback(present, wanted, guard.lastPaneId)
   let W = wanted
   if (M.listPanes(W).length > M.MAX_PANES) return finish(over(), guard)
 
-  // 3. Pinned tabs stay in the pane that carries their pane on, in the state they had.
+  // 2. Pinned and dirty tabs stay in the pane that carries their pane on, in the state they had.
   for (const p of presentPanes) {
-    for (const t of p.tabs.filter((x) => x.pinned)) {
+    for (const t of p.tabs.filter((x) => x.pinned || guard.isDirty(x.ref))) {
       const wasShown = sameRef(shownRef(p), t.ref)
       const home = M.findPane(W, carriedBy.get(p.id) ?? "")
       if (!home) {
@@ -170,7 +154,7 @@ export function reconcile(
         const keep = shownRef(home)
         W = M.findTabPane(W, t.ref)
           ? M.moveTab(W, t.ref, home.id, home.tabs.length)
-          : M.open(W, t.ref, home.id, { pinned: true, byAssistant: t.byAssistant })
+          : M.open(W, t.ref, home.id, { pinned: t.pinned, byAssistant: t.byAssistant })
         if (keep) W = M.activate(W, keep)
       }
       const now = M.findPane(W, home.id)
@@ -183,7 +167,7 @@ export function reconcile(
     }
   }
 
-  // 4. Present tabs the result lacks go in, unshown.
+  // 3. Present tabs the result lacks go in, unshown.
   for (const p of presentPanes) {
     for (const t of p.tabs) {
       if (M.findTabPane(W, t.ref)) continue
@@ -198,15 +182,11 @@ export function reconcile(
 
 /** Rule 7. */
 function finish(layout: M.Layout, guard: Guard): { layout: M.Layout } {
-  return { layout: trimAssistantTabs(layout, guard.isDirty ?? guard.inUse) }
+  return { layout: trimAssistantTabs(layout, guard.isDirty) }
 }
 
-/** Replays the turn's adds; bringing a tab forward over a surface in use holds the whole change. */
-export function replayAdds(
-  present: M.Layout,
-  adds: Adds,
-  guard: Guard,
-): { layout: M.Layout } | { held: M.SurfaceRef[] } {
+/** Replays the turn's adds; a pinned or dirty surface is activated in place, not split out. */
+export function replayAdds(present: M.Layout, adds: Adds, guard: Guard): { layout: M.Layout } {
   const { lastPaneId } = guard
   let out = present
   for (const add of adds) {
@@ -218,18 +198,12 @@ export function replayAdds(
       panes[0]
     const home = M.findTabPane(out, add.surface)
     if (home) {
-      const s = shownRef(home)
       const tab = home.tabs.find((t) => sameRef(t.ref, add.surface))
-      // A surface already on the stage moves beside the anchor; a pinned one stays in its pane.
-      if (anchor && !tab?.pinned && panes.length < M.MAX_PANES) {
-        // Splitting it out of its own pane moves it too, unless it is that pane's only tab.
-        const alone = home.id === anchor.id && home.tabs.length === 1
-        const moving = sameRef(s, add.surface) && !alone
-        if (moving && guard.inUse(add.surface)) return { held: [add.surface] }
+      // A surface already on the stage moves beside the anchor; a pinned or dirty one stays in its pane.
+      if (anchor && !tab?.pinned && !guard.isDirty(add.surface) && panes.length < M.MAX_PANES) {
         out = M.splitAt(out, add.surface, anchor.id, add.edge)
         continue
       }
-      if (s && !sameRef(s, add.surface) && guard.inUse(s)) return { held: [s] }
       out = M.activate(out, add.surface)
       continue
     }

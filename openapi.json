@@ -7342,11 +7342,6 @@
    "MessageContext": {
     "description": "The stage the user had on screen when sending a message.",
     "properties": {
-     "arrange": {
-      "default": true,
-      "title": "Arrange",
-      "type": "boolean"
-     },
      "focused": {
       "anyOf": [
        {
