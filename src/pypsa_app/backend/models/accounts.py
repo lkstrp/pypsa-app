@@ -123,8 +123,8 @@ class PendingSignup(Base):
     username: Mapped[str] = mapped_column(String(255))
     email: Mapped[str] = mapped_column(String(255), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
-    # sha256 hex of the emailed token.
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # sha256 hex of the emailed token. Null until the email job mints one.
+    token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMP, server_default=func.now()
     )

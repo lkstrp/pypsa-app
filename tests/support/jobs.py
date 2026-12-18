@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import Project, Run, RunStatus
+from pypsa_app.backend.services.accounts.email_outbox import deliver_email
 from pypsa_app.backend.services.assistant.resume import deliver
 from pypsa_app.backend.services.projects.workflow import clone_workflow
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
@@ -41,6 +42,7 @@ _EXECUTORS: dict[JobKind, Callable[[uuid.UUID], object]] = {
     "delivery": deliver,
     "reconcile": reconcile_entry,
     "clone": clone_entry,
+    "email": deliver_email,
 }
 
 

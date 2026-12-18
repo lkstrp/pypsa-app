@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.auth.password import hash_password, verify_password
 from pypsa_app.backend.errors import ConflictError, NotFoundError, UnprocessableError
 from pypsa_app.backend.models import (
+    EmailTemplate,
     LedgerEntry,
     LedgerKind,
     Project,
@@ -29,6 +30,8 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.auth import UserCreate
 from pypsa_app.backend.schemas.common import FilteredListParams
 from pypsa_app.backend.services.accounts import users as users_service
+from tests.support.mail import outbox
+from tests.support.settings import settings_override
 from tests.support.users import add_member, add_project, admin_user
 
 GOOD_PASSWORD = "correct-horse"
@@ -227,6 +230,40 @@ def test_approve_user_on_pending_sets_active_and_keeps_role(db: Session) -> None
 
     assert approved.status == UserStatus.ACTIVE
     assert approved.role == UserRole.MEMBER
+
+
+def test_approve_user_commits_one_notice_with_the_status(db: Session) -> None:
+    settings_override(mode="server", auth={"smtp_host": "smtp.test"})
+    admin = admin_user(db)
+    user = _seed_user(db, "waiter", status=UserStatus.PENDING, email="w@example.com")
+
+    users_service.approve_user(db, user, actor=admin)
+
+    emails, jobs = outbox(db)
+    assert [(e.template, e.ref_id) for e in emails] == [
+        (EmailTemplate.ACCOUNT_APPROVED, user.id)
+    ]
+    assert [(j.ref_id, j.done_at) for j in jobs] == [(emails[0].id, None)]
+
+
+def test_approve_user_writes_nothing_with_smtp_off(db: Session) -> None:
+    settings_override(mode="server", auth={"smtp_host": None})
+    admin = admin_user(db)
+    user = _seed_user(db, "waiter", status=UserStatus.PENDING, email="w@example.com")
+
+    users_service.approve_user(db, user, actor=admin)
+
+    assert outbox(db) == ([], [])
+
+
+def test_approve_user_without_an_email_writes_nothing(db: Session) -> None:
+    settings_override(mode="server", auth={"smtp_host": "smtp.test"})
+    admin = admin_user(db)
+    user = _seed_user(db, "waiter", status=UserStatus.PENDING)
+
+    users_service.approve_user(db, user, actor=admin)
+
+    assert outbox(db) == ([], [])
 
 
 # --- reset_password -------------------------------------------------------------

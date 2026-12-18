@@ -16,8 +16,8 @@ from pypsa_app.backend.database import (
 )
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.liveness import STALE_AFTER, current_instance_id
-from pypsa_app.backend.jobs.outbox import prune_callbacks
-from pypsa_app.backend.models import Instance
+from pypsa_app.backend.jobs.outbox import prune_outbox
+from pypsa_app.backend.models import CallbackOutbox, Email, Instance
 from pypsa_app.backend.services.assistant.status import reap_stale_turns
 
 if TYPE_CHECKING:
@@ -33,11 +33,12 @@ class ReapResult:
     turns: int = 0
     instances: int = 0
     pruned: int = 0
+    emails: int = 0
     callbacks: int = 0
 
     @property
     def total(self) -> int:
-        return self.turns + self.instances + self.pruned + self.callbacks
+        return self.turns + self.instances + self.pruned + self.emails + self.callbacks
 
 
 def reap() -> ReapResult:
@@ -55,18 +56,21 @@ def reap() -> ReapResult:
         )
         instances = cast("CursorResult[Any]", deleted).rowcount
         pruned = queue.prune(db)
-        callbacks = prune_callbacks(db)
+        emails = prune_outbox(db, Email, "email")
+        callbacks = prune_outbox(db, CallbackOutbox, "callback")
         db.commit()
-    result = ReapResult(turns, instances, pruned, callbacks)
+    result = ReapResult(turns, instances, pruned, emails, callbacks)
     if result.total:
         logger.info(
             "Reaped %d turn(s) of stopped instances, "
             "%d instance row(s), "
             "%d old job/task row(s), "
+            "%d old email row(s), "
             "%d old callback row(s)",
             turns,
             instances,
             pruned,
+            emails,
             callbacks,
         )
     return result

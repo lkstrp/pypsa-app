@@ -3,10 +3,9 @@
 import logging
 import re
 import smtplib
-import time
 from email.message import EmailMessage
 from pathlib import Path
-from smtplib import SMTPAuthenticationError, SMTPServerDisconnected
+from typing import NamedTuple
 
 from jinja2 import Environment, FileSystemLoader
 from markupsafe import escape
@@ -64,7 +63,7 @@ def _smtp_send(msg: EmailMessage) -> None:
     """Open an SMTP connection and send a message."""
     host = settings.auth.smtp_host
     if host is None:
-        # _send_email already gates on smtp_enabled, which requires a host.
+        # send() already gates on smtp_enabled, which requires a host.
         msg_text = "SMTP host is not configured"
         raise RuntimeError(msg_text)
     server: smtplib.SMTP
@@ -81,96 +80,60 @@ def _smtp_send(msg: EmailMessage) -> None:
         server.send_message(msg)
 
 
-def _send_email(
-    to: str,
-    subject: str,
-    body_html: str,
-    body_text: str,
-    max_retries: int = 2,
-    retry_delay: int = 5,
-) -> bool:
-    """Send an email via SMTP, retrying transient failures.
-
-    True once the server accepted the message, False when SMTP is switched off
-    or delivery was abandoned. Bad credentials still raise, being a deployment
-    fault rather than a message that failed to land.
-    """
-    if not settings.smtp_enabled:
-        return False
-
-    msg = _build_message(to, subject, body_html, body_text)
-
-    for attempt in range(max_retries + 1):
-        try:
-            _smtp_send(msg)
-        except SMTPAuthenticationError:
-            raise
-        except (TimeoutError, SMTPServerDisconnected, OSError) as e:
-            if attempt < max_retries:
-                logger.info(
-                    "Email to %s failed (attempt %d/%d: %s), retrying in %ds",
-                    to,
-                    attempt + 1,
-                    max_retries + 1,
-                    e,
-                    retry_delay,
-                )
-                time.sleep(retry_delay)
-            else:
-                # Error, not warning: whoever the message was about is now
-                # waiting on something they will never be told happened.
-                logger.exception("Gave up sending email to %s: %s", to, subject)
-                return False
-        except Exception:
-            logger.exception("Failed to send email to %s: %s", to, subject)
-            return False
-        else:
-            logger.info("Email sent to %s: %s", to, subject)
-            return True
-    return False
+class EmailNotConfiguredError(RuntimeError):
+    """Raised by send() when SMTP is switched off."""
 
 
-def _send_notification(
-    to: str | list[str],
+class RenderedEmail(NamedTuple):
+    """A rendered message: subject plus HTML and plain-text bodies."""
+
+    subject: str
+    html: str
+    text: str
+
+
+def _render(
     subject: str,
     content: str,
     body_text: str,
     action_url: str | None = None,
     action_label: str | None = None,
-) -> bool:
-    """Render HTML and send to one or more recipients. True if all landed."""
-    body_html = _render_html(
+) -> RenderedEmail:
+    html = _render_html(
         subject=subject,
         content=content,
         app_url=settings.public_base_url,
         action_url=action_url,
         action_label=action_label,
     )
-    recipients = [to] if isinstance(to, str) else to
-    # Every recipient is attempted, so one bad address cannot silence the rest.
-    results = [
-        _send_email(
-            to=addr,
-            subject=subject,
-            body_html=body_html,
-            body_text=body_text,
-        )
-        for addr in recipients
-    ]
-    return all(results)
+    return RenderedEmail(subject, html, body_text)
 
 
-def send_account_approved_email(
-    username: str,
-    email: str | None,
-) -> bool:
-    """Send an account-approved notification email. True if it was delivered."""
-    if email is None:
-        return False
+def send(to: str, mail: RenderedEmail) -> None:
+    """Send one message with a single SMTP attempt.
 
+    Every failure propagates, and retrying is the caller's job.
+    """
+    if not settings.smtp_enabled:
+        msg_text = "SMTP is not configured"
+        raise EmailNotConfiguredError(msg_text)
+    _smtp_send(_build_message(to, mail.subject, mail.html, mail.text))
+    logger.info("Email sent to %s: %s", to, mail.subject)
+
+
+def scrub_error(exc: BaseException) -> str:
+    """Describe an exception for storage, without SMTP credentials, in 500 chars."""
+    text = f"{type(exc).__name__}: {exc}"
+    for secret in (settings.auth.smtp_password, settings.auth.smtp_username):
+        if secret:
+            text = text.replace(str(secret), "***")
+    return text[:500]
+
+
+def render_account_approved(username: str) -> RenderedEmail:
+    """Render the account-approved notification."""
     safe_name = escape(username)
-    return _send_notification(
-        to=email,
+    return _render(
         subject="Your account has been approved",
         content=(
             f"<p>Hi {safe_name},</p>"
@@ -188,18 +151,11 @@ def send_account_approved_email(
     )
 
 
-def send_new_user_pending_email(
-    admin_emails: list[str],
-    username: str,
-) -> bool:
-    """Notify admins of a signup awaiting approval. True if all were reached."""
-    if not admin_emails:
-        return False
-
+def render_new_user_pending(username: str) -> RenderedEmail:
+    """Render the admin notice of a signup awaiting approval."""
     safe_name = escape(username)
     admin_url = f"{settings.public_base_url}/admin/users"
-    return _send_notification(
-        to=admin_emails,
+    return _render(
         subject="New user pending approval",
         content=(
             f"<p>A new user <strong>{safe_name}</strong> has signed up "
@@ -216,11 +172,10 @@ def send_new_user_pending_email(
     )
 
 
-def send_verification_email(email: str, username: str, link: str) -> bool:
-    """Send the signup verification link. True if it was delivered."""
+def render_verification(username: str, link: str) -> RenderedEmail:
+    """Render the signup verification link."""
     safe_name = escape(username)
-    return _send_notification(
-        to=email,
+    return _render(
         subject="Verify your email address",
         content=(
             f"<p>Hi {safe_name},</p>"
@@ -240,12 +195,11 @@ def send_verification_email(email: str, username: str, link: str) -> bool:
     )
 
 
-def send_signup_attempt_email(email: str) -> bool:
-    """Tell an address that someone tried to sign up with it. True if delivered."""
+def render_signup_attempt(email: str) -> RenderedEmail:
+    """Render the notice that someone tried to sign up with an existing address."""
     safe_email = escape(email)
     login_url = f"{settings.public_base_url}/login"
-    return _send_notification(
-        to=email,
+    return _render(
         subject="Sign-up attempt for your account",
         content=(
             f"<p>Someone tried to sign up for PyPSA App with {safe_email}, "

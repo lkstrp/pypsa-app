@@ -57,8 +57,6 @@ BACKGROUND_TASKS = frozenset(
 GRANDFATHERED: dict[str, int] = {
     "pypsa_app.backend.agent.loop": 1,  # structural: turn pump
     "pypsa_app.backend.agent.turn_job": 2,  # structural: turn extras and stop watch
-    "pypsa_app.backend.api.routes.admin.users": 2,  # lossy, #1320: email send
-    "pypsa_app.backend.api.routes.auth": 6,  # lossy, #1320: email sends
     "pypsa_app.backend.boot": 3,  # structural: heartbeat, settings watch, worker loop
     "pypsa_app.backend.bucket.tiered": 1,  # structural: blob fill thread
     "pypsa_app.backend.filehost.listener": 1,  # structural: filehost server

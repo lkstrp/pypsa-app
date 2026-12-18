@@ -44,6 +44,7 @@ JobKind = Literal[
     "proposal",
     "stop",
     "meter",
+    "email",
     "callback",
 ]
 JOB_KINDS: tuple[JobKind, ...] = (
@@ -57,6 +58,7 @@ JOB_KINDS: tuple[JobKind, ...] = (
     "proposal",
     "stop",
     "meter",
+    "email",
     "callback",
 )
 # The lanes an operator names in PYPSA_APP_RUNS_WORKER_KINDS and caps, each job

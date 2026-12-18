@@ -47,6 +47,7 @@ from tests.support.fakes.fakellm_endpoint import FakeEndpoint
 from tests.support.fakes.redis import FakeRedis
 from tests.support.fakes.session_store import FakeSessionStore
 from tests.support.git import mark_checkout
+from tests.support.mail import smtp
 from tests.support.settings import merged, settings_override
 from tests.support.study import add_backend
 from tests.support.users import add_project, add_user, admin_user
@@ -76,6 +77,7 @@ __all__ = [
     "routers",
     "sample_network",
     "settings_overrides",
+    "smtp",
     "store_env",
 ]
 

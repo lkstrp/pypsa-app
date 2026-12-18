@@ -29,6 +29,7 @@ from sqlalchemy.sql import exists, func, true
 
 from pypsa_app.backend.models.base import Base, str_enum, utcnow
 from pypsa_app.backend.models.infra import Job
+from pypsa_app.backend.models.outbox import DeliveryState
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models.accounts import User
@@ -288,7 +289,7 @@ class Run(Base):
     )
 
 
-class CallbackOutbox(Base):
+class CallbackOutbox(DeliveryState, Base):
     """One run-settle webhook to deliver, written with the settle and sent by a job.
 
     ``id`` is also the ``webhook-id`` header. ``run_id`` carries no foreign key so
@@ -301,14 +302,7 @@ class CallbackOutbox(Base):
     run_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
     url: Mapped[str] = mapped_column(String(512), nullable=False)
     payload: Mapped[Any] = mapped_column(JSON, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        TIMESTAMP, server_default=func.now(), nullable=False
-    )
     attempts: Mapped[int] = mapped_column(
         Integer, default=0, server_default="0", nullable=False
     )
-    # Null until a delivery settles the row.
-    sent_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
-    failed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
     last_status: Mapped[int | None] = mapped_column(Integer)
-    last_error: Mapped[str | None] = mapped_column(Text)

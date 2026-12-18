@@ -115,7 +115,7 @@ while a run stays QUEUED and retries every 10 s.
 A worker claims only the capacities in `PYPSA_APP_RUNS_WORKER_KINDS` (default `run,task,turn,io`), at most `PYPSA_APP_RUNS_WORKER_RUNS` runs
 and `PYPSA_APP_RUNS_WORKER_TASKS` short `task` jobs at once (default 2 each; 0 never claims that kind);
 `PYPSA_APP_RUNS_WORKER_TURNS` caps assistant turns and `PYPSA_APP_RUNS_WORKER_IO` (default 8) the
-backend stops of cancelled runs and run callbacks. A worker claiming `run` or `task` must also claim `io`, with `PYPSA_APP_RUNS_WORKER_IO` above 0. A project has at most one
+backend stops of cancelled runs, run callbacks and account emails. A worker claiming `run` or `task` must also claim `io`, with `PYPSA_APP_RUNS_WORKER_IO` above 0. A project has at most one
 live job: a second run, or a workflow clone, on the same project waits QUEUED.
 
 Compute backends themselves (`compose/backends.yaml`, `slurm-ssh`) are covered in

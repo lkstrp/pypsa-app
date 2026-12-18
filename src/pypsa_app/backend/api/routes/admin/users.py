@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.deps import (
@@ -24,7 +24,6 @@ from pypsa_app.backend.schemas.auth import (
 from pypsa_app.backend.schemas.common import FilteredListParams, MessageResponse
 from pypsa_app.backend.schemas.wallets import WalletGrant, WalletResponse, WalletUpdate
 from pypsa_app.backend.services.accounts import users as users_service
-from pypsa_app.backend.services.accounts.email import send_account_approved_email
 from pypsa_app.backend.services.accounts.users import user_response
 from pypsa_app.backend.services.metering import (
     grant_credit,
@@ -78,20 +77,12 @@ def update_user_role(
 
 @router.post("/users/{user_id}/approve")
 def approve_user(
-    background_tasks: BackgroundTasks,
     user: Annotated[User, Depends(admin_user)],
     admin: Annotated[User, Depends(get_active_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> UserResponse:
     """Approve a pending user."""
     approved = users_service.approve_user(db, user, actor=admin)
-
-    if approved.email:
-        background_tasks.add_task(
-            send_account_approved_email,
-            approved.username,
-            approved.email,
-        )
 
     return user_response(approved)
 

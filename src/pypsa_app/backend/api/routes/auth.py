@@ -4,7 +4,6 @@ from typing import Annotated
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Depends,
     Request,
     Response,
@@ -84,16 +83,12 @@ def setup(
 def register(
     body: RegisterRequest,
     response: Response,
-    background: BackgroundTasks,
     db: Annotated[Session, Depends(get_db)],
 ) -> RegisterResponse:
     """Register an account, or email a verification link if required."""
     _require_password_login()
     result = auth_service.register(db, body)
 
-    # Each send swallows its own errors so a failed mail cannot fail the signup.
-    for send, args in result.mails:
-        background.add_task(send, *args)
     response.status_code = result.status_code
     return result.response
 
@@ -101,7 +96,6 @@ def register(
 @router.post("/verify", dependencies=[Depends(rate_limit_login)])
 def verify(
     body: VerifyRequest,
-    background: BackgroundTasks,
     db: Annotated[Session, Depends(get_db)],
 ) -> VerifyResponse:
     """Confirm a pending signup. Opens no session, the user signs in afterwards."""
@@ -109,8 +103,6 @@ def verify(
     auth_service.require_registration_enabled()
     result = auth_service.confirm_signup(db, body.token, body.password)
 
-    for send, args in result.mails:
-        background.add_task(send, *args)
     return result.response
 
 
@@ -121,15 +113,12 @@ def verify(
 )
 def resend_verification(
     body: ResendVerificationRequest,
-    background: BackgroundTasks,
     db: Annotated[Session, Depends(get_db)],
 ) -> MessageResponse:
     """Send a new link for a waiting signup, answering alike whether one exists."""
     _require_password_login()
     auth_service.require_registration_enabled()
     result = auth_service.resend_verification(db, body.email)
-    for send, args in result.mails:
-        background.add_task(send, *args)
     return result.response
 
 

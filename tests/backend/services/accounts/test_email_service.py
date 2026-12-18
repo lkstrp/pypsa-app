@@ -5,7 +5,7 @@ inspected as the EmailMessage handed to send_message.
 """
 
 from email.message import EmailMessage
-from smtplib import SMTPAuthenticationError, SMTPException
+from smtplib import SMTPAuthenticationError, SMTPServerDisconnected
 from unittest.mock import MagicMock
 
 import pytest
@@ -38,15 +38,16 @@ def _sent_message(smtp_cls: MagicMock) -> EmailMessage:
     return server.send_message.call_args.args[0]
 
 
-def test_notification_builds_and_sends_message(
+def test_send_builds_and_sends_message(
     smtp_config: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     smtp_cls = MagicMock()
     monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
 
-    delivered = email_module.send_account_approved_email("alice", "alice@example.com")
+    email_module.send(
+        "alice@example.com", email_module.render_account_approved("alice")
+    )
 
-    assert delivered is True
     smtp_cls.assert_called_once_with("smtp.test", 587, timeout=10)
     msg = _sent_message(smtp_cls)
     assert msg["To"] == "alice@example.com"
@@ -56,21 +57,6 @@ def test_notification_builds_and_sends_message(
     assert "alice" in html
     assert "Sign in" in html
     assert "http://app.test" in html
-
-
-def test_pending_notification_reaches_every_admin(
-    smtp_config: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    smtp_cls = MagicMock()
-    monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
-
-    delivered = email_module.send_new_user_pending_email(
-        ["a@example.com", "b@example.com"], "bob"
-    )
-
-    assert delivered is True
-    server = smtp_cls.return_value
-    assert server.send_message.call_count == 2
 
 
 def test_ssl_port_uses_smtp_ssl(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -89,7 +75,7 @@ def test_ssl_port_uses_smtp_ssl(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(email_module.smtplib, "SMTP_SSL", ssl_cls)
     monkeypatch.setattr(email_module.smtplib, "SMTP", plain_cls)
 
-    email_module.send_account_approved_email("alice", "alice@example.com")
+    email_module.send("a@example.com", email_module.render_account_approved("alice"))
 
     ssl_cls.assert_called_once_with("smtp.test", 465, timeout=10)
     plain_cls.assert_not_called()
@@ -112,136 +98,115 @@ def test_login_used_when_credentials_present(
     smtp_cls = MagicMock()
     monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
 
-    email_module.send_account_approved_email("alice", "alice@example.com")
+    email_module.send("a@example.com", email_module.render_account_approved("alice"))
 
     server = smtp_cls.return_value
     server.starttls.assert_called_once()
     server.login.assert_called_once_with("user", "secret")
 
 
-# --- disabled / guard paths ----------------------------------------------
-
-
-def test_disabled_smtp_is_a_noop(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No smtp_host means SMTP is off, so nothing is sent and False returns."""
+def test_send_with_smtp_off_raises_not_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     settings_override(mode="server", auth={"smtp_host": None})
     smtp_cls = MagicMock()
     monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
 
-    delivered = email_module.send_account_approved_email("alice", "alice@example.com")
+    with pytest.raises(email_module.EmailNotConfiguredError):
+        email_module.send(
+            "a@example.com", email_module.render_account_approved("alice")
+        )
 
-    assert delivered is False
     smtp_cls.assert_not_called()
 
 
-def test_approved_email_none_recipient_is_noop(
-    smtp_config: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    smtp_cls = MagicMock()
-    monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
-
-    delivered = email_module.send_account_approved_email("alice", None)
-
-    assert delivered is False
-    smtp_cls.assert_not_called()
+# --- renders ---------------------------------------------------------------
 
 
-def test_pending_email_no_admins_is_noop(
-    smtp_config: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    smtp_cls = MagicMock()
-    monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
-
-    delivered = email_module.send_new_user_pending_email([], "bob")
-
-    assert delivered is False
-    smtp_cls.assert_not_called()
-
-
-def test_verification_email_carries_recipient_link_and_expiry(
-    smtp_config: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    smtp_cls = MagicMock()
-    monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
+def test_render_verification_carries_link_in_html_and_text(smtp_config: None) -> None:
     link = "http://app.test/verify?token=abc123"
 
-    delivered = email_module.send_verification_email(
-        "alice@example.com", "<b>alice</b>", link
-    )
+    mail = email_module.render_verification("<b>alice</b>", link)
 
-    assert delivered is True
-    msg = _sent_message(smtp_cls)
-    assert msg["To"] == "alice@example.com"
-    html = msg.get_body(preferencelist=("html",)).get_content()
-    text = msg.get_body(preferencelist=("plain",)).get_content()
-    assert link in html
-    assert link in text
-    assert "Verify email" in html
-    assert "24 hours" in text
-    assert "<b>alice</b>" not in html
+    assert mail.subject == "Verify your email address"
+    assert link in mail.html
+    assert link in mail.text
+    assert "Verify email" in mail.html
+    assert "24 hours" in mail.text
+    assert "<b>alice</b>" not in mail.html
 
 
-def test_signup_attempt_email_says_account_exists_and_links_to_login(
-    smtp_config: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    smtp_cls = MagicMock()
-    monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
+def test_render_signup_attempt_links_to_login(smtp_config: None) -> None:
+    mail = email_module.render_signup_attempt("alice@example.com")
 
-    delivered = email_module.send_signup_attempt_email("alice@example.com")
+    assert mail.subject == "Sign-up attempt for your account"
+    assert "alice@example.com" in mail.html
+    assert "already exists" in mail.text
+    assert "ignore" in mail.text
+    assert "http://app.test/login" in mail.html
 
-    assert delivered is True
-    msg = _sent_message(smtp_cls)
-    assert msg["To"] == "alice@example.com"
-    html = msg.get_body(preferencelist=("html",)).get_content()
-    text = msg.get_body(preferencelist=("plain",)).get_content()
-    assert "alice@example.com" in html
-    assert "already exists" in text
-    assert "ignore" in text
-    assert "http://app.test/login" in html
+
+def test_render_new_user_pending_links_to_admin_users(smtp_config: None) -> None:
+    mail = email_module.render_new_user_pending("bob")
+
+    assert mail.subject == "New user pending approval"
+    assert "bob" in mail.html
+    assert "http://app.test/admin/users" in mail.html
+    assert "http://app.test/admin/users" in mail.text
+
+
+def test_render_account_approved_links_to_app(smtp_config: None) -> None:
+    mail = email_module.render_account_approved("alice")
+
+    assert mail.subject == "Your account has been approved"
+    assert "http://app.test" in mail.html
+    assert "http://app.test" in mail.text
 
 
 # --- error contract -------------------------------------------------------
 
 
-def test_generic_smtp_error_is_swallowed(
-    smtp_config: None, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "error",
+    [
+        SMTPAuthenticationError(535, b"bad creds"),
+        SMTPServerDisconnected("gone"),
+        OSError("connection reset"),
+    ],
+)
+def test_send_errors_propagate_after_one_connect(
+    smtp_config: None, monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
-    """A delivery failure is logged and returns False rather than raising."""
     smtp_cls = MagicMock()
-    server = smtp_cls.return_value
-    server.send_message.side_effect = SMTPException("boom")
+    smtp_cls.return_value.send_message.side_effect = error
     monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
 
-    delivered = email_module.send_account_approved_email("alice", "alice@example.com")
+    with pytest.raises(type(error)):
+        email_module.send(
+            "a@example.com", email_module.render_account_approved("alice")
+        )
 
-    assert delivered is False
-
-
-def test_auth_error_is_reraised(
-    smtp_config: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Bad credentials are a deployment fault and must propagate."""
-    smtp_cls = MagicMock()
-    server = smtp_cls.return_value
-    server.send_message.side_effect = SMTPAuthenticationError(535, b"bad creds")
-    monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
-
-    with pytest.raises(SMTPAuthenticationError):
-        email_module.send_account_approved_email("alice", "alice@example.com")
+    assert smtp_cls.call_count == 1
 
 
-def test_transient_error_retries_then_gives_up(
-    smtp_config: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """OSError retries up to max_retries+1 attempts, then returns False."""
-    monkeypatch.setattr(email_module.time, "sleep", lambda _s: None)
-    smtp_cls = MagicMock()
-    server = smtp_cls.return_value
-    server.send_message.side_effect = OSError("connection reset")
-    monkeypatch.setattr(email_module.smtplib, "SMTP", smtp_cls)
+def test_scrub_error_hides_credentials() -> None:
+    settings_override(
+        mode="server",
+        auth={
+            "smtp_host": "smtp.test",
+            "smtp_username": "mailuser",
+            "smtp_password": "hunter2pw",
+        },
+    )
+    exc = SMTPAuthenticationError(535, b"login mailuser/hunter2pw rejected")
 
-    delivered = email_module.send_account_approved_email("alice", "alice@example.com")
+    text = email_module.scrub_error(exc)
 
-    assert delivered is False
-    # Default max_retries is 2, so three connections are attempted.
-    assert smtp_cls.call_count == 3
+    assert "hunter2pw" not in text
+    assert "mailuser" not in text
+    assert text.startswith("SMTPAuthenticationError: ")
+    assert "***" in text
+
+
+def test_scrub_error_truncates_to_500_chars() -> None:
+    assert len(email_module.scrub_error(OSError("x" * 2000))) == 500
