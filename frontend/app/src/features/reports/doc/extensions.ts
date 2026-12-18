@@ -9,12 +9,9 @@
  * from that list as `levels[0]`, so a narrower range would misrender content it still
  * parses and re-serializes correctly.
  *
- * Raw HTML stays off, nothing here adds an HTML node or a pass-through parse rule. That does
- * not mean unrecognized HTML survives as literal text, the markdown parser runs source HTML
- * through the browser's own HTML parser and keeps only what the schema recognizes, dropping
- * both the tag and, where the schema has no home for it either, the content of an unmatched
- * element, never executed and never rendered. `OpaqueBlock` is the exception: raw HTML blocks and
- * comments are claimed by its tokenizer first and written back verbatim, shown as a chip.
+ * Raw HTML is never rendered or executed, nothing here adds an HTML node or a pass-through
+ * parse rule. `OpaqueBlock` keeps HTML blocks and comments, and `OpaqueInline` keeps inline
+ * HTML and math (`INLINE_CLAIMS`), both written back verbatim and shown as a chip.
  *
  * `slashMenu` and `atPicker` are the only extensions gated behind an option, since they're
  * interactive machinery with nothing to do in the read-only renderer
@@ -27,6 +24,7 @@
 import type { ComponentType } from "react"
 import type { Extensions } from "@tiptap/core"
 import { Extension } from "@tiptap/core"
+import type { Mark } from "@tiptap/core"
 import { PluginKey } from "@tiptap/pm/state"
 import type { Transaction } from "@tiptap/pm/state"
 import { Markdown } from "@tiptap/markdown"
@@ -50,8 +48,19 @@ import { FootnoteRefNode } from "./footnote-ref-node"
 import { ReportImage } from "./image-node"
 import { ChartDirective } from "./chart-node"
 import { CodeHighlight } from "./highlight"
+import { ReportHighlight } from "./highlight-mark"
 import { OpaqueBlock } from "./opaque-block"
+import { keepMarkedOpaqueWhole, OpaqueInline } from "./opaque-inline"
 import { RowContainer } from "./row-node"
+
+// Bold, italic, strike, link and the rest keep a span holding math or inline HTML whole.
+const ReportStarterKit = StarterKit.extend({
+  addExtensions() {
+    return (this.parent?.() ?? []).map((ext) =>
+      ext.type === "mark" ? keepMarkedOpaqueWhole(ext as Mark) : ext,
+    )
+  },
+})
 
 export function reportExtensions(
   opts: {
@@ -64,12 +73,13 @@ export function reportExtensions(
   } = {},
 ): Extensions {
   return [
-    StarterKit.configure({
+    ReportStarterKit.configure({
       codeBlock: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
     }),
     ReportCodeBlock,
     CodeHighlight,
+    ReportHighlight,
     TableKit,
     TaskList,
     // The library's node view never sets `data-type` on the `li`, which the CSS and e2e selectors need.
@@ -84,6 +94,7 @@ export function reportExtensions(
     RowContainer,
     OpaqueBlock,
     EntityRefNode,
+    OpaqueInline,
     FootnoteRefNode,
     Markdown,
     Placeholder.configure({ placeholder: opts.placeholder }),

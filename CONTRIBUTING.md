@@ -14,13 +14,24 @@ whole tree. Commit subjects follow Conventional Commits, for example
 
 The deeper docs for contributors live here:
 
-- [docs/dev/development.md](docs/dev/development.md): the developer loop and how the code is laid out.
-- [docs/dev/testing.md](docs/dev/testing.md): the test tiers and how to run them.
-- [docs/dev/runs.md](docs/dev/runs.md): how runs execute, for people changing that code.
-- [docs/dev/charts.md](docs/dev/charts.md): how the chart system is built.
-- [docs/dev/agent.md](docs/dev/agent.md): how the assistant agent is built.
-- [docs/dev/contextgraph.md](docs/dev/contextgraph.md): the context graph language and its boot checks.
+- [docs/dev/testing.md](docs/dev/testing.md): real-backend, KVM, stack-suite and benchmark setup.
 - [frontend/DESIGN.md](frontend/DESIGN.md): the frontend design language.
 - [frontend/app/README.md](frontend/app/README.md): working on the frontend app.
+
+## Developer loop
+
+`make local` runs the app in local mode with reload on SQLite plus the vite dev
+server, with no Docker, at <http://localhost:5173>. State lives in the
+gitignored `.local-data/` (`LOCAL_DATA_DIR=<dir> make local` picks another
+one); delete it to start from an empty database. Settings whose Mode column in
+[docs/configuration.md](docs/configuration.md) reads `both` or `local` come
+from the environment or the root `.env`. `make dev` is the compose stack for
+server-mode work.
+
+`workflows/pypsa-eur` is a gitignored fork checkout that `make deps` fetches.
+`pins.toml` only points at the model's `model.yaml`, whose `workflow.repository`
+and `pinned_ref` are the sole pin. Change the fork in a PR on the fork, then
+open one PR here that bumps `pinned_ref`. `make deps` refuses a tree with local
+changes.
 
 Docs for people who run the app are indexed in the [README](README.md).

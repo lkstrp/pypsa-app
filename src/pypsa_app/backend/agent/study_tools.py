@@ -217,6 +217,7 @@ async def ask(ctx: RunContext[TurnDeps], questions: list[QuestionDraft]) -> AskP
         raise ModelRetry(str(e)) from e
 
 
+# `ask` is an output tool that ends the run, so it bypasses `effects.tool`.
 ASK_OUTPUT: ToolOutput[AskPart] = ToolOutput(
     ask,
     name="ask",

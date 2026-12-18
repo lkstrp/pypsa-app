@@ -22,6 +22,7 @@ from pypsa_app.backend.schemas.directive import (
     format_attrs,
     leaf_line,
     parse_attrs,
+    parse_chart_directives,
     parse_entity_ref_offsets,
     parse_leaf_lines,
 )
@@ -96,3 +97,41 @@ def test_chart_part_definitions_snapshot() -> None:
         for case in FIXTURES["charts"]
     }
     assert dumped == snapshot
+
+
+_DIALECT_DIR = Path(__file__).parents[3] / "fixtures" / "report-markdown"
+_DIALECT_EXPECTED: dict[str, Any] = json.loads(
+    (_DIALECT_DIR / "expected.json").read_text()
+)
+
+
+def _dialect_texts() -> list[Any]:
+    """Each example source and its standard form, as (file name, text) params."""
+    texts: list[Any] = []
+    for name in _DIALECT_EXPECTED:
+        texts.append(
+            pytest.param(name, (_DIALECT_DIR / "examples" / name).read_text(), id=name)
+        )
+        standard = _DIALECT_DIR / "examples" / name.replace(".md", ".standard.md")
+        if standard.exists():
+            texts.append(
+                pytest.param(standard.name, standard.read_text(), id=standard.name)
+            )
+    return texts
+
+
+def test_dialect_examples_are_all_listed() -> None:
+    on_disk = {
+        p.name
+        for p in (_DIALECT_DIR / "examples").glob("*.md")
+        if not p.name.endswith(".standard.md")
+    }
+    assert on_disk == set(_DIALECT_EXPECTED)
+
+
+@pytest.mark.parametrize(("name", "text"), _dialect_texts())
+def test_dialect_examples(name: str, text: str) -> None:
+    expected = _DIALECT_EXPECTED[name.replace(".standard.md", ".md")]
+    refs = [list(ref) for _, ref in parse_entity_ref_offsets(text)]
+    assert refs == expected["refs"]
+    assert len(parse_chart_directives(text)) == expected["charts"]
