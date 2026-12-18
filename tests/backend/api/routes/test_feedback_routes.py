@@ -8,6 +8,7 @@ from collections.abc import Callable
 import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from pypsa_app.backend.__version__ import __version__
 from pypsa_app.backend.api.routes.feedback import router as feedback_router
@@ -15,6 +16,7 @@ from pypsa_app.backend.settings import API_V1_PREFIX
 from tests.support.app import LOCAL_BASE_URL, build, paths
 from tests.support.feedback_sink import StubSink
 from tests.support.settings import settings_override
+from tests.support.users import admin_user
 
 PATH = f"{API_V1_PREFIX}/feedback"
 
@@ -207,6 +209,63 @@ def test_hash_is_null_without_a_salt(
     assert stub_sink.requests[0].body["context"]["user_hash"] is None
 
 
+def _sign_in_as(db: Session, email: str) -> None:
+    admin = admin_user(db)
+    admin.email = email
+    db.commit()
+
+
+def test_staff_user_is_named_as_reporter_case_insensitively(
+    client: TestClient,
+    stub_sink: StubSink,
+    db: Session,
+    settings_overrides: dict[str, object],
+) -> None:
+    _sign_in_as(db, "Staff@Example.org")
+    settings_override(
+        infra={
+            **settings_overrides["infra"],
+            "feedback_staff": "other@example.org, STAFF@example.ORG ,",
+        },
+    )
+
+    client.post(PATH, json=REPORT)
+
+    context = stub_sink.requests[0].body["context"]
+    assert context["reporter"] == "Staff@Example.org"
+    assert re.fullmatch(r"[0-9a-f]{32}", context["user_hash"])
+
+
+@pytest.mark.parametrize("staff", ["other@example.org", "", ","])
+def test_reporter_is_absent_for_non_staff_or_empty_list(
+    client: TestClient,
+    stub_sink: StubSink,
+    db: Session,
+    settings_overrides: dict[str, object],
+    staff: str,
+) -> None:
+    _sign_in_as(db, "staff@example.org")
+    settings_override(infra={**settings_overrides["infra"], "feedback_staff": staff})
+
+    client.post(PATH, json=REPORT)
+
+    context = stub_sink.requests[0].body["context"]
+    assert "reporter" not in context
+    assert re.fullmatch(r"[0-9a-f]{32}", context["user_hash"])
+
+
+def test_reporter_is_absent_by_default(
+    client: TestClient,
+    stub_sink: StubSink,
+    db: Session,
+) -> None:
+    _sign_in_as(db, "staff@example.org")
+
+    client.post(PATH, json=REPORT)
+
+    assert "reporter" not in stub_sink.requests[0].body["context"]
+
+
 def test_bearer_is_sent_when_configured(
     client: TestClient,
     stub_sink: StubSink,
@@ -307,6 +366,7 @@ def test_unreachable_sink_is_502(client: TestClient) -> None:
     [
         lambda r: r.update(extra="x"),
         lambda r: r["context"].update(user_hash="a" * 32),
+        lambda r: r["context"].update(reporter="staff@example.org"),
         lambda r: r["diagnostics"].update(extra=1),
         lambda r: r["images"][0].update(extra=1),
         lambda r: r.update(comment=""),

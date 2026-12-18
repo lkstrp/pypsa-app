@@ -48,6 +48,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_INFRA_TELEMETRY_SALT` | Per-instance secret that keys the user and project id hashes in exported traces. Required when PYPSA_APP_INFRA_TELEMETRY_LEVEL is not off. | - | both | boot |
 | `PYPSA_APP_INFRA_FEEDBACK_SINK` | URL of the console feedback route the Send feedback dialog relays to. Local mode defaults to the public feedback endpoint; server mode has no default. Empty turns feedback off. | `https://feedback.pypsa.org/api/feedback` (local), `None` (server) | both | boot |
 | `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN` | Bearer token sent to the feedback sink, its only source. Without it the sink gets no bearer. | - | both | boot |
+| `PYPSA_APP_INFRA_FEEDBACK_STAFF` | Comma-separated emails whose feedback reports carry the sender's email as `reporter`. Matching ignores case. Empty sends no reporter. Emails are not checked for verification, so list only addresses nobody else can register: keep registration verified or closed. | `` | server | boot |
 
 ## Database
 

@@ -152,6 +152,7 @@ class FeedbackRelayContext(FeedbackReportContext):
     mode: Literal["local", "server"]
     app_version: str
     user_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    reporter: str | None = Field(default=None, max_length=254)
 
 
 class FeedbackRelayBody(_Strict):

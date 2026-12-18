@@ -192,6 +192,12 @@ function Facts({ report }: { report: FeedbackDetail }) {
         <Badge variant={report.trusted ? "secondary" : "outline"}>{report.trusted ? "trusted" : "untrusted"}</Badge>
       </Fact>
       <Fact label="Received">{formatTimestamp(report.received_at)}</Fact>
+      <Fact label="Reporter">{report.reporter ?? "–"}</Fact>
+      <Fact label="Status">
+        <Badge variant="outline">{report.status}</Badge>
+      </Fact>
+      <Fact label="Issue">{report.issue != null ? `#${report.issue}` : "–"}</Fact>
+      <Fact label="Note">{report.note ?? "–"}</Fact>
       <Fact label="Version">
         <span className="font-mono text-xs">{report.context.app_version}</span>
       </Fact>

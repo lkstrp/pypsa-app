@@ -166,3 +166,99 @@ async def test_unknown_kind_filter_is_422(console_app: Harness) -> None:
     _, http, _ = console_app
 
     assert (await http.get("/api/inbox", params={"kind": "nope"})).status_code == 422
+
+
+async def test_new_fields_in_rows_and_detail(console_app: Harness) -> None:
+    app, http, _ = console_app
+    ids = await _seed(app, http)
+
+    row = next(r for r in (await http.get("/api/inbox")).json() if r["id"] == ids["a"])
+    detail = (await http.get(f"/api/inbox/{ids['a']}")).json()
+
+    for body in (row, detail):
+        assert body["status"] == "untriaged"
+        assert body["issue"] is None
+        assert body["note"] is None
+        assert "reporter" in body
+
+
+async def test_list_filters_by_status(console_app: Harness) -> None:
+    app, http, _ = console_app
+    ids = await _seed(app, http)
+    await http.put(
+        f"/api/inbox/{ids['b']}/triage", json={"status": "filed", "issue": 7}
+    )
+
+    async def ids_for(status: str) -> list[str]:
+        resp = await http.get("/api/inbox", params={"status": status})
+        return [r["id"] for r in resp.json()]
+
+    assert await ids_for("filed") == [ids["b"]]
+    assert await ids_for("untriaged") == [ids["c"], ids["a"]]
+    assert await ids_for("dismissed") == []
+    resp = await http.get("/api/inbox", params={"status": "nope"})
+    assert resp.status_code == 422
+
+
+async def test_list_limit_and_offset(console_app: Harness) -> None:
+    app, http, _ = console_app
+    ids = await _seed(app, http)
+
+    async def page(**params: int) -> list[str]:
+        resp = await http.get("/api/inbox", params=params)
+        return [r["id"] for r in resp.json()]
+
+    assert await page(limit=2) == [ids["c"], ids["b"]]
+    assert await page(limit=2, offset=2) == [ids["a"]]
+    assert await page(offset=1) == [ids["b"], ids["a"]]
+    for bad in ({"limit": 0}, {"limit": 501}, {"offset": -1}):
+        assert (await http.get("/api/inbox", params=bad)).status_code == 422
+
+
+async def test_triage_each_status(console_app: Harness) -> None:
+    app, http, _ = console_app
+    ids = await _seed(app, http)
+    url = f"/api/inbox/{ids['a']}/triage"
+
+    resp = await http.put(url, json={"status": "filed", "issue": 12, "note": "dup"})
+    assert resp.status_code == 200
+    assert {"context", "has_spans"} <= resp.json().keys()
+    assert (resp.json()["status"], resp.json()["issue"]) == ("filed", 12)
+
+    resp = await http.put(url, json={"status": "dismissed", "note": "not a bug"})
+    body = (await http.get(f"/api/inbox/{ids['a']}")).json()
+    assert resp.status_code == 200
+    assert (body["status"], body["issue"], body["note"]) == (
+        "dismissed",
+        None,
+        "not a bug",
+    )
+
+    resp = await http.put(url, json={"status": "untriaged", "issue": 3, "note": "x"})
+    assert resp.status_code == 200
+    body = (await http.get(f"/api/inbox/{ids['a']}")).json()
+    assert (body["status"], body["issue"], body["note"]) == ("untriaged", None, None)
+
+
+async def test_triage_rule_violations_are_422(console_app: Harness) -> None:
+    app, http, _ = console_app
+    ids = await _seed(app, http)
+    url = f"/api/inbox/{ids['a']}/triage"
+
+    assert (await http.put(url, json={"status": "filed"})).status_code == 422
+    resp = await http.put(url, json={"status": "dismissed", "issue": 5})
+    assert resp.status_code == 422
+    assert (
+        await http.put(url, json={"status": "filed", "issue": 0})
+    ).status_code == 422
+    resp = await http.put(url, json={"status": "dismissed", "note": "x" * 501})
+    assert resp.status_code == 422
+    assert (await http.get(f"/api/inbox/{ids['a']}")).json()["status"] == "untriaged"
+
+
+async def test_triage_unknown_id_is_404(console_app: Harness) -> None:
+    _, http, _ = console_app
+
+    resp = await http.put("/api/inbox/nope/triage", json={"status": "untriaged"})
+
+    assert resp.status_code == 404

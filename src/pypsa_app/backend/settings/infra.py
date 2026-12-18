@@ -107,6 +107,29 @@ class InfraSettings(BaseModel):
         },
     )
 
+    feedback_staff: str = Field(
+        default="",
+        description=(
+            "Comma-separated emails whose feedback reports carry the sender's "
+            "email as `reporter`. Matching ignores case. Empty sends no reporter. "
+            "Emails are not checked for verification, so list only addresses "
+            "nobody else can register: keep registration verified or closed."
+        ),
+        json_schema_extra={
+            "control": "list",
+            "scope": "server",
+            "editable": "boot",
+            "category": "Observability",
+        },
+    )
+
+    @property
+    def feedback_staff_emails(self) -> frozenset[str]:
+        """The staff emails as a set, entries stripped and lowercased."""
+        return frozenset(
+            e.strip().lower() for e in self.feedback_staff.split(",") if e.strip()
+        )
+
     database_url: str = Field(
         default=DERIVED_DATABASE_URL,
         description=(

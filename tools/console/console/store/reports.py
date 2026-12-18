@@ -18,6 +18,7 @@ class FeedbackContext(BaseModel):
     user_agent: str
     session_id: UUID | None = None
     user_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    reporter: str | None = Field(default=None, max_length=254)
 
 
 class ClientError(BaseModel):

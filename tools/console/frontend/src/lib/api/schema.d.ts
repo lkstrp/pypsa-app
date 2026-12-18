@@ -318,6 +318,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inbox/{feedback_id}/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Triage */
+        put: operations["set_triage_api_inbox__feedback_id__triage_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/traces": {
         parameters: {
             query?: never;
@@ -1178,6 +1195,8 @@ export interface components {
             session_id?: string | null;
             /** User Hash */
             user_hash?: string | null;
+            /** Reporter */
+            reporter?: string | null;
         };
         /**
          * FeedbackDetail
@@ -1213,6 +1232,18 @@ export interface components {
              * @default false
              */
             seen: boolean;
+            /** Reporter */
+            reporter?: string | null;
+            /**
+             * Status
+             * @default untriaged
+             * @enum {string}
+             */
+            status: "untriaged" | "filed" | "dismissed";
+            /** Issue */
+            issue?: number | null;
+            /** Note */
+            note?: string | null;
             /**
              * Has Spans
              * @default false
@@ -1271,6 +1302,18 @@ export interface components {
              * @default false
              */
             seen: boolean;
+            /** Reporter */
+            reporter?: string | null;
+            /**
+             * Status
+             * @default untriaged
+             * @enum {string}
+             */
+            status: "untriaged" | "filed" | "dismissed";
+            /** Issue */
+            issue?: number | null;
+            /** Note */
+            note?: string | null;
             /**
              * Has Spans
              * @default false
@@ -1935,6 +1978,18 @@ export interface components {
              * @default 0
              */
             cache_write: number;
+        };
+        /** TriageIn */
+        TriageIn: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "untriaged" | "filed" | "dismissed";
+            /** Issue */
+            issue?: number | null;
+            /** Note */
+            note?: string | null;
         };
         /**
          * TrialRow
@@ -2709,6 +2764,9 @@ export interface operations {
                 kind?: ("bug" | "idea" | "other") | null;
                 service_name?: string | null;
                 trusted?: boolean | null;
+                status?: ("untriaged" | "filed" | "dismissed") | null;
+                limit?: number | null;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -2850,6 +2908,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_triage_api_inbox__feedback_id__triage_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedback_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TriageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackDetail"];
                 };
             };
             /** @description Validation Error */

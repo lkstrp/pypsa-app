@@ -107,3 +107,18 @@ def test_migrate_twice_changes_nothing(conn: sqlite3.Connection) -> None:
     migrate(conn)
 
     assert conn.execute("SELECT * FROM schema_migrations").fetchall() == first
+
+
+def test_feedback_status_defaults_to_untriaged_and_rejects_unknown_values(
+    conn: sqlite3.Connection,
+) -> None:
+    migrate(conn)
+    conn.execute(
+        "INSERT INTO feedback (id, received_at, service_name, trusted, kind, comment, "
+        "context, diagnostics, images) VALUES ('f', 't', 's', 1, 'bug', 'c', '{}', "
+        "'{}', '[]')"
+    )
+
+    assert conn.execute("SELECT status FROM feedback").fetchone() == ("untriaged",)
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute("UPDATE feedback SET status = 'bogus'")

@@ -13,6 +13,7 @@ export interface InboxFilters {
   kind?: "bug" | "idea" | "other"
   service_name?: string
   trusted?: boolean
+  status?: "untriaged" | "filed" | "dismissed"
 }
 
 export const keys = {

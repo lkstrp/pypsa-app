@@ -38,6 +38,10 @@ class FeedbackRow(BaseModel):
     session_id: str | None = None
     image_count: int = 0
     seen: bool = False
+    reporter: str | None = None
+    status: Literal["untriaged", "filed", "dismissed"] = "untriaged"
+    issue: int | None = None
+    note: str | None = None
     # Whether the session has spans to link to, filled in by the route.
     has_spans: bool = False
 
@@ -69,6 +73,10 @@ def _summary(raw: sqlite3.Row) -> dict[str, Any]:
         "session_id": raw["session_id"],
         "image_count": len(json.loads(raw["images"])),
         "seen": bool(raw["seen"]),
+        "reporter": raw["reporter"],
+        "status": raw["status"],
+        "issue": raw["issue"],
+        "note": raw["note"],
     }
 
 
@@ -114,7 +122,7 @@ class FeedbackStore:
                 self._conn.execute(
                     "INSERT INTO feedback (id, received_at, service_name, trusted, "
                     "kind, comment, contact, context, diagnostics, session_id, "
-                    "images) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "images, reporter) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         feedback_id,
                         datetime.now(UTC).isoformat(),
@@ -129,6 +137,7 @@ class FeedbackStore:
                         if report.context.session_id is None
                         else str(report.context.session_id),
                         json.dumps(names),
+                        report.context.reporter,
                     ),
                 )
         except BaseException:
@@ -146,14 +155,18 @@ class FeedbackStore:
         kind: str | None = None,
         service_name: str | None = None,
         trusted: bool | None = None,  # noqa: FBT001 - a filter, as `kind` is
+        status: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> builtins.list[FeedbackRow]:
-        """Return reports newest first, narrowed by the filters given."""
+        """Return reports newest first, narrowed by the filters, then paged."""
         clauses: list[str] = []
         params: list[object] = []
         for column, value in (
             ("kind", kind),
             ("service_name", service_name),
             ("trusted", None if trusted is None else int(trusted)),
+            ("status", status),
         ):
             if value is not None:
                 clauses.append(f"{column} = ?")
@@ -162,10 +175,26 @@ class FeedbackStore:
         with self._lock:
             raws = self._conn.execute(
                 f"SELECT * FROM feedback {where} "  # noqa: S608
-                "ORDER BY received_at DESC, rowid DESC",
-                params,
+                "ORDER BY received_at DESC, rowid DESC LIMIT ? OFFSET ?",
+                [*params, -1 if limit is None else limit, offset],
             ).fetchall()
         return [FeedbackRow(**_summary(raw)) for raw in raws]
+
+    def set_triage(
+        self,
+        feedback_id: str,
+        *,
+        status: Literal["untriaged", "filed", "dismissed"],
+        issue: int | None,
+        note: str | None,
+    ) -> bool:
+        """Write status, issue and note together, returning False for an unknown id."""
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE feedback SET status = ?, issue = ?, note = ? WHERE id = ?",
+                (status, issue, note, feedback_id),
+            )
+        return cur.rowcount > 0
 
     def untrusted_senders_since(self, cutoff: datetime) -> int:
         """Distinct sources of untrusted reports received at or after `cutoff`."""

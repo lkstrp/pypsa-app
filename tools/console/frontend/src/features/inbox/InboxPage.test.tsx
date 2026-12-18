@@ -22,6 +22,10 @@ const ROW: Row = {
   image_count: 0,
   seen: false,
   has_spans: true,
+  reporter: "staff@example.org",
+  status: "filed",
+  issue: 42,
+  note: "Tracked upstream",
 }
 const ROW_2: Row = {
   ...ROW,
@@ -33,6 +37,10 @@ const ROW_2: Row = {
   session_id: "s2",
   seen: true,
   has_spans: false,
+  reporter: null,
+  status: "untriaged",
+  issue: null,
+  note: null,
 }
 
 let http: FetchStub
@@ -45,7 +53,10 @@ beforeEach(() => {
       const params = new URL(r.url).searchParams
       const kind = params.get("kind")
       const source = params.get("service_name")
-      return [ROW, ROW_2].filter((x) => (!kind || x.kind === kind) && (!source || x.service_name === source))
+      const status = params.get("status")
+      return [ROW, ROW_2].filter(
+        (x) => (!kind || x.kind === kind) && (!source || x.service_name === source) && (!status || x.status === status),
+      )
     },
     200,
   )
@@ -71,16 +82,40 @@ const filteredRequests = (param: string) =>
   http.requests.filter((r) => r.path === "/api/inbox" && new URL(r.url).searchParams.has(param))
 
 describe("Inbox page", () => {
-  it("renders the columns: new marker, kind, source, trust, received, session, comment", async () => {
+  it("renders the columns", async () => {
     renderAt("/inbox")
     expect(await screen.findByRole("heading", { name: "Inbox" })).toBeInTheDocument()
     const first = await rowOf("The map does not load after login")
     const headers = screen.getAllByRole("columnheader").map((h) => h.textContent)
-    expect(headers).toEqual(["New", "Kind", "Source", "Trust", "Received", "Session", "Comment"])
+    expect(headers).toEqual([
+      "New",
+      "Kind",
+      "Source",
+      "Trust",
+      "Reporter",
+      "Status",
+      "Issue",
+      "Note",
+      "Received",
+      "Session",
+      "Comment",
+    ])
     expect(within(first).getByText("bug")).toBeInTheDocument()
     expect(within(first).getByText("pypsa-app")).toBeInTheDocument()
     expect(within(first).getByText("trusted")).toBeInTheDocument()
     expect(within(first).getByText("2026-02-01 10:00:00")).toBeInTheDocument()
+  })
+
+  it("shows the reporter, status, issue and note", async () => {
+    renderAt("/inbox")
+    const first = await rowOf("The map does not load after login")
+    expect(within(first).getByText("staff@example.org")).toBeInTheDocument()
+    expect(within(first).getByText("filed")).toBeInTheDocument()
+    expect(within(first).getByText("#42")).toBeInTheDocument()
+    expect(within(first).getByText("Tracked upstream")).toHaveAttribute("title", "Tracked upstream")
+    const second = await rowOf("Please add dark mode")
+    expect(within(second).getByText("untriaged")).toBeInTheDocument()
+    expect(within(second).queryByText(/#\d/)).not.toBeInTheDocument()
   })
 
   it("marks only unseen reports as new", async () => {
@@ -136,6 +171,16 @@ describe("Inbox page", () => {
     await userEvent.click(await screen.findByRole("option", { name: "other-app" }))
     await waitFor(() => expect(filteredRequests("service_name").at(-1)?.url).toContain("service_name=other-app"))
     expect(screen.getByTestId("location")).toHaveTextContent("/inbox?source=other-app")
+  })
+
+  it("sends the picked status and writes it to the URL", async () => {
+    renderAt("/inbox")
+    await screen.findByText("Please add dark mode")
+    await userEvent.click(screen.getByRole("combobox", { name: "Status" }))
+    await userEvent.click(await screen.findByRole("option", { name: "untriaged" }))
+    await waitFor(() => expect(filteredRequests("status").at(-1)?.url).toContain("status=untriaged"))
+    expect(screen.getByTestId("location")).toHaveTextContent("/inbox?status=untriaged")
+    await waitFor(() => expect(screen.queryByText("The map does not load after login")).not.toBeInTheDocument())
   })
 
   it("arrives already filtered from a URL with ?kind=idea", async () => {

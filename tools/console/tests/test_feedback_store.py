@@ -25,6 +25,7 @@ def _report(
     service: str = "svc",
     session_id: str | None = None,
     images: int = 0,
+    reporter: str | None = None,
 ) -> FeedbackIn:
     return FeedbackIn.model_validate(
         {
@@ -37,6 +38,7 @@ def _report(
                 "route": "/",
                 "user_agent": "ua",
                 "session_id": session_id,
+                "reporter": reporter,
             },
             "images": [
                 FeedbackImage(
@@ -101,6 +103,67 @@ def test_list_is_newest_first_and_filters(store: FeedbackStore) -> None:
     assert [r.id for r in store.list(service_name="y")] == [c, b]
     assert [r.id for r in store.list(trusted=True)] == [a]
     assert [r.id for r in store.list(kind="bug", trusted=False)] == [c]
+
+
+def test_reporter_round_trips_and_new_rows_are_untriaged(
+    store: FeedbackStore,
+) -> None:
+    named = store.add(
+        _report(reporter="a@example.org"), trusted=True, decoded_images=[]
+    )
+    anon = store.add(_report(), trusted=True, decoded_images=[])
+
+    row = store.get(named)
+    assert row is not None
+    assert (row.reporter, row.status, row.issue, row.note) == (
+        "a@example.org",
+        "untriaged",
+        None,
+        None,
+    )
+    assert row.context.reporter == "a@example.org"
+    other = store.get(anon)
+    assert other is not None
+    assert other.reporter is None
+
+
+def test_list_filters_by_status(store: FeedbackStore) -> None:
+    a = store.add(_report(), trusted=True, decoded_images=[])
+    b = store.add(_report(), trusted=True, decoded_images=[])
+    assert store.set_triage(a, status="filed", issue=7, note=None)
+
+    assert [r.id for r in store.list(status="untriaged")] == [b]
+    [filed] = store.list(status="filed")
+    assert (filed.id, filed.issue) == (a, 7)
+    assert store.list(status="dismissed") == []
+
+
+def test_list_pages_after_the_ordering(store: FeedbackStore) -> None:
+    ids = [store.add(_report(), trusted=True, decoded_images=[]) for _ in range(4)]
+    newest = ids[::-1]
+
+    assert [r.id for r in store.list(limit=2)] == newest[:2]
+    assert [r.id for r in store.list(limit=2, offset=2)] == newest[2:]
+    assert [r.id for r in store.list(offset=3)] == newest[3:]
+    assert store.list(limit=2, offset=9) == []
+
+
+def test_set_triage_writes_all_three_and_knows_unknown_ids(
+    store: FeedbackStore,
+) -> None:
+    fid = store.add(_report(), trusted=True, decoded_images=[])
+
+    assert store.set_triage(fid, status="dismissed", issue=None, note="spam")
+    row = store.get(fid)
+    assert row is not None
+    assert (row.status, row.issue, row.note) == ("dismissed", None, "spam")
+
+    assert store.set_triage(fid, status="untriaged", issue=None, note=None)
+    row = store.get(fid)
+    assert row is not None
+    assert (row.status, row.issue, row.note) == ("untriaged", None, None)
+
+    assert not store.set_triage("nope", status="filed", issue=1, note=None)
 
 
 def test_set_seen(store: FeedbackStore) -> None:

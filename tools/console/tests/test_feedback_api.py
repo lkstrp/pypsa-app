@@ -111,6 +111,32 @@ async def test_richer_diagnostics_are_optional(
     assert resp.status_code == 201
 
 
+async def test_trusted_report_keeps_its_reporter(console_app: Harness) -> None:
+    app, http, _ = console_app
+    app.state.config.receiver_token = SecretStr("s3cret")
+    body = _body()
+    body["context"]["reporter"] = "staff@example.org"
+    resp = await http.post(
+        "/api/feedback", json=body, headers={"Authorization": "Bearer s3cret"}
+    )
+    assert resp.status_code == 201
+    row = app.state.feedback.get(resp.json()["id"])
+    assert row is not None
+    assert row.reporter == "staff@example.org"
+
+
+async def test_untrusted_report_drops_its_reporter(console_app: Harness) -> None:
+    app, http, _ = console_app
+    body = _body()
+    body["context"]["reporter"] = "staff@example.org"
+    resp = await http.post("/api/feedback", json=body)
+    assert resp.status_code == 201
+    row = app.state.feedback.get(resp.json()["id"])
+    assert row is not None
+    assert row.reporter is None
+    assert row.context.reporter is None
+
+
 async def test_matching_bearer_is_trusted(console_app: Harness) -> None:
     app, http, _ = console_app
     app.state.config.receiver_token = SecretStr("s3cret")
