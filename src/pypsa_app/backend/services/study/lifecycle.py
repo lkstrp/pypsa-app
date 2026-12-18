@@ -9,7 +9,7 @@ from pypsa_app.backend.models import AgentSession, Study, StudyRun, utcnow
 
 
 def open_study_of(db: Session, session_id: UUID) -> Study | None:
-    """The session's study with no `closed_at`, `None` when there is none."""
+    """Return the session's study with no `closed_at`, `None` when there is none."""
     return db.scalars(
         select(Study)
         .where(Study.session_id == session_id, Study.closed_at.is_(None))
@@ -18,7 +18,7 @@ def open_study_of(db: Session, session_id: UUID) -> Study | None:
 
 
 def latest_study_of(db: Session, session_id: UUID) -> Study | None:
-    """The session's newest study by `created_at`, open or closed."""
+    """Return the session's newest study by `created_at`, open or closed."""
     return db.scalars(
         select(Study)
         .where(Study.session_id == session_id)
@@ -27,7 +27,7 @@ def latest_study_of(db: Session, session_id: UUID) -> Study | None:
 
 
 def open_study(db: Session, session: AgentSession) -> Study:
-    """The session's open study, inserted and flushed when it has none."""
+    """Return the session's open study, inserted and flushed when it has none."""
     study = open_study_of(db, session.id)
     if study is None:
         study = Study(project_id=session.project_id, session_id=session.id)
@@ -37,7 +37,7 @@ def open_study(db: Session, session: AgentSession) -> Study:
 
 
 def prior_run_ids(db: Session, study_id: UUID) -> list[UUID]:
-    """The run ids of the study's submissions, oldest first."""
+    """Return the run ids of the study's submissions, oldest first."""
     return list(
         db.scalars(
             select(StudyRun.run_id)

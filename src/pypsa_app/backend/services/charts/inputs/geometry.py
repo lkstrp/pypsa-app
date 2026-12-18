@@ -80,7 +80,7 @@ def _check_kinds(features: gpd.GeoDataFrame, form: str, filename: str) -> None:
 
 
 def _numeric_columns(features: gpd.GeoDataFrame) -> list[str]:
-    """The property columns holding numbers, booleans left out."""
+    """Return the property columns holding numbers, booleans left out."""
     return [
         str(name)
         for name, dtype in features.dtypes.items()
@@ -326,11 +326,11 @@ class GeometrySource:
         )
 
     def title(self, definition: GeometryChart) -> str:
-        """The generic subject and form title."""
+        """Return the generic subject and form title."""
         return default_title(definition)
 
     def lint(self, definition: GeometryChart, payload: ChartPayload) -> ChartLint:  # noqa: ARG002
-        """What the payload draws, counted as its kind."""
+        """Return what the payload draws, counted as its kind."""
         return geometry_lint(payload)
 
     def check(self, definition: GeometryChart) -> None:

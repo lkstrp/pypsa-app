@@ -53,8 +53,10 @@ Level = Literal["off", "metadata", "content"]
 
 
 class _State:
-    """Process-wide, decide-once singleton, held on one instance so the module
-    functions mutate its fields instead of rebinding module globals.
+    """Process-wide, decide-once singleton.
+
+    It is held on one instance so the module functions mutate its fields
+    instead of rebinding module globals.
 
     `decided` records that the environment has been read; `provider` is the
     result (``None`` means tracing is off); `level` is the level it was
@@ -130,7 +132,7 @@ def configure(
 def turn_span(
     session_id: str, message_id: str, user_id: uuid.UUID, project_id: uuid.UUID
 ) -> AbstractContextManager[Span]:
-    """The per-turn parent span, or a no-op when tracing is off.
+    """Return the per-turn parent span, or a no-op when tracing is off.
 
     Unconfigured, this is `nullcontext(INVALID_SPAN)`, whose `record_exception`
     and `set_status` are no-ops, so the turn loop needs no configured/off
@@ -153,9 +155,12 @@ def turn_span(
 
 @contextlib.contextmanager
 def role_span(role: str) -> Generator[Span]:
-    """A span for one non-turn model call tagged with its role, or a no-op
-    when tracing is off (same shape as `turn_span`). A failure escaping the
-    block goes through `record_error`, so below `content` no message leaves."""
+    """Return a span for one non-turn model call tagged with its role, or a no-op.
+
+    The no-op applies when tracing is off (same shape as `turn_span`). A failure
+    escaping the block goes through `record_error`, so below `content` no message
+    leaves.
+    """
     if _state.provider is None:
         yield trace.INVALID_SPAN
         return

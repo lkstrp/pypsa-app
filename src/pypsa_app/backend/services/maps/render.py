@@ -1,5 +1,7 @@
-"""Rendering a map layer: its chart, the hash of what it read, or the source
-that is gone, and the sources a layer can be pointed at.
+"""Rendering a map layer.
+
+Its chart, the hash of what it read, or the source that is gone, and the sources a layer
+can be pointed at.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ PICKABLE_SUFFIXES = NETCDF | RASTER | VECTOR
 async def render_layer(
     db: Session, project: Project, layer: MapLayer
 ) -> MapLayerRender:
-    """The layer drawn with the hash of every path it reads.
+    """Return the layer drawn with the hash of every path it reads.
 
     A source that is gone answers `missing`. A live run's file raises as
     `/charts/render` does.
@@ -55,8 +57,10 @@ async def render_layer(
 
 
 def map_sources(db: Session, project: Project) -> MapSources:
-    """The ready networks and the workdir files a layer can read. Every run file
-    lives in the workdir once delivered, so no file is held apart as a run's.
+    """Return the ready networks and the workdir files a layer can read.
+
+    Every run file lives in the workdir once delivered, so no file is held apart as a
+    run's.
     """
     networks = [
         MapSourceNetwork(path=entry.path, name=entry.name)

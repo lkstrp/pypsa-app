@@ -27,7 +27,7 @@ MAX_ANCESTOR_STEPS = 32
 def get_project_run(
     db: Session, project: Project, run_id: uuid.UUID, *, ancestors: bool = False
 ) -> Run:
-    """The run, or a 404 when it is missing or on another project.
+    """Return the run, or a 404 when it is missing or on another project.
 
     With ``ancestors`` a run of any project the given one was forked from counts
     too, so a branch reads the runs it references.
@@ -65,7 +65,7 @@ def _on_project_or_ancestor(
 def build_run_view(
     run: Run, *, session_id: uuid.UUID, log_lines: int, job: int | None = None
 ) -> AgentRunStatusResponse:
-    """The run's status, its running and recent jobs, a log tail or job log."""
+    """Return the run's status, its running and recent jobs, a log tail or job log."""
     running = sorted(
         [job for job in run.jobs if job.status == RunJobStatus.RUNNING],
         key=lambda job: (job.started_at is None, job.started_at, job.snakemake_job_id),

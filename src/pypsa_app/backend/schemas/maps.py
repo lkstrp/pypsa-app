@@ -109,8 +109,10 @@ class MapLayerMissing(BaseModel):
 class MapLayerRender(
     RootModel[Annotated[MapLayerReady | MapLayerMissing, Field(discriminator="state")]]
 ):
-    """What a layer render answers: the chart with its source hash, or the
-    path of a source that is gone."""
+    """What a layer render answers: the chart with its source hash.
+
+    Or the path of a source that is gone.
+    """
 
 
 class MapSourceNetwork(BaseModel):

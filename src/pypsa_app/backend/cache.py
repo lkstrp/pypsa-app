@@ -1,4 +1,4 @@
-"""Redis cache infrastructure"""
+"""Redis cache infrastructure."""
 
 from __future__ import annotations
 
@@ -31,17 +31,17 @@ class RedisKeyStats(TypedDict):
 
 
 class CacheService:
-    """Generic Redis cache service"""
+    """Generic Redis cache service."""
 
     def __init__(self) -> None:
-        """Initialize Redis connection"""
+        """Initialize Redis connection."""
         # redis-py types sync client methods as Awaitable | Any. Annotate as Any
         # so call sites here don't each have to unwrap it.
         self.redis_client: Any = redis_client(cast("str", settings.infra.redis_url))
         logger.info("Connected to Redis at %s", settings.infra.redis_url)
 
     def get(self, key: str) -> Any:
-        """The cached JSON for a key, or None when there is nothing stored.
+        """Return the cached JSON for a key, or None when there is nothing stored.
 
         A Redis outage reads as a miss. redis.from_url only builds a lazy pool,
         so the constructor cannot tell whether the server is reachable. Without
@@ -150,7 +150,7 @@ service: Holder[CacheService | DummyCacheService] = Holder(_build_cache_service)
 
 
 def get_cache_service() -> CacheService | DummyCacheService:
-    """The process's cache, connected on first use."""
+    """Return the process's cache, connected on first use."""
     return service.current()
 
 

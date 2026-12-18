@@ -65,7 +65,10 @@ def validate_job_id(job_id: str) -> str:
 
 
 def control_dir(workdir: str, job_id: str) -> PurePosixPath:
-    """The control directory for one run, `<workdir>/.pypsa-app/runs/<job_id>`."""
+    """Return the control directory for one run.
+
+    It is `<workdir>/.pypsa-app/runs/<job_id>`.
+    """
     validate_job_id(job_id)
     return PurePosixPath(workdir) / APP_DIR / RUNS_DIR / job_id
 
@@ -89,8 +92,10 @@ def split_app_path(path: str) -> tuple[str, str] | None:
 
 
 def is_study_run_configfile(rel: str) -> bool:
-    """Whether a workdir-relative key has the shape of a study run's folded config,
-    `.pypsa-app/sessions/<s>/runs/<r>/config.yaml`."""
+    """Say whether a workdir-relative key has the shape of a study run's folded config.
+
+    That shape is `.pypsa-app/sessions/<s>/runs/<r>/config.yaml`.
+    """
     match PurePosixPath(rel).parts:
         case (app, "sessions", session, runs, run, name):
             return (

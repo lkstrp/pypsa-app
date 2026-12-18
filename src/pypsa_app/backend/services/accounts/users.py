@@ -66,7 +66,7 @@ def _is_last_admin(db: Session, user: User) -> bool:
 
 
 def user_response(user: User) -> UserResponse:
-    """A user row as the API reports it."""
+    """Return a user row as the API reports it."""
     return UserResponse.model_validate(user)
 
 

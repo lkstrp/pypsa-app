@@ -49,7 +49,7 @@ _ERROR_HEADER = re.compile(r'(\w+)(?: in rule \S+)?(?: in file "[^"]*", line \d+
 
 
 def _exception_line(text: str) -> str | None:
-    """The `Class: message` line of a Snakemake-logged error, or None."""
+    """Return the `Class: message` line of a Snakemake-logged error, or None."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if not lines:
         return None
@@ -80,7 +80,7 @@ def innermost_frame(traceback: str) -> str | None:
 
 
 def failure_line(job: RunJob) -> str | None:
-    """The line naming why ``job`` failed, None when nothing explains it."""
+    """Return the line naming why ``job`` failed, None when nothing explains it."""
     if job.cause:
         return job.cause
     traceback = job.traceback
@@ -100,7 +100,7 @@ def _job_label(job: RunJob) -> str:
 
 
 def _log_tail(project: Project, job: RunJob) -> str | None:
-    """The last lines of a job's ``log:`` file, None when it can't be read."""
+    """Return the last lines of a job's ``log:`` file, None when it can't be read."""
     if not job.log_path:
         return None
     try:
@@ -169,7 +169,7 @@ def _entries(jobs: Sequence[RunJob]) -> list[list[RunJob]]:
 
 
 def failed_jobs_block(project: Project, jobs: Sequence[RunJob]) -> str | None:
-    """The ``Failed jobs:`` block for ``jobs``, None when there are none."""
+    """Return the ``Failed jobs:`` block for ``jobs``, None when there are none."""
     entries = _entries(jobs)
     if not entries:
         return None

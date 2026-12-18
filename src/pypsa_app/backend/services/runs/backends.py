@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 
 def backend_response(row: ComputeBackendRow) -> BackendResponse:
-    """A backend row as the admin API reports it."""
+    """Return a backend row as the admin API reports it."""
     return BackendResponse.model_validate(row)
 
 
@@ -44,7 +44,7 @@ def admin_backends(db: Session) -> list[BackendResponse]:
 
 
 def user_backends(db: Session, user: User) -> list[BackendPublicResponse]:
-    """The backends ``user`` may run on, as the API reports them."""
+    """Return the backends ``user`` may run on, as the API reports them."""
     return [
         BackendPublicResponse.model_validate(row) for row in get_user_backends(user, db)
     ]
@@ -89,7 +89,7 @@ def get_user_backends(user: User, db: Session) -> Sequence[ComputeBackendRow]:
 def default_backend(
     available: Sequence[ComputeBackendRow],
 ) -> ComputeBackendRow | None:
-    """The backend a run lands on when the request names none.
+    """Return the backend a run lands on when the request names none.
 
     The one the backends file marks `default: true` when the user may run on
     it, else the only one when there is one, else the implicit-default kind

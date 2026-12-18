@@ -129,7 +129,10 @@ class ConsoleConfig(BaseSettings):
         return self
 
     def priced_models(self) -> tuple[str, ...]:
-        """The models the console prices: the sim's and the judge's, once each."""
+        """Return the models the console prices.
+
+        Those are the sim's and the judge's, once each.
+        """
         judge = self.judge_model or self.sim_model
         return tuple(dict.fromkeys((self.sim_model, judge)))
 

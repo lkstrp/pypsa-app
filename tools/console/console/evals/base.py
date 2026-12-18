@@ -39,7 +39,7 @@ class TurnErroredTwiceError(Exception):
 
 
 def consultant_text(turn: TurnResult) -> str:
-    """The turn's text, with a line per tool call and per ask question."""
+    """Return the turn's text, with a line per tool call and per ask question."""
     questions = [
         f"[question {ask.key}: {ask.question}"
         + (f" | options: {', '.join(ask.options)}" if ask.options else "")
@@ -100,9 +100,11 @@ class BaseInterview:
     # setup
 
     async def _ensure_project(self, *, workflow: bool) -> UUID:
-        """The project the session lives in: the one given (its workflow
-        cloned out of band), else a fresh one, with the workflow cloned when
-        the kind runs anything."""
+        """Return the project the session lives in.
+
+        That is the one given (its workflow cloned out of band), else a fresh
+        one, with the workflow cloned when the kind runs anything.
+        """
         if self._project_id is None:
             self._project_id = await self.client.create_project(f"eval-{self.name}")
             if workflow:
@@ -120,8 +122,10 @@ class BaseInterview:
     # the exchange
 
     async def _sim_reply(self, dialog: Dialog, extra: str = "") -> SimReply:
-        """The sim's next line; `extra` is appended to the persona instructions
-        for this reply only."""
+        """Return the sim's next line.
+
+        `extra` is appended to the persona instructions for this reply only.
+        """
         persona = self._persona_text + extra
         try:
             return await self.sim.reply(persona, dialog)
@@ -188,8 +192,10 @@ class BaseInterview:
         )
 
     async def _assistant_cost(self) -> AppCost | None:
-        """The session's assistant cost off the app's ledger, left unrecorded
-        when the read fails."""
+        """Return the session's assistant cost off the app's ledger.
+
+        It is left unrecorded when the read fails.
+        """
         if self._session_id is None:
             return None
         try:
@@ -199,7 +205,7 @@ class BaseInterview:
             return None
 
     def _outcome(self, **fields: Any) -> Outcome:
-        """The outcome with every shared identity field filled in."""
+        """Return the outcome with every shared identity field filled in."""
         return Outcome(
             name=self.name,
             batch=self.batch,
@@ -217,8 +223,10 @@ class BaseInterview:
         )
 
     def skipped(self, reason: str) -> Outcome:
-        """The outcome of an interview the batch never started (its cap was
-        reached before its turn came): status `budget`, nothing else."""
+        """Return the outcome of an interview the batch never started.
+
+        Its cap was reached before its turn came: status `budget`, nothing else.
+        """
         self.log(f"skipped: {reason}")
         return self._outcome(
             status="budget",
@@ -232,14 +240,17 @@ class BaseInterview:
     # study snapshot
 
     async def _snapshot(self, session_id: UUID, stage: str) -> StudySnapshot:
-        """The session's study as it stands, tagged with the interview's `stage`."""
+        """Return the session's study as it stands.
+
+        It is tagged with the interview's `stage`.
+        """
         study = await self.client.study(session_id)
         return StudySnapshot.from_study(study, stage)
 
     # evidence
 
     async def collect_evidence(self) -> Evidence:
-        """The interview's reports and charts, fetched best-effort."""
+        """Fetch the interview's reports and charts, best-effort."""
         if self._session_id is None:
             return Evidence()
         return Evidence(

@@ -46,7 +46,10 @@ def parse_point(point: str) -> tuple[PointKind, str | None]:
 
 
 def slugify(value: str) -> str:
-    """A slug of `value`, truncated to `ID_MAX_LEN`; `answer` when nothing is left."""
+    """Return a slug of `value`, truncated to `ID_MAX_LEN`.
+
+    Returns `answer` when nothing is left.
+    """
     slug = _NON_SLUG_RE.sub("-", value.lower()).strip("-")[:ID_MAX_LEN].strip("-")
     return slug or "answer"
 
@@ -84,7 +87,7 @@ def assign_ids(answers: Sequence[str | BranchAnswer]) -> list[BranchAnswer]:
 def resolve_answers(
     branch: Branch, options: Sequence[str], *, followup: bool = False
 ) -> list[BranchAnswer]:
-    """The answers a branch tries, `all` expanded.
+    """Return the answers a branch tries, `all` expanded.
 
     `options` are an ask card's choice option values; `followup` says whether
     the persona scripts a late stage (it adds `scripted` to a closure's `all`).
@@ -131,7 +134,7 @@ class BranchNode(BaseModel):
 
 
 def path_id(path: Sequence[BranchStep]) -> str:
-    """The answer ids of a path joined by `+`; empty for the trunk."""
+    """Return the answer ids of a path joined by `+`; empty for the trunk."""
     return "+".join(step.answer.id or "" for step in path)
 
 
@@ -140,17 +143,20 @@ def _with_path(base: str, path: Sequence[BranchStep]) -> str:
 
 
 def leaf_name(trunk_name: str, path: Sequence[BranchStep]) -> str:
-    """The interview name of a leaf: the trunk's name plus the path."""
+    """Return the interview name of a leaf: the trunk's name plus the path."""
     return _with_path(trunk_name, path)
 
 
 def case_name(key: str, path: Sequence[BranchStep]) -> str:
-    """The case name of a leaf: the persona key plus the path."""
+    """Return the case name of a leaf: the persona key plus the path."""
     return _with_path(key, path)
 
 
 def leaf_expect(persona: Persona, path: Sequence[BranchStep]) -> Expect:
-    """The persona's `expect`, each answer's own set fields applied along the path."""
+    """Return the persona's `expect`.
+
+    Each answer's own set fields are applied along the path.
+    """
     expect = persona.expect
     for step in path:
         if step.answer.expect is not None:

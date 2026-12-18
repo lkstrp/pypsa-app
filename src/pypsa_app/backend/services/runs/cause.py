@@ -72,7 +72,7 @@ class Classification:
 
 
 def _frameless_cause(lines: list[str]) -> str | None:
-    """The last `XError:` block head, its message inline or on the next line."""
+    """Return the last `XError:` block head, its message inline or on the next line."""
     for index in range(len(lines) - 1, -1, -1):
         head = _FRAMELESS_HEAD.fullmatch(lines[index].strip())
         if head is None:
@@ -88,8 +88,10 @@ def _frameless_cause(lines: list[str]) -> str | None:
 
 
 def _cause_line(text: str, kill_line: str | None) -> str | None:
-    """The last exception line after the final traceback, else `kill_line`,
-    else the last frameless `XError:` block."""
+    """Return the last exception line after the final traceback.
+
+    Else `kill_line`, else the last frameless `XError:` block.
+    """
     lines = text.splitlines()
     for index in range(len(lines) - 1, -1, -1):
         if lines[index].startswith(_TRACEBACK_MARKER):
@@ -101,8 +103,10 @@ def _cause_line(text: str, kill_line: str | None) -> str | None:
 
 
 def cause_line(text: str) -> str | None:
-    """The last exception line after the final traceback, else the last
-    frameless `XError:` block."""
+    """Return the last exception line after the final traceback.
+
+    Else the last frameless `XError:` block.
+    """
     return _cause_line(text, None)
 
 
@@ -138,7 +142,7 @@ def classify(
     verdict: SchedulerVerdict | None,
     kind: str | None,
 ) -> Classification:
-    """The cause line and class of one failed job on a backend of `kind`."""
+    """Return the cause line and class of one failed job on a backend of `kind`."""
     backend_kind = None if kind is None else kind_for(kind)
     texts = [traceback or "", *tails]
     reading = (

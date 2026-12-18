@@ -50,7 +50,7 @@ def _check_path(path: object) -> str:
 
 
 def _row(f: dict[str, Any]) -> FileRow:
-    """A snapshot row from the server, refusing paths that leave the workdir."""
+    """Parse a snapshot row from the server, refusing paths that leave the workdir."""
     path, digest, mode = _check_path(f["path"]), f["hash"], f.get("mode")
     if not isinstance(digest, str) or not _HASH.fullmatch(digest):
         msg = f"bad hash in snapshot for {path!r}"
@@ -65,7 +65,10 @@ def _row(f: dict[str, Any]) -> FileRow:
 
 
 def _entry_row(e: dict[str, Any]) -> EntryRow:
-    """A folder or link row from the server, refusing a link that leaves the workdir."""
+    """Parse a folder or link row from the server.
+
+    A link that leaves the workdir is refused.
+    """
     path, kind, target, mode = (
         _check_path(e["path"]),
         e["kind"],
@@ -138,8 +141,10 @@ class Snapshot:
 
 @dataclass(frozen=True)
 class Published:
-    """The store's answer to a publish, with the paths where it kept the proposal
-    over a hub change."""
+    """The store's answer to a publish.
+
+    It carries the paths where it kept the proposal over a hub change.
+    """
 
     version: int
     written: bool
@@ -187,7 +192,7 @@ class SnapshotStore(Protocol):
 
 
 def parse_snapshot(resp: dict[str, Any]) -> Snapshot:
-    """A snapshot from the JSON of `GET /projects/{id}/snapshots/{which}`."""
+    """Parse a snapshot from the JSON of `GET /projects/{id}/snapshots/{which}`."""
     try:
         header = Header(
             version=int(resp["version"]),
@@ -209,8 +214,10 @@ def parse_snapshot(resp: dict[str, Any]) -> Snapshot:
 
 
 class RowsFileStore:
-    """The current snapshot read from a rows file the hub wrote beside the run, with
-    no blob source: a missing blob is missing, and nothing uploads."""
+    """The current snapshot read from a rows file the hub wrote beside the run.
+
+    It has no blob source: a missing blob is missing, and nothing uploads.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -290,8 +297,10 @@ class _PartReader(io.BufferedIOBase):
 
 
 def put_part(url: str, path: Path, offset: int, length: int, digest: str) -> None:
-    """PUT `length` bytes of `path` from `offset` to a presigned URL, which refuses a
-    body not hashing to `digest`."""
+    """PUT `length` bytes of `path` from `offset` to a presigned URL.
+
+    The URL refuses a body not hashing to `digest`.
+    """
     headers = {
         "User-Agent": USER_AGENT,
         "Content-Length": str(length),
@@ -314,7 +323,10 @@ def put_part(url: str, path: Path, offset: int, length: int, digest: str) -> Non
 
 
 def part_hashes(path: Path, part_size: int) -> list[tuple[str, int]]:
-    """The sha256 and length of each `part_size` part of `path`, in bounded memory."""
+    """Return the sha256 and length of each `part_size` part of `path`.
+
+    It runs in bounded memory.
+    """
     parts: list[tuple[str, int]] = []
     with path.open("rb") as f:
         while True:
@@ -482,8 +494,11 @@ class HttpStore:
         *,
         held: Sequence[str] = (),
     ) -> Published:
-        """Propose ``files`` and ``entries`` from ``header.base_version`` and return
-        the hub's merge. The hub keeps its rows at and under the ``held`` paths."""
+        """Propose ``files`` and ``entries`` from ``header.base_version``.
+
+        Return the hub's merge. The hub keeps its rows at and under the ``held``
+        paths.
+        """
         body: dict[str, Any] = {
             **{k: v for k, v in asdict(header).items() if k != "version"},
             "files": [asdict(f) for f in files],

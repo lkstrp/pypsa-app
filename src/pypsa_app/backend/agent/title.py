@@ -1,9 +1,10 @@
-"""One-shot title generator, for both a session and a project. User text plus
-assistant text in, a short title out, no tools and no conversation state
-carried across calls. `TitleRequest.kind` picks the instruction and the
-module-level `Agent` `generate_title` dispatches to: `"session"` (the
-default, `title_agent`, the context tree's `title` fragment) or `"project"`
-(`project_title_agent`, the `project-title` fragment).
+"""One-shot title generator, for both a session and a project.
+
+User text plus assistant text in, a short title out, no tools and no
+conversation state carried across calls. `TitleRequest.kind` picks the
+instruction and the module-level `Agent` `generate_title` dispatches to:
+`"session"` (the default, `title_agent`, the context tree's `title` fragment)
+or `"project"` (`project_title_agent`, the `project-title` fragment).
 """
 
 import asyncio
@@ -53,16 +54,20 @@ _AGENTS_BY_KIND: dict[TitleKind, Agent[None, str]] = {
 
 
 def clean_title(raw: str) -> str:
-    """Collapse whitespace, keep the first line, and strip surrounding
-    quotes/backticks plus trailing sentence punctuation."""
+    """Collapse whitespace, keep the first line, and strip surrounding quotes.
+
+    Surrounding backticks and trailing sentence punctuation are stripped too.
+    """
     collapsed = " ".join(raw.split("\n", maxsplit=1)[0].split())
     stripped = collapsed.strip(_QUOTE_CHARS)
     return stripped.rstrip(_TRAILING_PUNCTUATION)
 
 
 def accept_title(title: str) -> str:
-    """The title, or the empty string (no write, retry later) when it is too
-    long to be one."""
+    """Return the title, or the empty string when it is too long to be one.
+
+    The empty string means no write, retry later.
+    """
     if len(title) > TITLE_MAX_CHARS or len(title.split()) > TITLE_MAX_WORDS:
         return ""
     return title
@@ -122,7 +127,7 @@ async def title_turn(
     *,
     session_id: str = "",
 ) -> TitleProposed | None:
-    """The names a finished turn proposes as a `TitleProposed`, if any."""
+    """Return the names a finished turn proposes as a `TitleProposed`, if any."""
     try:
         if plan.name_project:
             results = await asyncio.gather(

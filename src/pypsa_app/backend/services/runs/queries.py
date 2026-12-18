@@ -70,7 +70,7 @@ from pypsa_app.backend.settings import settings
 
 
 def load_run(db: Session, run_id: UUID) -> Run | None:
-    """A run with its backend and its project with members, in one query.
+    """Return a run with its backend and its project with members, in one query.
 
     ``Project.members`` is loaded too, so ``effective_role`` runs no extra query.
     Job rows are not loaded: the routes that need them read them on demand
@@ -92,7 +92,7 @@ def load_run(db: Session, run_id: UUID) -> Run | None:
 
 
 def _run_summary_fields(run: Run, role: ProjectRole) -> dict[str, Any]:
-    """The fields ``RunSummary`` (and, extended, ``RunResponse``) serializes.
+    """Return the fields ``RunSummary`` (and, extended, ``RunResponse``) serializes.
 
     Reads only eager-loaded columns and relationships, never ``run.jobs``,
     which would add a query per listed run.
@@ -129,8 +129,11 @@ def _run_summary_fields(run: Run, role: ProjectRole) -> dict[str, Any]:
 def run_summary(
     run: Run, access: Access, cost: Cost, *, monitored: bool = False
 ) -> RunSummary:
-    """A run's list-row response. Never touches ``run.jobs``,
-    so listing a run with many job rows costs no more than one without."""
+    """Return a run's list-row response.
+
+    Never touches ``run.jobs``, so listing a run with many job rows costs no more than
+    one without.
+    """
     return RunSummary(
         **_run_summary_fields(run, resolved_role(access)),
         monitored=monitored,
@@ -139,7 +142,7 @@ def run_summary(
 
 
 def _run_work(db: Session, run: Run) -> RunWork:
-    """The run's work summary, counted in one aggregate query."""
+    """Return the run's work summary, counted in one aggregate query."""
     computed = (
         RunJob.status == RunJobStatus.COMPLETED
     ) & RunJob.cache.is_distinct_from(RunJobCache.HIT)
@@ -164,10 +167,12 @@ def _run_work(db: Session, run: Run) -> RunWork:
 def run_response(
     db: Session, run: Run, access: Access, *, monitored: bool = False
 ) -> RunResponse:
-    """A run's full detail response, stamped with the access it was resolved
-    under. Unlike ``run_summary``, reads ``record.earliest_failed_job``,
-    one single-row query, affordable for a single run but never called from
-    the list path."""
+    """Return a run's full detail response.
+
+    It is stamped with the access it was resolved under. Unlike ``run_summary``, reads
+    ``record.earliest_failed_job``, one single-row query, affordable for a single run
+    but never called from the list path.
+    """
     role = resolved_role(access)
     failed_job = record.earliest_failed_job(db, run.id)
     return RunResponse(
@@ -211,7 +216,7 @@ def _build_run_field_map(db: Session) -> FieldMap:
 def _run_filter_options(
     db: Session, restrict_clause: ColumnElement[bool] | None
 ) -> dict[str, Any]:
-    """The values each run filter dropdown should offer.
+    """Return the values each run filter dropdown should offer.
 
     Scoped by the same predicate as the rows, so a dropdown never names a
     workflow or an owner whose runs the caller cannot see.
@@ -284,7 +289,7 @@ def _cost_sort_expression(db: Session) -> Any:
 def _list_runs(
     db: Session, user: User, filters: FilteredListParams, *, restrict: bool
 ) -> RunListResponse:
-    """The query and response shared by the ordinary and admin run lists.
+    """Return the query and response shared by the ordinary and admin run lists.
 
     ``restrict=True`` scopes to ``visible_projects_clause``. The admin route
     passes ``False`` to see every row, each still stamped with the caller's
@@ -350,9 +355,12 @@ def _list_runs(
 def list_runs_page(
     db: Session, user: User, filters: FilteredListParams
 ) -> RunListResponse:
-    """List the runs visible to ``user``, memberships plus instance-visible
-    projects, the same universe as ``list_projects_page``. An admin's ordinary
-    list looks exactly like a member's, with no bypass."""
+    """List the runs visible to ``user``.
+
+    That is memberships plus instance-visible projects, the same universe as
+    ``list_projects_page``. An admin's ordinary list looks exactly like a member's,
+    with no bypass.
+    """
     return _list_runs(db, user, filters, restrict=True)
 
 

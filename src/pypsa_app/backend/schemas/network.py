@@ -1,4 +1,4 @@
-"""Network response schemas"""
+"""Network response schemas."""
 
 from datetime import datetime
 from typing import Any, Literal

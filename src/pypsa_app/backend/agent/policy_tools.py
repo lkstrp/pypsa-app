@@ -52,7 +52,7 @@ COVERAGE_NOTE = (
 
 
 def available(deps: TurnDeps) -> bool:
-    """The policy tools show only when the turn has a policy handle."""
+    """Show the policy tools only when the turn has a policy handle."""
     return deps.policy is not None
 
 
@@ -60,14 +60,17 @@ instructions = family.instructions(toolset, available)
 
 
 def _handle(ctx: RunContext[TurnDeps]) -> Policy:
-    """The turn's handle, which the gate guarantees whenever a tool is offered."""
+    """Return the turn's handle.
+
+    The gate guarantees it whenever a tool is offered.
+    """
     policy = ctx.deps.policy
     assert policy is not None  # noqa: S101 - the toolset hides without a handle
     return policy
 
 
 def _trim_row(row: dict[str, str]) -> dict[str, str]:
-    """A row reduced to the model-facing columns, empty strings dropped."""
+    """Reduce a row to the model-facing columns, empty strings dropped."""
     return {
         col: row[col] for col in MODEL_FACING_COLUMNS if col in row and row[col] != ""
     }

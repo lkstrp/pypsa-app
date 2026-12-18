@@ -52,7 +52,7 @@ class Verdict:
 
 
 def parse_exit_code(text: str) -> int | None:
-    """The exit code in `text`, or None when it is not an integer."""
+    """Parse the exit code in `text`, or None when it is not an integer."""
     try:
         return int(text.strip())
     except ValueError:
@@ -60,7 +60,7 @@ def parse_exit_code(text: str) -> int | None:
 
 
 def decide_state(facts: Facts) -> Verdict | Need:  # noqa: PLR0911 one return per rule
-    """The run's verdict, or the next fact needed to reach one."""
+    """Return the run's verdict, or the next fact needed to reach one."""
     if facts.exit_text is UNPROBED:
         return "exit"
     if facts.exit_text is not None and facts.exit_text.strip():
@@ -84,7 +84,7 @@ def decide_state(facts: Facts) -> Verdict | Need:  # noqa: PLR0911 one return pe
 
 
 def resolve_reason(verdict: Verdict, reason_text: str | None) -> str | None:
-    """The reason an exited run reports, None for a live one."""
+    """Return the reason an exited run reports, None for a live one."""
     if verdict.state != "exited":
         return None
     if verdict.never_started:

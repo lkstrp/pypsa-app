@@ -52,7 +52,7 @@ class ResponseHeaders:
 
 
 def detect(head: bytes) -> Kind:  # noqa: PLR0911
-    """The type from magic bytes in the first 1024 bytes, never the extension."""
+    """Return the type from magic bytes in the first 1024 bytes, never the extension."""
     head = head[:_SNIFF_BYTES]
     if head.startswith(b"\x89PNG\r\n\x1a\n"):
         return "png"

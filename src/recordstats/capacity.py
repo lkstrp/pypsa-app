@@ -58,7 +58,7 @@ _STORAGE_COMPONENTS = ("Store", "StorageUnit")
 
 
 def capacity_components(query: StatisticsQuery) -> tuple[str, ...]:
-    """The components a capacity query counts.
+    """Return the components a capacity query counts.
 
     `storage=True` replaces any requested components, as in pypsa. A type
     without a nominal capacity has nothing to count.

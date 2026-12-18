@@ -103,7 +103,7 @@ _UNTITLED_PROJECT_RE = re.compile(r"^Untitled project (\d+)$")
 
 
 def _next_untitled_project_name(db: Session, owner: User) -> str:
-    """The lowest-numbered free "Untitled project N" name for ``owner``.
+    """Return the lowest-numbered free "Untitled project N" name for ``owner``.
 
     Scanned over the names of projects ``owner`` holds a membership row on
     (names need no global uniqueness), so a freed number is reused rather than
@@ -135,8 +135,10 @@ class WorkflowPin(NamedTuple):
 
 
 def model_listing(registry: Registry | None = None) -> ModelListResponse:
-    """Every model in `registry` (default: the configured one) and the id a project
-    created without one falls back to."""
+    """List every model in `registry` (default: the configured one).
+
+    Also return the id a project created without one falls back to.
+    """
     entries = (registry or Registry.open(settings.knowledge_path)).models()
     return ModelListResponse(
         default_model=settings.app.default_model,
@@ -156,7 +158,7 @@ def model_summary(model_id: str) -> ModelSummary:
 
 
 def creation_model(model: str | None, *, given: bool) -> str | None:
-    """The model id a new project is bound to.
+    """Return the model id a new project is bound to.
 
     A request that names none (``given`` false) takes ``app.default_model``, an explicit
     null binds none, and an id the registry does not hold raises
@@ -220,7 +222,7 @@ def create_project(
 
 
 def add_fork_project(db: Session, source: Project, owner: User) -> Project:
-    """A provisioned copy of ``source``'s own fields owned by ``owner``, flushed.
+    """Return a provisioned copy of ``source``'s own fields owned by ``owner``, flushed.
 
     The working directory and the copied rows are the fork service's to add.
     """
@@ -297,9 +299,11 @@ def _clean_generated_project_name(name: str) -> str:
 def apply_generated_project_name(
     db: Session, project_id: uuid.UUID, name: str, *, commit: bool = True
 ) -> str | None:
-    """Write an auto-generated project name, guarded on ``name_is_default``
-    inside the UPDATE itself so a user rename (or the registered-directory
-    name it started with) landing at any point before the write wins.
+    """Write an auto-generated project name, guarded on ``name_is_default``.
+
+    The guard sits inside the UPDATE itself so a user rename (or the
+    registered-directory name it started with) landing at any point before the
+    write wins.
 
     Returns ``None`` without writing when the project is gone, the flag is
     already clear, or the cleaned name is empty (the flag stays set in that
@@ -331,7 +335,7 @@ def apply_generated_project_name(
 
 
 def project_response(project: Project, access: Access) -> ProjectResponse:
-    """A project's response, stamped with the access it was resolved under."""
+    """Return a project's response, stamped with the access it was resolved under."""
     role = resolved_role(access)
     instance_visible_enabled = settings.auth.sharing_instance_visible_enabled
     return ProjectResponse(
@@ -353,5 +357,5 @@ def project_response(project: Project, access: Access) -> ProjectResponse:
 
 
 def owner_project_response(project: Project, owner: User) -> ProjectResponse:
-    """A freshly created project's response, its creator being the owner."""
+    """Return a freshly created project's response, its creator being the owner."""
     return project_response(project, Access(owner, project, role=ProjectRole.OWNER))

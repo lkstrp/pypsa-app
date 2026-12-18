@@ -1,5 +1,6 @@
-"""Job primitives: enqueue, lease renewal, reclaim, release, fail, snooze, done, cancel,
-pruning.
+"""Job primitives: enqueue, lease renewal, reclaim, release, fail, snooze, done, cancel.
+
+The primitives also cover pruning.
 
 Lease, run_after, cancel flag, attempts and done_at are written only here, the
 business row keeps the domain status.
@@ -69,8 +70,10 @@ class Outcome(IntEnum):
 
 
 def backoff(kind: JobKind, failed_claims: int) -> timedelta:
-    """The jittered wait after the ``failed_claims``-th failed claim, doubling up to
-    the cap."""
+    """Return the jittered wait after the ``failed_claims``-th failed claim.
+
+    The wait doubles up to the cap.
+    """
     base, cap = BACKOFF[kind]
     # Stop doubling once base * 2**n reaches the cap, so the timedelta never overflows.
     doublings = min(max(failed_claims - 1, 0), math.ceil(math.log2(cap / base)))
@@ -91,8 +94,10 @@ def enqueue(
     group_key: str | None,
     wake: bool = False,
 ) -> Job:
-    """Add an open job row, or with ``wake`` wake the open one due now. The caller
-    commits."""
+    """Add an open job row, or with ``wake`` wake the open one due now.
+
+    The caller commits.
+    """
     woken = None
     if wake:
         woken = db.scalar(
@@ -137,8 +142,9 @@ def renew(
 def reclaim(
     db: Session, job_id: uuid.UUID, claimed_by: uuid.UUID, lease: timedelta
 ) -> bool:
-    """Re-acquire a lapsed lease ``claimed_by`` still holds, committed, failing once
-    another instance claimed the row.
+    """Re-acquire a lapsed lease ``claimed_by`` still holds, committed.
+
+    Fails once another instance claimed the row.
     """
     result = db.execute(
         update(Job)
@@ -228,14 +234,18 @@ def fail(
     *,
     wait: timedelta | None = None,
 ) -> bool:
-    """Free ``claimed_by``'s claim on a failed job and hold it back by its backoff, or
-    by ``wait`` when given. Committed."""
+    """Free ``claimed_by``'s claim on a failed job and hold it back.
+
+    It waits out its backoff, or ``wait`` when given. Committed.
+    """
     return _step_aside(db, job_id, claimed_by, snooze=False, wait=wait)
 
 
 def snooze(db: Session, job_id: uuid.UUID, claimed_by: uuid.UUID) -> bool:
-    """Free ``claimed_by``'s claim on a waiting job for one lease, giving the attempt
-    back. Committed."""
+    """Free ``claimed_by``'s claim on a waiting job for one lease.
+
+    Gives the attempt back. Committed.
+    """
     return _step_aside(db, job_id, claimed_by, snooze=True)
 
 
@@ -268,7 +278,7 @@ def request_cancel(
 
 
 def open_job(db: Session, kind: JobKind, ref_id: uuid.UUID) -> Job | None:
-    """The open job row of ``(kind, ref_id)``, if any."""
+    """Return the open job row of ``(kind, ref_id)``, if any."""
     return db.scalar(
         select(Job).where(Job.kind == kind, Job.ref_id == ref_id, Job.done_at.is_(None))
     )

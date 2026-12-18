@@ -106,7 +106,10 @@ class SubprocessStarter:
 
 
 def _placeholder(batch: str, at: datetime, *, aa: bool = False) -> str:
-    """The manifest a queued batch carries until its driver writes the real one."""
+    """Return the manifest a queued batch carries.
+
+    It is carried until its driver writes the real one.
+    """
     return BatchManifest(batch=batch, started_at=at, aa=aa).model_dump_json()
 
 

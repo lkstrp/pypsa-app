@@ -1,5 +1,7 @@
-"""The most rows a chart's statistics result may have before it must be narrowed,
-and the most panels a facet may draw.
+"""The chart size limits.
+
+These are the most rows a chart's statistics result may have before it must be
+narrowed, and the most panels a facet may draw.
 """
 
 from __future__ import annotations

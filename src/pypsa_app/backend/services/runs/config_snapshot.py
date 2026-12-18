@@ -94,7 +94,7 @@ def capture_config_snapshot(
 
 
 def read_config_snapshot(run: Run) -> str:
-    """The config file snapshot captured when the run was created, or a 404."""
+    """Return the config file snapshot captured when the run was created, or a 404."""
     if run.config_snapshot is None:
         msg = "No config snapshot for this run"
         raise NotFoundError(msg)

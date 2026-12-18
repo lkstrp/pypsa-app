@@ -19,7 +19,7 @@ def get_wallet(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_active_user)],
 ) -> MeWalletResponse:
-    """The user's balance and top-up, or only the currency when gating is off."""
+    """Return the user's balance and top-up, or only the currency when gating is off."""
     return views.me_wallet(db, user)
 
 
@@ -33,5 +33,8 @@ def get_usage(
         AfterValidator(views.check_month),
     ] = None,
 ) -> MeUsageResponse:
-    """The user's spend for one UTC calendar month, the current one by default."""
+    """Return the user's spend for one UTC calendar month.
+
+    The current month is the default.
+    """
     return views.me_usage(db, user, views.parse_month(month, utcnow()))

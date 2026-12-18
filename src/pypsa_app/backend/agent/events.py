@@ -111,7 +111,10 @@ def _build_part(model: effects.Part, content: dict[str, Any]) -> NewPart | None:
 
 
 def ref_parts(effects: Effects | None, content: object) -> list[NewPart]:
-    """The parts a tool result adds to the message: one per `placed` item, else one."""
+    """Return the parts a tool result adds to the message.
+
+    One per `placed` item, else one.
+    """
     if effects is None or effects.part is None or not isinstance(content, dict):
         return []
     placed = content.get("placed")

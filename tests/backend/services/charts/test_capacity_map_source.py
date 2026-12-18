@@ -211,7 +211,7 @@ def test_choices_list_every_carrier_whatever_the_selection(
     drawn = {c for mix in pies(full).values() for c in mix}
     assert len(drawn) > 1
     assert full["data"]["choices"] == sorted(drawn)
-    one = sorted(drawn)[0]
+    one = min(drawn)
     only = render(stats_fixtures, "ac_dc_meshed", carrier=[one])
     assert only["data"]["choices"] == sorted(drawn)
     assert set(only["carriers"]) == drawn

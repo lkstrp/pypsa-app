@@ -25,8 +25,9 @@ class RunNotFoundError(RuntimeError):
 
 @dataclass(frozen=True)
 class RunSpec:
-    """Everything the run needs off the run row, read once so no session stays open for
-    the length of the run.
+    """Everything the run needs off the run row.
+
+    It is read once so no session stays open for the length of the run.
     """
 
     run_id: uuid.UUID
@@ -79,7 +80,7 @@ def _spec_from(run: Run) -> RunSpec:
 
 
 def _resolve_backend(backend_id: uuid.UUID) -> ComputeBackend:
-    """The compute backend for a run's backend row, built from it directly."""
+    """Return the compute backend for a run's backend row, built from it directly."""
     with new_session() as db:
         backend = db.get(ComputeBackendRow, backend_id)
     if backend is None:

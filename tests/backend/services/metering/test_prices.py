@@ -18,8 +18,8 @@ def test_llm_price_and_token_unit_prices() -> None:
     assert price == LlmPrice(input=3, output=15, cache_read=0.3, cache_write=3.75)
     assert prices.llm_price("other") is None
     assert prices.token_unit_prices(price) == {
-        "input": Decimal("3"),
-        "output": Decimal("15"),
+        "input": Decimal(3),
+        "output": Decimal(15),
         "cache_read": Decimal("0.3"),
         "cache_write": Decimal("3.75"),
     }

@@ -36,8 +36,10 @@ def audit_event(
 
 
 def admin_override(actor: "User", project: "Project", action: str) -> None:
-    """An admin resolved project access purely through the admin capability,
-    with no membership row of their own on it."""
+    """Audit an admin resolving project access purely through the admin capability.
+
+    They have no membership row of their own on it.
+    """
     audit_event("admin.override", actor=actor, project=project, action=action)
 
 
@@ -63,8 +65,10 @@ def audit_settings_event(
     field: str,
     editable: str,
 ) -> None:
-    """Log one settings change at INFO. The value is never logged, since secrets are
-    stored plain."""
+    """Log one settings change at INFO.
+
+    The value is never logged, since secrets are stored plain.
+    """
     logger.info(
         event,
         extra={"event": event, "actor": actor, "field": field, "editable": editable},

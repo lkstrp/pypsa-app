@@ -31,8 +31,9 @@ class VmSpec:
 
 
 def public_network() -> Network:
-    """Egress to the public internet only, for the install, dry-run and run
-    VMs. The SDK answers a denied HTTP connection with its own denial page by
+    """Egress to the public internet only, for the install, dry-run and run VMs.
+
+    The SDK answers a denied HTTP connection with its own denial page by
     default, so a probe of a private address would see a response; turning
     that off keeps every denied destination a failed connection.
     """
@@ -45,8 +46,10 @@ def public_network() -> Network:
 def vm_spec(
     settings: VmSettings, job_class: JobClass, image: PreparedImage, *, max_vms: int
 ) -> VmSpec:
-    """The `VmSpec` of `job_class`, the same `image` with its own sizing, network and
-    env."""
+    """Return the `VmSpec` of `job_class`.
+
+    It has the same `image` with its own sizing, network and env.
+    """
     if job_class == "tool":
         return VmSpec(
             image=image,

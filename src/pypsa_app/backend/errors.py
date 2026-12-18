@@ -85,7 +85,7 @@ class DomainError(Exception):
         return {}
 
     def body(self) -> dict[str, Any]:
-        """The JSON body the handler answers with."""
+        """Return the JSON body the handler answers with."""
         return {
             "detail": self.detail,
             **({"code": self.code} if self.code else {}),
@@ -243,7 +243,10 @@ RECORDSTATS_STATUS: dict[type, int] = {
 
 
 def recordstats_status(exc: RecordStatsError) -> int:
-    """The HTTP status for `exc`, from its nearest class in `RECORDSTATS_STATUS`."""
+    """Return the HTTP status for `exc`.
+
+    It comes from its nearest class in `RECORDSTATS_STATUS`.
+    """
     for cls in type(exc).__mro__:
         if cls in RECORDSTATS_STATUS:
             return RECORDSTATS_STATUS[cls]

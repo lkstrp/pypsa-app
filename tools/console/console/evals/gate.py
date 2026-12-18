@@ -30,9 +30,12 @@ class GateResult(BaseModel):
 def regression_gate(
     rows: list[TrialRow], k: int | None, threshold: float | None
 ) -> GateResult:
-    """A regression case passes when it has at least `k` counted trials and
-    all of them pass. Cases with fewer are `short` and leave the share. The
-    gate fails when the share is below `threshold`; inert when either is unset."""
+    """Judge the regression cases against the gate.
+
+    A regression case passes when it has at least `k` counted trials and all of
+    them pass. Cases with fewer are `short` and leave the share. The gate fails
+    when the share is below `threshold`; inert when either is unset.
+    """
     if k is None or threshold is None:
         return GateResult(inert=True, k=k, threshold=threshold)
     cases: dict[str, list[bool]] = {}

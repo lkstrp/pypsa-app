@@ -26,12 +26,12 @@ class RunResolver(Protocol):
         ...
 
     def config_mapping(self, slug: str) -> dict[str, Any]:
-        """The config file content of one registered config."""
+        """Return the config file content of one registered config."""
         ...
 
 
 def first_file(run: RunEntry) -> str | None:
-    """The run's solved file of its first horizon, or its first file."""
+    """Return the run's solved file of its first horizon, or its first file."""
     dated = [f for f in run.files if f.horizon is not None]
     if dated:
         return min(dated, key=lambda f: f.horizon or 0).path
@@ -41,8 +41,11 @@ def first_file(run: RunEntry) -> str | None:
 def reference_config(
     reference: str | None, runs: RunResolver | None
 ) -> dict[str, Any] | None:
-    """The config mapping of the bundle's reference run, None when it has none
-    or it does not resolve (`check_reference` says why)."""
+    """Return the config mapping of the bundle's reference run.
+
+    The result is None when it has none or it does not resolve (`check_reference`
+    says why).
+    """
     if reference is None or runs is None:
         return None
     try:
@@ -97,8 +100,11 @@ def check_reference(
     in_project: Callable[[str], bool],
     run_dir: str | None,
 ) -> Verdict:
-    """The reference resolves, its files are in the project, and the new run
-    writes to a folder of its own. `run_dir` is the folded config's run folder."""
+    """Check the reference resolves and the new run has a folder of its own.
+
+    The reference resolves, its files are in the project, and the new run writes
+    to a folder of its own. `run_dir` is the folded config's run folder.
+    """
     verdict = Verdict(checker="reference")
     if reference is not None and runs is None:
         verdict.fail(

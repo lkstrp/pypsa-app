@@ -1,6 +1,9 @@
-"""The batch digest: per-tier pass rates with bootstrap intervals, pass^k, a
-per-case table, under a character budget. Pure; modelled on forge's bench
-digest. It is the only text a later LLM summary is given."""
+"""The batch digest.
+
+It has per-tier pass rates with bootstrap intervals, pass^k, a per-case table,
+under a character budget. Pure; modelled on forge's bench digest. It is the
+only text a later LLM summary is given.
+"""
 
 from __future__ import annotations
 
@@ -33,7 +36,7 @@ _UNCOUNTED = ("sim-error", "infra", "budget")
 
 
 def pins_of(manifest: BatchManifest) -> Pins:
-    """The manifest's pins, with `unknown` for any not yet resolved."""
+    """Return the manifest's pins, with `unknown` for any not yet resolved."""
     return Pins(**dict(_pins(manifest)))
 
 
@@ -42,7 +45,7 @@ def _pins(manifest: BatchManifest) -> list[tuple[str, str]]:
 
 
 def seed_of(manifest: BatchManifest) -> int:
-    """The bootstrap seed: the sha256 of the pins and the batch name."""
+    """Return the bootstrap seed: the sha256 of the pins and the batch name."""
     parts = [f"{name}={value}" for name, value in _pins(manifest)]
     digest = hashlib.sha256("\n".join([*parts, manifest.batch]).encode())
     return int(digest.hexdigest()[:16], 16)
@@ -53,10 +56,12 @@ def interval(
     stat: Callable[[list[float]], float | None],
     seed: int,
 ) -> tuple[float, float] | None:
-    """The central `LEVEL` bootstrap interval of `stat` over `groups`, one list
-    of trial values per case. Each resample draws cases with replacement,
-    then each drawn case's trials with replacement. `None` when fewer than 90%
-    of the resamples are defined."""
+    """Return the central `LEVEL` bootstrap interval of `stat` over `groups`.
+
+    `groups` holds one list of trial values per case. Each resample draws cases
+    with replacement, then each drawn case's trials with replacement. `None`
+    when fewer than 90% of the resamples are defined.
+    """
     if not groups:
         return None
     rng = random.Random(seed)  # noqa: S311 - resampling, not security
@@ -107,8 +112,10 @@ class TierNumbers(BaseModel):
 
 
 def tier_numbers(tier: str, rows: list[TrialRow], seed: int) -> TierNumbers:
-    """The counted rate with its bootstrap interval, pass^k and the uncounted
-    trials by status. `budget` covers every other uncounted row."""
+    """Return the counted rate with its bootstrap interval, pass^k and uncounted trials.
+
+    Uncounted trials are grouped by status; `budget` covers every other uncounted row.
+    """
     outcomes = {
         name: [bool(r.passed) for r in group if counted(r)]
         for name, group in by_case(rows).items()
@@ -137,8 +144,11 @@ def tier_numbers(tier: str, rows: list[TrialRow], seed: int) -> TierNumbers:
 
 
 def unpriced(manifest: BatchManifest, rows: list[TrialRow]) -> list[str]:
-    """The resources without a price: the console's missing sim and judge rates
-    and what the app reported across the batch's rows, reused ones included."""
+    """Return the resources without a price.
+
+    These are the console's missing sim and judge rates and what the app
+    reported across the batch's rows, reused ones included.
+    """
     names = set(unpriced_local(pins_of(manifest), manifest.prices))
     for row in rows:
         if row.cost_parts is not None:
@@ -147,7 +157,7 @@ def unpriced(manifest: BatchManifest, rows: list[TrialRow]) -> list[str]:
 
 
 def _walk(node: BranchNode, ids: tuple[str, ...] = ()) -> list[tuple[str, BranchNode]]:
-    """The leaf, infra and cut nodes under `node`, each with its `+`-joined path ids."""
+    """Return the leaf, infra and cut nodes under `node`, with `+`-joined path ids."""
     if not node.children and not ids:
         return [("", node)]
     out: list[tuple[str, BranchNode]] = []
@@ -161,8 +171,11 @@ def _walk(node: BranchNode, ids: tuple[str, ...] = ()) -> list[tuple[str, Branch
 
 
 def _leaf_reasons(nodes: list[BranchNode], rows: list[TrialRow]) -> list[str]:
-    """Why a leaf ended infra: its infra nodes' reasons, else its uncounted
-    rows' errors (the CLI marks rows after the tree is recorded)."""
+    """Return why a leaf ended infra.
+
+    That is its infra nodes' reasons, else its uncounted rows' errors (the CLI
+    marks rows after the tree is recorded).
+    """
     from_rows = [
         r.error or r.status
         if r.status == "infra"
@@ -183,8 +196,11 @@ def _leaf_reasons(nodes: list[BranchNode], rows: list[TrialRow]) -> list[str]:
 def _branch_block(
     rows: list[TrialRow], trees: Sequence[tuple[str, int, BranchNode]], detail: int
 ) -> list[str]:
-    """The `branches:` lines of one tier. `detail` 0 lists every leaf, 1 only
-    the leaves that did not pass, 2 only the per-persona counts."""
+    """Return the `branches:` lines of one tier.
+
+    `detail` 0 lists every leaf, 1 only the leaves that did not pass, 2 only the
+    per-persona counts.
+    """
     cases = by_case(rows)
     keys = sorted({key for key, _, _ in trees})
     lines: list[str] = []
@@ -301,9 +317,12 @@ def _diff(halves: list[tuple[list[bool], list[bool]]]) -> float | None:
 
 
 def aa_split(rows: list[TrialRow], seed: int) -> AASplit | None:
-    """Odd trial indexes are half A, even ones half B; uncounted rows are left
+    """Split the trials into two halves.
+
+    Odd trial indexes are half A, even ones half B; uncounted rows are left
     out. The interval resamples cases, then each case's A and B trials, with
-    replacement. `None` when either half has no counted trial."""
+    replacement. `None` when either half has no counted trial.
+    """
     halves = _halves(rows)
     diff = _diff(halves)
     if diff is None:
@@ -424,7 +443,7 @@ def build(
     gate: GateResult,
     trees: Sequence[tuple[str, int, BranchNode]] = (),
 ) -> str:
-    """The digest of one batch's rows, shrunk to `BUDGET` in a fixed order.
+    """Return the digest of one batch's rows, shrunk to `BUDGET` in a fixed order.
 
     The header and the per-tier totals always stay.
     """

@@ -39,7 +39,7 @@ _FAILURE_STATUSES = frozenset({RunStatus.FAILED, RunStatus.CRASHED})
 
 
 def verdict_block(row: StudyRun | None) -> str:
-    """The bundle verdict block rendered from its settled row.
+    """Return the bundle verdict block rendered from its settled row.
 
     A missing row renders as an infra-error, since settlement never recorded one.
     """
@@ -73,7 +73,7 @@ def clone_failure(outcome: dict[str, Any]) -> tuple[bool, str | None]:
 
 
 def _truncate_tail(text: str) -> str:
-    """The last lines of ``text``, bounded to a byte budget past that."""
+    """Return the last lines of ``text``, bounded to a byte budget past that."""
     tail = "\n".join(text.splitlines()[-_LOG_TAIL_LINES:])
     if len(tail) > _LOG_TAIL_MAX_BYTES:
         tail = tail[-_LOG_TAIL_MAX_BYTES:]
@@ -81,7 +81,7 @@ def _truncate_tail(text: str) -> str:
 
 
 def _log_tail(run: Run) -> str:
-    """The last log lines of a failed run's app-side console log.
+    """Return the last log lines of a failed run's app-side console log.
 
     Degrades to a note when the file never got written (a run that crashed
     before it ever launched) or a read fails outright.
@@ -95,8 +95,11 @@ def _log_tail(run: Run) -> str:
 
 
 def _records_block(run: Run, records: list[dict[str, Any]]) -> list[str]:
-    """The verify records, one line each, closing on the close pointer when the
-    solved record is ready and otherwise on why the result cannot close."""
+    """Return the verify records, one line each.
+
+    The last line is the close pointer when the solved record is ready and otherwise
+    why the result cannot close.
+    """
     lines = ["Verify records:"]
     for r in records:
         line = f"- {r['path']} ({r['stage']}): {r['state']}"
@@ -123,8 +126,9 @@ def _records_block(run: Run, records: list[dict[str, Any]]) -> list[str]:
 def _run_fired_text(
     db: Session, run: Run, records: list[dict[str, Any]] | None = None
 ) -> str:
-    """The status line, imported networks, an optional bundle verdict, and
-    for a failed run its failed jobs, closing on a pointer to the status tool.
+    """Return the status line, imported networks, and any bundle verdict.
+
+    A failed run adds its failed jobs, closing on a pointer to the status tool.
 
     The console tail only shows when no failed job carries an exception.
     """

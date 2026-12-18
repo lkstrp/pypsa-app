@@ -37,8 +37,10 @@ def _was_noop(part: dict[str, Any]) -> bool:
 
 
 def loaded_skills(parts: list[dict[str, Any]]) -> set[str]:
-    """Skills a turn's own `load_skill` calls put into effect: delegated calls
-    and repeats of an in-effect skill are excluded."""
+    """Return the skills a turn's own `load_skill` calls put into effect.
+
+    Delegated calls and repeats of an in-effect skill are excluded.
+    """
     loaded: set[str] = set()
     for part in parts:
         if part.get("type") != "tool-call" or part.get("agent") is not None:
@@ -54,7 +56,7 @@ def loaded_skills(parts: list[dict[str, Any]]) -> set[str]:
 
 
 def _locked_session(db: Session, session_id: UUID) -> AgentSession | None:
-    """The session row, re-read under a row lock so skill writers serialise."""
+    """Return the session row, re-read under a row lock so skill writers serialise."""
     return db.scalars(
         select(AgentSession)
         .where(AgentSession.id == session_id)
@@ -95,8 +97,10 @@ def record_loads(
 
 
 def close_study(db: Session, run: Run) -> None:
-    """Close the run's study and drop the study skill from its session. Caller
-    commits."""
+    """Close the run's study and drop the study skill from its session.
+
+    Caller commits.
+    """
     if run.study_id is None or run.agent_session_id is None:
         return
     study = db.get(Study, run.study_id)
@@ -111,8 +115,11 @@ def close_study(db: Session, run: Run) -> None:
 def close_study_for_run(
     db: Session, access: Access, session: AgentSession, run_id: UUID
 ) -> None:
-    """Close the session's open study over a run that settled `pass` with a ready
-    solved network. The skill drop commits."""
+    """Close the session's open study over a settled run.
+
+    This applies to a run that settled `pass` with a ready solved network. The skill
+    drop commits.
+    """
     require(access, ProjectRole.EDITOR)
     project = access.project
     study = open_study_of(db, session.id)

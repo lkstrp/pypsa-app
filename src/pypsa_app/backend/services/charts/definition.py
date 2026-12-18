@@ -26,7 +26,7 @@ _ADAPTER: TypeAdapter[ChartDefinition] = TypeAdapter(ChartDefinition)
 
 
 def source_of(variant: type[BaseModel]) -> str:
-    """The `source` tag of a variant: its `source` Literal's one argument."""
+    """Return the `source` tag of a variant: its `source` Literal's one argument."""
     (source,) = get_args(variant.model_fields["source"].annotation)
     return str(source)
 

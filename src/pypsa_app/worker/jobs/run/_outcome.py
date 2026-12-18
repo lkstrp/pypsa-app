@@ -83,8 +83,11 @@ class _Outcome:
 
     @classmethod
     def for_job(cls, result: MonitorResult) -> _Outcome:
-        """The outcome for a job that has exited, or that a stop request gave up on
-        without the job confirmed down, which then still needs a stop."""
+        """Return the outcome for a job that has exited.
+
+        Also for one that a stop request gave up on, without the job confirmed down,
+        which then still needs a stop.
+        """
         if result.cancel_requested:
             return cls(RunStatus.CANCELLED, stop_job=result.needs_stop)
         status = result.status
@@ -117,7 +120,7 @@ class _Outcome:
 
 
 def _outcome_for(exc: BaseException, *, phase: _Phase, adoption: bool) -> _Outcome:
-    """The ending an exception at `phase` means, and whether it is re-raised.
+    """Return the ending an exception at `phase` means, and whether it is re-raised.
 
     `_SettledElsewhereError`, `_CancelledBeforeCreateError`, `NotFoundError` and
     `_BackendUnreachableError` settle the run and everything else re-raises.
@@ -144,7 +147,7 @@ def _outcome_for(exc: BaseException, *, phase: _Phase, adoption: bool) -> _Outco
 def _ending_for(  # noqa: PLR0911 one flat mapping table, one return per ending
     exc: BaseException, *, phase: _Phase, adoption: bool
 ) -> _Outcome:
-    """The status, reason and cleanup an exception at `phase` means.
+    """Return the status, reason and cleanup an exception at `phase` means.
 
     `WorkerStopping` leaves everything as it is, and any other non-`Exception` is
     CANCELLED.

@@ -29,8 +29,10 @@ logger = logging.getLogger(__name__)
 
 
 class WorkerStopping(BaseException):
-    """Raised by the child's SIGTERM handler, leaving the run and its job live for the
-    adopting worker, never inside ``stop_deferred``.
+    """Raised by the child's SIGTERM handler.
+
+    It leaves the run and its job live for the adopting worker, never inside
+    ``stop_deferred``.
     """
 
 
@@ -47,8 +49,9 @@ _gate = _StopGate()
 
 @contextmanager
 def stop_deferred() -> Generator[None]:
-    """Hold off ``WorkerStopping`` across a write that must reach its callback, a stop
-    arriving inside is dropped.
+    """Hold off ``WorkerStopping`` across a write that must reach its callback.
+
+    A stop arriving inside is dropped.
     """
     _gate.deferred = True
     try:
@@ -121,8 +124,9 @@ async def _cancel_and_stamp(
 
 
 async def _best_effort_cancel(spec: RunSpec, backend: ComputeBackend) -> bool:
-    """Ask the backend to stop the job, False when the stop is unconfirmed, the failure
-    logged.
+    """Ask the backend to stop the job.
+
+    False when the stop is unconfirmed, the failure logged.
 
     True when the cancel came back, which `ComputeBackend.cancel` does only once the
     job is terminal, and a job the backend does not know is not running either.
@@ -140,8 +144,9 @@ async def _best_effort_cancel(spec: RunSpec, backend: ComputeBackend) -> bool:
 
 
 def _hand_over_stop(db: Session, run_id: uuid.UUID) -> None:
-    """Open a `stop` job that retries the cancel and meters the job until it ends,
-    since the run settles terminal and nothing else watches it then. The caller
+    """Open a `stop` job that retries the cancel and meters the job until it ends.
+
+    The run settles terminal and nothing else watches it then. The caller
     commits, in the transaction of the final sample, so no stop attempt samples
     against a total that sample has yet to raise.
     """

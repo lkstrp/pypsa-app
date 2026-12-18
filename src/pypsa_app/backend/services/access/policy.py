@@ -49,7 +49,7 @@ def is_admin(user: User) -> bool:
 
 
 def membership_role(user: User, project: Project) -> ProjectRole | None:
-    """The caller's explicit membership row on ``project``, admin bypass aside.
+    """Return the caller's explicit membership row on ``project``, admin bypass aside.
 
     Reads ``project.members`` in memory rather than querying, so callers
     control how it gets loaded.
@@ -66,7 +66,7 @@ def effective_role(
     *,
     instance_visible_enabled: bool,
 ) -> Access:
-    """The role that actually governs ``user`` on ``project``.
+    """Return the role that actually governs ``user`` on ``project``.
 
     Callers hand it an active user (see ``require_active``). Precedence, an
     explicit membership row wins over the admin bypass, and absent both,
@@ -97,8 +97,10 @@ def resolved_role(access: Access) -> ProjectRole:
 
 
 def satisfies(access: Access, minimum: ProjectRole) -> bool:
-    """Whether ``access`` ranks at or above ``minimum`` on the viewer<editor<owner
-    ladder."""
+    """Return whether ``access`` ranks at or above ``minimum``.
+
+    The ranking is the viewer<editor<owner ladder.
+    """
     if access.role is None:
         return False
     return ROLE_RANK[access.role] >= ROLE_RANK[minimum]

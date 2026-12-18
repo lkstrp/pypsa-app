@@ -50,7 +50,7 @@ _SSH_MARGIN = 60.0
 
 
 def install_srun_args(resources: ProfileResources) -> list[str]:
-    """The `srun` arguments of the environment install job."""
+    """Return the `srun` arguments of the environment install job."""
     args = ["--ntasks=1", "--cpus-per-task=2", "--time=60", "--job-name=pypsa-app-env"]
     if resources.partition:
         args.append(f"--partition={resources.partition}")
@@ -60,7 +60,7 @@ def install_srun_args(resources: ProfileResources) -> list[str]:
 
 
 def _env_tar(snap: EnvSnapshot) -> bytes:
-    """The snapshot's files as one uncompressed tar, paths workdir-relative."""
+    """Pack the snapshot's files as one uncompressed tar, paths workdir-relative."""
     buffer = io.BytesIO()
     now = int(time.time())
     with tarfile.open(fileobj=buffer, mode="w") as tar:
@@ -75,7 +75,7 @@ def _env_tar(snap: EnvSnapshot) -> bytes:
 
 
 def _bootstrap_script(pixi: str, version: str, release_base: str) -> str:
-    """The shell that makes `pixi` the pinned version, downloading it if not."""
+    """Return the shell that makes `pixi` the pinned version, downloading it if not."""
     q_pixi = shlex.quote(pixi)
     base = shlex.quote(release_base.rstrip("/"))
     return f"""\
@@ -156,7 +156,10 @@ class RemoteEnvStore:
         self._pixi_ready = True
 
     async def ensure_env(self, workdir: str) -> EnvRef:
-        """The environment for `workdir`'s lock files, installed once per hash."""
+        """Return the environment for `workdir`'s lock files.
+
+        It is installed once per hash.
+        """
         snap = await asyncio.to_thread(read_env, Path(workdir))
         if snap is None:
             raise NoLockfileError(REASON_NO_LOCKFILE)
@@ -202,8 +205,11 @@ class RemoteEnvStore:
         raise EnvBusyError(msg)
 
     async def _ready_size_touched(self, ready: str) -> int | None:
-        """`ready`'s size, none when absent, touching it at most hourly in the same
-        command so the site sweep sees a reused env as in use."""
+        """Report `ready`'s size, none when absent.
+
+        Touches it at most hourly in the same command so the site sweep sees a
+        reused env as in use.
+        """
         q_ready = shlex.quote(ready)
         result = await self._transport.session.run(
             f"[ -f {q_ready} ] && {{ find {q_ready} -mmin +"
@@ -317,6 +323,6 @@ class RemoteEnvStore:
 
 
 def _owns(lock: str, token: str) -> str:
-    """A shell test that is true while `token` still owns the `lock` directory."""
+    """Return a shell test, true while `token` still owns the `lock` directory."""
     owner = shlex.quote(f"{lock}/owner")
     return f'[ "$(cat {owner} 2>/dev/null)" = {shlex.quote(token)} ]'

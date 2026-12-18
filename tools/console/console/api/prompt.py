@@ -47,7 +47,7 @@ def _assemble_text(instructions: str, tools: list[dict[str, Any]]) -> str:
 
 
 def _first_chat_span(spans: list[SpanRecord]) -> SpanRecord:
-    """The earliest-starting `chat`-operation span in `spans`.
+    """Return the earliest-starting `chat`-operation span in `spans`.
 
     Raises `NoModelRequest` when the trace has none - the turn hasn't reached
     a model request yet (e.g. only the `turn` span has arrived so far).
@@ -65,7 +65,7 @@ def _first_chat_span(spans: list[SpanRecord]) -> SpanRecord:
 def prompt_document(
     session_id: str, message_id: str, spans: list[SpanRecord]
 ) -> PromptDocument:
-    """The turn's prompt document, from its trace's first model request span."""
+    """Return the turn's prompt document, from its trace's first model request span."""
     chat_span = _first_chat_span(spans)
     detail = span_detail(chat_span)
 

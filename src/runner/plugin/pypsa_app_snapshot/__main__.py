@@ -36,8 +36,10 @@ def _token(path: Path | None) -> str:
 
 
 def _store(args: argparse.Namespace) -> SnapshotStore:
-    """The rows file store, else the hub client, failing loudly when the run's token
-    file is gone."""
+    """Return the rows file store, else the hub client.
+
+    It fails loudly when the run's token file is gone.
+    """
     if args.rows:
         if args.host or args.token_file:
             msg = "--rows excludes --host and --token-file"

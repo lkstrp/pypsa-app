@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 def run_label(run: Run) -> str:
-    """A client-safe name for a run: its configfile, never an absolute path.
+    """Return a client-safe name for a run: its configfile, never an absolute path.
 
     A registered project stores its directory in ``Run.workflow``, so an
     absolute value falls back to a neutral label.
@@ -41,12 +41,12 @@ class RunInProgressError(ConflictError):
         )
 
     def extras(self) -> dict[str, Any]:
-        """The blocking run's id."""
+        """Return the blocking run's id."""
         return {"run_id": str(self.run_id)}
 
 
 def live_run(db: Session, project: Project) -> Run | None:
-    """The oldest QUEUED or RUNNING run on the project, if any."""
+    """Return the oldest QUEUED or RUNNING run on the project, if any."""
     return db.scalars(
         sa.select(Run)
         .where(
@@ -59,7 +59,7 @@ def live_run(db: Session, project: Project) -> Run | None:
 
 
 def current_run_id(db: Session, project: Project) -> str | None:
-    """The id of the oldest live run on the project, as a string, if any."""
+    """Return the id of the oldest live run on the project, as a string, if any."""
     run = live_run(db, project)
     return None if run is None else str(run.id)
 

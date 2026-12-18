@@ -1,4 +1,4 @@
-"""Package metadata from pyproject.toml"""
+"""Package metadata from pyproject.toml."""
 
 from importlib.metadata import metadata
 

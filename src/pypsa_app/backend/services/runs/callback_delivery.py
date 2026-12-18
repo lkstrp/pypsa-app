@@ -38,8 +38,10 @@ deadline: Holder[float] = Holder(lambda: 2 * _TIMEOUT)
 
 
 def parse_retry_after(value: str | None) -> timedelta | None:
-    """A ``Retry-After`` value as a wait clamped to the callback backoff's
-    ``[base, cap]``, or None."""
+    """Parse a ``Retry-After`` value into a wait.
+
+    The wait is clamped to the callback backoff's ``[base, cap]``; None when unparsable.
+    """
     if not value:
         return None
     value = value.strip()
@@ -62,7 +64,7 @@ def _scrub(exc: Exception, url: str) -> str:
 
 
 def _load(ref_id: uuid.UUID) -> tuple[str, str, str] | None:
-    """The url, body and webhook id of an open outbox row, None if none is left."""
+    """Load the url, body and webhook id of an open outbox row, None if none is left."""
     with new_session() as db:
         row = db.get(CallbackOutbox, ref_id)
         if row is None or row.sent_at or row.failed_at:

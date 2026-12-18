@@ -37,7 +37,10 @@ def hardened_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
 
 
 def hardened_prefix() -> str:
-    """The hardening as a shell-quoted `KEY=VALUE` prefix for a command string."""
+    """Return the hardening as a shell-quoted `KEY=VALUE` prefix.
+
+    The prefix is for a command string.
+    """
     env = hardened_env()
     count = env.pop("GIT_CONFIG_COUNT")
     pairs = [("GIT_CONFIG_COUNT", count), *env.items()]

@@ -253,9 +253,11 @@ _CONFIRMED_LINE = re.compile(r"^CONFIRMED\b")
 
 
 def assign_closure(cand: Persona, rng: random.Random) -> tuple[Closure, int]:
-    """The closure rule, scripted when authored, else a random 1/3 split among
-    satisfied, explore, and rerun. Only a study has a late stage to draw
-    for; every other kind closes `satisfied` without consuming the rng.
+    """Return the closure rule.
+
+    It is scripted when authored, else a random 1/3 split among satisfied,
+    explore, and rerun. Only a study has a late stage to draw for; every other
+    kind closes `satisfied` without consuming the rng.
     """
     if cand.kind != "study":
         return "satisfied", 0
@@ -300,8 +302,10 @@ VOICES: dict[str, str] = {
 
 
 def _agenda_block(cand: Persona) -> str:
-    """The assertive customer's agenda: deliverable, stance, pushes, tenacity;
-    empty for a compliant persona."""
+    """Return the assertive customer's agenda.
+
+    That is deliverable, stance, pushes, tenacity; empty for a compliant persona.
+    """
     if not cand.has_agenda:
         return ""
     stance_block = (
@@ -325,9 +329,11 @@ def _agenda_block(cand: Persona) -> str:
 def build_persona(
     cand: Persona, closure: Closure, n_explore: int, voice: str | None = None
 ) -> str:
-    """Fill the kind's template with the persona's situation (and, for a
-    study, its agenda when it has one, its closure block, the drawn voice's
-    manner and the rules its kind of customer plays by)."""
+    """Fill the kind's template with the persona's situation.
+
+    For a study this adds its agenda when it has one, its closure block, the
+    drawn voice's manner and the rules its kind of customer plays by.
+    """
     hidden = "\n".join(f"- {h}" for h in cand.hidden_details) or "- (nothing)"
     if cand.kind != "study":
         return KIND_TEMPLATES[cand.kind].format(
@@ -373,12 +379,12 @@ def build_prompt(dialog: Dialog) -> str:
 
 
 def is_confirmed(text: str) -> bool:
-    """A line that is exactly CONFIRMED, with an optional trailing sentence."""
+    """Return whether a line is exactly CONFIRMED, with an optional sentence after."""
     return any(_CONFIRMED_LINE.match(line.strip()) for line in text.splitlines())
 
 
 def is_done(text: str) -> bool:
-    """A line that is exactly DONE."""
+    """Return whether a line is exactly DONE."""
     return any(line.strip() == "DONE" for line in text.splitlines())
 
 

@@ -17,7 +17,7 @@ class WorkdirLocks:
         self._locks: dict[Path, asyncio.Lock] = {}
 
     def lock(self, cwd: Path) -> asyncio.Lock:
-        """The lock for `cwd` as given; callers pass the resolved path."""
+        """Return the lock for `cwd` as given; callers pass the resolved path."""
         return self._locks.setdefault(cwd, asyncio.Lock())
 
 

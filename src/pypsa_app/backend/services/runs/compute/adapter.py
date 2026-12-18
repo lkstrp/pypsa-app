@@ -91,7 +91,10 @@ logger = logging.getLogger(__name__)
 def slurm_backend(
     transport: SlurmSshTransport, spec: SlurmSshBackendSpec, local_runtime: Runtime
 ) -> ComputeBackend:
-    """The `ComputeBackend` for a `slurm-ssh` spec, the transport also its `Mirror`."""
+    """Return the `ComputeBackend` for a `slurm-ssh` spec.
+
+    The transport is also its `Mirror`.
+    """
     surface = build_job_surface(
         SlurmSpec(
             transport=transport,
@@ -106,7 +109,10 @@ def slurm_backend(
 
 
 def _pulled_body(document: dict[str, Any]) -> SnapshotPublish:
-    """The publish body of a pulled proposal document, links and held paths included."""
+    """Return the publish body of a pulled proposal document.
+
+    Links and held paths are included.
+    """
     return SnapshotPublish(
         base_version=document["base_version"],
         bundle_hash=document["bundle_hash"],
@@ -312,7 +318,10 @@ class ComputeAdapter:
             return await self._shell.usage(job_id, workdir, final=final)
 
     async def health(self) -> HealthResponse:
-        """The health payload, `degraded` if unreachable or mismatched, never raises."""
+        """Return the health payload, `degraded` if unreachable or mismatched.
+
+        Never raises.
+        """
         try:
             await self.start()
             return await self._shell.health()

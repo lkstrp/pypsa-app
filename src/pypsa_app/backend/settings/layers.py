@@ -39,7 +39,7 @@ def _build(flat: Mapping[str, Any]) -> Settings:
 
 
 def current() -> Settings:
-    """The installed settings, built from the environment on first use."""
+    """Return the installed settings, built from the environment on first use."""
     if _installed is None:
         boot_base()
     return cast("Settings", _installed)
@@ -96,7 +96,7 @@ def _base_mode(base: Mapping[str, Any]) -> Literal["local", "server"]:
 def _filter_overrides(
     overrides: Mapping[str, Any], base: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """The overrides that may apply, warning for each dropped one."""
+    """Return the overrides that may apply, warning for each dropped one."""
     out_of_scope = out_of_scope_fields(_base_mode(base))
     applied: dict[str, Any] = {}
     for name, value in overrides.items():
@@ -147,8 +147,10 @@ class _OverridesInvalidError(Exception):
 
 
 def _carry_runs_decision(instance: Settings, *, carried: bool) -> None:
-    """Keep the installed runs decision on a rebuilt instance, warning when the
-    rebuild would have decided differently."""
+    """Keep the installed runs decision on a rebuilt instance.
+
+    Warn when the rebuild would have decided differently.
+    """
     if instance.runs_enabled != carried:
         direction = "on" if instance.runs_enabled else "off"
         logger.warning(
@@ -159,8 +161,9 @@ def _carry_runs_decision(instance: Settings, *, carried: bool) -> None:
 
 
 def install_layered(overrides: Mapping[str, Any], *, at_boot: bool) -> Settings:
-    """Build defaults, then the overrides that may apply, then the base, and
-    install the result.
+    """Build defaults, then the overrides that may apply, then the base.
+
+    Install the result.
 
     Unknown, `boot`, pinned and out-of-scope overrides are dropped with a warning.
     On a rebuild (`at_boot=False`) `restart` fields keep the values the process
@@ -221,7 +224,7 @@ def build_candidate(overrides: Mapping[str, Any]) -> Settings:
 
 
 def pinned_fields() -> frozenset[str]:
-    """The fields the environment sets, whose overrides are ignored."""
+    """Return the fields the environment sets, whose overrides are ignored."""
     return frozenset(k for k in _base if FIELD_EDITABLE.get(k) != "boot")
 
 
@@ -236,8 +239,10 @@ def field_source(name: str) -> Literal["default", "env", "override"]:
 
 
 def configured_value(name: str) -> Any:
-    """The value stored or in force. It differs from the installed one only for a
-    `restart` override written after boot."""
+    """Return the value stored or in force.
+
+    It differs from the installed one only for a `restart` override written after boot.
+    """
     current()
     if name in _overrides:
         return _overrides[name]
@@ -245,7 +250,7 @@ def configured_value(name: str) -> Any:
 
 
 def next_boot_value(name: str, mode: str) -> Any:
-    """The value a fresh boot would use, the stored override else the default."""
+    """Return the value a fresh boot would use, the stored override else the default."""
     current()
     if name in _overrides:
         return _overrides[name]

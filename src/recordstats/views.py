@@ -151,7 +151,7 @@ _AXES = frozenset({"scenario", "snapshot"})
 
 @cache
 def _ported_network(labels: tuple[str, ...]) -> pypsa.Network:
-    """An empty network whose Link/Process carry a port for every one of `labels`.
+    """Build an empty network whose Link/Process carry a port for every one of `labels`.
 
     `labels` are port numbers, `'2'` for `bus2`. Mirrors pypsa's reader expansion
     (`bus2`, `p2`, ...). Cached, never mutate it.
@@ -186,7 +186,7 @@ def _type_columns(
 
 
 def _attribute_owner(spec: AttributeSpec) -> str | None:
-    """The one dimension `spec` is declared over beyond scenario and snapshot."""
+    """Return the one dimension `spec` is declared over beyond scenario and snapshot."""
     owners = set(spec.dims) - _AXES
     return next(iter(owners)) if len(owners) == 1 else None
 
@@ -205,12 +205,15 @@ _DUCKDB_TYPES = {
 
 
 def _duckdb_type(dtype: object) -> str:
-    """A schema dtype name (`float`, `int`, `bool`, `datetime`, `str`) as DuckDB's."""
+    """Return a schema dtype name as DuckDB's.
+
+    The names are `float`, `int`, `bool`, `datetime` and `str`.
+    """
     return _DUCKDB_TYPES.get(str(dtype), "VARCHAR")
 
 
 def _literal(value: object) -> str:
-    """A manifest default (or a type/port label) as a SQL literal."""
+    """Return a manifest default (or a type/port label) as a SQL literal."""
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
     if isinstance(value, int):
@@ -224,7 +227,7 @@ def _literal(value: object) -> str:
 
 
 def _nullable(value: float | None) -> str:
-    """A float as a SQL literal, `NULL` for none."""
+    """Return a float as a SQL literal, `NULL` for none."""
     return "NULL" if value is None else _literal(value)
 
 
@@ -335,7 +338,9 @@ class RecordViews:
             return bool(self._record.dimensions["scenario"].limit(1).fetchall())
 
     def static_view(self, component: str) -> str:
-        """The `static_<component>` view name, the component's whole static frame.
+        """Return the `static_<component>` view name.
+
+        The view is the component's whole static frame.
 
         Raises `ComponentNotFoundError` when the record holds no such component.
         """
@@ -349,7 +354,10 @@ class RecordViews:
         return view
 
     def attribute_specs(self, component: str) -> dict[str, SourceSpec]:
-        """The record's input-attribute specs for `component`, `{}` if it holds none."""
+        """Return the record's input-attribute specs for `component`.
+
+        The result is `{}` if it holds none.
+        """
         if component not in self.components or component not in self._columns:
             return {}
         specs: dict[str, SourceSpec] = {}
@@ -389,13 +397,13 @@ class RecordViews:
         return specs
 
     def component_description(self, component: str) -> str | None:
-        """pypsa's description of the `component` type, `None` when absent."""
+        """PyPSA's description of the `component` type, `None` when absent."""
         if not _is_registry_type(component):
             return None
         return pypsa.components.types.get(component).description or None
 
     def _registry_description(self, component: str, column: str) -> str | None:
-        """pypsa's description of `component`'s `column`, `None` when absent."""
+        """PyPSA's description of `component`'s `column`, `None` when absent."""
         defaults = self._defaults[component]
         if column not in defaults.index or "description" not in defaults.columns:
             return None
@@ -416,7 +424,7 @@ class RecordViews:
         }
 
     def view_columns(self, view: str) -> list[str]:
-        """The column names of `view`, read from the catalog."""
+        """Return the column names of `view`, read from the catalog."""
         return list(self._view_types(view))
 
     def _view_types(self, view: str) -> dict[str, str]:
@@ -428,7 +436,7 @@ class RecordViews:
             }
 
     def connections_view(self, component: str) -> str:
-        """The `conn_<component>` view name, the component's connection rows.
+        """Return the `conn_<component>` view name, the component's connection rows.
 
         Raises `ComponentNotFoundError` when the record holds no connection
         rows for such a component.
@@ -458,17 +466,19 @@ class RecordViews:
         return view
 
     def output_view(self, attribute: str) -> str:
-        """The `output_<attribute>` view name, `LONG_COLUMNS` with `value` as DOUBLE.
+        """Return the `output_<attribute>` view name.
 
-        Zero rows when the record holds no such output attribute, rather than
-        an error, since an absent output means every value is 0.
+        Its columns are `LONG_COLUMNS` with `value` as DOUBLE. Zero rows when the record
+        holds no such output attribute, rather than an error, since an absent output
+        means every value is 0.
         """
         return self._long_view("output", attribute)
 
     def attribute_view(self, attribute: str) -> str:
-        """The `input_<attribute>` view name, `LONG_COLUMNS` with `value` as DOUBLE.
+        """Return the `input_<attribute>` view name.
 
-        Zero rows when the record holds no such input attribute.
+        Its columns are `LONG_COLUMNS` with `value` as DOUBLE. Zero rows when the record
+        holds no such input attribute.
         """
         return self._long_view("input", attribute)
 
@@ -488,7 +498,7 @@ class RecordViews:
         return view
 
     def _timestep_sql(self) -> str:
-        """The `snapshot` column of the axis, unpacked from the struct."""
+        """Return the `snapshot` column of the axis, unpacked from the struct."""
         return "snapshot.timestep AS snapshot"
 
     @property
@@ -686,7 +696,10 @@ class RecordViews:
     # -- internals ----------------------------------------------------------
 
     def _owner(self, component: str) -> str:
-        """The dimension whose members `component`'s rows are: `entity` or its own."""
+        """Return the dimension whose members `component`'s rows are.
+
+        That is `entity` or its own.
+        """
         return _OWN_DIMENSION.get(component, "entity")
 
     def _holds(self, component: str, record: str) -> bool:
@@ -699,12 +712,18 @@ class RecordViews:
         )
 
     def _default(self, spec: AttributeSpec | PropertySpec, component: str) -> Any:
-        """The spec's default for `component`, `default_by` over the plain default."""
+        """Return the spec's default for `component`.
+
+        It is `default_by` over the plain default.
+        """
         by_type = spec.default_by.get("entity.ctype") or {}
         return by_type.get(component, spec.default)
 
     def _entities(self) -> str:
-        """The internal view of the `entity` properties, with the dimension's order."""
+        """Return the internal view of the `entity` properties.
+
+        It comes with the dimension's order.
+        """
         return self._frame(
             f"{_INTERNAL_PREFIX}entity",
             self._record.properties["entity"],
@@ -712,13 +731,16 @@ class RecordViews:
         )
 
     def _connections(self) -> str:
-        """The internal view of the `connection` properties: `connection`, `bus`."""
+        """Return the internal view of the `connection` properties.
+
+        Its columns are `connection` and `bus`.
+        """
         return self._frame(
             f"{_INTERNAL_PREFIX}connection", self._record.properties["connection"]
         )
 
     def _attribute_frame(self, record: str) -> str:
-        """The internal view of attribute `record`'s long relation."""
+        """Return the internal view of attribute `record`'s long relation."""
         spec = self._record.schema.attributes[record]
         owner = _attribute_owner(spec)
         key: tuple[str, ...] = ()
@@ -755,7 +777,10 @@ class RecordViews:
         self._record.workspace.close()
 
     def _read(self, sql: str) -> pd.DataFrame:
-        """`sql` on the shared connection, for the facts the views themselves need."""
+        """Run `sql` on the shared connection.
+
+        It is for the facts the views themselves need.
+        """
         try:
             return self.con.execute(sql).fetchdf()
         except Exception as exc:
@@ -777,7 +802,7 @@ class RecordViews:
         key: tuple[str, ...] = (),
         label: str = "",
     ) -> str:
-        """The quoted internal view `view` over a record frame, made once.
+        """Return the quoted internal view `view` over a record frame, made once.
 
         A frame without a timestep column scales with the entities, not the
         snapshots, so it is copied into a table: DuckDB would otherwise
@@ -825,7 +850,10 @@ class RecordViews:
         return int(rows[0][0]) if rows else 0
 
     def _static_sql(self, component: str) -> str:
-        """The `static_<component>` select: members, properties and attributes."""
+        """Return the `static_<component>` select.
+
+        It covers members, properties and attributes.
+        """
         schema = self._record.schema
         owner = self._owner(component)
         members = (
@@ -897,7 +925,10 @@ class RecordViews:
         )
 
     def _static_attributes(self, component: str) -> list[tuple[str, AttributeSpec]]:
-        """The input attributes `component` holds once per member, not per snapshot."""
+        """Return the input attributes `component` holds once per member.
+
+        That is per member, not per snapshot.
+        """
         found = []
         for col in self._columns[component]:
             if (

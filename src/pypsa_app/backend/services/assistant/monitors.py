@@ -184,8 +184,10 @@ def arm_by_subject(
 
 
 def monitor_run_status(db: Session, monitor: AgentMonitor) -> RunStatus | None:
-    """The watched run's current status, None for a clone monitor or a run
-    row that is gone."""
+    """Return the watched run's current status.
+
+    None for a clone monitor or a run row that is gone.
+    """
     if monitor.kind != MonitorKind.RUN:
         return None
     run = db.get(Run, monitor.subject_id)
@@ -198,8 +200,10 @@ _STATE_NAMES: dict[str, MonitorStateName] = {k: k for k in get_args(MonitorState
 
 
 def to_response(monitor: AgentMonitor, run_status: RunStatus | None) -> MonitorResponse:
-    """One monitor row as the client-facing shape, ``run_status`` supplied by
-    the caller so every caller shares the one run join."""
+    """Return one monitor row as the client-facing shape.
+
+    ``run_status`` is supplied by the caller so every caller shares the one run join.
+    """
     return MonitorResponse(
         id=monitor.id,
         # Columns not yet refreshed hold the plain string, so no `.value`.
@@ -229,10 +233,11 @@ _EARLY_PENDING = and_(
 def active_monitors(
     db: Session, session_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, list[MonitorResponse]]:
-    """Every armed or pending monitor for ``session_ids``, one query left-joined to
-    ``runs.status`` so a run-kind monitor's row carries its subject's current
-    status, grouped by session and ordered by arming time. A cleared or
-    delivered row never appears.
+    """Return every armed or pending monitor for ``session_ids``.
+
+    One query left-joined to ``runs.status`` so a run-kind monitor's row carries its
+    subject's current status, grouped by session and ordered by arming time. A cleared
+    or delivered row never appears.
     """
     if not session_ids:
         return {}
@@ -254,13 +259,16 @@ def active_monitors(
 
 
 def monitors_frame(db: Session, session_id: uuid.UUID) -> MonitorsFrame:
-    """The session's full monitor list as a ``monitors`` frame."""
+    """Return the session's full monitor list as a ``monitors`` frame."""
     return MonitorsFrame(monitors=active_monitors(db, [session_id]).get(session_id, []))
 
 
 def pending_wakes(db: Session, session_id: uuid.UUID) -> PendingWakes:
-    """``session_id``'s settled undelivered rows and its armed rows with an
-    undelivered early wake, each ordered by arming time."""
+    """Return ``session_id``'s unsent monitor rows.
+
+    These are its settled undelivered rows and its armed rows with an undelivered early
+    wake, each ordered by arming time.
+    """
     settled = db.scalars(
         select(AgentMonitor)
         .where(AgentMonitor.session_id == session_id, _SETTLED_PENDING)
@@ -275,8 +283,10 @@ def pending_wakes(db: Session, session_id: uuid.UUID) -> PendingWakes:
 
 
 def json_safe(outcome: dict[str, Any]) -> dict[str, Any]:
-    """Coerce ``outcome`` to plain JSON before the JSON column, so a stray non-JSON
-    value cannot crash the commit of a whole ``evaluate_armed`` batch.
+    """Coerce ``outcome`` to plain JSON before the JSON column.
+
+    A stray non-JSON value then cannot crash the commit of a whole ``evaluate_armed``
+    batch.
     """
     return cast("dict[str, Any]", json.loads(json.dumps(outcome, default=str)))
 
@@ -305,8 +315,9 @@ def _fire(monitor: AgentMonitor, outcome: dict[str, Any], now: datetime) -> None
 def _maybe_expire(
     monitor: AgentMonitor, current: dict[str, Any], now: datetime
 ) -> None:
-    """Expire ``monitor`` once its deadline has passed, folding ``current`` into the
-    outcome text.
+    """Expire ``monitor`` once its deadline has passed.
+
+    ``current`` is folded into the outcome text.
     """
     if monitor.deadline is not None and monitor.deadline <= now:
         _settle(monitor, MonitorState.EXPIRED, {"expired": True, **current}, now)
@@ -350,8 +361,9 @@ def _delivery_records(
     listings: dict[uuid.UUID, list[NetworkEntry]],
     listing: Listing,
 ) -> list[dict[str, Any]]:
-    """One record per verify path of `study_run` from the live listing, a path with
-    no entry from this run being `converting`. A ready entry of an earlier run
+    """Return one record per verify path of `study_run` from the live listing.
+
+    A path with no entry from this run is `converting`. A ready entry of an earlier run
     counts for a file this run left alone.
 
     `listings` caches `listing` per project for one evaluate pass.
@@ -419,7 +431,7 @@ def decide_run(  # noqa: PLR0911 one return per transition rule
     records: Callable[[], list[dict[str, Any]]],
     failed_job: Callable[[], bool],
 ) -> RunDecision:
-    """The transition of an armed run monitor, without writing anything.
+    """Return the transition of an armed run monitor, without writing anything.
 
     ``records`` is read only for a passing study run with verify paths, and
     ``failed_job`` only while the early wake is unstamped, each at most once.
@@ -459,9 +471,10 @@ def decide_run(  # noqa: PLR0911 one return per transition rule
 def _replaces_delivered(
     db: Session, monitor: AgentMonitor, study_run: StudyRun | None
 ) -> bool:
-    """Whether another monitor of ``monitor``'s session on the same run already
-    delivered a verdict older than ``study_run``'s and none settled on this one yet,
-    so firing now corrects what the session saw.
+    """Return whether firing ``monitor`` now corrects a verdict the session saw.
+
+    That holds when another monitor of ``monitor``'s session on the same run already
+    delivered a verdict older than ``study_run``'s and none settled on this one yet.
 
     Covers a rewrite that lands after the re-arm scan, which then never marks the
     armed twin.
@@ -552,8 +565,9 @@ def _apply_clone_decision(db: Session, monitor: AgentMonitor, now: datetime) -> 
 
 
 def _rearm_corrected(db: Session) -> set[uuid.UUID]:
-    """Re-arm one fired run monitor per session and run whose study run settled
-    again after it fired, returning their sessions.
+    """Re-arm one fired run monitor per session and run, returning their sessions.
+
+    Only monitors whose study run settled again after they fired are re-armed.
 
     A provisional verdict (the infra-error of a proposal still undelivered) fires the
     monitor, and the settle job later overwrites it. Re-armed, the monitor fires again
@@ -634,13 +648,15 @@ def _enqueue_deliveries(db: Session) -> None:
 
 
 def live_entries(db: Session, project: Project) -> list[NetworkEntry]:
-    """The project's network entries from a live scan."""
+    """Return the project's network entries from a live scan."""
     return scan(db, project, live=True).entries
 
 
 def evaluate_armed(*, listing: Listing = live_entries) -> set[uuid.UUID]:
-    """Write every armed monitor's transition and enqueue the deliveries, off the
-    event loop, and return the sessions whose monitors changed state.
+    """Write every armed monitor's transition and enqueue the deliveries.
+
+    This runs off the event loop and returns the sessions whose monitors changed
+    state.
 
     `listing` reads a project's network entries for the delivery wait.
 

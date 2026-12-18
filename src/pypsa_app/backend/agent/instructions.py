@@ -13,13 +13,13 @@ from pypsa_app.backend.settings import settings
 
 
 def primary_instructions(ctx: RunContext[TurnDeps]) -> str:
-    """The primary text."""
+    """Return the primary text."""
     del ctx
     return TREE.primary
 
 
 def _backends_notice(backends: list[BackendInfo]) -> str:
-    """The user's backends as a list, the default one marked."""
+    """Return the user's backends as a list, the default one marked."""
     default = next((b for b in backends if b.default), None)
     fallback = (
         TREE.render("backends-default", name=default.name)
@@ -72,7 +72,7 @@ def project_instructions(ctx: RunContext[TurnDeps]) -> str:
 
 
 def study_instructions(ctx: RunContext[TurnDeps]) -> str | None:
-    """The study stage line, then the specs, while the study tools are on."""
+    """Return the study stage line, then the specs, while the study tools are on."""
     deps = ctx.deps
     if not study_tools.available(deps) or deps.project.stage is None:
         return None
@@ -84,14 +84,14 @@ def study_instructions(ctx: RunContext[TurnDeps]) -> str | None:
 
 
 def backends_instructions(ctx: RunContext[TurnDeps]) -> str | None:
-    """The backends notice, when the user has more than one backend."""
+    """Return the backends notice, when the user has more than one backend."""
     if len(ctx.deps.backends) <= 1:
         return None
     return _backends_notice(ctx.deps.backends)
 
 
 def model_context_instructions(ctx: RunContext[TurnDeps]) -> str | None:
-    """The bound model's context fragments, in file-name order."""
+    """Return the bound model's context fragments, in file-name order."""
     knowledge = ctx.deps.knowledge
     if knowledge is None:
         return None
@@ -100,7 +100,7 @@ def model_context_instructions(ctx: RunContext[TurnDeps]) -> str | None:
 
 
 def skill_instructions(ctx: RunContext[TurnDeps]) -> str:
-    """The body of every loaded skill, in tree order."""
+    """Return the body of every loaded skill, in tree order."""
     return "\n\n".join(
         skill.body.rstrip("\n")
         for skill in TREE.skills
@@ -128,14 +128,14 @@ def monitor_instructions(ctx: RunContext[TurnDeps]) -> str | None:
 
 
 def halt_instructions(ctx: RunContext[TurnDeps]) -> str | None:
-    """The halt notice, once a tool has halted the turn."""
+    """Return the halt notice, once a tool has halted the turn."""
     if ctx.deps.halt is None:
         return None
     return TREE.render("halt", reason=ctx.deps.halt)
 
 
 def view_instructions(ctx: RunContext[TurnDeps]) -> str | None:
-    """What the user has on screen, when the message carried any."""
+    """Return what the user has on screen, when the message carried any."""
     if ctx.deps.view_line is None:
         return None
     return TREE.render("view", line=ctx.deps.view_line)

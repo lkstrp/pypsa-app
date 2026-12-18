@@ -121,8 +121,9 @@ def by_sector(
     drop_zero: bool = True,
     filtered: bool = True,
 ) -> StatisticsFrame:
-    """`result` with its `bus_carrier` column read as each bus carrier's sector
-    and the values summed within a sector, sectors in `SECTORS` order.
+    """Return `result` with its `bus_carrier` column read as each bus carrier's sector.
+
+    The values are summed within a sector, sectors in `SECTORS` order.
 
     What a sector passes between its own bus carriers (a distribution grid, a
     store's charge and discharge) nets to its losses, dropped at 0 under
@@ -160,7 +161,7 @@ def by_sector(
 
 
 def power_unit(unit: str | None, params: StatisticsParams, enc: Encoding) -> str | None:
-    """`unit` as a time-resolved flow carries it.
+    """Return `unit` as a time-resolved flow carries it.
 
     The buses' energy unit names what a snapshot's dispatch adds up to over a
     step (`groupby_time` "sum", the flows' default), while "none" keeps the
@@ -193,8 +194,11 @@ def check_area_points(form: str, frame: pd.DataFrame, enc: Encoding) -> None:
 def _pool(
     side: list[tuple[str, float]], floor: float, other: str, word: str, unit: str | None
 ) -> tuple[list[tuple[str, float]], str | None]:
-    """`side` with its members under `floor` pooled as `other` (left out when
-    even the pool stays under it), and a note on what was pooled."""
+    """Return `side` with its members under `floor` pooled as `other`.
+
+    The pool is left out when even it stays under the floor. A note on what was pooled
+    comes with it.
+    """
     kept = [(c, v) for c, v in side if abs(v) >= floor]
     small = [(c, v) for c, v in side if abs(v) < floor]
     if not small:
@@ -215,9 +219,11 @@ def _pool(
 def arrange_emissions(
     values: dict[str, float], unit: str | None
 ) -> tuple[list[tuple[str, float]], list[str]]:
-    """One panel's emissions as bars: sources largest first, then removals
-    largest first, the small ones of each side pooled; and the notes, the net
-    first. Float noise is dropped."""
+    """Return one panel's emissions as bars, and the notes.
+
+    Sources come largest first, then removals largest first, the small ones of each
+    side pooled; the notes have the net first. Float noise is dropped.
+    """
     total = sum(abs(v) for v in values.values())
     live = {c: v for c, v in values.items() if abs(v) >= _EMISSIONS_NOISE * total}
     sources = sorted(((c, v) for c, v in live.items() if v > 0), key=lambda cv: -cv[1])
@@ -245,8 +251,10 @@ def arrange_emissions(
 def _emissions_bars(
     frame: pd.DataFrame, enc: Encoding, unit: str | None
 ) -> tuple[pd.DataFrame, list[str]]:
-    """Emissions by carrier as sources, then removals, per panel; `enc.x_order`
-    is set to sources by size, then removals, each side's pool last."""
+    """Return emissions by carrier as sources, then removals, per panel.
+
+    `enc.x_order` is set to sources by size, then removals, each side's pool last.
+    """
     x, facet = enc.x, enc.facet
     assert x is not None  # noqa: S101 the caller checked
     panels = (
@@ -283,8 +291,9 @@ def _emissions_bars(
 
 
 def _require_sortable_series(frame: pd.DataFrame, enc: Encoding) -> None:
-    """A duration curve sorts each series by value, so one with no value at all
-    is refused by name.
+    """Refuse a duration curve series with no value at all, by name.
+
+    A duration curve sorts each series by value.
     """
     groups = (
         [(TOTAL, frame)]
@@ -298,7 +307,7 @@ def _require_sortable_series(frame: pd.DataFrame, enc: Encoding) -> None:
 
 
 def _mark_lines(marks: DurationMarks) -> list[ReferenceLine]:
-    """The reference lines a marks knob draws: the mean, then each threshold."""
+    """Return the reference lines a marks knob draws: the mean, then each threshold."""
     return [
         *([ReferenceLine(value="mean")] if marks.mean else []),
         *(ReferenceLine(value=t, share="above") for t in marks.above),
@@ -368,11 +377,11 @@ class StatisticsSource:
         )
 
     def title(self, definition: StatisticsChart) -> str:
-        """The generic subject and form title."""
+        """Return the generic subject and form title."""
         return default_title(definition)
 
     def lint(self, definition: StatisticsChart, payload: ChartPayload) -> ChartLint:
-        """What the payload draws, counted as its kind."""
+        """Return what the payload draws, counted as its kind."""
         return table_lint(payload, definition.facet, named=definition.form != "heatmap")
 
     def check(self, definition: StatisticsChart) -> None:

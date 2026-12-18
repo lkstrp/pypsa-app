@@ -134,7 +134,9 @@ def _resolve(
 
 
 def _resolve_inputs(db: Session, project: Project, run: str) -> _Resolved:
-    """The Inputs board of the run folder `run`: the model's input rows over its files.
+    """Return the Inputs board of the run folder `run`.
+
+    It holds the model's input rows over its files.
 
     The folder is known when the project holds one of those files, or a solved
     result of it.
@@ -172,7 +174,7 @@ def _run_folders(db: Session, project: Project) -> set[str]:
 
 
 def _members_version(project: Project, member_ids: list[str]) -> str:
-    """The members' record versions, `missing` for one that is no record."""
+    """Return the members' record versions, `missing` for one that is no record."""
     seen = []
     for member in sorted(member_ids):
         record = optional_network(project, member)
@@ -249,7 +251,7 @@ class _Scope:
         return row
 
     def version(self, rows: list[BoardEntry]) -> str:
-        """The scope's own version and each placed entry's bound version."""
+        """Return the scope's own version and each placed entry's bound version."""
         placed = {
             str(row.id): parse_definition(row.definition)
             for row in rows
@@ -282,7 +284,10 @@ class _Scope:
 
 
 def board(db: Session, access: Access, kind: ScopeKind, scope_id: str) -> Board:
-    """The board of a network, run or run comparison: figures, hidden slots, skips."""
+    """Return the board of a network, run or run comparison.
+
+    It holds figures, hidden slots and skips.
+    """
     return _Scope(db, access, kind, scope_id).board()
 
 
@@ -292,7 +297,7 @@ class CompareView(NamedTuple):
 
 
 def compare_view(db: Session, access: Access, run_id: str) -> CompareView:
-    """A run's compare members and board, from one walk of its records."""
+    """Return a run's compare members and board, from one walk of its records."""
     members = run_members(db, access.project, _project_run(db, access.project, run_id))
     return CompareView(members, _Scope(db, access, "compare", run_id, members).board())
 
@@ -300,7 +305,10 @@ def compare_view(db: Session, access: Access, run_id: str) -> CompareView:
 def figure(
     db: Session, access: Access, kind: ScopeKind, scope_id: str, entry: str
 ) -> BoardFigure:
-    """The figure on a board a slug or an entry id names, else `NotFoundError`."""
+    """Return the figure on a board a slug or an entry id names.
+
+    Else `NotFoundError`.
+    """
     scope = _Scope(db, access, kind, scope_id)
     figures, _ = merge(scope.entries, scope.rows())
     found = next((f for f in figures if entry in {f.entry_id, f.slug}), None)
@@ -321,8 +329,9 @@ def _placed(figure: BoardFigure, *, existing: bool) -> PlacedEntry:
 
 
 def _draw_checked(scope: _Scope, access: Access, definition: ChartDefinition) -> None:
-    """Draw `definition` once, so a figure that cannot be drawn, or whose patch
-    names a series it lacks, is refused before it is placed.
+    """Draw `definition` once, so an undrawable figure is refused before it is placed.
+
+    That covers a figure that cannot be drawn, or whose patch names a series it lacks.
     """
     response = render_chart_response(scope.db, access.project, definition)
     refuse_unmatched_patch(response)
@@ -346,7 +355,10 @@ def _check_network_item(
 def _check_run_item(
     scope: _Scope, access: Access, index: int, item: PlaceDefinition
 ) -> None:
-    """A run board takes only file-bound figures whose files the project has."""
+    """Refuse an item a run board cannot take.
+
+    That is one not file-bound, or whose file the project lacks.
+    """
     if binding_of(item.definition) != "files":
         msg = f"Item {index} is network-bound; a run board takes file-bound charts."
         raise UnprocessableError(msg)
@@ -360,7 +372,10 @@ def _check_run_item(
 def _check_compare_item(
     scope: _Scope, access: Access, index: int, item: PlaceDefinition
 ) -> None:
-    """A compare board takes compare-source charts over solved records."""
+    """Refuse an item a compare board cannot take.
+
+    That is one not a compare chart, or over a network that is not solved.
+    """
     definition = item.definition
     if not isinstance(definition, CompareChart):
         msg = f"Item {index}: a Compare board takes compare-source definitions."
@@ -374,7 +389,7 @@ def _check_compare_item(
 
 
 def _check_entry(scope: _Scope, index: int, item: PlaceEntry) -> None:
-    """An entry item points at a slot or row `merge` resolves, else it is refused."""
+    """Refuse an entry item unless it points at a slot or row `merge` resolves."""
     rows = scope.rows()
     figures, hidden = merge(scope.entries, rows)
     on_board = {f.entry_id for f in figures} | {h.slug for h in hidden}

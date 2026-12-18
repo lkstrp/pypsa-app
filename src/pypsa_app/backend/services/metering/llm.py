@@ -1,5 +1,8 @@
-"""The LLM meter, an HTTP transport under the model that writes one ledger row per
-chat completion request, and adds its tokens to the turn's message row."""
+"""The LLM meter, an HTTP transport under the model.
+
+It writes one ledger row per chat completion request, and adds its tokens to the
+turn's message row.
+"""
 
 import asyncio
 import contextlib

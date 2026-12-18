@@ -52,8 +52,9 @@ RECONCILE_UNHEALTHY_AFTER = 3
 
 @dataclass
 class TickHealth:
-    """The tick's consecutive-failure counter, owned by the ``Worker`` and per process,
-    so it reports only this process's ticks.
+    """The tick's consecutive-failure counter.
+
+    Owned by the ``Worker`` and per process, so it reports only this process's ticks.
     """
 
     consecutive_failures: int = 0
@@ -157,7 +158,9 @@ async def _top_up_phase(phases: TickPhases) -> Exception | None:
 
 
 async def run_paced(phases: TickPhases) -> None:
-    """The paced maintenance phases, outside the tick so a slow one cannot delay it.
+    """Run the paced maintenance phases.
+
+    Outside the tick so a slow one cannot delay it.
 
     Retention, the cache cap and the collector, then the hub's site sweep, each paced
     by its own interval. A failing phase is logged and the next still runs.

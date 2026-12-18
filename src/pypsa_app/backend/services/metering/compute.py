@@ -18,7 +18,10 @@ EXEC_RESOURCE = "run"
 
 
 def meter_spec(backend: ComputeBackendRow | None) -> MeterSpec:
-    """How a run on `backend` is metered, exec when it has none or its kind is gone."""
+    """Return how a run on `backend` is metered.
+
+    Exec when it has none or its kind is gone.
+    """
     kind = kind_for(backend.type) if backend is not None else None
     if backend is None or kind is None:
         return MeterSpec(Meter.EXEC, EXEC_RESOURCE, UsageSource.VM)

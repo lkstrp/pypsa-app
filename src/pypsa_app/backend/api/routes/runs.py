@@ -189,8 +189,10 @@ async def stream_run_logs(
         ),
     ] = None,
 ) -> Response:
-    """Stream the run's console log via SSE of tagged lines, plain text with
-    ?format=text, or a one-shot array of tagged lines with ?format=json.
+    """Stream the run's console log.
+
+    It is SSE of tagged lines, plain text with ?format=text, or a one-shot array
+    of tagged lines with ?format=json.
 
     A run that has not launched yet streams an empty file until its row turns terminal
     or lines land.

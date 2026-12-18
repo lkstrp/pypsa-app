@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 
 def require_network(project: Project, path: str) -> Path:
-    """The record directory at `path`, or `NotFoundError`."""
+    """Return the record directory at `path`, or `NotFoundError`."""
     return workdir_networks.network_record_dir(project, path)
 
 
@@ -49,12 +49,12 @@ def optional_network(project: Project, path: str) -> Path | None:
 
 
 def network_name(record_dir: Path, path: str) -> str:
-    """The display name of the record at `path`, the one the listing shows."""
+    """Return the display name of the record at `path`, the one the listing shows."""
     return display_name(read_stamp(record_dir), path)
 
 
 def network_detail(db: Session, access: Access, path: str) -> NetworkDetail:
-    """The network at `path` with the headline facts its record carries."""
+    """Return the network at `path` with the headline facts its record carries."""
     project = access.project
     record_dir = require_network(project, path)
     stamp = read_stamp(record_dir)

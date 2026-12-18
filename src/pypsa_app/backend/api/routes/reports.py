@@ -37,8 +37,9 @@ def list_reports(
     user: Annotated[User, Depends(get_active_user)],
     filter_q: Annotated[str | None, Query(description="JSON filter AST")] = None,
 ) -> list[ReportListItem]:
-    """Reports visible to the caller, newest first. A list never
-    carries the markdown body.
+    """Return the reports visible to the caller, newest first.
+
+    A list never carries the markdown body.
     """
     return document.list_visible_reports(db, user, filter_q)
 
@@ -73,7 +74,6 @@ def save_report(
     The 409 carries the current report, so the client can show what it lost to
     rather than only that it lost.
     """
-
     return document.save_report(
         db,
         auth.access,
@@ -92,7 +92,8 @@ def append_to_report(
 ) -> ReportAppendResponse:
     """Append text to the end of the body, composing with any earlier save.
 
-    A block already in the body is not written again (``appended`` is false)."""
+    A block already in the body is not written again (``appended`` is false).
+    """
     return document.append_report(db, auth.access, auth.model, body.markdown)
 
 

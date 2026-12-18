@@ -173,15 +173,16 @@ class Transport(ABC):
         *,
         final: bool = False,  # noqa: ARG002 as above
     ) -> list[UsageSample]:
-        """This run's cumulative consumption, `[]` for a transport that meters none.
+        """Return this run's cumulative consumption.
 
-        `final` marks the poll after the run ended, for transports whose figures
-        settle late. Figures that cannot be read raise `TransportError`, never `[]`.
+        The result is `[]` for a transport that meters none. `final` marks the poll
+        after the run ended, for transports whose figures settle late. Figures that
+        cannot be read raise `TransportError`, never `[]`.
         """
         return []
 
     def vm_health(self) -> VmHealth | None:
-        """The `VmHealth` a VM transport reports, `None` for one without VMs."""
+        """Return the `VmHealth` a VM transport reports, `None` for one without VMs."""
         return None
 
     async def target_path(self, path: str) -> str:
@@ -207,7 +208,7 @@ class Transport(ABC):
         """Release whatever `start` acquired, a no-op by default."""
 
     async def read_pid(self, job_id: str, workdir: str) -> int | None:
-        """The pid the wrapper wrote for this run, or `None` before it has.
+        """Read the pid the wrapper wrote for this run, or `None` before it has.
 
         Built only from `file_size`/`read_range`, so every transport gets it
         for free. A transport whose runs never map onto a host pid (the

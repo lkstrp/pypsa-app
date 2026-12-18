@@ -77,7 +77,7 @@ class Tree:
         return frozenset(self.fragments)
 
     def family(self, id: str) -> str:  # noqa: A002 - the id is the name's whole meaning
-        """The family's text. Raises `TreeError` for an unknown id."""
+        """Return the family's text. Raises `TreeError` for an unknown id."""
         text = self.families.get(id)
         if text is None:
             msg = f"no family named {id!r}"
@@ -85,11 +85,11 @@ class Tree:
         return text
 
     def family_off(self, id: str) -> str | None:  # noqa: A002 - see `family`
-        """The family's off text, or `None` when it has none."""
+        """Return the family's off text, or `None` when it has none."""
         return self.family_offs.get(id)
 
     def skill(self, name: str) -> SkillSpec:
-        """The named skill. Raises `TreeError` for an unknown name."""
+        """Return the named skill. Raises `TreeError` for an unknown name."""
         for spec in self.skills:
             if spec.name == name:
                 return spec
@@ -101,7 +101,7 @@ class Tree:
         return list(self.subagent_specs.values())
 
     def subagent(self, name: str) -> SubagentSpec:
-        """The named subagent config. Raises `TreeError` for an unknown name."""
+        """Return the named subagent config. Raises `TreeError` for an unknown name."""
         spec = self.subagent_specs.get(name)
         if spec is None:
             msg = f"no subagent named {name!r}"

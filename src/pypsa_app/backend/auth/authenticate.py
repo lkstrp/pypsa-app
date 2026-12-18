@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 def _lookup_auth_disabled_user_id() -> UUID | None:
-    """The system user's id when auth is off, looked up once.
+    """Return the system user's id when auth is off, looked up once.
 
     Returns None when auth is enabled. The system user itself is created at boot
     by ensure_system_user; this only looks it up lazily, like the other getters,
@@ -37,7 +37,7 @@ auth_disabled_user_id: Holder[UUID | None] = Holder(_lookup_auth_disabled_user_i
 
 
 def get_auth_disabled_user() -> User | None:
-    """The implicit caller when authentication is disabled.
+    """Return the implicit caller when authentication is disabled.
 
     Only the id is cached; the row is re-read each call so a role change is
     never masked by a stale ORM object held across requests.

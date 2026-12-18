@@ -63,7 +63,7 @@ _BY_NAME: dict[str, type[Exception]] = {cls.__name__: cls for cls in ERROR_STATU
 
 
 def error_class(exc: Exception) -> type[Exception] | None:
-    """The table entry nearest `exc` in its MRO, or `None` when unmapped."""
+    """Return the table entry nearest `exc` in its MRO, or `None` when unmapped."""
     for cls in type(exc).__mro__:
         if cls in ERROR_STATUS:
             return cast("type[Exception]", cls)
@@ -71,7 +71,7 @@ def error_class(exc: Exception) -> type[Exception] | None:
 
 
 def error_body(exc: Exception) -> tuple[int, ErrorBody] | None:
-    """The status and body for `exc`, or `None` when the table has no entry."""
+    """Return the status and body for `exc`, or `None` when the table has no entry."""
     cls = error_class(exc)
     if cls is None:
         return None

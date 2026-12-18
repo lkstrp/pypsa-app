@@ -31,7 +31,9 @@ _TURN_POLL_INTERVAL = 1.0
 # The settle event's first line: `Bundle verdict: <verdict> (submission N)`.
 # A run also wakes the session mid-way (a job failed under --keep-going, a
 # monitor expired); those event rows carry no verdict and are not a resume.
-BUNDLE_VERDICT_RE = re.compile(r"^Bundle verdict:\s*(pass|fail|infra-error)\b", re.M)
+BUNDLE_VERDICT_RE = re.compile(
+    r"^Bundle verdict:\s*(pass|fail|infra-error)\b", re.MULTILINE
+)
 _ALREADY_SET_UP = 409
 _CONFLICT = 409
 _NOT_FOUND = 404
@@ -55,7 +57,7 @@ class TokenTotals(BaseModel):
 
     @classmethod
     def from_usage(cls, usage: RunUsage) -> Self:
-        """The totals of a pydantic-ai run."""
+        """Return the totals of a pydantic-ai run."""
         return cls(
             input=usage.input_tokens,
             output=usage.output_tokens,
@@ -73,8 +75,11 @@ class TokenTotals(BaseModel):
 
 
 class AppCost(BaseModel):
-    """A `cost` block of the app's API: what its ledger charged, in micro-units
-    of the instance currency, and the resources it had no price for."""
+    """A `cost` block of the app's API.
+
+    It holds what its ledger charged, in micro-units of the instance currency,
+    and the resources it had no price for.
+    """
 
     amount: int
     currency: str
@@ -87,7 +92,7 @@ class AppCost(BaseModel):
 
 
 def cost_of(body: Any) -> AppCost | None:
-    """The `cost` block of a session view or run body, None from an older app."""
+    """Return the `cost` block of a session view or run body, None from an older app."""
     block = body.get("cost") if isinstance(body, dict) else None
     return AppCost.model_validate(block) if isinstance(block, dict) else None
 
@@ -171,8 +176,9 @@ class TaskFailed(Exception):  # noqa: N818, name fixed by the harness interface
 
 
 def _detail_of(response: httpx.Response) -> str:
-    """The response's error detail, the JSON "detail" field if present, else raw
-    text.
+    """Return the response's error detail.
+
+    That is the JSON "detail" field if present, else raw text.
     """
     try:
         body = response.json()
@@ -211,8 +217,11 @@ def _run_ids_of(parts: list[dict[str, Any]]) -> list[UUID]:
 
 
 def jobs_of(body: Any) -> list[dict[str, Any]]:
-    """The job rows of a `GET /runs/{id}/jobs` body: `{"jobs": [...], "rules":
-    [...], "rulegraph": ...}` today, a bare list or `{"data": [...]}` tolerated."""
+    """Return the job rows of a `GET /runs/{id}/jobs` body.
+
+    The body is `{"jobs": [...], "rules": [...], "rulegraph": ...}` today, a bare
+    list or `{"data": [...]}` tolerated.
+    """
     rows = body.get("jobs", body.get("data")) if isinstance(body, dict) else body
     if not isinstance(rows, list):
         return []
@@ -220,7 +229,7 @@ def jobs_of(body: Any) -> list[dict[str, Any]]:
 
 
 def _fold(row: dict[str, Any]) -> TurnResult:
-    """An `AgentMessageResponse` row of the session view into a TurnResult."""
+    """Fold an `AgentMessageResponse` row of the session view into a TurnResult."""
     parts: list[dict[str, Any]] = row.get("parts", {}).get("parts", [])
     tool_call_parts = [p for p in parts if p.get("type") == "tool-call"]
     tool_calls = [str(p.get("name", "")) for p in tool_call_parts]
@@ -275,7 +284,7 @@ def _fold(row: dict[str, Any]) -> TurnResult:
 def _find_resume(
     rows: list[dict[str, Any]], known: set[UUID]
 ) -> tuple[str, list[UUID], TurnResult] | None:
-    """The first unknown settle event whose paired assistant row is terminal.
+    """Return the first unknown settle event whose paired assistant row is terminal.
 
     Returns the event's text, the run ids its own run-ref parts name, and
     the paired assistant turn. An unknown event row without a bundle verdict
@@ -386,8 +395,11 @@ class AppClient:
         self._login_generation += 1
 
     async def _ensure_login(self) -> None:
-        """Log in before the first request; a failed attempt is retried by the
-        next request, so a client built while the app is down recovers."""
+        """Log in before the first request.
+
+        A failed attempt is retried by the next request, so a client built while
+        the app is down recovers.
+        """
         if self._login_generation:
             return
         async with self._login_lock:
@@ -560,7 +572,7 @@ class AppClient:
         return cost_of(await self.session_view(session_id))
 
     async def session_view(self, session_id: UUID) -> dict[str, Any]:
-        """The `AgentSessionView` body: fields, monitors, messages, log head."""
+        """Return the `AgentSessionView` body: fields, monitors, messages, log head."""
         response = await self._request(
             "session_view", path_params={"session_id": str(session_id)}
         )
@@ -572,7 +584,7 @@ class AppClient:
     async def stream_session(
         self, session_id: UUID
     ) -> AsyncGenerator[AsyncIterator[tuple[str, dict[str, Any]]]]:
-        """The session's `WireFrame` SSE as `(event, data)` frames.
+        """Stream the session's `WireFrame` SSE as `(event, data)` frames.
 
         The stream starts at the log head, so a post right after loses no frames.
         """
@@ -595,7 +607,7 @@ class AppClient:
         return rows
 
     async def live_message_id(self, session_id: UUID) -> UUID | None:
-        """The last message still `queued` or `streaming`, if any."""
+        """Return the last message still `queued` or `streaming`, if any."""
         for row in reversed(await self.messages(session_id)):
             if row["status"] in _OPEN_STATUSES:
                 return UUID(str(row["id"]))
@@ -731,7 +743,7 @@ class AppClient:
         return {UUID(str(row["id"])) for row in await self.messages(session_id)}
 
     async def study(self, session_id: UUID) -> dict[str, Any] | None:
-        """The session's open `StudyView`, None before a study exists."""
+        """Return the session's open `StudyView`, None before a study exists."""
         response = await self._request(
             "session_study", path_params={"session_id": str(session_id)}
         )
@@ -740,7 +752,7 @@ class AppClient:
         return study
 
     async def report(self, report_id: str) -> dict[str, Any]:
-        """A report row with its `markdown`."""
+        """Return a report row with its `markdown`."""
         response = await self._request("report", path_params={"report_id": report_id})
         _raise_for_status(response)
         body: dict[str, Any] = response.json()
@@ -749,7 +761,10 @@ class AppClient:
     async def board(
         self, project_id: UUID, scope_kind: str, scope_id: str
     ) -> dict[str, Any]:
-        """The board of one scope: its `figures` carry each entry's definition."""
+        """Return the board of one scope.
+
+        Its `figures` carry each entry's definition.
+        """
         response = await self._request(
             "board",
             path_params={"project_id": str(project_id), "scope_kind": scope_kind},
@@ -760,13 +775,16 @@ class AppClient:
         return body
 
     async def upload_network(self, project_id: UUID, path: Path) -> dict[str, Any]:
-        """Upload a network file (.nc/.h5/.xlsx) into the project; returns the
-        202 `NetworkEntry`, still `converting`, to pass to `wait_network`.
+        """Upload a network file (.nc/.h5/.xlsx) into the project.
+
+        Returns the 202 `NetworkEntry`, still `converting`, to pass to
+        `wait_network`.
 
         A freshly launched app answers `/version` before its task backend is
         up and refuses the upload with a 503 ("starting up, retry shortly")
         for a few seconds; that one answer is retried on `poll_interval`
-        until `app_boot_timeout` passes."""
+        until `app_boot_timeout` passes.
+        """
         deadline = time.monotonic() + self._config.app_boot_timeout
         while True:
             response = await self._request(
@@ -825,8 +843,11 @@ class AppClient:
         return str(body["status"])
 
     async def run_config(self, run_id: UUID) -> str | None:
-        """The config snapshot the run launched with, None when the app kept
-        none (a bundle run's app-owned configfile is not snapshotted)."""
+        """Return the config snapshot the run launched with.
+
+        None when the app kept none (a bundle run's app-owned configfile is not
+        snapshotted).
+        """
         response = await self._request(
             "run_config", path_params={"run_id": str(run_id)}
         )

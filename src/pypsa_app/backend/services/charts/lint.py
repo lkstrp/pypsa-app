@@ -1,5 +1,7 @@
-"""What a payload draws, one helper per data kind, for the sources' `lint` hooks,
-and the check of a written `echarts` patch against it.
+"""What a payload draws, one helper per data kind.
+
+The helpers serve the sources' `lint` hooks, and the check of a written `echarts`
+patch against it.
 """
 
 from __future__ import annotations
@@ -78,8 +80,10 @@ LONE_SERIES = "total"
 
 
 def _series_names(table: TableData) -> list[str]:
-    """The names the client gives a table's series: the series column's values in
-    row order, or the one name of a table without the column.
+    """Return the names the client gives a table's series.
+
+    These are the series column's values in row order, or the one name of a table
+    without the column.
     """
     column = table.encoding.series
     if column is None:
@@ -95,7 +99,7 @@ def table_lint(
     *,
     named: bool = False,
 ) -> ChartLint:
-    """A table's encoding counted as series, rows and panels.
+    """Return a table's encoding counted as series, rows and panels.
 
     `named` says the form draws one series per series value under that value's
     name, so the lint can list the names a patch may match.
@@ -142,7 +146,7 @@ def _leaves(node: TreeNode) -> int:
 
 
 def tree_lint(payload: ChartPayload) -> ChartLint:
-    """The leaves, as both series and points."""
+    """Return the leaves, as both series and points."""
     data = payload.data
     assert isinstance(data, TreeData)  # noqa: S101 the source's kind
     leaves = _leaves(data.root)
@@ -179,7 +183,7 @@ def grid_lint(payload: ChartPayload) -> ChartLint:
 
 
 def geometry_lint(payload: ChartPayload) -> ChartLint:
-    """The distinct categories as series, the features as points."""
+    """Return the distinct categories as series, the features as points."""
     data = payload.data
     assert isinstance(data, GeometryData)  # noqa: S101 the source's kind
     if data.category is None:

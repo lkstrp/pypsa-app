@@ -1,5 +1,6 @@
-"""Chart schemas: the definition union, the data kinds a chart draws, the
-payload a source returns, and the render body and response.
+"""Chart schemas: the definition union, the data kinds a chart draws.
+
+They also cover the payload a source returns, and the render body and response.
 """
 
 from typing import Annotated, ClassVar, Literal, Self
@@ -789,8 +790,9 @@ class ReferenceLine(BaseModel):
 
 
 class Encoding(BaseModel):
-    """Which table column sits on x, which splits series, whether x is time, and
-    which column splits the chart into panels.
+    """Which table column sits on x, which splits series, whether x is time.
+
+    It also names which column splits the chart into panels.
 
     `series_specs` is keyed by series value, `reference_lines` draws on the
     plot, and `layout` "stacked" puts primary-axis series in an upper grid and
@@ -827,8 +829,10 @@ class TableData(BaseModel):
 
 
 class SankeyNode(BaseModel):
-    """A sankey node: its unique name and the dimension and id it is coloured
-    by; `members` are the nodes a one-to-one chain merged into it."""
+    """A sankey node: its unique name and the dimension and id it is coloured by.
+
+    `members` are the nodes a one-to-one chain merged into it.
+    """
 
     name: str
     dimension: Literal["carrier", "bus_carrier"]
@@ -875,8 +879,9 @@ class TreeData(BaseModel):
 
 
 class GraphNode(BaseModel):
-    """A graph node at a layout position: `name` is the unique display name,
-    `id` the raw carrier it is coloured by.
+    """A graph node at a layout position.
+
+    `name` is the unique display name, `id` the raw carrier it is coloured by.
     """
 
     name: str
@@ -953,8 +958,9 @@ type ChartData = Annotated[
 
 
 class ChartPayload(BaseModel):
-    """What a source returns and the cache stores: the data plus its unit, notes
-    and the carrier styles the data names.
+    """What a source returns and the cache stores: the data plus its unit.
+
+    It also carries notes and the carrier styles the data names.
     """
 
     data: ChartData
@@ -977,7 +983,10 @@ class ChartPayload(BaseModel):
     )
 
     def with_reference_lines(self, lines: list[ReferenceLine]) -> "ChartPayload":
-        """A copy drawing `lines` after its own; only a table has reference lines."""
+        """Return a copy drawing `lines` after its own.
+
+        Only a table has reference lines.
+        """
         data = self.data
         if not lines or not isinstance(data, TableData):
             return self
@@ -1025,8 +1034,9 @@ class ChartLint(BaseModel):
 
 
 class ChartRenderResponse(BaseModel):
-    """A rendered chart: the canonical definition, the payload flattened in,
-    the networks' names, the title, the directive and the lint.
+    """A rendered chart: the canonical definition, the payload flattened in.
+
+    It also carries the networks' names, the title, the directive and the lint.
     """
 
     definition: ChartDefinition

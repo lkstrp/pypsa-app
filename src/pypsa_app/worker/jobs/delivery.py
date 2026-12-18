@@ -19,7 +19,10 @@ if TYPE_CHECKING:
 
 
 async def run_delivery(job: JobRef, signals: JobSignals, *, log: SessionLog) -> None:
-    """The in-loop runner of a claimed ``delivery`` job, publishing what it wrote."""
+    """Run the in-loop runner of a claimed ``delivery`` job.
+
+    It publishes what it wrote.
+    """
     del signals
     result = await asyncio.to_thread(deliver, job.ref_id)
     if result.ids:
@@ -29,5 +32,5 @@ async def run_delivery(job: JobRef, signals: JobSignals, *, log: SessionLog) -> 
 
 
 def entry(runtime: Runtime) -> InLoopRunner:
-    """The `delivery` runner, bound to the host's session log."""
+    """Return the `delivery` runner, bound to the host's session log."""
     return functools.partial(run_delivery, log=runtime.log)

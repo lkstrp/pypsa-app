@@ -117,8 +117,10 @@ def admin_delete_session(db: Session, admin: User, session: AgentSession) -> Non
 def list_sessions_page(
     db: Session, filters: FilteredListParams
 ) -> AgentSessionListResponse:
-    """List every assistant session (admin only), across every user and
-    project, with the same text search sibling admin lists apply.
+    """List every assistant session (admin only).
+
+    It spans every user and project, with the same text search sibling admin lists
+    apply.
 
     No facet fields yet, filtering happens through the text search over name.
     """
@@ -143,7 +145,10 @@ def list_sessions_page(
 
 
 def _session_with_members(db: Session, session_id: uuid.UUID) -> AgentSession | None:
-    """A session with its project's membership rows, so the ladder never lazy-loads."""
+    """Return a session with its project's membership rows.
+
+    The ladder then never lazy-loads.
+    """
     return db.scalars(
         select(AgentSession)
         .options(joinedload(AgentSession.project).selectinload(Project.members))
@@ -152,7 +157,7 @@ def _session_with_members(db: Session, session_id: uuid.UUID) -> AgentSession | 
 
 
 def get_own_session(db: Session, user: User, session_id: uuid.UUID) -> AgentSession:
-    """The session, 404 unless the caller created it.
+    """Return the session, 404 unless the caller created it.
 
     Private even to an admin, who goes through ``get_session_for_admin``.
     """
@@ -175,7 +180,7 @@ def get_session_for_admin(db: Session, session_id: uuid.UUID) -> AgentSession:
 def list_own_sessions(
     db: Session, user: User, filter_q: str | None
 ) -> list[AgentSession]:
-    """The caller's own sessions, newest activity first, optionally filtered."""
+    """Return the caller's own sessions, newest activity first, optionally filtered."""
     query = apply_filter_to_query(
         select(AgentSession).where(AgentSession.user_id == user.id),
         filter_q,

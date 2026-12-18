@@ -24,7 +24,7 @@ def cookie_secure(base_url: str | None) -> bool:
 
 
 def request_session_id(request: Request) -> str | None:
-    """The session id the request's cookie carries, if any."""
+    """Return the session id the request's cookie carries, if any."""
     return request.cookies.get(SESSION_COOKIE_NAME)
 
 
@@ -73,5 +73,5 @@ def clear_state_cookie[R: Response](response: R) -> R:
 
 
 def request_state(request: Request) -> str | None:
-    """The OIDC state the request's cookie carries, if any."""
+    """Return the OIDC state the request's cookie carries, if any."""
     return request.cookies.get(STATE_COOKIE_NAME)

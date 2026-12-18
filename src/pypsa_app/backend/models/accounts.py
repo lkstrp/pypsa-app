@@ -78,7 +78,7 @@ class User(Base):
     __table_args__ = (Index("uq_users_email_lower", func.lower(email), unique=True),)
 
     def update_last_login(self) -> None:
-        """Update last login timestamp to current time"""
+        """Update last login timestamp to current time."""
         self.last_login = datetime.now(UTC)
 
 

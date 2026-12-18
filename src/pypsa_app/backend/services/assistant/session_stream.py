@@ -24,7 +24,7 @@ def sse(frame: LogFrame) -> str:
 async def open_session_stream(
     log: SessionLog, session_id: uuid.UUID
 ) -> AsyncIterator[str]:
-    """The session stream from the log head as of now.
+    """Return the session stream from the log head as of now.
 
     The cursor is fixed when this is awaited, so await it before the headers go out.
     """

@@ -45,14 +45,14 @@ _JOBID_LINE = re.compile(r"^\s+jobid: (\d+)")
 
 
 class LineTagger:
-    """Tag console lines with their Snakemake job id by the block grammar.
+    r"""Tag console lines with their Snakemake job id by the block grammar.
 
     A ``rule`` / ``checkpoint`` / ``Error in rule`` header opens a block of
     indented lines whose job is only named by the block's ``jobid:`` line, so
     the block is held until that line tags it whole, or until a non-indented
     line closes it and releases it untagged. ``Job N:`` and ``Finished jobid:
     N`` lines tag themselves. ``feed`` takes whole lines (one, or several
-    joined by ``\\n`` with no trailing newline) and returns the lines that
+    joined by ``\n`` with no trailing newline) and returns the lines that
     became final, in order; ``flush`` releases a block still held at the end.
     ``n`` counts from 1 per tagger.
     """
@@ -119,7 +119,7 @@ def sse_frame(message: str) -> bytes:
 
 
 def _row_terminal(run_id: uuid.UUID) -> bool:
-    """True once the run's row itself has settled terminal, or vanished."""
+    """Return True once the run's row itself has settled terminal, or vanished."""
     with new_session() as db:
         run = db.get(Run, run_id)
         return run is None or run.status in TERMINAL_STATUSES
@@ -174,8 +174,10 @@ async def _tail_chunks(run_id: uuid.UUID) -> AsyncIterator[bytes]:
 
 
 async def console_sse(run_id: uuid.UUID) -> AsyncIterator[bytes]:
-    """SSE-framed console stream: one frame per whole line, ``event: done``
-    once the run has settled and the log is drained.
+    """Return the SSE-framed console stream.
+
+    It has one frame per whole line, ``event: done`` once the run has settled and the
+    log is drained.
 
     A chunk boundary rarely lines up with a newline, so a partial trailing
     line is buffered and carried into the next chunk rather than framed
@@ -205,14 +207,20 @@ async def _tagged_lines(chunks: AsyncIterator[bytes]) -> AsyncIterator[ConsoleLi
 
 
 async def console_json(run_id: uuid.UUID) -> list[ConsoleLine]:
-    """The whole current console, tagged: a snapshot, never waiting for terminal."""
+    """Return the whole current console, tagged.
+
+    It is a snapshot, never waiting for terminal.
+    """
     return await asyncio.to_thread(console_lines, run_id)
 
 
 def console_lines(
     run_id: uuid.UUID, *, job: int | None = None, tail: int | None = None
 ) -> list[ConsoleLine]:
-    """The run's console tagged, narrowed to ``job``, then cut to the last ``tail``."""
+    """Return the run's console tagged.
+
+    It is narrowed to ``job``, then cut to the last ``tail``.
+    """
     _restore_log(run_id)
     tagger = LineTagger()
     lines: list[ConsoleLine] = []

@@ -16,7 +16,10 @@ if TYPE_CHECKING:
 
 
 def exec_payload() -> dict[str, Any] | None:
-    """The turn payload's `exec` block, absent when exec is disabled instance-wide."""
+    """Return the turn payload's `exec` block.
+
+    It is absent when exec is disabled instance-wide.
+    """
     if not settings.exec_active:
         return None
     return {
@@ -29,7 +32,7 @@ def exec_payload() -> dict[str, Any] | None:
 
 
 def backends_payload(db: Session, user_id: uuid.UUID) -> list[dict[str, Any]]:
-    """The backends the user may run on, the one a nameless run picks flagged."""
+    """Return the backends the user may run on, the one a nameless run picks flagged."""
     user = db.get(User, user_id)
     if user is None:
         return []

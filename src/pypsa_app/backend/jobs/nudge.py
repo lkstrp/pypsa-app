@@ -153,8 +153,9 @@ class MemoryJobNudge:
 
 
 class RedisJobNudge:
-    """Publishes on the ``jobs`` and ``settings`` channels, a lazily started listener
-    feeds ``wait`` and ``wait_settings``.
+    """Publish on the ``jobs`` and ``settings`` channels.
+
+    A lazily started listener feeds ``wait`` and ``wait_settings``.
 
     A dropped subscription is logged once per outage and the listener ends, the next
     wait starts a fresh one.
@@ -262,7 +263,7 @@ nudge: Holder[JobNudge] = Holder(lambda: build_job_nudge(current_settings().infr
 
 
 def current() -> JobNudge:
-    """The installed nudge, built from the settings on first use."""
+    """Return the installed nudge, built from the settings on first use."""
     return nudge.current()
 
 

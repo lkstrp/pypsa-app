@@ -54,5 +54,5 @@ async def run_turn(
 
 
 def entry(runtime: Runtime) -> InLoopRunner:
-    """The `turn` runner bound to the host's turn log and call surface."""
+    """Return the `turn` runner bound to the host's turn log and call surface."""
     return partial(run_turn, log=runtime.log, exec=runtime.exec)

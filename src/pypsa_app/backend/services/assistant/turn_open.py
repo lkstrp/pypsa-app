@@ -75,8 +75,9 @@ def open_spec(
     *,
     message_id: uuid.UUID,
 ) -> None:
-    """Insert ``prompt_row`` and a fresh queued assistant row under
-    ``message_id``, with the `turn` job the worker claims it by.
+    """Insert ``prompt_row`` and a fresh queued assistant row under ``message_id``.
+
+    The `turn` job the worker claims it by is inserted too.
 
     Flushes only, the caller commits. A concurrent open turn trips the partial
     unique index and raises ``ConflictError`` after a rollback.
@@ -103,8 +104,10 @@ def _flush_pending(db: Session, session: AgentSession) -> None:
 
 
 def _is_topic_opening(db: Session, session: AgentSession) -> bool:
-    """Whether the session is a fresh one created with a topic, the only state
-    that may open on blank content."""
+    """Return whether the session is a fresh one created with a topic.
+
+    That is the only state that may open on blank content.
+    """
     if session.messages:
         return False
     study = open_study_of(db, session.id)

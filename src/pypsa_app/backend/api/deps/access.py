@@ -44,7 +44,7 @@ class Authorized[T]:
 def _http_access(
     request: Request, user: User, project: Project | None, *, not_found: str
 ) -> Access:
-    """The project ladder under this request, audited as ``METHOD path``.
+    """Return the project ladder under this request, audited as ``METHOD path``.
 
     Every method but GET, HEAD and OPTIONS counts as a write.
     """
@@ -77,7 +77,7 @@ NetworkPath = Annotated[
 def require_record(
     auth: Annotated[Authorized[Project], Depends(require_project)], path: NetworkPath
 ) -> FsPath:
-    """The record directory of the network at `path`, or 404."""
+    """Return the record directory of the network at `path`, or 404."""
     return require_network(auth.model, path)
 
 
@@ -90,7 +90,7 @@ def require_editable_session(
     db: Session = Depends(get_db),
     user: User = Depends(get_active_user),
 ) -> Authorized[AgentSession]:
-    """The caller's own session with their access to its project."""
+    """Return the caller's own session with their access to its project."""
     session = get_own_session(db, user, session_id)
     access = _http_access(request, user, session.project, not_found="Session not found")
     return Authorized(model=session, user=user, access=access)
@@ -99,7 +99,7 @@ def require_editable_session(
 def resolve_body_project(
     db: Session, user: User, project_id: UUID, *, request: Request
 ) -> Access:
-    """The access to the project a required body field names."""
+    """Return the access to the project a required body field names."""
     project = load_project_for_access(db, project_id)
     return _http_access(request, user, project, not_found="Project not found")
 

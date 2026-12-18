@@ -79,7 +79,7 @@ def is_current(document: MapDocument, token: datetime) -> bool:
 
 
 def load_map(db: Session, map_id: uuid.UUID) -> MapDocument | None:
-    """A map with its project's membership rows."""
+    """Return a map with its project's membership rows."""
     return (
         db.scalars(
             select(MapDocument)
@@ -92,7 +92,7 @@ def load_map(db: Session, map_id: uuid.UUID) -> MapDocument | None:
 
 
 def list_maps(db: Session, access: Access) -> list[MapListItem]:
-    """The project's maps, newest first."""
+    """Return the project's maps, newest first."""
     require(access, ProjectRole.VIEWER)
     rows = db.scalars(
         select(MapDocument)

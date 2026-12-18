@@ -1,4 +1,4 @@
-"""Redis-based session management"""
+"""Redis-based session management."""
 
 import logging
 import secrets
@@ -20,10 +20,10 @@ logger = logging.getLogger(__name__)
 
 
 class SessionStore:
-    """Redis-based session storage for user authentication"""
+    """Redis-based session storage for user authentication."""
 
     def __init__(self) -> None:
-        """Initialize Redis connection for sessions"""
+        """Initialize Redis connection for sessions."""
         if not settings.redis_enabled:
             msg = "the session store needs Redis, which this mode does not run"
             raise RuntimeError(msg)
@@ -63,7 +63,7 @@ class SessionStore:
         return session_id
 
     def get_user_id(self, session_id: str) -> UUID | None:
-        """The signed-in user's id, or None once the session has expired."""
+        """Return the signed-in user's id, or None once the session has expired."""
         session_key = f"session:{session_id}"
         user_id_str = self.redis_client.get(session_key)
 
@@ -133,7 +133,7 @@ class SessionStore:
             )
 
     def ping(self) -> bool:
-        """Check if Redis is accessible"""
+        """Check if Redis is accessible."""
         try:
             return bool(self.redis_client.ping())
         except Exception:
@@ -145,5 +145,5 @@ store: Holder[SessionStore] = Holder(SessionStore)
 
 
 def get_session_store() -> SessionStore:
-    """The process's session store, connected on first use."""
+    """Return the process's session store, connected on first use."""
     return store.current()

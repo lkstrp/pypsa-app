@@ -79,7 +79,9 @@ def lit(value: str) -> str:
 def scenario_scope(
     reader: RecordReader, view: str, alias: str = "s"
 ) -> tuple[str, str]:
-    """The scenario of `view`'s rows, as (expression, join to put after the view).
+    """Return the scenario of `view`'s rows.
+
+    The result is (expression, join to put after the view).
 
     A record files a type once, without a `scenario` column, when nothing in
     its static frame differs between scenarios, so those rows are crossed with
@@ -104,7 +106,7 @@ def in_scenario(column: str, scenario: str, *, stochastic: bool = True) -> str:
 
 
 def names_of(ctx: Computation, c: str) -> str:
-    """A subquery of the names of `c`'s ports, to restrict a series `c` joins to.
+    """Return a subquery of the names of `c`'s ports, to restrict a series `c` joins to.
 
     DuckDB cannot push the other side's keys into a series scan under a left
     join, so this restricts the scan itself.
@@ -113,7 +115,7 @@ def names_of(ctx: Computation, c: str) -> str:
 
 
 def component_ports(ctx: Computation, c: str) -> list[int]:
-    """The port indices of `c` that `stat_ports` holds rows for."""
+    """Return the port indices of `c` that `stat_ports` holds rows for."""
     found = ctx.reader.query(
         f"SELECT DISTINCT port_index FROM {ctx.ports} "  # noqa: S608
         f"WHERE component = {lit(c)} ORDER BY port_index"
@@ -300,7 +302,10 @@ def _port_count(reader: RecordReader, component: str) -> int:
 def _port_list(
     reader: RecordReader, component: str, at_port: int | list[int] | Literal["all"]
 ) -> list[int]:
-    """The port indices pypsa's `_as_ports` resolves `at_port` to for `component`."""
+    """Return the port indices pypsa's `_as_ports` resolves `at_port` to.
+
+    They are for `component`.
+    """
     if at_port == "all":
         return list(range(_port_count(reader, component)))
     if isinstance(at_port, int):
@@ -326,7 +331,7 @@ def _empty_ports() -> str:
 
 
 def _component_parts(reader: RecordReader, c: str, ports: list[int]) -> list[str]:
-    """The selects giving `c`'s asset-port rows for the ports in `ports`."""
+    """Return the selects giving `c`'s asset-port rows for the ports in `ports`."""
     if not ports or (c in ONE_PORT_COMPONENTS and 0 not in ports):
         return []
     columns = reader.static_columns(c)
@@ -373,7 +378,7 @@ def _component_parts(reader: RecordReader, c: str, ports: list[int]) -> list[str
 
 
 def _active_expr(reader: RecordReader, columns: dict[str, str]) -> str:
-    """pypsa's active-asset mask: `active`, and some period's window if multi-period."""
+    """PyPSA's active-asset mask: `active`, and some period's window if multi-period."""
     active = "s.active" if "active" in columns else "TRUE"
     meta = reader.meta
     if not meta.multi_period or not {"build_year", "lifetime"} <= columns.keys():
@@ -413,7 +418,7 @@ def _efficiency_parts(
 
 
 def _coefficient(c: str, port: int) -> str:
-    """pypsa's `_port_coefficient_attr`: `efficiency`, `efficiency2`, `rate0`, ..."""
+    """PyPSA's `_port_coefficient_attr`: `efficiency`, `efficiency2`, `rate0`, ..."""
     if c == "Link":
         return "efficiency" if port == 1 else f"efficiency{port}"
     return f"rate{port}"
@@ -439,7 +444,7 @@ def _create_buses(reader: RecordReader) -> None:
 def _match(
     column: str, value: str | list[str], present: str, *, exact_only: bool = False
 ) -> str:
-    """pypsa's carrier match: exact when `value` is a present carrier, else a regex.
+    """PyPSA's carrier match: exact when `value` is a present carrier, else a regex.
 
     `exact_only` emits plain equality with no regex in it, for a carrier named
     like an uncompilable pattern: DuckDB compiles a constant pattern even in a

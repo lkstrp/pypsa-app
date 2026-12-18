@@ -33,8 +33,10 @@ def serve(config: ConsoleConfig) -> None:
 
 
 def _load_config(args: argparse.Namespace) -> ConsoleConfig | None:
-    """The config, with `--host`/`--port` overriding CONSOLE_HOST/CONSOLE_PORT when
-    given; or None with a message already on stderr."""
+    """Return the config, or None with a message already on stderr.
+
+    `--host`/`--port` override CONSOLE_HOST/CONSOLE_PORT when given.
+    """
     update: dict[str, Any] = {}
     if args.host is not None:
         update["host"] = args.host

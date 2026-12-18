@@ -10,7 +10,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 
 def _hostname(scope: Scope) -> str | None:
-    """The Host header without its port, lowercased, IPv6 kept in brackets."""
+    """Return the Host header without its port, lowercased, IPv6 kept in brackets."""
     for key, value in scope.get("headers", ()):
         if key == b"host":
             host: str = value.decode("latin-1").strip().lower()

@@ -36,7 +36,10 @@ if TYPE_CHECKING:
 
 
 def check_source_suffix(filename: str) -> str:
-    """The ingest suffix of `filename`, lowercased, or an `UnprocessableError`."""
+    """Return the ingest suffix of `filename`, lowercased.
+
+    Raise an `UnprocessableError` otherwise.
+    """
     suffix = PurePosixPath(filename).suffix.lower()
     if suffix not in SUPPORTED_SOURCE_SUFFIXES:
         msg = f"Only {ACCEPTED_SOURCE_SUFFIXES} files are accepted"

@@ -37,6 +37,6 @@ class DiskTier:
 
 
 def durable_tier() -> BlobTier:
-    """The bucket when one is configured, else the hub's disk tier."""
+    """Return the bucket when one is configured, else the hub's disk tier."""
     b = bucket()
     return b if b is not None else DiskTier(local_store())

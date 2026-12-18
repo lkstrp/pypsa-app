@@ -135,7 +135,7 @@ def _job_finished(record: LogRecord) -> JobFinished:
 
 
 def _external_jobid(aux: object) -> str | None:
-    """The scheduler job id in `aux`, None unless it has the shape of one."""
+    """Return the scheduler job id in `aux`, None unless it has the shape of one."""
     raw = aux.get("external_jobid") if isinstance(aux, dict) else None
     if raw is None:
         return None
@@ -252,8 +252,10 @@ def _gather(
     sections: list[Section],
     sacct: list[Sacct],
 ) -> None:
-    """Fill `sections` and `sacct` in place, so a caller that stops
-    waiting still sees whatever finished."""
+    """Fill `sections` and `sacct` in place.
+
+    A caller that stops waiting then still sees whatever finished.
+    """
     cwd = Path.cwd()
     listed: list[str] = []
     for raw in log:
@@ -286,8 +288,10 @@ def _scan_scheduler_logs(
     emitted: set[str],
     sections: list[Section],
 ) -> None:
-    """Add sections for files under `directory` whose name carries the id,
-    in sorted order, stopping at `MAX_EVIDENCE_FILES`."""
+    """Add sections for files under `directory` whose name carries the id.
+
+    They are added in sorted order, stopping at `MAX_EVIDENCE_FILES`.
+    """
     for base, dirs, files in os.walk(cwd / directory):
         dirs.sort()
         for name in sorted(files):
@@ -343,7 +347,7 @@ _ERROR_HEADER = re.compile(r'(\w+)(?: in rule \S+)?(?: in file "[^"]*", line \d+
 
 
 def exception_line(text: str | None) -> str | None:
-    """The `Class: message` line of a Snakemake-logged error, or None."""
+    """Return the `Class: message` line of a Snakemake-logged error, or None."""
     lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
     if not lines:
         return None
@@ -365,7 +369,7 @@ def exception_line(text: str | None) -> str | None:
 
 
 def _paired_exception(message: str, exception: str | None) -> dict[str, Any]:
-    """The `exception` line and `traceback` a paired `job_error` gains.
+    """Return the `exception` line and `traceback` a paired `job_error` gains.
 
     A shell rule's non-zero exit logs a frameless `format_error` block, which
     is no traceback, so the job falls back to its log instead.
@@ -418,7 +422,7 @@ _SNAKEMAKE_TIMESTAMP = ".snakemake_timestamp"
 
 
 def _cache_ctime(output: str, cache_root: Path) -> float | None:
-    """The ctime of `output`'s cache file, or None when it isn't cached.
+    """Return the ctime of `output`'s cache file, or None when it isn't cached.
 
     A `directory()` output resolves to its first sorted entry, since a hit
     recreates the directory with per-entry symlinks.

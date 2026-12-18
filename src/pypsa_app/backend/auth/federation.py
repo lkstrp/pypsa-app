@@ -83,7 +83,7 @@ def _derive_username(identity: OIDCIdentity) -> str:
 
 
 def _unique_username(db: Session, base: str) -> str:
-    """`base`, or `base` + "-" + 4 hex chars if taken, retried until free."""
+    """Return `base`, or `base` + "-" + 4 hex chars if taken, retried until free."""
     username = base
     while db.scalar(select(User.id).where(User.username == username)) is not None:
         username = f"{base}-{secrets.token_hex(_COLLISION_SUFFIX_BYTES)}"

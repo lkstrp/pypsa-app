@@ -42,7 +42,7 @@ class HubMirror:
         job_id: str,  # noqa: ARG002 matches Mirror interface
         workdir: str,  # noqa: ARG002 matches Mirror interface
     ) -> ProposalState | PulledProposal:
-        """A hub run proposes nothing from a cluster."""
+        """Return 'none', since a hub run has no cluster to propose from."""
         return "none"
 
     async def mark_delivered(
@@ -51,7 +51,7 @@ class HubMirror:
         workdir: str,
         document: dict[str, Any],
     ) -> None:
-        """A hub run has no cluster-side proposal to mark."""
+        """Mark nothing: a hub run has no cluster-side proposal to mark."""
 
     @property
     def shares_storage(self) -> bool:

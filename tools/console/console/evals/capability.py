@@ -1,5 +1,7 @@
-"""The landing tiles the app's frontend registry offers, read from a repo
-checkout: their seed sentences open a seeded persona's first turn."""
+"""The landing tiles the app's frontend registry offers, read from a repo checkout.
+
+Their seed sentences open a seeded persona's first turn.
+"""
 
 from __future__ import annotations
 
@@ -18,8 +20,11 @@ _TILES_FILE = "frontend/app/src/features/assistant/study-types.ts"
 
 
 def tiles_from_repo(app_repo: Path) -> list[tuple[str, str, str]]:
-    """The landing tiles (id, label, seed sentence) the frontend's registry
-    lists; the playground's id is a constant there, read as `playground`."""
+    """Return the landing tiles (id, label, seed sentence) the registry lists.
+
+    The tiles come from the frontend's registry; the playground's id is a
+    constant there, read as `playground`.
+    """
     path = app_repo / _TILES_FILE
     if not path.is_file():
         return []

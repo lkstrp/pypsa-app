@@ -45,7 +45,7 @@ def test_first_views(record_case: tuple[str, Path]) -> None:
 
     def first_views() -> None:
         with open_record(path) as reader:
-            output = sorted(reader.outputs)[0]
+            output = min(reader.outputs)
             for view in (reader.static_view("Generator"), reader.output_view(output)):
                 reader.query(f"SELECT count(*) FROM {view}")
 

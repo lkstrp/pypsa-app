@@ -13,7 +13,7 @@ from pypsa_app.backend.settings import settings
 
 
 def get_db() -> Generator[Session]:
-    """FastAPI dependency for database sessions"""
+    """FastAPI dependency for database sessions."""
     db = new_session()
     try:
         yield db
@@ -33,13 +33,13 @@ def release_db(db: Session) -> None:
 
 
 def get_session_log(request: Request) -> SessionLog:
-    """The session log, set on ``app.state`` by ``create_app``."""
+    """Return the session log, set on ``app.state`` by ``create_app``."""
     log: SessionLog = request.app.state.session_log
     return log
 
 
 def get_scratch_dir() -> FsPath:
-    """The installed settings' scratch directory for per-request temp files."""
+    """Return the installed settings' scratch directory for per-request temp files."""
     return settings.scratch_path
 
 

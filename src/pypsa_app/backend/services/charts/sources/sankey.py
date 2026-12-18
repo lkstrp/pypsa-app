@@ -171,7 +171,7 @@ def sankey_data(
     unit: str | None = None,
     members: dict[str, list[str]] | None = None,
 ) -> tuple[SankeyData, list[str]]:
-    """The sankey over `edges`, with the notes for the loops it broke.
+    """Return the sankey over `edges`, with the notes for the loops it broke.
 
     `node_keys` gives each node's `(dimension, id)`; a node named apart from
     its carrier (`gas supply`) keeps the raw id. Nodes sit in the order they
@@ -245,7 +245,7 @@ def _bus_metadata(record: Path) -> dict[str, tuple[str, str]]:
 
 
 def _energy_basis(unit: str) -> tuple[float, str]:
-    """A multiplier and the resulting unit; unknown units keep their own basis.
+    """Return a multiplier and the resulting unit; unknown units keep their own basis.
 
     Treat labels containing spaces, such as `land transport`, as unspecified
     units and use the default MWh basis.
@@ -265,9 +265,11 @@ def _balance_rows(
     set[str],
     dict[str, set[str]],
 ]:
-    """The balance rows, their common unit, the mass carriers left out, every
-    energy bus carrier and the bus carriers each link carrier touches, the
-    last two taken before the focus filter."""
+    """Return the balance rows, their common unit and the carriers left out or touched.
+
+    That is the mass carriers left out, every energy bus carrier and the bus carriers
+    each link carrier touches, the last two taken before the focus filter.
+    """
     records = list(bound.locals.values())
     buses = _bus_metadata(records[0])
     mass = {carrier: unit for carrier, unit in buses.values() if is_mass_unit(unit)}
@@ -314,11 +316,13 @@ def _balance_rows(
 
 
 def _sort_rows(rows: list[tuple[str, str, str, float]]) -> None:
-    """Sort `rows` in place by their bus carrier's sector, then the bus
-    carriers by throughput, then the flows by size, largest first, names
-    breaking ties. Nodes sit in first-appearance order and ECharts relaxes
+    """Sort `rows` in place by their bus carrier's sector.
+
+    Then the bus carriers go by throughput, then the flows by size, largest first,
+    names breaking ties. Nodes sit in first-appearance order and ECharts relaxes
     from there, so the drawing groups by sector and every column starts with
-    its biggest flows at the top."""
+    its biggest flows at the top.
+    """
     throughput: dict[str, float] = {}
     for _kind, _carrier, bus_carrier, value in rows:
         throughput[bus_carrier] = throughput.get(bus_carrier, 0.0) + abs(value)
@@ -331,8 +335,9 @@ def _sort_rows(rows: list[tuple[str, str, str, float]]) -> None:
 
 
 def _own_flows(rows: list[tuple[str, str, str, float]]) -> int:
-    """Rewrite, in place, the rows of carrier-less members as their bus
-    carrier's own (drawn as `<X> supply` or `<X> load`), and count them.
+    """Rewrite, in place, the rows of carrier-less members, and count them.
+
+    They become their bus carrier's own (drawn as `<X> supply` or `<X> load`).
 
     pypsa leaves a Load's carrier empty by default, so on many records the
     whole demand would otherwise be one node named `unassigned`. A link with
@@ -351,9 +356,10 @@ def _edges(
     bus_carriers: set[str] | None = None,
     link_buses: dict[str, set[str]] | None = None,
 ) -> tuple[list[Edge], dict[str, str], int, tuple[int, float]]:
-    """Edges from `(kind, carrier, bus_carrier, value)` rows, the raw carrier
-    behind each renamed node, the count of bus-own link ports, and the count
-    and total of the rows dropped under the noise floor.
+    """Return edges from `(kind, carrier, bus_carrier, value)` rows, with their counts.
+
+    Also returned are the raw carrier behind each renamed node, the count of bus-own
+    link ports, and the count and total of the rows dropped under the noise floor.
 
     A load or generator named like any of `bus_carriers` (default: those in
     `rows`) gets its own node, so a load carrier `electricity` never merges
@@ -433,9 +439,11 @@ _DROP = ("", False)
 def _across(
     edges: list[Edge], buses: dict[str, float], minor: set[str]
 ) -> tuple[dict[tuple[str, bool], set[str]], dict[tuple[str, bool], int]]:
-    """Per non-bus node and side (`True` for what it sends to), the bus
-    carriers on that side and how many of them are major, so `_pool_small`
-    sees across a converter in its flow direction."""
+    """Return the bus carriers on each side of every non-bus node, and the major count.
+
+    This is per non-bus node and side (`True` for what it sends to), so `_pool_small`
+    sees across a converter in its flow direction.
+    """
     across: dict[tuple[str, bool], set[str]] = {}
     for e in edges:
         if e.source in buses and e.target not in buses:
@@ -448,8 +456,9 @@ def _across(
 def _pool_small(
     edges: list[Edge], bus_carriers: set[str], threshold: float, raw: dict[str, str]
 ) -> Pooling:
-    """`edges` with the small flows folded into one `<X> other supply` or
-    `<X> other use` edge per bus carrier and side.
+    """Return `edges` with the small flows folded into pooled edges.
+
+    There is one `<X> other supply` or `<X> other use` edge per bus carrier and side.
 
     A bus carrier whose throughput is under `threshold` of the largest one is
     minor: its own flows leave the drawing, and what reaches it from a major
@@ -544,8 +553,9 @@ def _pool_small(
 def merge_chains(
     edges: list[Edge], keys: dict[str, NodeKey], bus_carriers: set[str]
 ) -> tuple[list[Edge], dict[str, list[str]]]:
-    """`edges` with the redundant steps of a chain drawn as one node, and the
-    nodes each kept node took in.
+    """Return `edges` with the redundant steps of a chain drawn as one node.
+
+    The nodes each kept node took in come with it.
 
     Two neighbours are one step when the first sends to nothing but the
     second and the second takes from nothing but the first, and they are one
@@ -582,7 +592,7 @@ def merge_chains(
 
 
 def _steps(edges: list[Edge], keys: dict[str, NodeKey]) -> set[tuple[str, str]]:
-    """The `(source, target)` pairs `merge_chains` draws as one node."""
+    """Return the `(source, target)` pairs `merge_chains` draws as one node."""
     targets: dict[str, set[str]] = {}
     sources: dict[str, set[str]] = {}
     for e in edges:
@@ -611,7 +621,7 @@ def _steps(edges: list[Edge], keys: dict[str, NodeKey]) -> set[tuple[str, str]]:
 
 
 def _chains(order: list[str], steps: set[tuple[str, str]]) -> list[list[str]]:
-    """The nodes of `order` grouped along `steps`, each group in `order`."""
+    """Return the nodes of `order` grouped along `steps`, each group in `order`."""
     parent = {n: n for n in order}
 
     def root(node: str) -> str:
@@ -633,11 +643,14 @@ def _split_whole_flows(
     after: dict[str, str],
     bus_carriers: set[str],
 ) -> list[list[str]]:
-    """`groups`, each one that no edge leaves (merged whole it would draw as
-    no flow at all) split after its first bus carrier, or before its last
-    node when that is the only bus carrier. A group with an inner edge that
-    is no step holds a loop (its steps all lead to one end, the edge leads
-    back) and is not merged, so `break_cycles` still draws the loop."""
+    """Return `groups`, each one that no edge leaves, split where needed.
+
+    A group that no edge leaves (merged whole it would draw as no flow at all) is
+    split after its first bus carrier, or before its last node when that is the only
+    bus carrier. A group with an inner edge that is no step holds a loop (its steps all
+    lead to one end, the edge leads back) and is not merged, so `break_cycles` still
+    draws the loop.
+    """
     group_of = {n: i for i, group in enumerate(groups) for n in group}
     crossed: set[int] = set()
     looped: set[int] = set()
@@ -664,9 +677,11 @@ def _split_whole_flows(
 
 
 def _path(group: list[str], after: dict[str, str]) -> list[str]:
-    """The nodes of `group` in flow order along the steps in `after`: a group
-    is merged one-to-one or by name, so its steps never branch upstream of a
-    node."""
+    """Return the nodes of `group` in flow order along the steps in `after`.
+
+    A group is merged one-to-one or by name, so its steps never branch upstream of a
+    node.
+    """
     inside = set(group)
     fed = {after[n] for n in group if after.get(n) in inside}
     path = [next((n for n in group if n not in fed), group[0])]
@@ -683,10 +698,12 @@ def _head(
     bus_carriers: set[str],
     sinks: set[str],
 ) -> str:
-    """The node a merged chain `path` keeps. A chain that ends in a demand
-    reads by that demand: the demand itself when it is a carrier of its own,
-    else the last bus carrier. Any other chain reads by its upstream-most bus
-    carrier, else its first node."""
+    """Return the node a merged chain `path` keeps.
+
+    A chain that ends in a demand reads by that demand: the demand itself when it is a
+    carrier of its own, else the last bus carrier. Any other chain reads by its
+    upstream-most bus carrier, else its first node.
+    """
     buses = [n for n in path if n in bus_carriers]
     last = path[-1]
     if last in sinks:
@@ -703,7 +720,7 @@ def _count(n: int, noun: str) -> str:
 
 
 def _pooling_notes(pooling: Pooling, threshold: float, unit: str | None) -> list[str]:
-    """What the pooling did, for the reader."""
+    """Return what the pooling did, for the reader."""
     share = f"{threshold:.0%}" if threshold >= 0.01 else f"{threshold:.1%}"  # noqa: PLR2004
     notes: list[str] = []
     if pooling.minor:
@@ -797,11 +814,11 @@ class SankeySource:
         )
 
     def title(self, definition: SankeyChart) -> str:
-        """The generic subject and form title."""
+        """Return the generic subject and form title."""
         return default_title(definition)
 
     def lint(self, definition: SankeyChart, payload: ChartPayload) -> ChartLint:  # noqa: ARG002
-        """What the payload draws, counted as its kind."""
+        """Return what the payload draws, counted as its kind."""
         return sankey_lint(payload)
 
     def check(self, definition: SankeyChart) -> None:

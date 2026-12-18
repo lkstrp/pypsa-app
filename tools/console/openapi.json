@@ -227,7 +227,7 @@
     "/api/batches/{batch}/digest": {
       "get": {
         "summary": "Batch Digest",
-        "description": "The batch's markdown digest, built from its stored rows.",
+        "description": "Return the batch's markdown digest, built from its stored rows.",
         "operationId": "batch_digest_api_batches__batch__digest_get",
         "parameters": [
           {

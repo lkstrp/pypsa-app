@@ -18,12 +18,12 @@ if TYPE_CHECKING:
 
 
 def session_study(db: Session, session: AgentSession) -> SessionStudyResponse:
-    """The session's open study with its review, null without one."""
+    """Return the session's open study with its review, null without one."""
     return SessionStudyResponse(study=study_view(db, session))
 
 
 def study_view(db: Session, session: AgentSession) -> StudyView | None:
-    """The session's open study with its review, or None without one."""
+    """Return the session's open study with its review, or None without one."""
     study = open_study_of(db, session.id)
     if study is None:
         return None

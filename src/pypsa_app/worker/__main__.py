@@ -39,7 +39,10 @@ def _sync_backends() -> None:
 
 
 async def _exec_surface() -> tuple[ExecHostClient | None, CallSurface | None]:
-    """The exec-host client and its call surface, both `None` when exec is off."""
+    """Return the exec-host client and its call surface.
+
+    Both `None` when exec is off.
+    """
     if not settings.exec_active:
         return None, None
     if settings.runs.exec_host_url is None or settings.runs.exec_host_secret is None:

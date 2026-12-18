@@ -74,8 +74,9 @@ def _flat(data: ChartData) -> tuple[list[str], list[list[Cell]]]:
 
 
 def row_sample(data: ChartData, cap: int = SAMPLE_ROWS) -> dict[str, Any]:
-    """The first `cap` rows of the chart's data as one flat table, with the
-    row count before the cut.
+    """Return the first `cap` rows of the chart's data as one flat table.
+
+    The row count before the cut comes with it.
     """
     columns, rows = _flat(data)
     return {"columns": columns, "rows": rows[:cap], "total": len(rows)}

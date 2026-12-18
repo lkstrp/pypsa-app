@@ -66,7 +66,7 @@ def _volumes(service: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _exec_only_sources(render: dict[str, Any]) -> list[PurePosixPath]:
-    """The exec host's bind sources holding the guest image or VM caches."""
+    """Return the exec host's bind sources holding the guest image or VM caches."""
     host = render.get("services", {}).get(EXEC_HOST, {})
     return [
         PurePosixPath(source)

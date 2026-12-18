@@ -1,5 +1,8 @@
-"""Assistant chat sessions. Private to their creator, everyone else including
-admins gets 404 on the ordinary routes."""
+"""Assistant chat sessions.
+
+Private to their creator, everyone else including admins gets 404 on the
+ordinary routes.
+"""
 
 import logging
 import uuid
@@ -78,7 +81,7 @@ router = APIRouter()
 
 @router.get("/topics", dependencies=[Depends(get_active_user)])
 async def list_topics() -> list[TopicTile]:
-    """The general study topics, for any active user."""
+    """Return the general study topics, for any active user."""
     return await run_in_threadpool(topic_tiles)
 
 
@@ -108,7 +111,7 @@ def get_session_study(
     db: Annotated[Session, Depends(get_db)],
     user: Annotated[User, Depends(get_active_user)],
 ) -> SessionStudyResponse:
-    """The session's open study with its stored bundle review, or null."""
+    """Return the session's open study with its stored bundle review, or null."""
     session = get_own_session(db, user, session_id)
     return session_study(db, session)
 
@@ -164,7 +167,8 @@ async def post_message(
 ) -> TurnStartedResponse:
     """Queue a turn for the message, the worker runs it.
 
-    Demands EDITOR on the session's project, so a demoted owner gets 403."""
+    Demands EDITOR on the session's project, so a demoted owner gets 403.
+    """
     started = await run_in_threadpool(
         start_interactive_turn,
         db,
@@ -185,8 +189,9 @@ async def fork(
     auth: Annotated[Authorized[AgentSession], Depends(require_editable_session)],
     log: Annotated[SessionLog, Depends(get_session_log)],
 ) -> AgentSessionForkResponse:
-    """Branch the session at ``body.message_id`` into a new session on a copy of
-    its project, VIEWER or above on it.
+    """Branch the session at ``body.message_id`` into a new session.
+
+    The new session runs on a copy of its project, VIEWER or above on it.
 
     Forking at a user message queues the reply turn, ``message_id`` names it.
     """
@@ -206,8 +211,10 @@ async def regenerate_message(
     auth: Annotated[Authorized[AgentSession], Depends(require_editable_session)],
     log: Annotated[SessionLog, Depends(get_session_log)],
 ) -> TurnStartedResponse:
-    """Answer the session's last prompt again as a new version of its last
-    reply, queued like `post_message`."""
+    """Answer the session's last prompt again as a new version of its last reply.
+
+    It is queued like `post_message`.
+    """
     started = await run_in_threadpool(
         start_regenerate_turn, db, auth.access, auth.model, message_id
     )

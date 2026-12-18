@@ -56,7 +56,10 @@ def _dim(dims: Sequence[Any], given: str | None, names: tuple[str, ...]) -> str 
 
 
 def _variable(ds: xr.Dataset, query: GridQuery) -> tuple[xr.DataArray, str, str, str]:
-    """The variable and its x and y dimensions, defaulted where the query omits them."""
+    """Return the variable and its x and y dimensions.
+
+    They are defaulted where the query omits them.
+    """
     if query.variable is not None:
         name = query.variable
         if name not in ds.data_vars:
@@ -146,8 +149,10 @@ def _coarsen_factor(nx: int, ny: int, max_cells: int) -> int:
 
 
 def _block_mean(values: np.ndarray, k: int) -> np.ndarray:
-    """Mean of the non-null cells of each k by k block of the last two axes, NaN where
-    all are null."""
+    """Return the mean of the non-null cells of each k by k block of the last two axes.
+
+    NaN where all are null.
+    """
     ny, nx = values.shape[-2:]
     pad_y, pad_x = -ny % k, -nx % k
     padded = np.pad(
@@ -163,7 +168,10 @@ def _block_mean(values: np.ndarray, k: int) -> np.ndarray:
 
 
 def _blocks(axis: np.ndarray, k: int) -> np.ndarray:
-    """The centre of each run of `k` cells of an axis (the last run may be short)."""
+    """Return the centre of each run of `k` cells of an axis.
+
+    The last run may be short.
+    """
     return np.array([axis[i : i + k].mean() for i in range(0, len(axis), k)])
 
 
@@ -194,8 +202,10 @@ _LONLAT = "EPSG:4326"
 def _pixel_degrees(
     src: rasterio.DatasetReader, crs: Any, bbox: Bbox, *, lonlat: bool
 ) -> tuple[float, float]:
-    """The size of one source pixel in degrees, transformed at the window's centre
-    unless the file is lon/lat."""
+    """Return the size of one source pixel in degrees.
+
+    It is transformed at the window's centre unless the file is lon/lat.
+    """
     if lonlat:
         return abs(src.res[0]), abs(src.res[1])
     west, south, east, north = bbox
@@ -229,10 +239,12 @@ def _warp_read(
     *,
     vote_nodata: bool = False,
 ) -> np.ndarray:
-    """Band `band` warped to lon/lat over `extent` at `shape` (rows, cols), north
-    row first, with nodata and pixels beyond the source as NaN. With `vote_nodata`
-    the nodata code is an ordinary value in the warp (so a mode can pick it) and is
-    nulled afterwards."""
+    """Return band `band` warped to lon/lat over `extent` at `shape` (rows, cols).
+
+    The rows run north first, with nodata and pixels beyond the source as NaN. With
+    `vote_nodata` the nodata code is an ordinary value in the warp (so a mode can pick
+    it) and is nulled afterwards.
+    """
     west, south, east, north = extent
     rows, cols = shape
     transform = Affine(
@@ -353,7 +365,7 @@ class GridSource:
         path: Path,
         resolved: Mapping[str, Path],
     ) -> ChartPayload:
-        """A GeoTIFF band warped to a lon/lat grid over the window."""
+        """Return a GeoTIFF band warped to a lon/lat grid over the window."""
         query = definition.query
         band = query.band or 1
         shown = definition.files[0]
@@ -446,11 +458,11 @@ class GridSource:
         )
 
     def title(self, definition: GridChart) -> str:
-        """The generic subject and form title."""
+        """Return the generic subject and form title."""
         return default_title(definition)
 
     def lint(self, definition: GridChart, payload: ChartPayload) -> ChartLint:  # noqa: ARG002
-        """What the payload draws, counted as its kind."""
+        """Return what the payload draws, counted as its kind."""
         return grid_lint(payload)
 
     def check(self, definition: GridChart) -> None:

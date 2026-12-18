@@ -1,5 +1,7 @@
-"""The microVM exec event pump, draining a `VmExec`'s events into buffers or a line
-queue."""
+"""The microVM exec event pump.
+
+It drains a `VmExec`'s events into buffers or a line queue.
+"""
 
 from __future__ import annotations
 
@@ -150,8 +152,10 @@ async def drain_events_after_deadline(
     outcome: StreamOutcome,
     vm_name: str,
 ) -> AsyncIterator[str]:
-    """Kill the exec unless it already exited or was killed, then flush the queue under
-    a bounded drain."""
+    """Kill the exec unless it already exited or was killed.
+
+    Then flush the queue under a bounded drain.
+    """
     outcome.timed_out = not (outcome.exited or outcome.killed)
     if outcome.timed_out and not outcome.killed:
         try:
@@ -198,8 +202,10 @@ async def stream_events_bounded(
     timeout: int,  # noqa: ASYNC109 asyncio, not trio/anyio
     vm_name: str,
 ) -> AsyncIterator[str]:
-    """Consume the pump's queue under a per-read deadline, flushing what was produced at
-    expiry."""
+    """Consume the pump's queue under a per-read deadline.
+
+    What was produced at expiry is flushed.
+    """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:
@@ -226,8 +232,10 @@ async def stream_events_bounded(
 
 
 async def cancel_pump(pump: asyncio.Task[None]) -> None:
-    """Cancel and await the pump task, swallowing the cancellation so the
-    caller's VM destroy still runs."""
+    """Cancel and await the pump task.
+
+    The cancellation is swallowed so the caller's VM destroy still runs.
+    """
     pump.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await pump

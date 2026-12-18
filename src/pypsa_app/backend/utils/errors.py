@@ -5,7 +5,7 @@ from recordstats import RecordStatsError
 
 
 def sanitize_error(exc: BaseException) -> str:
-    """The client-facing text of a job failure.
+    """Return the client-facing text of a job failure.
 
     Only a refusal carries text written for the client, so anything else,
     a database, filesystem or library error included, reads generically.

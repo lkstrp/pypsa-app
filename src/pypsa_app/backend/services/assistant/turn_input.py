@@ -88,7 +88,7 @@ class TurnInput:
 
 
 def _model_config(model: str | None, db: Session) -> ModelConfig:
-    """The turn's model, from the instance-wide assistant connection."""
+    """Return the turn's model, from the instance-wide assistant connection."""
     connection = resolve_connection(db)
     allowed = allowed_models(db)
     if connection is None or not allowed:
@@ -105,7 +105,7 @@ def _model_config(model: str | None, db: Session) -> ModelConfig:
 def _view(
     db: Session, project_id: uuid.UUID, prompt_row: AgentMessage | None
 ) -> TurnView:
-    """The prompt's stored context as the turn's view of the stage."""
+    """Return the prompt's stored context as the turn's view of the stage."""
     if prompt_row is None or not prompt_row.context:
         return TurnView()
     try:
@@ -123,8 +123,10 @@ _HISTORY = TypeAdapter(list[HistoryEntry])
 def build_turn_input(
     db: Session, message: AgentMessage, networks: list[dict[str, str]]
 ) -> TurnInput:
-    """Assemble the input of the turn ``message`` opens, folding any pending monitor
-    wake into its prompt, so the caller commits."""
+    """Assemble the input of the turn ``message`` opens.
+
+    Any pending monitor wake is folded into its prompt, so the caller commits.
+    """
     session = db.get(AgentSession, message.session_id)
     if session is None:
         msg = "Session not found"

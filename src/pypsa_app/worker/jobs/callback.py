@@ -12,12 +12,12 @@ if TYPE_CHECKING:
 
 
 async def run_callback(job: JobRef, signals: JobSignals) -> None:
-    """The in-loop runner of a claimed ``callback`` job."""
+    """Run a claimed ``callback`` job in the loop."""
     del signals
     await deliver_callback(job)
 
 
 def entry(runtime: Runtime) -> InLoopRunner:
-    """The `callback` runner, which needs nothing from the host."""
+    """Return the `callback` runner, which needs nothing from the host."""
     del runtime
     return run_callback

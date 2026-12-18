@@ -129,7 +129,7 @@ def tree_data(rows: list[Row]) -> TreeData:
 
 
 def arrange(rows: list[Row], unit: str | None) -> tuple[list[Row], list[str]]:
-    """The rows to draw and the notes on what was left out or summed."""
+    """Return the rows to draw and the notes on what was left out or summed."""
     cost = sum(v for *_, v in rows if v > 0)
     revenue = -sum(v for *_, v in rows if v < 0)
     floor = NOISE * max(cost, revenue)
@@ -187,11 +187,11 @@ class CostTreemapSource:
         )
 
     def title(self, definition: CostTreemapChart) -> str:
-        """The generic subject and form title."""
+        """Return the generic subject and form title."""
         return default_title(definition)
 
     def lint(self, definition: CostTreemapChart, payload: ChartPayload) -> ChartLint:  # noqa: ARG002
-        """What the payload draws, counted as its kind."""
+        """Return what the payload draws, counted as its kind."""
         return tree_lint(payload)
 
     def check(self, definition: CostTreemapChart) -> None:

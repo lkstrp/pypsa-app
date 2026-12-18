@@ -79,8 +79,11 @@ def open_verified(resolved: Path) -> BinaryIO:
 
 
 def read_workflow_layout(project: Project) -> WorkflowLayout | None:
-    """The checkout's ``workdir-layout.yaml`` parsed, None when it declares none, else
-    `UnprocessableError` on a bad file."""
+    """Return the checkout's ``workdir-layout.yaml`` parsed.
+
+    The result is None when it declares none, else `UnprocessableError` on a bad
+    file.
+    """
     if not os.path.lexists(project_dir(project) / LAYOUT_FILE):
         return None
     try:
@@ -107,7 +110,7 @@ def _is_link_root(target: Path) -> bool:
 
 
 def _tier_blob_digest(target: Path) -> str | None:
-    """The digest of `target` when it sits under the hub tier's `objects/`."""
+    """Return the digest of `target` when it sits under the hub tier's `objects/`."""
     objects = (Path(tier_root(str(store_dir()))) / "objects").resolve()
     return target.name if target.parent.parent == objects else None
 
@@ -116,8 +119,10 @@ _tier_fetcher: Callable[[str, int | None], Path] | None = None
 
 
 def register_tier_fetcher(fetch: Callable[[str, int | None], Path]) -> None:
-    """Install the function that downloads a missing tier blob, set by the service
-    layer, which this package may not import."""
+    """Install the function that downloads a missing tier blob.
+
+    It is set by the service layer, which this package may not import.
+    """
     global _tier_fetcher  # noqa: PLW0603
     _tier_fetcher = fetch
 
@@ -133,7 +138,9 @@ def visible_stat(
     target: Path,
     walk_entries: Callable[[], dict[str, list[Any]]] | None = None,
 ) -> tuple[int, int]:
-    """The (size, mtime_ns) of a resolved file, from the walk state for a lazy blob.
+    """Return the (size, mtime_ns) of a resolved file.
+
+    A lazy blob's comes from the walk state.
 
     `walk_entries` supplies the walk state's entries, so a caller resolving many
     files parses it once; without it each lazy blob reads it from disk. A cached entry
@@ -178,8 +185,10 @@ def _resolve_guest_target(leaf: Path, raw_target: str) -> Path:
 
 
 def _is_pseudo_symlink_terminus(path: Path) -> bool:
-    """Whether `path` is a plain existing file, so a pseudo-symlink resolves at most one
-    hop."""
+    """Return whether `path` is a plain existing file.
+
+    So a pseudo-symlink resolves at most one hop.
+    """
     if not path.is_file():
         return False
     return guest_symlink_target(path) is None
@@ -188,8 +197,10 @@ def _is_pseudo_symlink_terminus(path: Path) -> bool:
 def _resolve_pseudo_symlink(
     root: Path, leaf: Path, raw_target: str, *, must_exist: bool
 ) -> Path:
-    """Resolve a guest-written pseudo-symlink at leaf to its target, under the same
-    containments as a real link."""
+    """Resolve a guest-written pseudo-symlink at leaf to its target.
+
+    It is under the same containments as a real link.
+    """
     target = _resolve_guest_target(leaf, raw_target)
     if _is_link_root(target):
         if must_exist and not _is_pseudo_symlink_terminus(target):
@@ -267,8 +278,9 @@ def resolve_visible(
 
 
 def _entry_size(root: Path, child: os.DirEntry[str]) -> int:
-    """A listed file's apparent size, following a pseudo-symlink through the same
-    containment.
+    """Return a listed file's apparent size.
+
+    It follows a pseudo-symlink through the same containment.
 
     Returns `0` when containment refuses, so a listing is no metadata oracle.
     """
@@ -292,8 +304,9 @@ def dangling_tier_link(leaf: Path) -> bool:
 
 
 def list_workdir(project: Project, rel_path: str = "") -> list[WorkdirEntry]:
-    """The direct children of one workdir directory, dirs first, with dot-prefixed names
-    hidden.
+    """Return the direct children of one workdir directory, dirs first.
+
+    Dot-prefixed names are hidden.
 
     Children are keyed on the request path, since a `directory()` cache hit resolves
     outside root.
@@ -336,7 +349,9 @@ def list_workdir(project: Project, rel_path: str = "") -> list[WorkdirEntry]:
 def walk_visible(
     project: Project, rel_dir: str, *, fetch: bool = True
 ) -> list[tuple[str, Path]]:
-    """The visible files beneath a workdir directory, as (path relative to it, target).
+    """Return the visible files beneath a workdir directory.
+
+    Each is a (path relative to it, target) pair.
 
     A lazy tier blob is downloaded, for the archive that reads it; with `fetch=False`
     it is kept as its dangling target.
@@ -383,8 +398,10 @@ def walk_visible(
 def resolve_workdir_file(
     project: Project, rel_path: str, *, fetch: bool = True
 ) -> Path:
-    """Resolve a key to an existing file inside the workdir, fetching a lazy blob unless
-    `fetch` is False."""
+    """Resolve a key to an existing file inside the workdir.
+
+    A lazy blob is fetched unless `fetch` is False.
+    """
     return resolve_visible(project, rel_path, must_exist=True, fetch=fetch)
 
 

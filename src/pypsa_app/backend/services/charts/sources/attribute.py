@@ -39,8 +39,9 @@ def _reduce_over_horizon(
     *,
     how: Literal["sum", "mean"],
 ) -> list[float | None]:
-    """One value per column of `step_values`, exact at any bucketing: sum of sums,
-    or the weighted mean of covered buckets.
+    """Return one value per column of `step_values`, exact at any bucketing.
+
+    That is the sum of sums, or the weighted mean of covered buckets.
     """
     if not step_values:
         return []
@@ -139,9 +140,10 @@ def _resolve_step(reader: RecordReader, step: Step | None) -> Step:
 def _step_typing(
     steps: Sequence[Any], *, is_datetime: bool
 ) -> Callable[[pd.Series], pd.Series]:
-    """The conversion of step labels to timestamps, or to numbers when every
-    step of the full order is one, decided once so a frame and the order it
-    is drawn against can never disagree on the type.
+    """Return the conversion of step labels to timestamps, or to numbers.
+
+    Numbers are used when every step of the full order is one, decided once so a frame
+    and the order it is drawn against can never disagree on the type.
     """
 
     def to_datetime(column: pd.Series) -> pd.Series:
@@ -210,7 +212,7 @@ def _time_frame(
 def _attribute_frame(
     reader: RecordReader, params: AttributeQuery, form: str
 ) -> tuple[pd.DataFrame, Encoding, str | None]:
-    """The frame, its encoding and its unit."""
+    """Return the frame, its encoding and its unit."""
     resolved = reader.resolve_attribute(params.component, params.attribute)
     if resolved.dtype == "categorical":
         msg = f"categorical attribute '{params.attribute}' cannot be charted"
@@ -248,11 +250,11 @@ class AttributeSource:
         return ChartPayload(data=table_data(frame, enc), unit=unit)
 
     def title(self, definition: AttributeChart) -> str:
-        """The generic subject and form title."""
+        """Return the generic subject and form title."""
         return default_title(definition)
 
     def lint(self, definition: AttributeChart, payload: ChartPayload) -> ChartLint:
-        """What the payload draws, counted as its kind."""
+        """Return what the payload draws, counted as its kind."""
         return table_lint(payload, named=definition.form != "heatmap")
 
     def check(self, definition: AttributeChart) -> None:

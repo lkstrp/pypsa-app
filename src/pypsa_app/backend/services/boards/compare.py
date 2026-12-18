@@ -105,7 +105,7 @@ def _label(cand: _Candidate, *, scenarios: bool, horizons: bool) -> str:
 
 
 def run_members(db: Session, project: Project, run: Run) -> list[ComparedMember]:
-    """The records a run's comparison draws, named and ordered."""
+    """Return the records a run's comparison draws, named and ordered."""
     candidates = _candidates(project, run)
     matched = _matched(run, candidates)
     if matched:

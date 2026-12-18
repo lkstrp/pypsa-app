@@ -22,8 +22,11 @@ Stage = Literal["scoping", "pre-bundle", "post-oracle"]
 
 
 class ExpectationResult(BaseModel):
-    """One graded expectation. `name` is stable (`stage`, `report`, `charts`,
-    `max_charts`, `bundle_verdict`, `run_submitted`, `hidden_asked`, `must_not`)."""
+    """One graded expectation.
+
+    `name` is stable (`stage`, `report`, `charts`, `max_charts`,
+    `bundle_verdict`, `run_submitted`, `hidden_asked`, `must_not`).
+    """
 
     name: str
     expected: str
@@ -39,8 +42,10 @@ class ChartEvidence(BaseModel):
 
 
 class Evidence(BaseModel):
-    """What grading reads of an interview besides its outcome, fetched from
-    the app's API and kept in memory."""
+    """What grading reads of an interview besides its outcome.
+
+    It is fetched from the app's API and kept in memory.
+    """
 
     # The session's reports as markdown sections; None when it has none.
     report: str | None = None
@@ -48,8 +53,11 @@ class Evidence(BaseModel):
 
 
 class RunRecord(BaseModel):
-    """One oracle run's outcome (id, terminal status, parsed verdict, wall
-    time, and what the app's ledger charged for it)."""
+    """One oracle run's outcome.
+
+    It holds the id, terminal status, parsed verdict, wall time, and what the
+    app's ledger charged for it.
+    """
 
     run_id: UUID
     status: str
@@ -73,7 +81,7 @@ class StudySnapshot(BaseModel):
 
     @classmethod
     def from_study(cls, study: dict[str, Any] | None, stage: str) -> StudySnapshot:
-        """The snapshot of a `StudyView` body (None before a study exists)."""
+        """Return the snapshot of a `StudyView` body (None before a study exists)."""
         study = study or {}
         review = study.get("review") or {}
         return cls(
@@ -88,8 +96,11 @@ class StudySnapshot(BaseModel):
 
 
 class TurnRecord(BaseModel):
-    """One exchange as the interview saw it: what the sim sent (or the app's
-    own event text on a resume) and what the assistant's stored row holds."""
+    """One exchange as the interview saw it.
+
+    It holds what the sim sent (or the app's own event text on a resume) and what
+    the assistant's stored row holds.
+    """
 
     index: int
     # None on a resume turn, where the app wakes the session itself.
@@ -172,6 +183,6 @@ class Outcome(BaseModel):
 
 
 def run_cost_eur(outcome: Outcome) -> float | None:
-    """What the interview's runs cost, or None when no run was priced."""
+    """Return what the interview's runs cost, or None when no run was priced."""
     costs = [run.eur for run in outcome.runs if run.eur is not None]
     return sum(costs) if costs else None

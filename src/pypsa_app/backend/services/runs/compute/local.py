@@ -23,7 +23,7 @@ APP_ENV_PREFIXES = (ENV_PREFIX,)
 def build_local_exec(
     settings: Settings, environ: Mapping[str, str] | None = None
 ) -> LocalExec:
-    """A `LocalExec` over `environ` minus `PYPSA_APP_*` and secret suffixes.
+    """Return a `LocalExec` over `environ` minus `PYPSA_APP_*` and secret suffixes.
 
     `environ` defaults to `os.environ`.
     """

@@ -1,5 +1,6 @@
-"""The worker loop that claims jobs, runs each in a child process or in-loop task and
-keeps the leases alive.
+"""The worker loop that claims jobs.
+
+It runs each in a child process or in-loop task and keeps the leases alive.
 
 ``run``, ``clone``, ``settle`` and ``reconcile`` jobs run in a child process.
 ``turn``, ``delivery`` and ``callback`` jobs (``INLOOP_KINDS``) run as an asyncio task
@@ -82,7 +83,10 @@ LeaseState = Literal["ok", "cancel", "done", "lost"]
 
 
 async def spawn_child(job: Job) -> ChildProcess:
-    """The default spawner: ``python -m pypsa_app.worker.child <kind> <ref_id>``."""
+    """Return the default spawner.
+
+    ``python -m pypsa_app.worker.child <kind> <ref_id>``.
+    """
     return await spawn_service(
         [sys.executable, "-m", "pypsa_app.worker.child", job.kind, str(job.ref_id)],
         env={},
@@ -329,7 +333,7 @@ class Worker:
 
     @staticmethod
     def _open_job(held: _Held | _TaskHeld) -> Job | None:
-        """The open job row, detached, or None when the job is done."""
+        """Return the open job row, detached, or None when the job is done."""
         with new_session() as db:
             job = queue.open_job(db, held.kind, held.ref_id)
             if job is not None:

@@ -76,7 +76,10 @@ def tool[F: Callable[..., Any]](
 
 
 def of(tool_def: ToolDefinition) -> Effects:
-    """The effects declared on a tool definition, `RuntimeError` if it has none."""
+    """Return the effects declared on a tool definition.
+
+    `RuntimeError` if it has none.
+    """
     metadata = tool_def.metadata
     if metadata is None or "touches" not in metadata:
         msg = f"tool {tool_def.name!r} declares no effects"

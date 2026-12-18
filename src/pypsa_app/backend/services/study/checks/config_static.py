@@ -1,5 +1,6 @@
-"""The config-static check: does a bundle's config surface exist, type-check, and
-get read by the model?
+"""The config-static check.
+
+Does a bundle's config surface exist, type-check, and get read by the model?
 
 Pure over what the caller loaded: the workflow's config schema, its default
 config and a consumer index. Each change's dotted key must exist, the new value's
@@ -56,8 +57,11 @@ def type_compatible(default: Any, value: Any) -> bool:
 
 
 def _resolve_ref(schema: dict[str, Any], node: Any) -> dict[str, Any] | None:
-    """The node with its local `$ref` chain followed, or None when it is not
-    a schema object or the ref does not resolve."""
+    """Return the node with its local `$ref` chain followed.
+
+    The result is None when it is not a schema object or the ref does not
+    resolve.
+    """
     for _ in range(32):
         if not isinstance(node, dict):
             return None
@@ -74,8 +78,10 @@ def _resolve_ref(schema: dict[str, Any], node: Any) -> dict[str, Any] | None:
 
 
 def _branches(schema: dict[str, Any], node: dict[str, Any]) -> list[dict[str, Any]]:
-    """The node plus its anyOf/oneOf alternatives, refs resolved, nested
-    alternatives flattened."""
+    """Return the node plus its anyOf/oneOf alternatives.
+
+    Refs are resolved and nested alternatives flattened.
+    """
     out = [node]
     for alt in node.get("anyOf") or node.get("oneOf") or []:
         resolved = _resolve_ref(schema, alt)
@@ -91,7 +97,7 @@ def _child_node(
     dotted: str,
     default_cfg: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
-    """The node one segment of the dotted key lands on under one branch."""
+    """Return the node one segment of the dotted key lands on under one branch."""
     props = branch.get("properties")
     extra = branch.get("additionalProperties")
     if isinstance(props, dict) and part in props:
@@ -110,7 +116,7 @@ def schema_nodes(
     dotted: str,
     default_cfg: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """The schema nodes a dotted key lands on, empty when not admitted.
+    """Return the schema nodes a dotted key lands on, empty when not admitted.
 
     An `additionalProperties: true` block that also names properties admits
     only a key whose full dotted path is in the default config, and returns
@@ -208,7 +214,7 @@ def _check_key(
     schema: dict[str, Any] | None,
     verdict: Verdict,
 ) -> None:
-    """The key exists and its value fits.
+    """Check that the key exists and its value fits.
 
     The schema decides existence, except that under named properties beside
     `additionalProperties: true` the default config decides too. Without a
@@ -255,8 +261,11 @@ def check_config_static(
     default_cfg: dict[str, Any] | None,
     consumers: ConsumerIndex | None,
 ) -> Verdict:
-    """Validate the changes' config surface. Pure: changes and what the caller
-    loaded in, verdict out. `consumers=None` means no model checkout."""
+    """Validate the changes' config surface.
+
+    Pure: changes and what the caller loaded in, verdict out. `consumers=None`
+    means no model checkout.
+    """
     verdict = Verdict(checker="config-static")
     for index, change in enumerate(changes):
         addr = f"changes/{index}"

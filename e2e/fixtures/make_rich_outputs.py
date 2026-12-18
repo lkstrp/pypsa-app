@@ -89,7 +89,7 @@ _RANDOM_ID = re.compile(
 
 
 def pin_ids(path: Path) -> None:
-    """Number per-run uuids in first-seen order so regenerating is reproducible."""
+    """Pin per-run uuids to first-seen order so regenerating is reproducible."""
     html = path.read_text()
     seen: dict[str, str] = {}
 

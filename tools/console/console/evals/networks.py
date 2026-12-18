@@ -20,7 +20,7 @@ PIN_FILE = Path("tests/fixtures/networks/remote.toml")
 
 
 def load_pins(app_repo: Path) -> dict[str, dict[str, str]]:
-    """The pin table of `app_repo`, empty when the repo has no pin file."""
+    """Return the pin table of `app_repo`, empty when the repo has no pin file."""
     pin_file = app_repo / PIN_FILE
     if not pin_file.is_file():
         return {}
@@ -46,7 +46,9 @@ def _check(path: Path, pin: dict[str, str]) -> None:
 
 
 def fetch_network(key: str, pin: dict[str, str], cache_dir: Path) -> Path:
-    """The cached `<key>-<sha256 prefix>.nc`, downloaded and hash-checked on first use.
+    """Return the cached `<key>-<sha256 prefix>.nc`.
+
+    It is downloaded and hash-checked on first use.
 
     Renamed into place only once its sha256 matches, so no worker sees a partial file.
     """

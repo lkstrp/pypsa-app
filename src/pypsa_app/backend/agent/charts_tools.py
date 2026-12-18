@@ -47,13 +47,15 @@ toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="charts", max_retries=3)
 
 
 def available(deps: TurnDeps) -> bool:
-    """The chart tools show on every turn."""
+    """Show the chart tools on every turn."""
     del deps
     return True
 
 
 def catalog() -> str:
-    """The chart catalog: one block per variant, then the limits every chart keeps.
+    """Return the chart catalog: one block per variant.
+
+    Then come the limits every chart keeps.
 
     A block is `source: DESCRIPTION` with the networks bound, then one
     `- form: description` line per form flagged `needs time` and `facets`.
@@ -121,7 +123,10 @@ _FILE_HINTS = {
 
 
 def _file_state_result(refusal: CallRefusal) -> dict[str, Any]:
-    """The result for an input file the hub cannot serve yet, with the next step."""
+    """Return the result for an input file the hub cannot serve yet.
+
+    It comes with the next step.
+    """
     state = refusal.body["state"]
     path = refusal.body["path"]
     hint = _FILE_HINTS.get(state, "The file is unavailable; explain that to the user.")
@@ -132,8 +137,9 @@ def _file_state_result(refusal: CallRefusal) -> dict[str, Any]:
 async def create_chart(
     ctx: RunContext[TurnDeps], definition: ChartDefinition
 ) -> dict[str, Any]:
-    """Validate and render a chart from its definition: a source, its form, its
-    query and the networks it draws.
+    """Validate and render a chart from its definition.
+
+    A definition is a source, its form, its query and the networks it draws.
 
     `networks` are record paths from list_networks, in the order the chart
     draws them. `form` defaults to the source's own. A refusal names the field
@@ -292,8 +298,9 @@ async def place_charts(
 
 @effects.tool(toolset, touches=frozenset())
 async def read_chart(ctx: RunContext[TurnDeps], ref: ChartRef) -> dict[str, Any]:
-    """Read back the definition of a chart already drawn, to change one thing
-    and keep the rest.
+    """Read back the definition of a chart already drawn.
+
+    Use it to change one thing and keep the rest.
 
     `ref` names the chart by its surface. `{"surface": "chat", "chart": <chart_id>}`
     is a chart of this chat, by the `chart_id` its create_chart result carried.

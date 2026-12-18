@@ -45,7 +45,7 @@ _NULLABLE = frozenset(
 
 
 def is_all(value: Any) -> bool:
-    """True when a frame key is settled to the model's whole default set."""
+    """Return True when a frame key is settled to the model's whole default set."""
     return bool(value == ALL)
 
 
@@ -257,7 +257,7 @@ def _required_from(key: KeySpec, profile: WorkflowProfile | None) -> Stage | Non
 
 
 def required_keys(profile: WorkflowProfile | None) -> tuple[str, ...]:
-    """The key ids due before the bundle, in vocabulary order."""
+    """Return the key ids due before the bundle, in vocabulary order."""
     return tuple(key.id for key in KEYS if _required_from(key, profile) == "pre-bundle")
 
 
@@ -315,14 +315,14 @@ def _shape_error_list_str(value: Any, spec: KeySpec) -> str | None:
 
 
 def _shape_error_list_str_or_null(value: Any, spec: KeySpec) -> str | None:
-    """null (the study hinges on no carrier in particular) or a list of strings."""
+    """Null (the study hinges on no carrier in particular) or a list of strings."""
     if value is None:
         return None
     return _shape_error_list_str(value, spec)
 
 
 def _shape_error_all_or_list_str(value: Any, spec: KeySpec) -> str | None:
-    """The literal "all" (the model's whole default set) or a list of strings."""
+    """Return the literal "all" (the model's whole default set) or a list of strings."""
     if is_all(value):
         return None
     if isinstance(value, str):
@@ -585,7 +585,7 @@ def _check_cross_keys(
 def entry_error(
     key: str, entry: Mapping[str, Any], profile: WorkflowProfile | None
 ) -> list[Finding]:
-    """The findings one entry earns on its own, empty when it is legal."""
+    """Return the findings one entry earns on its own, empty when it is legal."""
     verdict = Verdict(checker="specs")
     vocab = {k.id: key_for_profile(k, profile) for k in KEYS}
     _check_entries({key: dict(entry)}, vocab, verdict)
@@ -628,7 +628,7 @@ def _settled_line(key: str, entry: Mapping[str, Any]) -> str:
 
 
 def specs_block(specs: Mapping[str, Any], profile: WorkflowProfile | None) -> str:
-    """The prompt block: the key vocabulary, then the settled entries."""
+    """Return the prompt block: the key vocabulary, then the settled entries."""
     lines = [_vocabulary_line(key, profile) for key in KEYS]
     if specs:
         lines += ["Settled:", *(_settled_line(k, e) for k, e in specs.items())]

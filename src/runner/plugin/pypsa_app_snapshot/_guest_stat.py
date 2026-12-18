@@ -1,5 +1,7 @@
-"""Decode guest-written pseudo-symlinks, regular files carrying the
-`user.msb.override_stat` xattr."""
+"""Decode guest-written pseudo-symlinks.
+
+These are regular files carrying the `user.msb.override_stat` xattr.
+"""
 
 from __future__ import annotations
 
@@ -44,8 +46,11 @@ def _decode_guest_stat(raw: bytes) -> GuestStat | None:
 
 
 def read_guest_stat_strict(path: Path) -> GuestStat | None:
-    """The guest-supplied stat recorded on `path`, `None` when it carries none, is
-    gone, or off Linux. Any other `OSError` propagates."""
+    """Return the guest-supplied stat recorded on `path`.
+
+    The result is `None` when it carries none, is gone, or off Linux. Any other
+    `OSError` propagates.
+    """
     if sys.platform != "linux":
         return None
     try:
@@ -58,8 +63,10 @@ def read_guest_stat_strict(path: Path) -> GuestStat | None:
 
 
 def read_guest_stat(path: Path) -> GuestStat | None:
-    """The guest-supplied stat recorded on `path`, `None` when it carries none, cannot
-    be read, or off Linux."""
+    """Return the guest-supplied stat recorded on `path`.
+
+    The result is `None` when it carries none, cannot be read, or off Linux.
+    """
     try:
         return read_guest_stat_strict(path)
     except OSError:
@@ -67,15 +74,19 @@ def read_guest_stat(path: Path) -> GuestStat | None:
 
 
 def _decode_symlink_target(raw: bytes) -> str | None:
-    """Decode a pseudo-symlink's file content to its target, `None` for text with a
-    NUL."""
+    """Decode a pseudo-symlink's file content to its target.
+
+    The result is `None` for text with a NUL.
+    """
     text = raw[:MAX_TARGET_BYTES].decode("utf-8", errors="replace").strip()
     return None if "\x00" in text else text
 
 
 def guest_symlink_target(path: Path) -> str | None:
-    """The pseudo-symlink target recorded at `path`, `None` when it is not one or cannot
-    decode."""
+    """Return the pseudo-symlink target recorded at `path`.
+
+    The result is `None` when it is not one or cannot decode.
+    """
     try:
         leaf_stat = path.lstat()
     except OSError:
@@ -93,8 +104,9 @@ def guest_symlink_target(path: Path) -> str | None:
 
 
 def raw_link_target(path: Path, leaf_stat: os.stat_result | None = None) -> str | None:
-    """The target text of a symlink or of a microvm guest's pseudo-symlink at `path`,
-    `None` for anything else, including a path that vanished.
+    """Return the target text of a symlink or microvm-guest pseudo-symlink at `path`.
+
+    The result is `None` for anything else, including a path that vanished.
 
     `leaf_stat` is the caller's `lstat` of `path`, taken here when not given. Only a
     file small enough to hold a target is checked for the guest-stat xattr. Any

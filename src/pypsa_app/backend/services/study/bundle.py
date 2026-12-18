@@ -1,5 +1,7 @@
-"""The bundle gate's pure merge: cross-field, config-static, citation and
-reference checks."""
+"""The bundle gate's pure merge.
+
+It merges the cross-field, config-static, citation and reference checks.
+"""
 
 from collections.abc import Callable, Collection, Mapping
 from typing import Any

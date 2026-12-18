@@ -112,7 +112,7 @@ class ExecHostSettings(BaseSettings):
         return value
 
     def runner_config(self, vm: VmSettings) -> RunnerConfig:
-        """The `RunnerConfig` for this host."""
+        """Return the `RunnerConfig` for this host."""
         return RunnerConfig(
             local_runtime=self.runtime,
             default_snakemake_args=list(DEFAULT_SNAKEMAKE_ARGS),

@@ -43,7 +43,7 @@ _WKT_COLUMNS = ("wkt", "geometry")
 
 
 def local_path(locals_: Mapping[str, Path], file: str) -> Path:
-    """The resolved path of the project-relative `file`."""
+    """Return the resolved path of the project-relative `file`."""
     key = PurePosixPath(file).as_posix()
     try:
         return locals_[key]
@@ -54,7 +54,7 @@ def local_path(locals_: Mapping[str, Path], file: str) -> Path:
 
 @contextmanager
 def open_dataset(path: Path, name: str | None = None) -> Generator[xr.Dataset]:
-    """The NetCDF file at `path`, opened lazily under the HDF5 lock.
+    """Return the NetCDF file at `path`, opened lazily under the HDF5 lock.
 
     `name` is the workdir path a failure names, as `path` may be a store copy
     named by its hash. Select and `.load()` what is needed inside the block: the
@@ -74,7 +74,7 @@ def open_dataset(path: Path, name: str | None = None) -> Generator[xr.Dataset]:
 def open_raster(
     path: Path, name: str | None = None
 ) -> Generator[rasterio.DatasetReader]:
-    """The GeoTIFF at `path`, open for the block; `name` as for `open_dataset`.
+    """Return the GeoTIFF at `path`, open for the block; `name` as for `open_dataset`.
 
     The driver is pinned to GTiff so a file cannot pull in other files, as a VRT
     saved under a .tif name would. Sibling files (.ovr, .msk, .aux.xml) are
@@ -107,7 +107,7 @@ def _is_laea_europe(crs: rasterio.crs.CRS) -> bool:
 def raster_crs(
     src: rasterio.DatasetReader, name: str | None = None
 ) -> rasterio.crs.CRS:
-    """The CRS of the open GeoTIFF `src`.
+    """Return the CRS of the open GeoTIFF `src`.
 
     A code-less Lambert azimuthal equal area CRS with the parameters of EPSG:3035
     is returned as EPSG:3035, which pyproj can read where it cannot read the
@@ -125,7 +125,7 @@ def raster_crs(
 
 
 def read_frame(path: Path, name: str | None = None) -> pd.DataFrame:
-    """The CSV at `path` as a frame; `name` as for `open_dataset`."""
+    """Return the CSV at `path` as a frame; `name` as for `open_dataset`."""
     try:
         return pd.read_csv(path)
     except Exception as exc:
@@ -224,7 +224,7 @@ def read_vector(
 
 
 def apply_filters(frame: pd.DataFrame, filters: Filters) -> pd.DataFrame:
-    """The rows whose column equals a filter value, or is one of a list."""
+    """Return the rows whose column equals a filter value, or is one of a list."""
     for column, wanted in filters.items():
         need(frame, column)
         values = wanted if isinstance(wanted, list) else [wanted]

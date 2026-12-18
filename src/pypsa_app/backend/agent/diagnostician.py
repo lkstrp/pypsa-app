@@ -49,7 +49,7 @@ diagnostician_toolset: FunctionToolset[SubagentDeps] = FunctionToolset(
 async def get_run_status(
     ctx: RunContext[SubagentDeps], run_id: str, job: int | None = None
 ) -> dict[str, Any]:
-    """A run's status, error and failed jobs with their tracebacks.
+    """Return a run's status, error and failed jobs with their tracebacks.
 
     `job` (a snakemake job id) adds `job_log`, that job's console lines.
     """

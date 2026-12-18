@@ -43,8 +43,10 @@ logger = logging.getLogger(__name__)
 
 
 async def stop_job(run_id: uuid.UUID, *, retired: bool = False) -> None:
-    """Ask the run's compute backend to cancel and stop its job, best-effort and never
-    raising, a no-op when the row, project or backend row is gone or unusable.
+    """Ask the run's compute backend to cancel and stop its job.
+
+    This is best-effort and never raises, a no-op when the row, project or backend row
+    is gone or unusable.
 
     Callers await it inline. A cancelled run's durable stop is the ``stop`` job.
 
@@ -69,9 +71,10 @@ async def stop_job(run_id: uuid.UUID, *, retired: bool = False) -> None:
 
 
 async def _backend_delete(run_id: uuid.UUID, target: _Target | None) -> None:
-    """Ask the run's compute backend to remove its job, a job already gone counting
-    as removed and a backend that no longer resolves being skipped, since no retry
-    could reach it.
+    """Ask the run's compute backend to remove its job.
+
+    A job already gone counts as removed and a backend that no longer resolves is
+    skipped, since no retry could reach it.
 
     Raises:
         UnavailableError: The backend could not remove the job.
@@ -161,8 +164,10 @@ def cancel_session_run(
 
 
 def _settle_for_delete(db: Session, run: Run) -> _Target | None:
-    """The DB half before the backend call: settle an active run CANCELLED, revoke
-    its store token and load the backend and workdir.
+    """Return the DB half before the backend call.
+
+    It settles an active run CANCELLED, revokes its store token and loads the backend
+    and workdir.
 
     The token goes first, so a row kept for a retried delete grants no store writes.
     The CANCELLED callback is in the outbox once this commits.
@@ -219,16 +224,19 @@ async def _delete_run(db: Session, run: Run, *, force: bool) -> MessageResponse:
 
 
 async def delete_run(db: Session, access: Access, run: Run) -> MessageResponse:
-    """`_delete_run` for an editor of the run's project, refused while the backend
-    cannot remove the job.
+    """Run `_delete_run` for an editor of the run's project.
+
+    It is refused while the backend cannot remove the job.
     """
     require(access, ProjectRole.EDITOR)
     return await _delete_run(db, run, force=False)
 
 
 async def admin_delete_run(db: Session, admin: User, run: Run) -> MessageResponse:
-    """Delete any run on an admin's behalf, even when its backend cannot remove the
-    job; the route's access ladder audited it.
+    """Delete any run on an admin's behalf.
+
+    This works even when its backend cannot remove the job; the route's access ladder
+    audited it.
     """
     run_id = run.id
     response = await _delete_run(db, run, force=True)

@@ -38,8 +38,11 @@ class SourceTelemetry(BaseModel):
 
 
 class Connections(BaseModel):
-    """`app_version` and `admin` are None when the app could not answer, with
-    the reason in `app_error`."""
+    """Reachability of the app and its sources.
+
+    `app_version` and `admin` are None when the app could not answer, with
+    the reason in `app_error`.
+    """
 
     app_url: str
     app_version: str | None = None
@@ -72,8 +75,11 @@ def _has_content(value: Any) -> bool:
 
 
 def telemetry_level(spans: list[SpanRecord]) -> TelemetryLevel:
-    """`content` when any span's messages carry the conversation itself, else
-    `metadata`."""
+    """Return the telemetry level the spans carry.
+
+    `content` when any span's messages carry the conversation itself, else
+    `metadata`.
+    """
     for span in spans:
         if any(_has_content(span.attributes.get(n)) for n in _MESSAGE_ATTRIBUTES):
             return "content"

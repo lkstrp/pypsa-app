@@ -241,7 +241,10 @@ def _finish(
 
 
 def metric_unit(query: StatisticsQuery, reader: RecordReader) -> str | None:
-    """The unit `query` would report over `reader`, without computing the frame."""
+    """Return the unit `query` would report over `reader`.
+
+    The frame is not computed.
+    """
     spec = _spec_of(query)
     # Unit callables read only the query and `stat_buses`, so no `stat_ports`.
     _create_buses(reader)

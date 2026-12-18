@@ -36,8 +36,10 @@ logger = logging.getLogger(__name__)
 
 
 async def _attempt(spec: RunSpec) -> bool:
-    """Cancel the job and meter it, True once the stop is confirmed and its final
-    sample recorded."""
+    """Cancel the job and meter it.
+
+    Return True once the stop is confirmed and its final sample recorded.
+    """
     backend = _resolve_backend(spec.backend_id)
     try:
         stopped = await _best_effort_cancel(spec, backend)
@@ -98,8 +100,10 @@ def _outcome(run_id: uuid.UUID) -> int:
 
 
 def entry(run_id: uuid.UUID) -> int:
-    """Retry the run's cancel and close the job once it is confirmed, returning
-    settled or failed."""
+    """Retry the run's cancel and close the job once it is confirmed.
+
+    Return settled or failed.
+    """
     try:
         return _outcome(run_id)
     except Exception:

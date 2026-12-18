@@ -181,7 +181,7 @@ type _LiveFrame = TextDeltaFrame | PartFrame | ToolResultFrame
 
 
 def place(parts: Sequence[MessagePart], part: MessagePart) -> int:
-    """The index ``part`` takes, its identity twin's or else the end.
+    """Return the index ``part`` takes, its identity twin's or else the end.
 
     A turn's layout part carries the whole plan so far, so a message keeps one.
     """
@@ -541,7 +541,7 @@ class TurnSink:
         outcome: Outcome | None,
         last_id: str | None,
     ) -> list[WireFrame] | None:
-        """The locked transaction of one flush, then the frames it made true.
+        """Return the locked transaction of one flush, then the frames it made true.
 
         None when the row is gone or settled elsewhere.
         """

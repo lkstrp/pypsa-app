@@ -21,7 +21,7 @@ __all__ = [
 
 
 def compute_backend_for(row: ComputeBackendRow) -> ComputeBackend:
-    """The `ComputeBackend` for a row, built by its kind.
+    """Return the `ComputeBackend` for a row, built by its kind.
 
     A file-configured kind reads its settings from the backends file entry of
     the row's name, any other kind uses its default settings.
@@ -45,7 +45,7 @@ resolver: Holder[BackendResolver] = Holder(lambda: compute_backend_for)
 def resolve_backend(
     row: ComputeBackendRow, *, include_inactive: bool = False
 ) -> ComputeBackend:
-    """The `ComputeBackend` for a row through the installed resolver.
+    """Return the `ComputeBackend` for a row through the installed resolver.
 
     An inactive row is refused unless `include_inactive`.
     """

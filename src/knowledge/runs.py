@@ -103,7 +103,7 @@ class ConfigEntry(_Card):
         return self
 
     def resolved(self, parent: "ConfigEntry") -> "ConfigEntry":
-        """This variation with the fields it leaves None taken from `parent`."""
+        """Return this variation with the fields it leaves None taken from `parent`."""
         fields = {
             name: getattr(parent, name)
             for name in _INHERITED
@@ -152,7 +152,10 @@ class RunEntry(_Card):
 
 
 def config_status(runs: list[RunEntry]) -> ConfigStatus:
-    """A config's status from its runs: solved if any is, proposed without runs."""
+    """Return a config's status from its runs.
+
+    It is solved if any run is, proposed without runs.
+    """
     statuses = {run.status for run in runs}
     for status in ("solved", "solving"):
         if status in statuses:
@@ -161,8 +164,10 @@ def config_status(runs: list[RunEntry]) -> ConfigStatus:
 
 
 def solved_files(root: Path, run: str) -> list[RunFile]:
-    """The `RunFile` of each `results/<run>/networks/solved_<year>.nc` under
-    `root`, by horizon, hashed from the bytes as stored."""
+    """Return the `RunFile` of each `results/<run>/networks/solved_<year>.nc`.
+
+    The files are those under `root`, by horizon, hashed from the bytes as stored.
+    """
     networks = root / "results" / run / "networks"
     found: list[RunFile] = []
     for path in sorted(networks.glob("solved_*.nc")):
@@ -185,7 +190,7 @@ def solved_files(root: Path, run: str) -> list[RunFile]:
 
 
 def files_block(files: list[RunFile]) -> str:
-    """The `files:` YAML block of a run entry."""
+    """Return the `files:` YAML block of a run entry."""
     rows = [f.model_dump(exclude_none=True) for f in files]
     return yaml.safe_dump({"files": rows}, sort_keys=False)
 

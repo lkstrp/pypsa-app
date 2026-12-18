@@ -64,7 +64,7 @@ STAT_PRICE = "stat_price"
 
 
 def _price_view(ctx: Computation) -> str:
-    """The `stat_price` view: every bus price, its scenario never shared (NULL).
+    """Return the `stat_price` view: every bus price, its scenario never shared (NULL).
 
     A price row shared by every scenario is crossed with the scenario list, as
     an `OR` in the join condition makes DuckDB plan a nested loop.
@@ -103,7 +103,7 @@ def _same_period_scenario(ctx: Computation, left: str, right: str) -> str:
 
 
 def _revenue_pieces(ctx: Computation) -> list[str]:
-    """The priced dispatch of every asset port, as one relation.
+    """Return the priced dispatch of every asset port, as one relation.
 
     The ports are unioned first and the price joined once over the port number,
     since a join per port type would probe the whole price series each time.
@@ -139,7 +139,7 @@ def revenue(ctx: Computation) -> pd.DataFrame:
 
 
 def _denominator_query(ctx: Computation) -> StatisticsQuery:
-    """The query pypsa forces on the market value's denominator."""
+    """Return the query pypsa forces on the market value's denominator."""
     filters = ctx.query.filters.model_copy(update={"at_port": [0], "bus_carrier": None})
     groupby = False if ctx.groupby is None else list(ctx.groupby)
     return ctx.query.model_copy(update={"filters": filters, "groupby": groupby})
@@ -178,7 +178,7 @@ def market_value(ctx: Computation) -> pd.DataFrame:
 
 
 def market_value_unit(_ctx: Computation) -> str:
-    """pypsa labels a market value per unit of the operational variable."""
+    """PyPSA labels a market value per unit of the operational variable."""
     return "currency / operational unit"
 
 
@@ -334,5 +334,5 @@ def prices(ctx: Computation) -> pd.DataFrame:
 
 
 def prices_unit(_ctx: Computation) -> str:
-    """pypsa labels a price per MWh."""
+    """PyPSA labels a price per MWh."""
     return "currency / MWh"

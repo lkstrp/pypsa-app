@@ -211,9 +211,12 @@ class SlurmSshKind(BackendKind):
         )
 
     def classify_failure(self, log: str, exit_info: Any) -> KindCause:
-        """Slurm's reading of a failed run: kill and scheduler states, kill and
-        infra log patterns, and the verdict line of `exit_info` (a
-        `SchedulerVerdict`, None when the scheduler gave none)."""
+        """Return Slurm's reading of a failed run.
+
+        Covers kill and scheduler states, kill and infra log patterns, and the
+        verdict line of `exit_info` (a `SchedulerVerdict`, None when the
+        scheduler gave none).
+        """
         from pypsa_app.backend.models import (  # noqa: PLC0415 cycle
             RunJobCauseClass,
         )

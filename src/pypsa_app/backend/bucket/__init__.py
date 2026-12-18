@@ -10,12 +10,12 @@ client: Holder[Bucket | None] = Holder(lambda: Bucket.from_settings(settings.cur
 
 
 def bucket() -> Bucket | None:
-    """The process-wide bucket client, None when no bucket is configured."""
+    """Return the process-wide bucket client, None when no bucket is configured."""
     return client.current()
 
 
 def require_bucket() -> Bucket:
-    """The process-wide bucket client, asserting a bucket is configured."""
+    """Return the process-wide bucket client, asserting a bucket is configured."""
     b = bucket()
     assert b is not None, "a bucket is configured"  # noqa: S101
     return b

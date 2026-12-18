@@ -655,7 +655,7 @@ class Knowledge:
         return method, self._section(method, method.section, strict=strict)
 
     def method_script(self, slug: str) -> MethodScript | None:
-        """The program a method card names, `None` when the card names none.
+        """Return the program a method card names, `None` when the card names none.
 
         The file sits beside the general card. Its constants are read from its
         source, never by running it. The name of the quantity extraction is not
@@ -695,7 +695,7 @@ class Knowledge:
         return sorted(cards, key=lambda card: card.id)
 
     def input_files(self) -> list[InputFile]:
-        """The model's input files over every inputs card, sorted by card id."""
+        """Return the model's input files over every inputs card, sorted by card id."""
         files = [file for card in self.input_cards() for file in card.files]
         slugs = [slot.slug for file in files for slot in file.board]
         twice = sorted({slug for slug in slugs if slugs.count(slug) > 1})
@@ -719,7 +719,7 @@ class Knowledge:
         ]
 
     def data_quality(self, iso2: str) -> DataQuality:
-        """A country's scorecard, by case-insensitive ISO2 code."""
+        """Return a country's scorecard, by case-insensitive ISO2 code."""
         code = iso2.strip()
         if len(code) != _ISO2_LENGTH or not code.isalpha():
             msg = (
@@ -769,8 +769,10 @@ class Knowledge:
         return entry.resolved(parent)
 
     def config_mapping(self, slug: str) -> dict[str, Any]:
-        """The config file content of one config: its root's mapping with a
-        variation's changes set on top."""
+        """Return the config file content of one config.
+
+        That is its root's mapping with a variation's changes set on top.
+        """
         from knowledge.runs import ConfigEntry  # noqa: PLC0415
 
         entry = self._entry(ConfigEntry, "configs", self._entry_path("configs", slug))
@@ -811,7 +813,10 @@ class Knowledge:
         return self._entry(RunEntry, "runs", self._entry_path("runs", name))
 
     def quantities(self) -> "list[Quantity]":
-        """The general quantity vocabulary, in file order; empty without a file."""
+        """Return the general quantity vocabulary, in file order.
+
+        It is empty without a file.
+        """
         from knowledge.quantities import QuantityFile  # noqa: PLC0415
 
         path = self.root / "general" / "quantities.yaml"
@@ -821,7 +826,7 @@ class Knowledge:
         return _parse(QuantityFile, doc, "general/quantities").quantities
 
     def recipes(self) -> "list[Recipe]":
-        """The model's recipes, each for a quantity of the vocabulary."""
+        """Return the model's recipes, each for a quantity of the vocabulary."""
         found = self._recipe_file()
         if found is None:
             return []
@@ -846,7 +851,7 @@ class Knowledge:
         return quantity, recipe
 
     def driver(self) -> str:
-        """The model's program that runs recipes over solved files."""
+        """Return the model's program that runs recipes over solved files."""
         found = self._recipe_file()
         if found is None:
             msg = f"{self.model or 'No model'} has no quantity recipes"
@@ -889,7 +894,7 @@ class Knowledge:
         return entry
 
     def context(self) -> list[str]:
-        """The texts of the model's `context/*.md`, in file-name order."""
+        """Return the texts of the model's `context/*.md`, in file-name order."""
         base = self._model_dir("context")
         if base is None:
             return []
@@ -942,7 +947,7 @@ class Knowledge:
         )
 
     def _compose[C: Topic | Carrier | Method](self, cls: type[C], path: Path) -> C:
-        """A general card with the model's twin of it, when there is one."""
+        """Return a general card with the model's twin of it, when there is one."""
         general = self.root / "general" / cls.kind
         rel = path.relative_to(general)
         extra: dict[str, Any] = {}
@@ -999,7 +1004,7 @@ class Knowledge:
         )
 
     def _pointed_card(self, target: str, label: str) -> tuple[str, str]:
-        """The label and text of the model card a pointer at `label` names."""
+        """Return the label and text of the model card a pointer at `label` names."""
         for book in CARRIER_BOOKS:
             path = self._model_dir(Carrier.kind, book, f"{target}.md")
             if path is not None and path.is_file():
@@ -1017,7 +1022,7 @@ class Knowledge:
 
 
 def _pointer(cls: type[Any], text: str, label: str) -> str | None:
-    """The carrier a model carrier card points at with `part_of`, else None."""
+    """Return the carrier a model carrier card points at with `part_of`, else None."""
     if cls is not Carrier:
         return None
     head, lines = _split(text, label, frontmatter=False)
@@ -1031,14 +1036,14 @@ def _pointer(cls: type[Any], text: str, label: str) -> str | None:
 
 
 def _rel(card: Any) -> Path:
-    """The path of a card under a tree's `general/` or `models/<id>/`."""
+    """Return the path of a card under a tree's `general/` or `models/<id>/`."""
     if card.kind == "carriers":
         return Path("carriers", card.book, f"{card.id}.md")
     return Path(card.kind, f"{card.id}.md")
 
 
 def orphan_cards(root: Path, model: str) -> list[str]:
-    """The model's cards with no general twin, as paths under `root`."""
+    """Return the model's cards with no general twin, as paths under `root`."""
     base = root / "models" / model
     return [
         path.relative_to(root).as_posix()
@@ -1049,7 +1054,7 @@ def orphan_cards(root: Path, model: str) -> list[str]:
 
 
 def _join(general: str, model: str) -> str:
-    """The general text, a blank line, then the model text, both verbatim."""
+    """Return the general text, a blank line, then the model text, both verbatim."""
     gap = "\n" if general.endswith("\n") else "\n\n"
     return f"{general}{gap}{model}"
 
@@ -1057,7 +1062,7 @@ def _join(general: str, model: str) -> str:
 def _model_card[C: Topic | Carrier | Method](
     cls: type[C], text: str, label: str
 ) -> tuple[_Card, dict[str, str]]:
-    """A model card's section and its prose by heading."""
+    """Return a model card's section and its prose by heading."""
     head, lines = _split(text, label, frontmatter=False)
     section = _parse(cls.section_type, head, label)
     parsed = _sections(lines, label)
@@ -1066,7 +1071,7 @@ def _model_card[C: Topic | Carrier | Method](
 
 
 def _concept(lines: list[str], label: str) -> str | None:
-    """The text of the one `## Concept` section, None for an empty body."""
+    """Return the text of the one `## Concept` section, None for an empty body."""
     parsed = _sections(lines, label)
     if not parsed:
         return None
@@ -1085,7 +1090,7 @@ def _concept(lines: list[str], label: str) -> str | None:
 
 
 def default_root() -> Path:
-    """The registry root shipped with the package."""
+    """Return the registry root shipped with the package."""
     return Path(str(resources.files("knowledge") / "base"))
 
 
@@ -1107,10 +1112,10 @@ _SCRIPT_CONSTANTS = {
 
 
 def _constants(path: Path) -> dict[str, Any]:
-    """`INPUTS`, `QUANTITIES` and `OUTPUTS` of a method script, read from its source.
+    """Return `INPUTS`, `QUANTITIES` and `OUTPUTS` of a method script.
 
-    Each is a module-level assignment of a literal, so the file is parsed and
-    never run here.
+    They are read from its source. Each is a module-level assignment of a literal, so
+    the file is parsed and never run here.
     """
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -1153,7 +1158,7 @@ def _text(path: Path, label: str) -> str:
 def _split(
     text: str, label: str, *, frontmatter: bool = True
 ) -> tuple[dict[str, Any], list[str]]:
-    """The frontmatter mapping and the lines after it.
+    """Return the frontmatter mapping and the lines after it.
 
     A model card may have no frontmatter at all, which reads as an empty one.
     """
@@ -1218,7 +1223,7 @@ def _check_sections(label: str, got: list[str], required: tuple[str, ...]) -> No
 
 
 def _parse[C: BaseModel](cls: type[C], doc: dict[str, Any], label: str) -> C:
-    """A card as its model, or an error naming the card and the bad fields."""
+    """Return a card as its model, or an error naming the card and the bad fields."""
     try:
         return cls.model_validate(doc)
     except ValidationError as exc:
@@ -1227,7 +1232,10 @@ def _parse[C: BaseModel](cls: type[C], doc: dict[str, Any], label: str) -> C:
 
 
 def _locs(exc: ValidationError) -> str:
-    """The distinct field paths a validation error names, with a rule's own text."""
+    """Return the distinct field paths a validation error names.
+
+    Each comes with a rule's own text.
+    """
 
     def where(error: Any) -> str:
         loc = ".".join(str(part) for part in error["loc"])
@@ -1240,7 +1248,7 @@ def _locs(exc: ValidationError) -> str:
 
 
 def _first(base: Path, *paths: Path) -> Path | None:
-    """The first path under `base` that exists as a card, else None.
+    """Return the first path under `base` that exists as a card, else None.
 
     Slugs are model-chosen, so a path outside `base` is a miss, not a read.
     """
@@ -1251,7 +1259,10 @@ def _first(base: Path, *paths: Path) -> Path | None:
 
 
 def _within(base: Path, path: Path) -> bool:
-    """True when path really sits inside base, after symlinks and absolute slugs."""
+    """Return True when path really sits inside base.
+
+    This is checked after symlinks and absolute slugs.
+    """
     if ".." in path.parts:
         return False
     try:

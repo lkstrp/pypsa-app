@@ -44,12 +44,15 @@ _LISTENERS: Mapping[str, Callable[[Session, Any, Any], None]] = {
 
 
 def _refusal(field: str, reason: str) -> UnprocessableError:
-    """A refused settings write, worded `<field>: <reason>`."""
+    """Return a refused settings write, worded `<field>: <reason>`."""
     return UnprocessableError(f"{field}: {reason}")
 
 
 def unavailable(name: str) -> UnprocessableError:
-    """The refusal for a name that is not an editable setting in the running mode."""
+    """Return the refusal for a name that is not an editable setting.
+
+    Not editable in the running mode.
+    """
     if name in FIELDS:
         return _refusal(name, f"not valid in {settings.mode} mode")
     return _refusal(name, "unknown setting")
@@ -83,7 +86,7 @@ class FieldView:
 
 
 def load_overrides(db: Session) -> dict[str, Any]:
-    """The stored overrides by field name, leniently.
+    """Return the stored overrides by field name, leniently.
 
     A missing table gives `{}`, since `create_app` reads before migrating. Unknown
     keys, `boot` keys, values that are not JSON and values the field alone
@@ -139,7 +142,10 @@ def _validation_refusal(exc: ValidationError, edits: Mapping[str, Any]) -> Excep
 
 
 def _candidate(merged: Mapping[str, Any], edits: Mapping[str, Any]) -> Settings:
-    """The settings the edits would give, refused when they break registration."""
+    """Return the settings the edits would give.
+
+    Refused when they break registration.
+    """
     try:
         candidate = settings_module.build_candidate(merged)
     except ValidationError as exc:
@@ -147,7 +153,7 @@ def _candidate(merged: Mapping[str, Any], edits: Mapping[str, Any]) -> Settings:
     problem = settings_module.registration_verification_problem(candidate)
     touched = settings_module.REGISTRATION_VERIFICATION_FIELDS.intersection(edits)
     if problem is not None and touched:
-        raise _refusal(sorted(touched)[0], problem)
+        raise _refusal(min(touched), problem)
     return candidate
 
 

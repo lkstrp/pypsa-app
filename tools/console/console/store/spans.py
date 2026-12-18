@@ -259,7 +259,7 @@ class SpanStore:
         return [row["session_id"] for row in rows]
 
     def has_session(self, session_id: str) -> bool:
-        """True when any span of `session_id` is stored."""
+        """Return True when any span of `session_id` is stored."""
         with self._lock:
             row = self._conn.execute(
                 "SELECT 1 FROM spans WHERE session_id = ? LIMIT 1", (session_id,)
@@ -267,7 +267,7 @@ class SpanStore:
         return row is not None
 
     def sessions_with_spans(self, session_ids: list[str]) -> set[str]:
-        """The ids among `session_ids` that have any stored span."""
+        """Return the ids among `session_ids` that have any stored span."""
         if not session_ids:
             return set()
         # One JSON parameter, since a placeholder per id hits SQLite's variable cap.

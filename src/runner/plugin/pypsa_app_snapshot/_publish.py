@@ -48,7 +48,10 @@ def _entry_key(e: EntryRow) -> tuple[object, ...]:
 
 
 def _bundle(workdir: Path, digest: str) -> tuple[str, int, Path]:
-    """The bundle of the current refs as `(hash, size, path)`, reusing the last one."""
+    """Return the bundle of the current refs as `(hash, size, path)`.
+
+    The last one is reused.
+    """
     state = workdir / STATE_DIR
     path, meta = state / "bundle.git", state / "bundle.json"
     try:
@@ -70,8 +73,10 @@ def _under(path: str, roots: Sequence[str]) -> bool:
 
 
 def meets_held(path: str, held: Sequence[str]) -> bool:
-    """Whether `path` lies at, under or above a held path: a row there is the hub's,
-    or would sit over the hub's rows."""
+    """Say whether `path` lies at, under or above a held path.
+
+    A row there is the hub's, or would sit over the hub's rows.
+    """
     return any(
         path == h or path.startswith(f"{h}/") or h.startswith(f"{path}/") for h in held
     )
@@ -112,14 +117,16 @@ def publish(  # noqa: PLR0913 the options are keyword-only
     held: Sequence[str] = (),
     refused: Sequence[str] = (),
 ) -> PublishResult:
-    """Propose the tree from `base` and let the store merge it, or send nothing when
-    the tree equals `base`.
+    """Propose the tree from `base` and let the store merge it.
+
+    Nothing is sent when the tree equals `base`.
 
     A base row under a `keep_absent` prefix that is not on disk carries into the
     proposal unchanged, for files another site owns. A link under a `held` prefix
     whose blob is not in the tier is proposed without an upload. What lies at or
     under a `refused` path, one materialise could not restore, or above it, is left
-    out and the path named as held, so the store keeps its own rows there."""
+    out and the path named as held, so the store keeps its own rows there.
+    """
     result = walk(workdir, tier, exclude=exclude)
     walked = [w for w in result.files if not meets_held(w.path, refused)]
     entries = [e for e in result.entries if not meets_held(e.path, refused)]

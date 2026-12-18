@@ -19,7 +19,10 @@ WorkerFactory = Callable[..., Worker]
 def build_worker(
     runtime: Runtime, *, nudge: JobNudge, factory: WorkerFactory | None = None
 ) -> Worker:
-    """A worker serving the configured kinds with the in-loop runners of ``runtime``."""
+    """Build a worker serving the configured kinds.
+
+    It uses the in-loop runners of ``runtime``.
+    """
     return (factory or Worker)(
         kinds=frozenset(settings.worker_kind_set),
         caps=settings.worker_caps,

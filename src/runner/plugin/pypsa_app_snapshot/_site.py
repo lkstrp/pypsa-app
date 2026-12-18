@@ -57,9 +57,11 @@ def materialise_site(
     retrieved: Sequence[str] = (),
     jobs: int = 8,
 ) -> int:
-    """Bring `workdir` to the project's current snapshot and return its version, 0
-    when there is none. A row under a `retrieved` prefix whose blob the store lacks
-    stays absent for the workflow to rebuild."""
+    """Bring `workdir` to the project's current snapshot and return its version.
+
+    The version is 0 when there is none. A row under a `retrieved` prefix whose blob
+    the store lacks stays absent for the workflow to rebuild.
+    """
     snapshot = store.snapshot(None)
     if snapshot is None:
         _write_json(workdir / _MARKER, {"version": 0})
@@ -98,8 +100,10 @@ def materialise_site(
 
 
 def _base(workdir: Path) -> tuple[Snapshot, list[str]] | None:
-    """The snapshot materialise started from and the paths it could not restore,
-    None when the marker says 0 or no snapshot was saved."""
+    """Return the snapshot materialise started from and the paths it could not restore.
+
+    The result is None when the marker says 0 or no snapshot was saved.
+    """
     marker = _read_json(workdir / _MARKER)
     saved = _read_json(workdir / _BASE)
     if not marker or not marker["version"] or saved is None:
@@ -151,7 +155,7 @@ def propose(
     such a path would sit over the hub's rows there, so it is left out too.
     """
     saved = _base(workdir)
-    base, held = saved if saved else (None, [])
+    base, held = saved or (None, [])
     result = walk(workdir, tier, exclude=exclude)
 
     def is_held(path: str) -> bool:
@@ -215,8 +219,10 @@ def propose(
 
 
 def deliver(control: Path, tier: Path, store: SnapshotStore) -> dict[str, Any]:
-    """Upload the proposal's blobs and post it, then mark it delivered. Returns `{}`
-    when no proposal is pending, and any failure leaves it pending."""
+    """Upload the proposal's blobs and post it, then mark it delivered.
+
+    Returns `{}` when no proposal is pending, and any failure leaves it pending.
+    """
     path = control / PROPOSAL
     document: dict[str, Any] | None = _read_json(path)
     if document is None:

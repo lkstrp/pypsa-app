@@ -93,7 +93,10 @@ def _count_subquery(
     model: type[Run | Report | AgentSession | ProjectMember],
     project_id_col: InstrumentedAttribute[uuid.UUID],
 ) -> ScalarSelect[int]:
-    """A correlated ``COUNT(*)`` of ``model`` rows belonging to the outer project."""
+    """Return a correlated ``COUNT(*)`` of ``model`` rows.
+
+    The rows counted belong to the outer project.
+    """
     return (
         select(func.count())
         .select_from(model)
@@ -106,7 +109,7 @@ def _count_subquery(
 def _project_owners(
     db: Session, project_ids: Sequence[uuid.UUID]
 ) -> dict[uuid.UUID, list[User]]:
-    """The owners of ``project_ids``, keyed by project id."""
+    """Return the owners of ``project_ids``, keyed by project id."""
     owners: dict[uuid.UUID, list[User]] = {}
     if not project_ids:
         return owners

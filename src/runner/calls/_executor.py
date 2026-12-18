@@ -42,7 +42,7 @@ def _check_exec(policy: MountPolicy) -> None:
 
 
 def _spawn_failure(argv: list[str], error: OSError) -> str:
-    """The stderr of a command the OS could not start, naming the binary."""
+    """Return the stderr of a command the OS could not start, naming the binary."""
     return f"could not start {argv[0]}: {error.strerror or error}"
 
 

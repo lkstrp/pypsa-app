@@ -1,5 +1,6 @@
-"""A bundle run's spec: the base config with the changes folded on, the targets
-and the verify networks.
+"""A bundle run's spec.
+
+The base config with the changes folded on, the targets and the verify networks.
 
 Target and verify entries are `{dotted.key}` templates rendered against the
 effective config (workdir files plus overlay). Without a profile the base
@@ -41,9 +42,10 @@ _PLACEHOLDER = re.compile(r"\{([A-Za-z0-9_.]+)\}")
 def effective_config(
     workdir: Path, overlay_text: str, layout: ConfigLayout
 ) -> dict[str, Any]:
-    """The config a workflow run in `workdir` will actually see, layered the
-    way snakemake layers it: the first present default, then the first
-    present installed config, then the overlay.
+    """Return the config a workflow run in `workdir` will actually see.
+
+    It is layered the way snakemake layers it: the first present default, then
+    the first present installed config, then the overlay.
     """
     cfg: dict[str, Any] = {}
     for rel in (
@@ -71,8 +73,10 @@ def render_templates(
     cfg: Mapping[str, Any],
     run_dir_keys: Sequence[str] = (),
 ) -> list[str]:
-    """Expand `{dotted.key}` placeholders against `cfg`, plus the derived
-    `{run_dir}` (see `_run_dir`) when `run_dir_keys` is non-empty.
+    """Expand `{dotted.key}` placeholders against `cfg`.
+
+    The derived `{run_dir}` (see `_run_dir`) is included when `run_dir_keys` is
+    non-empty.
 
     A single-element list collapses to its element, a multi-element list fans
     out one rendered path per element, cross-producting when several
@@ -113,9 +117,11 @@ _VERIFY_STAGE_ORDER: tuple[VerifyStage, ...] = ("prepared", "solved")
 def run_targets(
     profile: WorkflowProfile | None, invocation: Invocation | None
 ) -> list[str]:
-    """Target templates, the invocation's when it overrides them, else the
-    profile's own (none without a profile) extended by `extra_targets`.
-    Extending is the default.
+    """Return the target templates.
+
+    These are the invocation's when it overrides them, else the profile's own
+    (none without a profile) extended by `extra_targets`. Extending is the
+    default.
     """
     if invocation is not None and invocation.targets is not None:
         return list(invocation.targets)
@@ -127,11 +133,12 @@ def run_targets(
 def verify_pairs(
     profile: WorkflowProfile | None, invocation: Invocation | None
 ) -> list[tuple[VerifyStage, str]]:
-    """(stage, template) pairs to verify, the profile's verify networks in
-    `("prepared", "solved")` order by default, replaced wholesale by the
-    invocation's `replace_verify_networks` when set, then extended by its
-    `verify_networks`. `collected` entries are recorded only, never
-    asserted, by the post-run checkers.
+    """Return the (stage, template) pairs to verify.
+
+    The profile's verify networks come in `("prepared", "solved")` order by
+    default, replaced wholesale by the invocation's `replace_verify_networks`
+    when set, then extended by its `verify_networks`. `collected` entries are
+    recorded only, never asserted, by the post-run checkers.
     """
     base: list[tuple[VerifyStage, str]]
     if invocation is not None and invocation.replace_verify_networks is not None:
@@ -164,10 +171,13 @@ def fold_config(
     reference_config: Mapping[str, Any] | None = None,
     defaults: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """The run's config file content: the profile's base config, the reference
-    run's config over it, then the bundle's changes. `defaults` (the workflow's
+    """Return the run's config file content.
+
+    That is the profile's base config, the reference run's config over it, then
+    the bundle's changes. `defaults` (the workflow's
     own config) types the keys a change creates: a year segment becomes the int
-    key the defaults hold."""
+    key the defaults hold.
+    """
     overlay: dict[str, Any] = {}
     if profile is not None:
         overlay = deepcopy(profile.run.base_config)
@@ -181,8 +191,10 @@ def fold_config(
 def run_folder(
     workdir: Path, profile: WorkflowProfile | None, overlay: Mapping[str, Any]
 ) -> str:
-    """The folder a run of `overlay` writes under `results/`, with a trailing
-    `/`, empty when the workflow keeps no run folder."""
+    """Return the folder a run of `overlay` writes under `results/`.
+
+    It has a trailing `/`, empty when the workflow keeps no run folder.
+    """
     if profile is None:
         return ""
     cfg = effective_config(workdir, yaml.safe_dump(dict(overlay)), profile.config)
@@ -197,9 +209,10 @@ def build_run_spec(
     bundle: Bundle,
     reference_config: Mapping[str, Any] | None = None,
 ) -> RunSpec:
-    """The bundle's run spec: the reference config and the changes folded onto
-    the profile's base config, targets and verify networks rendered against
-    the effective config.
+    """Return the bundle's run spec.
+
+    That is the reference config and the changes folded onto the profile's base
+    config, targets and verify networks rendered against the effective config.
 
     Assumes the gate passed. An `UnprocessableError` here means a target or
     verify template names a key absent from the effective config.

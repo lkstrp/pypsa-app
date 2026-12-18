@@ -37,7 +37,7 @@ def test_render_has_no_isinstance_and_imports_no_variant() -> None:
     text = Path(render.__file__).read_text()
     assert "isinstance(" not in text
     assert not re.search(
-        r"^\s*(?:from .* )?import .*\b\w+Chart\b|^\s+\w+Chart,?\s*$", text, re.M
+        r"^\s*(?:from .* )?import .*\b\w+Chart\b|^\s+\w+Chart,?\s*$", text, re.MULTILINE
     )
 
 
