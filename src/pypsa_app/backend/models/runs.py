@@ -297,3 +297,29 @@ class Run(Base):
         passive_deletes=True,
         order_by="RunJob.snakemake_job_id",
     )
+
+
+class CallbackOutbox(Base):
+    """One run-settle webhook to deliver, written with the settle and sent by a job.
+
+    ``id`` is also the ``webhook-id`` header. ``run_id`` carries no foreign key so
+    the row outlives the run until retention prunes it.
+    """
+
+    __tablename__ = "callbacks"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
+    url: Mapped[str] = mapped_column(String(512), nullable=False)
+    payload: Mapped[Any] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP, server_default=func.now(), nullable=False
+    )
+    attempts: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    # Null until a delivery settles the row.
+    sent_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    failed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)
+    last_status: Mapped[int | None] = mapped_column(Integer)
+    last_error: Mapped[str | None] = mapped_column(Text)

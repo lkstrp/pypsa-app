@@ -23,6 +23,7 @@ from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
+    CallbackOutbox,
     Instance,
     Job,
     MessageStatus,
@@ -411,3 +412,21 @@ def test_the_pass_prunes_jobs_and_tasks_past_retention(engine_db: Session) -> No
     left = set(engine_db.scalars(select(Job.ref_id)))
     assert left == {done_new, open_job}
     assert reaper.reap().pruned == 0
+
+
+def test_reap_reports_the_pruned_callbacks(engine_db: Session) -> None:
+    old = timedelta(days=2)
+    engine_db.add(
+        CallbackOutbox(
+            run_id=uuid.uuid4(),
+            url="https://example.test",
+            payload={},
+            sent_at=db_now(-old),
+        )
+    )
+    engine_db.commit()
+
+    result = reaper.reap()
+
+    assert result.callbacks == 1
+    assert engine_db.scalars(select(CallbackOutbox)).all() == []

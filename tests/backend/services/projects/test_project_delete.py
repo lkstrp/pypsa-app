@@ -38,7 +38,7 @@ from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.projects import delete
 from pypsa_app.backend.services.projects.project import create_project
 from pypsa_app.backend.workdir.paths import project_dir
-from tests.support.callbacks import TaskQueue, record_callbacks
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.settings import settings_override
 from tests.support.users import add_user, editor_access
 
@@ -140,7 +140,6 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     result = await delete.delete_project(
         db,
         editor_access(project, owner, ProjectRole.OWNER),
-        add_task=lambda *_a, **_k: None,
     )
     db.expire_all()
 
@@ -175,11 +174,10 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     assert not root.exists()
 
 
-async def test_delete_queues_one_callback_per_active_run(
+async def test_delete_records_one_callback_per_active_run(
     db: Session, tmp_path: Path
 ) -> None:
     settings_override(mode="server", app={"projects_root": str(tmp_path / "p")})
-    recorder = record_callbacks()
     owner = add_user(db)
     project = create_project(db, owner, "doomed")
     runs = {
@@ -194,17 +192,16 @@ async def test_delete_queues_one_callback_per_active_run(
     }
     db.add_all(runs.values())
     db.commit()
-    active_ids = {str(runs[RunStatus.QUEUED].id), str(runs[RunStatus.RUNNING].id)}
-    tasks = TaskQueue()
+    ids = {status: run.id for status, run in runs.items()}
 
-    await delete.delete_project(
-        db,
-        editor_access(project, owner, ProjectRole.OWNER),
-        add_task=tasks.add_task,
-    )
-    await tasks.run()
+    await delete.delete_project(db, editor_access(project, owner, ProjectRole.OWNER))
 
-    assert sorted(pending.payload["run_id"] for pending in recorder.sent) == sorted(
-        active_ids
+    rows = [row for run_id in ids.values() for row in outbox_for(db, run_id)]
+    assert sorted(row.payload["data"]["run_id"] for row in rows) == sorted(
+        str(ids[status]) for status in (RunStatus.QUEUED, RunStatus.RUNNING)
     )
-    assert {pending.payload["status"] for pending in recorder.sent} == {"CANCELLED"}
+    assert {row.payload["data"]["status"] for row in rows} == {"CANCELLED"}
+    for status, run_id in ids.items():
+        expected = 0 if status is RunStatus.COMPLETED else 1
+        assert len(outbox_for(db, run_id)) == expected
+        assert len(open_callback_jobs(db, run_id)) == expected

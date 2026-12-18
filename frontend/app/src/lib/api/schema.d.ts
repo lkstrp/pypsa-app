@@ -177,7 +177,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Run Admin
-         * @description Delete any run (admin only), sending an active run's completion callback.
+         * @description Delete any run (admin only), recording an active run's completion callback.
          */
         delete: operations["delete_run_admin_api_v1_admin_runs__run_id__delete"];
         options?: never;
@@ -1857,8 +1857,8 @@ export interface paths {
          * Delete Run
          * @description Delete a run: settle it CANCELLED if still active, then remove the row.
          *
-         *     A run settled here sends its completion callback (status ``CANCELLED``) after the
-         *     response, so the row may already be gone when the listener receives it. A 503
+         *     A run settled here records its completion callback (status ``CANCELLED``) in the
+         *     outbox, so the row may already be gone when the listener receives it. A 503
          *     leaves the row in place when the backend could not remove the job, so the
          *     delete can be retried.
          */
@@ -6150,7 +6150,7 @@ export interface components {
             backend_id?: string | null;
             /**
              * Callback Url
-             * @description Webhook invoked when the run finishes. Host must match the allowed callback domains setting.
+             * @description Webhook POSTed when the run settles, as a Standard Webhooks style `run.settled` event with `webhook-id` and `webhook-timestamp` headers. Delivery is at-least-once and retried for about 19 hours, so deduplicate on `webhook-id`; a 410 stops retries. Host must match the allowed callback domains setting.
              */
             callback_url?: string | null;
             /**

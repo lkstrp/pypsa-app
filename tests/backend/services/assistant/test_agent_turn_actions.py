@@ -29,10 +29,9 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.reports import document
-from pypsa_app.backend.services.runs import callback
 from pypsa_app.backend.services.study.submit import Submitted
 from tests.support.agent_monitors import add_run, add_session
-from tests.support.callbacks import RecordingSender
+from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user, editor_access
 
@@ -42,7 +41,6 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.services.access.policy import Access
-    from pypsa_app.backend.services.runs.callback import PendingCallback
 
 
 class _Turn:
@@ -155,20 +153,6 @@ def test_run_view_of_another_project_is_not_found(
 # cancel_session_run_action
 
 
-@pytest.fixture
-def followups() -> list[str]:
-    """The callbacks the action sends inline, recorded."""
-    calls: list[str] = []
-
-    class _OrderedSender(RecordingSender):
-        async def send_async(self, pending: PendingCallback) -> None:
-            calls.append("callback")
-            await super().send_async(pending)
-
-    callback.sender.install(_OrderedSender())
-    return calls
-
-
 def _own_run(db: Session, turn: _Turn, status: RunStatus = RunStatus.QUEUED) -> Run:
     run = add_run(db, project=turn.project, status=status, exit_code=None)
     run.agent_session_id = turn.session.id
@@ -177,7 +161,7 @@ def _own_run(db: Session, turn: _Turn, status: RunStatus = RunStatus.QUEUED) -> 
 
 
 async def test_cancel_settles_an_unheld_run_and_leaves_the_stop_to_the_job(
-    engine_db: Session, turn: _Turn, followups: list[str]
+    engine_db: Session, turn: _Turn
 ) -> None:
     run = _own_run(engine_db, turn)
     run.callback_url = "https://example.invalid/hook"
@@ -189,14 +173,18 @@ async def test_cancel_settles_an_unheld_run_and_leaves_the_stop_to_the_job(
 
     assert (result.cancelled, result.cancelling) == (True, False)
     assert result.status == RunStatus.CANCELLED
-    assert followups == ["callback"]
+    assert [row.payload["data"] for row in outbox_for(engine_db, run.id)] == [
+        {"run_id": str(run.id), "status": "CANCELLED"}
+    ]
+    assert len(open_callback_jobs(engine_db, run.id)) == 1
     assert queue.open_job(engine_db, "stop", run.id) is not None
 
 
 async def test_cancel_only_flags_a_run_a_worker_holds(
-    engine_db: Session, turn: _Turn, followups: list[str]
+    engine_db: Session, turn: _Turn
 ) -> None:
     run = _own_run(engine_db, turn, RunStatus.RUNNING)
+    run.callback_url = "https://example.invalid/hook"
     job = queue.enqueue(
         engine_db, "run", run.id, group_key=f"project:{turn.project.id}"
     )
@@ -212,11 +200,11 @@ async def test_cancel_only_flags_a_run_a_worker_holds(
 
     assert (result.cancelled, result.cancelling) == (True, True)
     assert result.status == RunStatus.RUNNING
-    assert followups == []
+    assert outbox_for(engine_db, run.id) == []
 
 
 async def test_cancel_of_a_settled_run_reports_not_cancelled(
-    engine_db: Session, turn: _Turn, followups: list[str]
+    engine_db: Session, turn: _Turn
 ) -> None:
     run = _own_run(engine_db, turn, RunStatus.COMPLETED)
 
@@ -225,7 +213,7 @@ async def test_cancel_of_a_settled_run_reports_not_cancelled(
     )
 
     assert (result.cancelled, result.cancelling) == (False, False)
-    assert followups == []
+    assert outbox_for(engine_db, run.id) == []
 
 
 async def test_cancel_refuses_a_run_the_session_did_not_dispatch(

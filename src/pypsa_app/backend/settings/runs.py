@@ -20,7 +20,8 @@ class RunsSettings(BaseModel):
         description=(
             "Comma-separated capacities this worker claims, a subset of "
             "'run', 'task', 'turn' and 'io'. A worker claiming 'run' or "
-            "'task' must also claim 'io', the lane backend stops ride on."
+            "'task' must also claim 'io', the lane backend stops and run "
+            "callbacks ride on."
         ),
         json_schema_extra={
             "control": "list",
@@ -78,8 +79,8 @@ class RunsSettings(BaseModel):
         default=8,
         ge=0,
         description=(
-            "How many short outbound I/O jobs (backend stops, later callbacks "
-            "and emails) one worker executes at once. They are sized apart "
+            "How many short outbound I/O jobs (backend stops and run "
+            "callbacks) one worker executes at once. They are sized apart "
             "from tasks so a stop never waits behind a clone. Must be above 0 "
             "on a worker that claims 'run' or 'task'."
         ),

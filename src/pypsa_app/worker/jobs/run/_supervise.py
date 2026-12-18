@@ -20,7 +20,6 @@ from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP
 from pypsa_app.backend.models import Run, RunStatus, StorePublishRequest
 from pypsa_app.backend.services.projects.publish import ensure_current, publish_project
 from pypsa_app.backend.services.runs import storage
-from pypsa_app.backend.services.runs.callback import send_pending
 from pypsa_app.backend.services.runs.record import apply_events
 from pypsa_app.backend.services.runs.status import (
     REASON_WORKDIR_UNAVAILABLE,
@@ -222,15 +221,10 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
         ensure_current(project_id, progress=progress, own_run=run_id, eager=eager)
     except Exception:
         logger.exception("Restoring the workdir failed", extra={"run_id": str(run_id)})
-        with stop_deferred():
-            with new_session() as db:
-                won = transition(
-                    db, run_id, RunStatus.FAILED, reason=REASON_WORKDIR_UNAVAILABLE
-                )
-                queue.mark_done(db, "run", run_id)
-                db.commit()
-                pending = won.callback if won else None
-            send_pending(pending)
+        with stop_deferred(), new_session() as db:
+            transition(db, run_id, RunStatus.FAILED, reason=REASON_WORKDIR_UNAVAILABLE)
+            queue.mark_done(db, "run", run_id)
+            db.commit()
         return False
     if reported:
         with new_session() as db:
@@ -268,15 +262,10 @@ def entry(run_id: uuid.UUID) -> int:
     attempts = open_attempts("run", run_id)
     if attempts > RUN_ATTEMPTS_CAP:
         logger.warning("Run gave up after %d attempts", attempts)
-        with stop_deferred():
-            with new_session() as db:
-                won = transition(
-                    db, run_id, RunStatus.CRASHED, reason=REASON_WORKER_LOST
-                )
-                queue.mark_done(db, "run", run_id)
-                db.commit()
-                pending = won.callback if won else None
-            send_pending(pending)
+        with stop_deferred(), new_session() as db:
+            transition(db, run_id, RunStatus.CRASHED, reason=REASON_WORKER_LOST)
+            queue.mark_done(db, "run", run_id)
+            db.commit()
         return 0
     # An adopted run is already writing the workdir, which a rebuild would wipe.
     if status is not RunStatus.RUNNING:
