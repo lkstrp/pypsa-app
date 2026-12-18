@@ -58,7 +58,7 @@ export function surfaceViolations(rel: string, text: string): string[] {
   if (!/\.tsx?$/.test(rel) || /\.test\.[^/]+$/.test(rel)) return []
   if (/^(components\/ui|lib|test)\//.test(rel)) return []
   return stringLiterals(text)
-    .flatMap((s) => s.split(/\s+/))
+    .flatMap((s) => s.split(/[\s"'{}]+/))
     .filter(isSurfaceClass)
 }
 
@@ -194,6 +194,10 @@ describe("surface rule", () => {
         v(`cn("border-2 border-dashed ring-2 text-muted-foreground bg-muted-foreground")`),
       ).toEqual([])
       expect(v(`// "bg-card" in a comment\nconst a = 1`)).toEqual([])
+      expect(v("<div className={`flex ${on ? \"bg-accent\" : 'hover:bg-card'}`} />")).toEqual([
+        "bg-accent",
+        "hover:bg-card",
+      ])
     })
 
     it("skips ui/, lib/, test/ and test files", () => {
