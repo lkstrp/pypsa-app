@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Conversation, ConversationContent } from "./Conversation"
 import { PromptInput } from "./PromptInput"
 import { ChatMessage } from "./ChatMessage"
-import { CollapseControl, CollapsedExchange } from "./CollapsedExchange"
-import { exchangeAsk, exchangeOutcome, groupExchanges } from "./thread"
 import { ModelPicker } from "./ModelPicker"
 import { ModelSettingsHint } from "./ModelSettingsHint"
 import { MonitorCard } from "./MonitorCard"
@@ -69,16 +67,6 @@ export function ChatPane({
   const sessionModel = view?.model ?? agentModels[0]
   const messages = useMemo(() => view?.messages ?? [], [view?.messages])
   const last = messages.length - 1
-  const exchanges = useMemo(() => groupExchanges(messages), [messages])
-  const indexById = useMemo(() => new Map(messages.map((m, i) => [m.id, i])), [messages])
-  // Keys of earlier exchanges the user opened, reset per session by the pane's key.
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
-  const toggle = (key: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev)
-      if (!next.delete(key)) next.add(key)
-      return next
-    })
   const states = useMemo(() => batchStates(messages), [messages])
   const answers = useMemo(() => answeredValues(messages), [messages])
   const questions = useMemo(() => questionIndex(messages), [messages])
@@ -244,41 +232,20 @@ export function ChatPane({
                 </div>
               }
             >
-              {exchanges.map((ex, n) => {
-                const isLastExchange = n === exchanges.length - 1
-                const open = isLastExchange || expanded.has(ex.key)
-                if (!open) {
-                  return (
-                    <CollapsedExchange
-                      key={ex.key}
-                      ask={exchangeAsk(ex)}
-                      outcome={exchangeOutcome(ex)}
-                      onExpand={() => toggle(ex.key)}
-                    />
-                  )
-                }
-                const rows = ex.ask ? [ex.ask, ...ex.rows] : ex.rows
+              {messages.map((m, i) => {
+                const actions = messageActions(m, i, last, { busy, live: live != null })
                 return (
-                  <div key={ex.key} className="flex flex-col gap-4">
-                    {!isLastExchange && <CollapseControl onCollapse={() => toggle(ex.key)} />}
-                    {rows.map((m) => {
-                      const i = indexById.get(m.id) ?? 0
-                      const actions = messageActions(m, i, last, { busy, live: live != null })
-                      return (
-                        <ChatMessage
-                          key={m.id}
-                          view={turnViewOf(m, sessionId)}
-                          canRegenerate={actions.regenerate}
-                          onRegenerate={onRegenerate}
-                          canSetVersion={actions.setVersion}
-                          onSetVersion={onSetVersion}
-                          versionPending={i === last && busy}
-                          isLast={i === last}
-                          sessionTotals={i === last ? sessionTotals : undefined}
-                        />
-                      )
-                    })}
-                  </div>
+                  <ChatMessage
+                    key={m.id}
+                    view={turnViewOf(m, sessionId)}
+                    canRegenerate={actions.regenerate}
+                    onRegenerate={onRegenerate}
+                    canSetVersion={actions.setVersion}
+                    onSetVersion={onSetVersion}
+                    versionPending={i === last && busy}
+                    isLast={i === last}
+                    sessionTotals={i === last ? sessionTotals : undefined}
+                  />
                 )
               })}
             </ConversationContent>

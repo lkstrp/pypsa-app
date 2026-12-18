@@ -8,7 +8,6 @@ import {
   MESSAGES_PATH,
   assistantMessage,
   eventMessage,
-  expandEarlier,
   http,
   isSend,
   setRestoreClipboard,
@@ -141,7 +140,6 @@ describe("ChatPane persisted turn states", () => {
     })
 
     expect(await screen.findByText("Second answer")).toBeTruthy()
-    await expandEarlier()
     expect(screen.getByText(/something went wrong/i)).toBeTruthy()
     expect(screen.queryByRole("button", { name: /retry/i })).toBeNull()
   })
