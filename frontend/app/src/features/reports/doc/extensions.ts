@@ -44,7 +44,6 @@ import { SLASH_ITEMS, type SlashItem } from "../slash-items"
 import { CalloutNode } from "./callout"
 import { ReportCodeBlock } from "./code-block"
 import { ENTITY_REF_NAME, EntityRefNode } from "./entity-ref-node"
-import { FootnoteRefNode } from "./footnote-ref-node"
 import { ReportImage } from "./image-node"
 import { ChartDirective } from "./chart-node"
 import { CodeHighlight } from "./highlight"
@@ -95,7 +94,6 @@ export function reportExtensions(
     OpaqueBlock,
     EntityRefNode,
     OpaqueInline,
-    FootnoteRefNode,
     Markdown,
     Placeholder.configure({ placeholder: opts.placeholder }),
     ...(opts.slashMenu ? [SlashCommand.configure({ projectId: opts.projectId })] : []),

@@ -1,7 +1,8 @@
 /**
  * Inline counterpart of `OpaqueBlock`: a span the editor has no typed node for, kept as one
- * `raw` string, shown as a chip and written back verbatim. `INLINE_CLAIMS` is the single list
- * of what it claims, so a new inline syntax only has to add a function there.
+ * `raw` string and written back verbatim. `INLINE_CLAIMS` is the single list of what it claims,
+ * so a new inline syntax only has to add a claim there, plus a look in the view if the source
+ * chip does not fit.
  */
 import { mergeAttributes, Node } from "@tiptap/core"
 import type { Mark } from "@tiptap/core"
@@ -97,16 +98,36 @@ export function opensEquals(src: string): boolean {
   return STRICT_HIGHLIGHT.test(src) || claimEquals(src) !== undefined
 }
 
+// A non-empty label with no whitespace or `]`.
+const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/
+
+/** What a claim takes, so its chip can pick a look. */
+export type InlineKind = "math" | "html" | "equals" | "footnoteRef"
+
 /** Ordered, first claim wins. */
-const INLINE_CLAIMS: InlineClaim[] = [
-  claimMatch(DISPLAY_MATH),
-  claimMatch(INLINE_MATH),
-  claimHtml,
-  claimEquals,
+const INLINE_CLAIMS: { kind: InlineKind; claim: InlineClaim }[] = [
+  { kind: "math", claim: claimMatch(DISPLAY_MATH) },
+  { kind: "math", claim: claimMatch(INLINE_MATH) },
+  { kind: "html", claim: claimHtml },
+  { kind: "equals", claim: claimEquals },
+  { kind: "footnoteRef", claim: claimMatch(FOOTNOTE_REF) },
 ]
 
 // Every character a claim can start with.
-const CLAIM_START = /\$|<|==/
+const CLAIM_START = /\$|<|==|\[\^/
+
+/**
+ * The kind of the first claim that takes all of `raw`. Undefined for a marked span kept whole,
+ * such as `**Term[^1]**`.
+ */
+export function inlineKind(raw: string): InlineKind | undefined {
+  return INLINE_CLAIMS.find(({ claim }) => claim(raw) === raw)?.kind
+}
+
+/** The label of a footnote reference, `1` for `[^1]`. */
+export function footnoteLabel(raw: string): string | undefined {
+  return FOOTNOTE_REF.exec(raw)?.[1]
+}
 
 export const opaqueInlineTokenizer: MarkdownTokenizer = {
   name: OPAQUE_INLINE_NAME,
@@ -117,7 +138,7 @@ export const opaqueInlineTokenizer: MarkdownTokenizer = {
   },
 
   tokenize(src: string): MarkdownToken | undefined {
-    for (const claim of INLINE_CLAIMS) {
+    for (const { claim } of INLINE_CLAIMS) {
       const raw = claim(src)
       if (raw) return { type: OPAQUE_INLINE_NAME, raw, attributes: { raw } }
     }
@@ -134,7 +155,14 @@ export const OpaqueInline = Node.create({
   selectable: true,
 
   addAttributes() {
-    return { raw: { default: "" } }
+    return {
+      raw: {
+        default: "",
+        // The view may show less than the source, so the HTML carries it whole for a paste.
+        renderHTML: ({ raw }) => ({ "data-raw": raw }),
+        parseHTML: (el) => el.getAttribute("data-raw") ?? el.textContent ?? "",
+      },
+    }
   },
 
   parseHTML() {

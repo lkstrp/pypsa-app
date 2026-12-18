@@ -592,16 +592,6 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
 .report-doc .ProseMirror[contenteditable="false"] li[data-type="taskItem"] input[type="checkbox"] {
   cursor: default;
 }
-.report-doc .ProseMirror .report-footnote-ref {
-  font-size: 0.75em;
-  vertical-align: super;
-  line-height: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 0 0.125em;
-  margin: 0;
-  color: var(--muted-foreground);
-}
 .report-doc .ProseMirror blockquote {
   margin: 0.75em 0;
   padding-left: 1em;
