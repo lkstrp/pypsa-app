@@ -7,6 +7,7 @@ from typing import Annotated
 
 from pydantic import ConfigDict, Field, TypeAdapter, ValidationError
 
+from runner.plugin.snakemake_logger_plugin_pypsa_app import exception_line
 from runner.plugin.snakemake_logger_plugin_pypsa_app.events import (
     SCHEMA_VERSION,
     Benchmark,
@@ -76,6 +77,7 @@ __all__ = [
     "Sacct",
     "Section",
     "WorkflowStarted",
+    "exception_line",
     "parse_events",
     "serialize",
 ]

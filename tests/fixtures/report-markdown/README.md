@@ -31,11 +31,11 @@ already standard. `expected.json` lists, per example, the entity refs
 | Rows | `:::row` ... `:::`, holding charts or prose |
 | Entity refs | `:run{id="..."}`, `:network{id="..."}`, `:report{id="..."}` |
 | Highlight | `==text==`; a typed `==` that would open a highlight or a chip is saved as `\==` |
-| Math | `$x_i$`, `$$x_i$$` inline, and a `$$` block on its own lines |
+| Math | `$x_i$` and a `$$` block on its own lines, rendered with KaTeX |
 | Footnotes | `Term[^1]` reference, `[^1]: text` definition (lazy and indented continuation), kept as written |
 
-Math is kept exactly as written and shown as its raw source. It is not
-rendered yet. The dollar rule: the opening `$` is not followed by whitespace,
+Math is rendered, and you edit it by clicking it. Display math is a `$$`
+block on its own lines. The dollar rule: the opening `$` is not followed by whitespace,
 the closing `$` is not preceded by whitespace and not followed by a digit, `\$`
 never opens math, and a span stays on one line. So `$5 and $10` is plain
 text, `$2^n$` is math, and `$x_i$` inside a code span is left alone. `\$` is
@@ -53,13 +53,13 @@ a mono chip showing the source. Inline HTML always shows as its source and is
 never rendered.
 
 - `OpaqueBlock` for blocks: an unknown `:::` container, an unknown `::` leaf,
-  an HTML block, an HTML comment, a `$$` display-math block, and a footnote
-  definition (`[^1]: text` with its continuation lines).
-- `OpaqueInline` for inline: math, inline HTML (`<kbd>Ctrl</kbd>`,
+  an HTML block, an HTML comment, and a footnote definition (`[^1]: text` with its continuation lines).
+- `OpaqueInline` for inline: `$$…$$` in the middle of a paragraph, which tools
+  read differently, inline HTML (`<kbd>Ctrl</kbd>`,
   `<sup>`, `<span style>`, `<br>`, an unmatched open or close tag) and
   `==...==` whose content contains `==`, and a footnote reference (`[^1]`,
   shown as a superscript of its label only). A highlight whose content holds
-  another inline chip, such as `==$x_i$==`, is kept as one verbatim chip too.
+  another inline chip, or math, such as `==$x_i$==`, is kept as one verbatim chip too.
 
 The editor reads an entity ref inside a chip as chip text, not as a ref, so
 the examples never put one there.

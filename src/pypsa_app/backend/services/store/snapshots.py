@@ -4,7 +4,6 @@ import uuid
 from bisect import bisect_left
 from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
-from datetime import datetime
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -265,7 +264,7 @@ def _publish_index(
             None if snapshot.message_id is None else str(snapshot.message_id)
         ),
         "cause": snapshot.cause.value,
-        "created_at": _iso(snapshot.created_at),
+        "created_at": snapshot.created_at.isoformat(),
     }
     try:
         index.write_snapshot_index(
@@ -277,10 +276,6 @@ def _publish_index(
     except BucketUnavailableError as exc:
         msg = "the store is unreachable"
         raise UnavailableError(msg) from exc
-
-
-def _iso(value: datetime) -> str:
-    return value.isoformat()
 
 
 def lock_project(db: Session, project_id: uuid.UUID) -> Project:

@@ -11,7 +11,8 @@
  *
  * Raw HTML is never rendered or executed, nothing here adds an HTML node or a pass-through
  * parse rule. `OpaqueBlock` keeps HTML blocks and comments, and `OpaqueInline` keeps inline
- * HTML and math (`INLINE_CLAIMS`), both written back verbatim and shown as a chip.
+ * HTML and a mid-paragraph `$$…$$` (`INLINE_CLAIMS`), both written back verbatim and shown as a
+ * chip. Other math is typed `inlineMath` and `blockMath` nodes, rendered with KaTeX.
  *
  * `slashMenu` and `atPicker` are the only extensions gated behind an option, since they're
  * interactive machinery with nothing to do in the read-only renderer
@@ -48,11 +49,12 @@ import { ReportImage } from "./image-node"
 import { ChartDirective } from "./chart-node"
 import { CodeHighlight } from "./highlight"
 import { ReportHighlight } from "./highlight-mark"
+import { reportMathExtensions } from "./math-node"
 import { OpaqueBlock } from "./opaque-block"
 import { keepMarkedOpaqueWhole, OpaqueInline } from "./opaque-inline"
 import { RowContainer } from "./row-node"
 
-// Bold, italic, strike, link and the rest keep a span holding math or inline HTML whole.
+// Bold, italic, strike, link and the rest keep a span holding math or a chip whole.
 const ReportStarterKit = StarterKit.extend({
   addExtensions() {
     return (this.parent?.() ?? []).map((ext) =>
@@ -71,6 +73,7 @@ export function reportExtensions(
     getReportSlug?: () => string | undefined
   } = {},
 ): Extensions {
+  const math = reportMathExtensions()
   return [
     ReportStarterKit.configure({
       codeBlock: false,
@@ -91,8 +94,11 @@ export function reportExtensions(
       getReportSlug: opts.getReportSlug,
     }),
     RowContainer,
+    math.blockMath,
     OpaqueBlock,
     EntityRefNode,
+    math.inlineMath,
+    math.mathEdit,
     OpaqueInline,
     Markdown,
     Placeholder.configure({ placeholder: opts.placeholder }),

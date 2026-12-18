@@ -7,7 +7,8 @@
  * `**a **$x$** b**`, where the space inside the delimiters stops it reading back as bold.
  */
 import type { JSONContent } from "@tiptap/core"
-import { OPAQUE_INLINE_NAME, opensEquals, opensMath } from "./opaque-inline"
+import { opensMath } from "./math-node"
+import { OPAQUE_INLINE_NAME, opensEquals } from "./opaque-inline"
 
 /** `next` is a cheap test on the following char, so most delimiters skip the full check. */
 const ESCAPES: Record<
@@ -26,6 +27,8 @@ const LOOKAHEAD = 512
 
 const hasMark = (node: JSONContent, type: string) => (node.marks ?? []).some((m) => m.type === type)
 const isCode = (node: JSONContent) => hasMark(node, "code")
+
+const mathSource = (node: JSONContent) => `$${(node.attrs?.latex ?? "") as string}$`
 
 /**
  * The inline row as the serializer writes it, near enough for the dollar and `==` rules: text
@@ -62,6 +65,7 @@ function inlineModel(nodes: JSONContent[]): {
         })
       }
     } else if (node.type === OPAQUE_INLINE_NAME) push((node.attrs?.raw ?? "") as string, false)
+    else if (node.type === "inlineMath") push(mathSource(node), false)
     else if (node.type === "hardBreak") push("\n", false)
     else push("x", false)
   }
@@ -89,6 +93,7 @@ function escapeOpeners(nodes: JSONContent[], sentinels: Sentinels): JSONContent[
   return nodes.map((node) => {
     if (node.type !== "text") {
       pos += node.type === OPAQUE_INLINE_NAME ? [...((node.attrs?.raw ?? "") as string)].length : 1
+      if (node.type === "inlineMath") pos += [...mathSource(node)].length - 1
       return node
     }
     let text = ""
