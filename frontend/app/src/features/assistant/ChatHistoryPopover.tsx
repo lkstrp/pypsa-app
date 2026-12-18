@@ -9,7 +9,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { IconButton } from "@/components/icon-button"
 import { RenameInput } from "@/components/rename-input"
-import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Item } from "@/components/ui/item"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -106,81 +105,72 @@ export function ChatHistoryPopover({
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="start" className="w-80 gap-0 bg-transparent p-0 shadow-none ring-0">
-        <Card variant="pop" className="w-80 gap-0 py-0">
-          <div className="relative p-2 pb-1.5">
-            <Search
-              className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 opacity-50"
-              aria-hidden="true"
-            />
-            <Input
-              className="pl-8"
-              autoFocus
-              aria-label="Search chats"
-              aria-activedescendant={highlightedRow ? optionId(highlightedRow.id) : undefined}
-              value={query}
-              onChange={(e) => {
-                setPick(undefined)
-                setQuery(e.target.value)
+      <PopoverContent align="start" className="w-80 gap-0 p-0">
+        <div className="relative p-2 pb-1.5">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 opacity-50"
+            aria-hidden="true"
+          />
+          <Input
+            className="pl-8"
+            autoFocus
+            aria-label="Search chats"
+            aria-activedescendant={highlightedRow ? optionId(highlightedRow.id) : undefined}
+            value={query}
+            onChange={(e) => {
+              setPick(undefined)
+              setQuery(e.target.value)
+            }}
+            onKeyDown={onSearchKeyDown}
+            placeholder="Search chats"
+          />
+        </div>
+        {canEdit && (
+          <div className="px-1 pb-1">
+            <Item
+              variant="row"
+              render={<button type="button" />}
+              onClick={() => {
+                onNewChat()
+                setOpen(false)
               }}
-              onKeyDown={onSearchKeyDown}
-              placeholder="Search chats"
-            />
+              className="cursor-pointer"
+            >
+              <Plus className="size-4 shrink-0 text-muted-foreground" />
+              New conversation
+            </Item>
           </div>
-          {canEdit && (
-            <div className="px-1 pb-1">
-              <Item
-                variant="row"
-                render={<button type="button" />}
-                onClick={() => {
-                  onNewChat()
-                  setOpen(false)
-                }}
-                className="cursor-pointer"
-              >
-                <Plus className="size-4 shrink-0 text-muted-foreground" />
-                New conversation
-              </Item>
-            </div>
-          )}
-          <ul role="listbox" aria-label="Chats" className="max-h-80 overflow-y-auto px-1">
-            {sessions.length === 0 ? (
-              <li className="px-2 py-4 text-center text-sm text-muted-foreground">No chats yet</li>
-            ) : filtered.length === 0 ? (
-              <li className="px-2 py-4 text-center text-sm text-muted-foreground">
-                No chats match
+        )}
+        <ul role="listbox" aria-label="Chats" className="max-h-80 overflow-y-auto px-1">
+          {sessions.length === 0 ? (
+            <li className="px-2 py-4 text-center text-sm text-muted-foreground">No chats yet</li>
+          ) : filtered.length === 0 ? (
+            <li className="px-2 py-4 text-center text-sm text-muted-foreground">No chats match</li>
+          ) : (
+            groups.map((group) => (
+              <li key={group.label} role="group" aria-labelledby={group.id}>
+                <div id={group.id} className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                  {group.label}
+                </div>
+                <ul>
+                  {group.rows.map((row) => (
+                    <HistoryRow
+                      key={row.id}
+                      session={row}
+                      active={row.id === activeId}
+                      highlighted={row.id === highlightedRow?.id}
+                      canEdit={canEdit}
+                      onSelect={() => select(row.id)}
+                      onClosePopover={() => setOpen(false)}
+                    />
+                  ))}
+                </ul>
               </li>
-            ) : (
-              groups.map((group) => (
-                <li key={group.label} role="group" aria-labelledby={group.id}>
-                  <div
-                    id={group.id}
-                    className="px-2 py-1 text-xs font-medium text-muted-foreground"
-                  >
-                    {group.label}
-                  </div>
-                  <ul>
-                    {group.rows.map((row) => (
-                      <HistoryRow
-                        key={row.id}
-                        session={row}
-                        active={row.id === activeId}
-                        highlighted={row.id === highlightedRow?.id}
-                        canEdit={canEdit}
-                        onSelect={() => select(row.id)}
-                        onClosePopover={() => setOpen(false)}
-                      />
-                    ))}
-                  </ul>
-                </li>
-              ))
-            )}
-          </ul>
-          <Separator />
-          <div className="px-3 py-2 text-xs text-muted-foreground">
-            All chats ({sessions.length})
-          </div>
-        </Card>
+            ))
+          )}
+        </ul>
+        <Separator />
+        <div className="px-3 py-2 text-xs text-muted-foreground">All chats ({sessions.length})</div>
       </PopoverContent>
     </Popover>
   )
