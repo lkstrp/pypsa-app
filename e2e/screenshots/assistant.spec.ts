@@ -94,6 +94,7 @@ async function open(page: Page, session: Omit<AssistantSessionStub, "projectId" 
   const stub = await stubAssistantSession(page, {
     projectId,
     name: "Assistant screenshots",
+    models: MODELS,
     ...session,
   })
   await page.goto(`/projects/${projectId}`)
