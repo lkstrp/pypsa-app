@@ -799,7 +799,7 @@ describe("AssistantColumn", () => {
     })
   })
 
-  it("shows a disabled composer with no model picker and no Send at the gate", async () => {
+  it("shows a disabled composer with no model picker and a disabled Send at the gate", async () => {
     routes({ agent: "unconfigured", modelManagement: "settings_dialog" })
     renderUi(<AssistantColumn projectId={ALPHA} />)
 

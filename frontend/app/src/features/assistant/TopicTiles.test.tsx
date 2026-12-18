@@ -1,11 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
+import type { components } from "@/lib/api/schema"
 import { TopicTiles } from "./TopicTiles"
 
-const topics = [
+const topics: components["schemas"]["TopicTile"][] = [
   { id: "e-fuels", title: "E-fuels", question: "Where do e-fuels pay off?" },
   { id: "storage-dispatch", title: "Storage", question: "How should storage dispatch?" },
-] as never
+]
 
 describe("TopicTiles", () => {
   it("picks a topic on click and clears it on a second click", () => {
