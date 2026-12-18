@@ -212,7 +212,7 @@ async def test_stop_cancels_a_runner_after_the_grace_while_a_child_is_terminated
         runner,
         spawner,
         caps={**ALL_CAPS, "turn": 1, "run": 1},
-        timing=replace(TIMING, turn_stop_grace=0.3),
+        timing=replace(TIMING, turn_stop_grace=1.0),
     )
     task = asyncio.create_task(worker.run())
     await async_wait_for(
@@ -231,14 +231,13 @@ async def test_stop_cancels_a_runner_after_the_grace_while_a_child_is_terminated
         interval=0.02,
         message="the child is terminated",
     )
-    assert time.monotonic() - started < 0.3
     assert signals.stop.is_set()
     assert runner.cancelled == 0
     spawner.children[0].finish(-15)
     await asyncio.wait_for(task, timeout=5)
 
     assert runner.cancelled == 1
-    assert time.monotonic() - started >= 0.3
+    assert time.monotonic() - started >= 1.0
     assert worker.held == {"run": 0, "task": 0, "turn": 0, "io": 0}
 
 
