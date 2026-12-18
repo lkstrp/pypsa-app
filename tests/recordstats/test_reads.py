@@ -492,7 +492,7 @@ def test_a_nan_default_output_with_an_uncovered_step_reads_none(
     drop_record_rows(path / "attributes/mu_upper.parquet", "entity = ?", ["lk1"])
     drop_record_rows(
         path / "attributes/mu_upper.parquet",
-        "entity = ? AND snapshot = ?",
+        "entity = ? AND snapshot.timestep = ?",
         ["lk0", gap],
     )
 
@@ -517,7 +517,7 @@ def test_totals_skip_a_nan_default_and_mean_over_covered_weight_only(
     drop_record_rows(path / "attributes/mu_upper.parquet", "entity = ?", ["lk1"])
     drop_record_rows(
         path / "attributes/mu_upper.parquet",
-        "entity = ? AND snapshot = ?",
+        "entity = ? AND snapshot.timestep = ?",
         ["lk0", gap],
     )
     covered = n.links_t.mu_upper["lk0"].drop(index=gap)
@@ -539,7 +539,7 @@ def test_totals_sum_energy_over_covered_snapshots_only(
     drop_record_rows(path / "attributes/state_of_charge.parquet", "entity = ?", ["su0"])
     drop_record_rows(
         path / "attributes/state_of_charge.parquet",
-        "entity = ? AND snapshot = ?",
+        "entity = ? AND snapshot.timestep = ?",
         ["su1", gap],
     )
 

@@ -26,7 +26,7 @@ rioxarray = "0.24.0"
 # Same pins as pyproject.toml, so a tool call opens an app-written record.
 [pypi-dependencies]
 pypsa = { version = "==1.4.0" }
-datarecord = { version = "==0.1.0a3" }
+datarecord = { version = "==0.1.0a4" }
 # datarecord needs mathspec>=0.5.0a1, a pre-release; naming it here lets the
 # resolver pick it.
 mathspec = { version = ">=0.5.0a1" }

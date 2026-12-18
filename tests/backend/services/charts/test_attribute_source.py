@@ -86,7 +86,7 @@ def solve(n: pypsa.Network) -> pypsa.Network:
 def _null_row(path: Path, attribute: str, name: str, snapshot: object) -> None:
     drop_record_rows(
         path / "attributes" / f"{attribute}.parquet",
-        "entity = ? AND snapshot = ?",
+        "entity = ? AND snapshot.timestep = ?",
         [name, snapshot],
     )
 
