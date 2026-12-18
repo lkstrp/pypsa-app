@@ -12,13 +12,13 @@ const pane = (id: string, tabs: string[], active = 0): Pane => ({
 })
 
 describe("replayAdds", () => {
-  it("holds splitting a shown in-use surface out of its own pane", () => {
+  it("does not split a dirty shown surface out of its own pane", () => {
     // show_on_stage(r, beside, of=n) with p1 = [r shown, n]: the wire anchor is r itself.
     const present = { root: pane("p1", ["r", "n"]) }
     const out = replayAdds(present, [{ surface: ref("r"), edge: "right", anchor: ref("r") }], {
-      inUse: (r) => r.id === "r",
+      isDirty: (r) => r.id === "r",
       lastPaneId: null,
     })
-    expect(out).toEqual({ held: [ref("r")] })
+    expect(out.layout).toEqual(present)
   })
 })

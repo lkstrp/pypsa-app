@@ -5,7 +5,6 @@ import type { Layout, SurfaceRef } from "../layout/model"
 import { useLayoutStore } from "../layout/store"
 import { resetLayoutStore } from "../layout/test-support"
 import { viewContext } from "../view-context"
-import { useAssistantPrefs } from "./prefs"
 import { focusedReportId, fromWireLayout, fromWireSurface, toWireSurface } from "./wire"
 
 const P = "p1"
@@ -33,7 +32,6 @@ function seedLayout(layout: Layout, lastPaneId: string) {
 
 afterEach(() => {
   resetLayoutStore()
-  useAssistantPrefs.setState({ arrange: true })
 })
 
 const threePanes = (): Layout => ({
@@ -74,7 +72,6 @@ describe("viewContext", () => {
   it("sends the whole tree with positions, sizes, active index and flags", () => {
     seedLayout(threePanes(), "p3")
     expect(viewContext(P)).toEqual({
-      arrange: true,
       focused: 3,
       stage: {
         type: "split",
@@ -121,14 +118,8 @@ describe("viewContext", () => {
     })
   })
 
-  it("sends arrange false while the preference is paused", () => {
-    seedLayout(threePanes(), "p1")
-    useAssistantPrefs.getState().setArrange(false)
-    expect(viewContext(P).arrange).toBe(false)
-  })
-
-  it("sends no stage for a project without tabs", () => {
-    expect(viewContext(P)).toEqual({ arrange: true, focused: null, stage: null })
+  it("sends an empty stage for a project without a layout slice", () => {
+    expect(viewContext(P)).toEqual({ stage: null, focused: null })
   })
 
   it("leaves out unresolvable tabs and the panes they empty, keeping the focus position", () => {

@@ -5,9 +5,7 @@ import { createHistory } from "../layout/history"
 import { listPanes, refKey } from "../layout/model"
 import { useLayoutStore } from "../layout/store"
 import { resetLayoutStore } from "../layout/test-support"
-import { markInteraction } from "../stage/in-use"
 import { LAYOUT_APPLIED_KEY, layoutCallbacks, resetController } from "./controller"
-import { useAssistantPrefs } from "./prefs"
 
 const tab = (id: string) => ({
   ref: { kind: "network" as const, id },
@@ -34,7 +32,6 @@ beforeEach(() => {
   localStorage.clear()
   resetController()
   resetLayoutStore()
-  useAssistantPrefs.setState({ arrange: true })
   useLayoutStore.setState({
     activeProjectId: "p1",
     projects: {
@@ -47,7 +44,6 @@ beforeEach(() => {
       },
     },
   })
-  markInteraction("p1", "p1", 0)
 })
 afterEach(() => resetController())
 
@@ -62,26 +58,10 @@ it("does not re-apply an older version's layout on reconnect after a version swi
   expect(shown()).toEqual(["network:c"])
 })
 
-it("marks a held layout handled when a newer turn replaces it while paused", () => {
+it("marks an older layout handled when a newer turn's layout is written", () => {
   localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: [] }))
-  markInteraction("p1", "p1")
   const cb = layoutCallbacks("p1", "s1")
   cb.onLayout(replace("b", "c"), "m1:0")
-  useAssistantPrefs.setState({ arrange: false })
-  cb.onLayout(replace("d", "c"), "m2:0")
-  useAssistantPrefs.setState({ arrange: true })
-  markInteraction("p1", "p1", 0)
-  // The user switches back to version m1 and the stream reconnects.
-  cb.onLayoutSnapshot({ part: replace("b", "c"), key: "m1:0", complete: true })
-  expect(shown()).toEqual(["network:c"])
-})
-
-it("marks a held layout handled when a newer turn's layout is written", () => {
-  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ s1: [] }))
-  markInteraction("p1", "p1")
-  const cb = layoutCallbacks("p1", "s1")
-  cb.onLayout(replace("b", "c"), "m1:0")
-  markInteraction("p1", "p1", 0)
   cb.onLayout(replace("d", "c"), "m2:0")
   expect(shown()).toEqual(["network:d"])
   cb.onLayoutSnapshot({ part: replace("b", "c"), key: "m1:0", complete: true })

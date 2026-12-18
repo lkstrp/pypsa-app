@@ -5135,11 +5135,6 @@ export interface components {
          * @description The stage the user had on screen when sending a message.
          */
         MessageContext: {
-            /**
-             * Arrange
-             * @default true
-             */
-            arrange: boolean;
             /** Focused */
             focused?: number | null;
             /** Stage */

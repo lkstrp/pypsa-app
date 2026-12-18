@@ -152,7 +152,6 @@ describe("NewProjectColumn", () => {
     expect(within(header).getByText("Assistant")).toBeInTheDocument()
     expect(screen.getByTestId("assistant-status")).toHaveTextContent("ready")
     expect(within(header).queryByRole("button", { name: "History" })).not.toBeInTheDocument()
-    // No stage here, so nothing to arrange.
     expect(
       within(header).queryByRole("button", { name: "Let the assistant arrange the stage" }),
     ).not.toBeInTheDocument()

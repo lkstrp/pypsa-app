@@ -48,8 +48,6 @@ class TurnView:
     stage: StageNode | None = None
     # 1-based position of the last-used pane.
     focused_pane: int | None = None
-    # False without a browser context, or when the user switched control off.
-    arrange: bool = False
 
 
 _WORDS = {
@@ -131,7 +129,7 @@ def describe_stage(
     """
     stage = context.stage
     if stage is None:
-        return TurnView(line="The user's stage is empty.", arrange=context.arrange)
+        return TurnView(line="The user's stage is empty.")
     walked = _walk(stage)
     wanted = {
         uuid.UUID(t.id)
@@ -184,7 +182,6 @@ def describe_stage(
         focused_report_id=focused_report,
         line="\n".join(lines),
         stage=stage,
-        arrange=context.arrange,
         focused_pane=focused,
     )
 

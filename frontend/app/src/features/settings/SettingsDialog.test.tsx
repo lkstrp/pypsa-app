@@ -7,7 +7,6 @@ import { AppDialogs } from "@/shell"
 import { useAuth } from "@/lib/stores/auth"
 import { openSettings, useDialogStore } from "@/lib/stores/dialogs"
 import { renderApp, stubFetch, VERSION, type FetchStub } from "@/test/query-harness"
-import { useAssistantPrefs } from "@/workspace"
 import { useLastSettingsSection } from "./sections"
 import "@/test/jsdom-shims"
 
@@ -28,7 +27,6 @@ beforeEach(() => {
   http = stubFetch()
   useDialogStore.setState({ open: null })
   useLastSettingsSection.setState({ last: null })
-  useAssistantPrefs.setState({ arrange: true })
   localStorage.clear()
 })
 
@@ -81,7 +79,6 @@ describe("SettingsDialog sections", () => {
     expect(sectionLabels(await open())).toEqual([
       "General",
       "Instance",
-      "Assistant",
       "Assistant model",
       "Usage",
       "About",
@@ -95,29 +92,17 @@ describe("SettingsDialog sections", () => {
 
   it("lists General, Assistant model, Usage and About without auth", async () => {
     await setup(LOCAL)
-    expect(sectionLabels(await open())).toEqual([
-      "General",
-      "Assistant",
-      "Assistant model",
-      "Usage",
-      "About",
-    ])
+    expect(sectionLabels(await open())).toEqual(["General", "Assistant model", "Usage", "About"])
   })
 
   it("lists General, Account, Usage and About in server mode with auth on", async () => {
     await setup(SERVER_AUTH)
-    expect(sectionLabels(await open())).toEqual([
-      "General",
-      "Assistant",
-      "Account",
-      "Usage",
-      "About",
-    ])
+    expect(sectionLabels(await open())).toEqual(["General", "Account", "Usage", "About"])
   })
 
   it("lists General, Usage and About in server mode with auth off", async () => {
     await setup(SERVER_NO_AUTH)
-    expect(sectionLabels(await open())).toEqual(["General", "Assistant", "Usage", "About"])
+    expect(sectionLabels(await open())).toEqual(["General", "Usage", "About"])
   })
 
   // The gates follow the capabilities, not the deployment mode.
@@ -125,7 +110,6 @@ describe("SettingsDialog sections", () => {
     await setup({ ...SERVER_AUTH, model_management: "settings_dialog" })
     expect(sectionLabels(await open())).toEqual([
       "General",
-      "Assistant",
       "Assistant model",
       "Account",
       "Usage",
@@ -135,18 +119,12 @@ describe("SettingsDialog sections", () => {
 
   it("omits Assistant model in local mode when the user may not manage models", async () => {
     await setup({ ...LOCAL, mode: "local", model_management: null })
-    expect(sectionLabels(await open())).toEqual(["General", "Assistant", "Usage", "About"])
+    expect(sectionLabels(await open())).toEqual(["General", "Usage", "About"])
   })
 
   it("omits Assistant model when models are managed on the admin page", async () => {
     await setup({ ...SERVER_AUTH, model_management: "admin_page" })
-    expect(sectionLabels(await open())).toEqual([
-      "General",
-      "Assistant",
-      "Account",
-      "Usage",
-      "About",
-    ])
+    expect(sectionLabels(await open())).toEqual(["General", "Account", "Usage", "About"])
   })
 
   it("swaps the pane to the assistant model panel when models are managed in the dialog", async () => {
@@ -156,18 +134,6 @@ describe("SettingsDialog sections", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Assistant model" }))
     expect(await within(dialog).findByLabelText("Base URL")).toBeInTheDocument()
     expect(within(dialog).queryByRole("group", { name: "Theme" })).toBeNull()
-  })
-
-  it("offers the arrange switch in an Assistant section and persists it", async () => {
-    await setup(SERVER_NO_AUTH)
-    const dialog = await open()
-    await userEvent.click(within(dialog).getByRole("button", { name: "Assistant" }))
-    const sw = within(dialog).getByRole("switch", { name: "Let the assistant arrange the stage" })
-    expect(sw).toBeChecked()
-    await userEvent.click(sw)
-    expect(sw).not.toBeChecked()
-    expect(useAssistantPrefs.getState().arrange).toBe(false)
-    expect(localStorage.getItem("pypsa-assistant-prefs")).toContain('"arrange":false')
   })
 
   it("swaps the pane to the change-password form", async () => {

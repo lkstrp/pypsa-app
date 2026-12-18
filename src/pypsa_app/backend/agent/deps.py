@@ -61,8 +61,6 @@ class TurnDeps:
     stage: StageNode | None = None
     # 1-based position of the pane the user used last.
     focused_pane: int | None = None
-    # True when the browser sent its stage, possibly empty, with control left on.
-    arrange: bool = False
     # The layout the stage tools build over the turn, made on their first call.
     stage_plan: StagePlan | None = None
     run_reads: set[str] = field(default_factory=set)

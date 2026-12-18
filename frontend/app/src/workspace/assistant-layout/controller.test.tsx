@@ -18,16 +18,7 @@ import { createHistory } from "../layout/history"
 import { listPanes, refKey, type Layout } from "../layout/model"
 import { useLayoutStore } from "../layout/store"
 import { resetLayoutStore } from "../layout/test-support"
-import { markInteraction } from "../stage/in-use"
-import {
-  LAYOUT_APPLIED_KEY,
-  applyPending,
-  dismissPending,
-  layoutCallbacks,
-  resetController,
-} from "./controller"
-import { usePendingLayout, usePendingStore } from "./pending"
-import { useAssistantPrefs } from "./prefs"
+import { LAYOUT_APPLIED_KEY, layoutCallbacks, resetController } from "./controller"
 
 const SESSION = "s1"
 const PROJECT = "p1"
@@ -111,10 +102,7 @@ const realSetTimeout = globalThis.setTimeout
 function mount(initial: AgentSessionView) {
   http.route(VIEW_PATH, initial)
   return renderAppHook(
-    () => ({
-      query: useSessionView(SESSION, PROJECT, layoutCallbacks(PROJECT, SESSION)),
-      pending: usePendingLayout(PROJECT),
-    }),
+    () => ({ query: useSessionView(SESSION, PROJECT, layoutCallbacks(PROJECT, SESSION)) }),
     { client, stub: http },
   )
 }
@@ -153,10 +141,7 @@ beforeEach(() => {
   ScriptedEventSource.reset()
   vi.stubGlobal("EventSource", ScriptedEventSource)
   client = testQueryClient()
-  useAssistantPrefs.setState({ arrange: true })
   seedStage(onePane())
-  // Interaction marks outlive a test, so the previous one's touch must not hold this one.
-  markInteraction(PROJECT, "p1", 0)
   // A session this browser already watched, so the open seeds nothing.
   localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: [] }))
 })
@@ -167,7 +152,6 @@ afterEach(() => {
   resetController()
   client.clear()
   resetLayoutStore()
-  useAssistantPrefs.setState({ arrange: true })
 })
 
 describe("a turn's layout part", () => {
@@ -226,7 +210,6 @@ describe("a turn's layout part", () => {
     await flush()
     expect(shown()).toEqual(["network:a"])
     expect(undoSteps()).toBe(steps)
-    expect(Object.keys(usePendingStore.getState().entries)).toEqual([])
   })
 
   it("applies nothing from a settled row that is not the active version", async () => {
@@ -239,12 +222,26 @@ describe("a turn's layout part", () => {
     expect(shown()).toEqual(["network:a"])
   })
 
-  it("ignores the part while paused, and records it", async () => {
-    useAssistantPrefs.setState({ arrange: false })
+  it("applies at once right after a pane interaction", async () => {
+    await mounted(view([row("m1", [], "streaming")]))
+    act(() => useLayoutStore.getState().activate({ kind: "network", id: "a" }))
+    await settle("m1", [replace("b")])
+    expect(shown()[0]).toContain("network:b")
+  })
+
+  it("keeps a dirty surface the layout would drop in a pane", async () => {
+    seedStage(onePane([tab("a")]), { "network:a": true })
+    await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [part(wirePane(["b"]))])
+    expect(shown().join(",")).toContain("network:a")
+    expect(shown().join(",")).toContain("network:b")
+  })
+
+  it("restores the previous layout with one undo", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
+    act(() => useLayoutStore.getState().undo())
     expect(shown()).toEqual(["network:a"])
-    expect(recorded()[SESSION]).toContain("m1:0")
   })
 
   it("keeps a pinned tab where it is and opens the replacement beside it", async () => {
@@ -279,8 +276,7 @@ describe("a turn's layout part", () => {
     }
   })
 
-  it("adds beside through the recorded adds, even if the shown surface is in use", async () => {
-    markInteraction(PROJECT, "p1")
+  it("adds beside through the recorded adds", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     const adds = [
       {
@@ -293,89 +289,12 @@ describe("a turn's layout part", () => {
     expect(shown()).toEqual(["network:a", "network:b"])
   })
 
-  it("opens a background tab beside the surface in use instead of bringing it forward", async () => {
+  it("opens a background tab beside the shown surface instead of bringing it forward", async () => {
     seedStage(onePane([tab("a"), tab("b")]))
-    markInteraction(PROJECT, "p1")
-    const hook = await mounted(view([row("m1", [], "streaming")]))
+    await mounted(view([row("m1", [], "streaming")]))
     const adds = [{ surface: { kind: "network", id: "b" }, edge: "right" as const, anchor: null }]
     await settle("m1", [part(wirePane(["a", "b"]), { adds })])
     expect(shown()).toEqual(["network:a", "network:b"])
-    expect(hook.result.current.pending).toBeNull()
-  })
-})
-
-describe("a held layout", () => {
-  it("keeps a dirty assistant tab when Apply trims past the cap", async () => {
-    const flagged = (id: string) => tab(id, { byAssistant: true })
-    seedStage(onePane([tab("a"), flagged("e1"), flagged("e2"), flagged("e3"), flagged("e4")]), {
-      "network:e1": true,
-    })
-    await mounted(view([row("m1", [], "streaming")]))
-    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
-    markInteraction(PROJECT, "p1")
-    await settle("m1", [replace("b")])
-    expect(shown()).toEqual(["network:a,network:e1,network:e2,network:e3,network:e4"])
-    act(() => applyPending(PROJECT))
-    expect(shown()).toEqual(["network:b,network:a,network:e1,network:e3,network:e4"])
-  })
-
-  it("applies on its own once the surface has been idle for 2 s", async () => {
-    await mounted(view([row("m1", [], "streaming")]))
-    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
-    markInteraction(PROJECT, "p1")
-    await settle("m1", [replace("b")])
-    expect(shown()).toEqual(["network:a"])
-    expect(slice()).toBeDefined()
-
-    act(() => vi.advanceTimersByTime(1000))
-    expect(shown()).toEqual(["network:a"])
-    act(() => vi.advanceTimersByTime(1500))
-    expect(shown()[0]).toContain("network:b")
-    expect(recorded()[SESSION]).toContain("m1:0")
-  })
-
-  it("does not apply on its own once arranging is paused", async () => {
-    await mounted(view([row("m1", [], "streaming")]))
-    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
-    markInteraction(PROJECT, "p1")
-    await settle("m1", [replace("b")])
-    useAssistantPrefs.setState({ arrange: false })
-    act(() => vi.advanceTimersByTime(5000))
-    expect(shown()).toEqual(["network:a"])
-  })
-
-  it("stays held on a dirty surface until Apply, and Dismiss keeps the layout", async () => {
-    seedStage(onePane(), { "network:a": true })
-    const hook = await mounted(view([row("m1", [], "streaming")]))
-    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] })
-    await settle("m1", [replace("b")])
-    expect(hook.result.current.pending).toEqual({ key: "m1:0" })
-
-    act(() => vi.advanceTimersByTime(10_000))
-    expect(shown()).toEqual(["network:a"])
-
-    act(() => applyPending(PROJECT))
-    expect(shown()[0]).toContain("network:b")
-    expect(hook.result.current.pending).toBeNull()
-  })
-
-  it("is dropped by Dismiss, which leaves the layout alone", async () => {
-    seedStage(onePane(), { "network:a": true })
-    const hook = await mounted(view([row("m1", [], "streaming")]))
-    await settle("m1", [replace("b")])
-    expect(hook.result.current.pending).toEqual({ key: "m1:0" })
-    act(() => dismissPending(PROJECT))
-    expect(hook.result.current.pending).toBeNull()
-    expect(shown()).toEqual(["network:a"])
-  })
-
-  it("is replaced by a newer held layout", async () => {
-    seedStage(onePane(), { "network:a": true })
-    const hook = await mounted(view([row("m1", [], "streaming")]))
-    await settle("m1", [replace("b")])
-    await settle("m2", [replace("c")])
-    expect(hook.result.current.pending).toEqual({ key: "m2:0" })
-    act(() => dismissPending(PROJECT))
   })
 })
 
@@ -432,7 +351,6 @@ describe("reconnect bookkeeping", () => {
     expect(shown()).toEqual(before)
     expect(undoSteps()).toBe(steps)
     expect(recorded()[SESSION]).toContain("m2:0")
-    expect(Object.keys(usePendingStore.getState().entries)).toEqual([])
   })
 
   it("seeds without applying for a session first seen after a turn failed", async () => {
@@ -441,7 +359,6 @@ describe("reconnect bookkeeping", () => {
     expect(shown()).toEqual(["network:a"])
     expect(undoSteps()).toBe(0)
     expect(recorded()[SESSION]).toContain("m2:0")
-    expect(Object.keys(usePendingStore.getState().entries)).toEqual([])
   })
 
   it("marks a session with no layout part as seen", async () => {

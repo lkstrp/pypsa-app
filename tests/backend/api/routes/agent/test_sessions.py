@@ -960,6 +960,7 @@ def test_a_message_posted_with_context_stores_it_on_the_prompt_row(
     prompt = db.get(AgentMessage, reply.prompt_id)
     assert prompt.context["stage"]["tabs"][0]["id"] == "results/base.nc"
     assert prompt.context["focused"] == 1
+    assert "arrange" not in prompt.context
 
 
 async def test_the_turn_renders_the_stage_with_positions_and_every_kind(
@@ -1007,7 +1008,6 @@ async def test_the_turn_renders_the_stage_with_positions_and_every_kind(
     deps = turn_deps(turn, None)
     assert deps.stage == turn.view.stage
     assert deps.focused_pane == 2
-    assert deps.arrange is True
 
 
 async def test_a_report_of_another_project_is_dropped(
@@ -1037,7 +1037,6 @@ async def test_a_message_without_context_renders_no_stage_block(
 
     turn = _turn_for(db, message_id)
     assert turn.view.line is None
-    assert turn.view.arrange is False
     assert "The user's stage" not in await instructions_text(turn_deps(turn, None))
 
 
