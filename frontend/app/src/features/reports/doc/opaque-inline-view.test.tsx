@@ -6,27 +6,27 @@ import { editorMarkdown, newReportEditor } from "./editor"
 
 describe("opaque inline chip", () => {
   it("shows the raw text with the monospace class", async () => {
-    const editor = newReportEditor({ content: "Let $x_i$ be.", editable: true })
+    const editor = newReportEditor({ content: "Press <kbd>Ctrl</kbd> now.", editable: true })
     const { container } = render(<EditorContent editor={editor} />)
     await waitFor(() =>
       expect(container.querySelector('[data-type="opaqueInline"]')).not.toBeNull(),
     )
     const chip = container.querySelector<HTMLElement>('[data-type="opaqueInline"]')!
-    expect(chip.textContent).toBe("$x_i$")
+    expect(chip.textContent).toBe("<kbd>Ctrl</kbd>")
     expect(chip.classList).toContain("font-mono")
     editor.destroy()
   })
 
   it("a real Backspace right after the chip deletes it and leaves the surrounding text", async () => {
-    const editor = newReportEditor({ content: "Let $x_i$ be.", editable: true })
+    const editor = newReportEditor({ content: "Press <kbd>Ctrl</kbd> now.", editable: true })
     const { container } = render(<EditorContent editor={editor} />)
     await waitFor(() =>
       expect(container.querySelector('[data-type="opaqueInline"]')).not.toBeNull(),
     )
-    // Doc text starts at 1, "Let " is 4 chars, and the atom counts as one position.
-    editor.commands.setTextSelection(1 + "Let ".length + 1)
+    // Doc text starts at 1, "Press " is 6 chars, and the atom counts as one position.
+    editor.commands.setTextSelection(1 + "Press ".length + 1)
     fireEvent.keyDown(container.querySelector(".ProseMirror")!, { key: "Backspace" })
-    expect(editorMarkdown(editor)).toBe("Let  be.")
+    expect(editorMarkdown(editor)).toBe("Press  now.")
     editor.destroy()
   })
 

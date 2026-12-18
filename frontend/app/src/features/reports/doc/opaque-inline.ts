@@ -11,21 +11,12 @@ import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import { backspaceDeletesAtom } from "./inline-atom"
 import { OpaqueInlineView } from "../OpaqueInlineView"
+import { INLINE_DISPLAY_MATH } from "./math-node"
 
 export const OPAQUE_INLINE_NAME = "opaqueInline"
 
 /** Returns the raw prefix of `src` it claims, or undefined. */
 type InlineClaim = (src: string) => string | undefined
-
-// Pandoc's rule for inline math.
-const MATH_BODY = String.raw`(?:\\.|[^\\\n$])+`
-const DISPLAY_MATH = new RegExp(String.raw`^\$\$(?![\s$])${MATH_BODY}(?<!\s)\$\$(?!\d)`)
-const INLINE_MATH = new RegExp(String.raw`^\$(?![\s$])${MATH_BODY}(?<!\s)\$(?!\d)`)
-
-/** Whether math opens at the start of `src`, on a load. */
-export function opensMath(src: string): boolean {
-  return DISPLAY_MATH.test(src) || INLINE_MATH.test(src)
-}
 
 const claimMatch =
   (pattern: RegExp): InlineClaim =>
@@ -102,12 +93,11 @@ export function opensEquals(src: string): boolean {
 const FOOTNOTE_REF = /^\[\^([^\]\s]+)\]/
 
 /** What a claim takes, so its chip can pick a look. */
-export type InlineKind = "math" | "html" | "equals" | "footnoteRef"
+export type InlineKind = "doubleDollar" | "html" | "equals" | "footnoteRef"
 
 /** Ordered, first claim wins. */
 const INLINE_CLAIMS: { kind: InlineKind; claim: InlineClaim }[] = [
-  { kind: "math", claim: claimMatch(DISPLAY_MATH) },
-  { kind: "math", claim: claimMatch(INLINE_MATH) },
+  { kind: "doubleDollar", claim: claimMatch(INLINE_DISPLAY_MATH) },
   { kind: "html", claim: claimHtml },
   { kind: "equals", claim: claimEquals },
   { kind: "footnoteRef", claim: claimMatch(FOOTNOTE_REF) },
@@ -205,7 +195,7 @@ export function keepMarkedOpaqueWhole(mark: Mark): Mark {
     parseMarkdown(token, helpers) {
       const tokens = token.tokens ?? []
       const content = helpers.parseInline(tokens)
-      if (content.some((node) => node.type === OPAQUE_INLINE_NAME)) {
+      if (content.some((node) => node.type === OPAQUE_INLINE_NAME || node.type === "inlineMath")) {
         return helpers.createNode(OPAQUE_INLINE_NAME, { raw: token.raw })
       }
       // The parent gets the children parsed above, so nested marks parse once.

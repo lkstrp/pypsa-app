@@ -489,6 +489,20 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   font-size: 32px;
 }
 
+/* Math: a display formula is centred and scrolls sideways when it is wider than the page. */
+.report-doc .ProseMirror [data-type="block-math"] {
+  margin: 1rem 0;
+  text-align: center;
+  overflow-x: auto;
+}
+.report-doc .ProseMirror[contenteditable="true"] .tiptap-mathematics-render {
+  cursor: pointer;
+}
+.report-doc .ProseMirror .tiptap-mathematics-render.ProseMirror-selectednode {
+  border-radius: var(--radius-sm);
+  outline: 2px solid var(--ring);
+}
+
 /* The report page's type scale (title lives in its own 32px input, outside
    the editor). Node views (plot/figure/callout frames) style themselves.
    This only sets the prose baseline ProseMirror's default schema renders

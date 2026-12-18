@@ -20,12 +20,6 @@ describe("opaque block", () => {
     ["a div block", "<div>\nhello\n</div>"],
     ["a script block", "<script>window.__pwned = true</script>"],
     ["a block between prose", "Before.\n\n<!-- note -->\n\nAfter."],
-    ["a display math block", "$$\nx_i\n$$"],
-    [
-      "a multi-line aligned display math block",
-      "$$\n\\begin{aligned}\na_i &= b_j \\\\\nc &= \\frac{x_1}{y_2}\n\\end{aligned}\n$$",
-    ],
-    ["a display math block between prose", "Before.\n\n$$\nx_i\n$$\n\nAfter."],
     ["a footnote definition", "[^1]: The source."],
     ["a footnote definition with a lazy continuation", "[^1]: The source\ncontinues here."],
     ["a footnote definition with an indented paragraph", "[^1]: The source.\n\n    More detail."],
@@ -35,18 +29,19 @@ describe("opaque block", () => {
     expect(roundtrip(md)).toBe(md)
   })
 
-  it("types display math blocks as opaqueBlock", () => {
+  it("types display math blocks as blockMath", () => {
     for (const md of ["$$\nx_i\n$$", "Before.\n\n$$\nx_i\n$$\n\nAfter."]) {
       const editor = newReportEditor({ content: md, editable: true })
       const types = editor.getJSON().content?.map((n) => n.type)
-      expect(types).toContain(OPAQUE_NAME)
+      expect(types).toContain("blockMath")
+      expect(types).not.toContain(OPAQUE_NAME)
       editor.destroy()
     }
   })
 
   it("lets a $$ block interrupt a paragraph", () => {
     const editor = newReportEditor({ content: "Before.\n$$\nx_i\n$$", editable: true })
-    expect(editor.getJSON().content?.map((n) => n.type)).toEqual(["paragraph", OPAQUE_NAME])
+    expect(editor.getJSON().content?.map((n) => n.type)).toEqual(["paragraph", "blockMath"])
     editor.destroy()
   })
 
@@ -54,7 +49,7 @@ describe("opaque block", () => {
     const md = "$$\nx_i\n\nA later paragraph.\n\n- item"
     const editor = newReportEditor({ content: md, editable: true })
     const types = editor.getJSON().content?.map((n) => n.type)
-    expect(types).not.toContain(OPAQUE_NAME)
+    expect(types).not.toContain("blockMath")
     expect(types).toContain("bulletList")
     editor.destroy()
   })
@@ -64,7 +59,7 @@ describe("opaque block", () => {
     const editor = newReportEditor({ content: md, editable: true })
     const types = editor.getJSON().content?.map((n) => n.type)
     editor.destroy()
-    expect(types).not.toContain(OPAQUE_NAME)
+    expect(types).not.toContain("blockMath")
     expect(types).toContain("heading")
   })
 
@@ -73,8 +68,8 @@ describe("opaque block", () => {
     const editor = newReportEditor({ content: md, editable: true })
     const blocks = editor.getJSON().content ?? []
     editor.destroy()
-    const raws = blocks.filter((n) => n.type === OPAQUE_NAME).map((n) => n.attrs?.raw)
-    expect(raws).toEqual(["$$\ny\n$$"])
+    const latex = blocks.filter((n) => n.type === "blockMath").map((n) => n.attrs?.latex)
+    expect(latex).toEqual(["y"])
     expect(
       blocks.some((n) => n.type === "paragraph" && JSON.stringify(n).includes("Some text.")),
     ).toBe(true)

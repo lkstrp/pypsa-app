@@ -22,13 +22,7 @@ function countInline(md: string): number {
 const BLOCK_HTML = ["<br/>", "<span>", "</span>"]
 
 const CLAIMED: [string, string][] = [
-  ["inline math with a subscript", "$x_i$"],
-  ["math with a backslash command", "$\\frac{a}{b}$"],
-  ["math starting with a digit", "$2^n$"],
   ["inline display math", "$$x_i^2$$"],
-  ["math in prose", "Let $a_b$ and $c_d$ be set."],
-  ["math in a bullet", "- energy $E_i$ here"],
-  ["math in a table cell", "| a     | b   |\n| ----- | --- |\n| $x_i$ | y   |"],
   ["a kbd element", "Press <kbd>Ctrl</kbd> + C"],
   ["a br tag", "x<br>y"],
   ["a span with a style", '<span style="color:red">t</span>'],
@@ -36,7 +30,6 @@ const CLAIMED: [string, string][] = [
   ["nested elements", "<b><i>x</i></b>"],
   ["an open tag closed on the next line", "<span>a\nb</span>"],
   ["an inline comment", "a <!-- c --> b"],
-  ["math next to an entity ref", 'See :run{id="abc"} and $x_i$.'],
 ]
 
 describe("opaque inline", () => {
@@ -116,7 +109,7 @@ describe("opaque inline", () => {
     },
   )
 
-  it.each(["Let $x_i$ be.", "Press <kbd>K</kbd> now.", "Costs \\$x$."])(
+  it.each(["Press <kbd>K</kbd> now.", "Costs \\$x$."])(
     "keeps the source of %s through copy and paste",
     (md) => {
       const editor = newReportEditor({ content: md, editable: true })
@@ -131,19 +124,16 @@ describe("opaque inline", () => {
     },
   )
 
-  it.each(["Let $x_i$ be.", "Press <kbd>K</kbd> now."])(
-    "copies the source of %s as plain text",
-    (md) => {
-      const editor = newReportEditor({ content: md, editable: true })
-      expect(editor.getText()).toBe(md)
-      const div = document.createElement("div")
-      div.appendChild(
-        DOMSerializer.fromSchema(editor.schema).serializeFragment(editor.state.doc.content),
-      )
-      expect(div.textContent).toBe(md)
-      editor.destroy()
-    },
-  )
+  it.each(["Press <kbd>K</kbd> now."])("copies the source of %s as plain text", (md) => {
+    const editor = newReportEditor({ content: md, editable: true })
+    expect(editor.getText()).toBe(md)
+    const div = document.createElement("div")
+    div.appendChild(
+      DOMSerializer.fromSchema(editor.schema).serializeFragment(editor.state.doc.content),
+    )
+    expect(div.textContent).toBe(md)
+    editor.destroy()
+  })
 })
 
 describe("dollar in typed text", () => {
@@ -192,11 +182,11 @@ describe("dollar in typed text", () => {
 
 describe("a mark applied across a chip", () => {
   it.each([
-    ["highlight", "a $x$ b"],
-    ["bold", "a $x$ b"],
+    ["highlight", "a <kbd>K</kbd> b"],
+    ["bold", "a <kbd>K</kbd> b"],
     ["italic", "a <kbd>K</kbd> b"],
-    ["strike", "a $x$ b"],
-    ["bold", "a$x$b"],
+    ["strike", "a <kbd>K</kbd> b"],
+    ["bold", "a<kbd>K</kbd>b"],
   ])("saves %s over %s so it reads back as the mark", (mark, md) => {
     const editor = newReportEditor({ content: md, editable: true })
     editor.commands.selectAll()
@@ -216,10 +206,10 @@ describe("a mark applied across a chip", () => {
   })
 
   it("writes the mark around the words on each side of the chip", () => {
-    const editor = newReportEditor({ content: "a $x$ b", editable: true })
+    const editor = newReportEditor({ content: "a <kbd>K</kbd> b", editable: true })
     editor.commands.selectAll()
     editor.commands.setMark("highlight")
-    expect(editorMarkdown(editor)).toBe("==a== $x$ ==b==")
+    expect(editorMarkdown(editor)).toBe("==a== <kbd>K</kbd> ==b==")
     editor.destroy()
   })
 })
@@ -265,8 +255,8 @@ describe("inline HTML cost", () => {
 
 describe("inline kind", () => {
   it.each([
-    ["$x_i$", "math"],
-    ["$$x$$", "math"],
+    ["$x_i$", undefined],
+    ["$$x$$", "doubleDollar"],
     ["<kbd>Ctrl</kbd>", "html"],
     ["==a == b==", "equals"],
     ["[^note]", "footnoteRef"],

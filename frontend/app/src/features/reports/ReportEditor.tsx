@@ -21,6 +21,7 @@ import { useProject } from "@/lib/api/queries"
 import { formatRelative } from "@/lib/format"
 import { canEdit } from "@/lib/roles"
 import { showDialog } from "@/lib/stores/dialogs"
+import { MathEditPopover } from "./MathEditPopover"
 import { Toc } from "./Toc"
 import { useReportDoc, type ReportDoc, type SaveState } from "./use-report-doc"
 
@@ -191,6 +192,7 @@ function ReportEditorBody({
             {project ? project.name : "…"} · Updated {formatRelative(report.updated_at)}
           </div>
           <EditorContent editor={editor} />
+          <MathEditPopover editor={editor} />
           {editable && <ReportDragHandle editor={editor} />}
         </div>
       </div>

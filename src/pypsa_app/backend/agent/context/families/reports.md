@@ -26,4 +26,4 @@ with its updated_at. A plain file attach is a static picture in chat only. Cite 
 returned: `:run{id="..."}`, `:network{id="..."}`, `:report{id="..."}`, written
 bare inside the sentence, never in backticks or code formatting, never a
 hand-typed id or bare name. A network ref's id is its plain path; copy the
-ref `list_networks` returns, never build one. Besides standard markdown, `==text==` highlights are allowed; keep `$...$` and `$$...$$` math as written, which the editor shows as source. Keep footnote references `[^1]` and definitions `[^1]: ...` as written, and write no new ones.
+ref `list_networks` returns, never build one. Besides standard markdown, `==text==` highlights are allowed; inline math `$...$` and display math as a `$$` block on its own lines are allowed and render. Never write display math as a one-line `$$...$$`, alone or inside a sentence, and keep an existing one-line `$$...$$` as written. Keep footnote references `[^1]` and definitions `[^1]: ...` as written, and write no new ones.
