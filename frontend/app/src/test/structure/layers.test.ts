@@ -160,6 +160,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/map/use-map-layers.ts", // network versions; a failed listing loads network layers unversioned
   "features/map/documents/use-open-as-map.ts", // the project role; a failed read hides "Open as map"
   "features/feedback/FeedbackDialog.tsx", // optional transcript, a failed read sends the report without it
+  "features/assistant/FeedbackDraftCard.tsx", // same optional transcript; a failed send shows inline on the card
   // KaTeX's own option, not a query's: bad LaTeX renders as an inline error span.
   "features/reports/doc/math-node.ts",
 ]

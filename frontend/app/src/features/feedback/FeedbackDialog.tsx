@@ -49,6 +49,7 @@ import {
 } from "./images"
 import { collectEnvironment } from "./environment"
 import { buildReport } from "./report"
+import { markDraftSent } from "./sent-drafts"
 import { buildSnapshot } from "./snapshot"
 import { WhatsSent } from "./WhatsSent"
 import { CAPTURE_EXCLUDE, capturePage, type CaptureRect } from "./capture"
@@ -75,14 +76,15 @@ function isReportKind(value: string): value is ReportKind {
   return (KINDS as readonly string[]).includes(value)
 }
 
-export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
+export function FeedbackDialog({ request, onOpenChange }: DialogProps<"feedback">) {
+  const draft = request.prefill
   const { pathname: route } = useLocation()
   const { version, feedbackTranscript: local, user } = useAuth()
   const prefill = user?.email ?? ""
   const activeProjectId = useProjectId()
   const sessionId = useProjectSessions(activeProjectId).activeId ?? undefined
-  const [kind, setKind] = useState<ReportKind>("bug")
-  const [comment, setComment] = useState("")
+  const [kind, setKind] = useState<ReportKind>(draft?.kind ?? "bug")
+  const [comment, setComment] = useState(draft?.comment ?? "")
   // Null until the user edits or clears it, so a late-arriving user still prefills it.
   const [contactEdit, setContactEdit] = useState<string | null>(null)
   const contact = contactEdit ?? prefill
@@ -134,8 +136,8 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
   const valid = comment.trim().length > 0 && preparing === 0
 
   const reset = () => {
-    setKind("bug")
-    setComment("")
+    setKind(draft?.kind ?? "bug")
+    setComment(draft?.comment ?? "")
     setContactEdit(null)
     setImages([])
     slots.current = 0
@@ -254,6 +256,7 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
       environment: collectEnvironment(evidence.recent_routes),
       snapshot: local && diagnostics && sessionView ? buildSnapshot(sessionView) : null,
       images,
+      draft: draft && { origin: draft.origin, assistant: draft.assistant },
     })
   }
 
@@ -261,6 +264,7 @@ export function FeedbackDialog({ onOpenChange }: DialogProps<"feedback">) {
     setError(null)
     send.mutate(report, {
       onSuccess: () => {
+        if (draft) markDraftSent(draft.draftId)
         toast.success("Feedback sent")
         onOpenChange(false)
         reset()

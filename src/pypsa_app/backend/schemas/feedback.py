@@ -15,9 +15,15 @@ _USER_AGENT_MAX = 512
 _RENDERER_MAX = 256
 _LAYER_ID_MAX = 256
 _MESSAGE_MAX = 4000
+# A report comment's length cap and the cap on its assistant tool calls,
+# shared with the assistant's draft_feedback tool.
+COMMENT_MAX = 4000
+TOOL_CALLS_MAX = 10
 _ERROR_KIND_MAX = 32
 _TIMESTAMP_MAX = 64
 _REQUEST_ID_MAX = 256
+_TOOL_NAME_MAX = 128
+_TOOL_TEXT_MAX = 2000
 
 
 class _Strict(BaseModel):
@@ -105,12 +111,40 @@ class FeedbackEnvironment(_Strict):
         return [route[:_URL_MAX] for route in v]
 
 
+class FeedbackToolCall(_Strict):
+    """One assistant tool call; `args` and `error` are serialized JSON or text."""
+
+    name: str = Field(max_length=_TOOL_NAME_MAX)
+    args: str
+    error: str | None = None
+
+    @field_validator("args")
+    @classmethod
+    def _cut_args(cls, v: str) -> str:
+        """Cut, not refused: tool arguments have no length cap of their own."""
+        return v[:_TOOL_TEXT_MAX]
+
+    @field_validator("error")
+    @classmethod
+    def _cut_error(cls, v: str | None) -> str | None:
+        """Cut, not refused, like `args`."""
+        return None if v is None else v[:_TOOL_TEXT_MAX]
+
+
+class FeedbackAssistantContext(_Strict):
+    """The assistant message a report was drafted from and the tool calls behind it."""
+
+    message_id: UUID
+    tool_calls: list[FeedbackToolCall] = Field(max_length=TOOL_CALLS_MAX)
+
+
 class FeedbackDiagnostics(_Strict):
     client_errors: list[ClientError] = Field(default_factory=list, max_length=50)
     client_warnings: list[ClientError] = Field(default_factory=list, max_length=50)
     environment: FeedbackEnvironment | None = None
     api_failures: list[ApiFailure] = Field(default_factory=list, max_length=50)
     snapshot: dict[str, Any] | None = None
+    assistant: FeedbackAssistantContext | None = None
 
     @field_validator("snapshot")
     @classmethod
@@ -138,11 +172,12 @@ class FeedbackReport(_Strict):
     """The body of the app's `POST /feedback`, sent by the Send feedback dialog."""
 
     kind: Literal["bug", "idea", "other"]
-    comment: str = Field(min_length=1, max_length=4000)
+    comment: str = Field(min_length=1, max_length=COMMENT_MAX)
     contact: str | None = Field(default=None, max_length=128)
     context: FeedbackReportContext
     diagnostics: FeedbackDiagnostics = Field(default_factory=FeedbackDiagnostics)
     images: list[FeedbackImage] = Field(default_factory=list, max_length=3)
+    origin: Literal["dialog", "assistant"] | None = None
 
 
 class FeedbackRelayContext(FeedbackReportContext):
@@ -164,3 +199,4 @@ class FeedbackRelayBody(_Strict):
     context: FeedbackRelayContext
     diagnostics: FeedbackDiagnostics
     images: list[FeedbackImage]
+    origin: Literal["dialog", "assistant"] | None = None

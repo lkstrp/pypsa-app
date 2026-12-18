@@ -185,6 +185,11 @@ function Facts({ report }: { report: FeedbackDetail }) {
       <Fact label="Kind">
         <Badge variant="outline">{report.kind}</Badge>
       </Fact>
+      {report.origin && (
+        <Fact label="Origin">
+          <Badge variant="outline">{report.origin}</Badge>
+        </Fact>
+      )}
       <Fact label="Source">
         <span className="font-mono text-xs">{report.service_name}</span>
       </Fact>
@@ -205,6 +210,39 @@ function Facts({ report }: { report: FeedbackDetail }) {
         <span className="font-mono text-xs">{report.context.user_hash ?? "–"}</span>
       </Fact>
     </dl>
+  )
+}
+
+function Assistant({ assistant }: { assistant: NonNullable<Diagnostics["assistant"]> }) {
+  const calls = assistant.tool_calls ?? []
+  return (
+    <Section title="Assistant">
+      <p className="text-sm">
+        Turn <span className="font-mono text-xs">{assistant.message_id}</span>
+      </p>
+      {calls.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-xs text-muted-foreground">
+              <tr className="border-b border-border">
+                <th className={TH}>Tool</th>
+                <th className={TH}>Args</th>
+                <th className={TH}>Error</th>
+              </tr>
+            </thead>
+            <tbody>
+              {calls.map((c, i) => (
+                <tr key={i} className="border-b border-border align-top last:border-0">
+                  <td className={`${TD} font-mono text-xs whitespace-nowrap`}>{c.name}</td>
+                  <td className={`${TD} font-mono text-xs break-all whitespace-pre-wrap`}>{c.args}</td>
+                  <td className={`${TD} font-mono text-xs break-all whitespace-pre-wrap`}>{c.error ?? "–"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Section>
   )
 }
 
@@ -247,6 +285,7 @@ function ReportBody({ report }: { report: FeedbackDetail }) {
     api_failures: apiFailures = [],
     environment,
     snapshot,
+    assistant,
   } = report.diagnostics
   const images = report.image_urls ?? []
 
@@ -276,6 +315,7 @@ function ReportBody({ report }: { report: FeedbackDetail }) {
       <Section title="Context">
         <Pairs rows={Object.entries(report.context).filter(([key]) => !IN_FACTS.has(key))} />
       </Section>
+      {assistant && <Assistant assistant={assistant} />}
       {environment && <Environment env={environment} />}
       {!report.has_spans && snapshot && <Snapshot snapshot={snapshot} />}
     </div>

@@ -37,6 +37,7 @@ const ROW_2: Row = {
   session_id: "s2",
   seen: true,
   has_spans: false,
+  origin: "assistant",
   reporter: null,
   status: "untriaged",
   issue: null,
@@ -122,6 +123,14 @@ describe("Inbox page", () => {
     renderAt("/inbox")
     expect(within(await rowOf("The map does not load after login")).getByText("new")).toBeInTheDocument()
     expect(within(await rowOf("Please add dark mode")).queryByText("new")).not.toBeInTheDocument()
+  })
+
+  it("marks only assistant-origin reports with an assistant marker under Source", async () => {
+    renderAt("/inbox")
+    const row = await rowOf("Please add dark mode")
+    const source = screen.getAllByRole("columnheader").findIndex((h) => h.textContent === "Source")
+    expect(within(row).getAllByRole("cell")[source]).toContainElement(within(row).getByText("assistant"))
+    expect(within(await rowOf("The map does not load after login")).queryByText("assistant")).not.toBeInTheDocument()
   })
 
   it("links the session only for a report whose session has spans", async () => {

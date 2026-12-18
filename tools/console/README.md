@@ -95,8 +95,9 @@ The proxy bypass is exactly this one route; inbox reads and writes live under `/
   - `kind`: `bug`, `idea` or `other`.
   - `comment`: 1 to 4000 characters.
   - `contact`: optional, up to 128 characters.
+  - `origin`: optional, `dialog` or `assistant` (a report the assistant drafted).
   - `context`: `service_name`, `mode` (`local` or `server`), `app_version`, `route`, `user_agent`, `session_id` (UUID or null), `user_hash` (32 hex characters or null), `reporter` (an email or null, kept only on trusted reports).
-  - `diagnostics`: optional object with `client_errors` and `client_warnings` (each a list of `{at, kind, message}`, at most 50), `environment` (null or `{viewport, webgl, theme, project_id, network_id, map, recent_routes}`, see `ClientEnvironment` in `console/store/reports.py`), `api_failures` (list of `{at, method, path, status, request_id}`, at most 50) and `snapshot` (the conversation object the app builds, or null).
+  - `diagnostics`: optional object with `client_errors` and `client_warnings` (each a list of `{at, kind, message}`, at most 50), `environment` (null or `{viewport, webgl, theme, project_id, network_id, map, recent_routes}`, see `ClientEnvironment` in `console/store/reports.py`), `api_failures` (list of `{at, method, path, status, request_id}`, at most 50), `snapshot` (the conversation object the app builds, or null) and `assistant` (null or `{message_id, tool_calls}`, each tool call `{name, args, error}` with `args` serialized JSON and `error` text or null).
   - `images`: 0 to 3 entries of `{name, media_type, data}`; `media_type` is `image/png` or `image/jpeg`, `data` is base64, each decoded image at most 2 MB, and the bytes must match the media type.
 - **Responses:**
   - `201 {"id": "<uuid4 hex>"}`.

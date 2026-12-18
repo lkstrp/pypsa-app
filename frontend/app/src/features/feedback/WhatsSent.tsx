@@ -102,6 +102,7 @@ export function WhatsSent({
     api_failures = [],
     environment,
     snapshot,
+    assistant,
   } = report.diagnostics ?? {}
   const recentRoutes = environment?.recent_routes ?? []
   const chat = report.context.session_id
@@ -131,6 +132,33 @@ export function WhatsSent({
                 <span className="whitespace-pre-wrap">{report.comment}</span>
               </Row>
               <Row label="Contact">{report.contact ?? "–"}</Row>
+              {report.origin === "assistant" && <Row label="Origin">Assistant</Row>}
+              {assistant && (
+                <>
+                  <Row label="Turn" mono>
+                    {assistant.message_id}
+                  </Row>
+                  <Row label="Tool calls">
+                    {assistant.tool_calls.length === 0 ? (
+                      "None"
+                    ) : (
+                      <ul className="flex flex-col gap-1">
+                        {assistant.tool_calls.map((call, i) => (
+                          <li key={i}>
+                            <span className="font-mono text-xs">{call.name}</span>
+                            <p className="font-mono text-xs break-all whitespace-pre-wrap">
+                              {call.args}
+                            </p>
+                            {call.error && (
+                              <p className="text-xs text-muted-foreground">{call.error}</p>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Row>
+                </>
+              )}
             </Rows>
           </Section>
           <Section

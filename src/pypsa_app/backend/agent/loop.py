@@ -144,6 +144,7 @@ def turn_deps(
         monitors=turn.monitors,
         backends=turn.backends,
         local_mode=turn.local_mode,
+        feedback_enabled=turn.feedback_enabled,
         focused_report_id=turn.view.focused_report_id,
         view_line=turn.view.line,
         stage=turn.view.stage,

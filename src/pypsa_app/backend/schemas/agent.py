@@ -26,6 +26,7 @@ from pypsa_app.backend.schemas.charts import ChartDefinition
 from pypsa_app.backend.schemas.common import ListMeta
 from pypsa_app.backend.schemas.cost import CostBlock
 from pypsa_app.backend.schemas.directive import definition_payload
+from pypsa_app.backend.schemas.feedback import COMMENT_MAX, FeedbackAssistantContext
 from pypsa_app.backend.schemas.questions import AnswerPart, AskPart, QuestionAnswer
 from pypsa_app.backend.schemas.study import BundleReview, Stage
 
@@ -239,6 +240,19 @@ class LayoutPart(BaseModel):
     lines: list[str]
 
 
+class FeedbackDraftPart(BaseModel):
+    """A report the assistant drafted. Only the user's click sends it.
+
+    `id` is the card's identity, since parts carry none of their own.
+    """
+
+    type: Literal["feedback-draft"]
+    id: str
+    kind: Literal["bug", "idea", "other"]
+    comment: str = Field(min_length=1, max_length=COMMENT_MAX)
+    context: FeedbackAssistantContext
+
+
 MessagePart = Annotated[
     TextPart
     | ToolCallPart
@@ -251,7 +265,8 @@ MessagePart = Annotated[
     | CompactionPart
     | LayoutPart
     | AskPart
-    | AnswerPart,
+    | AnswerPart
+    | FeedbackDraftPart,
     Field(discriminator="type"),
 ]
 

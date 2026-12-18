@@ -499,6 +499,7 @@
          "chart-ref": "#/components/schemas/ChartRefPart",
          "clone-ref": "#/components/schemas/CloneRefPart",
          "compaction": "#/components/schemas/CompactionPart",
+         "feedback-draft": "#/components/schemas/FeedbackDraftPart",
          "layout": "#/components/schemas/LayoutPart",
          "report-ref": "#/components/schemas/ReportRefPart",
          "run-ref": "#/components/schemas/RunRefPart",
@@ -543,6 +544,9 @@
         },
         {
          "$ref": "#/components/schemas/AnswerPart"
+        },
+        {
+         "$ref": "#/components/schemas/FeedbackDraftPart"
         }
        ]
       },
@@ -4127,6 +4131,31 @@
     ],
     "type": "string"
    },
+   "FeedbackAssistantContext": {
+    "additionalProperties": false,
+    "description": "The assistant message a report was drafted from and the tool calls behind it.",
+    "properties": {
+     "message_id": {
+      "format": "uuid",
+      "title": "Message Id",
+      "type": "string"
+     },
+     "tool_calls": {
+      "items": {
+       "$ref": "#/components/schemas/FeedbackToolCall"
+      },
+      "maxItems": 10,
+      "title": "Tool Calls",
+      "type": "array"
+     }
+    },
+    "required": [
+     "message_id",
+     "tool_calls"
+    ],
+    "title": "FeedbackAssistantContext",
+    "type": "object"
+   },
    "FeedbackDiagnostics": {
     "additionalProperties": false,
     "properties": {
@@ -4137,6 +4166,16 @@
       "maxItems": 50,
       "title": "Api Failures",
       "type": "array"
+     },
+     "assistant": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FeedbackAssistantContext"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "client_errors": {
       "items": {
@@ -4178,6 +4217,47 @@
      }
     },
     "title": "FeedbackDiagnostics",
+    "type": "object"
+   },
+   "FeedbackDraftPart": {
+    "description": "A report the assistant drafted. Only the user's click sends it.\n\n`id` is the card's identity, since parts carry none of their own.",
+    "properties": {
+     "comment": {
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Comment",
+      "type": "string"
+     },
+     "context": {
+      "$ref": "#/components/schemas/FeedbackAssistantContext"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "bug",
+       "idea",
+       "other"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "type": {
+      "const": "feedback-draft",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "id",
+     "kind",
+     "comment",
+     "context"
+    ],
+    "title": "FeedbackDraftPart",
     "type": "object"
    },
    "FeedbackEnvironment": {
@@ -4401,6 +4481,21 @@
       ],
       "title": "Kind",
       "type": "string"
+     },
+     "origin": {
+      "anyOf": [
+       {
+        "enum": [
+         "dialog",
+         "assistant"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Origin"
      }
     },
     "required": [
@@ -4442,6 +4537,38 @@
      "user_agent"
     ],
     "title": "FeedbackReportContext",
+    "type": "object"
+   },
+   "FeedbackToolCall": {
+    "additionalProperties": false,
+    "description": "One assistant tool call; `args` and `error` are serialized JSON or text.",
+    "properties": {
+     "args": {
+      "title": "Args",
+      "type": "string"
+     },
+     "error": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Error"
+     },
+     "name": {
+      "maxLength": 128,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "args"
+    ],
+    "title": "FeedbackToolCall",
     "type": "object"
    },
    "FeedbackViewport": {
@@ -8216,6 +8343,7 @@
         "chart-ref": "#/components/schemas/ChartRefPart",
         "clone-ref": "#/components/schemas/CloneRefPart",
         "compaction": "#/components/schemas/CompactionPart",
+        "feedback-draft": "#/components/schemas/FeedbackDraftPart",
         "layout": "#/components/schemas/LayoutPart",
         "report-ref": "#/components/schemas/ReportRefPart",
         "run-ref": "#/components/schemas/RunRefPart",
@@ -8260,6 +8388,9 @@
        },
        {
         "$ref": "#/components/schemas/AnswerPart"
+       },
+       {
+        "$ref": "#/components/schemas/FeedbackDraftPart"
        }
       ],
       "title": "Part"

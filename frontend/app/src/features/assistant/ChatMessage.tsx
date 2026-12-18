@@ -36,6 +36,7 @@ import { CloneChip } from "./CloneChip"
 import { partsText, type TurnView } from "./turn"
 import { AnswerCards } from "./AnswerCards"
 import { AskCards } from "./AskCards"
+import { FeedbackDraftCard } from "./FeedbackDraftCard"
 
 /** The token tooltip's text. Cached tokens only show once any were reused. */
 function tokenTooltip(usage: TokenUsage, cost: number | null | undefined, money: Money): string {
@@ -410,6 +411,8 @@ function PartView({
       return null
     case "ask":
       return <AskCards messageId={messageId} questions={part.questions} />
+    case "feedback-draft":
+      return <FeedbackDraftCard part={part} />
     case "answer":
       // Only a user row carries one, and its own branch renders it as compact cards.
       return null

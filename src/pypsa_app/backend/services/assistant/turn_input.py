@@ -80,6 +80,7 @@ class TurnInput:
     policy: Policy | None
     backends: list[BackendInfo]
     local_mode: bool
+    feedback_enabled: bool
     timeout: float
     title: TitlePlan | None
     # The parts already on the row (resume and skill chips), seeding the sink.
@@ -175,6 +176,7 @@ def build_turn_input(
             BackendInfo.model_validate(b) for b in backends_payload(db, session.user_id)
         ],
         local_mode=settings.backends_editable,
+        feedback_enabled=settings.feedback_enabled,
         timeout=float(settings.agent.turn_timeout),
         title=title_plan(db, session),
         parts=tuple(AgentMessageParts.model_validate(message.parts or {}).parts),

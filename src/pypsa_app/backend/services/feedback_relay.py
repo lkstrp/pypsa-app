@@ -72,6 +72,7 @@ def build_body(
         ),
         diagnostics=report.diagnostics,
         images=report.images,
+        origin=report.origin,
     )
     # The spec sends no `reporter` key at all for non-staff users, not null.
     exclude = {"context": {"reporter"}} if reporter is None else None

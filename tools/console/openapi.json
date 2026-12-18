@@ -1895,6 +1895,58 @@
         "title": "ArtifactsView",
         "description": "The session's study specs and bundle, plus its snapshot at each stage."
       },
+      "AssistantContext": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Message Id"
+          },
+          "tool_calls": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantToolCall"
+            },
+            "type": "array",
+            "title": "Tool Calls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id"
+        ],
+        "title": "AssistantContext",
+        "description": "The assistant message a report was drafted from and its tool calls."
+      },
+      "AssistantToolCall": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "args": {
+            "type": "string",
+            "title": "Args"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "args"
+        ],
+        "title": "AssistantToolCall",
+        "description": "One assistant tool call; `args` and `error` are serialized JSON or text."
+      },
       "BatchBranches": {
         "properties": {
           "case_name": {
@@ -3302,7 +3354,7 @@
           "untrusted_senders_week"
         ],
         "title": "Connections",
-        "description": "`app_version` and `admin` are None when the app could not answer, with\nthe reason in `app_error`."
+        "description": "Reachability of the app and its sources.\n\n`app_version` and `admin` are None when the app could not answer, with\nthe reason in `app_error`."
       },
       "CostParts": {
         "properties": {
@@ -3488,7 +3540,7 @@
           "result"
         ],
         "title": "ExpectationResult",
-        "description": "One graded expectation. `name` is stable (`stage`, `report`, `charts`,\n`max_charts`, `bundle_verdict`, `run_submitted`, `hidden_asked`, `must_not`)."
+        "description": "One graded expectation.\n\n`name` is stable (`stage`, `report`, `charts`, `max_charts`,\n`bundle_verdict`, `run_submitted`, `hidden_asked`, `must_not`)."
       },
       "ExpectationView": {
         "properties": {
@@ -3667,6 +3719,21 @@
             "title": "Seen",
             "default": false
           },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dialog",
+                  "assistant"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
           "reporter": {
             "anyOf": [
               {
@@ -3790,6 +3857,16 @@
               }
             ],
             "title": "Snapshot"
+          },
+          "assistant": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistantContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -3857,6 +3934,21 @@
             "type": "boolean",
             "title": "Seen",
             "default": false
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "dialog",
+                  "assistant"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
           },
           "reporter": {
             "anyOf": [
@@ -5214,7 +5306,7 @@
         },
         "type": "object",
         "title": "SettingsOut",
-        "description": "`Settings` as the console reads it, with the roles each priced model plays\nand the last A/A result."
+        "description": "`Settings` as the console reads it.\n\nAdds the roles each priced model plays and the last A/A result."
       },
       "SimReplyRequest": {
         "properties": {
@@ -6498,6 +6590,22 @@
             ],
             "default": null,
             "title": "Contact"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "dialog",
+                  "assistant"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Origin"
           },
           "context": {
             "$ref": "#/components/schemas/FeedbackContext"

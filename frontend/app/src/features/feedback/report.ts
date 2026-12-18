@@ -1,5 +1,5 @@
 /** The feedback payload assembled from the dialog's state, shared by Send and the "What's sent" view. */
-import type { FeedbackReport } from "@/lib/api/types"
+import type { FeedbackAssistantContext, FeedbackReport } from "@/lib/api/types"
 import type { snapshotEvidence } from "@/lib/evidence"
 import type { FeedbackImage } from "./images"
 
@@ -15,6 +15,7 @@ interface ReportInput {
   environment: NonNullable<FeedbackReport["diagnostics"]>["environment"]
   snapshot: NonNullable<FeedbackReport["diagnostics"]>["snapshot"]
   images: FeedbackImage[]
+  draft?: { origin: "assistant"; assistant: FeedbackAssistantContext }
 }
 
 /** First matching browser family, or the user agent cut to 40 chars when none match. */
@@ -38,6 +39,7 @@ export function buildReport(input: ReportInput): FeedbackReport {
   const contact = input.contact.trim()
   return {
     kind: input.kind,
+    origin: input.draft?.origin ?? "dialog",
     comment: input.comment.trim(),
     ...(contact ? { contact } : {}),
     context: diagnostics
@@ -51,6 +53,7 @@ export function buildReport(input: ReportInput): FeedbackReport {
       ...(diagnostics ? evidence : { client_errors: [], client_warnings: [], api_failures: [] }),
       environment: diagnostics ? input.environment : null,
       snapshot: diagnostics ? input.snapshot : null,
+      ...(diagnostics && input.draft ? { assistant: input.draft.assistant } : {}),
     },
     images: input.images.map(({ name, media_type, data }) => ({
       name,
