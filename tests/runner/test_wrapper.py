@@ -633,6 +633,31 @@ class TestBuildWrapperScriptWithHeartbeat:
     def test_real_run_touches_a_heartbeat_file_whose_mtime_advances(
         self, tmp_path: Path
     ) -> None:
+        self._run_and_check_heartbeat(tmp_path)
+
+    def test_touch_still_running_when_the_loop_is_killed_lands_before_the_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # From its second call on, this `touch` touches again once the exit
+        # file exists, standing in for a touch forked just before the kill.
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        fake_touch = bin_dir / "touch"
+        fake_touch.write_text(
+            "#!/bin/bash\n"
+            f'counter="{tmp_path}/touch-calls"\n'
+            'echo x >> "$counter"\n'
+            '/usr/bin/touch "$@"\n'
+            '[ "$(wc -l < "$counter")" -ge 2 ] || exit 0\n'
+            'for _ in $(seq 200); do [ -e "$(dirname "$1")/exitcode" ] && break; sleep 0.05; done\n'
+            "sleep 0.3\n"
+            '/usr/bin/touch "$@"\n'
+        )
+        fake_touch.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        self._run_and_check_heartbeat(tmp_path)
+
+    def _run_and_check_heartbeat(self, tmp_path: Path) -> None:
         control_dir = tmp_path / "ctl"
         control_dir.mkdir()
         pixi_home = tmp_path / "pixi_home"
@@ -685,24 +710,20 @@ class TestBuildWrapperScriptWithHeartbeat:
             proc.wait(timeout=10)
             assert (control_dir / "exitcode").read_text().strip() == "0"
 
-            # The heartbeat subshell is killed right before the exit-code
-            # file is written, so no *new* touch happens once the script has
-            # exited (the exact instant its last `sleep` child, orphaned by
-            # the kill, itself exits is not guaranteed, only bounded by
-            # `heartbeat_interval`).
-            mtime_at_exit = heartbeat_path.stat().st_mtime_ns
-            time.sleep(2)  # the quiet window is the assertion, two heartbeat intervals
-            assert heartbeat_path.stat().st_mtime_ns == mtime_at_exit
-
-            # The heartbeat subshell shares the wrapper's process group and
-            # is killed right before the exit-code file is written, so the
-            # group should end up with no live process at all, within a
-            # bound of one heartbeat interval.
+            # The heartbeat subshell shares the wrapper's process group and is
+            # killed right before the exit-code file is written. The kill
+            # reaches only the subshell, so a `touch` it forked just before
+            # can still land after the exit. Wait for the group to empty
+            # (bounded by one heartbeat interval) before reading the mtime,
+            # then no new touch may follow.
             wait_for(
                 lambda: (not group_alive(pgid)) or None,
                 timeout=5,
                 message="a heartbeat process outlived the script",
             )
+            mtime_at_exit = heartbeat_path.stat().st_mtime_ns
+            time.sleep(2)  # the quiet window is the assertion, two heartbeat intervals
+            assert heartbeat_path.stat().st_mtime_ns == mtime_at_exit
         finally:
             if proc.poll() is None:
                 proc.kill()
