@@ -1,0 +1,68 @@
+/** The new variants of Card, Tabs, InputGroup and Item keep each component working. */
+import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it } from "vitest"
+import { Card, CardContent } from "./card"
+import { InputGroup, InputGroupTextarea } from "./input-group"
+import { Item } from "./item"
+import { Tabs, TabsList, TabsTrigger } from "./tabs"
+
+describe("variants", () => {
+  it("renders card content in the surface and pop variants", () => {
+    render(
+      <>
+        <Card variant="surface">
+          <CardContent>surface body</CardContent>
+        </Card>
+        <Card variant="pop">
+          <CardContent>pop body</CardContent>
+        </Card>
+      </>,
+    )
+    expect(screen.getByText("surface body")).toBeVisible()
+    expect(screen.getByText("pop body")).toBeVisible()
+  })
+
+  it("gives only the default card the 24px radius", () => {
+    render(
+      <>
+        <Card data-testid="default" />
+        <Card data-testid="surface" variant="surface" />
+      </>,
+    )
+    expect(screen.getByTestId("default")).toHaveClass("rounded-2xl")
+    expect(screen.getByTestId("surface")).not.toHaveClass("rounded-2xl")
+  })
+
+  it.each(["pill", "nav"] as const)("switches tabs in the %s list", async (variant) => {
+    const user = userEvent.setup()
+    render(
+      <Tabs defaultValue="a">
+        <TabsList variant={variant}>
+          <TabsTrigger value="a">One</TabsTrigger>
+          <TabsTrigger value="b" data-preview="">
+            Two
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>,
+    )
+    await user.click(screen.getByRole("tab", { name: "Two" }))
+    expect(screen.getByRole("tab", { name: "Two" })).toHaveAttribute("aria-selected", "true")
+  })
+
+  it("accepts typing in the composer input group", async () => {
+    const user = userEvent.setup()
+    render(
+      <InputGroup variant="composer">
+        <InputGroupTextarea aria-label="msg" />
+      </InputGroup>,
+    )
+    await user.type(screen.getByLabelText("msg"), "hi")
+    expect(screen.getByLabelText("msg")).toHaveValue("hi")
+  })
+
+  it.each(["bubble", "row"] as const)("renders an item in the %s variant", (variant) => {
+    render(<Item variant={variant}>content</Item>)
+    expect(screen.getByText("content")).toBeVisible()
+  })
+})

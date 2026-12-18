@@ -156,7 +156,7 @@ export function Stage({
           data-empty-stage
           data-target={picking ? "" : undefined}
           className={cn(
-            "flex h-full flex-col overflow-hidden rounded-(--stage-radius) bg-editor",
+            "flex h-full flex-col overflow-hidden rounded-(--radius-surface) bg-editor",
             picking && "ring-2 ring-inset ring-primary/50",
           )}
         >

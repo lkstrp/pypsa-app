@@ -70,7 +70,7 @@ export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }
       data-pane={pane.id}
       data-target={lit ? "" : undefined}
       className={cn(
-        "flex h-full flex-col overflow-hidden rounded-(--stage-radius) bg-editor",
+        "flex h-full flex-col overflow-hidden rounded-(--radius-surface) bg-editor",
         lit && "ring-2 ring-inset ring-primary/50",
       )}
       onPointerDownCapture={() => useLayoutStore.getState().touchPane(pane.id)}

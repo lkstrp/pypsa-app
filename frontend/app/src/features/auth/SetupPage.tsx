@@ -47,6 +47,7 @@ export default function SetupPage() {
           <Field>
             <FieldLabel htmlFor="username">Username</FieldLabel>
             <Input
+              size="lg"
               id="username"
               autoComplete="username"
               required
@@ -57,6 +58,7 @@ export default function SetupPage() {
           <Field>
             <FieldLabel htmlFor="email">Email</FieldLabel>
             <Input
+              size="lg"
               id="email"
               type="email"
               autoComplete="email"
@@ -71,10 +73,11 @@ export default function SetupPage() {
             autoComplete="new-password"
             value={password}
             onChange={setPassword}
+            size="lg"
           />
           {error && <FieldError>{error}</FieldError>}
           <Field>
-            <Button type="submit" disabled={pending || setup.isSuccess || !valid}>
+            <Button type="submit" size="lg" disabled={pending || setup.isSuccess || !valid}>
               <ShieldCheck className="size-4" />
               Create admin account
             </Button>

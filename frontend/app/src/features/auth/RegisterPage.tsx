@@ -95,6 +95,7 @@ export default function RegisterPage() {
           <Field>
             <FieldLabel htmlFor="username">Username</FieldLabel>
             <Input
+              size="lg"
               id="username"
               autoComplete="username"
               required
@@ -105,6 +106,7 @@ export default function RegisterPage() {
           <Field>
             <FieldLabel htmlFor="email">Email</FieldLabel>
             <Input
+              size="lg"
               id="email"
               type="email"
               autoComplete="email"
@@ -119,10 +121,11 @@ export default function RegisterPage() {
             autoComplete="new-password"
             value={password}
             onChange={setPassword}
+            size="lg"
           />
           {error && <FieldError>{error}</FieldError>}
           <Field>
-            <Button type="submit" disabled={pending || register.isSuccess || !valid}>
+            <Button type="submit" size="lg" disabled={pending || register.isSuccess || !valid}>
               <UserPlus className="size-4" />
               Create account
             </Button>

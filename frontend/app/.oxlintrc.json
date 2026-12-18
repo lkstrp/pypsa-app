@@ -110,6 +110,13 @@
       }
     },
     {
+      // Phase 2 debt: the stage and pane still draw their own radius, until they compose Card surface.
+      "files": ["**/workspace/stage/Stage.tsx", "**/workspace/stage/Pane.tsx"],
+      "rules": {
+        "design/banned-classes": ["error", { "allow": ["radius-token"] }]
+      }
+    },
+    {
       // font-bold is the auth pages' title weight. `**/`-anchored so the mirrored
       // fixture paths match.
       "files": ["**/features/auth/**"],

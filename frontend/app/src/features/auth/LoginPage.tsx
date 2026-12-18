@@ -81,6 +81,7 @@ export default function LoginPage() {
               <Field>
                 <FieldLabel htmlFor="identifier">Username or email</FieldLabel>
                 <Input
+                  size="lg"
                   id="identifier"
                   autoComplete="username"
                   required
@@ -101,6 +102,7 @@ export default function LoginPage() {
                 </div>
                 <div className="relative">
                   <Input
+                    size="lg"
                     id="password"
                     type={showPassword ? "text" : "password"}
                     autoComplete="current-password"
@@ -126,7 +128,12 @@ export default function LoginPage() {
           {error && <FieldError>{error}</FieldError>}
           {passwordLoginEnabled && (
             <Field>
-              <Button type="submit" className="w-full" disabled={pending || login.isSuccess}>
+              <Button
+                type="submit"
+                size="lg"
+                className="w-full"
+                disabled={pending || login.isSuccess}
+              >
                 Sign in
               </Button>
             </Field>
@@ -137,6 +144,7 @@ export default function LoginPage() {
               <Button
                 type="button"
                 variant="outline"
+                size="lg"
                 className="w-full"
                 onClick={() =>
                   window.location.assign(`${OIDC_LOGIN_PATH}?next=${encodeURIComponent(next)}`)
