@@ -18,12 +18,20 @@ width="1/3", "1/2" or "2/3"; a row of charts counts as its finding's one
 chart directive. Frame attributes title, subtitle, caption, credit and width
 override whichever defaults the chart already carries.
 
-Prose and refs may sit anywhere. Call `read_report`, then
-`edit_report`, quoting one unique snippet. Use `save_report` only for a whole
-rewrite, with the latest updated_at token (from `read_report` or the previous
-save); on a conflict, merge your change into the returned copy and save again
-with its updated_at. A plain file attach is a static picture in chat only. Cite a run, network or report with the ref string a tool result
-returned: `:run{id="..."}`, `:network{id="..."}`, `:report{id="..."}`, written
-bare inside the sentence, never in backticks or code formatting, never a
-hand-typed id or bare name. A network ref's id is its plain path; copy the
-ref `list_networks` returns, never build one. Besides standard markdown, `==text==` highlights are allowed; inline math `$...$` and display math as a `$$` block on its own lines are allowed and render. Never write display math as a one-line `$$...$$`, alone or inside a sentence, and keep an existing one-line `$$...$$` as written. Keep footnote references `[^1]` and definitions `[^1]: ...` as written, and write no new ones.
+Prose and refs may sit anywhere. Call `read_report`, then `edit_report`,
+quoting one unique snippet. Use `save_report` only for a whole rewrite, with
+the latest updated_at token (from `read_report` or the previous save); on a
+conflict, merge your change into the returned copy and save again with its
+updated_at. A plain file attach is a static picture in chat only.
+
+Cite a run, network or report with the ref string a tool result returned:
+`:run{id="..."}`, `:network{id="..."}`, `:report{id="..."}`, written bare
+inside the sentence, never in backticks or code formatting, never a hand-typed
+id or bare name. A network ref's id is its plain path; copy the ref
+`list_networks` returns, never build one.
+
+Besides standard markdown you may write `==text==` highlights, `> [!NOTE]`
+callouts (also TIP, IMPORTANT, WARNING, CAUTION), inline math `$...$` and
+display math as a `$$` block on its own lines. Anything else in a report, such
+as HTML, comments, footnotes, unknown directives or one-line `$$...$$` math,
+keep exactly as written and never write it yourself.
