@@ -93,16 +93,6 @@ const SURFACE_DEBT: string[] = [
   "workspace/stage/PaneBody.tsx",
   "workspace/stage/Pill.tsx",
   "workspace/stage/Stage.tsx",
-  // Phase 3: assistant.
-  "features/assistant/AskCards.tsx",
-  "features/assistant/AssistantColumn.tsx",
-  "features/assistant/ChatHistoryPopover.tsx",
-  "features/assistant/ModelPicker.tsx",
-  "features/assistant/MonitorCard.tsx",
-  "features/assistant/NewProjectColumn.tsx",
-  "features/assistant/PromptInput.tsx",
-  "features/assistant/ToolsUsed.tsx",
-  "features/assistant/TopicTiles.tsx",
   // Phase 4: global pages under features and shared non-ui components.
   "components/ComponentValue.tsx",
   "components/ConfirmDialog.tsx",

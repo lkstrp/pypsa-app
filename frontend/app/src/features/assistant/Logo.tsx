@@ -28,14 +28,14 @@ function Logo({ className, children }: { className?: string; children?: ReactNod
 }
 
 /** The logo at rest, captioned while `thinking`, for reduced motion. */
-function StillLogo({ thinking }: { thinking: boolean }) {
+function StillLogo({ thinking, captioned = true }: { thinking: boolean; captioned?: boolean }) {
   return (
     <span
       className="flex items-center gap-2"
       {...(thinking ? { role: "status", "aria-label": "Thinking" } : {})}
     >
       <Logo className="size-5 shrink-0" />
-      {thinking && <span className="text-xs text-muted-foreground">Thinking…</span>}
+      {thinking && captioned && <span className="text-xs text-muted-foreground">Thinking…</span>}
     </span>
   )
 }

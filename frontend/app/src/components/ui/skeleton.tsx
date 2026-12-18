@@ -1,10 +1,19 @@
 import { cn } from "@/lib/utils"
 
-function Skeleton({ className, ...props }: React.ComponentProps<"div">) {
+function Skeleton({
+  className,
+  variant = "default",
+  ...props
+}: React.ComponentProps<"div"> & { variant?: "default" | "ground" }) {
   return (
     <div
       data-slot="skeleton"
-      className={cn("animate-pulse rounded-[6px] bg-muted", className)}
+      data-variant={variant}
+      className={cn(
+        "rounded-[6px]",
+        variant === "ground" ? "shrink-0 bg-foreground/9" : "animate-pulse bg-muted",
+        className,
+      )}
       {...props}
     />
   )

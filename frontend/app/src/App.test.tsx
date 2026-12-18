@@ -171,7 +171,7 @@ describe("AppRoutes", () => {
 
   it("mounts the workspace under a project, Home on the empty stage beside the column", async () => {
     setup("/projects/p1")
-    expect(await screen.findByText(/enable a model/i)).toBeInTheDocument()
+    expect(await screen.findByText(/ask your admin to enable a model/i)).toBeInTheDocument()
     expect(location()).toBe("/projects/p1")
   })
 
@@ -336,7 +336,7 @@ describe("AppRoutes bare project route", () => {
       h.route("/api/v1/projects/p1/contents", POPULATED_CONTENTS)
     })
 
-    expect(await screen.findByText(/enable a model/i)).toBeInTheDocument()
+    expect(await screen.findByText(/ask your admin to enable a model/i)).toBeInTheDocument()
     const frame = within(screen.getByRole("main"))
     expect(await frame.findByRole("group", { name: /start/i })).toBeVisible()
     expect(frame.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
@@ -391,7 +391,7 @@ describe("AppRoutes bare project route", () => {
     await userEvent.click(launcher)
 
     await waitFor(() => expect(location()).toBe(`/projects/${NEW_ID}`))
-    expect(await screen.findByText(/enable a model/i)).toBeInTheDocument()
+    expect(await screen.findByText(/ask your admin to enable a model/i)).toBeInTheDocument()
     const post = http.requests.find((r) => r.method === "POST" && r.path === "/api/v1/projects/")
     expect(post?.body).toEqual({ model: "alpha" })
     expect(useDialogStore.getState().open).toBeNull()

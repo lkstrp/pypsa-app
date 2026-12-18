@@ -799,6 +799,49 @@ describe("AssistantColumn", () => {
     })
   })
 
+  it("shows a disabled composer with no model picker and no Send at the gate", async () => {
+    routes({ agent: "unconfigured", modelManagement: "settings_dialog" })
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+
+    expect(await screen.findByText("No model connected")).toBeInTheDocument()
+    const box = screen.getByPlaceholderText("No working model yet")
+    expect(box).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled()
+    expect(screen.queryByTitle(/model/i)).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Manage models" })).toBeInTheDocument()
+  })
+
+  it("shows the loading skeleton and no history button while the gate is undecided", async () => {
+    routes({ agent: "unconfigured", modelManagement: "settings_dialog" })
+    holdBack(SESSIONS_PATH, 300)
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+
+    expect(await screen.findByTestId("panel-loading")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "History" })).not.toBeInTheDocument()
+    expect(await screen.findByText("No model connected")).toBeInTheDocument()
+  })
+
+  it("shows the loading state, with no ready status or history, while a configured list loads", async () => {
+    routes({})
+    holdBack(SESSIONS_PATH, 300)
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+
+    expect(await screen.findByTestId("panel-loading")).toBeInTheDocument()
+    expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument()
+    expect(screen.queryByTestId("assistant-status")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "History" })).not.toBeInTheDocument()
+  })
+
+  it("does not claim a missing model when only pixi is missing", async () => {
+    routes({ pixiAvailable: false })
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+
+    await screen.findByText("pixi not found")
+    expect(screen.queryByPlaceholderText("No working model yet")).not.toBeInTheDocument()
+    expect(screen.queryByText(/enable a model/i)).not.toBeInTheDocument()
+    expect(screen.getByRole("textbox")).toBeDisabled()
+  })
+
   it("opens no dialog on its own for an unconfigured local user", async () => {
     routes({ agent: "unconfigured", modelManagement: "settings_dialog" })
     renderUi(<AssistantColumn projectId={ALPHA} />)

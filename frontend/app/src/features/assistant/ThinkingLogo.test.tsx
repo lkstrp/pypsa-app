@@ -60,6 +60,21 @@ describe("ThinkingLogo", () => {
     expect(spinner()).not.toHaveClass("animate-logo-spin")
   })
 
+  it("leaves out the Thinking caption under reduced motion when not captioned", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }))
+    const { rerender } = render(<ThinkingLogo thinking />)
+    expect(screen.getByText("Thinking…")).toBeInTheDocument()
+
+    rerender(<ThinkingLogo thinking captioned={false} />)
+    expect(screen.queryByText("Thinking…")).toBeNull()
+    expect(screen.getByRole("status", { name: "Thinking" })).toBeInTheDocument()
+  })
+
   it("pulses again when thinking resumes mid-turn", () => {
     const { rerender } = render(<ThinkingLogo thinking />)
     rerender(<ThinkingLogo thinking={false} />)

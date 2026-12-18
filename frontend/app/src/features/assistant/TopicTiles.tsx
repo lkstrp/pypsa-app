@@ -1,5 +1,5 @@
 import type { components } from "@/lib/api/schema"
-import { cn } from "@/lib/utils"
+import { Toggle } from "@/components/ui/toggle"
 import { topicIcon } from "./topic-icon"
 
 /** Study-topic tiles, at most one picked, owned by the caller. */
@@ -16,37 +16,24 @@ export function TopicTiles({
 }) {
   if (topics.length === 0) return null
   return (
-    <div
-      role="group"
-      aria-label="Study topics"
-      className="grid grid-cols-2 gap-1 md:grid-cols-3 lg:grid-cols-4"
-    >
+    <div role="group" aria-label="Study topics" className="flex flex-wrap gap-1.5">
       {topics.map((t) => {
         const Icon = topicIcon(t.id)
         const isPicked = picked === t.id
         return (
-          <button
+          <Toggle
             key={t.id}
-            type="button"
+            variant="chip"
+            shape="pill"
             disabled={disabled}
             title={t.question}
-            aria-pressed={isPicked}
-            onClick={() => onPick(isPicked ? null : t.id)}
-            className={cn(
-              "group flex flex-col disabled:pointer-events-none disabled:opacity-50 items-start gap-2 rounded-sm border p-3 text-left text-sm transition-colors max-md:min-h-11 focus-visible:-outline-offset-2",
-              isPicked
-                ? "border-ring bg-accent text-accent-foreground"
-                : "border-transparent hover:bg-list-item-hover",
-            )}
+            pressed={isPicked}
+            onPressedChange={() => onPick(isPicked ? null : t.id)}
+            className="max-md:min-h-11"
           >
-            <Icon
-              className={cn(
-                "size-8 transition-colors group-hover:text-foreground",
-                isPicked ? "text-foreground" : "text-muted-foreground",
-              )}
-            />
-            <span className="font-medium">{t.title}</span>
-          </button>
+            <Icon className="size-3.5" />
+            {t.title}
+          </Toggle>
         )
       })}
     </div>

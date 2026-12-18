@@ -3,6 +3,9 @@ import type { AgentMessageResponse } from "@/lib/api/types"
 import { batchStates, openBatch } from "./ask"
 import { liveReply } from "./turn"
 
+/** The phrase while an ask batch waits on the user. */
+export const WAITING_PHRASE = "waiting for you"
+
 export type AssistantStatus = { phrase: string; busy: boolean }
 
 const TOOL_PHRASES: Record<string, string> = {
@@ -30,7 +33,7 @@ export function assistantStatus(input: {
       running?.type === "tool-call" ? (TOOL_PHRASES[running.name] ?? "working") : "thinking"
     return { phrase, busy: true }
   }
-  if (openBatch(messages, batchStates(messages))) return { phrase: "waiting for you", busy: false }
+  if (openBatch(messages, batchStates(messages))) return { phrase: WAITING_PHRASE, busy: false }
   if (monitors.some((m) => m.kind === "run" && m.run_status && !isTerminalRun(m.run_status))) {
     return { phrase: "watching the run", busy: true }
   }

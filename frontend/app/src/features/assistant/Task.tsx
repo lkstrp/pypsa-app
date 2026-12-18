@@ -20,9 +20,9 @@ interface TaskProps {
 function Task({ title, status, defaultOpen = false, className, children }: TaskProps) {
   return (
     <Collapsible data-slot="ai-task" defaultOpen={defaultOpen} className={cn("w-full", className)}>
-      <CollapsibleTrigger className="group/task flex w-full items-center gap-2 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+      <CollapsibleTrigger className="group/task flex w-full items-center gap-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
         {status === "running" ? (
-          <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-hidden />
+          <Loader2 className="size-3 animate-spin text-muted-foreground" aria-hidden />
         ) : (
           <Search className="size-3.5 shrink-0" />
         )}

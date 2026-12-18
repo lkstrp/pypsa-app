@@ -8,14 +8,21 @@ type Phase = "pulse" | "spin" | "rest"
 
 /** The reply logo, its dots pulsing in turn clockwise while `thinking`, like a
  * typing indicator, turning once as the answer starts. */
-function ThinkingLogo({ thinking }: { thinking: boolean }) {
+function ThinkingLogo({
+  thinking,
+  captioned = true,
+}: {
+  thinking: boolean
+  /** Whether the reduced-motion fallback names the state in words. */
+  captioned?: boolean
+}) {
   const reducedMotion = useReducedMotion()
   const [phase, setPhase] = useState<Phase>(thinking ? "pulse" : "rest")
   if (thinking && phase !== "pulse") setPhase("pulse")
   // Under reduced motion there is no span to end the spin's animation, so rest directly.
   if (!thinking && phase === "pulse") setPhase(reducedMotion ? "rest" : "spin")
 
-  if (reducedMotion) return <StillLogo thinking={thinking} />
+  if (reducedMotion) return <StillLogo thinking={thinking} captioned={captioned} />
 
   return (
     <span

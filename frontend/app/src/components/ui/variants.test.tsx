@@ -4,7 +4,9 @@ import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 import { Card, CardContent } from "./card"
 import { InputGroup, InputGroupTextarea } from "./input-group"
+import { EmptyMedia } from "./empty"
 import { Item } from "./item"
+import { Skeleton } from "./skeleton"
 import { Tabs, TabsList, TabsTrigger } from "./tabs"
 
 describe("variants", () => {
@@ -64,5 +66,20 @@ describe("variants", () => {
   it.each(["bubble", "row"] as const)("renders an item in the %s variant", (variant) => {
     render(<Item variant={variant}>content</Item>)
     expect(screen.getByText("content")).toBeVisible()
+  })
+
+  it("renders the ground skeleton", () => {
+    render(<Skeleton variant="ground" data-testid="sk" />)
+    expect(screen.getByTestId("sk")).toHaveAttribute("data-variant", "ground")
+  })
+
+  it("renders the round empty media", () => {
+    render(
+      <EmptyMedia variant="round">
+        <svg data-testid="glyph" />
+      </EmptyMedia>,
+    )
+    expect(screen.getByTestId("glyph")).toBeInTheDocument()
+    expect(screen.getByTestId("glyph").parentElement).toHaveAttribute("data-variant", "round")
   })
 })

@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react"
 import type { ReactNode } from "react"
+import { Item } from "@/components/ui/item"
 import { cn } from "@/lib/utils"
 
 type MessageRole = "user" | "assistant"
@@ -12,14 +13,14 @@ interface MessageProps {
   children?: ReactNode
 }
 
-/** One turn. User turns sit right, assistant turns run the full width. */
+/** One turn. User turns hug the left edge in a bubble, assistant turns run the full width. */
 function Message({ from, className, children }: MessageProps) {
   return (
     <RoleContext.Provider value={from}>
       <div
         data-slot="ai-message"
         data-from={from}
-        className={cn("flex w-full", from === "user" ? "justify-end" : "justify-start", className)}
+        className={cn("flex w-full justify-start", className)}
       >
         {children}
       </div>
@@ -32,25 +33,24 @@ interface MessageContentProps {
   children?: ReactNode
 }
 
-/**
- * Turn body. The user gets a contained chip, the assistant unboxed prose on the
- * page background. The user chip's radius comes from the
- * `ai-message-content` rule in index.css, not a class.
- */
+/** Turn body. The user gets a bubble, the assistant unboxed prose on the ground. */
 function MessageContent({ className, children }: MessageContentProps) {
   const role = useContext(RoleContext)
 
+  if (role === "user") {
+    return (
+      <Item
+        variant="bubble"
+        data-slot="ai-message-content"
+        className={cn("w-fit max-w-full min-w-0 text-thread", className)}
+      >
+        {children}
+      </Item>
+    )
+  }
+
   return (
-    <div
-      data-slot="ai-message-content"
-      className={cn(
-        "min-w-0 text-sm leading-relaxed",
-        role === "user"
-          ? "max-w-4/5 bg-primary/10 px-3.5 py-2 text-foreground dark:bg-primary/16"
-          : "w-full",
-        className,
-      )}
-    >
+    <div data-slot="ai-message-content" className={cn("w-full min-w-0 text-thread", className)}>
       {children}
     </div>
   )

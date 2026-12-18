@@ -1,4 +1,3 @@
-import { Check } from "lucide-react"
 import { useContext, useId, useState, type KeyboardEvent, type ReactNode } from "react"
 import {
   AskContext,
@@ -11,6 +10,7 @@ import {
 } from "./ask"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ChoiceMark } from "@/components/ui/choice-mark"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -40,7 +40,7 @@ export function AskCards({ messageId, questions }: { messageId: string; question
       )}
     >
       {batch && (
-        <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-2xs text-muted-foreground">
+        <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-caption text-muted-foreground">
           <span>{questions.length} questions</span>
           <span>
             {picked} of {questions.length} answered
@@ -54,7 +54,7 @@ export function AskCards({ messageId, questions }: { messageId: string; question
         <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs text-muted-foreground">
           <span>Leave what you do not know</span>
           <Button
-            size="xs"
+            size="sm"
             className="max-md:min-h-11"
             aria-label="Send answers"
             disabled={!sendable || ctx.busy}
@@ -109,27 +109,8 @@ interface BodyProps<T extends Question> {
   sendSole: (values: string[]) => void
 }
 
-const rowClass = (on: boolean, live: boolean) =>
-  cn(
-    "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors max-md:min-h-11 max-md:items-center focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-    on && "bg-primary/5",
-    live && "hover:bg-muted",
-  )
-
-function Mark({ on, multiple }: { on: boolean; multiple: boolean }) {
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "mt-0.5 flex size-3.5 shrink-0 items-center justify-center border max-md:mt-0",
-        multiple ? "rounded-sm" : "rounded-full",
-        on ? "border-primary bg-primary text-primary-foreground" : "border-input",
-      )}
-    >
-      {on && <Check className="size-2.5" />}
-    </span>
-  )
-}
+const rowClass =
+  "flex w-full items-start gap-2 px-2 py-1.5 text-left text-sm max-md:min-h-11 max-md:items-center focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 
 /** An offered answer: a radio or checkbox button with mark, label, detail and badge. */
 function AnswerRow({
@@ -159,15 +140,15 @@ function AnswerRow({
       aria-label={name}
       disabled={!live}
       onClick={onClick}
-      className={rowClass(on, live)}
+      className={rowClass}
     >
-      <Mark on={on} multiple={multiple} />
+      <ChoiceMark checked={on} multiple={multiple} className="mt-0.5 max-md:mt-0" />
       <span className="flex min-w-0 flex-col">
-        <span className={cn("text-foreground", on && "font-medium")}>{label}</span>
+        <span className="text-foreground">{label}</span>
         {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
       </span>
       {recommended && (
-        <Badge variant="muted" size="sm" className="ml-auto">
+        <Badge variant="success" className="ml-auto">
           Recommended
         </Badge>
       )}
@@ -175,21 +156,25 @@ function AnswerRow({
   )
 }
 
-/** The last row of a list, holding the user's own answer. */
+/**
+ * The last row of a list, holding the user's own answer. `markHeight` is the first field's
+ * height, so the mark lines up with it at every width.
+ */
 function FreeRow({
   on,
   multiple,
+  markHeight = "h-7",
   children,
 }: {
   on: boolean
   multiple: boolean
+  markHeight?: string
   children: ReactNode
 }) {
   return (
-    <div className={cn("flex w-full items-start gap-2 rounded-md px-2 py-1", on && "bg-primary/5")}>
-      {/* As tall as the first field, so the mark lines up with it at every width. */}
-      <span className="flex h-9 items-center max-md:h-11">
-        <Mark on={on} multiple={multiple} />
+    <div className="flex w-full items-start gap-2 px-2 py-1">
+      <span className={cn("flex items-center max-md:h-11", markHeight)}>
+        <ChoiceMark checked={on} multiple={multiple} />
       </span>
       {children}
     </div>
@@ -289,7 +274,8 @@ function TextBody({ q, values, live, setPick, sole, sendSole }: BodyProps<TextQ>
             label={r}
           />
         ))}
-        <FreeRow on={own !== ""} multiple={false}>
+        {/* A one-line textarea is 38px tall. */}
+        <FreeRow on={own !== ""} multiple={false} markHeight="h-9.5">
           <Textarea
             rows={1}
             placeholder="Your own answer…"

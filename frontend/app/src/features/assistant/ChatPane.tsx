@@ -206,10 +206,17 @@ export function ChatPane({
         noWorkingModel ? "No working model yet" : (answerPlaceholder ?? "Ask about your networks…")
       }
       modelSlot={
-        <ModelPicker
-          value={sessionModel}
-          onChange={(m) => updateSession.mutate({ model: m === agentModels[0] ? null : m })}
-        />
+        noWorkingModel ? undefined : (
+          <ModelPicker
+            value={sessionModel}
+            onChange={(m) => updateSession.mutate({ model: m === agentModels[0] ? null : m })}
+          />
+        )
+      }
+      hint={
+        noWorkingModel ? (
+          <ModelSettingsHint link="Manage models" ask="Ask an admin to enable a model" />
+        ) : undefined
       }
     />
   )
@@ -230,16 +237,18 @@ export function ChatPane({
             {/* The cards scroll with the conversation, so the pane keeps one
                 scroller and the composer below stays docked. */}
             <ConversationContent
-              className="gap-4 px-4 py-4"
               footer={
-                <div data-slot="chat-notices" className="space-y-1.5 px-4 pb-1.5 empty:hidden">
+                <div data-slot="chat-notices" className="space-y-1.5 px-3.5 pb-1.5 empty:hidden">
                   <StudyReviewCard study={study.data?.study} />
                   <MonitorCard monitors={view?.monitors ?? []} sessionId={sessionId} />
                 </div>
               }
             >
               {messages.map((m, i) => {
-                const actions = messageActions(m, i, last, { busy, live: live != null })
+                const actions = messageActions(m, i, last, {
+                  busy,
+                  live: live != null,
+                })
                 return (
                   <ChatMessage
                     key={m.id}
@@ -256,14 +265,7 @@ export function ChatPane({
               })}
             </ConversationContent>
           </Conversation>
-          <div className="shrink-0 px-4 pb-4">
-            {composer}
-            {noWorkingModel && (
-              <p className="mx-auto mt-2 w-full text-xs text-muted-foreground">
-                <ModelSettingsHint link="Manage models" ask="Ask an admin to enable a model" />
-              </p>
-            )}
-          </div>
+          <div className="shrink-0 px-2 pt-1.5 pb-2">{composer}</div>
         </div>
       </AskContext.Provider>
     </ChatProjectContext.Provider>

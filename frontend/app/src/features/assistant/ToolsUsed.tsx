@@ -90,14 +90,14 @@ function ToolEntry({ call }: { call: ToolCallView }) {
 
   return (
     <Collapsible data-slot="ai-tool-entry" className="w-full">
-      <CollapsibleTrigger className="group/tool-entry flex w-full items-start gap-2 rounded-sm px-1.5 py-0.5 text-left text-xs outline-none hover:bg-list-item-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+      <CollapsibleTrigger className="group/tool-entry flex w-full items-start gap-1.5 px-1.5 py-0.5 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
         <span
           className={cn("mt-0.5 shrink-0", call.state === "incomplete" && "opacity-40")}
           data-state={call.state}
           aria-hidden
         >
           {call.state === "running" ? (
-            <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-hidden />
+            <Loader2 className="size-3 animate-spin text-muted-foreground" aria-hidden />
           ) : (
             <Icon className="size-3.5 text-muted-foreground" />
           )}
@@ -124,7 +124,7 @@ function ToolEntry({ call }: { call: ToolCallView }) {
 function ToolInput({ input, className }: { input: unknown; className?: string }) {
   return (
     <ToolSection label="Arguments" className={className} dataSlot="ai-tool-input">
-      <pre className="overflow-x-auto rounded-sm bg-surface-low p-2 font-mono text-2xs leading-relaxed">
+      <pre className="overflow-x-auto font-mono text-2xs leading-relaxed text-muted-foreground">
         {formatJson(input)}
       </pre>
     </ToolSection>

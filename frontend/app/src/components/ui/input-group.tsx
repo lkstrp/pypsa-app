@@ -14,7 +14,7 @@ const inputGroupVariants = cva(
         default: "",
         lg: "h-9",
         composer:
-          "h-auto rounded-(--radius-dialog) border-0 bg-card pt-3 pr-2.5 pb-2 pl-3.5 shadow-composer has-disabled:bg-card has-disabled:opacity-45 has-disabled:shadow-pane dark:bg-card dark:has-disabled:bg-card",
+          "h-auto rounded-(--radius-dialog) border-0 bg-card pt-3 pr-2.5 pb-2 pl-3.5 shadow-composer has-disabled:bg-card has-disabled:opacity-100 has-[textarea:disabled]:shadow-pane dark:bg-card dark:has-disabled:bg-card",
       },
     },
     defaultVariants: {
