@@ -23,6 +23,7 @@ from pypsa_app.backend.services.runs.evidence import (
 )
 from pypsa_app.backend.services.runs.record import failed_jobs_of
 from pypsa_app.backend.workdir.tree import resolve_workdir_file
+from runner import exception_line
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -41,33 +42,9 @@ STATUS_MAX_JOBS = 20
 # with headers, and the scheduler verdict.
 STATUS_TRACEBACK_MAX_CHARS = 24000
 
-# Matches traceback frames and `format_error`'s ` in file "F", line N` header,
+# Matches a traceback frame or `format_error`'s ` in file "F", line N` header,
 # so a Snakefile error without frames still points at its line.
 _FRAME = re.compile(r'[Ff]ile "([^"]+)", line (\d+)')
-_FRAME_LINE = re.compile(r'File "[^"]*", line \d+')
-_ERROR_HEADER = re.compile(r'(\w+)(?: in rule \S+)?(?: in file "[^"]*", line \d+)?[:.]')
-
-
-def _exception_line(text: str) -> str | None:
-    """Return the `Class: message` line of a Snakemake-logged error, or None."""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not lines:
-        return None
-    first = lines[0]
-    if first.startswith("Traceback"):
-        return lines[-1]
-    # `format_error` shape: `Class[ in rule R][ in file "F", line N]:`, the
-    # message, then frame lines, so the last line is a frame, not the cause.
-    header = _ERROR_HEADER.fullmatch(first)
-    if header is None:
-        return first
-    name = header.group(1)
-    # A wrapper header (`RuleException:`) over the cause's own header.
-    if first.endswith(":") and len(lines) > 1 and _ERROR_HEADER.fullmatch(lines[1]):
-        return _exception_line("\n".join(lines[1:]))
-    if first.endswith(":") and len(lines) > 1 and not _FRAME_LINE.match(lines[1]):
-        return f"{name}: {lines[1]}"
-    return name
 
 
 def innermost_frame(traceback: str) -> str | None:
@@ -88,7 +65,7 @@ def failure_line(job: RunJob) -> str | None:
         return None
     if starts_with_tail(traceback):
         return cause_line(traceback)
-    return _exception_line(traceback)
+    return exception_line(traceback)
 
 
 def _job_label(job: RunJob) -> str:

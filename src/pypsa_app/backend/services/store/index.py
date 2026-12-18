@@ -47,10 +47,6 @@ def _dump(doc: Mapping[str, object]) -> bytes:
     return json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()
 
 
-def _iso(value: datetime) -> str:
-    return value.isoformat()
-
-
 def _sorted(files: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
     return sorted((dict(f) for f in files), key=lambda f: str(f["path"]))
 
@@ -68,7 +64,7 @@ def write_pointer_index(
         "tier": tier,
         "key": key,
         "run_id": None if run_id is None else str(run_id),
-        "created_at": _iso(created_at),
+        "created_at": created_at.isoformat(),
         "files": _sorted(files),
     }
     blobs.put_bytes(pointer_index_key(tier, key), _dump(doc))
