@@ -7,6 +7,7 @@ before a report is filed, and `report_touches`, the resources that hook writes.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from dataclasses import dataclass, field, replace
@@ -322,28 +323,10 @@ async def run_spawn(  # noqa: PLR0913 the graph, agents and families come with t
         config=opened.config,
     )
     error: str | None = None
-    exhausted: TreeBudgetExceeded | None = None
-    try:
-        await _drive(child)
-    except TreeBudgetExceeded as e:
-        exhausted = e
-        error = "request budget exhausted"
-    except asyncio.CancelledError:
-        await asyncio.shield(_cancel(deps, graph, opened.branch_id))
-        raise
-    except Exception as e:
-        logger.warning("Spawned node failed", extra={"node": target}, exc_info=True)
-        error = str(e)[:_NOTE_CAP]
-    finally:
-        # Tool calls stay with the caller, its tool-call budget is its own.
-        ctx.usage.incr(replace(child.usage, tool_calls=0))
-
-    output, usage = child.output, child.usage
-    report_note = CUT_SHORT if child.partial and error is None else None
-    if error is None:
-        error = await _run_hooks(child, families, opened.step_id)
+    report_note: str | None = None
 
     def close(db: Session) -> side_branch.Closed:
+        usage = child.usage
         return side_branch.close_branch(
             db,
             graph,
@@ -353,7 +336,7 @@ async def run_spawn(  # noqa: PLR0913 the graph, agents and families come with t
             agent=target,
             call_id=tool_call_id,
             brief={"fields": shown, "note": note},
-            report=output,
+            report=child.output,
             report_note=report_note,
             failure=error,
             transcript=ModelMessagesTypeAdapter.dump_python(
@@ -369,17 +352,66 @@ async def run_spawn(  # noqa: PLR0913 the graph, agents and families come with t
             started_at=started_at,
         )
 
-    closed = await _transact(deps, close, f"report_{target}")
+    # A cancel anywhere before the close commits leaves a cancelled report.
+    try:
+        error, exhausted = await _run_child(child)
+        report_note = CUT_SHORT if child.partial and error is None else None
+        if error is None:
+            error = await _run_hooks(child, families, opened.step_id)
+        closed = await _close(deps, graph, opened.branch_id, target, close)
+    except asyncio.CancelledError:
+        try:
+            await asyncio.shield(_cancel(deps, graph, opened.branch_id))
+        except Exception:
+            # The close may have committed before the cancel arrived.
+            logger.warning("Cancelling a side branch failed", exc_info=True)
+        raise
+
     if exhausted is not None:
         raise exhausted
     if closed.failure is not None:
         return _failed(closed.failure)
-    assert output is not None  # noqa: S101 done means a report was filed
+    assert child.output is not None  # noqa: S101 done means a report was filed
     return {
         "outcome": "done",
-        "report": output.model_dump(mode="json"),
+        "report": child.output.model_dump(mode="json"),
         "note": report_note,
     }
+
+
+async def _run_child(child: _Child) -> tuple[str | None, TreeBudgetExceeded | None]:
+    """Drive the child, return its failure and whether the tree budget stopped it."""
+    try:
+        await _drive(child)
+    except TreeBudgetExceeded as e:
+        return "request budget exhausted", e
+    except Exception as e:
+        logger.warning(
+            "Spawned node failed", extra={"node": child.target}, exc_info=True
+        )
+        return str(e)[:_NOTE_CAP], None
+    finally:
+        # Tool calls stay with the caller, its tool-call budget is its own.
+        child.ctx.usage.incr(replace(child.usage, tool_calls=0))
+    return None, None
+
+
+async def _close(
+    deps: TurnDeps,
+    graph: Graph,
+    branch_id: str,
+    target: str,
+    close: Callable[[Session], side_branch.Closed],
+) -> side_branch.Closed:
+    """File the closing, or fail the branch when the closing is refused."""
+    try:
+        return await _transact(deps, close, f"report_{target}")
+    except calls.CallError as e:
+        logger.warning("Closing a side branch failed", extra={"node": target})
+        reason = str(e)[:_NOTE_CAP]
+        with contextlib.suppress(calls.CallError):
+            await _close_failed(deps, graph, branch_id, reason)
+        return side_branch.Closed(reason)
 
 
 def _failed(reason: str | None) -> dict[str, Any]:
