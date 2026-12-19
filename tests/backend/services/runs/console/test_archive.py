@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.models import Project, Run, RunLogState, RunStatus
 from pypsa_app.backend.models.base import utcnow
@@ -222,6 +223,8 @@ async def test_no_output_is_none(db: Session, bucket: Bucket) -> None:
 
 
 async def test_without_a_bucket_the_log_stays_local(db: Session) -> None:
+    # The postgres leg runs in server mode, which installs a store bucket.
+    bucket_client.install(None)
     run = _run(db)
 
     await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
