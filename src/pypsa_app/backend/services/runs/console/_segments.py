@@ -178,10 +178,12 @@ def flush_segment(run_id: uuid.UUID) -> int:
         end = 0 if last is None else last.offset + last.length
     if shared is None or _files.was_regrown(run_id):
         return end
-    local = _files.size(run_id)
     # Cut to the drain marker, so the row records the backend offset its end maps
-    # to. Bytes past the marker are an append in flight or a crash's leftover.
+    # to. Bytes past the marker are an append in flight or a crash's leftover. The
+    # marker is read first: an append writes it after its bytes, so the size read
+    # next covers it.
     marker = _files.cursor(run_id)
+    local = _files.size(run_id)
     cursor, stop = (
         marker if marker is not None and marker[1] <= local else (None, local)
     )
