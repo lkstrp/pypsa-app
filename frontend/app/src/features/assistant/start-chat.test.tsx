@@ -45,8 +45,11 @@ const mount = (projectId?: string) => {
     probe.current = useStartChat(projectId)
     return null
   }
-  renderApp(<Probe />, { stub: http, auth: { version: {}, me: ME } })
-  return probe
+  const { client } = renderApp(<Probe />, {
+    stub: http,
+    auth: { version: {}, me: ME },
+  })
+  return Object.assign(probe, { client })
 }
 
 const creates = () => http.requests.filter((r) => r.method === "POST" && r.path === SESSIONS_PATH)
@@ -82,8 +85,38 @@ describe("useStartChat", () => {
       landed = await probe.current.start({ content: "hi" }, null)
     })
     expect(landed).toBe("p9")
-    expect(projectCreates()).toHaveLength(1)
+    expect(projectCreates().map((r) => r.body)).toEqual([{}])
     expect(creates().map((r) => r.body)).toEqual([{ project_id: "p9" }])
+  })
+
+  it("seeds the new project's contents and networks as empty so it mounts chat-only", async () => {
+    const probe = mount()
+    // The test client drops unobserved data at once, the app's client keeps it for minutes.
+    probe.client.setQueryDefaults(["project", "p9"], { gcTime: Infinity })
+    probe.client.setQueryDefaults(["project-networks", "p9"], {
+      gcTime: Infinity,
+    })
+    await act(async () => {
+      await probe.current.start({ content: "hi" }, null)
+    })
+    expect(probe.client.getQueryData(["project", "p9", "contents"])).toEqual({
+      reports: [],
+      runs: [],
+      sessions: [],
+      other_session_count: 0,
+    })
+    expect(probe.client.getQueryData(["project-networks", "p9"])).toEqual({
+      data: [],
+    })
+  })
+
+  it("leaves an existing project's caches alone", async () => {
+    const probe = mount("p1")
+    probe.client.setQueryDefaults(["project", "p1"], { gcTime: Infinity })
+    await act(async () => {
+      await probe.current.start({ content: "hi" }, null)
+    })
+    expect(probe.client.getQueryData(["project", "p1", "contents"])).toBeUndefined()
   })
 
   it("reuses the project it made when the session create fails and is retried", async () => {

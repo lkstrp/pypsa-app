@@ -2,7 +2,10 @@ import { useLocation } from "react-router"
 
 export type PageScope =
   | { kind: "project"; projectId: string }
-  | { kind: "global"; title: "All projects" | "Admin" | "Start" | "Not found" }
+  | {
+      kind: "global"
+      title: "All projects" | "New project" | "Admin" | "Start" | "Not found"
+    }
 
 /**
  * What the page on screen belongs to: the current project, or a global page that spans projects.
@@ -14,6 +17,8 @@ export function usePageScope(): PageScope {
   if (first[0] === "admin") return { kind: "global", title: "Admin" }
   if (first.length === 1 && first[0] === "projects")
     return { kind: "global", title: "All projects" }
+  if (first[0] === "projects" && first[1] === "new" && first.length === 2)
+    return { kind: "global", title: "New project" }
   if (first[0] === "projects" && first[1]) return { kind: "project", projectId: decodeId(first[1]) }
   return { kind: "global", title: first.length === 0 ? "Start" : "Not found" }
 }

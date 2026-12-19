@@ -27,7 +27,10 @@ export function useRailEntries(): { project: RailEntry[]; app: RailEntry[] } {
   const setFlyout = useShellStore((s) => s.setFlyout)
   const { feedbackEnabled } = useAuth()
   const settingsOpen = useDialogStore((s) => s.open?.kind === "settings")
-  const homeShowing = useLayoutStore((s) => isStageEmpty(s) || focusedRef(s)?.kind === "home")
+  // No stage renders while chat-only, so Home is not showing then.
+  const homeShowing = useLayoutStore(
+    (s) => !s.chatOnly && (isStageEmpty(s) || focusedRef(s)?.kind === "home"),
+  )
 
   const toggle = (id: "library" | "activity") => setFlyout(flyout === id ? null : id)
   const project: RailEntry[] =

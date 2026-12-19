@@ -147,6 +147,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/map/MapTab.tsx",
   "features/map/LayersView.tsx", // a map that fails to load shows its error in the layer list
   "features/reports/at-items.ts",
+  "features/projects/ProjectsPage.tsx", // the empty-list redirect check; the list below shows the error
   // The session bootstrap decides the app's mode, so it reads the error itself.
   "lib/stores/auth-provider.tsx",
   // Decorative observers: a failed read there must not take the page down.
@@ -161,6 +162,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/map/documents/use-open-as-map.ts", // the project role; a failed read hides "Open as map"
   "features/feedback/FeedbackDialog.tsx", // optional transcript, a failed read sends the report without it
   "features/assistant/FeedbackDraftCard.tsx", // same optional transcript; a failed send shows inline on the card
+  "workspace/chat-only.ts", // a fresh-project check; a failed read falls back to the split layout
   // KaTeX's own option, not a query's: bad LaTeX renders as an inline error span.
   "features/reports/doc/math-node.ts",
 ]

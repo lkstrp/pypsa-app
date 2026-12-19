@@ -4,7 +4,7 @@ import { batchStates, openBatch } from "./ask"
 import { liveReply } from "./turn"
 
 /** The phrase while an ask batch waits on the user. */
-export const WAITING_PHRASE = "waiting for you"
+const WAITING_PHRASE = "waiting for you"
 
 export type AssistantStatus = { phrase: string; busy: boolean }
 

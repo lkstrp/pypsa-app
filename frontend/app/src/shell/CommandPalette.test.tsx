@@ -354,6 +354,14 @@ describe("Project-scoped palette", () => {
     }
   })
 
+  it("navigates to /projects/new from the New project command", async () => {
+    setupScoped()
+
+    const user = await search("New project")
+    await user.click(await screen.findByRole("option", { name: "New project" }))
+    expect(screen.getByTestId("path")).toHaveTextContent(/^\/projects\/new$/)
+  })
+
   it("opens the Settings dialog in place from the Settings command", async () => {
     setupScoped()
 

@@ -15,8 +15,9 @@ import {
   useSetActiveVersion,
   type OutgoingMessage,
 } from "@/lib/api/queries"
+import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/stores/auth"
-import { viewContext, watchSession } from "@/workspace"
+import { useChatOnly, viewContext, watchSession } from "@/workspace"
 import { ChatProjectContext } from "./chat-project"
 import {
   AskContext,
@@ -51,6 +52,7 @@ export function ChatPane({
   projectId: string
   view: AgentSessionView | undefined
 }) {
+  const chatOnly = useChatOnly()
   const send = useSendAgentMessage(sessionId)
   const regenerate = useRegenerateMessage(sessionId)
   const setVersion = useSetActiveVersion(sessionId)
@@ -223,6 +225,7 @@ export function ChatPane({
             {/* The cards scroll with the conversation, so the pane keeps one
                 scroller and the composer below stays docked. */}
             <ConversationContent
+              narrow={chatOnly}
               footer={
                 <div data-slot="chat-notices" className="space-y-1.5 px-3.5 pb-1.5 empty:hidden">
                   <StudyReviewCard study={study.data?.study} />
@@ -251,7 +254,9 @@ export function ChatPane({
               })}
             </ConversationContent>
           </Conversation>
-          <div className="shrink-0 px-2 pt-1.5 pb-2">{composer}</div>
+          <div className={cn("shrink-0 px-2 pt-1.5 pb-2", chatOnly && "mx-auto w-full max-w-3xl")}>
+            {composer}
+          </div>
         </div>
       </AskContext.Provider>
     </ChatProjectContext.Provider>

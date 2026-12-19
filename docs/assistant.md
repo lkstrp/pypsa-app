@@ -79,9 +79,8 @@ policy registry. The cards form a registry: model-free general cards plus one di
 with its manifest and model cards. It ships inside the wheel and the image. The api reads the
 manifests (model listing, project creation, settings validation) and the worker reads the cards.
 
-Each project is bound to the instance's `PYPSA_APP_APP_DEFAULT_MODEL` at creation, and the Projects page
-`Model` select preselects it. The model is picked in chat, before the first clone (see below). The knowledge tools are
-offered whenever the base is present. In a project bound to a model, the card index lists every
+Each project is bound to the instance's `PYPSA_APP_APP_DEFAULT_MODEL` at creation. The Projects page has no model select: the agent binds the workflow on its first
+clone, picked in chat (see below). The knowledge tools are offered whenever the base is present. In a project bound to a model, the card index lists every
 general card and marks the ones the model has no section for (`[no <model> section]`), and
 reading such a card returns the general concept with a one-line note. A project bound to no model, or a
 chat outside any project, takes the general-only path: the index and `list_topics` read the general

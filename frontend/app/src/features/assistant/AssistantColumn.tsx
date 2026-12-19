@@ -1,6 +1,7 @@
 /** The assistant column of a project workspace, scoped to that project's sessions. */
+import { useState } from "react"
 import { useNavigate } from "react-router"
-import { History, Loader2, MessageSquare, Settings, TriangleAlert } from "lucide-react"
+import { History, MessageSquare, Settings, SquarePen, TriangleAlert } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
@@ -14,12 +15,14 @@ import {
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { IconButton } from "@/components/icon-button"
 import { revealChartRef } from "@/features/boards"
-import { layoutCallbacks } from "@/workspace"
-import { ChatHistoryPopover } from "./ChatHistoryPopover"
+import { layoutCallbacks, useChatOnly } from "@/workspace"
+import { useDocumentTitle } from "@/lib/document-title"
+import { ChatHistoryPopover, type ChatHistorySession } from "./ChatHistoryPopover"
 import { ChatPane } from "./ChatPane"
 import { ModelSettingsHint } from "./ModelSettingsHint"
 import { NewChatComposer } from "./NewChatComposer"
 import { PromptInput } from "./PromptInput"
+import { useStartChat } from "./start-chat"
 import { useProject, useSessionView } from "@/lib/api/queries"
 import { modelsTarget } from "@/lib/model-names"
 import { canEdit } from "@/lib/roles"
@@ -33,8 +36,79 @@ import { assistantStatus, type AssistantStatus } from "./thread"
 
 const READY: AssistantStatus = { phrase: "ready", busy: false }
 
+/** The column of a project, or without one the blank state whose first send creates it. */
+export default function AssistantColumn({ projectId }: { projectId?: string }) {
+  return projectId ? <ProjectColumn projectId={projectId} /> : <NewProjectColumn />
+}
+
+function NewProjectColumn() {
+  const navigate = useNavigate()
+  useDocumentTitle("New project")
+  // Without a project there are no chats yet, so a new chat only starts the composer over. The
+  // starter lives here, so a retry after a failed session create reuses the project it made.
+  const chat = useStartChat()
+  const [round, setRound] = useState(0)
+  const restart = () => setRound((r) => r + 1)
+  return (
+    <div className="flex h-full min-h-0 flex-col text-ground-foreground">
+      <AssistantHeader
+        action={
+          <HeaderActions
+            sessions={[]}
+            activeId={undefined}
+            canStart={!chat.sending}
+            onSelect={() => {}}
+            onNewChat={restart}
+          />
+        }
+      />
+      <NewChatComposer
+        key={round}
+        chat={chat}
+        hero
+        onStarted={(id) => navigate(`/projects/${id}`, { replace: true })}
+      />
+    </div>
+  )
+}
+
+/** The header's history popover and new-chat button. */
+function HeaderActions({
+  sessions,
+  activeId,
+  canStart,
+  onSelect,
+  onNewChat,
+}: {
+  sessions: ChatHistorySession[]
+  activeId: string | undefined
+  canStart: boolean
+  onSelect: (id: string) => void
+  onNewChat: () => void
+}) {
+  return (
+    <>
+      <ChatHistoryPopover
+        sessions={sessions}
+        activeId={activeId}
+        canEdit={canStart}
+        trigger={
+          <IconButton label="History" variant="muted">
+            <History className="size-4" />
+          </IconButton>
+        }
+        onSelect={onSelect}
+        onNewChat={onNewChat}
+      />
+      <IconButton label="New conversation" variant="muted" disabled={!canStart} onClick={onNewChat}>
+        <SquarePen className="size-4" />
+      </IconButton>
+    </>
+  )
+}
+
 /** Boundary around the column's reads, so a missing session never reaches the workspace boundary that removes the project. */
-export default function AssistantColumn({ projectId }: { projectId: string }) {
+function ProjectColumn({ projectId }: { projectId: string }) {
   const choice = useActiveSessions((s) => s.activeSessions[projectId])
   return (
     <div className="flex h-full min-h-0 flex-col text-ground-foreground">
@@ -85,6 +159,7 @@ function ColumnLoading() {
 function ColumnBody({ projectId }: { projectId: string }) {
   const { agent, mode, modelManagement, pixiAvailable } = useAuth()
   const navigate = useNavigate()
+  const chatOnly = useChatOnly()
   const setActiveSession = useActiveSessions((s) => s.setActiveSession)
   const startNewChat = useActiveSessions((s) => s.startNewChat)
   const { data: project } = useProject(projectId)
@@ -112,36 +187,20 @@ function ColumnBody({ projectId }: { projectId: string }) {
     gated: gate.kind === "gate",
   })
   const headerAction = (
-    <>
-      <ChatHistoryPopover
-        sessions={sessions ?? []}
-        activeId={active?.id}
-        canEdit={canStartSession}
-        trigger={
-          <IconButton label="History" variant="muted">
-            <History className="size-4" />
-          </IconButton>
-        }
-        onSelect={(id) => setActiveSession(projectId, id)}
-        onNewChat={() => startNewChat(projectId)}
-      />
-    </>
+    <HeaderActions
+      sessions={sessions ?? []}
+      activeId={active?.id}
+      canStart={canStartSession}
+      onSelect={(id) => setActiveSession(projectId, id)}
+      onNewChat={() => startNewChat(projectId)}
+    />
   )
 
   // Until the list loads, whether the gate applies is unknown, so neither it nor the history shows.
   if (gate.kind === "undecided" || (gate.kind === "none" && activeId === undefined))
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <AssistantHeader
-          status={status}
-          statusSlot={
-            <Loader2
-              role="status"
-              aria-label="Loading"
-              className="size-3 animate-spin text-ground-muted"
-            />
-          }
-        />
+        <AssistantHeader />
         <ColumnLoading />
       </div>
     )
@@ -223,6 +282,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
             // The shell survives a project switch, so keying reseeds the composer from the new project's draft.
             key={projectId}
             projectId={projectId}
+            hero={chatOnly}
           />
         )}
       </QueryBoundary>

@@ -88,8 +88,12 @@ describe("groupedCommands", () => {
     expect(all).not.toContain("nav.workspace")
   })
 
-  it("no longer offers a custom-folder project create in the palette", () => {
-    expect(ids(groupedCommands(FULL))).not.toContain("create.project")
+  it("lists New project first in Create and navigates to the new-project route", () => {
+    const create = groupedCommands(FULL).find(([name]) => name === "Create")?.[1] ?? []
+    expect(create[0]).toMatchObject({ id: "create.project", label: "New project" })
+    const navigate = vi.fn()
+    create[0].run({ ...FULL, navigate })
+    expect(navigate).toHaveBeenCalledWith("/projects/new")
   })
 
   it("disables editor and view commands outside a project workspace", () => {

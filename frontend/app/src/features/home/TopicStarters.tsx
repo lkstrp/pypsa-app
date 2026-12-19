@@ -15,11 +15,12 @@ export function TopicStarters({ projectId }: { projectId: string }) {
   if (topics.length === 0) return null
   return (
     // Below md the tiles widen to the card's padding, while the caption stays in line with the rows.
-    <section className="flex max-w-2xl flex-col gap-2 px-1 md:px-5">
+    <section className="flex flex-col gap-2 px-1 md:px-5">
       <h2 className="px-4 text-xs font-medium text-muted-foreground md:px-0">Ask the assistant</h2>
       <TopicTiles
         topics={topics}
         picked={null}
+        tone="pane"
         disabled={sending || !assistantReady || !project || !canEdit(project.effective_role)}
         onPick={(id) => {
           if (id) void start({ content: "" }, id)

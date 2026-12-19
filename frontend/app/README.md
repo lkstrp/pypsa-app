@@ -30,9 +30,10 @@ rail | stage (panes) | assistant column
 
 The rail, title bar (project switcher, command bar, undo and redo, On stage) and the Library and Activity flyouts belong to the shell (`src/shell/`); `App.tsx` is the route table only. `workspace/WorkspaceFrame.tsx` owns the
 stage and the assistant column as two resizable columns on the ground. The column is always mounted on
-desktop and has no toggle, and an empty stage shows Home. `workspace/` remembers how wide the two sit, so a
-reload restores the frame the user left. Below md the stage and the column swap. The all-projects page has
-its own, smaller column (`NewProjectColumn`) that only starts a project.
+desktop and has no toggle, and an empty stage shows Home, except in a fresh project with no networks,
+runs or reports, where the column stands alone until a tab opens. `workspace/` remembers how wide the two sit,
+so a reload restores the frame the user left. Below md the stage and the column swap. `/projects/new` mounts
+the same shell with no project: a blank assistant column whose first send creates the project.
 
 `src/workspace/` is the engine of that surface; `src/shell/` is the chrome (`RootLayout`,
 `AppShell`, rail, title bar, flyouts, command bar, On stage, dialog host, shell store). Each
