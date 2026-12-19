@@ -4,6 +4,7 @@ import {
   createAgentSession,
   sendAgentMessage,
   showApiError,
+  seedEmptyProject,
   useCreateProject,
   type OutgoingMessage,
 } from "@/lib/api/queries"
@@ -30,6 +31,7 @@ export function useStartChat(projectId?: string) {
       if (!resolvedProjectId) {
         resolvedProjectId = (await createProject.mutateAsync({})).id
         createdProjectId.current = resolvedProjectId
+        seedEmptyProject(qc, resolvedProjectId)
       }
       const session = await createAgentSession(qc, resolvedProjectId, topic)
       // A failed send, such as a 409, still leaves the session watched.
@@ -58,3 +60,5 @@ export function useStartChat(projectId?: string) {
 
   return { start, sending }
 }
+
+export type StartChat = ReturnType<typeof useStartChat>

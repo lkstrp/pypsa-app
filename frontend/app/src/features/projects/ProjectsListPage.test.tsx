@@ -10,7 +10,6 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { AppDialogs } from "@/shell"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { useActiveSessions } from "@/features/assistant"
-import type { components } from "@/lib/api/schema"
 import {
   ME,
   VERSION,
@@ -18,7 +17,6 @@ import {
   stubFetch,
   apiRequests,
   type FetchStub,
-  type RecordedRequest,
 } from "@/test/query-harness"
 import ProjectsListPage from "./ProjectsListPage"
 
@@ -70,30 +68,6 @@ const contents = {
   other_session_count: 0,
 }
 
-const model = (id: string, display_name: string): components["schemas"]["ModelSummary"] => ({
-  id,
-  display_name,
-  status: "curated",
-  description: "",
-  repository: "https://example.org/repo",
-  documentation: null,
-  license: null,
-  model_class: "",
-  scope: "",
-  resolution: "",
-  sectors: [],
-  currency: "",
-  maintainers: [],
-  pinned_ref: "v1",
-  cards: 1,
-  scorecards: 0,
-})
-
-const MODELS: components["schemas"]["ModelListResponse"] = {
-  default_model: "alpha",
-  models: [model("alpha", "Alpha"), model("beta", "Beta")],
-}
-
 let http: FetchStub
 
 beforeEach(() => {
@@ -117,7 +91,6 @@ const setup = ({
     data: projects,
     meta: { total: projects.length, offset: 0, limit: 25, count: projects.length },
   })
-  http.route("/api/v1/models/", MODELS)
   http.route(`/api/v1/projects/${PROJECT_ID}`, project)
   http.route(`/api/v1/projects/${PROJECT_ID}/contents`, contents)
   http.route(`/api/v1/projects/${PROJECT_ID}/networks`, {
@@ -136,6 +109,7 @@ const setup = ({
     <>
       <Routes>
         <Route path="/projects" element={<ProjectsListPage />} />
+        <Route path="/projects/new" element={<div>new project</div>} />
         <Route path="/projects/:projectId" element={<div>project detail</div>} />
       </Routes>
       <AppDialogs />
@@ -161,7 +135,6 @@ const location = () => screen.getByTestId("location").textContent
 describe("ProjectsListPage", () => {
   it("renders the server detail of a failed list through the boundary, and retry refetches", async () => {
     http.route("/api/v1/projects/", { detail: "Database unavailable" }, 500)
-    http.route("/api/v1/models/", MODELS)
     renderApp(<ProjectsListPage />, { stub: http, route: "/projects" })
     expect(await screen.findByText("Database unavailable")).toBeInTheDocument()
     // The page's own boundary caught it, so the header survives.
@@ -222,10 +195,12 @@ describe("ProjectsListPage", () => {
     )
   })
 
-  it("renders the Create project launcher and no name/visibility dialog is reachable", async () => {
+  it("renders one New project button, no Create project and no Model select", async () => {
     setup()
     await screen.findByText("Nordics 2040")
-    expect(screen.getByRole("button", { name: /^create project$/i })).toBeInTheDocument()
+    expect(screen.getAllByRole("button", { name: "New project" })).toHaveLength(1)
+    expect(screen.queryByRole("button", { name: /create project/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument()
     // Server mode has no filesystem to clone into, so no caret sits beside it.
     expect(
       screen.queryByRole("button", { name: /more ways to create a project/i }),
@@ -248,20 +223,6 @@ describe("ProjectsListPage", () => {
     expect(await screen.findByRole("menuitem", { name: /members/i })).toBeInTheDocument()
     expect(screen.getByRole("menuitem", { name: /settings/i })).toBeInTheDocument()
     expect(screen.getByRole("menuitem", { name: /delete/i })).toBeInTheDocument()
-  })
-
-  it("shows the empty state's own Create project action with no projects, alongside the header's", async () => {
-    setup({ projects: [] })
-
-    expect(await screen.findByText("No projects yet")).toBeInTheDocument()
-    expect(
-      screen.getByText(/A project keeps the networks, runs, reports and chats/),
-    ).toBeInTheDocument()
-    // The header action and the empty state's own call to action, and nothing else.
-    expect(screen.getAllByRole("button", { name: /^create project$/i })).toHaveLength(2)
-    // The empty block replaces the table, so no search or column header is left over.
-    expect(screen.queryByRole("table")).not.toBeInTheDocument()
-    expect(screen.queryByPlaceholderText(/search projects/i)).not.toBeInTheDocument()
   })
 })
 
@@ -322,128 +283,26 @@ describe("ProjectsListPage with local files and no auth", () => {
     expect(screen.queryByText(/share them as one/i)).not.toBeInTheDocument()
   })
 
-  it("offers a plain Create project button with no split-button caret or clone dialog", async () => {
+  it("offers a plain New project button with no split-button caret or clone dialog", async () => {
     setup({ localFiles: true, authEnabled: false, projects: [registered] })
     await screen.findByText("wf")
 
-    expect(screen.getByRole("button", { name: /^create project$/i })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "New project" })).toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: /more ways to create a project/i }),
     ).not.toBeInTheDocument()
   })
 })
 
-/**
- * The one-click way into a project. It leaves only the project behind and lands
- * on the launch page, cloning no workflow. The first message opens the chat and
- * the assistant clones a workflow later.
- */
-describe("ProjectsListPage new project launcher", () => {
-  const NEW_ID = "44444444-4444-4444-4444-444444444444"
-
-  const workflowPosts = () =>
-    apiRequests(http).filter(
-      (r) => r.method === "POST" && r.path === `/api/v1/projects/${NEW_ID}/workflow`,
-    )
-
-  it("creates the project without a name, the backend assigning the placeholder", async () => {
-    setup({ projects: [] })
-    // The header action and the empty state's own call to action share a name.
-    const [launcher] = await screen.findAllByRole("button", { name: /^create project$/i })
-    // The empty state shows before the provider reads the viewer, which would take the queued reply.
-    await waitFor(() => expect(http.requests.some((r) => r.path === "/api/v1/auth/me")).toBe(true))
-
-    http.reply({ ...project, id: NEW_ID, name: "Untitled project 1", name_is_default: true })
-
-    await userEvent.click(launcher)
-
-    await waitFor(() => expect(location()).toBe(`/projects/${NEW_ID}`))
-    const post = apiRequests(http).find(
-      (r) => r.method === "POST" && r.path === "/api/v1/projects/",
-    )
-    expect(post?.body).toEqual({ model: "alpha" })
-    expect(useDialogStore.getState().open).toBeNull()
-  })
-
-  it("preselects the default model and sends the one picked", async () => {
-    setup()
-    await screen.findByText("Nordics 2040")
-    const select = await screen.findByRole("combobox", { name: "Model" })
-    await waitFor(() => expect(select).toHaveTextContent("Alpha"))
-
-    await userEvent.click(select)
-    await userEvent.click(await screen.findByRole("option", { name: "Beta" }))
-    http.reply({ ...project, id: NEW_ID, name: "Untitled project 1" })
-    await userEvent.click(screen.getByRole("button", { name: /^create project$/i }))
-
-    await waitFor(() => expect(location()).toBe(`/projects/${NEW_ID}`))
-    const post = apiRequests(http).find(
-      (r) => r.method === "POST" && r.path === "/api/v1/projects/",
-    )
-    expect(post?.body).toEqual({ model: "beta" })
-  })
-
-  it("creates only the project and never clones a workflow", async () => {
+/** New project hands over to the chat-only route, creating nothing itself. */
+describe("ProjectsListPage new project button", () => {
+  it("navigates to /projects/new without a POST", async () => {
     setup({ agent: "ready" })
     await screen.findByText("Nordics 2040")
 
-    http.reply({ ...project, id: NEW_ID, name: "Untitled project 1" })
+    await userEvent.click(screen.getByRole("button", { name: "New project" }))
 
-    await userEvent.click(screen.getByRole("button", { name: /^create project$/i }))
-
-    await waitFor(() => expect(location()).toBe(`/projects/${NEW_ID}`))
-    // No workflow is cloned at creation, so the workflow endpoint is never hit.
-    expect(workflowPosts()).toHaveLength(0)
-    expect(
-      apiRequests(http).filter((r) => r.method === "POST" && r.path === "/api/v1/projects/"),
-    ).toHaveLength(1)
-  })
-
-  it("leaves no session behind, so the workspace opens on the launch page", async () => {
-    setup({ agent: "ready" })
-    await screen.findByText("Nordics 2040")
-
-    http.route(
-      "/api/v1/agent/sessions/",
-      { id: "s9", name: "New session", project_id: NEW_ID },
-      200,
-    )
-    http.reply({ ...project, id: NEW_ID, name: "Untitled project 1" })
-
-    await userEvent.click(screen.getByRole("button", { name: /^create project$/i }))
-
-    await waitFor(() => expect(location()).toBe(`/projects/${NEW_ID}`))
-    expect(useActiveSessions.getState().activeSessions[NEW_ID]).toBeUndefined()
-    expect(
-      apiRequests(http).filter((r) => r.method === "POST" && r.path === "/api/v1/agent/sessions/"),
-    ).toHaveLength(0)
-  })
-
-  it("disables the launcher only while the create POST is in flight", async () => {
-    setup({ agent: "ready" })
-    await screen.findByText("Nordics 2040")
-
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => (release = resolve))
-    http.route(
-      "/api/v1/projects/",
-      async (request: RecordedRequest) => {
-        if (request.method !== "POST")
-          return { data: [project], meta: { total: 1, offset: 0, limit: 25, count: 1 } }
-        await gate
-        return { ...project, id: NEW_ID, name: "Untitled project 1" }
-      },
-      200,
-    )
-
-    const launcher = screen.getByRole("button", { name: /^create project$/i })
-    expect(launcher).toBeEnabled()
-    await userEvent.click(launcher)
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /^create project$/i })).toBeDisabled(),
-    )
-
-    release()
-    await waitFor(() => expect(location()).toBe(`/projects/${NEW_ID}`))
+    await waitFor(() => expect(location()).toBe("/projects/new"))
+    expect(apiRequests(http).filter((r) => r.method === "POST")).toEqual([])
   })
 })

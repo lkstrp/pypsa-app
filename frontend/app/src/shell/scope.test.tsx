@@ -28,6 +28,14 @@ describe("usePageScope", () => {
     expect(scopeAt("/foo")).toEqual({ kind: "global", title: "Not found" })
   })
 
+  it("is a global New project page on the new-project route", () => {
+    useLayoutStore.setState({ activeProjectId: "A" })
+    expect(scopeAt("/projects/new")).toEqual({
+      kind: "global",
+      title: "New project",
+    })
+  })
+
   it("keeps the raw id on a malformed escape instead of throwing", () => {
     expect(scopeAt("/projects/a%20b")).toEqual({ kind: "project", projectId: "a b" })
     expect(scopeAt("/projects/%E0%A4%A")).toEqual({ kind: "project", projectId: "%E0%A4%A" })

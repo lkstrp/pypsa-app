@@ -70,7 +70,7 @@ export const networkKeys = {
 /** How often the listing refetches while any network is still converting. */
 const CONVERTING_POLL_MS = 2000
 
-const projectNetworksQuery = (projectId: string | undefined) =>
+export const projectNetworksQuery = (projectId: string | undefined) =>
   queryOptions({
     queryKey: networkKeys.list(projectId),
     queryFn: async ({ signal }): Promise<ProjectNetworkListResponse> =>

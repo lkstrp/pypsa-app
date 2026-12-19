@@ -72,9 +72,10 @@
     "design/focus-pairing": "error",
 
     // New password names a field value and New layout ready a status, neither an action.
+    // New project is the spec's title, button and command label.
     "design/cta-copy": [
       "error",
-      { "allow": ["New password", "New conversation", "New layout ready"] }
+      { "allow": ["New password", "New conversation", "New layout ready", "New project"] }
     ],
 
     // @shadcn/lint, the AST-based design-system gate, all six rules at error.

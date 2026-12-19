@@ -1,4 +1,4 @@
 // Expect: design/cta-copy
 export function CtaCopy() {
-  return <button>New project</button>
+  return <button>New network</button>
 }

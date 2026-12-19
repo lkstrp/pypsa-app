@@ -1,13 +1,4 @@
-import {
-  Folder,
-  FolderOpen,
-  FolderPlus,
-  Loader2,
-  MoreHorizontal,
-  Pencil,
-  Trash2,
-  Users,
-} from "lucide-react"
+import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Trash2, Users } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -16,20 +7,11 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { FieldLabel } from "@/components/ui/field"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import type { ListColumn } from "@/components/list-controls"
 import { ListPage, ListShell } from "@/components/list-page"
 import { IconButton } from "@/components/icon-button"
 import type { ProjectResponse } from "@/lib/api/types"
-import { projectsQuery, useModels } from "@/lib/api/queries"
-import { useState } from "react"
+import { projectsQuery } from "@/lib/api/queries"
 import { useNavigate } from "react-router"
 import { canOwn, ROLE_LABEL } from "@/lib/roles"
 import { useAuth } from "@/lib/stores/auth"
@@ -37,7 +19,6 @@ import { QueryBoundary } from "@/components/QueryBoundary"
 import { showDialog } from "@/lib/stores/dialogs"
 import { createdColumn } from "./columns"
 import { ProjectNameCell } from "./ProjectNameCell"
-import { useNewProject } from "./new-project"
 
 const COLUMNS: ListColumn<ProjectResponse>[] = [
   {
@@ -56,66 +37,6 @@ const COLUMNS: ListColumn<ProjectResponse>[] = [
   },
   createdColumn(),
 ]
-
-/** The registry model a new project binds, preselecting the server's default until the user picks. */
-function useModelChoice() {
-  const { data } = useModels()
-  const [picked, setPicked] = useState<string | undefined>()
-  return { models: data?.models ?? [], model: picked ?? data?.default_model, setPicked }
-}
-
-/** Model select beside the Create project button, hidden until the registry loads. */
-function ModelSelect({ choice }: { choice: ReturnType<typeof useModelChoice> }) {
-  if (choice.models.length === 0) return null
-  return (
-    <>
-      <FieldLabel htmlFor="project-model" className="text-sm text-muted-foreground">
-        Model
-      </FieldLabel>
-      <Select
-        value={choice.model}
-        onValueChange={(v) => v && choice.setPicked(v)}
-        // Without items the trigger shows the raw id instead of the display name.
-        items={choice.models.map((m) => ({ value: m.id, label: m.display_name }))}
-      >
-        <SelectTrigger id="project-model" chevrons className="min-w-0 max-w-full">
-          <SelectValue className="truncate" />
-        </SelectTrigger>
-        <SelectContent>
-          {choice.models.map((m) => (
-            <SelectItem key={m.id} value={m.id}>
-              {m.display_name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </>
-  )
-}
-
-/** Create project button bound to the selected model. */
-function NewProjectLauncher({
-  model,
-  className,
-  variant = "default",
-}: {
-  model?: string
-  className?: string
-} & Pick<React.ComponentProps<typeof Button>, "variant">) {
-  const { start, starting } = useNewProject()
-
-  return (
-    <Button
-      disabled={starting}
-      onClick={() => start(model)}
-      className={className}
-      variant={variant}
-    >
-      {starting ? <Loader2 className="size-4 animate-spin" /> : <FolderPlus className="size-4" />}
-      Create project
-    </Button>
-  )
-}
 
 const projectRowMenu = (p: ProjectResponse) => (
   <DropdownMenu>
@@ -153,12 +74,12 @@ const projectRowMenu = (p: ProjectResponse) => (
 )
 
 /** The projects manager. A project is the container everything else lives in. */
-export default function ProjectsListPage() {
+/** `hold` keeps the list loading while the caller still decides whether to show it. */
+export default function ProjectsListPage({ hold = false }: { hold?: boolean }) {
   const { authEnabled, localFiles } = useAuth()
   // Without auth every project reads as owned, so roles are hidden.
 
   const navigate = useNavigate()
-  const choice = useModelChoice()
   const columns = authEnabled ? COLUMNS : COLUMNS.filter((c) => c.value !== "role")
 
   return (
@@ -178,16 +99,17 @@ export default function ProjectsListPage() {
               Open project
             </Button>
           )}
-          <div className="flex w-full min-w-0 items-center gap-2 md:w-auto">
-            <ModelSelect choice={choice} />
-            <NewProjectLauncher model={choice.model} />
-          </div>
+          <Button onClick={() => navigate("/projects/new")}>
+            <FolderPlus className="size-4" />
+            New project
+          </Button>
         </>
       }
     >
       <QueryBoundary>
         <ListPage
           storageKey="projects"
+          hold={hold}
           query={projectsQuery}
           columns={columns}
           sort={{ by: "created_at" }}
@@ -201,13 +123,7 @@ export default function ProjectsListPage() {
           rowKey={(p) => p.id}
           onRowClick={(p) => navigate(`/projects/${p.id}`)}
           rowMenu={projectRowMenu}
-          empty={{
-            icon: Folder,
-            title: "No projects yet",
-            description:
-              "A project keeps the networks, runs, reports and chats of one piece of work together.",
-            action: <NewProjectLauncher model={choice.model} variant="outline" />,
-          }}
+          empty={{ icon: Folder, title: "No projects" }}
           filteredEmpty="No projects match this filter."
         />
       </QueryBoundary>

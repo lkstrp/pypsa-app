@@ -11,20 +11,46 @@ const topics: components["schemas"]["TopicTile"][] = [
 describe("TopicTiles", () => {
   it("picks a topic on click and clears it on a second click", () => {
     const onPick = vi.fn()
-    const { rerender } = render(<TopicTiles topics={topics} picked={null} onPick={onPick} />)
+    const { rerender } = render(
+      <TopicTiles topics={topics} picked={null} onPick={onPick} tone="ground" />,
+    )
     fireEvent.click(screen.getByRole("button", { name: "E-fuels" }))
     expect(onPick).toHaveBeenCalledWith("e-fuels")
-    rerender(<TopicTiles topics={topics} picked="e-fuels" onPick={onPick} />)
-    const chip = screen.getByRole("button", { name: "E-fuels" })
-    expect(chip).toHaveAttribute("aria-pressed", "true")
-    fireEvent.click(chip)
+    rerender(<TopicTiles topics={topics} picked="e-fuels" onPick={onPick} tone="ground" />)
+    fireEvent.click(screen.getByRole("button", { name: "E-fuels" }))
     expect(onPick).toHaveBeenLastCalledWith(null)
   })
 
-  it("ignores clicks when disabled", () => {
+  it("marks only the picked tile as pressed", () => {
+    render(<TopicTiles topics={topics} picked="e-fuels" onPick={vi.fn()} tone="pane" />)
+    expect(screen.getByRole("button", { name: "E-fuels" })).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByRole("button", { name: "Storage" })).toHaveAttribute("aria-pressed", "false")
+  })
+
+  it("disables every tile when disabled", () => {
     const onPick = vi.fn()
-    render(<TopicTiles topics={topics} picked={null} onPick={onPick} disabled />)
+    render(<TopicTiles topics={topics} picked={null} onPick={onPick} disabled tone="ground" />)
+    for (const tile of screen.getAllByRole("button")) expect(tile).toBeDisabled()
     fireEvent.click(screen.getByRole("button", { name: "Storage" }))
     expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it("shows each topic question as the tooltip", () => {
+    render(<TopicTiles topics={topics} picked={null} onPick={vi.fn()} tone="ground" />)
+    expect(screen.getByRole("button", { name: "E-fuels" })).toHaveAttribute(
+      "title",
+      "Where do e-fuels pay off?",
+    )
+    expect(screen.getByRole("button", { name: "Storage" })).toHaveAttribute(
+      "title",
+      "How should storage dispatch?",
+    )
+  })
+
+  it("renders nothing without topics", () => {
+    const { container } = render(
+      <TopicTiles topics={[]} picked={null} onPick={vi.fn()} tone="ground" />,
+    )
+    expect(container).toBeEmptyDOMElement()
   })
 })

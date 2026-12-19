@@ -1,10 +1,10 @@
 /**
  * The project switcher: the project's name as one "Switch project" trigger
  * opening a popover with a search over all projects, recents, All projects,
- * Create project and Project settings. These tests pin the trigger, the search,
- * the recents' marking and dropped ids, navigation and new-project creation.
+ * New project and Project settings. These tests pin the trigger, the search,
+ * the recents' marking and dropped ids, and navigation to the new-project route.
  */
-import { screen, within } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useLocation } from "react-router"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -100,7 +100,7 @@ describe("ProjectSwitcher", () => {
       within(popover)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["AlphaOwner", "All projects", "Create project", "Project settings"])
+    ).toEqual(["AlphaOwner", "All projects", "New project", "Project settings"])
   })
 
   it("filters all projects by the search", async () => {
@@ -165,29 +165,16 @@ describe("ProjectSwitcher", () => {
   })
 })
 
-describe("ProjectSwitcher create project", () => {
-  const NEW_ID = "44444444-4444-4444-4444-444444444444"
-
-  it("creates a nameless project, navigates to it and opens no dialog", async () => {
+describe("ProjectSwitcher new project", () => {
+  it("closes the popover and navigates to /projects/new without creating anything", async () => {
     renderSwitcher()
 
     await open()
-    fetchStub.reply({
-      id: NEW_ID,
-      name: "Untitled project 1",
-      effective_role: "owner",
-      instance_visible: false,
-      via_admin: false,
-      path_missing: false,
-      name_is_default: true,
-      created_at: "2026-01-01T00:00:00Z",
-      updated_at: "2026-01-01T00:00:00Z",
-    })
-    await userEvent.click(await screen.findByRole("button", { name: "Create project" }))
+    await userEvent.click(await screen.findByRole("button", { name: "New project" }))
 
-    await screen.findByText(`/projects/${NEW_ID}`)
-    const post = fetchStub.requests.find((r) => r.method === "POST" && r.path === PROJECTS)
-    expect(post?.body).toEqual({})
+    await waitFor(() => expect(path()).toBe("/projects/new"))
+    expect(screen.queryByRole("button", { name: "New project" })).not.toBeInTheDocument()
+    expect(fetchStub.requests.filter((r) => r.method === "POST")).toEqual([])
     expect(useDialogStore.getState().open).toBeNull()
   })
 })

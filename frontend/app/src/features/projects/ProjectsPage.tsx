@@ -1,20 +1,19 @@
-import { Suspense, type ReactNode } from "react"
+import { Navigate } from "react-router"
 import { GlobalPage } from "@/components/global-page"
-import { Spinner } from "@/components/ui/spinner"
+import { useProjects } from "@/lib/api/queries"
 import ProjectsListPage from "./ProjectsListPage"
 
-/** The projects page beside the assistant column, which the route supplies (features do not import each other). */
-export default function ProjectsPage({ column }: { column: ReactNode }) {
+/** The global projects page. With no projects at all (the query succeeded, unfiltered) it sends the user to start one. */
+export default function ProjectsPage() {
+  // The list below owns the error state, so a failed query must not throw past it.
+  const { data, isPending, isFetching } = useProjects(undefined, { throwOnError: false })
+  // A cached zero can be stale, say a project made since, so only a settled zero redirects.
+  const empty = data?.meta.total === 0
+  if (empty && !isFetching) return <Navigate to="/projects/new" replace />
   return (
-    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      <aside className="shrink-0 md:order-2 md:w-1/4 md:max-w-2/5 md:min-w-75">
-        <Suspense fallback={<Spinner />}>{column}</Suspense>
-      </aside>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col md:order-1">
-        <GlobalPage width="projects">
-          <ProjectsListPage />
-        </GlobalPage>
-      </div>
-    </div>
+    <GlobalPage width="projects">
+      {/* Until the check answers, an empty list could flash before the redirect. */}
+      <ProjectsListPage hold={isPending || empty} />
+    </GlobalPage>
   )
 }

@@ -18,7 +18,7 @@ Three tiers, each built only from the one before:
   (`text-xs`), 12.5 (`text-caption`, pill and table), 13 (`text-panel`, body), 13.5 (`text-thread`, assistant
   text, line-height 1.5), 14 (`text-section`, h2 at 600; `text-sm` stays the plain body size), 16
   (`text-dialog`, dialog heading), 20 (`text-title`, page h1: 600, -.01em). 24 / 700 (`text-2xl font-bold`) is
-  the auth h1 only. No `text-base`, `text-lg`, `text-xl` in chrome. A new token is also registered in `cn`
+  the auth h1 only, plus the New project hero heading (24 / 600, `NewChatComposer.tsx`). No `text-base`, `text-lg`, `text-xl` in chrome. A new token is also registered in `cn`
   (`src/lib/utils.ts`: `FONT_SIZE_TOKENS`, `SHADOW_TOKENS`), or tailwind-merge reads `text-<name>` as a
   colour and drops the wrong class.
 - Type scale, report document only: 32px title, 20px H2, 16px H3, 15px body at 1.6 line-height,
@@ -75,7 +75,7 @@ Three tiers, each built only from the one before:
   - Rail: a floating dock, `nav[aria-label=Rail]`, of `Button variant="dock"` entries on a Card `surface`; the account avatar and settings sit at its foot (`shell/Rail.tsx`). Library and Activity open as Card `pop` flyouts beside it.
   - Title bar (`shell/TitleBar.tsx`): 40px and borderless, with the project switcher, the command bar (`Button variant="command"`, `shell/CommandPalette.tsx`), undo, redo and On stage on a project, the page title on a global page. On `md` and up the assistant column is always there. Below `md` the rail gives way to a top-left `MobileMenu`, the stage shows only the default target pane and the title bar carries the stage/assistant toggle.
   - Pane (`workspace/stage/Pane.tsx`): a Card `surface`, `--radius-surface`, with the transparent gaps between panes as the resize handles, `--stage-gap` wide, lit with a primary line on hover, drag and drop-over (`workspace/stage/Stage.tsx`). Its header is `Tabs variant="pill"` and four slots: the tab strip, then the "Add a tab to this pane" plus, split right and the more menu. Tabs that do not fit collapse into an "N more" pill that opens the tab list.
-  - A pane is never empty: closing its last tab removes it, and a project with no tab shows the empty stage (`data-empty-stage`, home) in a card with a 38px header holding an active Home pill and the + button. A tab whose surface is gone shows the missing state ("This <noun> no longer exists", Close tab); a failed read shows the error state ("Could not load this <noun>", Retry, Details) (`workspace/stage/PaneState.tsx`). Both keep the layout.
+  - A pane is never empty: closing its last tab removes it, and a project with no tab shows the empty stage (`data-empty-stage`, home) in a card with a 38px header holding an active Home pill and the + button. A fresh project with no networks, runs or reports and no tab shows no stage at all: the assistant column alone, until a tab opens (`workspace/chat-only.ts`). A tab whose surface is gone shows the missing state ("This <noun> no longer exists", Close tab); a failed read shows the error state ("Could not load this <noun>", Retry, Details) (`workspace/stage/PaneState.tsx`). Both keep the layout.
   - The `wide:` breakpoint (`--breakpoint-wide`, 1600px) carries the 1920 board values, such as the home column cap and the palette height; everything below it uses the 1280 values.
   - Pages render in `Outlet` and own their scroll (`h-full overflow-y-auto`). `body` never scrolls.
 - Global page: `GlobalPage` (`components/global-page.tsx`), a `surface` card filling the stage on the ground. Its body scrolls and is centred with `18px 22px` padding, capped at 920px with 28px top (`projects`) or 1152px with 10px top (`admin`); `center` centres one block both ways (404, access denied). `GlobalPageHeader` is the h1 (`text-title`), a muted description 3px below and the right-aligned actions. `ListShell` is that header over the list. A tab's `NotFound` renders without the card; the catch-all route passes `framed`.
@@ -102,7 +102,7 @@ Three tiers, each built only from the one before:
   in a header or an alert, the rest in a `DropdownMenu` overflow (`ProjectsListPage.tsx`).
 - Progressive disclosure over density: advanced options behind `Collapsible`, details behind the
   row menu, never all at once.
-- Text alignment: left. Centered only for single-line titles in `Empty` and auth cards.
+- Text alignment: left. Centered only for single-line titles in `Empty` and auth cards, plus the New project hero heading and topic-tile titles (`NewChatComposer.tsx`, `TopicTiles.tsx`).
 - Responsive: only `md` and `lg` breakpoints (`hidden md:table-cell`, `hidden lg:table-cell` in
   `ProjectsListPage.tsx`). Every page is usable at 768px.
 
@@ -169,7 +169,7 @@ Three tiers, each built only from the one before:
   `Surface` (`ui/surface.tsx`, any element through `render`) holds the looks nothing else carries:
   `round` (radius 8), `edges` (top and bottom hairlines, transparent until `data-overflow`, the dialog body),
   `thumb` (radius 4, border, `object-cover`), `drop` (radius 4, 2px dashed border on `--popover`) and `capture`
-  (radius 4 with `shadow-capture-dim`, the screen-capture cut-out) and `reference` (radius 4 on `--muted`, `--accent` on hover, the inline reference chip).
+  (radius 4 with `shadow-capture-dim`, the screen-capture cut-out) `reference` (radius 4 on `--muted`, `--accent` on hover, the inline reference chip), `tray` (radius 6 on `--surface-low`, `--card` in dark when `data-tone=ground`, the topic-tile tray) and `tile` (radius 4, transparent border, list hover, `--accent` with a ring border while `aria-pressed`, a topic tile).
 
   `Timeline` (`ui/timeline.tsx`) draws the run timeline: `TimelineLabel` (hover and pressed `--muted`),
   `TimelineBar` (status fill, outline when `cached`, ring when `selected`), `TimelineHeader` and `TimelinePeek`
@@ -297,7 +297,7 @@ Three tiers, each built only from the one before:
   Rename, Cancel run, Copy, Download, Edit, Stop, Send, Browse, Reload, Retry, Confirm, Sign in, Log out,
   Change password, Reset password, Approve, Reject, Enable, Disable, Unregister. The issue that adds
   a run-start CTA adds its verb here.
-  Never "New X" (bar "New password" and the history popover's "New conversation", allowed in
+  Never "New X" (bar "New password", "New project" and the history popover's "New conversation", allowed in
   `.oxlintrc.json`), never "Add" as a creation verb ("Add to X" and "Add member" append and are allowed),
   never bare "OK", "Retry" not "Try again". The `cta-copy` lint rule (`lint/cta-copy.ts`) enforces "New X"
   and "OK".
@@ -353,7 +353,7 @@ they cannot see:
   `menu` in a panel list; raw `size-*` overrides on an icon button.
 - Hand-rolled tables, menus, dialogs, toasts, tooltips, empty states, spinners.
 - Multiple inline row actions, checkboxes without bulk actions, dropdowns for four or fewer options.
-- Centered multi-line text, toasts for in-place edits, raw exception text as an error headline, raw enums.
+- Centered multi-line text (except the New project topic-tile titles, which may wrap to two lines), toasts for in-place edits, raw exception text as an error headline, raw enums.
 - Entrance animations on content.
 - A bare number in a filled Badge.
 

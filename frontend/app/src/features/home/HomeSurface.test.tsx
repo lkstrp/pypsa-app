@@ -145,6 +145,12 @@ describe("openHome", () => {
     expect(useLayoutStore.getState().frame.mobileView).toBe("editor")
   })
 
+  it("opens the home tab on an empty stage while chat-only", () => {
+    useLayoutStore.getState().setChatOnly(true)
+    act(() => openHome("A"))
+    expect(stageKeys()).toEqual(["home:"])
+  })
+
   it("opens the home tab when the stage holds a surface", () => {
     useLayoutStore.getState().open({ kind: "report", reportId: "r1", projectId: "A" })
     act(() => openHome("A"))

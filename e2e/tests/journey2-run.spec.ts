@@ -3,7 +3,7 @@
  * state on the run page.
  *
  * The one journey that drives the whole execution chain from the browser, the
- * one-click project launcher, then runner, pixi and snakemake underneath,
+ * new-project chat, then runner, pixi and snakemake underneath,
  * watched as it reaches a terminal status on the run page. Provisioning the
  * workflow and submitting the run are agent-driven in the app now (no manual
  * run form), so the test drives those two through the API and keeps the
@@ -47,7 +47,7 @@ const POLL_INTERVAL_MS = 2_000
 test.setTimeout(WORKFLOW_TIMEOUT_MS + RUN_TIMEOUT_MS + 2 * 60_000)
 
 /**
- * Make a project (the one-click launcher), clone its workflow and submit
+ * Make a project (/projects/new, then a first chat message), clone its workflow and submit
  * a run against `configfile`, all through the API - the storageState cookie
  * authorizes both. Returns the project and run id so the caller can hand back
  * to the browser and watch the run itself, in its project's run tab.
@@ -56,17 +56,28 @@ async function launchRun(
   page: Page,
   configfile: string,
 ): Promise<{ projectId: string; runId: string }> {
-  await page.goto("/projects")
-  // Two Create project buttons exist while the list is empty, so take the first.
-  await page.getByRole("button", { name: "Create project" }).first().click()
+  // Agent status and the message POST are stubbed, so no LLM key is needed and no turn runs.
+  await page.route(/\/api\/v1\/version\/$/, async (route) => {
+    const response = await route.fetch()
+    const body = (await response.json()) as Record<string, unknown>
+    await route.fulfill({ response, json: { ...body, agent: "ready" } })
+  })
+  await page.route(/\/api\/v1\/agent\/sessions\/[^/]+\/messages$/, (route) =>
+    route.fulfill({ status: 202, json: {} }),
+  )
+
+  // Straight to /projects/new: on an empty stack /projects redirects there, and its header
+  // New project button draws before that check answers. App.test.tsx covers the button.
+  await page.goto("/projects/new")
+  await page.getByPlaceholder("Ask about your networks…").fill("Start a new study")
+  await page.getByRole("button", { name: "Send", exact: true }).click()
+  // The first send replaces the URL with the new project's.
   await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}/)
 
   const projectId = page.url().match(/\/projects\/([0-9a-f-]{36})/)?.[1]
   expect(projectId).toBeTruthy()
 
-  // The launcher leaves the project with no workflow, the assistant clones one
-  // into it on request now, so there is no manual run form to drive from the
-  // browser. Clone and submit through the API, then watch the run in the browser.
+  // The stubbed chat leaves the project with no workflow and there is no manual run form, so clone and submit through the API.
   await cloneFixtureWorkflow(page.request, projectId!)
   const runId = await submitFixtureRun(page.request, projectId!, configfile)
 

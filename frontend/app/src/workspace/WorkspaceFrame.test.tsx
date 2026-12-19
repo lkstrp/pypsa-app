@@ -5,7 +5,8 @@
  * and the persisted desktop chat preference of old layouts is ignored.
  */
 import { useState } from "react"
-import { act, screen, within } from "@testing-library/react"
+import { Route, Routes } from "react-router"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { Stage } from "./stage"
@@ -30,6 +31,7 @@ const setFrame = (patch: Partial<FrameState>) =>
   useLayoutStore.setState((s) => ({ frame: { ...s.frame, ...patch } }))
 import { ChatToggle } from "./ChatToggle"
 import { WorkspaceFrame } from "./WorkspaceFrame"
+import WorkspaceShell from "./WorkspaceShell"
 
 // A store, so a test can flip the breakpoint and re-render the frame.
 const mobileFlag = vi.hoisted(() => {
@@ -391,5 +393,67 @@ describe("on mobile", () => {
 
     expect(chat()).not.toBeVisible()
     expect(within(editorTabStrip()).getAllByRole("tab")).toHaveLength(2)
+  })
+})
+
+const ALPHA = { ...PROJECT, id: "A", name: "Alpha", effective_role: "owner" as const }
+
+/** The real shell on a project route, with the column stubbed. */
+const renderShell = (path = "/projects/A") =>
+  renderApp(
+    <>
+      <ChatToggle />
+      <Routes>
+        <Route
+          path="projects/:projectId/*"
+          element={<WorkspaceShell assistant={() => <ChatStub />} home={() => HOME} />}
+        />
+      </Routes>
+    </>,
+    { route: path, stub: fetchStub },
+  )
+
+describe("the workspace shell's chat-only mode", () => {
+  it("renders no stage for an empty project and shows the column", async () => {
+    routeProject(fetchStub, ALPHA)
+    renderShell()
+
+    await waitFor(() => expect(screen.queryByTestId("editor-area")).not.toBeInTheDocument())
+    expect(screen.getByTestId("chat-pane")).toBeVisible()
+    expect(screen.queryByTestId("home")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("resize-handle")).not.toBeInTheDocument()
+  })
+
+  it("brings in the stage when a tab opens and keeps the column's DOM node", async () => {
+    routeProject(fetchStub, ALPHA)
+    renderShell()
+    await screen.findByTestId("chat-pane")
+    const box = draftBox()
+    await userEvent.type(box, "half-typed")
+
+    act(() => openTab())
+    await within(editorTabStrip()).findByRole("tab")
+
+    expect(draftBox()).toBe(box)
+    expect(box).toHaveValue("half-typed")
+    expect(screen.getByTestId("editor-area")).toBeInTheDocument()
+  })
+
+  it("shows Home beside the column for a project with a network", async () => {
+    routeProject(fetchStub, ALPHA, { networks: [NETWORK_ENTRY] })
+    renderShell()
+
+    expect(await screen.findByTestId("home")).toBeInTheDocument()
+    expect(screen.getByTestId("chat-pane")).toBeVisible()
+    expect(screen.getByTestId("editor-area")).toBeInTheDocument()
+  })
+
+  it("shows the chat pane and no chat toggle on mobile for an empty project", async () => {
+    mobileFlag.set(true)
+    routeProject(fetchStub, ALPHA)
+    renderShell()
+
+    await waitFor(() => expect(screen.getByTestId("chat-pane")).toBeVisible())
+    expect(screen.queryByRole("button", { name: /show (assistant|stage)/i })).toBeNull()
   })
 })

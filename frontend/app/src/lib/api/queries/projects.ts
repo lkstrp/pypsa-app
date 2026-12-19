@@ -24,7 +24,7 @@ import type {
   UserPublicResponse,
 } from "../types"
 import { agentKeys } from "./agent"
-import { networkKeys } from "./networks"
+import { networkKeys, projectNetworksQuery } from "./networks"
 import { reportKeys } from "./reports"
 import { invalidateRunLists } from "./runs"
 import { gated, showApiError, type FilterAst, type ReadOptions } from "./shared"
@@ -168,6 +168,17 @@ export function useWorkdirDir(
     refetchInterval: workdirPollInterval(live),
     ...gated(query, opts),
   })
+}
+
+/** Marks a just-created project as holding nothing, so it mounts chat-only without a loading flash. */
+export function seedEmptyProject(qc: QueryClient, id: string) {
+  qc.setQueryData(projectContentsQuery(id).queryKey, {
+    reports: [],
+    runs: [],
+    sessions: [],
+    other_session_count: 0,
+  })
+  qc.setQueryData(projectNetworksQuery(id).queryKey, { data: [] })
 }
 
 export function useCreateProject() {

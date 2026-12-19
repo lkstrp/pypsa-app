@@ -16,7 +16,6 @@ const ProjectsPage = lazy(() => import("@/features/projects/ProjectsPage"))
 const WorkspaceShell = lazy(() => import("@/workspace/WorkspaceShell"))
 const HomeSurface = lazy(() => import("@/features/home").then((m) => ({ default: m.HomeSurface })))
 const AssistantColumn = lazy(() => import("@/features/assistant/AssistantColumn"))
-const NewProjectColumn = lazy(() => import("@/features/assistant/NewProjectColumn"))
 const AdminPage = lazy(() => import("@/features/admin/AdminPage"))
 
 /**
@@ -27,6 +26,12 @@ const AdminPage = lazy(() => import("@/features/admin/AdminPage"))
  */
 export function AppRoutes() {
   const { pathname } = useLocation()
+  const workspace = (
+    <WorkspaceShell
+      assistant={(projectId) => <AssistantColumn projectId={projectId} />}
+      home={(projectId) => <HomeSurface projectId={projectId} />}
+    />
+  )
   useEffect(() => recordRoute(pathname), [pathname])
   return (
     <QueryBoundary resetKey={pathname}>
@@ -37,16 +42,9 @@ export function AppRoutes() {
         <Route path="/setup" element={<SetupPage />} />
         <Route element={<RootLayout />}>
           <Route index element={<Navigate to="/projects" replace />} />
-          <Route path="projects" element={<ProjectsPage column={<NewProjectColumn />} />} />
-          <Route
-            path="projects/:projectId/*"
-            element={
-              <WorkspaceShell
-                assistant={(projectId) => <AssistantColumn projectId={projectId} />}
-                home={(projectId) => <HomeSurface projectId={projectId} />}
-              />
-            }
-          />
+          <Route path="projects" element={<ProjectsPage />} />
+          <Route path="projects/new" element={workspace} />
+          <Route path="projects/:projectId/*" element={workspace} />
           <Route path="admin" element={<Navigate to="/admin/users" replace />} />
           <Route path="admin/:resource" element={<AdminPage />} />
           <Route path="*" element={<NotFound framed />} />
