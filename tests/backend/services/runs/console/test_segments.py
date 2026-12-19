@@ -12,6 +12,7 @@ from sqlalchemy import event, select
 from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.models import Project, Run, RunLogSegment, RunLogState, RunStatus
 from pypsa_app.backend.services.runs import console
+from pypsa_app.backend.services.runs.console import _files
 from tests.support.bucket import FailingBucket, evict_local
 from tests.support.hubstore import hub_bucket
 from tests.support.log_segments import segment_rows
@@ -139,6 +140,37 @@ def test_reads_of_a_regrown_local_log_serve_the_segments(
 
     assert console.read(run.id, 0, 10_000) == FIRST.encode()
     assert console.tail(run.id, 10_000) == FIRST
+
+
+def test_a_regrown_log_is_marked_before_its_bytes_land(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[bool] = []
+    write = _files.append
+
+    def spy(run_id: uuid.UUID, text: str, **kw: Any) -> int:
+        seen.append(_files.was_regrown(run_id))
+        return write(run_id, text, **kw)
+
+    monkeypatch.setattr(_files, "append", spy)
+    console.append(run.id, SECOND, offset=len(FIRST))
+
+    assert seen == [True]
+    assert _files.was_regrown(run.id)
+
+
+def test_a_failed_regrown_write_drops_the_mark(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_a: object, **_k: object) -> int:
+        msg = "disk full"
+        raise OSError(msg)
+
+    monkeypatch.setattr(_files, "append", fail)
+    with pytest.raises(OSError, match="disk full"):
+        console.append(run.id, SECOND, offset=len(FIRST))
+
+    assert not _files.was_regrown(run.id)
 
 
 def test_flush_after_archiving_inserts_no_row(

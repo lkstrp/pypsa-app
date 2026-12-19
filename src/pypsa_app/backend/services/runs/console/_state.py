@@ -41,9 +41,17 @@ def append(
         if run is not None and run.log_state not in _WRITABLE:
             db.rollback()
             return _files.size(run_id)
-        new_size = _files.append(run_id, text, cursor=cursor, complete=complete)
-        if text and new_size == len(text.encode()) and offset > 0:
+        # Marked before the bytes, so a crash between the two cannot leave shifted
+        # bytes unmarked.
+        shifted = bool(text) and offset > 0 and _files.size(run_id) == 0
+        if shifted:
             _files.mark_regrown(run_id)
+        try:
+            new_size = _files.append(run_id, text, cursor=cursor, complete=complete)
+        except BaseException:
+            if shifted and _files.size(run_id) == 0:
+                _files.clear_regrown(run_id)
+            raise
         if run is not None and text and run.log_state is None:
             run.log_state = RunLogState.LIVE
         db.commit()

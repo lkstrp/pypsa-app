@@ -165,7 +165,13 @@ def reset(run_id: uuid.UUID) -> None:
 
 def mark_regrown(run_id: uuid.UUID) -> None:
     """Record that the local log was recreated mid-run and holds shifted bytes."""
+    run_dir(run_id).mkdir(parents=True, exist_ok=True)
     (run_dir(run_id) / _REGROWN_MARKER).touch()
+
+
+def clear_regrown(run_id: uuid.UUID) -> None:
+    """Drop the regrown mark, a no-op when absent."""
+    (run_dir(run_id) / _REGROWN_MARKER).unlink(missing_ok=True)
 
 
 def adopt_regrown(run_id: uuid.UUID) -> None:
