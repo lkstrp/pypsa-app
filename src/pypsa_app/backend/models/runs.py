@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import (
     JSON,
     TIMESTAMP,
+    BigInteger,
     Boolean,
     Column,
     Float,
@@ -205,6 +206,33 @@ class RunJob(Base):
     cause: Mapped[str | None] = mapped_column(Text)
 
 
+class RunLogSegment(Base):
+    """One live console segment of a run, uploaded to the bucket by digest.
+
+    Covers bytes ``[offset, offset + length)`` of the console. ``cursor`` is the
+    backend offset the segment's end maps to, None when the cut had no drain
+    marker. Rows exist only while the log is live, compaction folds them into the
+    archive blob.
+    """
+
+    __tablename__ = "run_log_segments"
+    __table_args__ = (
+        UniqueConstraint("run_id", "seq", name="uq_run_log_segments_run_seq"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("runs.id", ondelete="CASCADE"),
+        index=True,
+    )
+    seq: Mapped[int] = mapped_column(Integer)
+    offset: Mapped[int] = mapped_column(BigInteger)
+    length: Mapped[int] = mapped_column(BigInteger)
+    digest: Mapped[str] = mapped_column(String(64), index=True)
+    cursor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP, default=utcnow)
+
+
 class Run(Base):
     """Persists run metadata for statistics.
 
@@ -311,6 +339,11 @@ class Run(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
         order_by="RunJob.snakemake_job_id",
+    )
+    log_segments: Mapped[list["RunLogSegment"]] = relationship(
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="RunLogSegment.seq",
     )
 
 

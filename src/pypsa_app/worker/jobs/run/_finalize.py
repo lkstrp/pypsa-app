@@ -12,6 +12,7 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus, StudyRun
 from pypsa_app.backend.services.networks.reconcile import reconcile, settle_run_version
 from pypsa_app.backend.services.projects.publish import request_publish
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.status import transition
 from pypsa_app.backend.services.store.verify_evidence import Evidence, workdir_evidence
 from pypsa_app.worker.jobs._metering import _hand_over_meter, _record_usage
@@ -108,7 +109,7 @@ async def _deliver_proposal(
 
 
 async def finalize(
-    spec: RunSpec, backend: ComputeBackend, outcome: _Outcome
+    spec: RunSpec, backend: ComputeBackend, outcome: _Outcome, timing: Timing
 ) -> RunStatus | None:
     """Settle the run's outputs, then write the terminal and its callback.
 
@@ -132,6 +133,16 @@ async def finalize(
         and outcome.status is RunStatus.COMPLETED
     ):
         evidence = await asyncio.to_thread(_workdir_evidence, spec)
+
+    try:
+        await asyncio.wait_for(
+            asyncio.to_thread(console.flush_segment, spec.run_id),
+            timeout=timing.segment_cut_timeout,
+        )
+    except Exception:
+        logger.warning(
+            "run %s final console segment failed", spec.run_id, exc_info=True
+        )
 
     with stop_deferred():
         with new_session() as db:
@@ -232,4 +243,4 @@ async def _epilogue(
             job = queue.open_job(db, "run", spec.run_id)
             if job is not None and job.cancel_reason is not None:
                 outcome = replace(outcome, reason=job.cancel_reason)
-    return await finalize(spec, backend, outcome)
+    return await finalize(spec, backend, outcome, timing)

@@ -25,6 +25,7 @@ from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
 from pypsa_app.backend.models import (
     Project,
     Run,
+    RunLogSegment,
     SnapshotCause,
     StoreGcCandidate,
     StoreName,
@@ -246,6 +247,7 @@ def _mark(db: Session, bucket: Bucket, now: datetime, chunked: set[str]) -> set[
         h for h in db.scalars(select(StoreSnapshot.bundle_hash).distinct()) if h
     )
     marked.update(h for h in db.scalars(select(Run.log_hash).distinct()) if h)
+    marked.update(db.scalars(select(RunLogSegment.digest).distinct()))
     marked |= pending_upload_live(db, now)
     for digest in marked & chunked:
         chunks = bucket.chunk_list(digest)
@@ -313,6 +315,10 @@ def _named(db: Session, digest: str, now: datetime) -> bool:
         )
         is not None
         or db.scalar(select(Run.id).where(Run.log_hash == digest).limit(1)) is not None
+        or db.scalar(
+            select(RunLogSegment.id).where(RunLogSegment.digest == digest).limit(1)
+        )
+        is not None
         or digest_pending_live(db, digest, now)
     )
 

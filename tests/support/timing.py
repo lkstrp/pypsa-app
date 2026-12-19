@@ -52,11 +52,14 @@ class FakeClock:
 def fast_timing(clock: FakeClock | None = None, **overrides: object) -> Timing:
     """A `Timing` on ``clock`` with every interval 0.0 unless overridden.
 
-    Counts such as `max_monitor_errors` keep their real default.
+    Counts such as `max_monitor_errors` and `segment_cut_timeout`, at zero a dropped
+    cut, keep their real default.
     """
     clock = clock or FakeClock()
     values: dict[str, object] = {
-        f.name: 0.0 for f in fields(Timing) if f.type == "float"
+        f.name: 0.0
+        for f in fields(Timing)
+        if f.type == "float" and f.name != "segment_cut_timeout"
     }
     values.update(monotonic=clock.monotonic, sleep=clock.sleep, now=clock.wall_now)
     values.update(overrides)

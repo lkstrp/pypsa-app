@@ -1,8 +1,10 @@
-"""Seed a bucket with chunked blobs."""
+"""Seed a bucket with chunked blobs, wrap one to fail, evict the hub's local copies."""
 
 import hashlib
+from typing import Any
 
 from pypsa_app.backend.bucket.client import Bucket, ChunkList, Part
+from pypsa_app.backend.workdir.paths import local_store
 
 
 def put_chunked(bucket: Bucket, parts: list[bytes]) -> str:
@@ -19,3 +21,55 @@ def put_chunked(bucket: Bucket, parts: list[bytes]) -> str:
         ),
     )
     return digest
+
+
+class WrappedBucket:
+    """A bucket that hands every call to ``real``; subclasses override the ones
+    they change."""
+
+    def __init__(self, real: Bucket) -> None:
+        self._real = real
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+
+class FailingBucket(WrappedBucket):
+    """``real`` with ``method`` raising ``OSError(message)``, as a bucket outage does.
+
+    Only the calls for ``digests`` fail when given, else every one. ``refused``
+    counts the failed calls.
+    """
+
+    def __init__(
+        self,
+        real: Bucket,
+        method: str,
+        *,
+        digests: list[str] | None = None,
+        message: str = "bucket down",
+    ) -> None:
+        super().__init__(real)
+        self._method = method
+        self._digests = digests
+        self._message = message
+        self.refused = 0
+
+    def __getattr__(self, name: str) -> Any:
+        if name != self._method:
+            return super().__getattr__(name)
+        real = getattr(self._real, name)
+
+        def fail(digest: str, *a: object, **k: object) -> Any:
+            if self._digests is not None and digest not in self._digests:
+                return real(digest, *a, **k)
+            self.refused += 1
+            raise OSError(self._message)
+
+        return fail
+
+
+def evict_local(digests: list[str]) -> None:
+    """Drop the blobs from the hub's local tier, so a read goes to the bucket."""
+    for digest in digests:
+        local_store().local_path(digest).unlink(missing_ok=True)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -17,6 +18,7 @@ from pypsa_app.backend.services.runs.status import (
     TERMINAL_STATUSES,
     apply_backend_status,
 )
+from pypsa_app.backend.settings import settings
 from pypsa_app.worker.jobs._metering import _meter_tick, _MeterState
 from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec, _tail_of
 from pypsa_app.worker.jobs._stopping import _cancel_and_stamp, _commit_stop
@@ -46,6 +48,23 @@ async def _drain(
     )
 
 
+async def _drain_console(
+    backend: ComputeBackend, spec: RunSpec, offset: int
+) -> tuple[int, int]:
+    """Append the console from `offset` to the local log.
+
+    Return the next offset and the log's size.
+    """
+    text, next_offset, ended = await _drain(backend, spec, "console", offset)
+    if not (text or ended):
+        return next_offset, console.size(spec.run_id)
+    # The final drain marks the log whole, so the archiver skips the tail.
+    size = console.append(
+        spec.run_id, text, offset=offset, cursor=next_offset, complete=ended
+    )
+    return next_offset, size
+
+
 async def _apply_event_text(
     db: Session, run: Run, backend: ComputeBackend, spec: RunSpec, text: str
 ) -> tuple[int, bool]:
@@ -63,6 +82,76 @@ async def _apply_event_text(
         SCHEMA_VERSION,
     )
     return len(events), True
+
+
+CUT_TASK_PREFIX = "console-segment-cut-"
+
+
+class _SegmentCutter:
+    """Cuts the pending console tail into a segment off the monitor loop.
+
+    A cut starts once the time or size threshold is reached and runs as a task the
+    loop never awaits, so a hanging bucket delays no status poll or stop. No new cut
+    starts while one runs. The local file stays the source of truth, so a failed cut
+    is logged and retried once a threshold is reached again, the size one counting
+    from the size the cut started at.
+    """
+
+    def __init__(self, spec: RunSpec, timing: Timing) -> None:
+        self._spec = spec
+        self._timing = timing
+        self._end = 0
+        self._last = timing.monotonic()
+        self._started_at = 0  # local size when the running cut started
+        self._task: asyncio.Task[int] | None = None
+
+    def tick(self, size: int) -> None:
+        """Collect a finished cut, then start one when a threshold is reached."""
+        if self._task is not None:
+            if not self._task.done():
+                return
+            self._collect()
+        if (
+            self._timing.monotonic() - self._last < settings.runs.log_segment_seconds
+            and size - self._end < settings.runs.log_segment_bytes
+        ):
+            return
+        self._started_at = size
+        self._task = asyncio.create_task(
+            asyncio.to_thread(console.flush_segment, self._spec.run_id),
+            name=f"{CUT_TASK_PREFIX}{self._spec.run_id}",
+        )
+
+    async def settle(self) -> None:
+        """Wait out a running cut, so finalize's own cut rarely races it.
+
+        A cut past `segment_cut_timeout` is left running: one landing late is
+        dropped by the segment end check, so finalize's cut cannot overlap it.
+        """
+        if self._task is None:
+            return
+        await asyncio.wait([self._task], timeout=self._timing.segment_cut_timeout)
+        if self._task.done():
+            self._collect()
+            return
+        logger.warning(
+            "run %s console segment cut still running after %ss, not waiting",
+            self._spec.run_id,
+            self._timing.segment_cut_timeout,
+        )
+        self._task = None
+
+    def _collect(self) -> None:
+        task, self._task = self._task, None
+        assert task is not None  # noqa: S101
+        try:
+            self._end = task.result()
+        except Exception:
+            logger.warning(
+                "run %s console segment cut failed", self._spec.run_id, exc_info=True
+            )
+            self._end = self._started_at
+        self._last = self._timing.monotonic()
 
 
 @dataclass(frozen=True)
@@ -104,7 +193,28 @@ async def monitor(
     raises `_BackendUnreachableError`. The console drain is persisted before the events
     drain, so a transient events error never re-fetches it. An events header with
     another schema version stops the events drain for the rest of the run.
+
+    A segment cut still running when the loop ends is waited out before returning.
     """
+    cutter = _SegmentCutter(spec, timing)
+    try:
+        return await _poll(
+            spec, backend, console_offset, events_offset, timing, meter, cutter
+        )
+    finally:
+        await cutter.settle()
+
+
+async def _poll(
+    spec: RunSpec,
+    backend: ComputeBackend,
+    console_offset: int,
+    events_offset: int,
+    timing: Timing,
+    meter: _MeterState,
+    cutter: _SegmentCutter,
+) -> MonitorResult:
+    """Run `monitor`'s loop, starting a segment cut at the end of each tick."""
     consecutive_errors = 0
     events_seen = 0
     events_stopped = False
@@ -117,17 +227,7 @@ async def monitor(
             if status.state == "exited":
                 # Stamped before the drains, so a drain retry never moves it later.
                 _commit_stop(spec, timing)
-            console_text, console_offset, console_ended = await _drain(
-                backend, spec, "console", console_offset
-            )
-            if console_text or console_ended:
-                # The final drain marks the log whole, so the archiver skips the tail.
-                console.append(
-                    spec.run_id,
-                    console_text,
-                    cursor=console_offset,
-                    complete=console_ended,
-                )
+            console_offset, size = await _drain_console(backend, spec, console_offset)
             events_text = ""
             if not events_stopped:
                 events_text, events_offset, _ = await _drain(
@@ -189,4 +289,6 @@ async def monitor(
             return MonitorResult(
                 status, events_seen, events_stopped, cancel_requested, stop_confirmed
             )
+        # Finalize cuts the rest of an exited or stopped job.
+        cutter.tick(size)
         await timing.sleep(timing.monitor_interval)

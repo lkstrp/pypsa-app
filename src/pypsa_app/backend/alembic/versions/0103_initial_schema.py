@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0102
+Revision ID: 0103
 Revises:
-Create Date: 2026-12-19 11:55:39.449680
+Create Date: 2026-12-19 17:12:39.376338
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0102"
+revision: str = "0103"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -1025,6 +1025,28 @@ def upgrade() -> None:
         batch_op.create_index(batch_op.f("ix_run_jobs_rule"), ["rule"], unique=False)
         batch_op.create_index(
             batch_op.f("ix_run_jobs_run_id"), ["run_id"], unique=False
+        )
+
+    op.create_table(
+        "run_log_segments",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("run_id", sa.Uuid(), nullable=False),
+        sa.Column("seq", sa.Integer(), nullable=False),
+        sa.Column("offset", sa.BigInteger(), nullable=False),
+        sa.Column("length", sa.BigInteger(), nullable=False),
+        sa.Column("digest", sa.String(length=64), nullable=False),
+        sa.Column("cursor", sa.BigInteger(), nullable=True),
+        sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
+        sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("run_id", "seq", name="uq_run_log_segments_run_seq"),
+    )
+    with op.batch_alter_table("run_log_segments", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_run_log_segments_digest"), ["digest"], unique=False
+        )
+        batch_op.create_index(
+            batch_op.f("ix_run_log_segments_run_id"), ["run_id"], unique=False
         )
 
     op.create_table(

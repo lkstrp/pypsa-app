@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _CONSOLE_LOG_NAME = "stdout.log"
+_REGROWN_MARKER = "stdout.log.regrown"
 # Present once a drain read the exited job's last chunk: the local log is whole.
 _COMPLETE_NAME = "stdout.complete"
 # "<offset> <size>": the backend offset the local log reaches and the log's size
@@ -81,6 +82,21 @@ def resume(run_id: uuid.UUID) -> int:
     return current
 
 
+def cursor(run_id: uuid.UUID) -> tuple[int, int] | None:
+    """Return the recorded ``(backend offset, log size)`` pair, None without one."""
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError, ValueError):
+        offset, _, recorded = (
+            (run_dir(run_id) / _CURSOR_NAME).read_text().partition(" ")
+        )
+        return int(offset), int(recorded)
+    return None
+
+
+def set_cursor(run_id: uuid.UUID, offset: int, size: int) -> None:
+    """Record that the local log's first ``size`` bytes reach backend ``offset``."""
+    _write_marker(run_id, offset, size)
+
+
 def _write_marker(run_id: uuid.UUID, offset: int, size: int) -> None:
     marker = run_dir(run_id) / _CURSOR_NAME
     tmp = marker.with_suffix(".tmp")
@@ -109,12 +125,21 @@ def read_at(path: Path, offset: int, limit: int) -> bytes | None:
         return None
 
 
-def tail_of(path: Path, max_bytes: int) -> str | None:
-    """Return the last ``max_bytes`` of ``path`` decoded leniently, None when absent.
+def tail_text(data: bytes, start: int) -> str:
+    """Decode ``data``, the console's bytes from offset ``start``, leniently.
 
     A window starting mid-line drops its leading partial line, unless that would
     drop everything.
     """
+    text = data.decode("utf-8", errors="replace")
+    if start == 0:
+        return text
+    _, newline, after = text.partition("\n")
+    return after if newline else text
+
+
+def tail_of(path: Path, max_bytes: int) -> str | None:
+    """Return the last ``max_bytes`` of ``path`` decoded leniently, None when absent."""
     try:
         with path.open("rb") as f:
             end = f.seek(0, 2)
@@ -123,11 +148,7 @@ def tail_of(path: Path, max_bytes: int) -> str | None:
             data = f.read()
     except FileNotFoundError:
         return None
-    text = data.decode("utf-8", errors="replace")
-    if start == 0:
-        return text
-    _, newline, after = text.partition("\n")
-    return after if newline else text
+    return tail_text(data, start)
 
 
 def is_complete(run_id: uuid.UUID) -> bool:
@@ -138,8 +159,30 @@ def is_complete(run_id: uuid.UUID) -> bool:
 def reset(run_id: uuid.UUID) -> None:
     """Unlink the local console log and its markers. A no-op when absent."""
     log_path(run_id).unlink(missing_ok=True)
-    (run_dir(run_id) / _CURSOR_NAME).unlink(missing_ok=True)
-    (run_dir(run_id) / _COMPLETE_NAME).unlink(missing_ok=True)
+    for name in (_REGROWN_MARKER, _CURSOR_NAME, _COMPLETE_NAME):
+        (run_dir(run_id) / name).unlink(missing_ok=True)
+
+
+def mark_regrown(run_id: uuid.UUID) -> None:
+    """Record that the local log was recreated mid-run and holds shifted bytes."""
+    run_dir(run_id).mkdir(parents=True, exist_ok=True)
+    (run_dir(run_id) / _REGROWN_MARKER).touch()
+
+
+def clear_regrown(run_id: uuid.UUID) -> None:
+    """Drop the regrown mark, a no-op when absent."""
+    (run_dir(run_id) / _REGROWN_MARKER).unlink(missing_ok=True)
+
+
+def adopt_regrown(run_id: uuid.UUID) -> None:
+    """Keep a regrown log as a partial one: drop its regrown and complete marks."""
+    for name in (_REGROWN_MARKER, _COMPLETE_NAME):
+        (run_dir(run_id) / name).unlink(missing_ok=True)
+
+
+def was_regrown(run_id: uuid.UUID) -> bool:
+    """Whether the local log was recreated after segments were cut."""
+    return (run_dir(run_id) / _REGROWN_MARKER).exists()
 
 
 def delete(run_id: uuid.UUID) -> None:

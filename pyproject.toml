@@ -466,6 +466,7 @@ ignore_imports = [
     "pypsa_app.backend.services.networks.records -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.runs.console._archive -> pypsa_app.backend.services.projects.publish",
+    "pypsa_app.backend.services.runs.console._segments -> pypsa_app.backend.services.projects.publish",
 ]
 unmatched_ignore_imports_alerting = "error"
 
