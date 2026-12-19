@@ -141,3 +141,15 @@ def test_reset_unlinks_the_log_and_keeps_the_directory() -> None:
 
     assert not console.local_path(run_id).exists()
     console.reset(run_id)  # absent is a no-op
+
+
+def test_cursor_is_the_recorded_backend_offset_else_the_size() -> None:
+    run_id = _run_id()
+    console.append(run_id, "0123456789")
+    assert console.cursor(run_id) == 10
+
+    console.append(run_id, "�\n", cursor=12)
+    assert (console.size(run_id), console.cursor(run_id)) == (14, 12)
+
+    console.reset(run_id)
+    assert console.cursor(run_id) == 0

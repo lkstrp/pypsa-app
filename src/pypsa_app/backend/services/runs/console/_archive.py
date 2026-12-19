@@ -95,11 +95,12 @@ async def _drain(
     read_any, stopped = False, False
     try:
         # Append chunk by chunk: memory stays flat and a later failure keeps them.
-        async for chunk in chunks(tail, _files.size(run_id), live_chunks=_LIVE_CHUNKS):
+        async for chunk in chunks(
+            tail, _files.cursor(run_id), live_chunks=_LIVE_CHUNKS
+        ):
             # A job still running (a stop job retrying) may write more.
             read_any, stopped = True, not chunk.exited
-            if chunk.data:
-                _files.append(run_id, chunk.data)
+            _files.append(run_id, chunk.data, cursor=chunk.next_offset)
     except UnavailableError:
         stopped = True
     except NotFoundError:

@@ -390,3 +390,28 @@ async def test_a_live_chatty_backend_does_not_hold_the_archive(
 
     assert done is False
     assert _reload(db, run).log_state is RunLogState.ARCHIVING
+
+
+async def test_invalid_utf8_does_not_shift_the_resume_offset(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db)
+    # Two backend bytes the backend replaces with U+FFFD, four bytes in the local log.
+    state: dict[str, Any] = {"data": b"\xff\n", "exited": False}
+
+    async def tail(offset: int, limit: int) -> TailResponse:
+        piece = state["data"][offset : offset + limit]
+        return TailResponse(
+            stream="console",
+            offset=offset,
+            next_offset=offset + len(piece),
+            data=piece.decode("utf-8", errors="replace"),
+            exited=state["exited"],
+        )
+
+    assert await console.archive(run.id, tail, window=WINDOW) is False
+    state["data"] += b"BC\n"
+    state["exited"] = True
+    assert await console.archive(run.id, tail, window=WINDOW) is True
+
+    assert console.read(run.id, 0, 1000) == "�\nBC\n".encode()

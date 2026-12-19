@@ -6,6 +6,7 @@ pins it). The run job appends the compute backend's console tail to the file.
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,9 @@ if TYPE_CHECKING:
 _CONSOLE_LOG_NAME = "stdout.log"
 # Present while the local log is a prefix of output the backend still holds.
 _INCOMPLETE_NAME = "stdout.incomplete"
+# The backend offset the local log reaches. It differs from the file size once the
+# backend replaced invalid UTF-8, which re-encodes to more bytes.
+_CURSOR_NAME = "stdout.offset"
 
 
 def run_dir(run_id: uuid.UUID) -> Path:
@@ -30,16 +34,34 @@ def log_path(run_id: uuid.UUID) -> Path:
     return run_dir(run_id) / _CONSOLE_LOG_NAME
 
 
-def append(run_id: uuid.UUID, text: str) -> int:
+def append(run_id: uuid.UUID, text: str, *, cursor: int | None = None) -> int:
     """Append ``text`` to the run's console log.
 
     Creates the directory on first write and returns the file's new size in bytes.
+    With ``cursor``, also records the backend offset the log now reaches.
     """
     path = log_path(run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("ab") as f:
         f.write(text.encode())
-        return f.tell()
+        new_size = f.tell()
+    if cursor is not None:
+        # After the bytes: a crash between the two re-reads a chunk, never skips one.
+        marker = run_dir(run_id) / _CURSOR_NAME
+        tmp = marker.with_suffix(".tmp")
+        tmp.write_text(str(cursor))
+        tmp.replace(marker)
+    return new_size
+
+
+def cursor(run_id: uuid.UUID) -> int:
+    """Return the backend offset to resume the drain at.
+
+    The recorded cursor, else the file size (a log written without one).
+    """
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError, ValueError):
+        return int((run_dir(run_id) / _CURSOR_NAME).read_text())
+    return size(run_id)
 
 
 def size(run_id: uuid.UUID) -> int:
@@ -100,8 +122,9 @@ def is_incomplete(run_id: uuid.UUID) -> bool:
 
 
 def reset(run_id: uuid.UUID) -> None:
-    """Unlink the local console log and its incomplete mark. A no-op when absent."""
+    """Unlink the local console log and its markers. A no-op when absent."""
     log_path(run_id).unlink(missing_ok=True)
+    (run_dir(run_id) / _CURSOR_NAME).unlink(missing_ok=True)
     mark_incomplete(run_id, incomplete=False)
 
 

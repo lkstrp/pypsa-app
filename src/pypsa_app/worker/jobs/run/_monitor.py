@@ -92,8 +92,9 @@ async def monitor(
 ) -> MonitorResult:
     """Poll the job to completion, tailing console and events, never writing a terminal.
 
-    Offsets are 0 for a fresh launch, and for an adopted run the app-side log's size
-    (console) plus 0 (events), the event log replaying onto idempotent upserts.
+    Offsets are 0 for a fresh launch, and for an adopted run the app-side log's
+    backend cursor (console) plus 0 (events), the event log replaying onto
+    idempotent upserts.
 
     A terminal row or a job row's cancel flag asks a job that has not exited to stop
     once and gives it `timing.settled_exit_timeout` to exit.
@@ -120,7 +121,7 @@ async def monitor(
                 backend, spec, "console", console_offset
             )
             if console_text:
-                console.append(spec.run_id, console_text)
+                console.append(spec.run_id, console_text, cursor=console_offset)
             events_text = ""
             if not events_stopped:
                 events_text, events_offset = await _drain(

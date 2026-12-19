@@ -92,7 +92,7 @@ async def _supervise(
             result = await monitor(
                 spec,
                 backend,
-                console_offset=console.size(spec.run_id),
+                console_offset=console.cursor(spec.run_id),
                 events_offset=0,
                 timing=timing,
                 meter=meter,

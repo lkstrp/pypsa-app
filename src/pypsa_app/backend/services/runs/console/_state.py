@@ -14,13 +14,15 @@ if TYPE_CHECKING:
     import uuid
 
 
-def append(run_id: uuid.UUID, text: str) -> int:
+def append(run_id: uuid.UUID, text: str, *, cursor: int | None = None) -> int:
     """Append ``text`` to the run's console log and return the file's new size.
+
+    ``cursor`` is the backend offset the log reaches after ``text``.
 
     The first byte sets ``log_state`` to ``live``. The guard on NULL keeps a drain
     that runs under ``archiving`` from flipping the state back.
     """
-    new_size = _files.append(run_id, text)
+    new_size = _files.append(run_id, text, cursor=cursor)
     if text and new_size == len(text.encode()):
         with new_session() as db:
             db.execute(
