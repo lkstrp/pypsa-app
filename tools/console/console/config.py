@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ipaddress
-import os
 from pathlib import Path
 
 from pydantic import SecretStr, model_validator
@@ -18,22 +17,6 @@ def bind_allowed(host: str, behind_proxy: bool) -> bool:  # noqa: FBT001 - the p
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
-
-
-# Settings the console no longer reads from the environment, and where they went.
-_REMOVED = {
-    "RETENTION_DAYS": "set the retention days on the Settings page",
-    "APP_SERVICE_NAME": "no longer used",
-    "RESULTS_DIR": "no longer used, results live in the store",
-    "INSTANCE_DATA_DIR": "no longer used",
-}
-
-
-def _replacement(suffix: str, key: str) -> str:
-    """`key` and what replaces it: its `CONSOLE_` name or a removal note."""
-    if suffix in _REMOVED:
-        return f"{key} ({_REMOVED[suffix]})"
-    return f"{key} -> CONSOLE_{suffix}"
 
 
 class ConsoleConfig(BaseSettings):
@@ -81,7 +64,7 @@ class ConsoleConfig(BaseSettings):
     max_oracle: int = 2
     # A study with a few referee rounds and a resume turn passes 4M input tokens.
     token_cap: int = 8_000_000
-    data_dir: Path = Path.home() / ".console"
+    data_dir: Path = Path.home() / ".pypsa-app-console"
     host: str = "127.0.0.1"
     port: int = 4318
     # Set, `POST /v1/traces` requires `Authorization: Bearer <token>`; unset, the
@@ -96,30 +79,6 @@ class ConsoleConfig(BaseSettings):
     # The pypsa-app checkout; default: the repo this project lives in.
     app_repo: Path | None = None
     app_boot_timeout: float = 180
-
-    @model_validator(mode="after")
-    def _no_legacy_testbench_env(self) -> ConsoleConfig:
-        # The console was the testbench: an old `TESTBENCH_*` variable would be
-        # ignored silently, leaving e.g. the receiver open without its token.
-        legacy = sorted(k for k in os.environ if k.startswith("TESTBENCH_"))
-        if legacy:
-            renames = ", ".join(_replacement(k[len("TESTBENCH_") :], k) for k in legacy)
-            msg = f"rename the legacy testbench variables: {renames}"
-            raise ValueError(msg)
-        return self
-
-    @model_validator(mode="after")
-    def _no_removed_console_env(self) -> ConsoleConfig:
-        # pydantic-settings ignores a variable that matches no field, so an unset
-        # retention would keep every span forever without a word.
-        removed = sorted(
-            k for k in os.environ if k.startswith("CONSOLE_") and k[8:] in _REMOVED
-        )
-        if removed:
-            hints = ", ".join(_replacement(k[8:], k) for k in removed)
-            msg = f"remove the dropped console variables: {hints}"
-            raise ValueError(msg)
-        return self
 
     @model_validator(mode="after")
     def _auth_credentials_are_all_or_none(self) -> ConsoleConfig:

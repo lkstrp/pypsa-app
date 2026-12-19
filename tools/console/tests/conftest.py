@@ -44,7 +44,8 @@ def _clear_console_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def _isolated_data_dir(
     monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    """A batch run records into a temp store, never the operator's `~/.console`.
+    """A batch run records into a temp store, never the operator's data dir
+    (`~/.pypsa-app-console`).
 
     Runs after the env clear above (same module, defined later), so it wins."""
     monkeypatch.setenv("CONSOLE_DATA_DIR", str(tmp_path_factory.mktemp("data")))

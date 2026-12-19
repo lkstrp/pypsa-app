@@ -17,6 +17,6 @@ tools/console/frontend/coverage/
 **/*.egg-info/
 **/*.tsbuildinfo
 # Local data dir.
-tools/console/.console/
+tools/console/.pypsa-app-console/
 tools/console/data/
 tools/console/tests/
