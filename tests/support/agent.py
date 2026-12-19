@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from collections.abc import Sequence
@@ -10,8 +11,14 @@ from typing import TYPE_CHECKING, Any, overload
 
 import pytest
 from pydantic_ai import Agent, RunContext
-from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolReturnPart,
+)
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from sqlalchemy import select
@@ -54,7 +61,11 @@ from pypsa_app.backend.services.assistant.turn_open import (
     open_interactive_turn,
     open_regenerate_turn,
 )
-from pypsa_app.backend.services.assistant.turn_sink import NewPart, TurnSignal
+from pypsa_app.backend.services.assistant.turn_sink import (
+    NewPart,
+    ToolResult,
+    TurnSignal,
+)
 from pypsa_app.backend.services.assistant.versions import prompt_text
 from pypsa_app.backend.services.networks.scan import ready_networks
 from pypsa_app.backend.workdir.paths import create_session_dir
@@ -143,6 +154,27 @@ def tool_calls(events: Sequence[object]) -> list[ToolCallPart]:
     return [e.part for e in of(events, NewPart) if isinstance(e.part, ToolCallPart)]
 
 
+def tool_results(events: Sequence[object], name: str) -> list[ToolResult]:
+    """The results of every call to the tool `name`, in order."""
+    ids = {c.id for c in tool_calls(events) if c.name == name}
+    return [r for r in of(events, ToolResult) if r.id in ids]
+
+
+def returned(messages: list[ModelMessage], tool: str) -> list[ToolReturnPart]:
+    """The returns of the tool `tool` in a scripted model's history."""
+    return [
+        p
+        for m in messages
+        for p in m.parts
+        if isinstance(p, ToolReturnPart) and p.tool_name == tool
+    ]
+
+
+def call_delta(name: str, args: dict[str, Any]) -> dict[int, DeltaToolCall]:
+    """One streamed call of the tool `name` with `args`, for a scripted model."""
+    return {0: DeltaToolCall(name=name, json_args=json.dumps(args))}
+
+
 EXEC_CONFIG = ExecConfig(
     python="python3",
     timeout=30,
@@ -152,7 +184,7 @@ EXEC_CONFIG = ExecConfig(
 )
 
 
-# the tools that need code execution, `delegate` included
+# the tools that need code execution, `diagnosis` included
 EXEC_TOOLS = {
     "copy_analysis_code",
     "attach_run",
@@ -163,7 +195,7 @@ EXEC_TOOLS = {
     "write_file",
     "edit_file",
     "dry_run",
-    "delegate",
+    "diagnosis",
 }
 
 
@@ -207,6 +239,7 @@ def bare_deps(**fields: Any) -> TurnDeps:
         project_id=project_id,
         session_id=uuid.uuid4(),
         message_id=uuid.uuid4(),
+        step_id=fields.pop("step_id", "s1"),
         **fields,
     )
 
@@ -233,6 +266,7 @@ def deps_for(
         project_id=project_row.id,
         session_id=session.id,
         message_id=uuid.uuid4(),
+        step_id=fields.pop("step_id", "s1"),
         **fields,
     )
 
@@ -259,6 +293,13 @@ def chat_agent() -> Agent[TurnDeps, Any]:
     runner = runners()[NodeKind.INTERACTIVE]
     assert isinstance(runner, ModelRunner)
     return runner.agents[CHAT]
+
+
+def node_agent(node_id: str) -> Agent[TurnDeps, Any]:
+    """The agent boot built for the node `node_id`."""
+    runner = runners()[NodeKind.AUTONOMOUS]
+    assert isinstance(runner, ModelRunner)
+    return runner.agents[node_id]
 
 
 def chat_prose() -> str:

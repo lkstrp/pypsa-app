@@ -21,6 +21,7 @@ from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.agent.runner import turn_events
 from pypsa_app.backend.schemas.agent import MonitorResponse
 from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant.graph import chat_graph
 from pypsa_app.backend.services.assistant.results import AgentWorkflowClonedResponse
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from pypsa_app.backend.services.assistant.turn_sink import Failed
@@ -48,11 +49,11 @@ _FAMILY_LABELS = {
 # request after it. `None` (no event) allows nothing.
 ALLOWED: dict[str, frozenset[str]] = {
     # The study family joins: its tools and text, the skill body and the study
-    # part, and `delegate` lists `bundle_reviewer`, which needs study.
+    # part, and the `bundle_review` spawn tool, which needs study.
     "load_skill(study)": frozenset(
         {
             *(f"+tool:{name}" for name in study_tools.toolset.tools),
-            "~tool:delegate",
+            "+tool:bundle_review",
             "+instr:family:study",
             "+instr:skill_instructions",
             "+instr:study_instructions",
@@ -305,9 +306,10 @@ def _prefix(
 
 
 def test_chat_instructions_are_the_prose_then_families_then_the_shared_tail() -> None:
+    chat_tools = chat_graph().node("chat").tools
     expected = [
         chat_prose(),
-        *(f.instructions for f in primary.FAMILIES),
+        *(f.instructions for f in primary.FAMILIES if f.toolset.id in chat_tools),
         *primary.SHARED_INSTRUCTIONS,
     ]
 

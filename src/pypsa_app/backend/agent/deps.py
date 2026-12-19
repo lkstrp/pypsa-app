@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from knowledge import Knowledge, Policy
 from pypsa_app.backend.agent.events import (
-    MAX_CONCURRENT_DELEGATIONS,
+    MAX_CONCURRENT_SPAWNS,
     TREE_REQUEST_BUDGET,
     StreamEnd,
     TreeBudget,
@@ -42,6 +42,8 @@ class TurnDeps:
     project_id: uuid.UUID
     session_id: uuid.UUID
     message_id: uuid.UUID
+    # The graph step the turn runs on, a side branch runs on its own.
+    step_id: str
     project: ProjectDirInfo
     model: ModelConfig
     exec: Exec | None = None
@@ -68,7 +70,7 @@ class TurnDeps:
     events: asyncio.Queue[TurnSignal | StreamEnd] = field(default_factory=asyncio.Queue)
     budget: TreeBudget = field(default_factory=lambda: TreeBudget(TREE_REQUEST_BUDGET))
     slots: asyncio.Semaphore = field(
-        default_factory=lambda: asyncio.Semaphore(MAX_CONCURRENT_DELEGATIONS)
+        default_factory=lambda: asyncio.Semaphore(MAX_CONCURRENT_SPAWNS)
     )
 
 

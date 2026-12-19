@@ -89,6 +89,18 @@ def test_unset_deletes_the_row(db: Session) -> None:
     assert settings.store.lazy_min_bytes != 99
 
 
+def test_a_stored_subagent_models_row_is_skipped_at_boot(
+    db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
+    db.add(RuntimeSetting(key="agent.subagent_models", value='{"a": "m"}'))
+    db.commit()
+
+    with caplog.at_level(logging.WARNING):
+        assert runtime_settings.load_overrides(db) == {}
+
+    assert "agent.subagent_models: unknown setting" in caplog.text
+
+
 def test_an_old_flat_key_row_is_ignored_at_boot(db: Session, caplog) -> None:
     db.add(RuntimeSetting(key="store_lazy_min_bytes", value="99"))
     db.commit()
@@ -196,17 +208,20 @@ def test_out_of_scope_write_is_refused(db: Session) -> None:
 
 
 def test_list_dict_and_int_round_trip(db: Session) -> None:
-    models = {"explore": "model-a", "plan": "model-b"}
+    rates = {"cluster-a": 1.5, "cluster-b": 2.0}
     runtime_settings.write(
         db,
-        {"agent.subagent_models": models, "store.lazy_min_bytes": 123},
+        {"billing.backend_core_hour_rates": rates, "store.lazy_min_bytes": 123},
         actor=ACTOR,
     )
 
     loaded = runtime_settings.load_overrides(db)
-    assert loaded == {"agent.subagent_models": models, "store.lazy_min_bytes": 123}
+    assert loaded == {
+        "billing.backend_core_hour_rates": rates,
+        "store.lazy_min_bytes": 123,
+    }
     runtime_settings.reload(db)
-    assert settings.agent.subagent_models == models
+    assert settings.billing.backend_core_hour_rates == rates
     assert settings.store.lazy_min_bytes == 123
 
 

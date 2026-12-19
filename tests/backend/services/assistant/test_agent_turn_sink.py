@@ -16,15 +16,12 @@ from pypsa_app.backend.database import get_engine
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     AgentMessage,
-    AgentRun,
     AgentSession,
     Job,
     MessageStatus,
     Project,
     StorePublishRequest,
-    Study,
     TitleSource,
-    utcnow,
 )
 from pypsa_app.backend.schemas.agent import (
     LOAD_TOOL_NAME,
@@ -60,12 +57,10 @@ from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.assistant.turn_sink import (
     Compacted,
-    DelegationEnd,
     Failed,
     History,
     MonitorsChanged,
     NewPart,
-    StudyReviewWrite,
     TextDelta,
     TitleProposed,
     ToolResult,
@@ -81,7 +76,6 @@ from pypsa_app.backend.services.metering.llm import (
 from tests.support.agent import session_frames
 from tests.support.agent_monitors import add_run, add_session, arm_run
 from tests.support.settings import settings_override
-from tests.support.study import study_for
 from tests.support.users import add_project, add_user
 from tests.support.waiting import async_wait_for
 
@@ -401,30 +395,12 @@ async def test_the_seed_parts_sit_before_the_turns_own(
     assert first.index == len(seed)
 
 
-async def test_usage_history_and_delegations_land_on_the_row_not_the_log(
+async def test_usage_and_history_land_on_the_row_not_the_log(
     turn: _Turn, sink: TurnSink, log: MemorySessionLog, engine_db: Session
 ) -> None:
     sink.put(TextDelta("answer"))
     sink.put(History([{"k": 1}]))
     await _metered_request(turn)
-    sink.put(
-        DelegationEnd(
-            call_id="d1",
-            agent="sub",
-            parent_call_id="c1",
-            input={"brief": "q"},
-            output=None,
-            status="succeeded",
-            error=None,
-            requests=2,
-            input_tokens=1,
-            output_tokens=1,
-            cache_read_tokens=0,
-            cache_write_tokens=0,
-            started_at=utcnow(),
-        )
-    )
-
     await sink.finish("complete")
 
     row = turn.row(engine_db)
@@ -432,55 +408,10 @@ async def test_usage_history_and_delegations_land_on_the_row_not_the_log(
     assert row.completed_at is not None
     assert row.model_messages == [{"k": 1}]
     assert (row.input_tokens, row.output_tokens) == (3, 4)
-    runs = engine_db.scalars(
-        select(AgentRun).where(AgentRun.message_id == turn.id)
-    ).all()
-    assert [(r.call_id, r.agent, r.parent_call_id, r.requests) for r in runs] == [
-        ("d1", "sub", "c1", 2)
-    ]
     wire = await _wire(log, turn)
     assert [f.event for f in wire] == ["text-delta", "message"]
     assert isinstance(wire[-1], MessageFrame)
     assert (wire[-1].message.input_tokens, wire[-1].message.output_tokens) == (3, 4)
-
-
-async def test_a_delegation_with_a_review_stores_it_on_the_study_with_the_run_row(
-    turn: _Turn, sink: TurnSink, engine_db: Session
-) -> None:
-    study = study_for(engine_db, turn.session)
-    sink.put(
-        DelegationEnd(
-            call_id="d1",
-            agent="bundle_reviewer",
-            parent_call_id="c1",
-            input={"brief": "q"},
-            output={"outcome": "reviewed"},
-            status="succeeded",
-            error=None,
-            requests=1,
-            input_tokens=1,
-            output_tokens=1,
-            cache_read_tokens=0,
-            cache_write_tokens=0,
-            started_at=utcnow(),
-            study_review=StudyReviewWrite(
-                study_id=study.id,
-                bundle_hash="h1",
-                review={"outcome": "reviewed", "findings": []},
-            ),
-        )
-    )
-
-    await sink.finish("complete")
-
-    engine_db.expire_all()
-    stored = engine_db.get(Study, study.id)
-    assert stored is not None
-    assert stored.review == {"outcome": "reviewed", "findings": []}
-    assert stored.review_bundle_hash == "h1"
-    assert engine_db.scalars(
-        select(AgentRun).where(AgentRun.message_id == turn.id)
-    ).all()
 
 
 async def test_the_last_failure_lands_on_the_row_and_in_the_settled_frame(

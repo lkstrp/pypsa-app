@@ -6169,7 +6169,7 @@ export interface components {
         };
         /**
          * ReviewFinding
-         * @description One problem the bundle reviewer found.
+         * @description One problem the bundle reviewer found, as reported and as stored.
          *
          *     `target` is a change key or `"frame"`, `evidence` a checkout `path:line` or
          *     a card id.
@@ -6254,7 +6254,7 @@ export interface components {
         RunJobCache: "HIT" | "STORED";
         /**
          * RunJobCauseClass
-         * @description Why a job failed, as filed by the hub's rules or the diagnostician.
+         * @description Why a job failed, as filed by the hub's rules or the diagnosis node.
          * @enum {string}
          */
         RunJobCauseClass: "config" | "input-data" | "solver" | "resource-kill" | "external-transient" | "scheduler-infra" | "unknown";

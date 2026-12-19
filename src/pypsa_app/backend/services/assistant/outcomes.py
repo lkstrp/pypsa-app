@@ -150,7 +150,7 @@ def _run_fired_text(
     if run.study_id is not None:
         row = db.get(StudyRun, run.id)
         lines = [verdict_block(row), "", *lines]
-        # Transient and infra-error verdicts are not the diagnostician's job.
+        # Transient and infra-error verdicts are not the diagnosis node's job.
         diagnose = row is None or row.verdict not in ("transient", "infra-error")
     if run.status in _FAILURE_STATUSES:
         failed = failed_jobs_of(run)
@@ -162,8 +162,7 @@ def _run_fired_text(
         lines.append("")
         if diagnose:
             lines.append(
-                'Call delegate(agent="diagnostician", '
-                f'brief="Diagnose failed run {run.id}.") '
+                f'Call diagnosis(run_id="{run.id}") '
                 "to find the cause and prepare a fix."
             )
         lines += [

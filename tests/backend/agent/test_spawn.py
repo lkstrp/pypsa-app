@@ -1,0 +1,480 @@
+"""Spawn tools and side branches, driven over the `spawn` fixture graph."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from pydantic_ai import RunContext  # noqa: TC002 resolved at runtime by the tool schema
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+    ToolReturnPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
+from pydantic_ai.toolsets import FunctionToolset
+from sqlalchemy import select
+
+from contextgraph import Engine, InMemoryStore, NodeKind, Outcome, load_graph
+from pypsa_app.backend.agent import effects, spawn
+from pypsa_app.backend.agent.events import TreeBudget
+from pypsa_app.backend.agent.loop import turn_deps
+from pypsa_app.backend.agent.runner import ModelRunner, build_runners
+from pypsa_app.backend.models import AgentMessage, AgentRun, MessageStatus
+from pypsa_app.backend.schemas.agent import ToolCallPart as WireToolCall
+from pypsa_app.backend.services.assistant.graph_store import (
+    DbSessionStore,
+    MessageThreads,
+)
+from pypsa_app.backend.services.assistant.turn_sink import Failed, NewPart
+from tests.support.agent import make_turn, of
+from tests.support.agent_llm import patch_build_model, seed_agent_models
+from tests.support.agent_monitors import add_session
+from tests.support.settings import settings_override
+from tests.support.users import add_project, add_user
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Callable
+
+    from sqlalchemy.orm import Session
+
+    from contextgraph import Graph
+    from pypsa_app.backend.agent.deps import TurnDeps
+    from pypsa_app.backend.schemas.turn import ModelConfig
+    from pypsa_app.backend.services.assistant.turn_input import TurnInput
+
+FIXTURE = Path(__file__).parents[2] / "fixtures" / "graph" / "spawn"
+CHAT_MODEL = "test"
+HELPER_MODEL = "helper-model"
+
+
+class Probe:
+    """What the scripted helper does and what the fakes observed."""
+
+    def __init__(self) -> None:
+        self.helper = "answer"  # answer | wrong_type | loop
+        self.fan = 1
+        self.available = True
+        self.inside = 0
+        self.peak = 0
+        self.full = asyncio.Event()
+        self.hold = asyncio.Event()
+        self.entered = asyncio.Event()
+        self.hold_forever = False
+        self.helper_firsts: list[list[ModelMessage]] = []
+        self.chat_tools: list[set[str]] = []
+        self.models: list[str] = []
+        self.note: str | None = "mind the gap"
+        self.hooked: list[tuple[str, bool]] = []
+
+
+PROBE = Probe()
+
+
+@pytest.fixture(autouse=True)
+def probe() -> Probe:
+    global PROBE
+    PROBE = Probe()
+    return PROBE
+
+
+async def look(ctx: RunContext[Any], where: str) -> str:
+    del ctx
+    PROBE.inside += 1
+    PROBE.peak = max(PROBE.peak, PROBE.inside)
+    PROBE.entered.set()
+    try:
+        if PROBE.hold_forever:
+            await PROBE.hold.wait()
+        if PROBE.fan > 1:
+            if PROBE.inside >= spawn_limit():
+                PROBE.full.set()
+            async with asyncio.timeout(10):
+                await PROBE.full.wait()
+    finally:
+        PROBE.inside -= 1
+    return f"saw {where}"
+
+
+def spawn_limit() -> int:
+    from pypsa_app.backend.agent.events import MAX_CONCURRENT_SPAWNS
+
+    return MAX_CONCURRENT_SPAWNS
+
+
+_toolset: FunctionToolset[Any] = FunctionToolset(id="look")
+effects.tool(_toolset, touches=frozenset())(look)
+
+
+async def on_report(
+    deps: Any,
+    step_id: str,
+    report: Any,
+    partial: bool,  # noqa: FBT001 the hook contract is positional
+) -> None:
+    del deps
+    PROBE.hooked.append((step_id, partial))
+
+
+FAMILY = SimpleNamespace(
+    toolset=_toolset,
+    on_report=on_report,
+    available=lambda deps: PROBE.available,
+    instructions=lambda ctx: None,
+)
+TREE = SimpleNamespace(family_ids=frozenset({"look"}))
+
+
+def _returns(messages: list[ModelMessage]) -> int:
+    return sum(isinstance(p, ToolReturnPart) for m in messages for p in m.parts)
+
+
+def _winding_down(messages: list[ModelMessage]) -> bool:
+    return any(
+        isinstance(p, UserPromptPart) and p.content == spawn.SALVAGE_PROMPT
+        for m in messages
+        for p in m.parts
+    )
+
+
+def _helper(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    if len(messages) == 1:
+        PROBE.helper_firsts.append(list(messages))
+    out = info.output_tools[0].name
+    if _winding_down(messages):
+        return ModelResponse(parts=[ToolCallPart(out, {"answer": "partial"})])
+    if PROBE.helper == "loop" or _returns(messages) == 0:
+        return ModelResponse(parts=[ToolCallPart("look", {"where": "here"})])
+    answer: Any = 5 if PROBE.helper == "wrong_type" else "found it"
+    return ModelResponse(
+        parts=[ToolCallPart(out, {"answer": answer, "sources": ["a", "b"]})]
+    )
+
+
+def _chat(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+    PROBE.chat_tools.append({t.name for t in info.function_tools})
+    if PROBE.fan == 0:
+        return ModelResponse(parts=[TextPart("no call")])
+    if _returns(messages) < PROBE.fan and not any(
+        isinstance(p, ToolReturnPart) for p in messages[-1].parts
+    ):
+        args: dict[str, Any] = {"topic": "x"}
+        if PROBE.note:
+            args["note"] = PROBE.note
+        calls = [ToolCallPart("helper", args) for _ in range(PROBE.fan)]
+        return ModelResponse(parts=calls)
+    last = messages[-1]
+    assert isinstance(last, ModelRequest)
+    seen = [p.content for p in last.parts if isinstance(p, ToolReturnPart)]
+    return ModelResponse(parts=[TextPart(f"chat got {json.dumps(seen[0])}")])
+
+
+def _streamed(
+    script: Callable[[list[ModelMessage], AgentInfo], ModelResponse],
+) -> FunctionModel:
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        response = script(messages, info)
+        deltas: dict[int, DeltaToolCall] = {}
+        for index, part in enumerate(response.parts):
+            if isinstance(part, TextPart):
+                yield part.content
+            elif isinstance(part, ToolCallPart):
+                deltas[index] = DeltaToolCall(
+                    name=part.tool_name, json_args=json.dumps(part.args)
+                )
+        if deltas:
+            yield deltas
+
+    return FunctionModel(stream_function=stream)
+
+
+def _models(config: ModelConfig) -> FunctionModel:
+    PROBE.models.append(config.model)
+    return _streamed(_chat if config.model == CHAT_MODEL else _helper)
+
+
+class World:
+    def __init__(self, db: Session, graph: Graph, monkeypatch: pytest.MonkeyPatch):
+        settings_override(
+            mode="server",
+            agent={
+                "llm_api_key": "sk-test",
+                "model_tiers": {"standard": CHAT_MODEL, "fast": HELPER_MODEL},
+            },
+        )
+        seed_agent_models(db, CHAT_MODEL, HELPER_MODEL, "other-model")
+        patch_build_model(monkeypatch, _models)
+        self.db = db
+        self.graph = graph
+        user = add_user(db)
+        project = add_project(db, user)
+        self.row = add_session(db, user, project)
+        self.row.graph_state = (
+            Engine(graph, InMemoryStore())
+            .start("chat", session_id=str(self.row.id))
+            .state.model_dump(mode="json")
+        )
+        self.message = AgentMessage(
+            session_id=self.row.id, role="assistant", parts={}, step_id="s1"
+        )
+        db.add(self.message)
+        db.commit()
+        self.turn: TurnInput = make_turn(
+            session_id=self.row.id,
+            message_id=self.message.id,
+            user_id=user.id,
+            project_id=project.id,
+            prompt="go",
+        )
+        self.deps: TurnDeps = turn_deps(self.turn, None)
+        built = build_runners(graph, families=(FAMILY,), tree=TREE)
+        runner = built[NodeKind.INTERACTIVE]
+        assert isinstance(runner, ModelRunner)
+        self.runner = runner
+
+    async def run(self) -> list[Any]:
+        return [s async for s in self.runner.run(self.turn, self.deps)]
+
+    def engine_session(self) -> Any:
+        self.db.expire_all()
+        engine = Engine(
+            self.graph, DbSessionStore(self.db), threads=MessageThreads(self.db)
+        )
+        return engine.open(str(self.row.id))
+
+
+@pytest.fixture
+def world(engine_db: Session, monkeypatch: pytest.MonkeyPatch) -> World:
+    return World(engine_db, load_graph(FIXTURE), monkeypatch)
+
+
+async def test_the_helper_runs_tagged_and_its_report_is_the_tool_result(
+    world: World,
+) -> None:
+    events = await world.run()
+
+    tagged = [
+        e.part
+        for e in of(events, NewPart)
+        if isinstance(e.part, WireToolCall) and e.part.agent == "helper"
+    ]
+    assert [(p.name, p.agent) for p in tagged] == [("look", "helper")]
+    outer = next(
+        e.part
+        for e in of(events, NewPart)
+        if isinstance(e.part, WireToolCall) and e.part.name == "helper"
+    )
+    assert tagged[0].parent_id == outer.id
+    assert outer.agent is None
+    history = next(s for s in events if s.__class__.__name__ == "History")
+    assert '\\"outcome\\": \\"done\\"' in json.dumps(history.messages)
+    assert '\\"answer\\": \\"found it\\"' in json.dumps(history.messages)
+
+
+async def test_the_done_report_lands_on_the_chat_step(world: World) -> None:
+    await world.run()
+
+    (report,) = world.engine_session().step("s1").reports
+    assert report.outcome is Outcome.DONE
+    assert report.fields == {"answer": "found it", "sources": ["a", "b"]}
+
+
+async def test_the_side_row_holds_the_transcript_and_the_brief_stands_alone(
+    world: World,
+) -> None:
+    await world.run()
+
+    session = world.engine_session()
+    (report,) = session.step("s1").reports
+    child = report.step_id
+    rows = world.db.scalars(
+        select(AgentMessage).where(AgentMessage.step_id == child)
+    ).all()
+    (row,) = rows
+    assert row.role == "assistant"
+    assert row.status is MessageStatus.COMPLETE
+    assert row.input_tokens is None
+    assert json.dumps(row.model_messages).count("found it") >= 1
+    assert all(m.get("instructions") is None for m in row.model_messages)
+    (first,) = PROBE.helper_firsts
+    (request,) = first
+    assert isinstance(request, ModelRequest)
+    (prompt,) = request.parts
+    assert isinstance(prompt, UserPromptPart)
+    assert prompt.content == '{"topic": "x", "depth": 1}\n\nmind the gap'
+    run = world.db.scalars(select(AgentRun)).one()
+    assert (run.agent, run.status, run.call_id) == ("helper", "succeeded", "b1")
+    assert PROBE.hooked == [(child, False)]
+    assert run.input == {"fields": {"topic": "x", "depth": 1}, "note": "mind the gap"}
+    assert run.output == {"answer": "found it", "sources": ["a", "b"]}
+    assert PROBE.hooked == [(row.step_id, False)]
+
+
+async def test_a_wrong_typed_report_is_a_failed_report_and_chat_answers(
+    world: World,
+) -> None:
+    PROBE.helper = "wrong_type"
+
+    events = await world.run()
+
+    assert not of(events, Failed)
+    (report,) = world.engine_session().step("s1").reports
+    assert report.outcome is Outcome.FAILED
+    assert world.db.scalars(select(AgentRun)).one().status == "failed"
+    history = next(s for s in events if s.__class__.__name__ == "History")
+    assert "failed" in json.dumps(history.messages)
+
+
+async def test_the_request_limit_leads_to_a_salvaged_report(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    PROBE.helper = "loop"
+    monkeypatch.setattr(spawn, "SIDE_REQUEST_LIMIT", 2)
+
+    await world.run()
+
+    (report,) = world.engine_session().step("s1").reports
+    assert report.outcome is Outcome.DONE
+    assert report.note == "cut short by the request budget"
+    assert report.fields["answer"] == "partial"
+    assert [partial for _, partial in PROBE.hooked] == [True]
+
+
+async def test_an_exhausted_tree_budget_fails_the_turn_and_the_branch(
+    world: World,
+) -> None:
+    world.deps.budget = TreeBudget(limit=2)
+
+    events = await world.run()
+
+    (failed,) = of(events, Failed)
+    assert failed.failure.kind == "budget"
+    assert "Request budget of 2" in failed.failure.message
+    (report,) = world.engine_session().step("s1").reports
+    assert report.outcome is Outcome.FAILED
+
+
+async def test_cancelling_the_turn_mid_child_leaves_a_cancelled_report(
+    world: World,
+) -> None:
+    PROBE.hold_forever = True
+
+    async def drive() -> None:
+        async for _ in world.runner.run(world.turn, world.deps):
+            pass
+
+    task = asyncio.create_task(drive())
+    await asyncio.wait_for(PROBE.entered.wait(), 10)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    (report,) = world.engine_session().step("s1").reports
+    assert report.outcome is Outcome.CANCELLED
+    assert world.db.scalars(select(AgentRun)).all() == []
+
+
+async def test_an_unavailable_family_offers_no_tool(world: World) -> None:
+    PROBE.available = False
+    PROBE.fan = 0
+
+    events = await world.run()
+
+    assert not of(events, Failed)
+    assert "helper" not in PROBE.chat_tools[0]
+
+
+async def test_an_available_family_offers_the_tool(world: World) -> None:
+    PROBE.fan = 0
+
+    await world.run()
+
+    assert "helper" in PROBE.chat_tools[0]
+
+
+async def test_a_session_override_picks_the_model_else_the_tier(
+    world: World,
+) -> None:
+    await world.run()
+    assert PROBE.models.count(HELPER_MODEL) == 1
+
+    PROBE.models.clear()
+    world.row.model_overrides = {"helper": "other-model"}
+    world.db.commit()
+    world.deps = turn_deps(world.turn, None)
+    await world.run()
+    assert "other-model" in PROBE.models
+    assert HELPER_MODEL not in PROBE.models
+
+
+async def test_at_most_the_concurrency_limit_of_children_run_at_once(
+    world: World,
+) -> None:
+    PROBE.fan = 6
+    PROBE.note = None
+
+    await world.run()
+
+    assert PROBE.peak == spawn_limit()
+    assert len(world.engine_session().step("s1").reports) == 6
+
+
+def _copy(tmp_path: Path) -> Path:
+    target = tmp_path / "graph"
+    shutil.copytree(FIXTURE, target)
+    return target
+
+
+def test_a_spawn_target_without_description_fails_the_build(tmp_path: Path) -> None:
+    folder = _copy(tmp_path)
+    path = folder / "helper.py"
+    path.write_text(
+        "\n".join(
+            line for line in path.read_text().splitlines() if "description=" not in line
+        )
+    )
+
+    with pytest.raises(
+        spawn.NodeBuildError, match=r"^node 'chat': .*helper.*description"
+    ):
+        build_runners(load_graph(folder), families=(FAMILY,), tree=TREE)
+
+
+def test_an_autonomous_node_without_a_report_fails_the_build(tmp_path: Path) -> None:
+    folder = _copy(tmp_path)
+    (folder / "idle.py").write_text(
+        "from contextgraph import Autonomous\nnode = Autonomous(id='idle')\n"
+    )
+    (folder / "idle.md").write_text("Idle.\n")
+
+    with pytest.raises(spawn.NodeBuildError, match=r"^node 'idle': .*report"):
+        build_runners(load_graph(folder), families=(FAMILY,), tree=TREE)
+
+
+def test_a_spawn_tool_clashing_with_a_family_tool_fails_the_build(
+    tmp_path: Path,
+) -> None:
+    folder = _copy(tmp_path)
+    path = folder / "chat.py"
+    path.write_text(
+        path.read_text().replace("    next=", "    tools=('look',),\n    next=")
+    )
+    clash = FunctionToolset[Any](id="look")
+    clash.add_function(lambda: "x", name="helper")
+    family = SimpleNamespace(
+        toolset=clash, available=lambda deps: True, instructions=lambda ctx: None
+    )
+
+    with pytest.raises(spawn.NodeBuildError, match=r"^node 'chat': .*helper"):
+        build_runners(load_graph(folder), families=(family,), tree=TREE)

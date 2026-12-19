@@ -101,7 +101,6 @@ def test_agent_reads_networks_by_name_not_subscript():
         ),
         AGENT / "primary.py",
         AGENT / "instructions.py",
-        AGENT / "subagents.py",
         *AGENT.glob("*_tools.py"),
     ]
     offenders = [

@@ -20,7 +20,6 @@ from pypsa_app.backend.agent import (
     skills_tools,
     stage_tools,
     study_tools,
-    subagents,
 )
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.instructions import (
@@ -33,7 +32,6 @@ from pypsa_app.backend.agent.instructions import (
 )
 from pypsa_app.backend.agent.knowledge_tools import card_index
 from pypsa_app.backend.agent.primary import FAMILIES
-from pypsa_app.backend.agent.subagents import REGISTRY, toolset_tool_names
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.agent import LOAD_TOOL_NAME, StagePane, StageTab
 from pypsa_app.backend.schemas.exec import ExecConfig
@@ -190,7 +188,6 @@ _FAMILY_FILES = {
     "backends": backends_tools,
     "stage": stage_tools,
     "study": study_tools,
-    "subagents": subagents,
     "feedback": feedback_tools,
 }
 
@@ -199,7 +196,7 @@ def _on_deps(family: str, project: ProjectDirInfo) -> TurnDeps:
     """Deps whose turn holds the family's gate open."""
     return bare_deps(
         project=project,
-        exec=local_exec() if family in {"exec", "subagents"} else None,
+        exec=local_exec() if family == "exec" else None,
         knowledge=fixture_knowledge() if family == "knowledge" else None,
         policy=fixture_policy() if family == "policy" else None,
         skills={"study"} if family == "study" else set(),
@@ -235,7 +232,7 @@ def test_stage_instructions_say_to_trust_the_stage_block(
 
 
 @pytest.mark.parametrize(
-    "family", ["knowledge", "policy", "study", "backends", "subagents", "stage"]
+    "family", ["knowledge", "policy", "study", "backends", "stage"]
 )
 def test_family_instructions_are_none_while_the_gate_is_shut(
     family: str, project: ProjectDirInfo
@@ -327,9 +324,9 @@ async def test_a_real_turn_orders_the_parts_stable_first(
         TREE.family("policy"),
         TREE.family("backends"),
         TREE.family("study"),
+        TREE.render("bundle-review"),
         TREE.family("skills"),
         TREE.family_off("feedback"),
-        TREE.family("subagents"),
         card_index(fixture_knowledge()),
         TREE.skill("study").body.strip(),
         "This session works in",
@@ -348,7 +345,7 @@ async def test_a_real_turn_orders_the_parts_stable_first(
         (chat_prose(), TREE.family("exec")),
         (TREE.family("exec"), TREE.family("runs")),
         (CHARTS_TEXT, TREE.family("networks")),
-        (TREE.family("subagents"), card_index(fixture_knowledge())),
+        (TREE.family_off("feedback"), card_index(fixture_knowledge())),
         (card_index(fixture_knowledge()), MODEL_CONTEXT),
         (MODEL_CONTEXT, TREE.skill("study").body.strip()),
     ]:
@@ -510,15 +507,16 @@ async def test_registered_tool_names_are_pinned(
         LOAD_TOOL_NAME,
         # feedback
         "draft_feedback",
-        # subagents
-        "delegate",
+        # spawn edges
+        "diagnosis",
+        "bundle_review",
     }
     assert not names & {"statistics", "query_network", "list_workflow_configs"}
 
 
 def test_promote_network_is_in_no_family() -> None:
     for family in FAMILIES:
-        assert "promote_network" not in toolset_tool_names(family.toolset), family
+        assert "promote_network" not in family.toolset.tools, family
 
 
 # --- project sentence, exec-off, halt ----------------------------------------
@@ -747,19 +745,6 @@ async def test_every_tool_mention_is_a_registered_tool_name(
     assert mentioned - skill_names <= registered, mentioned - skill_names - registered
 
 
-async def test_every_subagent_tool_mention_is_in_its_own_toolset(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A subagent body naming a primary tool it does not hold is a prompt bug."""
-    primary = await _registered_tool_names(monkeypatch, ["study"])
-    for config in TREE.subagents():
-        toolsets = REGISTRY[config.name].agent.toolsets
-        held = set().union(*(toolset_tool_names(t) for t in toolsets))
-        named = backticked_tool_mentions(config.body) & (primary | held)
-        assert named & held, config.name
-        assert named <= held, (config.name, named - held)
-
-
 # --- stage-gated tools and the stage line ---------------------------------------
 
 STAGES = ("scoping", "pre-bundle", "post-oracle")
@@ -923,24 +908,25 @@ async def test_an_exec_off_turn_offers_the_exec_free_tools_only() -> None:
     assert names == EXEC_FREE_TOOLS
 
 
-async def test_an_exec_on_turn_offers_delegate_naming_the_diagnostician() -> None:
+async def test_an_exec_on_turn_offers_the_diagnosis_tool() -> None:
     deps = bare_deps(exec=local_exec())
 
     names = await tool_names(deps)
 
     assert EXEC_TOOLS <= names
-    assert "diagnostician" in await tool_description(deps, "delegate")
-    assert "diagnostician" not in await tool_description(deps, "run_shell")
+    assert "diagnosis" in names
+    assert "why a failed run failed" in await tool_description(deps, "diagnosis")
+    assert "diagnosis" not in await tool_description(deps, "run_shell")
 
 
-async def test_delegate_names_the_reviewer_only_with_exec_and_the_study_skill() -> None:
+async def test_bundle_review_is_offered_only_with_exec_and_the_study_skill() -> None:
     both = bare_deps(exec=local_exec(), skills={"study"})
     no_skill = bare_deps(exec=local_exec())
     no_exec = bare_deps(skills={"study"})
 
-    assert "bundle_reviewer" in await tool_description(both, "delegate")
-    assert "bundle_reviewer" not in await tool_description(no_skill, "delegate")
-    assert "bundle_reviewer" not in await tool_names(no_exec)
+    assert "bundle_review" in await tool_names(both)
+    assert "bundle_review" not in await tool_names(no_skill)
+    assert "bundle_review" not in await tool_names(no_exec)
 
 
 async def test_a_halted_turn_offers_no_tool() -> None:

@@ -9,6 +9,7 @@ from pydantic_ai.toolsets import FunctionToolset
 from pypsa_app.backend.agent import calls, effects, exec_tools, family
 from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import TurnDeps, halt_turn
+from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.agent import STUDY_SKILL
 from pypsa_app.backend.schemas.questions import AskPart, QuestionDraft
 from pypsa_app.backend.schemas.study import Bundle, JsonValue
@@ -26,7 +27,15 @@ def available(deps: TurnDeps) -> bool:
     return STUDY_SKILL in deps.skills
 
 
-instructions = family.instructions(toolset, available)
+_study_instructions = family.instructions(toolset, available)
+
+
+def instructions(ctx: RunContext[TurnDeps]) -> str | None:
+    """Return the study text, plus how to use the review tool while it is offered."""
+    text = _study_instructions(ctx)
+    if text is not None and exec_tools.available(ctx.deps):
+        return f"{text}\n\n{TREE.render('bundle-review')}"
+    return text
 
 
 async def _bundle_ready(

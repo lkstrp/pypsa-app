@@ -39,9 +39,9 @@ def bundle_hash(bundle: Any) -> str:
 def review_refusal(study: Study) -> str | None:
     """Why the study's bundle may not submit yet, or None when it may."""
     if study.review is None:
-        return "no review of this bundle: delegate to bundle_reviewer"
+        return "no review of this bundle: call bundle_review"
     if study.review_bundle_hash != bundle_hash(study.bundle):
-        return "the review is of an earlier bundle: delegate to bundle_reviewer again"
+        return "the review is of an earlier bundle: call bundle_review again"
     blocking = [
         finding.target
         for finding in BundleReview.model_validate(study.review).findings

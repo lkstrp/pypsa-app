@@ -49,11 +49,11 @@ def _toolsets() -> list[FunctionToolset]:
     return list(found.values())
 
 
-def test_the_scan_finds_the_study_and_subagent_toolsets() -> None:
+def test_the_scan_finds_the_study_and_node_toolsets() -> None:
     ids = {toolset.id for toolset in _toolsets()}
 
-    assert {"study", "exec", "subagents"} <= ids
-    assert len(ids) > len({"study", "exec", "subagents"})
+    assert {"study", "exec", "diagnosis", "bundle_review"} <= ids
+    assert len(ids) > len({"study", "exec", "diagnosis", "bundle_review"})
 
 
 @pytest.mark.parametrize("toolset", _toolsets(), ids=lambda t: str(t.id))

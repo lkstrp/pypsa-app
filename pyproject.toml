@@ -553,6 +553,7 @@ ignore = [
 "e2e/fixtures/*.py" = ['INP001'] # standalone fixture generator, not a package
 "src/pypsa_app/backend/graph/*.py" = ['INP001'] # node files, loaded by path
 "tests/fixtures/contextgraph/**/*.py" = ['INP001'] # node files, loaded by path
+"tests/fixtures/graph/**/*.py" = ['INP001'] # node files, loaded by path
 "src/pypsa_app/backend/alembic/**" = ["ALL"]
 "src/knowledge/base/**/*.py" = [
     'INP001', # reference scripts shipped beside their cards, not a package

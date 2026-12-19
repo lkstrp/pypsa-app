@@ -28,7 +28,6 @@ interface NewSessionDialogProps {
 }
 
 const NO_PROJECT = "__no-project__"
-const DEFAULT_MODEL = "__default-model__"
 type OpenerTab = "persona" | "text"
 
 /** Deferred to a mounted child so the app/model/persona queries fire only while the dialog is open. */
@@ -60,11 +59,15 @@ function NewSessionForm({ onOpenChange }: { onOpenChange: (open: boolean) => voi
   const lookupError = projectsError ?? modelsError ?? personasError
 
   const [projectId, setProjectId] = useState(NO_PROJECT)
-  const [model, setModel] = useState(DEFAULT_MODEL)
+  // Only nodes the user picked a model for, an untouched node is absent.
+  const [picked, setPicked] = useState<Record<string, string>>({})
   const [instructions, setInstructions] = useState("")
   const [tab, setTab] = useState<OpenerTab>("persona")
   const [personaKey, setPersonaKey] = useState<string | null>(null)
   const [text, setText] = useState("")
+
+  const nodeDefaults = models?.node_models ?? {}
+  const nodes = Object.keys(nodeDefaults).sort()
 
   const selectedPersona = personas?.find((p) => p.key === personaKey)
   const canSubmit = tab === "persona" ? personaKey !== null : text.trim().length > 0
@@ -76,10 +79,13 @@ function NewSessionForm({ onOpenChange }: { onOpenChange: (open: boolean) => voi
       tab === "persona" && personaKey !== null
         ? { kind: "persona", key: personaKey }
         : { kind: "text", text: text.trim() }
+    const modelOverrides = Object.fromEntries(
+      Object.entries(picked).filter(([node, m]) => m !== nodeDefaults[node]),
+    )
     createSession.mutate(
       {
         project_id: projectId === NO_PROJECT ? null : projectId,
-        model_overrides: model === DEFAULT_MODEL ? {} : { chat: model },
+        model_overrides: modelOverrides,
         instructions: instructions.trim() || null,
         opener,
       },
@@ -91,10 +97,11 @@ function NewSessionForm({ onOpenChange }: { onOpenChange: (open: boolean) => voi
     { value: NO_PROJECT, label: "No project" },
     ...(projects ?? []).map((p) => ({ value: p.id, label: p.name ?? p.id })),
   ]
-  const modelItems = [
-    { value: DEFAULT_MODEL, label: "App default" },
-    ...(models?.agent_models ?? []).map((m) => ({ value: m, label: m })),
-  ]
+  const modelsFor = (node: string) => {
+    const known = models?.agent_models ?? []
+    const resolved = nodeDefaults[node]
+    return (known.includes(resolved) ? known : [resolved, ...known]).map((m) => ({ value: m, label: m }))
+  }
   const personaItems = (personas ?? []).map((p) => ({ value: p.key, label: p.label }))
 
   return (
@@ -114,21 +121,30 @@ function NewSessionForm({ onOpenChange }: { onOpenChange: (open: boolean) => voi
           </SelectContent>
         </Select>
       </div>
-      <div className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium">Model</span>
-        <Select value={model} onValueChange={(v) => v && setModel(v)} items={modelItems}>
-          <SelectTrigger aria-label="Model" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {modelItems.map((item) => (
-              <SelectItem key={item.value} value={item.value} className="font-mono">
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      {nodes.map((node) => {
+        const items = modelsFor(node)
+        return (
+          <div key={node} className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium">Model: {node}</span>
+            <Select
+              value={picked[node] ?? nodeDefaults[node]}
+              onValueChange={(v) => v && setPicked((prev) => ({ ...prev, [node]: v }))}
+              items={items}
+            >
+              <SelectTrigger aria-label={`Model: ${node}`} className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {items.map((item) => (
+                  <SelectItem key={item.value} value={item.value} className="font-mono">
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )
+      })}
       <div className="flex flex-col gap-1.5">
         <label className="text-sm font-medium" htmlFor="new-session-instructions">
           Instructions (optional)

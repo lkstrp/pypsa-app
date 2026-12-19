@@ -137,6 +137,7 @@ class Node(BaseModel):
     """A base context, who works with which tools, and where the work may go next.
 
     `report` is None when the node may not end a side branch. `tools` is opaque.
+    `description` tells a spawner's model what the node is for, as a spawn target.
     """
 
     model_config = _CONFIG
@@ -152,6 +153,7 @@ class Node(BaseModel):
     next: tuple[Next, ...] = ()
     spawn: tuple[Spawn, ...] = ()
     report: type[Fields] | None = None
+    description: str = ""
 
     @model_validator(mode="before")
     @classmethod

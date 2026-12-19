@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 GRAPH_DIR: Path = Path(__file__).parents[2] / "graph"
 CHAT = "chat"
+MAIN = "main"
+STALE_BRANCH_NOTE = "the turn that ran it stopped"
 
 
 @cache
@@ -44,3 +46,26 @@ def start_document(db: Session, session_id: uuid.UUID) -> str:
 def current_step(db: Session, session_id: uuid.UUID) -> str:
     """Return the step the session's next row belongs to."""
     return chat_engine(db).open(str(session_id)).holder()
+
+
+def main_step_ids(db: Session, session_id: uuid.UUID) -> frozenset[str]:
+    """Return the steps on the session's `main` branch, which the transcript shows."""
+    return frozenset(chat_engine(db).open(str(session_id)).branch(MAIN).step_ids)
+
+
+def fail_stale_branches(db: Session, session_id: uuid.UUID, step_id: str) -> None:
+    """Fail every open blocking branch `step_id` spawned, as its turn stopped.
+
+    A worker that died mid-spawn left such a branch. The caller holds the write
+    transaction and commits.
+    """
+    session = chat_engine(db).open(str(session_id))
+    for branch in sorted(session.state.branches.values(), key=lambda b: b.id):
+        # Failing a branch ends its descendants, so each is looked up afresh.
+        current = session.branch(branch.id)
+        if (
+            current.spawning_step_id == step_id
+            and current.blocking
+            and current.report is None
+        ):
+            session.fail(current.id, STALE_BRANCH_NOTE)

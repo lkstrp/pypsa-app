@@ -44,32 +44,6 @@ async def test_local_exec_installs_envs_into_the_pixi_store(
     assert await asyncio.to_thread(manifest.is_file)
 
 
-async def test_boot_refuses_a_subagent_model_outside_the_catalogue(
-    engine_db: Session,
-) -> None:
-    seed_agent_models(engine_db, "good-model")
-    settings_override(
-        mode="server", agent={"subagent_models": {"diagnostician": "good-model"}}
-    )
-    await boot._verify_subagent_models()
-
-    settings_override(
-        mode="server", agent={"subagent_models": {"diagnostician": "other-model"}}
-    )
-    with pytest.raises(TreeError, match="other-model"):
-        await boot._verify_subagent_models()
-
-
-async def test_boot_refuses_an_unknown_subagent_name(engine_db: Session) -> None:
-    seed_agent_models(engine_db, "good-model")
-    settings_override(
-        mode="server", agent={"subagent_models": {"nobody": "good-model"}}
-    )
-
-    with pytest.raises(TreeError, match="nobody"):
-        await boot._verify_subagent_models()
-
-
 async def test_boot_refuses_a_tier_mapped_outside_the_catalogue(
     engine_db: Session,
 ) -> None:

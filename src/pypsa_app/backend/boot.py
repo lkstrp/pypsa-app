@@ -138,37 +138,14 @@ async def _sync_agent_models() -> None:
 
 
 def _build_node_runners(build: Callable[[], object] | None = None) -> None:
-    """Build every node agent and check the subagents, so a broken graph aborts boot.
+    """Build every node agent, so a broken graph aborts boot.
 
     `build` replaces the chat graph's cached build, for tests on another graph.
     """
     # The registry fills when the primary module loads, which the runner imports.
     from pypsa_app.backend.agent.runner import runners  # noqa: PLC0415
-    from pypsa_app.backend.agent.subagents import (  # noqa: PLC0415
-        DELEGATING_TOOL_NAMES,
-        REGISTRY,
-        verify_registry,
-    )
-    from pypsa_app.backend.agent.tree import TREE  # noqa: PLC0415
 
     (build or runners)()
-    verify_registry(TREE, REGISTRY, DELEGATING_TOOL_NAMES)
-
-
-async def _verify_subagent_models() -> None:
-    """Refuse boot when PYPSA_APP_AGENT_SUBAGENT_MODELS names an unknown entry."""
-    from pypsa_app.backend.agent import primary  # noqa: F401, PLC0415
-    from pypsa_app.backend.agent.subagents import (  # noqa: PLC0415
-        REGISTRY,
-        verify_subagent_models,
-    )
-
-    def read() -> list[str]:
-        with new_session() as db:
-            return allowed_models(db)
-
-    allowed = await asyncio.to_thread(read)
-    verify_subagent_models(settings.agent.subagent_models, REGISTRY, allowed)
 
 
 async def _verify_model_tiers() -> None:
@@ -406,7 +383,6 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
             await _sync_backends()
             await _sync_agent_models()
             _build_node_runners()
-            await _verify_subagent_models()
             await _verify_model_tiers()
 
             await verify_exec_host_runtime(settings)

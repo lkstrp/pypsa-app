@@ -1,0 +1,399 @@
+"""Spawn tools: each spawn edge is one tool that runs its target on a side branch.
+
+A family may export `async def on_report(deps, step_id, report, partial)`, called
+before a report is filed, and `report_touches`, the resources that hook writes.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+from pydantic import ValidationError
+from pydantic_ai import Agent, RunContext
+from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.messages import ModelMessagesTypeAdapter
+from pydantic_ai.tools import Tool, ToolDefinition
+from pydantic_ai.toolsets import FunctionToolset
+from pydantic_ai.usage import RunUsage, UsageLimits
+
+from pypsa_app.backend.agent import calls, telemetry
+from pypsa_app.backend.agent import model as model_seam
+from pypsa_app.backend.agent.deps import TurnDeps
+from pypsa_app.backend.agent.events import Tag, TreeBudgetExceeded, stream_nodes
+from pypsa_app.backend.agent.loop import strip_instructions
+from pypsa_app.backend.agent.tree import TreeError
+from pypsa_app.backend.services.assistant import side_branch
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping, Sequence
+
+    from sqlalchemy.orm import Session
+
+    from contextgraph import Fields, Graph, Node
+    from pypsa_app.backend.schemas.turn import ModelConfig
+
+logger = logging.getLogger(__name__)
+
+SALVAGE_PROMPT = (
+    "Your request budget is exhausted and you cannot call any more tools. Produce "
+    "your final structured output now from what you already found, and state "
+    "clearly in it that the investigation was cut short."
+)
+# The wind-down request plus one output-validation retry.
+SALVAGE_REQUEST_LIMIT = 2
+SIDE_REQUEST_LIMIT = 24
+CUT_SHORT = "cut short by the request budget"
+NOTE_DESCRIPTION = "A short note for the agent, next to the fields."
+_NOTE_CAP = 500  # as long as the engine's failure notes
+
+
+class NodeBuildError(TreeError):
+    """A graph node could not be turned into an agent, the message names it."""
+
+    def __init__(self, node_id: str, detail: str) -> None:
+        super().__init__(f"node '{node_id}': {detail}")
+
+
+def _target_families(graph: Graph, target: str, families: Sequence[Any]) -> list[Any]:
+    ids = set(graph.node(target).tools)
+    return [f for f in families if f.toolset.id in ids]
+
+
+def _args_schema(node_id: str, target: str, accepts: type[Fields] | None) -> dict:
+    schema: dict[str, Any] = (
+        accepts.model_json_schema()
+        if accepts is not None
+        else {"type": "object", "properties": {}}
+    )
+    schema.pop("title", None)
+    properties = dict(schema.get("properties", {}))
+    if "note" in properties:
+        msg = f"spawn target '{target}' accepts a field named 'note', which is the note"
+        raise NodeBuildError(node_id, msg)
+    properties["note"] = {
+        "anyOf": [{"type": "string"}, {"type": "null"}],
+        "default": None,
+        "description": NOTE_DESCRIPTION,
+    }
+    return {**schema, "properties": properties, "additionalProperties": False}
+
+
+def spawn_tools(
+    graph: Graph,
+    node_id: str,
+    families: Sequence[Any],
+    agents: Mapping[str, Agent[TurnDeps, Any]] | None = None,
+) -> FunctionToolset[TurnDeps]:
+    """Return the toolset holding one tool per spawn edge of `node_id`.
+
+    `agents` is read at call time, so the runner may fill it after the toolsets.
+    """
+    toolset: FunctionToolset[TurnDeps] = FunctionToolset(id=f"spawn:{node_id}")
+    book: Mapping[str, Agent[TurnDeps, Any]] = agents if agents is not None else {}
+    for edge in graph.spawn_edges(node_id):
+        target = edge.target
+        node = graph.node(target)
+        if not node.description.strip():
+            msg = f"spawn target '{target}' has no description"
+            raise NodeBuildError(node_id, msg)
+        toolset.add_tool(_tool(graph, node_id, target, families, book))
+    return toolset
+
+
+def _tool(
+    graph: Graph,
+    node_id: str,
+    target: str,
+    families: Sequence[Any],
+    agents: Mapping[str, Agent[TurnDeps, Any]],
+) -> Tool[TurnDeps]:
+    node = graph.node(target)
+    held = _target_families(graph, target, families)
+
+    async def call(ctx: RunContext[TurnDeps], **kwargs: Any) -> dict[str, Any]:
+        note = kwargs.pop("note", None)
+        return await run_spawn(
+            ctx.deps,
+            ctx,
+            target,
+            kwargs,
+            note,
+            graph=graph,
+            agents=agents,
+            families=families,
+        )
+
+    async def prepare(
+        ctx: RunContext[TurnDeps], tool_def: ToolDefinition
+    ) -> ToolDefinition | None:
+        return tool_def if all(f.available(ctx.deps) for f in held) else None
+
+    tool = Tool[TurnDeps].from_schema(
+        call,
+        name=target,
+        description=node.description.strip(),
+        json_schema=_args_schema(node_id, target, node.accepts),
+        takes_ctx=True,
+    )
+    tool.prepare = prepare
+    touched = {r for f in held for r in getattr(f, "report_touches", ())}
+    tool.metadata = {"touches": sorted(touched), "part": None}
+    return tool
+
+
+def _brief(fields: Mapping[str, Any], note: str | None) -> str:
+    parts = [json.dumps(fields)] if fields else []
+    if note:
+        parts.append(note)
+    return "\n\n".join(parts) or "(no brief)"
+
+
+async def _transact[T](deps: TurnDeps, fn: Callable[[Session], T], action: str) -> T:
+    """Run `fn` on a fresh session in one committed write transaction."""
+    return await calls.call(
+        deps,
+        lambda db, _access: side_branch.write_transaction(db, fn),
+        action=action,
+        write=True,
+    )
+
+
+@dataclass
+class _Child:
+    """One child run: what it runs on, and what it left behind."""
+
+    ctx: RunContext[TurnDeps]
+    deps: TurnDeps
+    agent: Agent[TurnDeps, Any]
+    graph: Graph
+    target: str
+    report: type[Fields]
+    brief: str
+    config: ModelConfig
+    usage: RunUsage = field(default_factory=RunUsage)
+    output: Fields | None = None
+    messages: list[Any] = field(default_factory=list)
+    partial: bool = False
+
+
+async def _drive(child: _Child) -> None:
+    """Run the child's agent on its brief, salvaging a report if requests run out."""
+    parent = child.ctx.deps
+    assert child.ctx.tool_call_id is not None  # noqa: S101 run_spawn checked it
+    tag = Tag(agent=child.target, parent_id=child.ctx.tool_call_id)
+    built = model_seam.build_model(child.config)
+    with telemetry.role_span(f"node:{child.target}"):
+        async with parent.slots:
+            history: list[Any] | None = None
+            try:
+                async with child.agent.iter(
+                    child.brief,
+                    deps=child.deps,
+                    model=built,
+                    usage=child.usage,
+                    usage_limits=UsageLimits(request_limit=SIDE_REQUEST_LIMIT),
+                ) as run:
+                    async for event in stream_nodes(run, budget=parent.budget, tag=tag):
+                        await parent.events.put(event)
+            except TreeBudgetExceeded:
+                raise
+            except UsageLimitExceeded:
+                history = run.all_messages()
+            if history is not None:
+                child.partial = True
+                salvager: Agent[TurnDeps, Any] = Agent(
+                    deps_type=TurnDeps,
+                    instructions=(child.graph.prose(child.target) or "").strip(),
+                    output_type=child.report,
+                )
+                # A fresh usage, the exhausted one would trip the salvage limit.
+                salvage_usage = RunUsage()
+                try:
+                    async with salvager.iter(
+                        SALVAGE_PROMPT,
+                        message_history=history,
+                        deps=child.deps,
+                        model=built,
+                        usage=salvage_usage,
+                        usage_limits=UsageLimits(request_limit=SALVAGE_REQUEST_LIMIT),
+                    ) as run:
+                        async for event in stream_nodes(
+                            run, budget=parent.budget, tag=tag
+                        ):
+                            await parent.events.put(event)
+                finally:
+                    child.usage.incr(salvage_usage)
+            child.messages = run.all_messages()
+            if run.result is None:
+                msg = "the node ended without a report"
+                raise RuntimeError(msg)
+            child.output = run.result.output
+
+
+async def _run_hooks(
+    child: _Child, families: Sequence[Any], step_id: str
+) -> str | None:
+    """Call the `on_report` hook of each of the target's families, return a failure."""
+    assert child.output is not None  # noqa: S101 only a done run files a report
+    try:
+        for family in _target_families(child.graph, child.target, families):
+            hook = getattr(family, "on_report", None)
+            if hook is not None:
+                await hook(child.deps, step_id, child.output, child.partial)
+    except Exception as e:
+        logger.warning(
+            "Report hook failed", extra={"node": child.target}, exc_info=True
+        )
+        return str(e)[:_NOTE_CAP]
+    return None
+
+
+def _validated(
+    node: Node, fields: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]] | str:
+    """Return the accepted fields as python and as JSON, or the reason they fail."""
+    if node.accepts is None:
+        return ({}, {}) if not fields else f"{node.id} takes no fields"
+    try:
+        # JSON mode turns the model's lists into the tuples the strict fields want.
+        valid = node.accepts.model_validate_json(json.dumps(fields))
+    except ValidationError as e:
+        return f"{node.id}: {e}"
+    return valid.model_dump(), valid.model_dump(mode="json")
+
+
+async def run_spawn(  # noqa: PLR0913 the graph, agents and families come with the tool
+    deps: TurnDeps,
+    ctx: RunContext[TurnDeps],
+    target: str,
+    fields: dict[str, Any],
+    note: str | None,
+    *,
+    graph: Graph,
+    agents: Mapping[str, Agent[TurnDeps, Any]],
+    families: Sequence[Any],
+) -> dict[str, Any]:
+    """Run the target's agent on a side branch and return the tool result.
+
+    The result is `{"outcome": "done"|"failed", "report": {...}|None, "note": ...}`.
+    """
+    if ctx.tool_call_id is None:
+        msg = "run_spawn must run inside a tool call"
+        raise RuntimeError(msg)
+    node = graph.node(target)
+    assert node.report is not None  # noqa: S101 the runner refuses such a node at boot
+    tool_call_id = ctx.tool_call_id
+    started_at = datetime.now(UTC).replace(tzinfo=None)
+    checked = _validated(node, fields)
+    if isinstance(checked, str):
+        return _failed(checked)
+    accepted, shown = checked
+
+    try:
+        opened = await _transact(
+            deps,
+            lambda db: side_branch.open_branch(
+                db, graph, deps.session_id, deps.step_id, target, accepted, note
+            ),
+            f"spawn_{target}",
+        )
+    except calls.CallError as e:
+        return _failed(str(e))
+    if isinstance(opened, str):
+        return _failed(opened)
+
+    child = _Child(
+        ctx=ctx,
+        deps=replace(deps, step_id=opened.step_id, halt=None),
+        agent=agents[target],
+        graph=graph,
+        target=target,
+        report=node.report,
+        brief=_brief(shown, note),
+        config=opened.config,
+    )
+    error: str | None = None
+    try:
+        await _drive(child)
+    except TreeBudgetExceeded:
+        await _close_failed(deps, graph, opened.branch_id, "request budget exhausted")
+        raise
+    except asyncio.CancelledError:
+        await asyncio.shield(_cancel(deps, graph, opened.branch_id))
+        raise
+    except Exception as e:
+        logger.warning("Spawned node failed", extra={"node": target}, exc_info=True)
+        error = str(e)[:_NOTE_CAP]
+    finally:
+        # Tool calls stay with the caller, its tool-call budget is its own.
+        ctx.usage.incr(replace(child.usage, tool_calls=0))
+
+    output, usage = child.output, child.usage
+    report_note = CUT_SHORT if child.partial and error is None else None
+    if error is None:
+        error = await _run_hooks(child, families, opened.step_id)
+
+    def close(db: Session) -> side_branch.Closed:
+        return side_branch.close_branch(
+            db,
+            graph,
+            session_id=deps.session_id,
+            message_id=deps.message_id,
+            opened=opened,
+            agent=target,
+            call_id=tool_call_id,
+            brief={"fields": shown, "note": note},
+            report=output,
+            report_note=report_note,
+            failure=error,
+            transcript=ModelMessagesTypeAdapter.dump_python(
+                strip_instructions(child.messages), mode="json"
+            ),
+            usage={
+                "requests": usage.requests,
+                "input_tokens": usage.input_tokens,
+                "output_tokens": usage.output_tokens,
+                "cache_read_tokens": usage.cache_read_tokens,
+                "cache_write_tokens": usage.cache_write_tokens,
+            },
+            started_at=started_at,
+        )
+
+    closed = await _transact(deps, close, f"report_{target}")
+    if closed.failure is not None:
+        return _failed(closed.failure)
+    assert output is not None  # noqa: S101 done means a report was filed
+    return {
+        "outcome": "done",
+        "report": output.model_dump(mode="json"),
+        "note": report_note,
+    }
+
+
+def _failed(reason: str | None) -> dict[str, Any]:
+    return {"outcome": "failed", "report": None, "note": reason}
+
+
+async def _close_failed(
+    deps: TurnDeps, graph: Graph, branch_id: str, reason: str
+) -> None:
+    await _transact(
+        deps,
+        lambda db: side_branch.fail_branch(
+            db, graph, deps.session_id, branch_id, reason
+        ),
+        "spawn_fail",
+    )
+
+
+async def _cancel(deps: TurnDeps, graph: Graph, branch_id: str) -> None:
+    await _transact(
+        deps,
+        lambda db: side_branch.cancel_branch(db, graph, deps.session_id, branch_id),
+        "spawn_cancel",
+    )

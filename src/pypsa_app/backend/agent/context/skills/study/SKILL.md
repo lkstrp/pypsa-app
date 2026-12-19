@@ -80,8 +80,8 @@ once whether the user wants anything else charted, then take every bundle
 3. Present the bundle and the check's verdict, and `ask` to confirm it as a
    Submit (default) or Not yet choice. No review yet: it runs once, on Submit,
    or earlier only when the user asks for one.
-4. On Submit, use `delegate` with agent bundle_reviewer; it reads the checkout,
-   dry-runs the config and checks the cards. Your brief adds only what it cannot
+4. On Submit, call `bundle_review`; it reads the bundle and the checkout,
+   dry-runs the config and checks the cards. Your note adds only what it cannot
    see. Without the reviewer (no execution here) the bundle goes unreviewed.
 5. No blocking finding: `submit_bundle` in the same turn, with the review's summary and findings.
    A blocking one: submit nothing and say so first; edit the bundle or argue it with its evidence, then `ask` again.

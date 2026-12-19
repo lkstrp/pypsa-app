@@ -107,7 +107,7 @@ describe("SessionsPage", () => {
     http.route("/api/projects", [{ id: "p1", name: "Project One" }])
     http.route("/api/models", {
       agent: "assistant",
-      node_models: { chat: "model-a" },
+      node_models: { bundle_review: "model-a", chat: "model-a", diagnosis: "model-a" },
       agent_models: ["model-a", "model-b"],
     })
     http.route("/api/personas", [PERSONA])
@@ -120,7 +120,7 @@ describe("SessionsPage", () => {
     await user.click(screen.getByRole("combobox", { name: "Project" }))
     await user.click(await screen.findByRole("option", { name: "Project One" }))
 
-    await user.click(screen.getByRole("combobox", { name: "Model" }))
+    await user.click(screen.getByRole("combobox", { name: "Model: chat" }))
     await user.click(await screen.findByRole("option", { name: "model-b" }))
 
     await user.type(screen.getByLabelText(/instructions/i), "Focus on offshore wind.")
@@ -164,11 +164,50 @@ describe("SessionsPage", () => {
     })
   })
 
+  async function startSessionAndPost(pick: (user: ReturnType<typeof userEvent.setup>) => Promise<void>) {
+    const user = userEvent.setup()
+    http.route("/api/sessions", [])
+    http.route("/api/projects", [])
+    http.route("/api/models", {
+      agent: "assistant",
+      node_models: { bundle_review: "model-a", chat: "model-a", diagnosis: "model-a" },
+      agent_models: ["model-a", "model-b"],
+    })
+    http.route("/api/personas", [PERSONA])
+
+    renderPage()
+    await screen.findByText(/no sessions yet/i)
+    await user.click(screen.getByRole("button", { name: /start session/i }))
+    for (const node of ["bundle_review", "chat", "diagnosis"]) {
+      expect(await screen.findByRole("combobox", { name: `Model: ${node}` })).toHaveTextContent("model-a")
+    }
+    await pick(user)
+    await user.click(screen.getByRole("tab", { name: /type it/i }))
+    await user.type(screen.getByPlaceholderText(/what should the session open with/i), "Hi")
+    http.reply({ id: "new-session-id" }, 201)
+    await user.click(screen.getByRole("button", { name: /start session/i }))
+    await screen.findByTestId("session-probe")
+    return http.requests.find((r) => r.method === "POST" && r.path === "/api/sessions")
+  }
+
+  it("overriding one node posts only that node", async () => {
+    const created = await startSessionAndPost(async (user) => {
+      await user.click(screen.getByRole("combobox", { name: "Model: diagnosis" }))
+      await user.click(await screen.findByRole("option", { name: "model-b" }))
+    })
+    expect((created?.body as { model_overrides?: unknown } | undefined)?.model_overrides).toEqual({ diagnosis: "model-b" })
+  })
+
+  it("posts no overrides when every node stays at its default", async () => {
+    const created = await startSessionAndPost(async () => {})
+    expect((created?.body as { model_overrides?: unknown } | undefined)?.model_overrides).toEqual({})
+  })
+
   it("surfaces a lookup failure instead of silently showing empty Selects", async () => {
     const user = userEvent.setup()
     http.route("/api/sessions", [])
     http.route("/api/projects", { detail: "app unreachable" }, 502)
-    http.route("/api/models", { agent: "assistant", node_models: { chat: "model-a" }, agent_models: ["model-a"] })
+    http.route("/api/models", { agent: "assistant", node_models: { bundle_review: "model-a", chat: "model-a", diagnosis: "model-a" }, agent_models: ["model-a"] })
     http.route("/api/personas", [PERSONA])
 
     renderPage()

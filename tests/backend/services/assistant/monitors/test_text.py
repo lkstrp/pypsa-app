@@ -168,7 +168,7 @@ def test_run_outcome_text_does_not_enqueue_or_commit_reconcile_work(
         ("pass", "present"),
     ],
 )
-def test_run_outcome_text_points_at_the_diagnostician_by_bundle_verdict(
+def test_run_outcome_text_points_at_the_diagnosis_tool_by_bundle_verdict(
     db: Session,
     monkeypatch: pytest.MonkeyPatch,
     verdict: str,
@@ -200,7 +200,7 @@ def test_run_outcome_text_points_at_the_diagnostician_by_bundle_verdict(
 
     text = outcomes_module.outcome_text(db, monitor)
 
-    assert ('delegate(agent="diagnostician"' in text) == (pointer == "present")
+    assert ("diagnosis(run_id=" in text) == (pointer == "present")
     assert f"get_run_status({run.id})" in text
 
 
@@ -282,8 +282,7 @@ def test_run_outcome_text_leads_with_the_plugins_paired_exception(
     assert "harmless pypsa warning" not in text
     assert "Recent logs:" not in text
     assert (
-        f'Call delegate(agent="diagnostician", brief="Diagnose failed run {run.id}.") '
-        "to find the cause and prepare a fix."
+        f'Call diagnosis(run_id="{run.id}") to find the cause and prepare a fix.'
     ) in text
     assert text.endswith(
         f"Call get_run_status({run.id}) for each failed job's details."

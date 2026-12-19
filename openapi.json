@@ -9833,7 +9833,7 @@
    },
    "ReviewFinding": {
     "additionalProperties": false,
-    "description": "One problem the bundle reviewer found.\n\n`target` is a change key or `\"frame\"`, `evidence` a checkout `path:line` or\na card id.",
+    "description": "One problem the bundle reviewer found, as reported and as stored.\n\n`target` is a change key or `\"frame\"`, `evidence` a checkout `path:line` or\na card id.",
     "properties": {
      "evidence": {
       "title": "Evidence",
@@ -10045,7 +10045,7 @@
     "type": "string"
    },
    "RunJobCauseClass": {
-    "description": "Why a job failed, as filed by the hub's rules or the diagnostician.",
+    "description": "Why a job failed, as filed by the hub's rules or the diagnosis node.",
     "enum": [
      "config",
      "input-data",

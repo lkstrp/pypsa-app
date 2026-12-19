@@ -28,7 +28,7 @@ def test_runners_hold_the_chat_agent() -> None:
     chat = runner_for("chat")
 
     assert isinstance(chat, ModelRunner)
-    assert set(chat.agents) == {"chat"}
+    assert set(chat.agents) == {"chat", "diagnosis", "bundle_review"}
     assert runners()[NodeKind.INTERACTIVE] is chat
 
 
@@ -86,7 +86,7 @@ def test_a_job_node_has_no_runner_yet(tmp_path: Path) -> None:
     graph_folder(tmp_path, home=("skills",))
     (tmp_path / "side.py").write_text(
         "from _reports import Done\nfrom contextgraph import Job\n"
-        "node = Job(id='side', report=Done)\n"
+        "node = Job(id='side', report=Done, description='A job.')\n"
     )
     (tmp_path / "side.md").unlink()
     graph = load_graph(tmp_path)
