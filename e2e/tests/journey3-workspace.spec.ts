@@ -102,9 +102,7 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
   // On stage lists the three open surfaces. A row's close button shows only on hover or focus.
   await page.getByRole("button", { name: "On stage" }).click()
   const onStage = page.getByRole("dialog").or(page.locator('[data-slot="popover-content"]'))
-  await expect(
-    onStage.getByRole("button", { name: /^Close /, includeHidden: true }),
-  ).toHaveCount(3)
+  await expect(onStage.getByRole("button", { name: /^Close /, includeHidden: true })).toHaveCount(3)
   await page.keyboard.press("Escape")
   const split = hashOf(page)
 
