@@ -25,7 +25,7 @@ REQUIRED = {
     "lint": "Pre-commit + Mypy",
     "compose": "Compose config",
     "frontend": "Frontend",
-    "console": "Testbench",
+    "console": "Console",
     "pytest": "Pytest",
     "kvm": "Sandbox (KVM)",
     "integration": "Integration (fakellm)",
