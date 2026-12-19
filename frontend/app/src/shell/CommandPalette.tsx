@@ -4,6 +4,7 @@ import { useNavigate } from "react-router"
 import {
   Command,
   CommandDialog,
+  CommandFooter,
   CommandEmpty,
   CommandGroup,
   CommandInput,
@@ -11,6 +12,7 @@ import {
   CommandList,
 } from "@/components/ui/command"
 import { IconButton } from "@/components/icon-button"
+import { Button } from "@/components/ui/button"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { Kbd } from "@/components/ui/kbd"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -37,7 +39,8 @@ import {
 } from "./commands"
 import { searchCommandGroups } from "./search"
 
-function PaletteBody({ onDone }: { onDone: () => void }) {
+/** `palette` is the desktop popover form. */
+function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolean }) {
   const selectSession = useActiveSessions((s) => s.setActiveSession)
   const focused = useFocusedDescriptor()
   const networkPath = focused?.kind === "network" ? focused.path : undefined
@@ -129,9 +132,14 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <Command items={groups} value={query} onValueChange={setQuery}>
+    <Command
+      items={groups}
+      value={query}
+      onValueChange={setQuery}
+      variant={palette ? "palette" : undefined}
+    >
       <div onKeyDownCapture={onKeyDownCapture}>
-        <CommandInput placeholder="Search commands…" />
+        <CommandInput placeholder="Search commands…" hint={palette ? <Kbd>esc</Kbd> : undefined} />
         <CommandList>
           <CommandEmpty>No results found.</CommandEmpty>
           {groups.map((group) => (
@@ -146,9 +154,27 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
             </CommandGroup>
           ))}
         </CommandList>
+        {palette && groups.length > 0 && (
+          <CommandFooter>
+            <span>
+              <Kbd>↵</Kbd> open
+            </span>
+            <span>
+              <Kbd>{isMac ? "⌘↵" : "Ctrl+↵"}</Kbd> open beside
+            </span>
+          </CommandFooter>
+        )}
       </div>
     </Command>
   )
+}
+
+/** A point at the top centre of the stage, or right of the 48px rail before it mounts. */
+const stageTop = {
+  getBoundingClientRect: () => {
+    const stage = document.getElementById("editor-area")?.getBoundingClientRect()
+    return new DOMRect(stage ? stage.left + stage.width / 2 : window.innerWidth / 2 + 24, 6, 0, 0)
+  },
 }
 
 /** The title-bar field and its list, a popover under the field and a dialog below `md`. */
@@ -173,21 +199,18 @@ export function CommandPalette() {
   // While the list is open the default target pane is lit.
   useEffect(() => (open ? beginPicking() : undefined), [open])
 
-  const body = (
+  const body = (palette: boolean) => (
     <QueryBoundary>
-      <PaletteBody onDone={() => setOpen(false)} />
+      <PaletteBody onDone={() => setOpen(false)} palette={palette} />
     </QueryBoundary>
   )
 
   const trigger = (
-    <button
-      type="button"
-      className="flex h-8 w-full max-w-md min-w-0 items-center gap-2 rounded-lg border border-input/30 bg-input/30 px-2 text-sm text-muted-foreground hover:bg-input/50"
-    >
-      <Search className="size-4 shrink-0 opacity-50" />
-      <span className="min-w-0 flex-1 truncate text-left">Type a command or search…</span>
-      <Kbd className="max-md:hidden">{KEYS.palette}</Kbd>
-    </button>
+    <Button variant="command" aria-label="Type a command or search…">
+      <Search className="size-4 shrink-0" />
+      <span className="min-w-0 truncate">Type a command or search…</span>
+      <Kbd>{KEYS.palette}</Kbd>
+    </Button>
   )
 
   if (isMobile) {
@@ -198,7 +221,7 @@ export function CommandPalette() {
           <Search className="size-4" />
         </IconButton>
         <CommandDialog open={open} onOpenChange={setOpen}>
-          {body}
+          {body(false)}
         </CommandDialog>
       </>
     )
@@ -206,8 +229,15 @@ export function CommandPalette() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="center" className="w-lg max-w-full gap-0 p-0">
-        {body}
+      <PopoverContent
+        variant="pop"
+        anchor={stageTop}
+        side="bottom"
+        align="center"
+        sideOffset={0}
+        className="w-130 max-w-full"
+      >
+        {body(true)}
       </PopoverContent>
     </Popover>
   )

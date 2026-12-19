@@ -16,7 +16,7 @@ export const badgeVariants = cva(
         info: "bg-info/10 text-info",
         success: "bg-success/10 text-success",
         warning: "bg-warning/10 text-warning",
-        muted: "bg-secondary text-muted-foreground",
+        muted: "bg-secondary text-muted-foreground [a]:hover:bg-accent",
         chip: "border-border bg-card font-normal hover:bg-accent",
         tag: "bg-foreground font-normal text-background",
       },

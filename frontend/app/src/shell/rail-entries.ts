@@ -1,8 +1,9 @@
 import type { ComponentType } from "react"
-import { Activity, House, Library, MessageSquare, Settings } from "lucide-react"
+import { Activity, House, LayoutGrid, MessageSquare, Settings } from "lucide-react"
 import { openHome } from "@/features/home"
+import { focusedRef, isStageEmpty, useLayoutStore } from "@/workspace"
 import { useAuth } from "@/lib/stores/auth"
-import { openSettings, showDialog } from "@/lib/stores/dialogs"
+import { openSettings, showDialog, useDialogStore } from "@/lib/stores/dialogs"
 import { usePageScope } from "./scope"
 import { useShellStore } from "./store"
 
@@ -13,6 +14,10 @@ export interface RailEntry {
   onSelect: () => void
   /** Set on the entries that toggle a flyout. */
   expanded?: boolean
+  /** Set on the entries that open a dialog: whether it is open. */
+  dialogOpen?: boolean
+  /** Set on the entry whose surface is showing. */
+  current?: boolean
 }
 
 /** The rail's button entries in order, shared with the mobile menu. The project group is absent on a global page. */
@@ -21,16 +26,24 @@ export function useRailEntries(): { project: RailEntry[]; app: RailEntry[] } {
   const flyout = useShellStore((s) => s.flyout)
   const setFlyout = useShellStore((s) => s.setFlyout)
   const { feedbackEnabled } = useAuth()
+  const settingsOpen = useDialogStore((s) => s.open?.kind === "settings")
+  const homeShowing = useLayoutStore((s) => isStageEmpty(s) || focusedRef(s)?.kind === "home")
 
   const toggle = (id: "library" | "activity") => setFlyout(flyout === id ? null : id)
   const project: RailEntry[] =
     scope.kind === "project"
       ? [
-          { id: "home", label: "Home", icon: House, onSelect: () => openHome(scope.projectId) },
+          {
+            id: "home",
+            label: "Home",
+            icon: House,
+            current: homeShowing,
+            onSelect: () => openHome(scope.projectId),
+          },
           {
             id: "library",
             label: "Library",
-            icon: Library,
+            icon: LayoutGrid,
             expanded: flyout === "library",
             onSelect: () => toggle("library"),
           },
@@ -54,7 +67,13 @@ export function useRailEntries(): { project: RailEntry[]; app: RailEntry[] } {
           },
         ]
       : []),
-    { id: "settings", label: "Settings", icon: Settings, onSelect: () => openSettings() },
+    {
+      id: "settings",
+      label: "Settings",
+      icon: Settings,
+      dialogOpen: settingsOpen,
+      onSelect: () => openSettings(),
+    },
   ]
   return { project, app }
 }

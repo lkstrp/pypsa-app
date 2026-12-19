@@ -38,7 +38,7 @@ export function WorkspaceFrame({
       <TabWatchers />
       <ResizablePanelGroup
         orientation="horizontal"
-        className="min-h-0 flex-1 bg-ground p-(--stage-gap)"
+        className="min-h-0 flex-1 px-(--stage-gap) pb-(--stage-gap)"
         defaultLayout={layout}
         onLayoutChanged={(l) => {
           // A lone panel's 100% layout must not overwrite the saved split.
@@ -65,7 +65,7 @@ export function WorkspaceFrame({
               defaultSize="28%"
               minSize="300px"
               maxSize="45%"
-              className="overflow-hidden! bg-ground"
+              className="overflow-hidden!"
             >
               <Suspense fallback={<Spinner />}>{assistant}</Suspense>
             </ResizablePanel>

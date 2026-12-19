@@ -69,17 +69,33 @@ export function closeSurface({ ref, desc }: PillSurface) {
   })
 }
 
-/** One confirm covers every dirty tab the close would take with it; pinned tabs stay. */
-export function closeOtherSurfaces(keep: SurfaceRef, others: PillSurface[]) {
-  const dirty = others.filter((o) => o.desc && isDirty(o.ref))
+/** Runs `close` at once, or behind one confirm listing the dirty tabs it would take with it. */
+function closeManyWithConfirm(
+  taking: PillSurface[],
+  mode: "closeOthers" | "closeAssistant",
+  close: () => void,
+) {
+  const dirty = taking.filter((o) => o.desc && isDirty(o.ref))
   if (dirty.length === 0) {
-    useLayoutStore.getState().closeOthers(keep)
+    close()
     return
   }
   showDialog({
     kind: "discard-tab",
     tabs: dirty.map((o) => ({ key: refKey(o.ref), desc: o.desc! })),
-    mode: "closeOthers",
-    discard: () => useLayoutStore.getState().closeOthers(keep),
+    mode,
+    discard: close,
   })
+}
+
+/** One confirm covers every dirty tab the close takes, pinned tabs stay. */
+export function closeOtherSurfaces(keep: SurfaceRef, others: PillSurface[]) {
+  closeManyWithConfirm(others, "closeOthers", () => useLayoutStore.getState().closeOthers(keep))
+}
+
+/** Closes the pane's unpinned assistant tabs in one step, with one confirm for the dirty ones. */
+export function closeAssistantSurfaces(paneId: string, placed: PillSurface[]) {
+  closeManyWithConfirm(placed, "closeAssistant", () =>
+    useLayoutStore.getState().closeAssistantTabs(paneId),
+  )
 }

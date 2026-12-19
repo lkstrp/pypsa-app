@@ -549,7 +549,7 @@ export function recordInvalidations(client: QueryClient): unknown[][] {
  * The first pane's open-tabs strip, since a network tab's SectionBar is a second tab-rooted widget.
  */
 export function editorTabStrip(): HTMLElement {
-  const el = document.querySelector<HTMLElement>('[data-pane] > div > [role="tablist"]')
+  const el = document.querySelector<HTMLElement>('[data-pane] [data-tabstrip] [role="tablist"]')
   if (!el) throw new Error("editorTabStrip: no pane tab strip is rendered")
   return el
 }

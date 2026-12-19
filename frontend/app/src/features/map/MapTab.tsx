@@ -3,10 +3,9 @@ import { useEffect, useRef, useState } from "react"
 import { sameViewport, type Bounds, type Viewport } from "@/components/map"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
-import { Spinner } from "@/components/ui/spinner"
 import { isNotFound } from "@/lib/api/errors"
 import { useMap } from "@/lib/api/queries"
-import { useDescriptor, useTabEntry, useTabField } from "@/workspace"
+import { PaneSkeleton, useDescriptor, useTabEntry, useTabField } from "@/workspace"
 import { useMapDoc } from "./doc"
 import { AddLayerPicker } from "./AddLayerPicker"
 import { EmptyMap } from "./EmptyMap"
@@ -54,7 +53,7 @@ export default function MapTab() {
   }, [selected, mapId])
 
   if (!spec) {
-    if (isPending) return <Spinner className="py-16" />
+    if (isPending) return <PaneSkeleton />
     return (
       <Empty>
         <EmptyHeader>

@@ -10,6 +10,7 @@ import {
   stubFetch,
 } from "@/test/query-harness"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { GlobalPage } from "@/components/global-page"
 import { useLayoutStore } from "@/workspace"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { useShellStore } from "./store"
@@ -44,7 +45,14 @@ describe("AppShell chat toggle", () => {
     return renderApp(
       <Routes>
         <Route element={<AppShell />}>
-          <Route path="admin/:resource" element={null} />
+          <Route
+            path="admin/:resource"
+            element={
+              <GlobalPage width="admin">
+                <p>Admin body</p>
+              </GlobalPage>
+            }
+          />
         </Route>
       </Routes>,
       { route: "/admin/users", stub },
@@ -81,6 +89,18 @@ describe("AppShell chat toggle", () => {
     renderGlobal()
     expect(screen.getByRole("heading", { name: "Admin" })).toBeInTheDocument()
     expect(screen.queryByText("All projects")).not.toBeInTheDocument()
+  })
+
+  it("renders no dev banner", () => {
+    renderGlobal()
+    expect(screen.queryByText(/early development/i)).not.toBeInTheDocument()
+  })
+
+  it("renders a global page inside one card, its own", () => {
+    renderGlobal()
+    const card = screen.getByText("Admin body").closest('[data-slot="card"]')
+    expect(card).not.toBeNull()
+    expect(card?.parentElement?.closest('[data-slot="card"]')).toBeNull()
   })
 
   it("closes an open flyout on a global page", () => {

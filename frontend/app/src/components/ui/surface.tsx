@@ -12,6 +12,7 @@ const surfaceVariants = cva("", {
       thumb: "rounded-sm border object-cover",
       drop: "rounded-sm border-2 border-dashed bg-popover",
       capture: "rounded-sm shadow-capture-dim",
+      reference: "rounded-sm bg-muted hover:bg-accent",
     },
   },
 })

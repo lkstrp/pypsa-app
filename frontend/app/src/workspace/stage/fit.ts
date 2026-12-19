@@ -24,6 +24,11 @@ export function fitCount(
   return Math.max(1, n)
 }
 
+/** Tab slots a pane header offers, three plus the overflow pill once there are more than four. */
+export function slotCount(count: number): number {
+  return count <= 4 ? count : 3
+}
+
 /**
  * Indexes of the pills that show, the first ones that fit, with an active tab
  * beyond the cut taking the last visible slot.

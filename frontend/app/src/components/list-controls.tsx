@@ -83,6 +83,8 @@ export function SearchInput({
   placeholder,
   className,
   inputClassName,
+  variant,
+  type,
   autoFocus,
   "aria-label": ariaLabel,
 }: {
@@ -91,6 +93,8 @@ export function SearchInput({
   placeholder?: string
   className?: string
   inputClassName?: string
+  variant?: "default" | "command"
+  type?: "text" | "search"
   autoFocus?: boolean
   "aria-label"?: string
 }) {
@@ -98,6 +102,8 @@ export function SearchInput({
     <div className={cn("relative", className)}>
       <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
       <Input
+        type={type}
+        variant={variant}
         className={cn("pl-8", inputClassName)}
         placeholder={placeholder}
         value={value}

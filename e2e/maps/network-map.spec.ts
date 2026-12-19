@@ -17,7 +17,6 @@ test("the network map draws the fixture network", async ({ page, request }) => {
 
   await page.addInitScript(() => {
     window.localStorage.setItem("pypsa-basemap", '{"state":{"basemap":"none"},"version":0}')
-    window.localStorage.setItem("pypsa-dev-banner-dismissed", "1")
   })
 
   await page.goto(`/projects/${projectId}/networks/${network.path}`)

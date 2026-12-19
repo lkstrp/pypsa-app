@@ -51,7 +51,10 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
 function LeftOff({ projectId, onStage }: { projectId: string; onStage: readonly TabDescriptor[] }) {
   const recents = useRecentSurfaces()
   // Fixed loop over a static table, so hook order is stable.
-  const lists = LIBRARY_KINDS.map((kind) => ({ kind, list: kind.explorer!.useList(projectId) }))
+  const lists = LIBRARY_KINDS.map((kind) => ({
+    kind,
+    list: kind.explorer!.useList(projectId),
+  }))
   /** A library kind's surface its loaded list no longer holds, say a deleted report. */
   const gone = (desc: TabDescriptor) => {
     const entry = lists.find((l) => l.kind.id === desc.kind)
@@ -129,44 +132,46 @@ export function HomeSurface({ projectId }: { projectId: string }) {
   const needs = failed.length + unseen.length + running.length > 0
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-5 overflow-y-auto p-4">
-      {needs && (
-        <Block title="Needs you">
-          {failed.map(runRow)}
-          {unseen.map(({ desc, labels }) => (
-            <EntryRow
-              key={tabKey(desc)}
-              desc={desc}
-              trailing={labels.map((l) => (
-                <UnseenDot key={l} label={l} />
-              ))}
-            />
-          ))}
-          {running.map(runRow)}
-        </Block>
-      )}
-      {/* A failed library read costs only this block, not the whole of Home. */}
-      <QueryBoundary resetKey={projectId}>
-        <LeftOff projectId={projectId} onStage={onStage} />
-      </QueryBoundary>
-      {starters.length > 0 && (
-        <section role="group" aria-labelledby="home-starters" className="flex flex-col gap-1">
-          <h2 id="home-starters" className="px-5 text-xs font-medium text-muted-foreground">
-            Starters
-          </h2>
-          {starters.map((a) => (
-            <Row
-              key={a.label}
-              onClick={a.onSelect}
-              icon={<a.icon className="size-4" />}
-              label={a.label}
-            />
-          ))}
-        </section>
-      )}
-      <QueryBoundary resetKey={projectId}>
-        <TopicStarters projectId={projectId} />
-      </QueryBoundary>
+    <div className="h-full min-h-0 overflow-y-auto p-4">
+      <div className="mx-auto flex flex-col gap-5 wide:max-w-205">
+        {needs && (
+          <Block title="Needs you">
+            {failed.map(runRow)}
+            {unseen.map(({ desc, labels }) => (
+              <EntryRow
+                key={tabKey(desc)}
+                desc={desc}
+                trailing={labels.map((l) => (
+                  <UnseenDot key={l} label={l} />
+                ))}
+              />
+            ))}
+            {running.map(runRow)}
+          </Block>
+        )}
+        {/* A failed library read costs only this block, not the whole of Home. */}
+        <QueryBoundary resetKey={projectId}>
+          <LeftOff projectId={projectId} onStage={onStage} />
+        </QueryBoundary>
+        {starters.length > 0 && (
+          <section role="group" aria-labelledby="home-starters" className="flex flex-col gap-1">
+            <h2 id="home-starters" className="px-5 text-xs font-medium text-muted-foreground">
+              Starters
+            </h2>
+            {starters.map((a) => (
+              <Row
+                key={a.label}
+                onClick={a.onSelect}
+                icon={<a.icon className="size-4" />}
+                label={a.label}
+              />
+            ))}
+          </section>
+        )}
+        <QueryBoundary resetKey={projectId}>
+          <TopicStarters projectId={projectId} />
+        </QueryBoundary>
+      </div>
     </div>
   )
 }

@@ -17,7 +17,7 @@ import {
 } from "@/lib/api/queries"
 import { useIsDark } from "@/lib/theme"
 import { cn } from "@/lib/utils"
-import { useScratch, useSetFields, useTabField } from "@/workspace"
+import { PaneSkeleton, useScratch, useSetFields, useTabField } from "@/workspace"
 import {
   branchKeys,
   BUS_PREFIX,
@@ -280,7 +280,12 @@ export default function NetworkPreview({
           </div>
         )}
 
-        {loading && (
+        {loading && !geo && (
+          <div className="absolute inset-0 z-raised bg-background">
+            <PaneSkeleton />
+          </div>
+        )}
+        {loading && geo && (
           <div className="absolute inset-0 flex items-center justify-center bg-background/40">
             <Spinner delay={0} />
           </div>

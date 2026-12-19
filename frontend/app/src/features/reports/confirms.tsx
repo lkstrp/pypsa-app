@@ -50,7 +50,9 @@ export function DiscardEditsConfirm({
       ? `${name ? `“${name}”` : "This report"} has edits that could not be saved. Closing the tab discards them.`
       : request.mode === "replace"
         ? "This layout change closes tabs with edits that could not be saved. Going ahead discards those edits."
-        : "Some tabs in this group have edits that could not be saved. Closing them discards those edits."
+        : request.mode === "closeAssistant"
+          ? "Some tabs the assistant placed have edits that could not be saved. Closing them discards those edits."
+          : "Some tabs in this group have edits that could not be saved. Closing them discards those edits."
 
   const confirm = async () => {
     for (const id of reportIds) clearStash(id)

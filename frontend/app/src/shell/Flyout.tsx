@@ -1,8 +1,9 @@
 /** The Library and Activity flyouts: a non-modal panel on the stage's left edge, the stage stays live beside it. */
 import { useEffect } from "react"
 import { monitorForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
-import { PanelTop } from "lucide-react"
+import { SquareSplitHorizontal } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
 import { ActivityPanel } from "@/features/activity"
 import { LibraryPanel } from "@/features/library"
@@ -71,20 +72,22 @@ export function Flyout({ projectId }: { projectId: string | undefined }) {
   }
 
   return (
-    <aside
+    <Card
+      variant="pop"
+      render={<aside />}
       aria-label={`${TITLES[flyout]} flyout`}
       data-collapsed={collapsed}
       className={cn(
-        "absolute inset-y-0 left-0 z-overlay flex flex-col overflow-hidden border-r border-chrome-border bg-chrome",
-        collapsed ? "w-3" : "w-80 max-w-full",
+        "absolute top-0 left-1.5 z-overlay h-4/5 max-h-full gap-0 py-0",
+        collapsed ? "w-3 overflow-hidden" : "w-82.5 max-w-full",
       )}
     >
       <div className={cn("flex min-h-0 flex-1 flex-col", collapsed && "invisible")}>
-        <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-chrome-border pl-3 pr-1">
-          <span className="text-panel font-medium">{TITLES[flyout]}</span>
-          <Button variant="ghost" size="xs" onClick={openAsTab}>
-            <PanelTop className="size-3.5" />
-            Open as tab
+        <div className="flex shrink-0 items-center justify-between gap-2 px-2.5 pt-2.5 pb-0.5">
+          <span className="text-panel font-semibold">{TITLES[flyout]}</span>
+          <Button variant="muted" size="xs" onClick={openAsTab} className="-my-1">
+            Open as a surface
+            <SquareSplitHorizontal className="size-3.5" />
           </Button>
         </div>
         <div className="min-h-0 flex-1">
@@ -95,6 +98,6 @@ export function Flyout({ projectId }: { projectId: string | undefined }) {
           )}
         </div>
       </div>
-    </aside>
+    </Card>
   )
 }

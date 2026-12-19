@@ -56,7 +56,6 @@ test("an input layer draws a choropleth of the uploaded regions", async ({ page,
 
   await page.addInitScript(() => {
     window.localStorage.setItem("pypsa-basemap", '{"state":{"basemap":"none"},"version":0}')
-    window.localStorage.setItem("pypsa-dev-banner-dismissed", "1")
   })
 
   // The map idles on the empty basemap before the layer arrives, so wait for its render first.

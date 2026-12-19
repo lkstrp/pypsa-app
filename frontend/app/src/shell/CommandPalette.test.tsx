@@ -128,6 +128,22 @@ describe("CommandPalette", () => {
     )
   })
 
+  it("names both shortcuts in a footer that goes away when nothing matches", async () => {
+    const user = userEvent.setup()
+    setup()
+    await user.keyboard("{Control>}k{/Control}")
+    const footer = await waitFor(() => {
+      const el = document.querySelector("[data-slot=command-footer]")
+      expect(el).not.toBeNull()
+      return el as HTMLElement
+    })
+    expect(footer).toHaveTextContent("↵ open")
+    expect(footer).toHaveTextContent("↵ open beside")
+    await user.type(screen.getByPlaceholderText(/search commands/i), "zzzzqqqq")
+    expect(screen.getByText("No results found.")).toBeInTheDocument()
+    expect(document.querySelector("[data-slot=command-footer]")).toBeNull()
+  })
+
   it("shows the empty state when nothing matches", async () => {
     const user = userEvent.setup()
     setup()
@@ -404,6 +420,19 @@ describe("Command bar", () => {
     await screen.findByPlaceholderText(/search commands/i)
     return user
   }
+
+  it("names the bar by its text and toggles the palette on Ctrl+K", async () => {
+    setupScoped()
+    const bar = screen.getByRole("button", { name: "Type a command or search…" })
+    expect(bar).toHaveTextContent("Type a command or search…")
+    const user = userEvent.setup()
+    await user.keyboard("{Control>}k{/Control}")
+    expect(await screen.findByPlaceholderText(/search commands/i)).toBeInTheDocument()
+    await user.keyboard("{Control>}k{/Control}")
+    await waitFor(() =>
+      expect(screen.queryByPlaceholderText(/search commands/i)).not.toBeInTheDocument(),
+    )
+  })
 
   it("shows the field with its shortcut hint and opens the list on a click", async () => {
     setupScoped()

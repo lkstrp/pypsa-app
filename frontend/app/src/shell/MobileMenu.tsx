@@ -19,7 +19,11 @@ import { useRailEntries, type RailEntry } from "./rail-entries"
 function Entry({ entry }: { entry: RailEntry }) {
   const Icon = entry.icon
   return (
-    <DropdownMenuItem aria-expanded={entry.expanded} onClick={entry.onSelect}>
+    <DropdownMenuItem
+      aria-expanded={entry.expanded}
+      aria-haspopup={entry.dialogOpen === undefined ? undefined : "dialog"}
+      onClick={entry.onSelect}
+    >
       <Icon className="size-4" />
       {entry.label}
     </DropdownMenuItem>

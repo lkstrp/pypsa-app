@@ -1,7 +1,8 @@
 /** Settings over the open page, its section list beside a pane that scrolls as a whole. */
 import { useEffect, useRef, useState } from "react"
-import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { useIsMobile } from "@/lib/hooks/use-mobile"
 import type { DialogProps } from "@/lib/stores/dialogs"
 import { useAuth } from "@/lib/stores/auth"
 import { resolveSection, SETTINGS_SECTIONS, useLastSettingsSection } from "./sections"
@@ -24,46 +25,52 @@ export function SettingsDialog({ request, onOpenChange }: DialogProps<"settings"
 
   const current = sections.find((s) => s.id === selected) ?? sections[0]
   // Focus starts on the open section, not the first one, so only one item reads as current.
-  const currentButton = useRef<HTMLButtonElement>(null)
+  const currentTab = useRef<HTMLButtonElement>(null)
+  // Below md the list lays out as a row (`index.css`), so arrow keys and aria follow it.
+  const orientation = useIsMobile() ? "horizontal" : "vertical"
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent size="xl" initialFocus={currentButton}>
-        <DialogHeader>
-          <DialogTitle>Settings</DialogTitle>
-        </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-4 md:grid md:grid-cols-settings md:gap-8">
-          <nav
-            aria-label="Settings sections"
-            className="-mx-1 flex shrink-0 gap-1 overflow-x-auto px-1 md:mx-0 md:flex-col md:overflow-visible md:px-0"
-          >
-            {sections.map((s) => (
-              <Button
-                key={s.id}
-                ref={s.id === current.id ? currentButton : undefined}
-                variant={s.id === current.id ? "secondary" : "ghost"}
-                size="sm"
-                aria-current={s.id === current.id ? "page" : undefined}
-                className="min-h-11 shrink-0 justify-start md:min-h-0"
-                onClick={() => setSelected(s.id)}
-              >
-                {s.label}
-              </Button>
-            ))}
-          </nav>
+      <DialogContent size="xl" initialFocus={currentTab}>
+        <Tabs
+          orientation={orientation}
+          value={current.id}
+          onValueChange={(v) => setSelected(v as typeof selected)}
+          className="min-h-0 flex-1 gap-0 max-md:flex-col"
+        >
+          <div data-slot="settings-nav">
+            <DialogTitle data-slot="settings-title">Settings</DialogTitle>
+            <TabsList
+              variant="nav"
+              aria-label="Settings sections"
+              className="justify-start group-data-horizontal/tabs:h-auto"
+            >
+              {sections.map((s) => (
+                <TabsTrigger
+                  key={s.id}
+                  value={s.id}
+                  ref={s.id === current.id ? currentTab : undefined}
+                  className="min-h-11 md:min-h-0"
+                >
+                  {s.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
           <section
             aria-labelledby="settings-section-title"
-            className="min-h-0 flex-1 overflow-y-auto"
+            data-slot="settings-content"
+            className="min-h-0 min-w-0 flex-1 overflow-y-auto"
           >
-            <div className="mb-4 flex flex-col gap-1">
-              <h3 id="settings-section-title" className="text-sm font-medium">
+            <div className="mb-3.5 flex flex-col gap-1 pr-8">
+              <h3 id="settings-section-title" data-slot="settings-heading">
                 {current.label}
               </h3>
               <p className="text-xs text-muted-foreground">{current.description}</p>
             </div>
             <current.Component />
           </section>
-        </div>
+        </Tabs>
       </DialogContent>
     </Dialog>
   )

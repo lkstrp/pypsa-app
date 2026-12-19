@@ -12,11 +12,10 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty"
-import { Spinner } from "@/components/ui/spinner"
 import { useBoard, useProject, useRemoveBoardEntry, useRestoreBoardEntry } from "@/lib/api/queries"
 import type { Board, ChartRenderResponse, ScopeKind } from "@/lib/api/types"
 import { canEdit } from "@/lib/roles"
-import { showChat, tabHref, useChatShowing } from "@/workspace"
+import { PaneSkeleton, showChat, tabHref, useChatShowing } from "@/workspace"
 import { BoardFigure } from "./BoardFigure"
 import { boardScopeKey, useConsumeBoardFocus } from "./focus"
 import { HiddenLine } from "./HiddenLine"
@@ -117,7 +116,7 @@ export function BoardView({
 
   const chatShowing = useChatShowing()
 
-  if (isPending) return <Spinner className="py-16" />
+  if (isPending) return <PaneSkeleton />
   if (!board) {
     return (
       <Empty>

@@ -11,9 +11,7 @@ const WIDTH: Record<GlobalPageWidth, string> = {
   center: "justify-center pt-4.5",
 }
 
-/**
- * A global page: one surface card filling the stage, with `header` as its top row above the scrolling content.
- */
+/** A global page: one surface card filling the stage, with `header` as its top row above the scrolling content. */
 export function GlobalPage({
   width,
   header,
@@ -24,7 +22,7 @@ export function GlobalPage({
   children: ReactNode
 }) {
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col p-(--stage-gap)">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col px-(--stage-gap) pb-(--stage-gap)">
       <Card variant="surface" className="min-h-0 flex-1 gap-0 py-0">
         {header}
         <div className="min-h-0 flex-1 overflow-y-auto" data-slot="global-page-body">

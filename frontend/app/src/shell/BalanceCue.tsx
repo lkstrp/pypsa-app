@@ -9,7 +9,13 @@ export function BalanceCue() {
   const cue = useBalanceCue()
   if (!cue) return null
   return (
-    <IconButton label={cue.label} side="right" onClick={() => openSettings("usage")}>
+    <IconButton
+      label={cue.label}
+      side="right"
+      variant="dock"
+      size="default"
+      onClick={() => openSettings("usage")}
+    >
       <Wallet className={cn("size-4", cue.tone)} />
     </IconButton>
   )

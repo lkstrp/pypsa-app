@@ -116,7 +116,7 @@ const renderShell = (path = `/projects/${A}`) =>
               <UrlSync />
               <Link to="/networks">Global page</Link>
               <WorkspaceFrame assistant={<div />}>
-                <Stage />
+                <Stage empty={null} />
               </WorkspaceFrame>
             </>
           }
@@ -155,7 +155,7 @@ describe("Flyout", () => {
     renderShell()
     open("activity")
     const panel = await screen.findByRole("complementary", { name: "Activity flyout" })
-    await userEvent.click(within(panel).getByRole("button", { name: "Open as tab" }))
+    await userEvent.click(within(panel).getByRole("button", { name: "Open as a surface" }))
     expect(flyout()).not.toBeInTheDocument()
     expect(JSON.stringify(useLayoutStore.getState().projects[A]?.history.present)).toContain(
       "activity",
