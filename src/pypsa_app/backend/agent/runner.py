@@ -127,6 +127,9 @@ def _build_agent(
                 msg = f"spawn tool {name!r} clashes with a family tool"
                 raise NodeBuildError(node_id, msg)
         held.append(spawning)
+    elif graph.spawn_edges(node_id):
+        msg = "an autonomous node cannot spawn yet"
+        raise NodeBuildError(node_id, msg)
     toolset = CombinedToolset[TurnDeps](held).filtered(not_halted)
     if node.kind is NodeKind.INTERACTIVE:
         return Agent(

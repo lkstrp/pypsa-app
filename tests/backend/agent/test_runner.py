@@ -116,3 +116,25 @@ def test_a_family_without_text_is_refused_even_when_no_node_uses_it(
 
     with pytest.raises(TreeError, match=r"families without a file \['orphan'\]"):
         build_runners(graph, families=(*FAMILIES, orphan))
+
+
+def test_an_autonomous_node_with_a_spawn_edge_is_refused(tmp_path: Path) -> None:
+    graph_folder(tmp_path, home=("skills",), side=("skills",))
+    (tmp_path / "side.py").write_text(
+        "from _reports import Done\n"
+        "from contextgraph import Autonomous, Spawn\n"
+        "node = Autonomous(id='side', report=Done, tools=('skills',),\n"
+        "    description='Does a side job.',\n"
+        "    spawn=(Spawn('leaf', blocking=False, report=Done),))\n"
+    )
+    (tmp_path / "leaf.py").write_text(
+        "from _reports import Done\n"
+        "from contextgraph import Autonomous\n"
+        "node = Autonomous(id='leaf', report=Done, tools=('skills',),\n"
+        "    description='Does a leaf job.')\n"
+    )
+    (tmp_path / "leaf.md").write_text("Leaf prose.\n")
+    graph = load_graph(tmp_path)
+
+    with pytest.raises(NodeBuildError, match=r"^node 'side': .*cannot spawn"):
+        build_runners(graph)
