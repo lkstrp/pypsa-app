@@ -227,3 +227,17 @@ def test_a_failed_segment_fetch_raises_instead_of_ending_the_read(
     # A bucket outage on the second segment is not the end of the log.
     with pytest.raises(OSError, match="bucket down"):
         console.read(run.id, 0, 10_000)
+
+
+def test_a_recreation_before_the_first_cut_is_not_cut_at_offset_0(
+    db: Session, run: Run, bucket: Bucket
+) -> None:
+    run.log_state = RunLogState.LIVE
+    db.commit()
+    console.append(run.id, "first\n", offset=0, cursor=6)
+    console.local_path(run.id).unlink()
+    console.append(run.id, "second\n", offset=6, cursor=13)
+
+    console.flush_segment(run.id)
+
+    assert _segments(db, run) == []
