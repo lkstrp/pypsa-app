@@ -91,6 +91,8 @@ def test_required_names_match_the_jobs(workflow: dict[Any, Any]) -> None:
     assert names == REQUIRED
 
 
+# The upstream GitHub mirror ships without `.forgejo/`.
+@pytest.mark.skipif(not FORGEJO_CHECKS.exists(), reason="no Forgejo workflows")
 def test_the_forgejo_console_job_matches_the_github_check_name() -> None:
     jobs = _load(FORGEJO_CHECKS)["jobs"]
     assert jobs["console"]["name"] == REQUIRED["console"]
