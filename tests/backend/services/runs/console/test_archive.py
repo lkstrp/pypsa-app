@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import uuid
 from datetime import timedelta
@@ -13,6 +14,7 @@ from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.models import Project, Run, RunLogState, RunStatus
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.runs import console
+from runner import TailResponse
 from tests.support.fakes.console_tail import FakeTail
 
 if TYPE_CHECKING:
@@ -22,7 +24,6 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.bucket.client import Bucket
-    from runner import TailResponse
 
 WINDOW = timedelta(hours=24)
 TEXT = "".join(f"line {i:02d}\n" for i in range(20))
@@ -368,3 +369,24 @@ async def test_a_drain_that_reaches_the_end_clears_a_degraded_attempt(
     run = _reload(db, run)
     assert run.log_state is RunLogState.ARCHIVED
     assert console.read(run.id, console.TAIL_LIMIT, 100) == b"rest\n"
+
+
+async def test_a_live_chatty_backend_does_not_hold_the_archive(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db)
+
+    async def tail(offset: int, limit: int) -> TailResponse:
+        await asyncio.sleep(0)
+        return TailResponse(
+            stream="console",
+            offset=offset,
+            next_offset=offset + limit,
+            data="x" * limit,
+            exited=False,
+        )
+
+    done = await asyncio.wait_for(console.archive(run.id, tail, window=WINDOW), 3)
+
+    assert done is False
+    assert _reload(db, run).log_state is RunLogState.ARCHIVING

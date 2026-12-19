@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _CLAIM_TRIES = 3  # uploads of the run log before giving up on the collector
+# Chunks one attempt reads from a job still running, 1 MiB; the next retry goes on.
+_LIVE_CHUNKS = 16
 _STORED = frozenset({RunLogState.ARCHIVED, RunLogState.PARTIAL})
 
 
@@ -93,7 +95,7 @@ async def _drain(
     read_any, stopped = False, False
     try:
         # Append chunk by chunk: memory stays flat and a later failure keeps them.
-        async for chunk in chunks(tail, _files.size(run_id), live_chunks=None):
+        async for chunk in chunks(tail, _files.size(run_id), live_chunks=_LIVE_CHUNKS):
             # A job still running (a stop job retrying) may write more.
             read_any, stopped = True, not chunk.exited
             if chunk.data:
