@@ -28,9 +28,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.settings import current
 from tests.support.settings import settings_override
-from tests.support.users import add_user, admin_user, authenticate_as
-
-GOOD_PASSWORD = "correct-horse"
+from tests.support.users import GOOD_PASSWORD, add_user, admin_user, authenticate_as
 
 
 @pytest.fixture

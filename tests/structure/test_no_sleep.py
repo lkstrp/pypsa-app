@@ -3,8 +3,9 @@
 A sleep is a guess about how long a thing takes: too short and the test flakes,
 too long and the suite crawls. Tests wait on an observable with
 `tests.support.waiting` instead. `asyncio.sleep(0)` (a plain yield) and
-`tests/support/**` are allowed, and so are the files in `EXEMPT`, where the
-elapsed time is the behavior under test.
+`tests/support/**` are allowed (that exemption covers importable helpers only,
+not tests, which live in `tests/testkit`), and so are the files in `EXEMPT`,
+where the elapsed time is the behavior under test.
 """
 
 from __future__ import annotations

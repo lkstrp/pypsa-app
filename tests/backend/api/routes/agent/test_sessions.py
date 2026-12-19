@@ -53,7 +53,6 @@ from tests.backend.api.routes.agent.helpers import (
     _caller,
     _create_session,
     _session_row,
-    add_user,
 )
 from tests.support.agent import instructions_text, networks_payload
 from tests.support.agent_llm import seed_agent_models
@@ -61,7 +60,13 @@ from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import settings_override
 from tests.support.side_rows import add_side_row, spawn_open
 from tests.support.streaming_asgi import StreamingASGITransport
-from tests.support.users import add_member, anonymous, authenticate_as, editor_access
+from tests.support.users import (
+    add_member,
+    add_user,
+    anonymous,
+    authenticate_as,
+    editor_access,
+)
 
 
 @pytest.fixture

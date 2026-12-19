@@ -1,6 +1,5 @@
 """build_history turns session messages into the agent service's history entries."""
 
-import uuid
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -12,22 +11,10 @@ from pypsa_app.backend.models import (
     ProjectMember,
     ProjectRole,
     User,
-    UserRole,
-    UserStatus,
 )
 from pypsa_app.backend.services.assistant.graph_store import MessageThreads
 from pypsa_app.backend.services.assistant.history import build_history
-
-
-def add_user(db: Session) -> User:
-    user = User(
-        username=f"u-{uuid.uuid4().hex[:8]}",
-        role=UserRole.MEMBER,
-        status=UserStatus.ACTIVE,
-    )
-    db.add(user)
-    db.commit()
-    return user
+from tests.support.users import add_user
 
 
 def add_session(db: Session, user: User) -> AgentSession:

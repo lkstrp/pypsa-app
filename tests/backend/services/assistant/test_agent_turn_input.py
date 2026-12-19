@@ -24,8 +24,6 @@ from pypsa_app.backend.models import (
     ProjectMember,
     ProjectRole,
     User,
-    UserRole,
-    UserStatus,
     utcnow,
 )
 from pypsa_app.backend.services import runtime_settings
@@ -47,7 +45,7 @@ from tests.support.knowledge import (
 from tests.support.networks import add_network
 from tests.support.settings import settings_override
 from tests.support.study import GOOD_SPECS, settle_all, study_for
-from tests.support.users import admin_user
+from tests.support.users import add_user, admin_user
 
 AGENT_PREFIX = f"{API_V1_PREFIX}/agent"
 
@@ -82,17 +80,6 @@ def _ready_model(db: Session, *ids: str) -> None:
     runtime_settings.write(db, {"agent.llm_api_key": "sk-test"}, actor="test")
     if db.query(AgentModel).first() is None:
         seed_agent_models(db, *resolved)
-
-
-def add_user(
-    db: Session,
-    role: UserRole = UserRole.MEMBER,
-    status: UserStatus = UserStatus.ACTIVE,
-) -> User:
-    user = User(username=f"u-{uuid.uuid4().hex[:8]}", role=role, status=status)
-    db.add(user)
-    db.commit()
-    return user
 
 
 def seed_streaming_message(db: Session) -> tuple[User, AgentSession, AgentMessage]:

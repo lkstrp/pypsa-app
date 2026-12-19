@@ -35,12 +35,11 @@ from tests.backend.api.routes.agent.helpers import (
     _caller,
     _create_session,
     _session_row,
-    add_user,
 )
 from tests.support.agent import capture_opened_turns
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import settings_override
-from tests.support.users import add_member, authenticate_as
+from tests.support.users import add_member, add_user, authenticate_as
 
 
 def test_post_message_starts_turn(

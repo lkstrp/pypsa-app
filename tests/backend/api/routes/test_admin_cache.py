@@ -5,51 +5,20 @@ here rather than re-derived. This module only needs 200 vs. 403/401 on each
 route, not the full ladder every route already gets elsewhere.
 """
 
-import uuid
-
 import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend import cache as cache_module
-from pypsa_app.backend.api.deps import get_current_user_optional
 from pypsa_app.backend.api.routes.admin import router as admin_router
-from pypsa_app.backend.database import new_session
-from pypsa_app.backend.models import User, UserRole, UserStatus
+from pypsa_app.backend.models import UserRole
+from tests.support.users import add_user, anonymous, authenticate_as
 
 
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
     return ((admin_router, "/admin"),)
-
-
-def add_user(
-    db: Session,
-    role: UserRole = UserRole.MEMBER,
-    status: UserStatus = UserStatus.ACTIVE,
-) -> User:
-    user = User(username=f"u-{uuid.uuid4().hex[:8]}", role=role, status=status)
-    db.add(user)
-    db.commit()
-    return user
-
-
-def authenticate_as(app: FastAPI, user: User) -> None:
-    user_id = user.id
-
-    async def _override() -> User:
-        with new_session() as session:
-            return session.get(User, user_id)
-
-    app.dependency_overrides[get_current_user_optional] = _override
-
-
-def anonymous(app: FastAPI) -> None:
-    async def _none() -> None:
-        return None
-
-    app.dependency_overrides[get_current_user_optional] = _none
 
 
 # --- GET /admin/cache/redis/stats ------------------------------------------
@@ -61,7 +30,7 @@ def test_redis_stats_unavailable_when_ping_fails(app: FastAPI, db: Session) -> N
             return False
 
     cache_module.service.install(_DownCacheService())
-    authenticate_as(app, add_user(db, UserRole.ADMIN))
+    authenticate_as(app, add_user(db, role=UserRole.ADMIN))
 
     res = TestClient(app).get("/admin/cache/redis/stats")
 
