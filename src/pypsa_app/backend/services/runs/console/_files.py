@@ -7,6 +7,7 @@ pins it). The run job appends the compute backend's console tail to the file.
 from __future__ import annotations
 
 import contextlib
+import os
 import shutil
 from typing import TYPE_CHECKING
 
@@ -19,8 +20,9 @@ if TYPE_CHECKING:
 _CONSOLE_LOG_NAME = "stdout.log"
 # Present once a drain read the exited job's last chunk: the local log is whole.
 _COMPLETE_NAME = "stdout.complete"
-# The backend offset the local log reaches. It differs from the file size once the
-# backend replaced invalid UTF-8, which re-encodes to more bytes.
+# "<offset> <size>": the backend offset the local log reaches and the log's size
+# there. The two differ once the backend replaced invalid UTF-8, which re-encodes
+# to more bytes.
 _CURSOR_NAME = "stdout.offset"
 
 
@@ -49,24 +51,36 @@ def append(
         f.write(text.encode())
         new_size = f.tell()
     if cursor is not None:
-        # After the bytes: a crash between the two re-reads a chunk, never skips one.
-        marker = run_dir(run_id) / _CURSOR_NAME
-        tmp = marker.with_suffix(".tmp")
-        tmp.write_text(str(cursor))
-        tmp.replace(marker)
+        # After the bytes: a crash between the two leaves bytes past the recorded
+        # size, which `resume` truncates before re-reading them.
+        _write_marker(run_id, cursor, new_size)
     if complete:
         (run_dir(run_id) / _COMPLETE_NAME).touch()
     return new_size
 
 
-def cursor(run_id: uuid.UUID) -> int:
+def resume(run_id: uuid.UUID) -> int:
     """Return the backend offset to resume the drain at.
 
-    The recorded cursor, else the file size (a log written without one).
+    Truncates the log to the size recorded with the offset first, dropping bytes a
+    crash left past it. A log written without a marker resumes at its file size.
     """
+    current = size(run_id)
     with contextlib.suppress(FileNotFoundError, NotADirectoryError, ValueError):
-        return int((run_dir(run_id) / _CURSOR_NAME).read_text())
-    return size(run_id)
+        offset, _, recorded = (
+            (run_dir(run_id) / _CURSOR_NAME).read_text().partition(" ")
+        )
+        if recorded and current > int(recorded):
+            os.truncate(log_path(run_id), int(recorded))
+        return int(offset)
+    return current
+
+
+def _write_marker(run_id: uuid.UUID, offset: int, size: int) -> None:
+    marker = run_dir(run_id) / _CURSOR_NAME
+    tmp = marker.with_suffix(".tmp")
+    tmp.write_text(f"{offset} {size}")
+    tmp.replace(marker)
 
 
 def size(run_id: uuid.UUID) -> int:

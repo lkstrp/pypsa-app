@@ -15,9 +15,9 @@ from pypsa_app.backend.services.runs.console._drain import (
     drain,
 )
 from pypsa_app.backend.services.runs.console._files import (
-    cursor,
     delete,
     reset,
+    resume,
     size,
 )
 from pypsa_app.backend.services.runs.console._files import (
@@ -46,13 +46,13 @@ __all__ = [
     "console_json_bytes",
     "console_sse",
     "console_text",
-    "cursor",
     "delete",
     "drain",
     "lines",
     "local_path",
     "read",
     "reset",
+    "resume",
     "size",
     "sse_frame",
     "state",

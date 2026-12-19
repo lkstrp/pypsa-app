@@ -92,7 +92,7 @@ async def _drain(
     """
     if tail is None or _files.is_complete(run_id):
         return True
-    offset = _files.cursor(run_id)
+    offset = _files.resume(run_id)
     try:
         # Append chunk by chunk: memory stays flat and a later failure keeps them.
         async for chunk in chunks(tail, offset, live_chunks=_LIVE_CHUNKS):

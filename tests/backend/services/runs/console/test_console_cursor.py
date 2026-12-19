@@ -78,3 +78,19 @@ async def test_a_late_monitor_append_shadows_the_archived_log(
     # The run monitor's drain, in flight when the archive committed, lands now.
     console.append(run.id, "two\n", cursor=8, complete=True)
     assert console.read(run.id, 0, 100) == b"one\ntwo\n"
+
+
+async def test_crash_between_bytes_and_marker_duplicates_no_chunk(
+    db: Session, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _run(db)
+    console.append(run.id, "one\n", cursor=4)
+    with monkeypatch.context() as m:
+        _crash_on_marker(m)
+        with pytest.raises(KeyboardInterrupt):
+            console.append(run.id, "two\n", cursor=8)
+    await console.archive(run.id, RawTail(b"one\ntwo\n"), window=WINDOW)
+    db.expire_all()
+    got = db.get(Run, run.id)
+    assert got.log_state is RunLogState.ARCHIVED
+    assert console.read(run.id, 0, 100) == b"one\ntwo\n"
