@@ -112,10 +112,12 @@ def _restore_segments(run_id: uuid.UUID) -> None:
                     shutil.copyfileobj(f, out, 1 << 20)
         # A stale cursor or complete mark would skip the bytes past the segments.
         _files.reset(run_id)
-        tmp.replace(_files.log_path(run_id))
+        # Before the file appears: a retry finding it would skip the rebuild and
+        # trust its size.
         last = prefix[-1][0]
         if last.cursor is not None:
             _files.set_cursor(run_id, last.cursor, last.offset + last.length)
+        tmp.replace(_files.log_path(run_id))
     finally:
         tmp.unlink(missing_ok=True)
 

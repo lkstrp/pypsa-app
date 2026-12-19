@@ -707,3 +707,37 @@ async def test_a_rebuild_from_segments_keeps_the_backend_cursor(
     await console.archive(run.id, tail, window=WINDOW)
 
     assert console.read(run.id, 0, 1000) == "�\nBC\n".encode()
+
+
+async def test_a_rebuild_that_dies_before_its_cursor_keeps_it_on_retry(
+    db: Session, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    data = b"\xff\nBC\n"
+
+    async def tail(offset: int, limit: int) -> TailResponse:
+        piece = data[offset : offset + limit]
+        return TailResponse(
+            stream="console",
+            offset=offset,
+            next_offset=offset + len(piece),
+            data=piece.decode("utf-8", errors="replace"),
+            exited=True,
+        )
+
+    console.append(run.id, "�\n", offset=0, cursor=2)
+    console.flush_segment(run.id)
+    console.local_path(run.id).unlink()
+
+    def crash(*_a: object, **_k: object) -> None:
+        msg = "worker stopped"
+        raise RuntimeError(msg)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_files, "set_cursor", crash)
+        with pytest.raises(RuntimeError):
+            await console.archive(run.id, tail, window=WINDOW)
+
+    await console.archive(run.id, tail, window=WINDOW)
+
+    assert console.read(run.id, 0, 1000) == "�\nBC\n".encode()
