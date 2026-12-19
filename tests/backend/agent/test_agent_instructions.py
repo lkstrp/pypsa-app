@@ -33,6 +33,8 @@ SNAPSHOT = TESTS / "fixtures" / "context" / "rendered-maximal.md"
 AGENT_PACKAGE = TESTS.parent / "src" / "pypsa_app" / "backend" / "agent"
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 
+# The handover line is rendered where the worker builds the sink.
+HANDOVER_RENDERER = AGENT_PACKAGE.parents[1] / "worker" / "jobs" / "turn.py"
 _RENDER_CALL = re.compile(r"""TREE\.render\(\s*["']([\w-]+)["']""")
 
 
@@ -44,7 +46,6 @@ def maximal_deps(**fields: object) -> TurnDeps:
             workflow_url="http://repo",
             model_id="pypsa-eur",
             workdir="/projects/maximal",
-            stage="pre-bundle",
             specs_block=(
                 "- question (text, due scoping): settled: 2030 heat\n"
                 "- topic_card (text, required before bundle): settled: heat-pumps -- "
@@ -55,7 +56,6 @@ def maximal_deps(**fields: object) -> TurnDeps:
         "knowledge": fixture_knowledge(),
         "policy": fixture_policy(),
         "local_mode": True,
-        "skills": {"study"},
         "feedback_enabled": True,
         "backends": [
             BackendInfo(name="local", type="local", default=True),
@@ -114,7 +114,7 @@ async def test_rendered_prompt_stays_under_the_line_budget() -> None:
 
 def test_every_fragment_is_rendered_exactly_once_in_the_package() -> None:
     found: list[str] = []
-    for path in sorted(AGENT_PACKAGE.rglob("*.py")):
+    for path in [*sorted(AGENT_PACKAGE.rglob("*.py")), HANDOVER_RENDERER]:
         found += _RENDER_CALL.findall(path.read_text())
     unknown = set(found) - TREE.fragment_names
     assert not unknown
@@ -126,7 +126,6 @@ _FAMILY_DEPS = {
     "exec": lambda: bare_deps(exec=local_exec()),
     "knowledge": lambda: bare_deps(knowledge=fixture_knowledge()),
     "policy": lambda: bare_deps(policy=fixture_policy()),
-    "study": lambda: bare_deps(skills={"study"}),
     "backends": lambda: bare_deps(local_mode=True),
     "feedback": lambda: bare_deps(feedback_enabled=True),
     "stage": lambda: bare_deps(
@@ -135,6 +134,13 @@ _FAMILY_DEPS = {
     ),
 }
 
+
+# The study families live on the widest study node, which holds all three.
+_FAMILY_NODE = {
+    "study_specs": "study_results",
+    "study_bundle": "study_results",
+    "study_close": "study_results",
+}
 
 # charts names `get_input_figures` only when the knowledge tools are shown.
 _HEDGED = {"charts": {"get_input_figures"}}
@@ -147,12 +153,12 @@ async def test_family_text_names_only_tools_its_turn_offers(family) -> None:
     mentioned = backticked_tool_mentions(TREE.family(family_id)) - _HEDGED.get(
         family_id, set()
     )
-    assert mentioned <= await tool_names(deps), family_id
+    node_id = _FAMILY_NODE.get(family_id, "chat")
+    assert mentioned <= await tool_names(deps, node_id), family_id
 
 
 async def test_primary_names_only_always_on_tools() -> None:
-    """Skill names are backticked in primary but are not tools."""
-    mentioned = backticked_tool_mentions(chat_prose()) - TREE.skill_names
+    mentioned = backticked_tool_mentions(chat_prose())
     assert mentioned <= await tool_names(bare_deps())
 
 
@@ -164,25 +170,13 @@ def test_off_texts_name_no_tool() -> None:
             assert not backticked_tool_mentions(off), family_id
 
 
-async def test_halt_line_comes_last() -> None:
-    text = await instructions_text(maximal_deps(halt="x"))
-    without = await instructions_text(maximal_deps())
-    assert text.startswith(without)
-    tail = text[len(without) :].strip()
-    assert tail
-    assert "\n\n" not in tail
-    assert "x" in tail
-
-
-async def test_diagnosis_guidance_renders_with_exec_and_no_study_skill() -> None:
+async def test_diagnosis_guidance_renders_with_exec() -> None:
     deps = bare_deps(exec=local_exec())
 
     text = await instructions_text(deps)
 
     assert "diagnosis" in await tool_names(deps)
     assert "wait for the user's" in text
-    assert "bundle_review" not in await tool_names(deps)
-    assert "bundle_review" not in text
     assert "wait for the user's" not in await instructions_text(bare_deps())
 
 
@@ -190,26 +184,20 @@ async def test_card_index_absent_without_a_knowledge_handle() -> None:
     assert "Card index for" not in await instructions_text(bare_deps())
 
 
-async def test_card_index_sits_between_the_family_texts_and_the_skills() -> None:
-    text = await instructions_text(
-        bare_deps(knowledge=fixture_knowledge(), skills={"study"})
-    )
+async def test_card_index_sits_between_the_family_texts_and_the_shared_tail() -> None:
+    text = await instructions_text(bare_deps(knowledge=fixture_knowledge()))
 
     index = text.index("Card index for alpha")
     assert text.index(TREE.family("knowledge")) < index
     assert "- alpha: Onshore wind expansion" in text[index:]
-    assert index < text.index(TREE.skill("study").body.rstrip("\n"))
 
 
 async def test_model_fragments_follow_the_index_in_file_name_order() -> None:
-    text = await instructions_text(
-        bare_deps(knowledge=fixture_knowledge(), skills={"study"})
-    )
+    text = await instructions_text(bare_deps(knowledge=fixture_knowledge()))
 
     first = text.index("Alpha reads its cutouts")
     second = text.index("Alpha solves with highs")
     assert text.index("Card index for alpha") < first < second
-    assert second < text.index(TREE.skill("study").body.rstrip("\n"))
 
 
 async def test_model_fragments_absent_without_a_handle() -> None:

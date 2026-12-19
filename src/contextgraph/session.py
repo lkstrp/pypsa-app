@@ -164,6 +164,31 @@ def _open_step(
     return _with_branch(state, branch), step_id
 
 
+def _first_step(
+    session_id: str | None, node_id: str, received: Received
+) -> tuple[SessionState, str]:
+    """Return a fresh state whose main branch opens on `node_id`, and its step id."""
+    state = SessionState(
+        session_id=session_id or uuid.uuid4().hex,
+        branches={},
+        steps={},
+    )
+    branch_id, state = state.issue_branch_id()
+    state = _with_branch(
+        state,
+        Branch(
+            id=branch_id,
+            parent_id=None,
+            spawning_step_id=None,
+            holder_id=None,
+            blocking=True,
+            step_ids=(),
+            report=None,
+        ),
+    )
+    return _open_step(state, branch_id, node_id, received)
+
+
 def _close_step(state: SessionState, step_id: str) -> SessionState:
     step = state.steps[step_id].model_copy(
         update={"status": StepStatus.CLOSED, "wait": None}
@@ -655,26 +680,28 @@ class Engine:
         accepts = self._graph.node(entry).accepts
         handover = _check_fields(accepts, fields, entry)
         _refuse_handles(accepts, handover, "start")
-        state = SessionState(
-            session_id=session_id or uuid.uuid4().hex,
-            branches={},
-            steps={},
-        )
-        branch_id, state = state.issue_branch_id()
-        state = _with_branch(
-            state,
-            Branch(
-                id=branch_id,
-                parent_id=None,
-                spawning_step_id=None,
-                holder_id=None,
-                blocking=True,
-                step_ids=(),
-                report=None,
-            ),
-        )
         received = Received(via=Via.START, fields=handover, note=note)
-        state, _ = _open_step(state, branch_id, entry, received)
+        state, _ = _first_step(session_id, entry, received)
+        return self._create(state)
+
+    def fork(
+        self, source_id: str, step_id: str, *, session_id: str | None = None
+    ) -> Session:
+        """Start a session on a copy of one step of `source_id`, or `KeyError`.
+
+        The new step runs the same node, with what the source step received and
+        the values it recorded. The node need not be an entry.
+        """
+        source = self._store.load(source_id).steps[step_id]
+        state, new_id = _first_step(
+            session_id, source.node_id, copy.deepcopy(source.received)
+        )
+        step = state.steps[new_id].model_copy(
+            update={"values": copy.deepcopy(source.values)}
+        )
+        return self._create(_with_step(state, step))
+
+    def _create(self, state: SessionState) -> Session:
         self._store.create(state)
         return Session(
             self._graph, self._store, state.session_id, self._threads, self._facts

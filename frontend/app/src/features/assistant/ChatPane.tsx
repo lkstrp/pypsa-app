@@ -57,7 +57,7 @@ export function ChatPane({
   const regenerate = useRegenerateMessage(sessionId)
   const setVersion = useSetActiveVersion(sessionId)
   const cancel = useCancelAgentSession(sessionId)
-  const study = useSessionStudy(sessionId, view?.skills?.includes("study") ?? false)
+  const study = useSessionStudy(sessionId, view?.study ?? false)
   const { agent, mode } = useAuth()
   // Until the version loads, `agent` is only a default, so the composer stays usable.
   const noWorkingModel = mode !== "loading" && agent === "unconfigured"

@@ -5,20 +5,25 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
+import pytest
+
 from tests.backend.services.assistant.monitors.helpers import _fired_run_monitor
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 
+from contextgraph import Engine, InMemoryStore
 from pypsa_app.backend.models import (
     AgentMonitor,
+    AgentSession,
     Run,
     RunJobCauseClass,
     RunStatus,
     StudyRun,
 )
 from pypsa_app.backend.services.assistant import outcomes as outcomes_module
+from pypsa_app.backend.services.assistant.graph import chat_graph
 from tests.support.agent_monitors import (
     add_run,
     add_session,
@@ -154,6 +159,22 @@ def _passed_monitor(db: Session, records: list[dict[str, object]]) -> AgentMonit
     return monitor
 
 
+def _move_to(db: Session, monitor: AgentMonitor, *path: str) -> None:
+    """Walk the monitor's session from chat along `path`, ending on its last node."""
+    row = db.get(AgentSession, monitor.session_id)
+    doc = Engine(chat_graph(), InMemoryStore(), facts=lambda *_: True).start(
+        "chat", session_id=str(row.id)
+    )
+    step = doc.holder()
+    for target in path:
+        fields = (
+            {"run_id": str(monitor.subject_id)} if target == "study_results" else {}
+        )
+        step = doc.take_next(step, target, fields)
+    row.graph_state = doc.state.model_dump(mode="json")
+    db.commit()
+
+
 def test_a_ready_solved_record_ends_the_wake_with_the_close_pointer(
     db: Session,
 ) -> None:
@@ -161,11 +182,15 @@ def test_a_ready_solved_record_ends_the_wake_with_the_close_pointer(
         db,
         [{"path": "a.nc", "stage": "solved", "state": "ready", "error": None}],
     )
+    _move_to(db, monitor, "study_scope", "study_bundle")
 
     text = outcomes_module.outcome_text(db, monitor)
 
     assert "Verify records:\n- a.nc (solved): ready" in text
-    assert text.endswith(f"Call close_study({monitor.subject_id})")
+    assert text.endswith(
+        f"Take study_results with run {monitor.subject_id}, "
+        f"then call close_study({monitor.subject_id})"
+    )
 
 
 def test_a_failed_or_converting_solved_record_says_the_result_cannot_close(
@@ -188,6 +213,36 @@ def test_a_failed_or_converting_solved_record_says_the_result_cannot_close(
 
     assert "- a.nc (solved): failed: bad nc" in text
     assert "- b.nc (collected): converting" in text
-    assert "Call close_study" not in text
+    assert "close_study" not in text
     assert "cannot close" in text
     assert "conversion failed" in text
+
+
+def test_the_close_pointer_on_study_results_skips_taking_it(db: Session) -> None:
+    monitor = _passed_monitor(
+        db,
+        [{"path": "a.nc", "stage": "solved", "state": "ready", "error": None}],
+    )
+    _move_to(db, monitor, "study_scope", "study_bundle", "study_results")
+
+    text = outcomes_module.outcome_text(db, monitor)
+
+    assert text.endswith(f"Call close_study({monitor.subject_id})")
+    assert "Take study_results" not in text
+
+
+@pytest.mark.parametrize("path", [(), ("study_scope",)])
+def test_a_node_without_the_close_edges_gets_no_close_pointer(
+    db: Session, path: tuple[str, ...]
+) -> None:
+    monitor = _passed_monitor(
+        db,
+        [{"path": "a.nc", "stage": "solved", "state": "ready", "error": None}],
+    )
+    _move_to(db, monitor, *path)
+
+    text = outcomes_module.outcome_text(db, monitor)
+
+    assert text.endswith("- a.nc (solved): ready")
+    assert "close_study" not in text
+    assert "Take study_results" not in text

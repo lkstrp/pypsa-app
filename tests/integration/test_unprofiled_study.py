@@ -56,15 +56,34 @@ def _message_text(message: dict[str, Any]) -> str:
     )
 
 
+def _move(api: httpx.Client, session_id: str, target: str, handover: str = "") -> None:
+    """Take the `Next` edge to `target`, then wait out the handover turn it queues."""
+    turn = run_turn(
+        api, session_id, f"!next {target}\n{handover}".rstrip(), timeout=TOOL_TIMEOUT
+    )
+    assert turn.status == "complete", turn
+    # The move ends the turn at once, so the model never echoes the result.
+    assert [call["name"] for call in turn.tool_calls] == [target], turn
+
+    def idle() -> bool | None:
+        messages = session_messages(api, session_id)
+        return not any(m["status"] in OPEN_MESSAGE_STATUSES for m in messages) or None
+
+    wait_for(
+        idle,
+        timeout=TOOL_TIMEOUT,
+        interval=POLL_INTERVAL,
+        message=lambda: f"the handover turn on {target} did not settle",
+    )
+
+
 def test_an_unprofiled_workflow_runs_a_study_to_a_passing_verdict(
     api: httpx.Client, project: dict[str, Any]
 ) -> None:
     ensure_workflow(api, project)
     session_id = create_session(api, project["id"])["id"]
 
-    turn = run_turn(api, session_id, "!skill study", timeout=TOOL_TIMEOUT)
-    assert turn.status == "complete", turn
-    assert tool_result(turn)["loaded"] == "study", turn
+    _move(api, session_id, "study_scope")
 
     for key, (value, why) in SPECS.items():
         entry = json.dumps({"value": value, "why": why})
@@ -80,6 +99,9 @@ def test_an_unprofiled_workflow_runs_a_study_to_a_passing_verdict(
     assert checked["stage"] == "pre-bundle", checked
     assert checked["passed"], checked
 
+    # The specs pass, so the scope step hands over to the bundle step.
+    _move(api, session_id, "study_bundle")
+
     turn = run_turn(api, session_id, f"!bundle\n{BUNDLE}", timeout=TOOL_TIMEOUT)
     assert turn.status == "complete", turn
     assert "[FAIL]" not in turn.text, turn.text
@@ -90,7 +112,14 @@ def test_an_unprofiled_workflow_runs_a_study_to_a_passing_verdict(
 
     turn = run_turn(api, session_id, "!submit", timeout=TOOL_TIMEOUT)
     assert turn.status == "complete", turn
-    assert tool_result(turn)["name"], turn
+    # submit_bundle halts on its run: the turn ends on the notice, not an echo.
+    assert [call["name"] for call in turn.tool_calls] == ["submit_bundle"], turn
+    assert turn.text.startswith("Waiting on "), turn.text
+    listed = api.get("/api/v1/runs/", params={"limit": 500})
+    assert listed.status_code == 200, listed.text
+    (run_id,) = [
+        run["id"] for run in listed.json()["data"] if run["project_id"] == project["id"]
+    ]
 
     last: list[str] = []
 
@@ -119,3 +148,11 @@ def test_an_unprofiled_workflow_runs_a_study_to_a_passing_verdict(
         ),
     )
     assert "Bundle verdict: pass" in verdict, verdict
+
+    # The verdict is in, so the bundle step hands over to the results step.
+    _move(api, session_id, "study_results", json.dumps({"run_id": run_id}))
+
+    turn = run_turn(api, session_id, f"!close {run_id}", timeout=TOOL_TIMEOUT)
+    assert turn.status == "complete", turn
+    assert [call["name"] for call in turn.tool_calls] == ["close_study"], turn
+    assert "[FAIL]" not in turn.text, turn.text

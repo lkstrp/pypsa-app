@@ -13,29 +13,34 @@ from typing import Any, Protocol
 
 from pydantic_ai import Agent, AgentRun
 from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
-from pydantic_ai.messages import ModelMessagesTypeAdapter
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelMessagesTypeAdapter,
+    ModelResponse,
+    TextPart,
+)
 from pydantic_ai.toolsets import CombinedToolset
 from pydantic_ai.usage import UsageLimits
 
 from contextgraph import Autonomous, Graph, Interactive, NodeKind
-from pypsa_app.backend.agent import model, study_tools, telemetry
+from pypsa_app.backend.agent import ask_tools, model, telemetry
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.events import (
     StreamEnd,
     TreeBudgetExceeded,
     stream_nodes,
 )
+from pypsa_app.backend.agent.instructions import received_instructions
 from pypsa_app.backend.agent.loop import (
     failure_message,
     strip_instructions,
     to_history,
 )
+from pypsa_app.backend.agent.next_tools import next_tools
 from pypsa_app.backend.agent.primary import (
     FAMILIES,
     SHARED_INSTRUCTIONS,
     gate,
-    hooks,
-    not_halted,
 )
 from pypsa_app.backend.agent.spawn import NodeBuildError, spawn_tools
 from pypsa_app.backend.agent.tree import TREE, Tree, TreeError
@@ -47,6 +52,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     Failed,
     History,
     NewPart,
+    TextDelta,
     TurnSignal,
 )
 from pypsa_app.backend.settings import settings
@@ -67,10 +73,28 @@ class _StreamClosed(Exception):  # noqa: N818 internal control flow, not an erro
 async def _pump(run: AgentRun[Any, Any], deps: TurnDeps) -> None:
     """Feed the run's events onto the turn queue, then the end sentinel."""
     try:
-        async for event in stream_nodes(run, budget=deps.budget):
+        async for event in stream_nodes(
+            run,
+            budget=deps.budget,
+            stop=lambda: deps.halt is not None or deps.moved is not None,
+        ):
             await deps.events.put(event)
     finally:
         await deps.events.put(StreamEnd.END)
+
+
+def _halt_tail(run: AgentRun[Any, Any], notice: str) -> list[ModelMessage]:
+    """Return the messages that close a halted turn's history.
+
+    The pending request carries the tool returns, which pydantic-ai appends only
+    when the next model request runs. The notice answers it.
+    """
+    tail: list[ModelMessage] = []
+    node = run.next_node
+    if Agent.is_model_request_node(node):
+        tail.append(node.request)
+    tail.append(ModelResponse(parts=[TextPart(content=notice)]))
+    return tail
 
 
 def _budget_message(exc: UsageLimitExceeded) -> str:
@@ -117,7 +141,12 @@ def _build_agent(
         raise NodeBuildError(node_id, msg)
     all_families = families
     families = _families(node_id, node.tools, families, tree)
-    instructions = [prose, *(f.instructions for f in families), *SHARED_INSTRUCTIONS]
+    instructions = [
+        prose,
+        received_instructions,
+        *(f.instructions for f in families),
+        *SHARED_INSTRUCTIONS,
+    ]
     held = [f.toolset.filtered(gate(f.available)) for f in families]
     if node.kind is NodeKind.INTERACTIVE:
         spawning = spawn_tools(graph, node_id, all_families, agents)
@@ -127,16 +156,21 @@ def _build_agent(
                 msg = f"spawn tool {name!r} clashes with a family tool"
                 raise NodeBuildError(node_id, msg)
         held.append(spawning)
+        moving = next_tools(graph, node_id)
+        for name in moving.tools:
+            if name in taken or name in spawning.tools:
+                msg = f"next tool {name!r} clashes with a family or spawn tool"
+                raise NodeBuildError(node_id, msg)
+        held.append(moving)
     elif graph.spawn_edges(node_id):
         msg = "an autonomous node cannot spawn yet"
         raise NodeBuildError(node_id, msg)
-    toolset = CombinedToolset[TurnDeps](held).filtered(not_halted)
+    toolset = CombinedToolset[TurnDeps](held)
     if node.kind is NodeKind.INTERACTIVE:
         return Agent(
             deps_type=TurnDeps,
             instructions=instructions,
-            output_type=[str, study_tools.ASK_OUTPUT],
-            capabilities=[hooks],
+            output_type=[str, ask_tools.ASK_OUTPUT],
             toolsets=[toolset],
         )
     if node.report is None:
@@ -205,10 +239,20 @@ class ModelRunner(StepRunner):
                     and isinstance(result.output, AskPart)
                 ):
                     yield NewPart(result.output)
+                messages = run.new_messages()
+                if result is None and budget_message is None and deps.halt is not None:
+                    notice = TREE.render("halt", reason=deps.halt)
+                    yield TextDelta(notice)
+                    messages = [*messages, *_halt_tail(run, notice)]
+                elif deps.moved is not None and Agent.is_model_request_node(
+                    run.next_node
+                ):
+                    # The pending request carries the Next tool's return.
+                    messages = [*messages, run.next_node.request]
                 # Stored history drops instructions, pydantic-ai sends the current ones.
                 yield History(
                     ModelMessagesTypeAdapter.dump_python(
-                        strip_instructions(run.new_messages()), mode="json"
+                        strip_instructions(messages), mode="json"
                     )
                 )
                 if budget_message is not None:

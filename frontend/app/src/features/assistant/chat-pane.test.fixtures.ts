@@ -116,6 +116,7 @@ export const session = (over: Partial<AgentSession> = {}): AgentSession => ({
   created_at: "2026-08-17T09:00:00Z",
   updated_at: "2026-08-17T09:00:00Z",
   seq: "0",
+  study: false,
   monitors: [],
   messages: [],
   cost: { amount: 0, currency: "EUR", unpriced: [] },

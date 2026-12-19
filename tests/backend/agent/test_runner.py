@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from contextgraph import Graph, NodeKind, load_graph
-from pypsa_app.backend.agent import skills_tools
+from pypsa_app.backend.agent import stage_tools
 from pypsa_app.backend.agent.primary import FAMILIES
 from pypsa_app.backend.agent.runner import (
     ModelRunner,
@@ -28,12 +28,19 @@ def test_runners_hold_the_chat_agent() -> None:
     chat = runner_for("chat")
 
     assert isinstance(chat, ModelRunner)
-    assert set(chat.agents) == {"chat", "diagnosis", "bundle_review"}
+    assert set(chat.agents) == {
+        "chat",
+        "study_scope",
+        "study_bundle",
+        "study_results",
+        "diagnosis",
+        "bundle_review",
+    }
     assert runners()[NodeKind.INTERACTIVE] is chat
 
 
 def test_a_node_gets_its_own_agent_per_kind(tmp_path: Path) -> None:
-    graph = graph_folder(tmp_path, home=("skills",), side=("skills",))
+    graph = graph_folder(tmp_path, home=("stage",), side=("stage",))
 
     built = build_runners(graph)
 
@@ -45,7 +52,7 @@ def test_a_node_gets_its_own_agent_per_kind(tmp_path: Path) -> None:
 
 
 def test_an_unknown_family_names_the_node(tmp_path: Path) -> None:
-    graph = graph_folder(tmp_path, home=("skills", "nonesuch"))
+    graph = graph_folder(tmp_path, home=("stage", "nonesuch"))
 
     with pytest.raises(NodeBuildError, match=r"^node 'home': .*nonesuch"):
         build_runners(graph)
@@ -53,19 +60,21 @@ def test_an_unknown_family_names_the_node(tmp_path: Path) -> None:
 
 def test_two_families_sharing_a_tool_name_the_node(tmp_path: Path) -> None:
     clash = SimpleNamespace(
-        toolset=SimpleNamespace(id="feedback", tools=skills_tools.toolset.tools),
+        toolset=SimpleNamespace(id="feedback", tools=stage_tools.toolset.tools),
     )
     families = tuple(clash if f.toolset.id == "feedback" else f for f in FAMILIES)
-    graph = graph_folder(tmp_path, side=("skills", "feedback"))
+    graph = graph_folder(tmp_path, side=("stage", "feedback"))
 
-    with pytest.raises(NodeBuildError, match=r"^node 'side': .*load_skill"):
+    with pytest.raises(
+        NodeBuildError, match=r"^node 'side': .*(show_on_stage|arrange_stage)"
+    ):
         build_runners(graph, families=families)
 
 
 def test_an_autonomous_node_without_prose_names_the_node(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    graph = graph_folder(tmp_path, home=("skills",), side=("skills",))
+    graph = graph_folder(tmp_path, home=("stage",), side=("stage",))
     monkeypatch.setattr(
         Graph, "prose", lambda self, node_id: None if node_id == "side" else "x"
     )
@@ -76,14 +85,14 @@ def test_an_autonomous_node_without_prose_names_the_node(
 
 def test_a_family_without_tree_text_names_the_node(tmp_path: Path) -> None:
     tree = SimpleNamespace(family_ids=frozenset())
-    graph = graph_folder(tmp_path, home=("skills",))
+    graph = graph_folder(tmp_path, home=("stage",))
 
     with pytest.raises(NodeBuildError, match=r"^node 'home': .*no text"):
         build_runners(graph, tree=tree)
 
 
 def test_a_job_node_has_no_runner_yet(tmp_path: Path) -> None:
-    graph_folder(tmp_path, home=("skills",))
+    graph_folder(tmp_path, home=("stage",))
     (tmp_path / "side.py").write_text(
         "from _reports import Done\nfrom contextgraph import Job\n"
         "node = Job(id='side', report=Done, description='A job.')\n"
@@ -102,7 +111,7 @@ def test_a_build_error_is_a_tree_error() -> None:
 def test_a_family_text_without_a_family_is_refused(tmp_path: Path) -> None:
     ids = frozenset(f.toolset.id for f in FAMILIES)
     tree = SimpleNamespace(family_ids=ids | {"ghost"})
-    graph = graph_folder(tmp_path, home=("skills",))
+    graph = graph_folder(tmp_path, home=("stage",))
 
     with pytest.raises(TreeError, match=r"files without a family \['ghost'\]"):
         build_runners(graph, tree=tree)
@@ -112,25 +121,25 @@ def test_a_family_without_text_is_refused_even_when_no_node_uses_it(
     tmp_path: Path,
 ) -> None:
     orphan = SimpleNamespace(toolset=SimpleNamespace(id="orphan", tools={}))
-    graph = graph_folder(tmp_path, home=("skills",))
+    graph = graph_folder(tmp_path, home=("stage",))
 
     with pytest.raises(TreeError, match=r"families without a file \['orphan'\]"):
         build_runners(graph, families=(*FAMILIES, orphan))
 
 
 def test_an_autonomous_node_with_a_spawn_edge_is_refused(tmp_path: Path) -> None:
-    graph_folder(tmp_path, home=("skills",), side=("skills",))
+    graph_folder(tmp_path, home=("stage",), side=("stage",))
     (tmp_path / "side.py").write_text(
         "from _reports import Done\n"
         "from contextgraph import Autonomous, Spawn\n"
-        "node = Autonomous(id='side', report=Done, tools=('skills',),\n"
+        "node = Autonomous(id='side', report=Done, tools=('stage',),\n"
         "    description='Does a side job.',\n"
         "    spawn=(Spawn('leaf', blocking=False, report=Done),))\n"
     )
     (tmp_path / "leaf.py").write_text(
         "from _reports import Done\n"
         "from contextgraph import Autonomous\n"
-        "node = Autonomous(id='leaf', report=Done, tools=('skills',),\n"
+        "node = Autonomous(id='leaf', report=Done, tools=('stage',),\n"
         "    description='Does a leaf job.')\n"
     )
     (tmp_path / "leaf.md").write_text("Leaf prose.\n")

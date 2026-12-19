@@ -40,15 +40,24 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+SALVAGE_ASK = (
+    "Produce your final structured output now from what you already found, and "
+    "state clearly in it that the investigation was cut short."
+)
 SALVAGE_PROMPT = (
-    "Your request budget is exhausted and you cannot call any more tools. Produce "
-    "your final structured output now from what you already found, and state "
-    "clearly in it that the investigation was cut short."
+    "Your request budget is exhausted and you cannot call any more tools. "
+    + SALVAGE_ASK
 )
 # The wind-down request plus one output-validation retry.
 SALVAGE_REQUEST_LIMIT = 2
 SIDE_REQUEST_LIMIT = 24
 CUT_SHORT = "cut short by the request budget"
+
+
+def _halt_prompt(reason: str) -> str:
+    return f"You are waiting on {reason} and cannot call any more tools. {SALVAGE_ASK}"
+
+
 NOTE_DESCRIPTION = "A short note for the agent, next to the fields."
 _NOTE_CAP = 500  # as long as the engine's failure notes
 
@@ -65,7 +74,7 @@ def _target_families(graph: Graph, target: str, families: Sequence[Any]) -> list
     return [f for f in families if f.toolset.id in ids]
 
 
-def _args_schema(node_id: str, target: str, accepts: type[Fields] | None) -> dict:
+def edge_args_schema(node_id: str, target: str, accepts: type[Fields] | None) -> dict:
     schema: dict[str, Any] = (
         accepts.model_json_schema()
         if accepts is not None
@@ -74,7 +83,7 @@ def _args_schema(node_id: str, target: str, accepts: type[Fields] | None) -> dic
     schema.pop("title", None)
     properties = dict(schema.get("properties", {}))
     if "note" in properties:
-        msg = f"spawn target '{target}' accepts a field named 'note', which is the note"
+        msg = f"target '{target}' accepts a field named 'note', which is the note"
         raise NodeBuildError(node_id, msg)
     properties["note"] = {
         "anyOf": [{"type": "string"}, {"type": "null"}],
@@ -138,7 +147,7 @@ def _tool(
         call,
         name=target,
         description=node.description.strip(),
-        json_schema=_args_schema(node_id, target, node.accepts),
+        json_schema=edge_args_schema(node_id, target, node.accepts),
         takes_ctx=True,
     )
     tool.prepare = prepare
@@ -183,7 +192,7 @@ class _Child:
 
 
 async def _drive(child: _Child) -> None:
-    """Run the child's agent on its brief, salvaging a report if requests run out."""
+    """Run the child's agent on its brief, salvaging a report on a halt or no budget."""
     parent = child.ctx.deps
     assert child.ctx.tool_call_id is not None  # noqa: S101 run_spawn checked it
     tag = Tag(agent=child.target, parent_id=child.ctx.tool_call_id)
@@ -191,6 +200,7 @@ async def _drive(child: _Child) -> None:
     with telemetry.role_span(f"node:{child.target}"):
         async with parent.slots:
             history: list[Any] | None = None
+            prompt = SALVAGE_PROMPT
             try:
                 async with child.agent.iter(
                     child.brief,
@@ -199,8 +209,19 @@ async def _drive(child: _Child) -> None:
                     usage=child.usage,
                     usage_limits=UsageLimits(request_limit=SIDE_REQUEST_LIMIT),
                 ) as run:
-                    async for event in stream_nodes(run, budget=parent.budget, tag=tag):
+                    async for event in stream_nodes(
+                        run,
+                        budget=parent.budget,
+                        tag=tag,
+                        stop=lambda: child.deps.halt is not None,
+                    ):
                         await parent.events.put(event)
+                    if run.result is None and child.deps.halt is not None:
+                        # A halt leaves the request carrying the tool returns unrun.
+                        history = run.all_messages()
+                        if Agent.is_model_request_node(run.next_node):
+                            history.append(run.next_node.request)
+                        prompt = _halt_prompt(child.deps.halt)
             except TreeBudgetExceeded:
                 child.messages = run.all_messages()
                 raise
@@ -217,7 +238,7 @@ async def _drive(child: _Child) -> None:
                 salvage_usage = RunUsage()
                 try:
                     async with salvager.iter(
-                        SALVAGE_PROMPT,
+                        prompt,
                         message_history=history,
                         deps=child.deps,
                         model=built,
@@ -314,7 +335,15 @@ async def run_spawn(  # noqa: PLR0913 the graph, agents and families come with t
 
     child = _Child(
         ctx=ctx,
-        deps=replace(deps, step_id=opened.step_id, halt=None),
+        deps=replace(
+            deps,
+            step_id=opened.step_id,
+            node_id=target,
+            halt=None,
+            moved=None,
+            received={},
+            received_note=None,
+        ),
         agent=agents[target],
         graph=graph,
         target=target,
@@ -355,7 +384,12 @@ async def run_spawn(  # noqa: PLR0913 the graph, agents and families come with t
     # A cancel anywhere before the close commits leaves a cancelled report.
     try:
         error, exhausted = await _run_child(child)
-        report_note = CUT_SHORT if child.partial and error is None else None
+        report_note = None
+        if child.partial and error is None:
+            halt = child.deps.halt
+            report_note = (
+                CUT_SHORT if halt is None else f"cut short while waiting on {halt}"
+            )
         if error is None:
             error = await _run_hooks(child, families, opened.step_id)
         closed = await _close(deps, graph, opened.branch_id, target, close)

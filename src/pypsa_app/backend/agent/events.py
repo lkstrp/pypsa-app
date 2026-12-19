@@ -2,7 +2,7 @@
 
 import enum
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any, get_args
 
@@ -128,8 +128,13 @@ async def stream_nodes(
     *,
     budget: TreeBudget,
     tag: Tag | None = None,
+    stop: Callable[[], bool] | None = None,
 ) -> AsyncIterator[TurnSignal]:
-    """Yield one agent run's text and tool events, tagging tool calls under `tag`."""
+    """Yield one agent run's text and tool events, tagging tool calls under `tag`.
+
+    Returns after the first call-tools node once `stop()` is true, leaving the
+    run's next node unrun.
+    """
     async for node in run:
         if Agent.is_model_request_node(node):
             budget.spend()
@@ -163,3 +168,7 @@ async def stream_nodes(
                         yield tool_result(result, tool_effects)
                         for ref in ref_parts(tool_effects, result.content):
                             yield ref
+            if stop is not None and stop():
+                # Step past the node so `run.next_node` holds the unrun request.
+                await run.next(node)
+                return

@@ -26,7 +26,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.exec import ExecConfig
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.study.edit import check_study
-from pypsa_app.backend.services.study.stage import session_stage, study_stage
+from pypsa_app.backend.services.study.stage import study_stage
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workflows.profile import profile_for_project
 from tests.support.agent import (
@@ -45,6 +45,7 @@ from tests.support.study import (
     FIXTURE_URL,
     GOOD_SPECS,
     settle_all,
+    stage_of,
     study_for,
     study_run,
 )
@@ -96,19 +97,19 @@ def _settle_run(db: Session, run: Run, verdict: str = "pass") -> None:
 
 def test_no_study_is_scoping(db: Session) -> None:
     _, _, session = _session(db)
-    assert session_stage(db, session) == "scoping"
+    assert stage_of(db, session) == "scoping"
 
 
 def test_a_study_without_specs_is_scoping(db: Session) -> None:
     _, _, session = _session(db)
     _study(db, session)
-    assert session_stage(db, session) == "scoping"
+    assert stage_of(db, session) == "scoping"
 
 
 def test_failing_specs_is_scoping(db: Session) -> None:
     _, _, session = _session(db)
     _study(db, session, {"question": {"value": "", "why": "verbatim"}})
-    assert session_stage(db, session) == "scoping"
+    assert stage_of(db, session) == "scoping"
 
 
 def test_valid_specs_missing_a_pre_bundle_key_is_scoping(db: Session) -> None:
@@ -116,7 +117,7 @@ def test_valid_specs_missing_a_pre_bundle_key_is_scoping(db: Session) -> None:
     _study(
         db, session, {k: v for k, v in GOOD_SPECS.items() if k != "emissions_target"}
     )
-    assert session_stage(db, session) == "scoping"
+    assert stage_of(db, session) == "scoping"
 
 
 def test_unprofiled_project_reaches_pre_bundle_on_core_keys_alone(
@@ -124,13 +125,13 @@ def test_unprofiled_project_reaches_pre_bundle_on_core_keys_alone(
 ) -> None:
     _, _, session = _session(db, FIXTURE_URL)
     _study(db, session, CORE_SPECS)
-    assert session_stage(db, session) == "pre-bundle"
+    assert stage_of(db, session) == "pre-bundle"
 
 
 def test_profiled_project_needs_the_profiled_keys_for_pre_bundle(db: Session) -> None:
     _, _, session = _session(db)
     _study(db, session, CORE_SPECS)
-    assert session_stage(db, session) == "scoping"
+    assert stage_of(db, session) == "scoping"
 
 
 def test_a_project_without_a_model_needs_the_core_keys_only(
@@ -138,13 +139,13 @@ def test_a_project_without_a_model_needs_the_core_keys_only(
 ) -> None:
     _, _, session = _session(db, None)
     _study(db, session, CORE_SPECS)
-    assert session_stage(db, session) == "pre-bundle"
+    assert stage_of(db, session) == "pre-bundle"
 
 
 def test_passing_specs_is_pre_bundle(db: Session) -> None:
     _, _, session = _session(db)
     _study(db, session, GOOD_SPECS)
-    assert session_stage(db, session) == "pre-bundle"
+    assert stage_of(db, session) == "pre-bundle"
 
 
 @pytest.mark.parametrize("verdict", ["pass", "fail", "transient", "infra-error"])
@@ -153,7 +154,7 @@ def test_a_settled_verdict_row_is_post_oracle(db: Session, verdict: str) -> None
     study = _study(db, session)
     _settle_run(db, study_run(db, study=study), verdict)
 
-    assert session_stage(db, session) == "post-oracle"
+    assert stage_of(db, session) == "post-oracle"
 
 
 def test_an_unsettled_run_is_not_post_oracle(db: Session) -> None:
@@ -161,7 +162,7 @@ def test_an_unsettled_run_is_not_post_oracle(db: Session) -> None:
     study = _study(db, session, GOOD_SPECS)
     study_run(db, study=study, status=RunStatus.RUNNING)
 
-    assert session_stage(db, session) == "pre-bundle"
+    assert stage_of(db, session) == "pre-bundle"
 
 
 def test_a_completed_run_with_no_verdict_yet_is_not_post_oracle(db: Session) -> None:
@@ -169,7 +170,7 @@ def test_a_completed_run_with_no_verdict_yet_is_not_post_oracle(db: Session) -> 
     study = _study(db, session, GOOD_SPECS)
     study_run(db, study=study, status=RunStatus.COMPLETED)
 
-    assert session_stage(db, session) == "pre-bundle"
+    assert stage_of(db, session) == "pre-bundle"
 
 
 def test_a_newer_unsettled_run_keeps_the_earlier_settled_one(db: Session) -> None:
@@ -178,7 +179,7 @@ def test_a_newer_unsettled_run_keeps_the_earlier_settled_one(db: Session) -> Non
     _settle_run(db, study_run(db, study=study))
     study_run(db, study=study, status=RunStatus.RUNNING)
 
-    assert session_stage(db, session) == "post-oracle"
+    assert stage_of(db, session) == "post-oracle"
 
 
 def test_a_settled_run_of_a_closed_study_does_not_carry_over(db: Session) -> None:
@@ -189,7 +190,7 @@ def test_a_settled_run_of_a_closed_study_does_not_carry_over(db: Session) -> Non
     db.commit()
     _study(db, session)
 
-    assert session_stage(db, session) == "scoping"
+    assert stage_of(db, session) == "scoping"
 
 
 def test_study_stage_takes_the_profile_it_is_given(db: Session) -> None:
@@ -200,7 +201,7 @@ def test_study_stage_takes_the_profile_it_is_given(db: Session) -> None:
     assert study_stage(db, study, None) == "pre-bundle"
 
 
-def test_build_turn_request_carries_the_stage_and_the_specs_block(db: Session) -> None:
+def test_build_turn_request_carries_the_specs_block(db: Session) -> None:
     runtime_settings.write(db, {"agent.llm_api_key": "sk-test"}, actor="test")
     seed_agent_models(db, "default-model")
     _, _, session = _session(db)
@@ -209,7 +210,6 @@ def test_build_turn_request_carries_the_stage_and_the_specs_block(db: Session) -
     request = turn_input_for(db, session)
 
     assert request.project is not None
-    assert request.project.stage == "pre-bundle"
     assert request.project.specs_block is not None
     assert "question:" in request.project.specs_block
     assert "Settled:" in request.project.specs_block
@@ -227,55 +227,56 @@ async def test_a_study_session_walks_through_its_stages(db: Session) -> None:
         default_repo_url="http://repo",
         dryrun_timeout=300,
     )
-    results_tools = {"close_study"}
+    node_of = {
+        "scoping": "study_scope",
+        "pre-bundle": "study_bundle",
+        "post-oracle": "study_results",
+    }
 
-    async def next_turn(*, loaded: bool = True) -> tuple[str, set[str], str]:
-        """Stage, visible tools and project instructions of the next turn."""
-        request = turn_input_for(db, session, skills=["study"] if loaded else [])
+    async def next_turn(*, chat: bool = False) -> tuple[str, set[str], str]:
+        """Stage, then the visible tools and instructions of the stage's node."""
+        request = turn_input_for(db, session)
         assert request.project is not None
         deps = bare_deps(
             project=request.project,
             exec=local_exec(exec_config),
-            skills=set(request.skills),
         )
-        names = await tool_names(deps)
-        text = await instructions_text(deps)
-        return str(request.project.stage), names, text
+        stage = stage_of(db, session)
+        node_id = "chat" if chat else node_of[stage]
+        names = await tool_names(deps, node_id)
+        text = await instructions_text(deps, node_id)
+        return stage, names, text
 
     stage, names, text = await next_turn()
     assert stage == "scoping"
-    assert not {"submit_bundle", *results_tools} & names
-    assert "at the scoping stage" in text
+    assert "settle_spec" in names
+    assert not names & {"submit_bundle", "close_study"}
     assert TREE.render("study-specs", specs=turn_input_specs(db, session)) in text
 
     settle_all(db, study, GOOD_SPECS)
     stage, names, text = await next_turn()
     assert stage == "pre-bundle"
     assert "submit_bundle" in names
-    assert not results_tools & names
-    assert "at the pre-bundle stage" in text
+    assert "close_study" not in names
     assert check_study(db, session).stage == "pre-bundle"
 
     run = study_run(db, study=study, status=RunStatus.RUNNING)
-    stage, names, _ = await next_turn()
+    stage, _names, _ = await next_turn()
     assert stage == "pre-bundle"
-    assert not results_tools & names
 
     _settle_run(db, run, "fail")
     stage, names, text = await next_turn()
     assert stage == "post-oracle"
-    assert {"submit_bundle", *results_tools} <= names
-    assert "at the post-oracle stage" in text
+    assert {"submit_bundle", "close_study"} <= names
     assert check_study(db, session).stage == "post-oracle"
 
-    stage, names, text = await next_turn(loaded=False)
+    stage, names, text = await next_turn(chat=True)
     assert "close_study" not in names
-    assert "study is at the" not in text
     assert "The study's specs" not in text
 
 
 def turn_input_specs(db: Session, session: AgentSession) -> str:
-    request = turn_input_for(db, session, skills=["study"])
+    request = turn_input_for(db, session)
     assert request.project is not None
     assert request.project.specs_block is not None
     return request.project.specs_block

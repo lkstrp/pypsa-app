@@ -30,7 +30,7 @@ async def test_a_case_returns_its_declared_expectations(console_app: Client) -> 
     assert body["kind"] == "concept"
     assert body["tier"] == "capability"
     assert body["expect"] == {"stage": "scoping"}
-    assert body["must_not"] == ["tool:load_skill:study"]
+    assert body["must_not"] == ["tool:study_scope"]
     assert body["opener"]
     assert body["history"] == []
     assert body["tree"] is None

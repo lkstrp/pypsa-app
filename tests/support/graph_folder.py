@@ -13,6 +13,7 @@ HOME = (
     "from _reports import Done\n"
     "from contextgraph import Interactive, Next, Spawn\n"
     "node = Interactive(id='home', entry=True, next=(Next('home'),),\n"
+    "    description='Stay home.',\n"
     "    tools={tools!r},\n"
     "    spawn=(Spawn('side', blocking=False, report=Done),))\n"
 )

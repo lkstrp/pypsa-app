@@ -37,6 +37,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.session_events import TextDeltaFrame
 from pypsa_app.backend.services.assistant import monitors as monitors_module
+from pypsa_app.backend.services.assistant.graph import chat_engine, current_step
 from pypsa_app.backend.services.assistant.session_log import publish
 from pypsa_app.backend.services.assistant.session_view import message_frame
 from pypsa_app.backend.services.assistant.turn_input import build_turn_input
@@ -198,7 +199,7 @@ def test_update_other_users_session_is_404(
     assert r.status_code == 404
 
 
-def test_new_session_has_no_skills_and_no_switching_fields(
+def test_new_session_is_not_in_a_study_and_has_no_switching_fields(
     agent_client, db: Session
 ) -> None:
     project = _add_project(db, _caller(db))
@@ -209,9 +210,7 @@ def test_new_session_has_no_skills_and_no_switching_fields(
     assert r.status_code == 200, r.text
     assert "agent_options" not in r.json()
     assert "active_agent" not in r.json()
-    row = db.get(AgentSession, uuid.UUID(session_id))
-    assert row is not None
-    assert row.skills == []
+    assert r.json()["study"] is False
 
 
 def test_session_view_carries_the_cost_of_its_messages(
@@ -1072,7 +1071,7 @@ def _post_with_topic(agent_client, project: Project, topic: str | None):
     return agent_client.post(f"{AGENT_PREFIX}/sessions/", json=body)
 
 
-def test_a_session_created_with_a_topic_opens_a_study_with_the_card(
+def test_a_session_created_with_a_topic_starts_on_study_scope_with_no_study_row(
     agent_client, db: Session
 ) -> None:
     settings_override(
@@ -1083,15 +1082,12 @@ def test_a_session_created_with_a_topic_opens_a_study_with_the_card(
     r = _post_with_topic(agent_client, project, "alpha")
 
     assert r.status_code == 201
-    assert r.json()["skills"] == ["study"]
-    study = db.scalar(
-        select(Study).where(Study.session_id == uuid.UUID(r.json()["id"]))
-    )
-    assert study.specs["topic_card"]["value"] == "alpha"
-    assert study.specs["topic_card"]["why"] == (
-        "The user picked the Onshore wind expansion topic on the new-chat screen."
-    )
-    assert set(study.specs["topic_card"]) == {"value", "why"}
+    assert r.json()["study"] is True
+    session_id = uuid.UUID(r.json()["id"])
+    step = chat_engine(db).open(str(session_id)).step(current_step(db, session_id))
+    assert step.node_id == "study_scope"
+    assert step.received.fields["topic"] == "alpha"
+    assert db.scalar(select(func.count()).select_from(Study)) == 0
 
 
 def test_a_general_topic_no_model_covers_still_opens_a_study(
@@ -1105,7 +1101,8 @@ def test_a_general_topic_no_model_covers_still_opens_a_study(
     r = _post_with_topic(agent_client, project, "beta")
 
     assert r.status_code == 201
-    assert r.json()["skills"] == ["study"]
+    assert r.json()["study"] is True
+    assert db.scalar(select(func.count()).select_from(Study)) == 0
 
 
 def test_an_unknown_topic_is_422_and_persists_nothing(
@@ -1133,7 +1130,7 @@ def test_a_session_without_a_topic_has_no_study(agent_client, db: Session) -> No
     r = _post_with_topic(agent_client, project, None)
 
     assert r.status_code == 201
-    assert r.json()["skills"] == []
+    assert r.json()["study"] is False
     assert db.scalar(select(func.count()).select_from(Study)) == 0
 
 
@@ -1190,7 +1187,7 @@ def test_a_blank_second_message_on_a_topic_session_is_422(
     assert _post_blank(agent_client, session_id).status_code == 422
 
 
-def test_a_skill_in_the_message_body_loads_nothing(agent_client, db: Session) -> None:
+def test_a_skill_in_the_message_body_changes_nothing(agent_client, db: Session) -> None:
     project = _add_project(db, _caller(db))
     session_id = _create_session(agent_client, str(project.id))
 
@@ -1201,7 +1198,8 @@ def test_a_skill_in_the_message_body_loads_nothing(agent_client, db: Session) ->
 
     assert r.status_code == 200
     assert (
-        agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}").json()["skills"] == []
+        agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}").json()["study"]
+        is False
     )
 
 
@@ -1619,6 +1617,24 @@ def test_fork_gets_a_fresh_document_and_its_copied_rows_carry_its_step(
     assert [step["node_id"] for step in steps.values()] == ["chat"]
     assert list(steps) == ["s1"]
     assert {m.step_id for m in _forked_rows(db, body)} == {"s1"}
+
+
+def test_a_fork_mid_study_starts_on_the_study_step(agent_client, db: Session) -> None:
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
+    project = _add_project(db, _caller(db))
+    sid = _post_with_topic(agent_client, project, "alpha").json()["id"]
+    first = _seed_reply(db, sid, "user", "one", seconds=0)
+    reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
+
+    body = _fork(agent_client, sid, reply.id).json()
+
+    fork_id = uuid.UUID(body["session"]["id"])
+    step = chat_engine(db).open(str(fork_id)).step(current_step(db, fork_id))
+    assert step.node_id == "study_scope"
+    assert step.received.fields["topic"] == "alpha"
+    assert agent_client.get(f"{AGENT_PREFIX}/sessions/{fork_id}").json()["study"]
 
 
 def test_a_fork_keeps_the_parents_model_overrides(agent_client, db: Session) -> None:

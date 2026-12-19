@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import JsonValue, TypeAdapter, ValidationError
 
 from knowledge import Knowledge, Policy, registry_root
 from pypsa_app.backend.errors import (
@@ -35,7 +35,11 @@ from pypsa_app.backend.services.assistant.exec_view import (
     backends_payload,
     exec_payload,
 )
-from pypsa_app.backend.services.assistant.graph import chat_engine, chat_graph
+from pypsa_app.backend.services.assistant.graph import (
+    chat_engine,
+    chat_graph,
+    is_study_node,
+)
 from pypsa_app.backend.services.assistant.graph_store import MessageThreads
 from pypsa_app.backend.services.assistant.history import build_history
 from pypsa_app.backend.services.assistant.resume import monitor_context
@@ -49,7 +53,6 @@ from pypsa_app.backend.services.llm import (
 )
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.specs import specs_block
-from pypsa_app.backend.services.study.stage import session_stage
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import has_workflow, project_dir
 from pypsa_app.backend.workflows.profile import knowledge_for, profile_for_project
@@ -75,11 +78,12 @@ class TurnInput:
     message_id: uuid.UUID
     step_id: str
     node_id: str
+    received: dict[str, JsonValue]
+    received_note: str | None
     user_id: uuid.UUID
     project_id: uuid.UUID
     prompt: str
     history: list[HistoryEntry]
-    skills: tuple[str, ...]
     monitors: MonitorContext
     model: ModelConfig
     exec: ExecConfig | None
@@ -91,7 +95,7 @@ class TurnInput:
     feedback_enabled: bool
     timeout: float
     title: TitlePlan | None
-    # The parts already on the row (resume and skill chips), seeding the sink.
+    # The parts already on the row (resume chips), seeding the sink.
     parts: tuple[MessagePart, ...]
     view: TurnView
 
@@ -162,19 +166,21 @@ def build_turn_input(
     exec_config = exec_payload()
     study = open_study_of(db, session.id)
     step_id = message.step_id
-    node_id = chat_engine(db).open(str(session.id)).step(step_id).node_id
+    step = chat_engine(db).open(str(session.id)).step(step_id)
+    node_id = step.node_id
     return TurnInput(
         session_id=session.id,
         message_id=message.id,
         step_id=step_id,
         node_id=node_id,
+        received=dict(step.received.fields),
+        received_note=step.received.note,
         user_id=session.user_id,
         project_id=session.project_id,
         prompt=prompt_text(prompt_row) if prompt_row is not None else "",
         history=_HISTORY.validate_python(
             build_history(MessageThreads(db).rows(str(session.id), step_id))
         ),
-        skills=tuple(session.skills),
         monitors=MonitorContext.model_validate(
             monitor_context(db, session, delivered_message_id=message.prompt_id)
         ),
@@ -187,10 +193,10 @@ def build_turn_input(
                 "model_id": project.model_id if project is not None else None,
                 "workdir": str(project_dir(project)) if project is not None else "",
                 "networks": networks,
-                "stage": session_stage(db, session),
+                # A study step's first turn runs before any write opens the row.
                 "specs_block": (
-                    specs_block(study.specs or {}, profile)
-                    if study is not None
+                    specs_block((study.specs if study else None) or {}, profile)
+                    if study is not None or is_study_node(node_id)
                     else None
                 ),
             }

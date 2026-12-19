@@ -338,7 +338,6 @@ def upgrade() -> None:
         ),
         sa.Column("title_set_at", sa.TIMESTAMP(), nullable=True),
         sa.Column("model_overrides", sa.JSON(), nullable=False),
-        sa.Column("skills", sa.JSON(), nullable=False),
         sa.Column("graph_state", sa.JSON(), nullable=True),
         sa.Column(
             "created_at",

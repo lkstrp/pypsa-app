@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.api.routes.agent import router as agent_router
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import AgentMessage, AgentSession
+from pypsa_app.backend.services.assistant.graph import chat_engine
 from pypsa_app.backend.services.assistant.graph_store import MessageThreads
 from pypsa_app.backend.services.assistant.history import build_history
 from pypsa_app.backend.services.assistant.turn_open import open_regenerate_turn
@@ -215,6 +216,21 @@ def test_regenerate_while_a_row_is_open_is_refused(
 
     assert _regenerate(client, session_id, reply.id).status_code == 409
     assert _activate(client, session_id, reply.id, 1).status_code == 409
+
+
+def test_regenerating_a_reply_on_a_closed_step_is_refused(
+    client: TestClient, db: Session, specs: list
+) -> None:
+    session_id = _chat(client, db)
+    _, reply = _pair(db, session_id)
+    chat_engine(db).open(session_id).take_next("s1", "study_scope", {})
+    db.commit()
+
+    r = _regenerate(client, session_id, reply.id)
+
+    assert r.status_code == 409
+    assert "moved on" in r.json()["detail"]
+    assert specs == []
 
 
 def test_regenerating_a_frozen_reply_is_refused(

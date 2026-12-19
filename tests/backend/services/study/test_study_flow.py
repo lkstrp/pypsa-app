@@ -4,7 +4,6 @@ post-oracle, close, reload. SQLite, no run executes."""
 from __future__ import annotations
 
 import os
-from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -18,22 +17,17 @@ from pypsa_app.backend.models import (
     Study,
     StudyRun,
     User,
-    utcnow,
 )
 from pypsa_app.backend.schemas.study import Bundle
-from pypsa_app.backend.services.assistant.skills import (
-    close_study_for_run,
-    record_loads,
-)
 from pypsa_app.backend.services.runs.status import transition
+from pypsa_app.backend.services.study.close import close_study_for_run
 from pypsa_app.backend.services.study.edit import (
     check_study,
     settle_spec,
     write_bundle,
 )
 from pypsa_app.backend.services.study.gate import gate
-from pypsa_app.backend.services.study.lifecycle import open_study_of
-from pypsa_app.backend.services.study.stage import session_stage
+from pypsa_app.backend.services.study.lifecycle import open_study, open_study_of
 from pypsa_app.backend.services.study.submit import submit_bundle
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.jobs import drain_jobs
@@ -49,12 +43,12 @@ from tests.support.study import (
     local_git_repo,
     registered_project,
     settle_all,
+    stage_of,
     study_for,
 )
 from tests.support.users import editor_access
 
 if TYPE_CHECKING:
-    import uuid
     from pathlib import Path
 
     from sqlalchemy.orm import Session
@@ -103,33 +97,23 @@ def _session(
     return user, project, session
 
 
-def _load_study(
-    db: Session, session_id: uuid.UUID, *, started: timedelta = timedelta(seconds=-5)
-) -> None:
-    """The model's `load_skill study`, as the turn records it."""
-    parts = [
-        {
-            "type": "tool-call",
-            "name": "load_skill",
-            "args": {"skill": "study"},
-            "summary": "{}",
-        }
-    ]
-    record_loads(db, session_id, parts, utcnow() + started)
+def _open_study(db: Session, session: AgentSession) -> None:
+    """The study row the first settled spec or submission opens."""
+    open_study(db, session)
     db.commit()
 
 
-async def test_an_unprofiled_study_walks_from_load_to_close_and_reload(
+async def test_an_unprofiled_study_walks_from_open_to_close_and_reopen(
     db: Session, tmp_path: Path, pixi: None
 ) -> None:
     user, project, session = _session(db, tmp_path, FIXTURE_URL)
     access = editor_access(project, user)
 
-    _load_study(db, session.id)
+    _open_study(db, session)
     study = open_study_of(db, session.id)
     assert study is not None
     assert study.specs in (None, {})
-    assert session_stage(db, session) == "scoping"
+    assert stage_of(db, session) == "scoping"
 
     for key, entry in CORE_SPECS.items():
         settle_spec(db, access, session, key, entry["value"], entry["why"])
@@ -166,7 +150,7 @@ async def test_an_unprofiled_study_walks_from_load_to_close_and_reload(
     row = db.get(StudyRun, run.id)
     assert row.verdict == "pass"
     assert [f["code"] for f in row.findings] == ["no-network-declared"]
-    assert session_stage(db, session) == "post-oracle"
+    assert stage_of(db, session) == "post-oracle"
 
     # The verify path names the workflow's file; no record beside it refuses.
     solved = "results/r/networks/solved_2030.nc"
@@ -187,10 +171,9 @@ async def test_an_unprofiled_study_walks_from_load_to_close_and_reload(
     closed = db.get(Study, study.id)
     assert closed.result_run_id == run.id
     assert closed.closed_at is not None
-    assert db.get(AgentSession, session.id).skills == []
 
-    # Reload: a fresh study with empty specs, the closed one untouched.
-    _load_study(db, session.id, started=timedelta(seconds=5))
+    # Reopen: a fresh study with empty specs, the closed one untouched.
+    _open_study(db, session)
     fresh = open_study_of(db, session.id)
     assert fresh is not None
     assert fresh.id != study.id

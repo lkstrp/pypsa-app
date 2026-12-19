@@ -81,7 +81,7 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.migrations", "verify_schema"): 1,
     ("pypsa_app.backend.observability.health", "PROBE_TIMEOUT"): 1,
     ("pypsa_app.backend.services.assistant.monitors", "clone_state"): 1,
-    ("pypsa_app.backend.services.assistant.fork", "start_document"): 1,
+    ("pypsa_app.backend.services.assistant.fork", "fork_document"): 1,
     ("pypsa_app.backend.services.assistant.resume", "open_spec"): 1,
     ("pypsa_app.backend.services.assistant.resume", "outcome_text"): 1,
     ("pypsa_app.backend.services.assistant.resume", "pending_wakes"): 1,

@@ -26,6 +26,7 @@ from sqlalchemy import select
 
 from contextgraph import Engine, InMemoryStore, NodeKind, Outcome, load_graph
 from pypsa_app.backend.agent import effects, spawn
+from pypsa_app.backend.agent.deps import halt_turn
 from pypsa_app.backend.agent.events import TreeBudget
 from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.agent.runner import ModelRunner, build_runners
@@ -78,6 +79,8 @@ class Probe:
         self.hook_holds = False
         self.in_hook = asyncio.Event()
         self.in_report: Callable[[], None] | None = None
+        self.halts = False
+        self.looks = 0
 
 
 PROBE = Probe()
@@ -91,7 +94,9 @@ def probe() -> Probe:
 
 
 async def look(ctx: RunContext[Any], where: str) -> str:
-    del ctx
+    PROBE.looks += 1
+    if PROBE.halts:
+        halt_turn(ctx.deps, "the clone")
     PROBE.inside += 1
     PROBE.peak = max(PROBE.peak, PROBE.inside)
     PROBE.entered.set()
@@ -148,7 +153,7 @@ def _returns(messages: list[ModelMessage]) -> int:
 
 def _winding_down(messages: list[ModelMessage]) -> bool:
     return any(
-        isinstance(p, UserPromptPart) and p.content == spawn.SALVAGE_PROMPT
+        isinstance(p, UserPromptPart) and spawn.SALVAGE_ASK in str(p.content)
         for m in messages
         for p in m.parts
     )
@@ -355,6 +360,22 @@ async def test_the_request_limit_leads_to_a_salvaged_report(
     (report,) = world.engine_session().step("s1").reports
     assert report.outcome is Outcome.DONE
     assert report.note == "cut short by the request budget"
+    assert report.fields["answer"] == "partial"
+    assert [partial for _, partial in PROBE.hooked] == [True]
+
+
+async def test_a_halt_in_the_child_salvages_its_report_at_once(
+    world: World,
+) -> None:
+    PROBE.helper = "loop"
+    PROBE.halts = True
+
+    await world.run()
+
+    assert PROBE.looks == 1
+    (report,) = world.engine_session().step("s1").reports
+    assert report.outcome is Outcome.DONE
+    assert report.note == "cut short while waiting on the clone"
     assert report.fields["answer"] == "partial"
     assert [partial for _, partial in PROBE.hooked] == [True]
 

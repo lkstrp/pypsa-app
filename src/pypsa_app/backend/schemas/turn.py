@@ -5,7 +5,6 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from pypsa_app.backend.schemas.exec import ExecProject
-from pypsa_app.backend.schemas.study import Stage
 
 type Outcome = Literal["complete", "error", "cancelled", "interrupted"]
 
@@ -51,9 +50,6 @@ class ProjectDirInfo(ExecProject):
     workflow_url: str | None = None
     # The registry model the project is bound to, `None` for an unbound project.
     model_id: str | None = None
-    # The study stage at turn open (a snapshot); None where no session backs
-    # the payload (figure and report jobs).
-    stage: Stage | None = None
     # The open study's key vocabulary and settled specs, None without one.
     specs_block: str | None = None
 

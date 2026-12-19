@@ -16,7 +16,8 @@ from dataclasses import dataclass, replace
 import pytest
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
-from pypsa_app.backend.agent import primary, study_tools
+from pypsa_app.backend.agent import primary
+from pypsa_app.backend.agent.instructions import received_instructions
 from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.agent.runner import turn_events
 from pypsa_app.backend.schemas.agent import MonitorResponse
@@ -36,7 +37,13 @@ from tests.backend.agent.loop.helpers import (
     _exec_request,
     tool_defs,
 )
-from tests.support.agent import chat_agent, chat_prose, of, run_context
+from tests.support.agent import (
+    chat_prose,
+    node_agent,
+    node_prose,
+    of,
+    run_context,
+)
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_services import STARTED, stub_service
 from tests.support.knowledge import fixture_knowledge
@@ -48,20 +55,6 @@ _FAMILY_LABELS = {
 # Event -> the diff keys it may produce between the request before it and the
 # request after it. `None` (no event) allows nothing.
 ALLOWED: dict[str, frozenset[str]] = {
-    # The study family joins: its tools and text, the skill body and the study
-    # part, and the `bundle_review` spawn tool, which needs study.
-    "load_skill(study)": frozenset(
-        {
-            *(f"+tool:{name}" for name in study_tools.toolset.tools),
-            "+tool:bundle_review",
-            "+instr:family:study",
-            "+instr:skill_instructions",
-            "+instr:study_instructions",
-        }
-    ),
-    # A halt strips every function tool and `ask`, and adds the halt line.
-    # `-tool:*` means every function tool is gone, not some of them.
-    "halt": frozenset({"-tool:*", "-out:ask", "+instr:halt_instructions"}),
     # A clone arms a monitor mid-turn, so the monitor part appears or grows.
     # The project part stays: `deps.project` is the turn's snapshot.
     "clone_workflow": frozenset(
@@ -137,26 +130,28 @@ def assert_prefix_change(
     return keys
 
 
-def _chat_instructions() -> list:
-    """The `chat` agent's instruction sources, in the order it sends them."""
-    sources = chat_agent()._instructions
+def _chat_instructions(node_id: str = "chat") -> list:
+    """The node agent's instruction sources, in the order it sends them."""
+    sources = node_agent(node_id)._instructions
     return [getattr(source, "instruction", source) for source in sources]
 
 
-async def _labelled_instructions(deps, info: AgentInfo) -> tuple[tuple[str, str], ...]:
-    """The `chat` agent's instructions evaluated on the turn's deps, each part labelled,
+async def _labelled_instructions(
+    deps, info: AgentInfo, node_id: str
+) -> tuple[tuple[str, str], ...]:
+    """The node agent's instructions evaluated on the turn's deps, each part labelled,
     checked against the parts pydantic-ai hands the model."""
     ctx = run_context(deps)
     parts: list[tuple[str, str]] = []
-    for render in _chat_instructions():
+    for render in _chat_instructions(node_id):
         content = render(ctx) if callable(render) else render
         if inspect.isawaitable(content):
             content = await content
         if not content:
             continue
         label = (
-            "node:chat"
-            if render == chat_prose()
+            f"node:{node_id}"
+            if render == node_prose(node_id)
             else _FAMILY_LABELS.get(
                 id(render), getattr(render, "__name__", repr(render))
             )
@@ -185,7 +180,7 @@ async def record_turn(
             Prefix(
                 function_tools=tuple(tool_defs(info.function_tools)),
                 output_tools=tuple(tool_defs(info.output_tools)),
-                instructions=await _labelled_instructions(deps, info),
+                instructions=await _labelled_instructions(deps, info, turn.node_id),
                 text=info.instructions or "",
             )
         )
@@ -204,44 +199,27 @@ async def record_turn(
     return prefixes
 
 
-def _knowledge_turn(skills: list[str] | None = None) -> TurnInput:
-    return replace(_exec_request(skills=skills), knowledge=fixture_knowledge())
+def _knowledge_turn(node_id: str = "chat") -> TurnInput:
+    return replace(_exec_request(node_id=node_id), knowledge=fixture_knowledge())
 
 
 LIST_TOPICS: Step = ("list_topics", {})
 READ_CARD: Step = ("get_topic_card", {"topic_id": "alpha"})
 
 
-@pytest.mark.parametrize("skills", [None, ["study"]], ids=["light", "study"])
+@pytest.mark.parametrize(
+    "node_id", ["chat", "study_scope", "study_bundle", "study_results"]
+)
 async def test_an_ordinary_turn_sends_one_prefix(
-    monkeypatch: pytest.MonkeyPatch, skills: list[str] | None
+    monkeypatch: pytest.MonkeyPatch, node_id: str
 ) -> None:
     prefixes = await record_turn(
-        monkeypatch, _knowledge_turn(skills), [LIST_TOPICS, READ_CARD, "Done."]
+        monkeypatch, _knowledge_turn(node_id), [LIST_TOPICS, READ_CARD, "Done."]
     )
 
     for j in range(1, len(prefixes)):
         assert_prefix_change(prefixes, j - 1, j)
         assert prefixes[j].text == prefixes[0].text
-
-
-async def test_a_skill_load_moves_only_the_study_parts_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    load = ("load_skill", {"skill": "study"})
-    prefixes = await record_turn(
-        monkeypatch, _knowledge_turn(), [LIST_TOPICS, load, READ_CARD, "Done."]
-    )
-
-    assert_prefix_change(prefixes, 0, 1)
-    keys = assert_prefix_change(prefixes, 1, 2, "load_skill(study)")
-    assert_prefix_change(prefixes, 2, 3)
-    assert {
-        "+instr:skill_instructions",
-        "+tool:settle_spec",
-        "+tool:submit_bundle",
-        "+tool:check_study",
-    } <= keys
 
 
 def _stub_run_config(monkeypatch: pytest.MonkeyPatch) -> Step:
@@ -264,19 +242,14 @@ def _stub_monitor(monkeypatch: pytest.MonkeyPatch) -> Step:
 
 
 @pytest.mark.parametrize("halting", [_stub_run_config, _stub_monitor])
-async def test_a_halt_strips_the_tools_and_adds_only_the_halt_line(
+async def test_a_halt_ends_the_turn_before_another_request(
     monkeypatch: pytest.MonkeyPatch, halting
 ) -> None:
     call = halting(monkeypatch)
-    prefixes = await record_turn(
-        monkeypatch, _knowledge_turn(), [LIST_TOPICS, call, "Dispatched."]
-    )
+    prefixes = await record_turn(monkeypatch, _knowledge_turn(), [LIST_TOPICS, call])
 
     assert_prefix_change(prefixes, 0, 1)
-    keys = assert_prefix_change(prefixes, 1, 2, "halt")
-    assert prefixes[2].function_tools == ()
-    assert "ask" not in {t[0] for t in prefixes[2].output_tools}
-    assert "+instr:halt_instructions" in keys
+    assert len(prefixes) == 2
 
 
 async def test_a_clone_moves_only_the_monitor_part(
@@ -309,6 +282,7 @@ def test_chat_instructions_are_the_prose_then_families_then_the_shared_tail() ->
     chat_tools = chat_graph().node("chat").tools
     expected = [
         chat_prose(),
+        received_instructions,
         *(f.instructions for f in primary.FAMILIES if f.toolset.id in chat_tools),
         *primary.SHARED_INSTRUCTIONS,
     ]

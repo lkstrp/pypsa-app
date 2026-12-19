@@ -4,8 +4,7 @@
 A file that breaks a rule raises `TreeError` naming the file and the rule.
 
 Layout under the root: `families/<id>.md` with an
-optional `<id>.off.md`, `skills/<name>/SKILL.md` and
-`fragments/<name>.md`.
+optional `<id>.off.md` and `fragments/<name>.md`.
 """
 
 import string
@@ -13,26 +12,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
-
-import yaml
-from pydantic import BaseModel, ValidationError
 
 from pypsa_app.backend.errors import TreeError
-from pypsa_app.backend.schemas.agent import LOAD_TOOL_NAME, SKILL_NAMES
 
 CONTEXT_ROOT = Path(__file__).parent / "context"
-
-
-class SkillSpec(BaseModel, frozen=True):
-    """One parsed `skills/<name>/SKILL.md` capability."""
-
-    name: str
-    description: str
-    license: str | None = None
-    compatibility: str | None = None
-    metadata: dict[str, str] = {}
-    body: str
 
 
 @dataclass(frozen=True)
@@ -41,18 +24,12 @@ class Tree:
 
     families: Mapping[str, str]
     family_offs: Mapping[str, str]
-    skills: tuple[SkillSpec, ...]
     fragments: Mapping[str, str]
 
     @property
     def family_ids(self) -> frozenset[str]:
         """The id of every family with a text."""
         return frozenset(self.families)
-
-    @property
-    def skill_names(self) -> frozenset[str]:
-        """The name of every skill."""
-        return frozenset(skill.name for skill in self.skills)
 
     @property
     def fragment_names(self) -> frozenset[str]:
@@ -71,14 +48,6 @@ class Tree:
         """Return the family's off text, or `None` when it has none."""
         return self.family_offs.get(id)
 
-    def skill(self, name: str) -> SkillSpec:
-        """Return the named skill. Raises `TreeError` for an unknown name."""
-        for spec in self.skills:
-            if spec.name == name:
-                return spec
-        msg = f"no skill named {name!r}"
-        raise TreeError(msg)
-
     def render(self, fragment: str, **values: str) -> str:
         """`fragment`'s text with `$placeholder` values substituted.
 
@@ -94,69 +63,6 @@ class Tree:
         except KeyError as exc:
             msg = f"fragment {fragment!r} is missing a value for {exc}"
             raise TreeError(msg) from exc
-
-
-class _RawSkillFrontmatter(BaseModel, extra="forbid"):
-    """The unvalidated shape of a `skills/<name>/SKILL.md` frontmatter block."""
-
-    name: str
-    description: str
-    license: str | None = None
-    compatibility: str | None = None
-    metadata: dict[str, str] | None = None
-
-
-def _split_frontmatter(text: str, path: Path) -> tuple[dict[str, Any], str]:
-    """Split `text` into its frontmatter mapping and body."""
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
-        msg = f"{path}: missing frontmatter (no opening --- line)"
-        raise TreeError(msg)
-    end = next(
-        (i for i, line in enumerate(lines[1:], start=1) if line.strip() == "---"),
-        None,
-    )
-    if end is None:
-        msg = f"{path}: missing frontmatter (no closing --- line)"
-        raise TreeError(msg)
-    try:
-        raw = yaml.safe_load("".join(lines[1:end]))
-    except yaml.YAMLError as exc:
-        msg = f"{path}: frontmatter is not valid YAML: {exc}"
-        raise TreeError(msg) from exc
-    if not isinstance(raw, dict):
-        msg = f"{path}: frontmatter must be a YAML mapping"
-        raise TreeError(msg)
-    body = "".join(lines[end + 1 :]).lstrip("\n")
-    return raw, body
-
-
-def _load_skill(skill_dir: Path) -> SkillSpec:
-    """Parse and validate one `skills/<name>/SKILL.md` file."""
-    path = skill_dir / "SKILL.md"
-    raw, body = _split_frontmatter(path.read_text(encoding="utf-8"), path)
-    try:
-        parsed = _RawSkillFrontmatter.model_validate(raw)
-    except ValidationError as exc:
-        msg = f"{path}: invalid skill frontmatter: {exc}"
-        raise TreeError(msg) from exc
-    if parsed.name != skill_dir.name:
-        msg = (
-            f"{path}: name {parsed.name!r} does not match "
-            f"the directory name {skill_dir.name!r}"
-        )
-        raise TreeError(msg)
-    if parsed.name == LOAD_TOOL_NAME:
-        msg = f"{path}: a skill cannot be named {LOAD_TOOL_NAME!r}"
-        raise TreeError(msg)
-    return SkillSpec(
-        name=parsed.name,
-        description=parsed.description,
-        license=parsed.license,
-        compatibility=parsed.compatibility,
-        metadata=parsed.metadata or {},
-        body=body,
-    )
 
 
 def _load_fragments(fragments_dir: Path) -> dict[str, str]:
@@ -205,40 +111,11 @@ def load_tree(root: Path) -> Tree:
     """
     families, family_offs = _load_families(root / "families")
 
-    skills_dir = root / "skills"
-    skill_dirs: list[Path] = []
-    if skills_dir.is_dir():
-        for skill_dir in sorted(skills_dir.iterdir()):
-            if not skill_dir.is_dir():
-                continue
-            if not (skill_dir / "SKILL.md").is_file():
-                msg = f"{skill_dir}: missing SKILL.md"
-                raise TreeError(msg)
-            skill_dirs.append(skill_dir)
-    skills = [_load_skill(skill_dir) for skill_dir in skill_dirs]
-
     return Tree(
         families=MappingProxyType(families),
         family_offs=MappingProxyType(family_offs),
-        skills=tuple(skills),
         fragments=MappingProxyType(_load_fragments(root / "fragments")),
     )
 
 
 TREE: Tree = load_tree(CONTEXT_ROOT)
-
-
-def check_skill_names(tree: Tree) -> None:
-    """Raise RuntimeError when the tree's skills differ from the contract's."""
-    if tree.skill_names == SKILL_NAMES:
-        return
-    missing = sorted(SKILL_NAMES - tree.skill_names)
-    extra = sorted(tree.skill_names - SKILL_NAMES)
-    msg = (
-        "the context tree's skills differ from schemas.agent.SKILL_NAMES: "
-        f"missing from the tree {missing}, not in SKILL_NAMES {extra}"
-    )
-    raise RuntimeError(msg)
-
-
-check_skill_names(TREE)

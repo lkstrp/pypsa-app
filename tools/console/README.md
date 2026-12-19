@@ -237,8 +237,8 @@ One YAML file per kind under `console/evals/personas/`, read in kind order:
 
 Every persona has a `situation`, an `opener`, `hidden_details` it reveals only when asked and
 a `goal` the sim and the fidelity judge work from; `must_not` lists tools the assistant should not call, as
-`tool:<name>[:<args substring>]` entries the metrics check (`tool:load_skill:study` flags a
-concept chat that loaded the study skill); any other entry is read by nothing. `seeded: true`
+`tool:<name>[:<args substring>]` entries the metrics check (`tool:study_scope` flags a
+concept chat that moved into the study); any other entry is read by nothing. `seeded: true`
 makes the opener quote the landing tile's sentence (what a user who clicked the tile sends; a
 study template draws it per variant), `max_turns` sets the cap. A study persona keeps its `topic`,
 `country` and optional `followup`; the others need a `slug`. The sim's instructions come from

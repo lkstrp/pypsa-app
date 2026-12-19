@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
+from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.agent.turn_job import TurnState, begin, run
 from pypsa_app.backend.jobs.inloop import JobRef, JobSignals, Outcomes, drive
 from pypsa_app.backend.services.assistant.turn_sink import TurnSink
@@ -42,7 +43,11 @@ async def run_turn(
         kind="turn",
         begin=begin_one,
         sink=lambda turn: TurnSink(
-            log, turn.session_id, turn.message_id, parts=turn.parts
+            log,
+            turn.session_id,
+            turn.message_id,
+            parts=turn.parts,
+            handover_line=lambda source: TREE.render("handover", source=source),
         ),
         run=run_one,
         outcomes=Outcomes(

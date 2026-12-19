@@ -20,7 +20,11 @@ import yaml
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.agent import policy_tools, study_tools
+from pypsa_app.backend.agent import (
+    policy_tools,
+    study_bundle_tools,
+    study_specs_tools,
+)
 from pypsa_app.backend.models import (
     AgentSession,
     ComputeBackendRow,
@@ -194,20 +198,20 @@ async def test_interview_loop_walks_policy_to_post_oracle(
     assert coal_row["source_url"]
 
     for key, entry in GOOD_SPECS.items():
-        settled = await study_tools.settle_spec(
+        settled = await study_specs_tools.settle_spec(
             run_context(deps), key, entry["value"], entry["why"]
         )
         assert "error" not in settled, settled
         fails = [f for f in settled["verdict"]["findings"] if f["level"] == "fail"]
         assert fails == [], settled
 
-    pre_bundle = await study_tools.check_study(run_context(deps))
+    pre_bundle = await study_specs_tools.check_study(run_context(deps))
     assert pre_bundle["stage"] == "pre-bundle"
     assert pre_bundle["passed"] is True, pre_bundle["fix"]
 
-    bundle_write = await study_tools.write_bundle(run_context(deps), BUNDLE)
+    bundle_write = await study_bundle_tools.write_bundle(run_context(deps), BUNDLE)
     assert not any(f["level"] == "fail" for f in bundle_write["findings"])
-    submitted = await study_tools.submit_bundle(run_context(deps))
+    submitted = await study_bundle_tools.submit_bundle(run_context(deps))
     assert "error" not in submitted, submitted
     run_id = uuid.UUID(submitted["run_id"])
 
@@ -229,7 +233,7 @@ async def test_interview_loop_walks_policy_to_post_oracle(
     text = outcome_text(db, monitor)
     assert "Bundle verdict: pass" in text
 
-    post_run = await study_tools.check_study(run_context(deps))
+    post_run = await study_specs_tools.check_study(run_context(deps))
     assert post_run["stage"] == "post-oracle"
     assert post_run["specs"]["findings"], "the specs verdict is reported"
     assert [f for f in post_run["specs"]["findings"] if f["level"] == "fail"] == []

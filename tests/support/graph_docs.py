@@ -20,7 +20,7 @@ from pypsa_app.backend.services.assistant import fork, graph
 from pypsa_app.backend.services.assistant import session as session_service
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
     from sqlalchemy.orm import UOWTransaction
 
@@ -45,15 +45,35 @@ def tolerate_started_documents(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the creation paths accept the document the flush hook already started."""
     start = graph.start_document
 
-    def start_unless_started(db: Session, session_id: uuid.UUID) -> str:
+    def start_unless_started(
+        db: Session,
+        session_id: uuid.UUID,
+        entry: str = graph.CHAT,
+        fields: Mapping[str, object] | None = None,
+    ) -> str:
         hooked = event.contains(Session, "before_flush", _start_documents)
         row = db.get(AgentSession, session_id) if hooked else None
         if row is not None and row.graph_state is not None:
-            return graph.current_step(db, session_id)
-        return start(db, session_id)
+            if entry == graph.CHAT:
+                return graph.current_step(db, session_id)
+            row.graph_state = None
+            db.flush()
+        return start(db, session_id, entry, fields)
+
+    fork_document = graph.fork_document
+
+    def fork_over_started(
+        db: Session, source_id: uuid.UUID, step_id: str, session_id: uuid.UUID
+    ) -> str:
+        hooked = event.contains(Session, "before_flush", _start_documents)
+        row = db.get(AgentSession, session_id) if hooked else None
+        if row is not None and row.graph_state is not None:
+            row.graph_state = None
+            db.flush()
+        return fork_document(db, source_id, step_id, session_id)
 
     monkeypatch.setattr(session_service, "start_document", start_unless_started)
-    monkeypatch.setattr(fork, "start_document", start_unless_started)
+    monkeypatch.setattr(fork, "fork_document", fork_over_started)
 
 
 @pytest.fixture

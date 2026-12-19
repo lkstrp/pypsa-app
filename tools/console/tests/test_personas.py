@@ -115,9 +115,9 @@ def test_a_tool_rule_in_must_not_is_kept_verbatim() -> None:
         slug="m",
         situation="s",
         opener="o",
-        must_not=["tool:load_skill:study", "a study is proposed"],
+        must_not=["tool:study_scope", "a study is proposed"],
     )
-    assert persona.must_not[0] == "tool:load_skill:study"
+    assert persona.must_not[0] == "tool:study_scope"
 
 
 def test_pick_by_kind_keeps_file_order() -> None:

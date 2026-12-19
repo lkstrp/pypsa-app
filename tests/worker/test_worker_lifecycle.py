@@ -204,7 +204,7 @@ async def test_a_killed_worker_leaves_a_turn_the_reaper_interrupts_with_parts_ke
         with as_instance(uuid.uuid4()):
             run = asyncio.create_task(worker.run())
         # A tool call is a part boundary, then the answer holds mid-stream.
-        message_id = await post_message(client, session_id, "!skill study\n!hold 60")
+        message_id = await post_message(client, session_id, "!shell echo hi\n!hold 60")
         await _streaming(a, session_id)
         # The sink persists the whole list per flush, the open text included.
         await async_wait_for(

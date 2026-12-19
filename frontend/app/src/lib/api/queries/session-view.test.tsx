@@ -54,7 +54,7 @@ const view = (extra: Partial<AgentSessionView> = {}): AgentSessionView => ({
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   seq: "0",
-  skills: [],
+  study: false,
   cost: { amount: 0, currency: "EUR", unpriced: [] },
   monitors: [],
   messages: [row("m1")],
@@ -567,11 +567,11 @@ describe("useSessionView", () => {
       source().emit({
         event: "session",
         name: "Renamed",
-        skills: ["study"],
+        study: true,
       }),
     )
     await waitFor(() => expect(result.current.data?.name).toBe("Renamed"))
-    expect(result.current.data?.skills).toEqual(["study"])
+    expect(result.current.data?.study).toBe(true)
     expect(
       client.getQueryData<AgentSessionSummary[]>(agentKeys.sessionList(undefined))?.[0].name,
     ).toBe("Renamed")

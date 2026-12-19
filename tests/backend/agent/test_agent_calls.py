@@ -293,12 +293,12 @@ def _with_clone_monitor(engine_db: Session) -> tuple[Any, ArmedMonitor]:
 async def test_workflow_not_ready_halts_on_the_clone_monitor(
     engine_db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    deps, monitor = _with_clone_monitor(engine_db)
+    deps, _monitor = _with_clone_monitor(engine_db)
     _status(monkeypatch, status="cloning")
 
     out = await calls.workflow_not_ready(deps)
 
-    assert deps.halt == f"monitor {monitor.id} armed on the workflow clone"
+    assert deps.halt == "the workflow clone"
     assert "monitor m1" in out["error"]
 
 

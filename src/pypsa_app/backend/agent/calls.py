@@ -202,7 +202,7 @@ async def workflow_not_ready(deps: TurnDeps) -> dict[str, Any]:
         # The clone can land between the caller's refusal and this read.
         message = "workflow clone just landed, retry the call"
     elif status.status == "cloning" and clone_monitor is not None:
-        halt_turn(deps, f"monitor {clone_monitor.id} armed on the {clone_monitor.name}")
+        halt_turn(deps, f"the {clone_monitor.name}")
         message = (
             f"workflow not ready: monitor {clone_monitor.id} on the workflow clone is "
             "armed, the session resumes when it lands"

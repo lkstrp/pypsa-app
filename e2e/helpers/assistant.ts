@@ -26,8 +26,8 @@ export interface AssistantReplyStub {
 }
 
 /**
- * A fixed thread: `agent` defaults to ready and `study` loads the study skill with that
- * study as the session's.
+ * A fixed thread: `agent` defaults to ready and `study` puts the session in that
+ * study.
  */
 export interface AssistantSessionStub {
   projectId: string
@@ -104,7 +104,7 @@ async function routeSession(page: Page, r: Routing): Promise<{ sessionId: string
         ...session,
         messages: r.messages,
         monitors: r.monitors,
-        ...(r.study && { skills: ["study"] }),
+        ...(r.study && { study: true }),
         seq: "1-0",
       },
     }),

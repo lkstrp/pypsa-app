@@ -9,10 +9,11 @@ from sqlalchemy.orm import Session
 
 from contextgraph import Graph
 from pypsa_app.backend import boot
-from pypsa_app.backend.agent import skills_tools
+from pypsa_app.backend.agent import stage_tools
 from pypsa_app.backend.agent.primary import FAMILIES
 from pypsa_app.backend.agent.runner import NodeBuildError, build_runners
-from pypsa_app.backend.agent.tree import TreeError
+from pypsa_app.backend.agent.tree import CONTEXT_ROOT, TreeError
+from pypsa_app.backend.services.assistant.graph import chat_graph
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.workdir.paths import pixi_store_dir
 from tests.support.agent_llm import seed_agent_models
@@ -60,8 +61,13 @@ def test_boot_builds_the_packaged_graph() -> None:
     boot._build_node_runners()
 
 
+def test_boot_needs_no_skills_directory() -> None:
+    assert not (CONTEXT_ROOT / "skills").exists()
+    build_runners(chat_graph())
+
+
 def test_boot_refuses_a_node_naming_an_unknown_family(tmp_path: Path) -> None:
-    graph = graph_folder(tmp_path, home=("skills", "nonesuch"))
+    graph = graph_folder(tmp_path, home=("stage", "nonesuch"))
 
     with pytest.raises(NodeBuildError, match=r"^node 'home': .*nonesuch"):
         boot._build_node_runners(lambda: build_runners(graph))
@@ -69,19 +75,21 @@ def test_boot_refuses_a_node_naming_an_unknown_family(tmp_path: Path) -> None:
 
 def test_boot_refuses_two_families_sharing_a_tool(tmp_path: Path) -> None:
     clash = SimpleNamespace(
-        toolset=SimpleNamespace(id="feedback", tools=skills_tools.toolset.tools),
+        toolset=SimpleNamespace(id="feedback", tools=stage_tools.toolset.tools),
     )
     families = tuple(clash if f.toolset.id == "feedback" else f for f in FAMILIES)
-    graph = graph_folder(tmp_path, side=("skills", "feedback"))
+    graph = graph_folder(tmp_path, side=("stage", "feedback"))
 
-    with pytest.raises(NodeBuildError, match=r"^node 'side': .*load_skill"):
+    with pytest.raises(
+        NodeBuildError, match=r"^node 'side': .*(show_on_stage|arrange_stage)"
+    ):
         boot._build_node_runners(lambda: build_runners(graph, families=families))
 
 
 def test_boot_refuses_an_autonomous_node_without_prose(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    graph = graph_folder(tmp_path, home=("skills",), side=("skills",))
+    graph = graph_folder(tmp_path, home=("stage",), side=("stage",))
     monkeypatch.setattr(
         Graph, "prose", lambda self, node_id: None if node_id == "side" else "x"
     )

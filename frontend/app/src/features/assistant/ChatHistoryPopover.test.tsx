@@ -46,6 +46,7 @@ type AgentSessionView = components["schemas"]["AgentSessionView"]
 const view = (s: ReturnType<typeof session>): AgentSessionView => ({
   ...s,
   seq: "0",
+  study: false,
   monitors: [],
   messages: [],
   cost: { amount: 0, currency: "EUR", unpriced: [] },

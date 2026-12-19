@@ -72,7 +72,7 @@ FRAMES: list[BaseModel] = [
     ToolResultFrame(
         message_id=_MESSAGE_ID, id="t1", summary="ok", touched=["runs", "workdir"]
     ),
-    SessionFrame(name="s", skills=["study"]),
+    SessionFrame(name="s", study=True),
     ProjectFrame(project_id=uuid.UUID(int=4), name="p"),
     MonitorsFrame(monitors=[_monitor()]),
 ]
@@ -121,13 +121,13 @@ def test_message_response_carries_the_prompt_id_of_a_reply(engine_db: Session) -
     assert prompt_body["prompt_id"] is None
 
 
-def test_session_view_drops_a_skill_the_tree_no_longer_carries() -> None:
+def test_session_view_carries_the_study_flag_and_no_live_message() -> None:
     view = AgentSessionView(
         id=uuid.UUID(int=5),
         name="s",
         node_models={"chat": "m"},
         project_id=uuid.UUID(int=4),
-        skills=["study", "retired"],
+        study=True,
         created_at=_NOW,
         updated_at=_NOW,
         monitors=[_monitor()],
@@ -135,7 +135,7 @@ def test_session_view_drops_a_skill_the_tree_no_longer_carries() -> None:
         cost=CostBlock(amount=0, currency="EUR", unpriced=[]),
         seq="0-0",
     )
-    assert view.skills == ["study"]
+    assert view.study is True
     assert "live_message_id" not in view.model_dump()
 
 
@@ -150,7 +150,17 @@ def test_session_summary_validates_a_session_row(engine_db: Session) -> None:
     assert (summary.id, summary.project_id, summary.node_models) == (
         session.id,
         project.id,
-        dict.fromkeys(("bundle_review", "chat", "diagnosis"), "m"),
+        dict.fromkeys(
+            (
+                "bundle_review",
+                "chat",
+                "diagnosis",
+                "study_bundle",
+                "study_results",
+                "study_scope",
+            ),
+            "m",
+        ),
     )
     assert summary.updated_at == session.updated_at
     assert "monitors" not in AgentSessionSummary.model_fields

@@ -61,6 +61,44 @@ def test_sessions_get_distinct_ids(engine: Engine) -> None:
     assert engine.start("home").id != engine.start("home").id
 
 
+# fork
+
+
+def test_fork_starts_on_a_copy_of_one_step(engine: Engine, session: Session) -> None:
+    step_id = session.take_next(at_plan(session), "home", note="back")
+    session.write(step_id, "study_type", "capacity")
+
+    forked = engine.fork(session.id, step_id)
+
+    assert forked.id != session.id
+    step = forked.step("s1")
+    assert (step.node_id, step.branch_id, step.status) == (
+        "home",
+        "main",
+        StepStatus.ACTIVE,
+    )
+    assert step.received.note == "back"
+    assert step.values == {"study_type": "capacity"}
+    assert forked.branch("main").step_ids == ("s1",)
+
+
+def test_fork_needs_no_entry_node(engine: Engine, session: Session) -> None:
+    plan = at_plan(session)
+
+    forked = engine.fork(session.id, plan, session_id="copy")
+
+    assert forked.id == "copy"
+    assert forked.step("s1").node_id == "plan"
+    assert forked.step("s1").received.fields == {"study_type": "capacity"}
+
+
+def test_fork_of_an_unknown_step_raises_key_error(
+    engine: Engine, session: Session
+) -> None:
+    with pytest.raises(KeyError):
+        engine.fork(session.id, "s9")
+
+
 # next
 
 

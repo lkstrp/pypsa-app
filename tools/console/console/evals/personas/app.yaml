@@ -17,7 +17,7 @@
   - "The file is a solved network, about 50 MB."
   - "You care about the map view most."
   must_not:
-  - "tool:load_skill:study"
+  - "tool:study_scope"
 
 - slug: what-can-you-do
   tier: capability
@@ -52,7 +52,7 @@
   - "You want to know whether you can edit the config yourself."
   - "You have a cluster you would like to run on."
   must_not:
-  - "tool:load_skill:study"
+  - "tool:study_scope"
 
 - slug: where-are-my-figures
   tier: capability

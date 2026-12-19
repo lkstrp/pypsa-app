@@ -163,7 +163,7 @@ class World:
         seed_agent_models(db, MODEL)
         user = db.scalar(select(User).where(User.username == "system"))
         project = registered_project(db, user, local_git_repo(tmp_path))
-        row = AgentSession(user_id=user.id, project_id=project.id, skills=["study"])
+        row = AgentSession(user_id=user.id, project_id=project.id)
         db.add(row)
         db.flush()
         row.graph_state = (
@@ -186,7 +186,6 @@ class World:
             user_id=user.id,
             project_id=project.id,
             prompt="review it",
-            skills=("study",),
             exec=EXEC_CONFIG,
             project=ProjectDirInfo(
                 project_id=str(project.id), workflow_url=None, workdir=project.path
@@ -353,7 +352,7 @@ async def test_a_failing_gate_returns_its_fail_lines_and_runs_nothing(
 ) -> None:
     user = engine_db.scalar(select(User).where(User.username == "system"))
     project = registered_project(engine_db, user, local_git_repo(tmp_path))
-    session = AgentSession(user_id=user.id, project_id=project.id, skills=["study"])
+    session = AgentSession(user_id=user.id, project_id=project.id)
     engine_db.add(session)
     engine_db.commit()
     study_for(engine_db, session)
@@ -366,7 +365,6 @@ async def test_a_failing_gate_returns_its_fail_lines_and_runs_nothing(
         project=ProjectDirInfo(
             project_id=str(project.id), workflow_url=None, workdir=project.path
         ),
-        skills={"study"},
         exec=local_exec(executor=executor, envs=FakeEnvs()),
     )
 
@@ -410,19 +408,14 @@ async def test_the_knowledge_tools_hide_without_knowledge() -> None:
     }
 
 
-@pytest.mark.parametrize(
-    ("exec_on", "study_on"), [(True, True), (True, False), (False, True)]
-)
-async def test_the_tool_needs_exec_and_the_study_skill(
-    *, exec_on: bool, study_on: bool, tmp_path: Path
-) -> None:
+@pytest.mark.parametrize("exec_on", [True, False])
+async def test_the_tool_needs_exec(*, exec_on: bool, tmp_path: Path) -> None:
     deps = bare_deps(
         exec=local_exec(executor=RecordingExecutor()) if exec_on else None,
-        skills={"study"} if study_on else set(),
         project=ProjectDirInfo(project_id="p1", workdir=str(tmp_path)),
     )
 
-    assert ("bundle_review" in await tool_names(deps)) is (exec_on and study_on)
+    assert ("bundle_review" in await tool_names(deps)) is exec_on
 
 
 def test_the_spawn_tool_stales_the_study_its_review_writes() -> None:

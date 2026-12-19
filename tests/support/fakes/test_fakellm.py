@@ -77,11 +77,24 @@ def test_parse_directive_workflow() -> None:
     assert call.arguments == {"url": "http://gitserver/missing.git"}
 
 
-def test_parse_directive_skill() -> None:
-    call = parse_directive("!skill study")
+def test_parse_directive_next_calls_the_target_tool() -> None:
+    call = parse_directive("!next study_scope")
     assert call is not None
-    assert call.name == "load_skill"
-    assert call.arguments == {"skill": "study"}
+    assert call.name == "study_scope"
+    assert call.arguments == {}
+
+
+def test_parse_directive_next_takes_the_handover_as_json() -> None:
+    call = parse_directive('!next study_scope\n{"topic": "heat-pumps"}')
+    assert call is not None
+    assert call.name == "study_scope"
+    assert call.arguments == {"topic": "heat-pumps"}
+
+
+def test_parse_directive_next_ignores_a_hold_line() -> None:
+    call = parse_directive("!next study_scope\n!hold 7")
+    assert call is not None
+    assert call.arguments == {}
 
 
 def test_parse_directive_settle_maps_the_json_entry() -> None:
@@ -320,7 +333,7 @@ def test_reply_for_a_hold_directive_is_a_paused_text_reply() -> None:
 
 def test_a_hold_line_after_a_directive_pauses_the_final_answer() -> None:
     messages = [
-        {"role": "user", "content": "!skill study\n!hold 7"},
+        {"role": "user", "content": "!next study_scope\n!hold 7"},
         {"role": "tool", "content": "loaded"},
     ]
 
@@ -328,7 +341,7 @@ def test_a_hold_line_after_a_directive_pauses_the_final_answer() -> None:
 
     assert (reply.text, reply.hold) == ("loaded", 7.0)
     assert (
-        reply_for([{"role": "user", "content": "!skill study"}, messages[1]]).hold
+        reply_for([{"role": "user", "content": "!next study_scope"}, messages[1]]).hold
         is None
     )
 

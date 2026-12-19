@@ -424,7 +424,7 @@ async def test_submit_bundle_summary_names_the_run(
             yield "Bundle dispatched."
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request(skills=["study"]))
+    events = await collect_events(_exec_request(node_id="study_bundle"))
 
     result = of(events, ToolResult)[0]
     assert str(RUN_ID) in result.summary
