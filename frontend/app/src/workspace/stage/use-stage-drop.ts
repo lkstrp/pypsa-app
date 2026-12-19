@@ -21,7 +21,7 @@ export const isDragSource = (data: Record<string | symbol, unknown>): data is Dr
 const presentLayout = () => activeSlice(useLayoutStore.getState())?.history.present
 
 /** The layout operation a finished drag stands for, or null when it changes nothing. Pass the drag-start `layout` when the stage may have applied the drop already. */
-export function stageDropOp(
+function stageDropOp(
   { source, location }: Pick<ElementDropTargetEventBasePayload, "source" | "location">,
   layout: Layout | undefined = presentLayout(),
 ): DropOp | null {

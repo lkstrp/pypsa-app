@@ -169,11 +169,11 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
   )
 }
 
-/** A point at the top centre of the stage, or right of the 48px rail before it mounts. */
+/** A point at the top centre of the stage, or the viewport centre before it mounts. */
 const stageTop = {
   getBoundingClientRect: () => {
     const stage = document.getElementById("editor-area")?.getBoundingClientRect()
-    return new DOMRect(stage ? stage.left + stage.width / 2 : window.innerWidth / 2 + 24, 6, 0, 0)
+    return new DOMRect(stage ? stage.left + stage.width / 2 : window.innerWidth / 2, 6, 0, 0)
   },
 }
 

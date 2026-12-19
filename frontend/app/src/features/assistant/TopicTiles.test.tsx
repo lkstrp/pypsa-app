@@ -53,4 +53,15 @@ describe("TopicTiles", () => {
     )
     expect(container).toBeEmptyDOMElement()
   })
+
+  it("renders compact chips in the chips layout, still toggling aria-pressed", () => {
+    const onPick = vi.fn()
+    render(
+      <TopicTiles topics={topics} picked="e-fuels" onPick={onPick} tone="ground" layout="chips" />,
+    )
+    const chip = screen.getByRole("button", { name: "E-fuels" })
+    expect(chip).toHaveAttribute("aria-pressed", "true")
+    fireEvent.click(screen.getByRole("button", { name: "Storage" }))
+    expect(onPick).toHaveBeenCalledWith("storage-dispatch")
+  })
 })

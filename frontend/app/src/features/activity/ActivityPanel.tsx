@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { FlyoutHint } from "@/components/flyout-hint"
+import { PanelHint } from "@/components/panel-hint"
 import { Progress } from "@/components/ui/progress"
 import { Toggle } from "@/components/ui/toggle"
 import { percentOf } from "@/lib/format"
@@ -167,10 +167,10 @@ function ActivityBody({
           )
         })}
       </div>
-      <FlyoutHint>
+      <PanelHint>
         {data.meta.total} {data.meta.total === 1 ? "run" : "runs"} in this project · click opens the
         run in the focused pane
-      </FlyoutHint>
+      </PanelHint>
     </div>
   )
 }

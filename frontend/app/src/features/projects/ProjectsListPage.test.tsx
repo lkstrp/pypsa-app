@@ -137,8 +137,8 @@ describe("ProjectsListPage", () => {
     http.route("/api/v1/projects/", { detail: "Database unavailable" }, 500)
     renderApp(<ProjectsListPage />, { stub: http, route: "/projects" })
     expect(await screen.findByText("Database unavailable")).toBeInTheDocument()
-    // The page's own boundary caught it, so the header survives.
-    expect(screen.getByRole("heading", { name: "Projects" })).toBeInTheDocument()
+    // The page's own boundary caught it, so the page actions survive.
+    expect(screen.getByRole("button", { name: /new project/i })).toBeInTheDocument()
 
     http.route("/api/v1/projects/", {
       data: [project],

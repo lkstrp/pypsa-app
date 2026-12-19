@@ -245,6 +245,16 @@ describe("AppRoutes global pages", () => {
     expect(screen.queryByPlaceholderText(/ask/i)).not.toBeInTheDocument()
   })
 
+  it("renders Admin without the assistant column or a composer", async () => {
+    setup("/admin/users", (h) => {
+      h.route("/api/v1/auth/me", { ...ME, role: "admin" })
+      h.route("/api/v1/admin/users", { data: [], meta: { ...LIST_META, limit: 200 } })
+    })
+    expect(await screen.findByRole("button", { name: "Create user" })).toBeInTheDocument()
+    expect(screen.queryByTestId("assistant-header")).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText(/ask about your networks/i)).not.toBeInTheDocument()
+  })
+
   it("redirects /projects to /projects/new with zero projects", async () => {
     setup("/projects")
     await waitFor(() => expect(location()).toBe("/projects/new"))
@@ -336,11 +346,11 @@ const projectRow = (id: string, name: string) => ({
   updated_at: "2026-01-01T00:00:00Z",
 })
 
-/** The rail, mounted only once auth resolves past the loading spinner. */
-const rail = () => screen.findByRole("navigation", { name: "Rail" })
+/** The top bar's account menu, mounted only once auth resolves past the loading spinner. */
+const account = () => screen.findByRole("button", { name: "Account" })
 
-describe("AppRoutes rail", () => {
-  it("shows the project group and no entity explorer on a network route", async () => {
+describe("AppRoutes top bar", () => {
+  it("shows the top bar and no rail or entity explorer on a network route", async () => {
     setup("/projects/p1/networks/networks/n1.record", (h) => {
       h.route("/api/v1/projects/p1/networks/detail", {
         effective_role: "owner",
@@ -355,24 +365,23 @@ describe("AppRoutes rail", () => {
       })
     })
 
-    const nav = await rail()
-    for (const name of ["Home", "Library", "Activity"]) {
-      expect(await within(nav).findByRole("button", { name })).toBeInTheDocument()
-    }
+    await account()
+    expect(screen.queryByRole("navigation", { name: "Rail" })).not.toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "PyPSA - all projects" })).toBeInTheDocument()
     for (const heading of ["Networks", "Reports"]) {
       expect(screen.queryByRole("button", { name: heading })).not.toBeInTheDocument()
     }
   })
 
-  it("hides the project group and names the page in the title bar off a project route", async () => {
+  it("hides the project controls and the page title in the top bar off a project route", async () => {
     setup("/projects", (h) => {
       h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
     })
 
-    const nav = await rail()
-    await screen.findByRole("heading", { name: "All projects" })
-    for (const name of ["Home", "Library", "Activity"]) {
-      expect(within(nav).queryByRole("button", { name })).not.toBeInTheDocument()
+    await account()
+    expect(document.querySelector('[data-slot="title-bar"]')).not.toHaveTextContent("All projects")
+    for (const name of ["Switch project", "Undo", "Redo"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument()
     }
   })
 })
@@ -462,8 +471,8 @@ describe("AppRoutes bare project route", () => {
     composer.focus()
     await userEvent.type(composer, "Half a thought", { skipClick: true })
 
-    const nav = await rail()
-    await userEvent.click(within(nav).getByRole("button", { name: "Settings" }))
+    await userEvent.click(await account())
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Settings" }))
     await screen.findByRole("dialog", { name: "Settings" })
     await userEvent.keyboard("{Escape}")
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
@@ -723,7 +732,6 @@ describe("AppRoutes run page", () => {
           runs: [runRef()],
         })
       })
-      expect(await screen.findByRole("button", { name: "Menu" })).toBeInTheDocument()
       expect(await screen.findByRole("button", { name: "Switch project" })).toHaveTextContent(
         "Acme",
       )
@@ -824,12 +832,11 @@ describe("AppRoutes new project", () => {
 
     expect(
       await screen.findByRole("heading", {
-        name: "Where would you like to start?",
+        name: "What do you want to model?",
       }),
     ).toBeInTheDocument()
-    expect(await screen.findByPlaceholderText(/ask/i)).toHaveFocus()
+    expect(await screen.findByPlaceholderText(/describe a question/i)).toHaveFocus()
     expect(await screen.findByRole("group", { name: "Study topics" })).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: "New project" })).toBeInTheDocument()
     await waitFor(() => expect(document.title).toBe("New project · PyPSA App"))
     expect(location()).toBe("/projects/new")
     expect(posts()).toEqual([])
@@ -837,7 +844,7 @@ describe("AppRoutes new project", () => {
 
   it("creates the project, session and message on the first send, then replaces the URL", async () => {
     newProject()
-    const box = await screen.findByPlaceholderText(/ask/i)
+    const box = await screen.findByPlaceholderText(/describe a question/i)
     await userEvent.type(box, "Hello")
     await userEvent.click(screen.getByRole("button", { name: "Send" }))
 
@@ -856,7 +863,7 @@ describe("AppRoutes new project", () => {
     ])
     await waitFor(() =>
       expect(
-        screen.queryByRole("heading", { name: "Where would you like to start?" }),
+        screen.queryByRole("heading", { name: "What do you want to model?" }),
       ).not.toBeInTheDocument(),
     )
     expect(await screen.findByText("Hello")).toBeInTheDocument()
@@ -884,7 +891,7 @@ describe("AppRoutes new project", () => {
     const alpha = await screen.findByRole("button", { name: "Alpha topic" })
     await userEvent.click(alpha)
     await userEvent.click(alpha)
-    await userEvent.type(screen.getByPlaceholderText(/ask/i), "Hello")
+    await userEvent.type(screen.getByPlaceholderText(/describe a question/i), "Hello")
     await userEvent.click(screen.getByRole("button", { name: "Send" }))
 
     await waitFor(() => expect(location()).toBe("/projects/p9"))

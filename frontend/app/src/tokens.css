@@ -7,33 +7,33 @@
   /* background is the surface the stock ui/ components assume, canvas is the page ground one step below. */
   --background: oklch(1 0 0);
   --canvas: oklch(0.985 0 0);
-  --foreground: oklch(0.145 0 0);
+  --foreground: oklch(0.221 0.004 106.7);
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --surface-low: oklch(0.965 0 0);
+  --card-foreground: oklch(0.221 0.004 106.7);
+  --surface-low: oklch(0.976 0.003 106.4);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.53 0.127 158);
+  --popover-foreground: oklch(0.221 0.004 106.7);
+  --primary: oklch(0.514 0.107 162.8);
   --primary-foreground: oklch(1 0 0);
-  --secondary: oklch(0.955 0 0);
-  --secondary-foreground: oklch(0.28 0 0);
-  --muted: oklch(0.955 0 0);
-  --muted-foreground: oklch(0.49 0 0);
-  --accent: oklch(0.945 0 0);
-  --accent-foreground: oklch(0.24 0 0);
-  --destructive: oklch(0.54 0.2 18);
+  --secondary: oklch(0.957 0.004 106.5);
+  --secondary-foreground: oklch(0.448 0.01 106.8);
+  --muted: oklch(0.976 0.003 106.4);
+  --muted-foreground: oklch(0.526 0.011 106.8);
+  --accent: oklch(0.957 0.004 106.5);
+  --accent-foreground: oklch(0.221 0.004 106.7);
+  --destructive: oklch(0.5 0.182 29.5);
   --destructive-foreground: oklch(1 0 0);
   /* Success is a darker green than primary so state and action stay distinguishable. */
-  --success: oklch(0.5 0.13 158);
+  --success: oklch(0.563 0.119 158.9);
   --success-foreground: oklch(1 0 0);
-  --info: oklch(0.5 0.1 224);
+  --info: oklch(0.553 0.164 258.8);
   --info-foreground: oklch(1 0 0);
-  --warning: oklch(0.62 0.15 70);
+  --warning: oklch(0.626 0.125 70.4);
   --warning-foreground: oklch(1 0 0);
-  --border: oklch(0.905 0 0);
-  --input: oklch(0.885 0 0);
+  --border: oklch(0.933 0.004 106.5);
+  --input: oklch(0.893 0.005 106.5);
   /* Focus indicators need 3:1 against the adjacent surface (WCAG 2.4.11). */
-  --ring: oklch(0.53 0.127 158);
+  --ring: oklch(0.577 0.01 106.7);
   --chart-1: oklch(0.53 0.13 158);
   --chart-2: oklch(0.64 0.11 228);
   --chart-3: oklch(0.74 0.145 80);
@@ -46,18 +46,18 @@
 
   /* Workbench chrome, the editor is the lightest surface and everything around it is one step down. */
   --editor: var(--background);
-  --ground: oklch(0.945 0 0);
-  --stage-gap: 6px;
+  --ground: oklch(0.969 0.004 106.5);
+  --stage-gap: 8px;
   --chrome: oklch(0.973 0 0);
   --chrome-border: oklch(0.905 0 0);
   /* Text on the ground. Pairs (AA, ring-contrast test): ground-foreground, ground-muted,
      foreground and muted-foreground on ground. */
-  --ground-foreground: oklch(0.145 0 0);
-  --ground-muted: oklch(0.45 0 0);
+  --ground-foreground: oklch(0.221 0.004 106.7);
+  --ground-muted: oklch(0.5 0.011 106.8);
 
   --radius: 0.625rem;
   --radius-control: 8px;
-  --radius-surface: 12px;
+  --radius-surface: 14px;
   --radius-dialog: 16px;
 
   --shadow-xs: 0 1px 2px 0 oklch(0.2 0 0 / 0.04);
@@ -70,28 +70,28 @@
 
   /* The hairline ring is part of the shadow so it reads in both themes. */
   --scrim: oklch(0 0 0 / 0.28);
-  --pane-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 0 0 1px oklch(0.9 0 0);
+  --pane-shadow: 0 0 0 1px oklch(0.924 0.005 106.5), 0 1px 3px rgb(0 0 0 / 0.04);
   --pop-shadow: 0 12px 40px rgb(0 0 0 / 0.22), var(--pane-shadow);
 }
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.205 0 0);
+  --background: oklch(0.222 0.002 106.6);
   --canvas: var(--background);
-  --foreground: oklch(0.945 0 0);
-  --card: oklch(0.235 0 0);
-  --card-foreground: oklch(0.945 0 0);
+  --foreground: oklch(0.942 0.005 106.5);
+  --card: oklch(0.222 0.002 106.6);
+  --card-foreground: oklch(0.942 0.005 106.5);
   --surface-low: oklch(0.15 0 0);
-  --popover: oklch(0.235 0 0);
-  --popover-foreground: oklch(0.945 0 0);
+  --popover: oklch(0.222 0.002 106.6);
+  --popover-foreground: oklch(0.942 0.005 106.5);
   --primary: oklch(0.74 0.11 158);
   --primary-foreground: oklch(0.145 0 0);
-  --secondary: oklch(0.27 0 0);
-  --secondary-foreground: oklch(0.93 0 0);
-  --muted: oklch(0.27 0 0);
-  --muted-foreground: oklch(0.74 0 0);
-  --accent: oklch(0.285 0 0);
-  --accent-foreground: oklch(0.95 0 0);
+  --secondary: oklch(0.284 0.005 106.7);
+  --secondary-foreground: oklch(0.765 0.01 106.6);
+  --muted: oklch(0.251 0.004 106.7);
+  --muted-foreground: oklch(0.66 0.01 106.7);
+  --accent: oklch(0.284 0.005 106.7);
+  --accent-foreground: oklch(0.942 0.005 106.5);
   --destructive: oklch(0.68 0.19 18);
   --destructive-foreground: oklch(0.145 0 0);
   --success: oklch(0.72 0.12 158);
@@ -100,9 +100,9 @@
   --info-foreground: oklch(0.145 0 0);
   --warning: oklch(0.8 0.14 84);
   --warning-foreground: oklch(0.145 0 0);
-  --border: oklch(1 0 0 / 9%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.74 0.11 158);
+  --border: oklch(0.292 0.005 106.7);
+  --input: oklch(0.347 0.007 106.7);
+  --ring: oklch(0.631 0.01 106.7);
   --chart-1: oklch(0.6 0.13 158);
   --chart-2: oklch(0.67 0.115 228);
   --chart-3: oklch(0.66 0.135 82);
@@ -113,12 +113,12 @@
   --list-item-hover: oklch(0.27 0 0);
 
   --editor: var(--background);
-  --ground: oklch(0.14 0 0);
+  --ground: oklch(0.182 0.002 106.6);
   --chrome: oklch(0.215 0 0);
   --chrome-border: oklch(1 0 0 / 9%);
   /* Same pairs as in :root. */
-  --ground-foreground: oklch(0.945 0 0);
-  --ground-muted: oklch(0.74 0 0);
+  --ground-foreground: oklch(0.942 0.005 106.5);
+  --ground-muted: oklch(0.66 0.01 106.7);
 
   --shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 0.17);
   --shadow-sm: 0 1px 2px 0 oklch(0 0 0 / 0.35), 0 1px 3px 0 oklch(0 0 0 / 0.17);
@@ -129,7 +129,7 @@
   --shadow-2xl: 0 24px 48px -12px oklch(0 0 0 / 0.45);
 
   --scrim: oklch(0 0 0 / 0.28);
-  --pane-shadow: 0 0 0 1px oklch(1 0 0 / 0.07);
+  --pane-shadow: 0 0 0 1px oklch(0.288 0.004 106.6), 0 1px 3px rgb(0 0 0 / 0.04);
   --pop-shadow: 0 12px 40px rgb(0 0 0 / 0.22), var(--pane-shadow);
 }
 
@@ -192,6 +192,8 @@
   --text-title--line-height: 28px;
   --text-title--font-weight: 600;
   --text-title--letter-spacing: -0.01em;
+  --text-hero: 28px;
+  --text-hero--line-height: 36px;
   --text-dialog: 16px;
   --text-dialog--line-height: 24px;
   --text-thread: 13.5px;

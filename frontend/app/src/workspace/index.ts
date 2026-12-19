@@ -54,7 +54,7 @@ export {
   useLayoutStore,
   useRecentSurfaces,
 } from "./layout/store"
-export { ENTRY_DRAG, Stage, beginPicking, stageDropOp, useEntryDrag, usePickingLit } from "./stage"
+export { Stage, beginPicking, useEntryDrag, usePickingLit } from "./stage"
 export { clearDirty, isDirtyKey, markDirty, removeProject } from "./close"
 export { UrlSync } from "./UrlSync"
 export { TabPage } from "./TabPage"

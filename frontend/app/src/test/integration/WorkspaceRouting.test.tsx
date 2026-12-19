@@ -428,7 +428,7 @@ describe("workspace page routing", () => {
     const link = await screen.findByRole("link", { name: "Go to projects" })
     expect(link.className).toContain("underline")
     await waitFor(() => expect(useLayoutStore.getState().projects.Z).toBeUndefined())
-    expect(screen.getByRole("navigation", { name: "Rail" })).toBeInTheDocument()
+    expect(document.querySelector("[data-slot=title-bar]")).toBeInTheDocument()
   })
 
   it("resets the workspace boundary when the project changes", async () => {

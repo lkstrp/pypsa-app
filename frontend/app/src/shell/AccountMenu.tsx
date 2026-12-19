@@ -1,5 +1,15 @@
 /** The avatar's menu. */
-import { LogOut, Monitor, Moon, Shield, Sun } from "lucide-react"
+import {
+  CircleUser,
+  LogOut,
+  MessageSquare,
+  Monitor,
+  Moon,
+  Settings,
+  Shield,
+  Sun,
+  Wallet,
+} from "lucide-react"
 import { useNavigate } from "react-router"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
@@ -14,8 +24,11 @@ import { Item } from "@/components/ui/item"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useLogout } from "@/lib/api/queries"
+import { cn } from "@/lib/utils"
+import { openSettings, showDialog } from "@/lib/stores/dialogs"
 import { useThemeStore, type Theme } from "@/lib/theme"
 import { useAuth } from "@/lib/stores/auth"
+import { useBalanceCue } from "./use-balance-cue"
 
 const THEMES = [
   { value: "light", label: "Light", icon: Sun },
@@ -32,14 +45,22 @@ const ROW = (
   />
 )
 
-/** The theme switch, Admin and Sign out, shared by the avatar and mobile menus. */
-export function AccountMenuItems() {
+/** Admin, the theme switch and Sign out, in the account menu. */
+function AccountMenuItems() {
   const { canAdminister, user } = useAuth()
   const { theme, setTheme } = useThemeStore()
   const navigate = useNavigate()
   const logout = useLogout()
   return (
     <>
+      {canAdminister && (
+        <div className="pt-1">
+          <DropdownMenuItem render={ROW} onClick={() => navigate("/admin")}>
+            <Shield className="size-4" />
+            Admin
+          </DropdownMenuItem>
+        </div>
+      )}
       <div className="flex items-center justify-between px-3 py-2 text-sm">
         <span>Theme</span>
         <ToggleGroup
@@ -57,59 +78,98 @@ export function AccountMenuItems() {
           ))}
         </ToggleGroup>
       </div>
-      {(canAdminister || user) && <DropdownMenuSeparator className="my-0" />}
-      <div className="pt-1 pb-1.5">
-        {canAdminister && (
-          <DropdownMenuItem render={ROW} onClick={() => navigate("/admin")}>
-            <Shield className="size-4" />
-            Admin
-          </DropdownMenuItem>
-        )}
-        {user && (
-          <DropdownMenuItem render={ROW} onClick={() => logout.mutate()}>
-            <LogOut className="size-4" />
-            Sign out
-          </DropdownMenuItem>
-        )}
-      </div>
+      {user && (
+        <>
+          <DropdownMenuSeparator className="my-0" />
+          <div className="pt-1 pb-1.5">
+            <DropdownMenuItem render={ROW} onClick={() => logout.mutate()}>
+              <LogOut className="size-4" />
+              Sign out
+            </DropdownMenuItem>
+          </div>
+        </>
+      )}
     </>
   )
 }
 
 export function AccountMenu() {
-  const { mode, user } = useAuth()
-  if (mode !== "authenticated" || !user) return null
+  const { mode, user, feedbackEnabled } = useAuth()
+  const balance = useBalanceCue()
+  // Local mode is "authenticated" with no user: the menu still holds Settings and feedback.
+  if (mode !== "authenticated") return null
 
-  const initials = user.username.slice(0, 2).toUpperCase()
-  const trigger = <Button variant="dock" aria-label="Account" className="mt-1 mb-0.5" />
+  const initials = user?.username.slice(0, 2).toUpperCase()
+  // A warning balance is named in words too, not only by the dot's colour.
+  const warning = balance?.alert ? balance.label : null
+  const trigger = (
+    <Button
+      variant="dock"
+      aria-label={warning ? `Account, ${warning}` : "Account"}
+      className="relative"
+    />
+  )
   return (
     <DropdownMenu>
       <Tooltip>
         <TooltipTrigger render={<DropdownMenuTrigger render={trigger} />}>
-          <Avatar size="dock">
-            <AvatarImage src={user.avatar_url ?? undefined} />
-            <AvatarFallback>{initials}</AvatarFallback>
-          </Avatar>
+          {user ? (
+            <Avatar size="dock">
+              <AvatarImage src={user.avatar_url ?? undefined} />
+              <AvatarFallback>{initials}</AvatarFallback>
+            </Avatar>
+          ) : (
+            <CircleUser className="size-4" />
+          )}
+          {/* The menu's balance row is out of sight, so a warning tone also marks the avatar. */}
+          {balance?.alert && (
+            <span
+              data-slot="balance-dot"
+              aria-hidden
+              className={cn(
+                "absolute -top-0.5 -right-0.5 size-2 rounded-full bg-current ring-2 ring-ground",
+                balance.tone,
+              )}
+            />
+          )}
         </TooltipTrigger>
-        <TooltipContent side="right">{user.username}</TooltipContent>
+        <TooltipContent side="bottom">
+          {[user?.username ?? "Account", warning].filter(Boolean).join(" · ")}
+        </TooltipContent>
       </Tooltip>
-      <DropdownMenuContent
-        variant="pop"
-        side="right"
-        align="end"
-        sideOffset={11}
-        alignOffset={-4}
-        className="w-59"
-      >
-        <div className="flex items-center gap-2.5 px-3 py-2.5">
-          <Avatar size="dock">
-            <AvatarImage src={user.avatar_url ?? undefined} />
-            <AvatarFallback>{initials}</AvatarFallback>
-          </Avatar>
-          <div className="grid min-w-0 text-left leading-tight">
-            <span className="truncate font-semibold">{user.username}</span>
-            <span className="truncate text-xs text-muted-foreground">{user.email}</span>
-          </div>
+      <DropdownMenuContent variant="pop" side="bottom" align="end" className="w-59">
+        {user && (
+          <>
+            <div className="flex items-center gap-2.5 px-3 py-2.5">
+              <Avatar size="dock">
+                <AvatarImage src={user.avatar_url ?? undefined} />
+                <AvatarFallback>{initials}</AvatarFallback>
+              </Avatar>
+              <div className="grid min-w-0 text-left leading-tight">
+                <span className="truncate font-semibold">{user.username}</span>
+                <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+              </div>
+            </div>
+            <DropdownMenuSeparator className="my-0" />
+          </>
+        )}
+        <div className="pt-1 pb-1">
+          <DropdownMenuItem render={ROW} onClick={() => openSettings()}>
+            <Settings className="size-4" />
+            Settings
+          </DropdownMenuItem>
+          {balance && (
+            <DropdownMenuItem render={ROW} onClick={() => openSettings("usage")}>
+              <Wallet className={cn("size-4", balance.tone)} />
+              {balance.label}
+            </DropdownMenuItem>
+          )}
+          {feedbackEnabled && (
+            <DropdownMenuItem render={ROW} onClick={() => showDialog({ kind: "feedback" })}>
+              <MessageSquare className="size-4" />
+              Send feedback
+            </DropdownMenuItem>
+          )}
         </div>
         <DropdownMenuSeparator className="my-0" />
         <AccountMenuItems />

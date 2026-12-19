@@ -81,7 +81,7 @@ legend card say "showing <nearest>" while that layer is selected.
 ## Map documents
 
 A project's maps are stored documents: each has a name, is shared with everyone in the project and
-is listed under **Maps** in the Library flyout. Opening one opens it in a Map tab; the tab title carries
+is listed under **Maps** in the Library (open it from the command palette). Opening one opens it in a Map tab; the tab title carries
 the map's name.
 
 The **+** on the Maps section of the Library creates "Untitled map" and opens it with the name ready to edit

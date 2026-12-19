@@ -1,4 +1,4 @@
-/** The Send feedback dialog, reached from the rail when the server names a feedback sink. */
+/** The Send feedback dialog, reached from the account menu when the server names a feedback sink. */
 import {
   useRef,
   useState,

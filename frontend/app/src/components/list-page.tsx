@@ -39,7 +39,8 @@ export function ListShell({
   actions,
   children,
 }: {
-  title: ReactNode
+  /** Omitted where the card header already carries the page title. */
+  title?: ReactNode
   description?: string
   actions?: ReactNode
   children: ReactNode

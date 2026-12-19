@@ -43,7 +43,7 @@ test.setTimeout(RUN_TIMEOUT_MS + 10 * 60_000)
  * The pause covers the delay before `Spinner` shows itself.
  */
 async function settle(page: Page, { loading = false }: { loading?: boolean } = {}) {
-  // Leftover hover and focus (a rail tooltip, a nav item, a hovered button) would show in the shot.
+  // Leftover hover and focus would show in the shot.
   await page.mouse.move(1, 1)
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.waitForTimeout(300)
@@ -332,11 +332,11 @@ test("capture design reference screenshots", async ({ page, request }) => {
     ],
   })
 
-  const rail = page.getByRole("navigation", { name: "Rail" })
+  const accountButton = page.getByRole("button", { name: "Account" })
 
   // New project is a blank chat that creates nothing until the first send.
   await page.goto("/projects/new")
-  await expect(page.getByRole("heading", { name: "Where would you like to start?" })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "What do you want to model?" })).toBeVisible()
   await page.waitForLoadState("networkidle")
   await captureAll(page, "new-project")
 
@@ -353,23 +353,6 @@ test("capture design reference screenshots", async ({ page, request }) => {
   })
   await page.waitForLoadState("networkidle")
   await captureAll(page, "layout")
-
-  for (const name of ["Library", "Activity"]) {
-    await captureAll(page, name.toLowerCase(), async () => {
-      // Reopened for each shot, since a resize or a scheme change may close it.
-      await page.keyboard.press("Escape")
-      await rail.getByRole("button", { name }).click()
-      await page.getByRole("complementary", { name: `${name} flyout` }).waitFor()
-    })
-    await page.keyboard.press("Escape")
-  }
-
-  await captureAll(page, "onstage", async () => {
-    await page.keyboard.press("Escape")
-    await page.getByRole("button", { name: "On stage" }).click()
-    await page.getByRole("group", { name: "Pane 1" }).waitFor()
-  })
-  await page.keyboard.press("Escape")
 
   await page.locator(`[data-pill="run:${runId}"]`).click()
   // The Overview loads behind a spinner that networkidle alone does not wait out.
@@ -405,7 +388,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
 
   await captureAll(page, "account", async () => {
     await page.keyboard.press("Escape")
-    await rail.getByRole("button", { name: "Account" }).click()
+    await accountButton.click()
     await page.getByRole("menu").waitFor()
   })
   await page.keyboard.press("Escape")
@@ -414,7 +397,8 @@ test("capture design reference screenshots", async ({ page, request }) => {
   const settingsDialog = page.getByRole("dialog", { name: "Settings" })
   const openSettings = async (label?: string) => {
     await page.keyboard.press("Escape")
-    await rail.getByRole("button", { name: "Settings" }).click()
+    await accountButton.click()
+    await page.getByRole("menuitem", { name: "Settings" }).click()
     await settingsDialog.waitFor()
     if (label) await settingsDialog.getByRole("tab", { name: label, exact: true }).click()
   }
@@ -547,6 +531,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
     await page.getByRole("tablist", { name: "Resources" }).getByRole("tab").allInnerTexts()
   ).map((label) => label.trim().toLowerCase())
   expect(resources.length).toBeGreaterThan(0)
+  expect(resources).toContain("users")
   for (const resource of resources) {
     await page.goto(`/admin/${resource}`)
     await page.waitForLoadState("networkidle")

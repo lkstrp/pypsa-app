@@ -14,7 +14,11 @@ const ADMIN = { ...ME, role: "admin" as const }
 
 const routeModels = (http: FetchStub) => {
   http.route("/api/v1/settings/instance", { categories: [], fields: [] })
-  http.route("/api/v1/settings/agent-models", { error: null, bootstrap_refusal: null, models: [] })
+  http.route("/api/v1/settings/agent-models", {
+    error: null,
+    bootstrap_refusal: null,
+    models: [],
+  })
 }
 const routeUsers = (http: FetchStub) =>
   http.route("/api/v1/admin/users", {
@@ -74,7 +78,10 @@ describe("AdminPage", () => {
   })
 
   it("shows the Settings tab for the admin_page capability", async () => {
-    renderAt("/admin/settings", routeModels, { ...VERSION, instance_settings: "admin_page" })
+    renderAt("/admin/settings", routeModels, {
+      ...VERSION,
+      instance_settings: "admin_page",
+    })
     expect(await screen.findByRole("tab", { name: "Settings" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -121,7 +128,10 @@ describe("AdminPage", () => {
   })
 
   it("shows all eight tabs to an admin when Settings lives on the admin page", async () => {
-    renderAt("/admin/users", routeUsers, { ...VERSION, instance_settings: "admin_page" })
+    renderAt("/admin/users", routeUsers, {
+      ...VERSION,
+      instance_settings: "admin_page",
+    })
     await screen.findByRole("tab", { name: "Settings" })
     const tabs = within(screen.getByRole("tablist", { name: "Resources" })).getAllByRole("tab")
     expect(tabs.map((t) => t.textContent)).toEqual([
@@ -145,14 +155,29 @@ describe("AdminPage", () => {
     await waitFor(() => expect(document.title).toBe("Admin · Runs · PyPSA App"))
   })
 
-  it("puts Create user in the header and opens its dialog", async () => {
+  it("puts Create user in the header row beside the path and opens its dialog", async () => {
     renderAt("/admin/users", routeUsers)
     const button = await screen.findByRole("button", { name: "Create user" })
-    // The button sits in the same header row as the pills.
-    const row = button.parentElement!.parentElement!
-    expect(within(row).getByRole("tablist", { name: "Resources" })).toBeInTheDocument()
+    const header = button.closest('[data-slot="shell-card-header"]') as HTMLElement
+    expect(header).not.toBeNull()
+    expect(within(header).getByRole("navigation", { name: "Breadcrumb" })).toBeInTheDocument()
     await userEvent.click(button)
     expect(useDialogStore.getState().open).toEqual({ kind: "create-user" })
+  })
+
+  it("shows the Admin > resource path in the card header", async () => {
+    renderAt("/admin/models", routeModels)
+    await screen.findByLabelText("Base URL")
+    const path = screen.getByRole("navigation", { name: "Breadcrumb" })
+    expect(path).toHaveTextContent("Admin")
+    expect(path).toHaveTextContent("Models")
+  })
+
+  it("renders the resource nav as a vertical list in the card body", async () => {
+    renderAt("/admin/users", routeUsers)
+    const list = await screen.findByRole("tablist", { name: "Resources" })
+    expect(list).toHaveAttribute("aria-orientation", "vertical")
+    expect(list.closest('[data-slot="shell-card-header"]')).toBeNull()
   })
 
   it("shows Access denied to a non-admin", async () => {

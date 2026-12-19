@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { PromptInput } from "./PromptInput"
 import type { OutgoingMessage } from "@/lib/api/queries"
 import { useAgentTopics } from "@/lib/api/queries"
@@ -21,11 +21,14 @@ export function NewChatComposer({
   hero = false,
   onStarted,
   chat,
+  footer,
 }: {
   projectId?: string
   hero?: boolean
   onStarted?: (projectId: string) => void
   chat?: StartChat
+  /** Shown under the topic chips in the hero. */
+  footer?: ReactNode
 }) {
   const { agent, mode } = useAuth()
   // Until the version loads, `agent` is only a default, so the composer stays usable.
@@ -76,7 +79,13 @@ export function NewChatComposer({
       autoFocus={hero}
       allowEmpty={topic !== null}
       disabled={sending || noWorkingModel}
-      placeholder={noWorkingModel ? "No working model yet" : "Ask about your networks…"}
+      placeholder={
+        noWorkingModel
+          ? "No working model yet"
+          : hero
+            ? "Describe a question or a scenario…"
+            : "Ask about your networks…"
+      }
       hint={
         noWorkingModel ? (
           <ModelSettingsHint link="Manage models" ask="Ask an admin to enable a model" />
@@ -93,9 +102,9 @@ export function NewChatComposer({
         hero ? "items-center overflow-y-auto px-4 py-8" : "justify-end gap-2 px-2 pt-1.5 pb-2",
       )}
     >
-      <div className={cn("flex w-full flex-col", hero ? "my-auto max-w-3xl gap-6" : "gap-2")}>
+      <div className={cn("flex w-full flex-col", hero ? "my-auto max-w-190 gap-6" : "gap-2")}>
         {hero ? (
-          <h2 className="text-center text-2xl font-semibold">Where would you like to start?</h2>
+          <h1 className="text-center text-hero font-semibold">What do you want to model?</h1>
         ) : (
           <p className="px-1 text-sm text-ground-muted">What should we look at?</p>
         )}
@@ -110,6 +119,7 @@ export function NewChatComposer({
             }}
           />
         )}
+        {hero && footer}
       </div>
     </div>
   )
@@ -126,6 +136,13 @@ function HeroTiles({
 }) {
   const { data: topics = [] } = useAgentTopics()
   return (
-    <TopicTiles tone="ground" topics={topics} picked={picked} disabled={disabled} onPick={onPick} />
+    <TopicTiles
+      layout="chips"
+      tone="ground"
+      topics={topics}
+      picked={picked}
+      disabled={disabled}
+      onPick={onPick}
+    />
   )
 }
