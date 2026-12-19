@@ -25,7 +25,7 @@ from pydantic_ai.toolsets import FunctionToolset
 from sqlalchemy import select
 
 from contextgraph import Engine, InMemoryStore, NodeKind, Outcome, load_graph
-from pypsa_app.backend.agent import calls, effects, spawn
+from pypsa_app.backend.agent import effects, spawn
 from pypsa_app.backend.agent.events import TreeBudget
 from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.agent.runner import ModelRunner, build_runners
@@ -77,6 +77,7 @@ class Probe:
         self.hooked: list[tuple[str, bool]] = []
         self.hook_holds = False
         self.in_hook = asyncio.Event()
+        self.in_report: Callable[[], None] | None = None
 
 
 PROBE = Probe()
@@ -125,6 +126,8 @@ async def on_report(
 ) -> None:
     del deps
     PROBE.hooked.append((step_id, partial))
+    if PROBE.in_report is not None:
+        PROBE.in_report()
     if PROBE.hook_holds:
         PROBE.in_hook.set()
         await PROBE.hold.wait()
@@ -397,19 +400,20 @@ async def test_cancelling_the_turn_in_the_report_hook_leaves_a_cancelled_report(
 
 
 async def test_a_refused_close_is_a_failed_report_and_chat_answers(
-    world: World, monkeypatch: pytest.MonkeyPatch
+    world: World,
 ) -> None:
-    def refuse(*args: Any, **kwargs: Any) -> Any:
-        msg = "refused"
-        raise calls.CallError(msg)
+    def drop_turn_row() -> None:
+        # The run row the close files points at the turn's row, so the close fails.
+        world.db.delete(world.message)
+        world.db.commit()
 
-    monkeypatch.setattr(spawn.side_branch, "close_branch", refuse)
+    PROBE.in_report = drop_turn_row
 
     events = await world.run()
 
     assert not of(events, Failed)
     history = next(s for s in events if s.__class__.__name__ == "History")
-    assert "refused" in json.dumps(history.messages)
+    assert "report_helper failed" in json.dumps(history.messages)
     (report,) = world.engine_session().step("s1").reports
     assert report.outcome is Outcome.FAILED
 
