@@ -166,6 +166,8 @@ def test_reset_drops_the_rows_and_the_file(
 
 
 def test_without_a_bucket_nothing_is_cut(db: Session, run: Run) -> None:
+    # The postgres leg runs in server mode, which installs a store bucket.
+    bucket_client.install(None)
     console.append(run.id, FIRST)
 
     assert console.flush_segment(run.id) == 0
