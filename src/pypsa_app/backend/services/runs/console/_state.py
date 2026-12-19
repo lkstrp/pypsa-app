@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
-from pypsa_app.backend.database import new_session
+from pypsa_app.backend.database import begin_write, new_session
 from pypsa_app.backend.models import Run, RunLogState
 from pypsa_app.backend.services.runs.console import _files
 
 if TYPE_CHECKING:
     import uuid
+
+_WRITABLE = frozenset({None, RunLogState.LIVE})
 
 
 def append(
@@ -22,18 +24,20 @@ def append(
     ``cursor`` is the backend offset the log reaches after ``text``, ``complete``
     that ``text`` ends the backend's output.
 
-    The first byte sets ``log_state`` to ``live``. The guard on NULL keeps a drain
-    that runs under ``archiving`` from flipping the state back.
+    Writes only while ``log_state`` is NULL or ``live``, under the run row's lock:
+    once the archive marks the log ``archiving`` it is the only writer, and a late
+    monitor drain is dropped. The first byte sets ``log_state`` to ``live``.
     """
-    new_size = _files.append(run_id, text, cursor=cursor, complete=complete)
-    if text and new_size == len(text.encode()):
-        with new_session() as db:
-            db.execute(
-                update(Run)
-                .where(Run.id == run_id, Run.log_state.is_(None))
-                .values(log_state=RunLogState.LIVE)
-            )
-            db.commit()
+    with new_session() as db:
+        begin_write(db)
+        run = db.scalar(select(Run).where(Run.id == run_id).with_for_update())
+        if run is not None and run.log_state not in _WRITABLE:
+            db.rollback()
+            return _files.size(run_id)
+        new_size = _files.append(run_id, text, cursor=cursor, complete=complete)
+        if run is not None and text and run.log_state is None:
+            run.log_state = RunLogState.LIVE
+        db.commit()
     return new_size
 
 
