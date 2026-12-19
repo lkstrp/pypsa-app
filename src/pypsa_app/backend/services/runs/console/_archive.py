@@ -53,7 +53,7 @@ async def archive(
         return True
     started_at, completed_at = started
 
-    await asyncio.to_thread(_restore_segments, run_id)
+    await asyncio.to_thread(_restore_segments, run_id, replayable=tail is not None)
     settled = await _drain(
         run_id, tail, in_window=completed_at is None or utcnow() - completed_at < window
     )
@@ -84,7 +84,7 @@ async def archive(
     return True
 
 
-def _restore_segments(run_id: uuid.UUID) -> None:
+def _restore_segments(run_id: uuid.UUID, *, replayable: bool) -> None:
     """Rebuild a local log shorter than the segments from their blobs.
 
     The rebuilt file's bytes stop at the last trusted segment and the backend drain
@@ -92,11 +92,15 @@ def _restore_segments(run_id: uuid.UUID) -> None:
     outnumber backend ones once invalid UTF-8 was replaced, so the rebuilt size is
     only the fallback for a segment cut without a drain marker. A fetch error other
     than a missing blob propagates, so the job retries. A regrown local log holds
-    shifted bytes, so it is dropped first.
+    shifted bytes, so it is dropped first when segments or a ``replayable`` backend
+    can stand in for it. Otherwise it is the only copy and is kept, never complete.
     """
-    if _files.was_regrown(run_id):
-        _files.reset(run_id)
     rows = _segments.gapless(run_id, _segments.load(run_id))
+    if _files.was_regrown(run_id):
+        if not rows and not replayable:
+            _files.adopt_regrown(run_id)
+            return
+        _files.reset(run_id)
     # A local log covering the segments needs none of their blobs.
     if _files.size(run_id) >= _segments.end_of(rows):
         return

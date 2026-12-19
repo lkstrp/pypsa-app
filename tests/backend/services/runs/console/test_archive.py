@@ -741,3 +741,32 @@ async def test_a_rebuild_that_dies_before_its_cursor_keeps_it_on_retry(
     await console.archive(run.id, tail, window=WINDOW)
 
     assert console.read(run.id, 0, 1000) == "�\nBC\n".encode()
+
+
+async def test_a_regrown_log_without_segments_or_backend_is_kept(db: Session) -> None:
+    bucket_client.install(None)
+    run = _run(db, state=RunLogState.LIVE)
+    console.append(run.id, "first\n", offset=0, cursor=6)
+    console.local_path(run.id).unlink()
+    console.append(run.id, "second\n", offset=6, cursor=13, complete=True)
+
+    # The backend is gone by archival.
+    await console.archive(run.id, None, window=WINDOW)
+
+    run = _reload(db, run)
+    assert run.log_state == RunLogState.LOCAL
+    assert console.local_path(run.id).read_text() == "second\n"
+    assert console.read(run.id, 0, 1000) == b"second\n"
+
+
+async def test_a_regrown_log_without_segments_or_backend_is_partial(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    console.append(run.id, "second\n", offset=6, cursor=13, complete=True)
+
+    await console.archive(run.id, None, window=WINDOW)
+
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.PARTIAL
+    assert run.log_hash == hashlib.sha256(b"second\n").hexdigest()

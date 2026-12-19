@@ -168,6 +168,12 @@ def mark_regrown(run_id: uuid.UUID) -> None:
     (run_dir(run_id) / _REGROWN_MARKER).touch()
 
 
+def adopt_regrown(run_id: uuid.UUID) -> None:
+    """Keep a regrown log as a partial one: drop its regrown and complete marks."""
+    for name in (_REGROWN_MARKER, _COMPLETE_NAME):
+        (run_dir(run_id) / name).unlink(missing_ok=True)
+
+
 def was_regrown(run_id: uuid.UUID) -> bool:
     """Whether the local log was recreated after segments were cut."""
     return (run_dir(run_id) / _REGROWN_MARKER).exists()
