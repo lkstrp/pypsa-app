@@ -94,3 +94,27 @@ async def test_crash_between_bytes_and_marker_duplicates_no_chunk(
     got = db.get(Run, run.id)
     assert got.log_state is RunLogState.ARCHIVED
     assert console.read(run.id, 0, 100) == b"one\ntwo\n"
+
+
+async def test_crash_on_first_write_skips_no_output(
+    db: Session, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _run(db)
+    raw = b"\xff\nBC\n"
+    # A crash after the first bytes, before their marker: 2 backend bytes, 4 local.
+    real = Path.replace
+
+    def crash_after_bytes(self: Path, target: Path) -> Path:
+        if self.name == "stdout.tmp" and self.read_text() != "0 0":
+            raise KeyboardInterrupt
+        return real(self, target)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "replace", crash_after_bytes)
+        with pytest.raises(KeyboardInterrupt):
+            console.append(run.id, raw[:2].decode(errors="replace"), cursor=2)
+    await console.archive(run.id, RawTail(raw), window=WINDOW)
+    db.expire_all()
+    got = db.get(Run, run.id)
+    assert got.log_state is RunLogState.ARCHIVED
+    assert console.read(run.id, 0, 100) == b"\xef\xbf\xbd\nBC\n"

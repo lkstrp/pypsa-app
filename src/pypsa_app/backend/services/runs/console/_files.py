@@ -47,6 +47,11 @@ def append(
     """
     path = log_path(run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if cursor is not None and not (run_dir(run_id) / _CURSOR_NAME).exists():
+        # Before the first bytes too, so a crash after them cannot skip output. A
+        # log written without a marker so far starts from its file size.
+        start = size(run_id)
+        _write_marker(run_id, start, start)
     with path.open("ab") as f:
         f.write(text.encode())
         new_size = f.tell()
