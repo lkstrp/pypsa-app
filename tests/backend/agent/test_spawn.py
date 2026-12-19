@@ -363,6 +363,13 @@ async def test_an_exhausted_tree_budget_fails_the_turn_and_the_branch(
     assert "Request budget of 2" in failed.failure.message
     (report,) = world.engine_session().step("s1").reports
     assert report.outcome is Outcome.FAILED
+    run = world.db.scalars(select(AgentRun)).one()
+    assert (run.agent, run.status) == ("helper", "failed")
+    row = world.db.scalars(
+        select(AgentMessage).where(AgentMessage.step_id == report.step_id)
+    ).one()
+    assert row.status is MessageStatus.ERROR
+    assert row.model_messages
 
 
 async def test_cancelling_the_turn_mid_child_leaves_a_cancelled_report(

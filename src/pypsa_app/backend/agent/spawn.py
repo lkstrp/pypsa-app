@@ -201,6 +201,7 @@ async def _drive(child: _Child) -> None:
                     async for event in stream_nodes(run, budget=parent.budget, tag=tag):
                         await parent.events.put(event)
             except TreeBudgetExceeded:
+                child.messages = run.all_messages()
                 raise
             except UsageLimitExceeded:
                 history = run.all_messages()
@@ -226,6 +227,9 @@ async def _drive(child: _Child) -> None:
                             run, budget=parent.budget, tag=tag
                         ):
                             await parent.events.put(event)
+                except TreeBudgetExceeded:
+                    child.messages = run.all_messages()
+                    raise
                 finally:
                     child.usage.incr(salvage_usage)
             child.messages = run.all_messages()
@@ -318,11 +322,12 @@ async def run_spawn(  # noqa: PLR0913 the graph, agents and families come with t
         config=opened.config,
     )
     error: str | None = None
+    exhausted: TreeBudgetExceeded | None = None
     try:
         await _drive(child)
-    except TreeBudgetExceeded:
-        await _close_failed(deps, graph, opened.branch_id, "request budget exhausted")
-        raise
+    except TreeBudgetExceeded as e:
+        exhausted = e
+        error = "request budget exhausted"
     except asyncio.CancelledError:
         await asyncio.shield(_cancel(deps, graph, opened.branch_id))
         raise
@@ -365,6 +370,8 @@ async def run_spawn(  # noqa: PLR0913 the graph, agents and families come with t
         )
 
     closed = await _transact(deps, close, f"report_{target}")
+    if exhausted is not None:
+        raise exhausted
     if closed.failure is not None:
         return _failed(closed.failure)
     assert output is not None  # noqa: S101 done means a report was filed
