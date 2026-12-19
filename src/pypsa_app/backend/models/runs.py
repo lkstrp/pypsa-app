@@ -209,8 +209,10 @@ class RunJob(Base):
 class RunLogSegment(Base):
     """One live console segment of a run, uploaded to the bucket by digest.
 
-    Covers bytes ``[offset, offset + length)`` of the console. Rows exist only
-    while the log is live, compaction folds them into the archive blob.
+    Covers bytes ``[offset, offset + length)`` of the console. ``cursor`` is the
+    backend offset the segment's end maps to, None when the cut had no drain
+    marker. Rows exist only while the log is live, compaction folds them into the
+    archive blob.
     """
 
     __tablename__ = "run_log_segments"
@@ -227,6 +229,7 @@ class RunLogSegment(Base):
     offset: Mapped[int] = mapped_column(BigInteger)
     length: Mapped[int] = mapped_column(BigInteger)
     digest: Mapped[str] = mapped_column(String(64), index=True)
+    cursor: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, default=utcnow)
 
 

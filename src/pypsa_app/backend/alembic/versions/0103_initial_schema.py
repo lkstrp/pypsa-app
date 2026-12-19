@@ -2,7 +2,7 @@
 
 Revision ID: 0103
 Revises:
-Create Date: 2026-12-19 12:06:36.862300
+Create Date: 2026-12-19 17:12:39.376338
 
 """
 
@@ -1035,6 +1035,7 @@ def upgrade() -> None:
         sa.Column("offset", sa.BigInteger(), nullable=False),
         sa.Column("length", sa.BigInteger(), nullable=False),
         sa.Column("digest", sa.String(length=64), nullable=False),
+        sa.Column("cursor", sa.BigInteger(), nullable=True),
         sa.Column("created_at", sa.TIMESTAMP(), nullable=False),
         sa.ForeignKeyConstraint(["run_id"], ["runs.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),

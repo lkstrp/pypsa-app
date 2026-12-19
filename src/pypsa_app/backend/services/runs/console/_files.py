@@ -82,6 +82,21 @@ def resume(run_id: uuid.UUID) -> int:
     return current
 
 
+def cursor(run_id: uuid.UUID) -> tuple[int, int] | None:
+    """Return the recorded ``(backend offset, log size)`` pair, None without one."""
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError, ValueError):
+        offset, _, recorded = (
+            (run_dir(run_id) / _CURSOR_NAME).read_text().partition(" ")
+        )
+        return int(offset), int(recorded)
+    return None
+
+
+def set_cursor(run_id: uuid.UUID, offset: int, size: int) -> None:
+    """Record that the local log's first ``size`` bytes reach backend ``offset``."""
+    _write_marker(run_id, offset, size)
+
+
 def _write_marker(run_id: uuid.UUID, offset: int, size: int) -> None:
     marker = run_dir(run_id) / _CURSOR_NAME
     tmp = marker.with_suffix(".tmp")

@@ -88,9 +88,11 @@ def _restore_segments(run_id: uuid.UUID) -> None:
     """Rebuild a local log shorter than the segments from their blobs.
 
     The rebuilt file's bytes stop at the last trusted segment and the backend drain
-    fills in the rest from the rebuilt size, as no drain marker survives the rebuild.
-    A fetch error other than a missing blob propagates, so the job retries. A
-    regrown local log holds shifted bytes, so it is dropped first.
+    fills in the rest from the backend offset that segment recorded. Local bytes
+    outnumber backend ones once invalid UTF-8 was replaced, so the rebuilt size is
+    only the fallback for a segment cut without a drain marker. A fetch error other
+    than a missing blob propagates, so the job retries. A regrown local log holds
+    shifted bytes, so it is dropped first.
     """
     if _files.was_regrown(run_id):
         _files.reset(run_id)
@@ -111,6 +113,9 @@ def _restore_segments(run_id: uuid.UUID) -> None:
         # A stale cursor or complete mark would skip the bytes past the segments.
         _files.reset(run_id)
         tmp.replace(_files.log_path(run_id))
+        last = prefix[-1][0]
+        if last.cursor is not None:
+            _files.set_cursor(run_id, last.cursor, last.offset + last.length)
     finally:
         tmp.unlink(missing_ok=True)
 

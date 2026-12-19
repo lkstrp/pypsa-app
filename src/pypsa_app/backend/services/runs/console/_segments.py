@@ -179,11 +179,17 @@ def flush_segment(run_id: uuid.UUID) -> int:
     if shared is None or _files.was_regrown(run_id):
         return end
     local = _files.size(run_id)
-    if local <= end:
+    # Cut to the drain marker, so the row records the backend offset its end maps
+    # to. Bytes past the marker are an append in flight or a crash's leftover.
+    marker = _files.cursor(run_id)
+    cursor, stop = (
+        marker if marker is not None and marker[1] <= local else (None, local)
+    )
+    if stop <= end:
         return end
     path = _files.run_dir(run_id) / f"segment-{uuid.uuid4().hex}.tmp"
     try:
-        if not _copy(_files.log_path(run_id), path, end, local):
+        if not _copy(_files.log_path(run_id), path, end, stop):
             return end
         checkpoint("runs.console.segment.copied")
         length = path.stat().st_size
@@ -191,7 +197,7 @@ def flush_segment(run_id: uuid.UUID) -> int:
         store = HubStore(new_session, shared, uuid.UUID(int=0))
         for _ in range(_CLAIM_TRIES):
             upload_blob(store, digest, length, path)
-            claimed = _insert(run_id, end, length, digest)
+            claimed = _insert(run_id, end, length, digest, cursor)
             if claimed is not None:
                 return end + length if claimed else end
     finally:
@@ -224,7 +230,9 @@ def _last_row(db: Session, run_id: uuid.UUID) -> RunLogSegment | None:
     )
 
 
-def _insert(run_id: uuid.UUID, end: int, length: int, digest: str) -> bool | None:
+def _insert(
+    run_id: uuid.UUID, end: int, length: int, digest: str, cursor: int | None
+) -> bool | None:
     """Insert the segment row under the run lock.
 
     The regrown marker is checked again here: the monitor sets it under the same
@@ -257,6 +265,7 @@ def _insert(run_id: uuid.UUID, end: int, length: int, digest: str) -> bool | Non
                 offset=end,
                 length=length,
                 digest=digest,
+                cursor=cursor,
             )
         )
         db.commit()

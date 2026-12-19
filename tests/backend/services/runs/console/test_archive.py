@@ -681,3 +681,29 @@ async def test_invalid_utf8_does_not_shift_the_resume_offset(
     assert await console.archive(run.id, tail, window=WINDOW) is True
 
     assert console.read(run.id, 0, 1000) == "�\nBC\n".encode()
+
+
+async def test_a_rebuild_from_segments_keeps_the_backend_cursor(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    data = b"\xff\nBC\n"
+
+    async def tail(offset: int, limit: int) -> TailResponse:
+        piece = data[offset : offset + limit]
+        return TailResponse(
+            stream="console",
+            offset=offset,
+            next_offset=offset + len(piece),
+            data=piece.decode("utf-8", errors="replace"),
+            exited=True,
+        )
+
+    # The monitor drained the first two backend bytes as four local ones.
+    console.append(run.id, "�\n", offset=0, cursor=2)
+    console.flush_segment(run.id)
+    console.local_path(run.id).unlink()
+
+    await console.archive(run.id, tail, window=WINDOW)
+
+    assert console.read(run.id, 0, 1000) == "�\nBC\n".encode()
