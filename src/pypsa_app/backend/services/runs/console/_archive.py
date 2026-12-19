@@ -45,29 +45,14 @@ async def archive(
         return True
     started_at, completed_at = started
 
-    in_window = completed_at is None or utcnow() - completed_at < window
-    degraded, missing = False, tail is None
-    if tail is not None:
-        read_any, live = False, False
-        try:
-            # Append chunk by chunk: memory stays flat and a later failure keeps them.
-            async for chunk in chunks(tail, _files.size(run_id), live_chunks=None):
-                read_any, live = True, not chunk.exited
-                if chunk.data:
-                    _files.append(run_id, chunk.data)
-        except UnavailableError:
-            if in_window:
-                return False
-            degraded = True
-        except NotFoundError:
-            # A chunk before it came back full, so more output was pending.
-            missing, degraded = True, read_any
-        else:
-            # A job still running (a stop job retrying) may write more.
-            if live:
-                if in_window:
-                    return False
-                degraded = True
+    drained = await _drain(
+        run_id, tail, in_window=completed_at is None or utcnow() - completed_at < window
+    )
+    if drained is None:
+        return False
+    degraded, missing = drained
+    # Kept across an upload failure, so the retry still knows the log is partial.
+    _files.mark_incomplete(run_id, incomplete=degraded)
 
     size = _files.size(run_id)
     if size == 0:
@@ -82,6 +67,7 @@ async def archive(
         return True
     shared = bucket()
     if shared is None:
+        _files.mark_incomplete(run_id, incomplete=False)
         await asyncio.to_thread(_finish, run_id, RunLogState.LOCAL, None)
         return True
     final = RunLogState.PARTIAL if degraded else RunLogState.ARCHIVED
@@ -89,6 +75,41 @@ async def archive(
     logger.info("Run %s: console log archived as %s (%s)", run_id, digest, final)
     _files.delete(run_id)
     return True
+
+
+async def _drain(
+    run_id: uuid.UUID, tail: ConsoleTail | None, *, in_window: bool
+) -> tuple[bool, bool] | None:
+    """Append the backend's remaining output to the local log.
+
+    Return (degraded, missing): whether the log stops short of the output and
+    whether the backend job is gone. None to retry later, with the local log
+    marked incomplete when this attempt stopped mid-drain.
+    """
+    # An earlier attempt that stopped mid-drain left the local log a prefix.
+    earlier = _files.is_incomplete(run_id)
+    if tail is None:
+        return earlier, True
+    read_any, stopped = False, False
+    try:
+        # Append chunk by chunk: memory stays flat and a later failure keeps them.
+        async for chunk in chunks(tail, _files.size(run_id), live_chunks=None):
+            # A job still running (a stop job retrying) may write more.
+            read_any, stopped = True, not chunk.exited
+            if chunk.data:
+                _files.append(run_id, chunk.data)
+    except UnavailableError:
+        stopped = True
+    except NotFoundError:
+        # A chunk before it came back full, so more output was pending.
+        return earlier or read_any, True
+    if not stopped:
+        return False, False
+    if not in_window:
+        return True, False
+    if read_any:
+        _files.mark_incomplete(run_id, incomplete=True)
+    return None
 
 
 def _begin(run_id: uuid.UUID) -> tuple[datetime | None, datetime | None] | None:

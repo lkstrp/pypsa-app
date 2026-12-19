@@ -16,6 +16,7 @@ from pypsa_app.backend.services.runs import console
 from tests.support.fakes.console_tail import FakeTail
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Any
 
     from sqlalchemy.orm import Session
@@ -310,3 +311,60 @@ async def test_a_job_still_live_past_the_window_archives_a_partial_log(
     run = _reload(db, run)
     assert run.log_state is RunLogState.PARTIAL
     assert console.tail(run.id, 100) == "still going\n"
+
+
+def _full_then(error: Exception) -> tuple[FakeTail, Callable[[int, int], Any]]:
+    """A tail that serves one full chunk of more pending output, then raises."""
+    tail = FakeTail("x" * console.TAIL_LIMIT + "rest\n")
+
+    async def call(offset: int, limit: int) -> TailResponse:
+        if tail.calls:
+            raise error
+        return await tail(offset, limit)
+
+    return tail, call
+
+
+async def test_a_retry_after_a_degraded_drain_archives_a_partial_log(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db)
+    _, first = _full_then(UnavailableError("down"))
+    assert await console.archive(run.id, first, window=WINDOW) is False
+
+    await console.archive(run.id, FakeTail(raises=NotFoundError("gone")), window=WINDOW)
+
+    assert _reload(db, run).log_state is RunLogState.PARTIAL
+
+
+async def test_a_degraded_drain_stays_partial_across_a_failed_upload(
+    db: Session, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _run(db, age=timedelta(days=2))
+    _, first = _full_then(UnavailableError("down"))
+
+    def fail(*_a: Any, **_k: Any) -> None:
+        msg = "bucket down"
+        raise RuntimeError(msg)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bucket, "head_blob", fail)
+        with pytest.raises(RuntimeError):
+            await console.archive(run.id, first, window=WINDOW)
+    await console.archive(run.id, None, window=WINDOW)
+
+    assert _reload(db, run).log_state is RunLogState.PARTIAL
+
+
+async def test_a_drain_that_reaches_the_end_clears_a_degraded_attempt(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db)
+    tail, first = _full_then(UnavailableError("down"))
+    assert await console.archive(run.id, first, window=WINDOW) is False
+
+    assert await console.archive(run.id, tail, window=WINDOW) is True
+
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.ARCHIVED
+    assert console.read(run.id, console.TAIL_LIMIT, 100) == b"rest\n"
