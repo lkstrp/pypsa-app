@@ -73,8 +73,10 @@ const projectRowMenu = (p: ProjectResponse) => (
   </DropdownMenu>
 )
 
-/** The projects manager. A project is the container everything else lives in. */
-/** `hold` keeps the list loading while the caller still decides whether to show it. */
+/**
+ * The projects manager. A project is the container everything else lives in.
+ * `hold` keeps the list loading while the caller still decides whether to show it.
+ */
 export default function ProjectsListPage({ hold = false }: { hold?: boolean }) {
   const { authEnabled, localFiles } = useAuth()
   // Without auth every project reads as owned, so roles are hidden.
