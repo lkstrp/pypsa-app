@@ -26,7 +26,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.agent_fork import AgentSessionForkResponse
 from pypsa_app.backend.services.access.policy import require
-from pypsa_app.backend.services.assistant.graph import start_document
+from pypsa_app.backend.services.assistant.graph import main_step_ids, start_document
 from pypsa_app.backend.services.assistant.session_view import session_view
 from pypsa_app.backend.services.assistant.turn_open import (
     copy_thread_message,
@@ -67,9 +67,11 @@ async def fork_response(
     )
 
 
-def _find_target(session: AgentSession, message_id: uuid.UUID) -> AgentMessage:
+def _find_target(
+    db: Session, session: AgentSession, message_id: uuid.UUID
+) -> AgentMessage:
     target = next((m for m in session.messages if m.id == message_id), None)
-    if target is None:
+    if target is None or target.step_id not in main_step_ids(db, session.id):
         msg = "Message not found"
         raise NotFoundError(msg)
     if target.role == "event":
@@ -116,7 +118,7 @@ def fork_session(
     turn. Commits once. A failure rolls back and removes the partial directory.
     """
     require(access, ProjectRole.VIEWER)
-    target = _find_target(session, message_id)
+    target = _find_target(db, session, message_id)
     if any(m.status in OPEN_STATUSES for m in session.messages):
         msg = "A turn is already running in this session"
         raise ConflictError(msg)

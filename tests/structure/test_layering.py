@@ -296,6 +296,7 @@ _TURN_OPENER_ALLOWED_FILES = frozenset(
     {
         "pypsa_app/backend/services/assistant/turn_open.py",
         "pypsa_app/backend/services/assistant/resume.py",
+        "pypsa_app/backend/services/assistant/side_branch.py",
     }
 )
 

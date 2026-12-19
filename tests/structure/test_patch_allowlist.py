@@ -62,8 +62,8 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
 GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.agent.calls", "workflow_not_ready"): 1,
     ("pypsa_app.backend.agent.calls", "workflow_status"): 2,
-    ("pypsa_app.backend.agent.deps", "TREE_REQUEST_BUDGET"): 2,
-    ("pypsa_app.backend.agent.subagents", "REGISTRY"): 2,
+    ("pypsa_app.backend.agent.deps", "TREE_REQUEST_BUDGET"): 1,
+    ("pypsa_app.backend.agent.spawn", "SIDE_REQUEST_LIMIT"): 2,
     ("pypsa_app.backend.agent.turn_job", "COMPACT_AT_TOKENS"): 1,
     ("pypsa_app.backend.agent.turn_job", "ensure_current"): 1,
     ("pypsa_app.backend.agent.turn_job", "title_turn"): 3,

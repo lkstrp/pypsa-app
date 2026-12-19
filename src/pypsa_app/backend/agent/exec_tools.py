@@ -1,6 +1,6 @@
 """The exec family: code and file tools in the project directory, plus `dry_run`.
 
-The `_impl` functions are the bodies the diagnostician subagent narrows.
+The `_impl` functions are the bodies the diagnosis family narrows.
 """
 
 import re

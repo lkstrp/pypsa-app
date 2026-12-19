@@ -16,6 +16,7 @@ from pypsa_app.backend.schemas.agent import (
 )
 from pypsa_app.backend.schemas.cost import CostBlock
 from pypsa_app.backend.schemas.session_events import MessageFrame, SessionFrame
+from pypsa_app.backend.services.assistant.graph import main_step_ids
 from pypsa_app.backend.services.assistant.monitors import active_monitors
 from pypsa_app.backend.services.assistant.node_models import node_models, summaries
 from pypsa_app.backend.services.assistant.versions import (
@@ -96,7 +97,8 @@ async def session_view(
 def message_responses(db: Session, session: AgentSession) -> list[AgentMessageResponse]:
     """Return the session's messages, with cost and version fields."""
     versions = version_fields(session)
-    rows = active_messages(session)
+    main = main_step_ids(db, session.id)
+    rows = [m for m in active_messages(session) if m.step_id in main]
     costs = message_costs(db, [m.id for m in rows]) if prices.any_priced() else {}
     responses = []
     for message in rows:

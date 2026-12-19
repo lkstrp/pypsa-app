@@ -3,8 +3,8 @@
 Drives the assistant black-box over HTTP in the integration suite. It scripts the
 agent's tools, picked from a directive in the last user message. `!hold <seconds>`
 streams one text chunk, sleeps, then streams the rest, so a turn can be cancelled
-mid-stream. A request that offers a `BundleReview` output tool (the reviewer child) and
-carries no directive is answered with that output tool, a clean review. A tool
+mid-stream. A request that offers the review output tool (the reviewer child)
+first reads the bundle, then answers with that output tool, a clean review. A tool
 result always ends a turn in plain text, so exactly one tool call
 happens per turn. A `!hold <seconds>` line after the directive pauses that final
 answer, so a turn can be held past a tool call.
@@ -160,10 +160,7 @@ def parse_directive(text: str) -> ToolCall | None:
         return ToolCall(name="check_study", arguments={})
 
     if first_line == "!review":
-        return ToolCall(
-            name="delegate",
-            arguments={"agent": "bundle_reviewer", "brief": "review"},
-        )
+        return ToolCall(name="bundle_review", arguments={"note": "review"})
 
     if first_line == "!submit":
         return ToolCall(name="submit_bundle", arguments={})
@@ -185,23 +182,21 @@ def parse_hold(text: str) -> float | None:
 
 _REVIEW = {
     "findings": [],
+    "outcome": "reviewed",
     "dry_run_ok": True,
     "dry_run_tail": "",
     "plain_summary": "The bundle reads clean and the dry run passed.",
 }
 
 
-def _output_tool(tools: list[dict] | None) -> str | None:
-    """The name of the offered output tool for a `BundleReview`, else None.
+def _offers(tools: list[dict] | None) -> set[str]:
+    return {t.get("function", {}).get("name", "") for t in tools or []}
 
-    A child or salvage run offers pydantic-ai output tools
-    (`final_result_<Type>`) beside any read tools it has.
-    """
-    names = [t.get("function", {}).get("name", "") for t in tools or []]
-    for name in names:
-        if name == "final_result_BundleReview":
-            return name
-    return None
+
+def _is_reviewer(tools: list[dict] | None) -> bool:
+    """Whether the request is the bundle_review child: its tools and output tool."""
+    offered = _offers(tools)
+    return "read_bundle" in offered and "final_result" in offered
 
 
 def reply_for(messages: list[dict], tools: list[dict] | None = None) -> Reply:
@@ -216,6 +211,9 @@ def reply_for(messages: list[dict], tools: list[dict] | None = None) -> Reply:
         return Reply(text="ok", tool_call=None)
 
     last = messages[-1]
+
+    if last.get("role") == "tool" and _is_reviewer(tools):
+        return Reply(text=None, tool_call=ToolCall("final_result", dict(_REVIEW)))
 
     if last.get("role") == "tool":
         # A `!hold <seconds>` line after the directive pauses the final answer too.
@@ -240,9 +238,8 @@ def reply_for(messages: list[dict], tools: list[dict] | None = None) -> Reply:
         call = parse_directive(content)
         if call is not None:
             return Reply(text=None, tool_call=call)
-        output = _output_tool(tools)
-        if output is not None:
-            return Reply(text=None, tool_call=ToolCall(output, dict(_REVIEW)))
+        if _is_reviewer(tools):
+            return Reply(text=None, tool_call=ToolCall("read_bundle", {}))
 
     return Reply(text="ok", tool_call=None)
 

@@ -13,24 +13,20 @@ from pydantic_ai.tools import ToolDefinition
 
 from pypsa_app.backend.agent import (
     backends_tools,
+    bundle_review_tools,
     charts_tools,
+    diagnosis_tools,
     exec_tools,
     feedback_tools,
     knowledge_tools,
     networks_tools,
     policy_tools,
     reports_tools,
+    review_knowledge_tools,
     runs_tools,
     skills_tools,
     stage_tools,
     study_tools,
-    subagents,
-)
-from pypsa_app.backend.agent import (
-    bundle_reviewer as _bundle_reviewer,  # noqa: F401 registers the subagent
-)
-from pypsa_app.backend.agent import (
-    diagnostician as _diagnostician,  # noqa: F401 registers the subagent
 )
 from pypsa_app.backend.agent.deps import Gate, TurnDeps
 from pypsa_app.backend.agent.instructions import (
@@ -57,7 +53,9 @@ FAMILIES: tuple[ModuleType, ...] = (
     study_tools,
     skills_tools,
     feedback_tools,
-    subagents,
+    diagnosis_tools,
+    bundle_review_tools,
+    review_knowledge_tools,
 )
 
 

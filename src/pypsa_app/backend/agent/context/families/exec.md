@@ -12,3 +12,10 @@ Check `git status` and `git diff` first, the tree may carry edits from
 earlier turns. Validate a workflow with `dry_run`, then dispatch it with `run_config`, never the shell, where it is rejected and would time out anyway. While any run on the project is queued
 or running, edits and uploads are refused with
 a conflict naming the blocking run_id, and the refusal says whether you can cancel it.
+
+A failed run is diagnosed with the `diagnosis` tool, which takes the run id and an optional note
+for what the user saw. It returns the diagnosis, or `outcome: not_diagnosable` for a run that has
+not finished, which you relay plainly. It prepares and dry-run-validates a fix. Present the cause,
+the evidence and the proposed fix, say whether the dry run passed, and wait for the user's
+confirmation before redispatching. A diagnosis that fails is stated outright, never replaced with
+a guess of your own.

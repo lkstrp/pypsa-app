@@ -92,7 +92,6 @@ RENAMED_ENV: Mapping[str, str] = MappingProxyType(
         "AGENT_EXEC_PYTHON": "agent.exec_python",
         "AGENT_DRYRUN_TIMEOUT": "agent.dryrun_timeout",
         "AGENT_TOOL_CALL_BUDGET": "agent.tool_call_budget",
-        "AGENT_SUBAGENT_MODELS": "agent.subagent_models",
         "REDIS_URL": "infra.redis_url",
         "CHART_CACHE_TTL": "infra.chart_cache_ttl",
         "RATELIMIT_ENABLED": "infra.ratelimit_enabled",

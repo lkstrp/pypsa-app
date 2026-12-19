@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from contextgraph import Fields
 from knowledge import Rung, VerifyStage
 from pypsa_app.backend.models import RunJobCauseClass
 from pypsa_app.backend.schemas.json_value import JsonValue
@@ -205,7 +206,7 @@ class StudyCheck(_Strict):
     passed: bool
 
 
-class Fix(_Strict):
+class Fix(Fields):
     """A config change a subagent applied."""
 
     file: str
@@ -215,8 +216,8 @@ class Fix(_Strict):
     why: str
 
 
-class ReviewFinding(_Strict):
-    """One problem the bundle reviewer found.
+class ReviewFinding(Fields):
+    """One problem the bundle reviewer found, as reported and as stored.
 
     `target` is a change key or `"frame"`, `evidence` a checkout `path:line` or
     a card id.

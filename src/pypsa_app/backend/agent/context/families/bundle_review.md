@@ -1,0 +1,1 @@
+read_bundle returns the question, the settled specs, the bundle, the check_study verdict and the cited ids, and records which bundle you read. dry_run folds that bundle onto the workflow config and runs snakemake in dry-run mode; it takes no arguments.

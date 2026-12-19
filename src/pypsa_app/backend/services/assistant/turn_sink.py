@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, assert_never
+from typing import TYPE_CHECKING, Any, assert_never
 
 from sqlalchemy import select
 
@@ -15,10 +15,8 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     OPEN_STATUSES,
     AgentMessage,
-    AgentRun,
     AgentSession,
     MessageStatus,
-    utcnow,
 )
 from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
@@ -51,7 +49,6 @@ from pypsa_app.backend.services.assistant.skills import record_loads
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.assistant.titles import apply_title
 from pypsa_app.backend.services.projects.publish import request_publish
-from pypsa_app.backend.services.study.review import store_review
 from pypsa_app.backend.workdir.git import (
     anchor_ref,
     commit_tree_of,
@@ -63,7 +60,6 @@ from pypsa_app.backend.workdir.paths import has_workflow
 if TYPE_CHECKING:
     import uuid
     from collections.abc import Sequence
-    from datetime import datetime
 
     from sqlalchemy.orm import Session
 
@@ -115,35 +111,6 @@ class History:
 
 
 @dataclass(frozen=True)
-class StudyReviewWrite:
-    """A complete bundle review to store on its study with the delegation's row."""
-
-    study_id: uuid.UUID
-    bundle_hash: str
-    review: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class DelegationEnd:
-    """A finished delegation, written as an ``AgentRun`` row."""
-
-    call_id: str
-    agent: str
-    parent_call_id: str
-    input: dict[str, Any]
-    output: dict[str, Any] | None
-    status: Literal["succeeded", "failed"]
-    error: str | None
-    requests: int
-    input_tokens: int
-    output_tokens: int
-    cache_read_tokens: int
-    cache_write_tokens: int
-    started_at: datetime
-    study_review: StudyReviewWrite | None = None
-
-
-@dataclass(frozen=True)
 class TitleProposed:
     """Names the turn proposes, applied through the guards at commit."""
 
@@ -171,7 +138,6 @@ type TurnSignal = (
     | Failed
     | MonitorsChanged
     | History
-    | DelegationEnd
     | TitleProposed
     | Compacted
     | NewPart
@@ -261,29 +227,6 @@ def snapshot_turn(
         ],
         from_tree=from_tree,
         to_tree=to_tree,
-    )
-
-
-def _run_from(
-    signal: DelegationEnd, session_id: uuid.UUID, message_id: uuid.UUID
-) -> AgentRun:
-    return AgentRun(
-        session_id=session_id,
-        message_id=message_id,
-        call_id=signal.call_id,
-        agent=signal.agent,
-        parent_call_id=signal.parent_call_id,
-        input=signal.input,
-        output=signal.output,
-        status=signal.status,
-        error=signal.error,
-        requests=signal.requests,
-        input_tokens=signal.input_tokens,
-        output_tokens=signal.output_tokens,
-        cache_read_tokens=signal.cache_read_tokens,
-        cache_write_tokens=signal.cache_write_tokens,
-        started_at=signal.started_at,
-        finished_at=utcnow(),
     )
 
 
@@ -432,7 +375,7 @@ class TurnSink:
             case Failed():
                 self._failure = signal.failure
                 wire = None
-            case History() | DelegationEnd() | TitleProposed():
+            case History() | TitleProposed():
                 wire = None
             case MonitorsChanged():
                 wire = None
@@ -604,15 +547,6 @@ class TurnSink:
                 row.model_messages = signal.messages
             case Compacted():
                 row.compact_summary = signal.summary
-            case DelegationEnd():
-                db.add(_run_from(signal, row.session_id, row.id))
-                if signal.study_review is not None:
-                    store_review(
-                        db,
-                        signal.study_review.study_id,
-                        signal.study_review.review,
-                        signal.study_review.bundle_hash,
-                    )
             case TitleProposed():
                 title, project_name = apply_title(db, row.session_id, signal)
                 landed.session = landed.session or title is not None

@@ -7,9 +7,7 @@ import pytest
 
 from pypsa_app.backend.agent.tree import (
     CONTEXT_ROOT,
-    DEFAULT_REQUEST_LIMIT,
     TREE,
-    SubagentSpec,
     Tree,
     TreeError,
     check_skill_names,
@@ -36,9 +34,6 @@ def test_valid_fixture_loads() -> None:
     assert tree.family_ids == {"demo"}
     assert tree.family("demo") == "Demo family text."
     assert tree.family_off("demo") == "Demo family is off."
-    assert [spec.name for spec in tree.subagents()] == ["helper"]
-    assert tree.subagent("helper").request_limit == 10
-
     assert len(tree.skills) == 1
     assert tree.skills[0].name == "demo"
     assert tree.skills[0].license == "MIT"
@@ -71,8 +66,6 @@ def test_tree_mappings_are_read_only() -> None:
         tree.fragments["halt"] = "x"
     with pytest.raises(TypeError):
         tree.families["demo"] = "x"
-    with pytest.raises(TypeError):
-        tree.subagent_specs["helper"] = tree.subagent("helper")
 
 
 def test_skill_lookup() -> None:
@@ -103,27 +96,11 @@ def test_render_braces_survive() -> None:
     assert '{"version": 1, "option": {}}' in tree.render("braces")
 
 
-def test_subagent_lookup_and_default_request_limit(tmp_path: Path) -> None:
-    tree = load_tree(FIXTURES / "valid")
-    assert tree.subagent("helper").request_limit == 10
-    with pytest.raises(TreeError):
-        tree.subagent("nope")
-    root = tmp_path / "tree"
-    shutil.copytree(FIXTURES / "valid", root)
-    (root / "subagents" / "plain.md").write_text(
-        '---\nname: plain\ndescription: "No limit."\n---\nBody.\n'
-    )
-    plain = load_tree(root).subagent("plain")
-    assert isinstance(plain, SubagentSpec)
-    assert plain.request_limit == DEFAULT_REQUEST_LIMIT == 12
-
-
 def test_tree_without_families_dir_has_empty_family_mappings(tmp_path: Path) -> None:
     root = tmp_path / "tree"
     root.mkdir()
     tree = load_tree(root)
     assert tree.family_ids == frozenset()
-    assert tree.subagents() == []
     assert tree.fragment_names == frozenset()
 
 
@@ -131,11 +108,10 @@ def test_tree_without_families_dir_has_empty_family_mappings(tmp_path: Path) -> 
 
 _BROKEN: list[tuple[str, str]] = [
     ("broken-orphan-off-text", "x.off.md"),
-    ("broken-no-frontmatter", "main.md"),
-    ("broken-bad-yaml", "main.md"),
-    ("broken-unknown-key", "main.md"),
-    ("broken-missing-key", "main.md"),
-    ("broken-subagent-name-mismatch", "wrong.md"),
+    ("broken-no-frontmatter", "SKILL.md"),
+    ("broken-bad-yaml", "SKILL.md"),
+    ("broken-unknown-key", "SKILL.md"),
+    ("broken-missing-key", "SKILL.md"),
     ("broken-skill-name-mismatch", "SKILL.md"),
     ("broken-skill-with-allowed-tools", "allowed-tools"),
     ("broken-reserved-skill-name", "SKILL.md"),
@@ -177,13 +153,6 @@ def test_packaged_tree_study_is_a_skill() -> None:
     assert "::chart" in study.body
 
 
-def test_packaged_tree_has_only_the_diagnostician_and_the_bundle_reviewer() -> None:
-    assert sorted(s.name for s in TREE.subagents()) == [
-        "bundle_reviewer",
-        "diagnostician",
-    ]
-
-
 def test_packaged_tree_matches_the_contract_skill_names() -> None:
     assert TREE.skill_names == SKILL_NAMES
     assert STUDY_SKILL in SKILL_NAMES
@@ -221,24 +190,16 @@ def test_study_skill_names_the_bundle_and_result_verification_tools() -> None:
 
     pre_bundle = sections["## Pre-bundle"]
     for name in (
-        "delegate",
+        "bundle_review",
         "write_bundle",
         "check_study",
         "submit_bundle",
     ):
         assert f"`{name}`" in pre_bundle, name
-    assert "bundle_reviewer" in pre_bundle
     for name in ("dry_run", "write_file"):
         assert f"`{name}`" not in pre_bundle, name
     for name in ("describe_network", "run_python"):
         assert f"`{name}`" in sections["## Post-oracle"], name
-
-
-def test_bundle_reviewer_file_names_the_verification_tools() -> None:
-    body = TREE.subagent("bundle_reviewer").body
-
-    for name in ("read_file", "get_method", "dry_run"):
-        assert f"`{name}`" in body, name
 
 
 def test_study_skill_never_passes_a_stage_to_check_study() -> None:

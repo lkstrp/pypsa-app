@@ -60,6 +60,8 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
+    from contextgraph import Graph
+
 
 @dataclass(frozen=True)
 class TurnInput:
@@ -94,17 +96,26 @@ class TurnInput:
     view: TurnView
 
 
-def _model_config(
-    node_id: str, db: Session, overrides: Mapping[str, str]
+def node_model_config(
+    db: Session,
+    node_id: str,
+    overrides: Mapping[str, str],
+    graph: Graph | None = None,
 ) -> ModelConfig:
-    """Return the turn's model, from the instance-wide assistant connection."""
+    """Return the model `node_id` runs on, from the instance-wide assistant connection.
+
+    `graph` defaults to the chat graph, tests pass their own.
+    """
     connection = resolve_connection(db)
     allowed = allowed_models(db)
     if connection is None or not allowed:
         msg = "No assistant model is configured. Ask an admin to enable one."
         raise UnavailableError(msg)
     model = node_model(
-        chat_graph().node(node_id), overrides, settings.agent.model_tiers, allowed
+        (graph or chat_graph()).node(node_id),
+        overrides,
+        settings.agent.model_tiers,
+        allowed,
     )
     return ModelConfig(
         model=model, api_key=connection.api_key, base_url=connection.base_url
@@ -167,7 +178,7 @@ def build_turn_input(
         monitors=MonitorContext.model_validate(
             monitor_context(db, session, delivered_message_id=message.prompt_id)
         ),
-        model=_model_config(node_id, db, session.model_overrides),
+        model=node_model_config(db, node_id, session.model_overrides),
         exec=ExecConfig.model_validate(exec_config) if exec_config else None,
         project=ProjectDirInfo.model_validate(
             {
@@ -198,4 +209,4 @@ def build_turn_input(
     )
 
 
-__all__ = ["TurnInput", "TurnView", "build_turn_input"]
+__all__ = ["TurnInput", "TurnView", "build_turn_input", "node_model_config"]

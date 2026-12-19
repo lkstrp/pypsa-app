@@ -110,6 +110,7 @@ def turn_deps(
         project_id=turn.project_id,
         session_id=turn.session_id,
         message_id=turn.message_id,
+        step_id=turn.step_id,
         project=turn.project,
         model=turn.model,
         exec=(
