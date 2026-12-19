@@ -289,7 +289,9 @@ async def test_the_archive_job_keeps_the_console_log_in_the_bucket(world) -> Non
     db.expire_all()
     assert db.get(Run, run.id).log_hash is None
     # The monitor drained the console, so the job finds nothing past the local file.
-    install_fake_backend(FakeComputeBackend(console=[""], shares_storage=False))
+    fake = FakeComputeBackend([EXITED], console=[""], shares_storage=False)
+    await fake.status("job", "workdir")  # the job has exited, so its tail says so
+    install_fake_backend(fake)
     assert await asyncio.to_thread(archive_entry, run.id) == Outcome.SETTLED
     db.expire_all()
     digest = db.get(Run, run.id).log_hash

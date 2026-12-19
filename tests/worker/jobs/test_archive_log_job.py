@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,6 +16,7 @@ from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.status import ARCHIVE_LOG_DELAY
 from pypsa_app.worker.jobs import archive_log as job
 from pypsa_app.worker.timing import REAL
+from runner import JobStatusResponse
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.hubstore import hub_bucket
 from tests.worker.jobs.run.helpers import (
@@ -49,6 +51,16 @@ def _settled(db: Session) -> Run:
     return run
 
 
+def _exited(console_text: str) -> FakeComputeBackend:
+    """A fake backend whose job has exited, so its tail reports `exited`."""
+    fake = FakeComputeBackend(
+        statuses=[JobStatusResponse(job_id="job", state="exited", exit_code=0)],
+        console=[console_text],
+    )
+    asyncio.run(fake.status("job", "workdir"))
+    return fake
+
+
 def _open(run: Run) -> bool:
     with new_session() as peek:
         return queue.open_job(peek, "archive_log", run.id) is not None
@@ -67,7 +79,7 @@ def test_the_job_archives_the_console_and_closes_its_row(
     db: Session, bucket: Bucket
 ) -> None:
     run = _settled(db)
-    install_fake_backend(FakeComputeBackend(console=["hello\n"]))
+    install_fake_backend(_exited("hello\n"))
 
     assert job.entry(run.id) == Outcome.SETTLED
 
@@ -80,7 +92,7 @@ def test_the_job_archives_the_console_and_closes_its_row(
 
 def test_a_second_run_is_a_no_op(db: Session, bucket: Bucket) -> None:
     run = _settled(db)
-    install_fake_backend(FakeComputeBackend(console=["hello\n"]))
+    install_fake_backend(_exited("hello\n"))
     assert job.entry(run.id) == Outcome.SETTLED
     digest = _state(db, run).log_hash
 
@@ -123,7 +135,7 @@ def test_a_retry_after_the_claim_drops_the_leftover_local_file(
     db: Session, bucket: Bucket
 ) -> None:
     run = _settled(db)
-    install_fake_backend(FakeComputeBackend(console=["hello\n"]))
+    install_fake_backend(_exited("hello\n"))
     assert job.entry(run.id) == Outcome.SETTLED
     # A child that died between the claim and the delete left the file behind.
     console.append(run.id, "hello\n")

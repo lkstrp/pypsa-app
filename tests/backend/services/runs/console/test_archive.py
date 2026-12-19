@@ -281,3 +281,32 @@ async def test_a_retry_after_the_claim_drops_the_leftover_local_file(
 
     assert not console.local_path(run.id).parent.exists()
     assert _reload(db, run).log_state is state
+
+
+async def test_a_short_chunk_from_a_live_job_retries_inside_the_window(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db)
+
+    done = await console.archive(
+        run.id, FakeTail("still going\n", exited=False), window=WINDOW
+    )
+
+    assert done is False
+    assert _reload(db, run).log_state is RunLogState.ARCHIVING
+    assert console.local_path(run.id).read_bytes() == b"still going\n"
+
+
+async def test_a_job_still_live_past_the_window_archives_a_partial_log(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, age=timedelta(days=2))
+
+    done = await console.archive(
+        run.id, FakeTail("still going\n", exited=False), window=WINDOW
+    )
+
+    assert done is True
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.PARTIAL
+    assert console.tail(run.id, 100) == "still going\n"

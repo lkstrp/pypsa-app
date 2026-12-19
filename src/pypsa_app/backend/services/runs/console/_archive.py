@@ -37,30 +37,37 @@ async def archive(
     """Archive the run's console log and record the outcome in `Run.log_state`.
 
     True when done: a final state is committed or nothing was left to do. False
-    when the backend is unavailable inside `window` of the settle and the caller
-    should retry later. An upload failure propagates.
+    when the backend is unavailable or its job still running inside `window` of the
+    settle and the caller should retry later. An upload failure propagates.
     """
     started = await asyncio.to_thread(_begin, run_id)
     if started is None:
         return True
     started_at, completed_at = started
 
+    in_window = completed_at is None or utcnow() - completed_at < window
     degraded, missing = False, tail is None
     if tail is not None:
-        read_any = False
+        read_any, live = False, False
         try:
             # Append chunk by chunk: memory stays flat and a later failure keeps them.
             async for chunk in chunks(tail, _files.size(run_id), live_chunks=None):
-                read_any = True
+                read_any, live = True, not chunk.exited
                 if chunk.data:
                     _files.append(run_id, chunk.data)
         except UnavailableError:
-            if completed_at is None or utcnow() - completed_at < window:
+            if in_window:
                 return False
             degraded = True
         except NotFoundError:
             # A chunk before it came back full, so more output was pending.
             missing, degraded = True, read_any
+        else:
+            # A job still running (a stop job retrying) may write more.
+            if live:
+                if in_window:
+                    return False
+                degraded = True
 
     size = _files.size(run_id)
     if size == 0:
