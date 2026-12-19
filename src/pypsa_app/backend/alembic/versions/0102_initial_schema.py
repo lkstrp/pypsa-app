@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0099
+Revision ID: 0102
 Revises:
-Create Date: 2026-12-18 22:34:24.157682
+Create Date: 2026-12-19 11:55:39.449680
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0099"
+revision: str = "0102"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -31,23 +31,11 @@ def upgrade() -> None:
     op.create_table(
         "agent_models",
         sa.Column("id", sa.String(length=512), nullable=False),
-        sa.Column(
-            "is_default", sa.Boolean(), server_default=sa.false(), nullable=False
-        ),
         sa.Column("probe_status", sa.String(length=16), nullable=True),
         sa.Column("probe_message", sa.Text(), nullable=True),
         sa.Column("probe_checked_at", sa.TIMESTAMP(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
     )
-    with op.batch_alter_table("agent_models", schema=None) as batch_op:
-        batch_op.create_index(
-            "uq_agent_models_default",
-            ["is_default"],
-            unique=True,
-            sqlite_where=sa.text("is_default = 1"),
-            postgresql_where=sa.text("is_default"),
-        )
-
     op.create_table(
         "callbacks",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -349,8 +337,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("title_set_at", sa.TIMESTAMP(), nullable=True),
-        sa.Column("model", sa.String(length=255), nullable=True),
+        sa.Column("model_overrides", sa.JSON(), nullable=False),
         sa.Column("skills", sa.JSON(), nullable=False),
+        sa.Column("graph_state", sa.JSON(), nullable=True),
         sa.Column(
             "created_at",
             sa.TIMESTAMP(),
@@ -625,6 +614,7 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("session_id", sa.Uuid(), nullable=False),
         sa.Column("role", sa.String(length=16), nullable=False),
+        sa.Column("step_id", sa.String(length=16), nullable=False),
         sa.Column("prompt_id", sa.Uuid(), nullable=True),
         sa.Column("active", sa.Boolean(), server_default=sa.true(), nullable=False),
         sa.Column("parts", sa.JSON(), nullable=False),
@@ -676,6 +666,9 @@ def upgrade() -> None:
         )
         batch_op.create_index(
             batch_op.f("ix_agent_messages_session_id"), ["session_id"], unique=False
+        )
+        batch_op.create_index(
+            "ix_agent_messages_session_step", ["session_id", "step_id"], unique=False
         )
         batch_op.create_index(
             "uq_agent_messages_active_reply",

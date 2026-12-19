@@ -79,7 +79,7 @@ function NewSessionForm({ onOpenChange }: { onOpenChange: (open: boolean) => voi
     createSession.mutate(
       {
         project_id: projectId === NO_PROJECT ? null : projectId,
-        model: model === DEFAULT_MODEL ? null : model,
+        model_overrides: model === DEFAULT_MODEL ? {} : { chat: model },
         instructions: instructions.trim() || null,
         opener,
       },
@@ -93,7 +93,7 @@ function NewSessionForm({ onOpenChange }: { onOpenChange: (open: boolean) => voi
   ]
   const modelItems = [
     { value: DEFAULT_MODEL, label: "App default" },
-    ...(models?.models ?? []).map((m) => ({ value: m, label: m })),
+    ...(models?.agent_models ?? []).map((m) => ({ value: m, label: m })),
   ]
   const personaItems = (personas ?? []).map((p) => ({ value: p.key, label: p.label }))
 

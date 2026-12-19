@@ -22,7 +22,7 @@ export function TopicStarters({ projectId }: { projectId: string }) {
         picked={null}
         disabled={sending || !assistantReady || !project || !canEdit(project.effective_role)}
         onPick={(id) => {
-          if (id) void start({ content: "" }, null, id)
+          if (id) void start({ content: "" }, id)
         }}
       />
     </section>

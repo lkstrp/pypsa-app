@@ -41,7 +41,7 @@ def _outcome(
         "kind": "study",
         "key": case,
         "tier": tier,
-        "assistant_model": "m",
+        "assistant_models": {"chat": "m"},
         "session_id": uuid4(),
         "project_id": uuid4(),
         "status": "complete",
@@ -62,15 +62,15 @@ def _outcome(
 
 
 def _manifest(batch: str, at: datetime, **extra: Any) -> BatchManifest:
-    return BatchManifest(
-        batch=batch,
-        started_at=at,
-        app_commit="abc123",
-        assistant_model="asst",
-        sim_model="sim",
-        judge_model="judge",
-        **extra,
-    )
+    fields: dict[str, Any] = {
+        "batch": batch,
+        "started_at": at,
+        "app_commit": "abc123",
+        "assistant_models": {"chat": "asst"},
+        "sim_model": "sim",
+        "judge_model": "judge",
+    }
+    return BatchManifest(**{**fields, **extra})
 
 
 def _queue(
@@ -197,7 +197,11 @@ async def test_the_list_carries_numbers_and_the_change(console_app: Client) -> N
     assert second["numbers"]["spend"]["unpriced"] == ["judge", "sim"]
     assert second["schedule_name"] == "nightly"
     assert second["app_commit"] == "abc123"
-    assert second["models"] == {"assistant": "asst", "sim": "sim", "judge": "judge"}
+    assert second["models"] == {
+        "assistant": "chat=asst",
+        "sim": "sim",
+        "judge": "judge",
+    }
     assert second["change"]["tiers"][0]["diff"] == 0
     assert by_batch[scenario.first]["change"] is None
     assert second["progress"] is None
@@ -240,6 +244,24 @@ async def test_the_trials_carry_the_miss_reason_and_turns(console_app: Client) -
     assert miss["reason"] == "expected results, observed intake"
     assert by_case["B"]["expectations"][0]["reason"] is None
     assert by_case["A"]["turns"] == 3
+
+
+async def test_batches_on_different_chat_models_carry_distinct_labels(
+    console_app: Client,
+) -> None:
+    app, http, _ = console_app
+    store: BatchStore = app.state.batches
+    for batch, model in (("one", "m-a"), ("two", "m-b")):
+        seed_finished(
+            store, batch, _T0, None, {"A": True}, assistant_models={"chat": model}
+        )
+
+    labels = {
+        batch: (await http.get(f"/api/batches/{batch}")).json()["models"]["assistant"]
+        for batch in ("one", "two")
+    }
+
+    assert labels == {"one": "chat=m-a", "two": "chat=m-b"}
 
 
 async def test_compare_with_an_unknown_batch_is_404(console_app: Client) -> None:

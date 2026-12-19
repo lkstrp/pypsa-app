@@ -61,7 +61,7 @@ const view = (messages: AgentMessageResponse[], seq = "0"): AgentSessionView => 
   id: SESSION,
   project_id: PROJECT,
   name: "Session",
-  model: "sonnet",
+  node_models: {},
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   seq,

@@ -145,7 +145,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "knowledge" = ["base/**/*", "schemas/*.schema.json"]
-"pypsa_app.backend" = ["static/**/*", "schemas/*.json", "services/charts/*.json", "templates/*.j2", "alembic/script.py.mako"]
+"pypsa_app.backend" = ["static/**/*", "graph/*.py", "graph/*.md", "schemas/*.json", "services/charts/*.json", "templates/*.j2", "alembic/script.py.mako"]
 "pypsa_app.backend.agent" = ["context/**/*"]
 
 [tool.setuptools_scm]
@@ -553,6 +553,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "scripts/*.py" = ['INP001'] # standalone scripts, not a package
 "e2e/fixtures/*.py" = ['INP001'] # standalone fixture generator, not a package
+"src/pypsa_app/backend/graph/*.py" = ['INP001'] # node files, loaded by path
 "tests/fixtures/contextgraph/**/*.py" = ['INP001'] # node files, loaded by path
 "src/pypsa_app/backend/alembic/**" = ["ALL"]
 "src/knowledge/base/**/*.py" = [

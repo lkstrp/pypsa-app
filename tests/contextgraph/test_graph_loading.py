@@ -113,6 +113,7 @@ def test_loading_twice_gives_an_equal_graph() -> None:
 
 _BROKEN: list[tuple[str, set[tuple[Rule, str]]]] = [
     ("broken-unknown-argument", {(Rule.NODE_FILE, "home")}),
+    ("broken-bad-tier", {(Rule.NODE_FILE, "home")}),
     ("broken-no-node", {(Rule.NODE_FILE, "home")}),
     ("broken-not-a-node", {(Rule.NODE_FILE, "home")}),
     ("broken-duplicate-id", {(Rule.UNIQUE_IDS, "home")}),

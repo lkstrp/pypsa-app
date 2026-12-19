@@ -62,7 +62,7 @@ const contents = {
     {
       id: "s1",
       name: "Chat about costs",
-      model: null,
+      node_models: {},
       project_id: "p1",
       updated_at: "2026-01-01T00:00:00Z",
     },

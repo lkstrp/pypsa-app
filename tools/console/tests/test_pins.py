@@ -12,6 +12,7 @@ from console.evals.pins import (
     Pins,
     Target,
     commit_from_version,
+    models_label,
     resolve_pins,
     target_pins,
     trial_key,
@@ -19,7 +20,7 @@ from console.evals.pins import (
 
 _PINS = Pins(
     app_commit="abc",
-    assistant_model="a-model",
+    assistant_models={"chat": "a-model"},
     sim_model="s-model",
     judge_model="j-model",
     console_version="v1",
@@ -34,7 +35,8 @@ def test_key_is_stable() -> None:
 @pytest.mark.parametrize("field", list(Pins.model_fields))
 def test_key_changes_with_each_pin(field: str) -> None:
     persona = load_personas()[0]
-    other = _PINS.model_copy(update={field: "changed"})
+    changed = {"chat": "changed"} if field == "assistant_models" else "changed"
+    other = _PINS.model_copy(update={field: changed})
     assert trial_key(persona, other, 0) != trial_key(persona, _PINS, 0)
 
 
@@ -51,27 +53,42 @@ def test_commit_from_version() -> None:
 
 
 def _config(**over: object) -> ConsoleConfig:
-    return ConsoleConfig(
-        sim_model="sim", judge_model=None, assistant_model=None, **over
-    )
+    return ConsoleConfig(sim_model="sim", judge_model=None, **over)
 
 
-_VERSION = {"version": "1.0+gdead", "agent_models": ["m0", "m1"]}
+_VERSION = {"version": "1.0+gdead", "node_models": {"chat": "m0"}}
 
 
 def test_target_pins_follow_the_version_body_and_config() -> None:
     assert target_pins(_VERSION, _config()) == Target(
-        app_commit="dead", assistant_model="m0", sim_model="sim", judge_model="sim"
+        app_commit="dead",
+        assistant_models={"chat": "m0"},
+        sim_model="sim",
+        judge_model="sim",
     )
-    cfg = _config().model_copy(update={"assistant_model": "m1", "judge_model": "j"})
+    cfg = _config().model_copy(
+        update={"node_models": {"chat": "m1"}, "judge_model": "j"}
+    )
     target = target_pins(_VERSION, cfg)
-    assert (target.assistant_model, target.judge_model) == ("m1", "j")
+    assert (target.assistant_models, target.judge_model) == ({"chat": "m1"}, "j")
+
+
+def test_resolve_pins_merges_the_version_map_with_the_config_overrides() -> None:
+    version = {"version": "1.0+gdead", "node_models": {"chat": "m0", "other": "o0"}}
+    cfg = _config().model_copy(update={"node_models": {"chat": "m1"}})
+    pins = resolve_pins(version, cfg)
+    assert pins.assistant_models == {"chat": "m1", "other": "o0"}
+
+
+def test_models_label_sorts_node_model_pairs() -> None:
+    assert models_label({"chat": "m", "a": "x"}) == "a=x,chat=m"
+    assert models_label({}) == ""
 
 
 def test_target_pins_leave_an_unreported_part_none() -> None:
     target = target_pins({}, _config())
     assert target.app_commit is None
-    assert target.assistant_model is None
+    assert target.assistant_models is None
     assert target.sim_model == "sim"
 
 
@@ -83,11 +100,11 @@ def test_target_pins_resolve_the_sim_through_the_assistant_provider() -> None:
 
 def test_resolve_pins_is_the_target_with_unknown_for_gaps() -> None:
     pins = resolve_pins(_VERSION, _config())
-    assert (pins.app_commit, pins.assistant_model) == ("dead", "m0")
+    assert (pins.app_commit, pins.assistant_models) == ("dead", {"chat": "m0"})
     assert (pins.sim_model, pins.judge_model) == ("sim", "sim")
     assert pins.console_version
     empty = resolve_pins({}, _config())
-    assert (empty.app_commit, empty.assistant_model) == (UNKNOWN, UNKNOWN)
+    assert (empty.app_commit, empty.assistant_models) == (UNKNOWN, {})
 
 
 def test_a_branch_path_changes_the_key_and_an_empty_one_does_not() -> None:

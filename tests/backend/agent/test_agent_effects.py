@@ -6,9 +6,10 @@ import pytest
 from pydantic_ai.toolsets import AbstractToolset, CombinedToolset, FunctionToolset
 from pydantic_ai.toolsets.wrapper import WrapperToolset
 
-from pypsa_app.backend.agent import effects, primary, subagents
+from pypsa_app.backend.agent import effects, subagents
 from pypsa_app.backend.agent.effects import Effects
 from pypsa_app.backend.schemas.agent import ChartPart
+from tests.support.agent import chat_agent
 
 
 def _probe_toolset() -> FunctionToolset[Any]:
@@ -55,7 +56,7 @@ def _function_toolsets(toolset: AbstractToolset[Any]) -> list[FunctionToolset[An
 
 def test_every_registered_tool_declares_effects() -> None:
     roots = [
-        *primary.agent.toolsets,
+        *chat_agent().toolsets,
         *(t for spec in subagents.REGISTRY.values() for t in spec.agent.toolsets),
     ]
     found = [f for t in roots for f in _function_toolsets(t)]

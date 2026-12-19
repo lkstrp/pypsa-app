@@ -30,7 +30,9 @@ from pypsa_app.backend.schemas.session_events import (
     ToolResultFrame,
     WireFrame,
 )
+from pypsa_app.backend.services.assistant.node_models import summaries
 from tests.support.agent import queue_turn
+from tests.support.agent_llm import seed_agent_models
 from tests.support.agent_monitors import add_session
 from tests.support.users import add_project, add_user
 
@@ -70,7 +72,7 @@ FRAMES: list[BaseModel] = [
     ToolResultFrame(
         message_id=_MESSAGE_ID, id="t1", summary="ok", touched=["runs", "workdir"]
     ),
-    SessionFrame(name="s", model=None, skills=["study"]),
+    SessionFrame(name="s", skills=["study"]),
     ProjectFrame(project_id=uuid.UUID(int=4), name="p"),
     MonitorsFrame(monitors=[_monitor()]),
 ]
@@ -123,7 +125,7 @@ def test_session_view_drops_a_skill_the_tree_no_longer_carries() -> None:
     view = AgentSessionView(
         id=uuid.UUID(int=5),
         name="s",
-        model=None,
+        node_models={"chat": "m"},
         project_id=uuid.UUID(int=4),
         skills=["study", "retired"],
         created_at=_NOW,
@@ -141,13 +143,14 @@ def test_session_summary_validates_a_session_row(engine_db: Session) -> None:
     user = add_user(engine_db)
     project = add_project(engine_db, user)
     session = add_session(engine_db, user, project)
+    seed_agent_models(engine_db, "m")
 
-    summary = AgentSessionSummary.model_validate(session)
+    summary = summaries(engine_db, [session], AgentSessionSummary)[0]
 
-    assert (summary.id, summary.project_id, summary.model) == (
+    assert (summary.id, summary.project_id, summary.node_models) == (
         session.id,
         project.id,
-        None,
+        {"chat": "m"},
     )
     assert summary.updated_at == session.updated_at
     assert "monitors" not in AgentSessionSummary.model_fields

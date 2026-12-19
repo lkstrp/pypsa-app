@@ -36,7 +36,9 @@ class Rig:
         self.batches = BatchStore(self.db)
         self.schedules = ScheduleStore(self.db)
         self.starter = FakeStarter()
-        self.client = VersionClient({"version": "1.0+gabc", "agent_models": ["m"]})
+        self.client = VersionClient(
+            {"version": "1.0+gabc", "node_models": {"chat": "m"}}
+        )
         self.runner = BatchRunner(
             self.batches,
             self.schedules,
@@ -66,7 +68,7 @@ class Rig:
             batch=batch,
             started_at=NOW,
             app_commit="abc",
-            assistant_model="m",
+            assistant_models={"chat": "m"},
             sim_model="sim-1",
             judge_model="sim-1",
         )

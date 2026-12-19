@@ -23,12 +23,10 @@ def patch_build_model(
     monkeypatch.setattr("pypsa_app.backend.agent.model.build_model", build)
 
 
-def seed_agent_models(db: Session, *ids: str, default: str | None = None) -> None:
-    """Insert one enabled `AgentModel` row per id, `default` (or `ids[0]`)
-    starred as the one default row."""
-    default_id = default if default is not None else ids[0]
+def seed_agent_models(db: Session, *ids: str) -> None:
+    """Insert one enabled `AgentModel` row per id."""
     for model_id in ids:
-        db.add(AgentModel(id=model_id, is_default=model_id == default_id))
+        db.add(AgentModel(id=model_id))
     db.commit()
 
 

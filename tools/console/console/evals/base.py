@@ -78,7 +78,7 @@ class BaseInterview:
         self.log = log
         self.name = f"{batch}-{persona.name}{suffix}"
         # The model the app reports for the session, once it is open.
-        self._session_model: str | None = None
+        self._session_models: dict[str, str] | None = None
         self._persona_text = ""
         self._session_id: UUID | None = None
         self._project_id: UUID | None = project_id
@@ -113,10 +113,10 @@ class BaseInterview:
 
     async def _open_session(self, project_id: UUID) -> UUID:
         row = await self.client.create_session(
-            project_id, self.name, model=self.config.assistant_model
+            project_id, self.name, model_overrides=self.config.node_models
         )
         self._session_id = UUID(str(row["id"]))
-        self._session_model = row.get("model")
+        self._session_models = row.get("node_models")
         return self._session_id
 
     # the exchange
@@ -214,7 +214,7 @@ class BaseInterview:
             topic=self.persona.topic,
             country=self.persona.country,
             seeded=self.persona.seeded,
-            assistant_model=self._session_model or self.config.assistant_model,
+            assistant_models=self._session_models,
             session_id=self._session_id,
             project_id=self._project_id,
             report_ids=list(dict.fromkeys(self._report_ids)),

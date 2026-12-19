@@ -33,7 +33,11 @@ from pypsa_app.backend.observability.health import (
     unhealthy,
 )
 from pypsa_app.backend.services import runtime_settings
-from pypsa_app.backend.services.llm import allowed_models, sync_on_boot
+from pypsa_app.backend.services.llm import (
+    allowed_models,
+    sync_on_boot,
+    verify_model_tiers,
+)
 from pypsa_app.backend.services.runs.backend_sync import (
     OrphanedRuns,
     fail_orphaned_runs,
@@ -133,9 +137,26 @@ async def _sync_agent_models() -> None:
     await asyncio.to_thread(sync)
 
 
+def _build_node_runners(build: Callable[[], object] | None = None) -> None:
+    """Build every node agent and check the subagents, so a broken graph aborts boot.
+
+    `build` replaces the chat graph's cached build, for tests on another graph.
+    """
+    # The registry fills when the primary module loads, which the runner imports.
+    from pypsa_app.backend.agent.runner import runners  # noqa: PLC0415
+    from pypsa_app.backend.agent.subagents import (  # noqa: PLC0415
+        DELEGATING_TOOL_NAMES,
+        REGISTRY,
+        verify_registry,
+    )
+    from pypsa_app.backend.agent.tree import TREE  # noqa: PLC0415
+
+    (build or runners)()
+    verify_registry(TREE, REGISTRY, DELEGATING_TOOL_NAMES)
+
+
 async def _verify_subagent_models() -> None:
     """Refuse boot when PYPSA_APP_AGENT_SUBAGENT_MODELS names an unknown entry."""
-    # The registry fills when the primary module loads.
     from pypsa_app.backend.agent import primary  # noqa: F401, PLC0415
     from pypsa_app.backend.agent.subagents import (  # noqa: PLC0415
         REGISTRY,
@@ -146,9 +167,18 @@ async def _verify_subagent_models() -> None:
         with new_session() as db:
             return allowed_models(db)
 
-    verify_subagent_models(
-        settings.agent.subagent_models, REGISTRY, await asyncio.to_thread(read)
-    )
+    allowed = await asyncio.to_thread(read)
+    verify_subagent_models(settings.agent.subagent_models, REGISTRY, allowed)
+
+
+async def _verify_model_tiers() -> None:
+    """Refuse boot when a tier in PYPSA_APP_AGENT_MODEL_TIERS has no catalogue model."""
+
+    def read() -> list[str]:
+        with new_session() as db:
+            return allowed_models(db)
+
+    verify_model_tiers(settings.agent.model_tiers, await asyncio.to_thread(read))
 
 
 def _verify_workflow_profiles() -> None:
@@ -375,7 +405,9 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
         try:
             await _sync_backends()
             await _sync_agent_models()
+            _build_node_runners()
             await _verify_subagent_models()
+            await _verify_model_tiers()
 
             await verify_exec_host_runtime(settings)
 

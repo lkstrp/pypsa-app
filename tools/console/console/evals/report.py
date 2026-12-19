@@ -36,7 +36,7 @@ class BatchManifest(BaseModel):
     currency: str | None = None
     sim_model: str | None = None
     app_commit: str | None = None
-    assistant_model: str | None = None
+    assistant_models: dict[str, str] | None = None
     judge_model: str | None = None
     console_version: str | None = None
     prices: dict[str, ModelPrice] = Field(default_factory=dict)

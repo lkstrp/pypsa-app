@@ -3,7 +3,6 @@ import { PromptInput } from "./PromptInput"
 import type { OutgoingMessage } from "@/lib/api/queries"
 import { useAuth } from "@/lib/stores/auth"
 import { clearChatDraft, newChatDraftKey, peekChatDraft, stashChatDraft } from "./drafts"
-import { ModelPicker } from "./ModelPicker"
 import { ModelSettingsHint } from "./ModelSettingsHint"
 import { useRequestedMessage } from "./sessions"
 import { useStartChat } from "./start-chat"
@@ -18,7 +17,7 @@ export function NewChatComposer({
   onStarted?: (projectId: string) => void
   onSendingChange?: (sending: boolean) => void
 }) {
-  const { agentModels, agent, mode } = useAuth()
+  const { agent, mode } = useAuth()
   // Until the version loads, `agent` is only a default, so the composer stays usable.
   const noWorkingModel = mode !== "loading" && agent === "unconfigured"
   // The zero-projects landing has no project to key a draft under, so it keeps none.
@@ -28,32 +27,27 @@ export function NewChatComposer({
     setInput(text)
     if (draftKey) stashChatDraft(draftKey, text)
   }
-  const [pendingModel, setPendingModel] = useState<string | null>(null)
   const { start, sending } = useStartChat(projectId)
   useEffect(() => onSendingChange?.(sending), [sending, onSendingChange])
 
   /** True once the session exists. */
-  const startAndNotify = async (
-    message: Omit<OutgoingMessage, "context">,
-    model: string | null,
-  ) => {
-    const landed = await start(message, model, null)
+  const startAndNotify = async (message: Omit<OutgoingMessage, "context">) => {
+    const landed = await start(message, null)
     if (landed) onStarted?.(landed)
     return landed !== undefined
   }
 
   const submit = async (message: Omit<OutgoingMessage, "context">) => {
-    const model = pendingModel && pendingModel !== agentModels[0] ? pendingModel : null
-    if (!(await startAndNotify(message, model))) return
+    if (!(await startAndNotify(message))) return
     setInput("")
     if (draftKey) clearChatDraft(draftKey)
   }
 
-  // A requested message goes out with the default model and leaves the typed input alone.
+  // A requested message leaves the typed input alone.
   useRequestedMessage(
     projectId ?? "",
     Boolean(projectId) && !sending && !noWorkingModel,
-    (text) => void startAndNotify({ content: text }, null),
+    (text) => void startAndNotify({ content: text }),
   )
 
   return (
@@ -68,11 +62,6 @@ export function NewChatComposer({
         onStop={() => {}}
         disabled={sending || noWorkingModel}
         placeholder={noWorkingModel ? "No working model yet" : "Ask about your networks…"}
-        modelSlot={
-          noWorkingModel ? undefined : (
-            <ModelPicker value={pendingModel ?? agentModels[0]} onChange={setPendingModel} />
-          )
-        }
         hint={
           noWorkingModel ? (
             <ModelSettingsHint link="Manage models" ask="Ask an admin to enable a model" />

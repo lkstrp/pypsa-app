@@ -162,7 +162,7 @@ export function SessionsPage() {
                   <td className="px-3 py-2 font-mono text-xs" title={session.owner_hash ?? undefined}>
                     {session.owner_hash ? session.owner_hash.slice(0, OWNER_PREFIX_LENGTH) : "–"}
                   </td>
-                  <td className="px-3 py-2 font-mono text-xs">{session.model ?? "–"}</td>
+                  <td className="px-3 py-2 font-mono text-xs">{session.models ?? "–"}</td>
                   <td className="px-3 py-2 text-right">{session.turns}</td>
                   <td className="px-3 py-2 text-right font-mono text-xs">
                     {compact(session.input_tokens)}/{compact(session.output_tokens)}

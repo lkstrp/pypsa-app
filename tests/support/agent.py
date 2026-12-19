@@ -9,17 +9,18 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, overload
 
 import pytest
-from pydantic_ai import RunContext
+from pydantic_ai import Agent, RunContext
 from pydantic_ai.messages import ModelRequest, ModelResponse, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
 from sqlalchemy import select
 
+from contextgraph import NodeKind
 from pypsa_app.backend.agent import model as model_module
-from pypsa_app.backend.agent import primary
 from pypsa_app.backend.agent.deps import Exec, TurnDeps
-from pypsa_app.backend.agent.loop import turn_deps, turn_events
+from pypsa_app.backend.agent.loop import turn_deps
+from pypsa_app.backend.agent.runner import ModelRunner, runners, turn_events
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
@@ -35,6 +36,8 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.agent import ToolCallPart
 from pypsa_app.backend.schemas.exec import ExecConfig
 from pypsa_app.backend.schemas.turn import ModelConfig, MonitorContext, ProjectDirInfo
+from pypsa_app.backend.services.assistant.graph import CHAT, chat_graph
+from pypsa_app.backend.services.assistant.graph_store import MessageThreads
 from pypsa_app.backend.services.assistant.history import build_history
 from pypsa_app.backend.services.assistant.resume import monitor_context
 from pypsa_app.backend.services.assistant.session_log import (
@@ -82,6 +85,8 @@ def make_turn(**fields: Any) -> TurnInput:
     defaults: dict[str, Any] = {
         "session_id": uuid.uuid4(),
         "message_id": uuid.uuid4(),
+        "step_id": "s1",
+        "node_id": "chat",
         "user_id": uuid.uuid4(),
         "project_id": project_id,
         "prompt": "hi",
@@ -249,6 +254,20 @@ def _through_the_seam(deps: TurnDeps, model: Model) -> Model:
         return model_module.build_model(deps.model)
 
 
+def chat_agent() -> Agent[TurnDeps, Any]:
+    """The `chat` node's agent, as boot built it."""
+    runner = runners()[NodeKind.INTERACTIVE]
+    assert isinstance(runner, ModelRunner)
+    return runner.agents[CHAT]
+
+
+def chat_prose() -> str:
+    """The chat node's prose."""
+    prose = chat_graph().prose(CHAT)
+    assert prose
+    return prose.strip()
+
+
 async def _seen_tools(deps: TurnDeps) -> list[Any]:
     """The function and output tools the model was offered on a one-request text turn.
 
@@ -262,7 +281,7 @@ async def _seen_tools(deps: TurnDeps) -> list[Any]:
         return ModelResponse(parts=[TextPart("ok")])
 
     built = _through_the_seam(deps, FunctionModel(reply))
-    await primary.agent.run("hi", deps=deps, model=built)
+    await chat_agent().run("hi", deps=deps, model=built)
     return seen
 
 
@@ -288,7 +307,7 @@ async def instructions_text(deps: TurnDeps) -> str:
         return ModelResponse(parts=[TextPart("ok")])
 
     built = _through_the_seam(deps, FunctionModel(capture))
-    await primary.agent.run("hi", deps=deps, model=built)
+    await chat_agent().run("hi", deps=deps, model=built)
     return seen[-1]
 
 
@@ -455,7 +474,9 @@ def opened_turn(db: Session, message_id: uuid.UUID) -> OpenedTurn:
         session_id=session.id,
         message_id=message_id,
         prompt=prompt_text(prompt_row),
-        history=build_history(session),
+        history=build_history(
+            MessageThreads(db).rows(str(session.id), message.step_id)
+        ),
         skills=tuple(session.skills),
         monitors=monitor_context(db, session, delivered_message_id=message.prompt_id),
     )

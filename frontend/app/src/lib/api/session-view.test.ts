@@ -40,7 +40,7 @@ const view = (
   id: "s1",
   project_id: "p1",
   name: "Session",
-  model: "sonnet",
+  node_models: {},
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   seq: "1-0",
@@ -219,7 +219,6 @@ describe("apply", () => {
       {
         event: "session",
         name: "Renamed",
-        model: "opus",
         skills: ["study"],
       },
       "2-0",
@@ -228,7 +227,7 @@ describe("apply", () => {
       ...old,
       seq: "2-0",
       name: "Renamed",
-      model: "opus",
+      node_models: {},
       skills: ["study"],
     })
     expect(next.messages).toBe(old.messages)
@@ -309,7 +308,6 @@ describe("merge", () => {
       {
         event: "session",
         name: "N",
-        model: null,
         skills: ["study"],
       },
     ],

@@ -11,6 +11,9 @@ from pypsa_app.backend.settings import Settings, env_var
 
 logger = logging.getLogger(__name__)
 
+ASYNC_SOCKET_TIMEOUT = 30.0
+"""Read timeout of the async client, above the longest blocking read (SSE_WAIT)."""
+
 
 def redis_client(url: str) -> redis.Redis:
     """Return a sync Redis client on a lazy pool, replies decoded to str."""
@@ -18,8 +21,14 @@ def redis_client(url: str) -> redis.Redis:
 
 
 def async_redis_client(url: str) -> aioredis.Redis:
-    """Return an asyncio Redis client on a lazy pool, replies decoded to str."""
-    return aioredis.Redis.from_url(url, decode_responses=True)
+    """Return an asyncio Redis client on a lazy pool, replies decoded to str.
+
+    The read timeout outlasts blocking reads, which redis-py 8's 5 s default
+    cuts short, yet still bounds a read on a dead connection.
+    """
+    return aioredis.Redis.from_url(
+        url, decode_responses=True, socket_timeout=ASYNC_SOCKET_TIMEOUT
+    )
 
 
 def check_server_infrastructure(settings: Settings) -> None:

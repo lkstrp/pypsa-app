@@ -167,7 +167,7 @@ def test_spawn_leaves_the_step_open_and_gives_the_brief_only(
     assert first.received.via is Via.SPAWN
     assert first.received.fields == {"query": "wind"}
     assert first.received.note == "go"
-    assert first.thread == ()
+    assert session.thread(first.id) == ()
 
 
 def test_spawn_of_a_non_edge_is_refused(session: Session) -> None:
@@ -242,10 +242,10 @@ def test_append_adds_to_the_thread_and_needs_an_unclosed_step(
 ) -> None:
     session.append("s1", "one")
     session.append("s1", {"two": 2})
-    assert session.step("s1").thread == ("one", {"two": 2})
+    assert session.thread("s1") == ("one", {"two": 2})
     session.take_next("s1", "home")
     assert refusal_of(session.append, "s1", "late") == Refusal.STEP_CLOSED
-    assert session.step("s2").thread == ()
+    assert session.thread("s2") == ()
 
 
 @pytest.mark.parametrize(
@@ -469,8 +469,10 @@ class _AliasingStore:
     def load(self, session_id: str) -> Any:
         return self.states[session_id]
 
-    def save(self, state: Any) -> None:
-        self.states[state.session_id] = state
+    def update(self, session_id: str, change: Any) -> Any:
+        state, result = change(self.states[session_id])
+        self.states[session_id] = state
+        return result
 
 
 def test_a_view_cannot_change_stored_state_on_an_aliasing_store(

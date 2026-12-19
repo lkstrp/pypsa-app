@@ -229,6 +229,7 @@ class FakeApp:
         self.projects: set[UUID] = set()
         self.project_records: dict[UUID, dict[str, Any]] = {}
         self.agent_state = "ready"
+        self.node_models: dict[str, str] = {"chat": "gpt-test"}
         self.agent_models: list[str] = ["gpt-test"]
         self.app_version: str | None = None
         self.currency = "EUR"
@@ -238,8 +239,8 @@ class FakeApp:
         # Popped per version read: a str or None is served, an int is a failure
         # status, a Response is returned as is.
         self.version_queue: list[str | int | httpx.Response | None] = []
-        # When set, every session reports this model whatever was asked.
-        self.session_model: str | None = None
+        # When set, every session reports this node map whatever was asked.
+        self.session_models: dict[str, str] | None = None
         self.workflow_requested: set[UUID] = set()
         self.workflow_polls_needed: dict[UUID, int] = {}
         self._workflow_polls_seen: dict[UUID, int] = {}
@@ -523,6 +524,7 @@ class FakeApp:
             200,
             json={
                 "agent": self.agent_state,
+                "node_models": self.node_models,
                 "agent_models": self.agent_models,
                 "currency": self.currency,
                 **({"version": version} if version else {}),
@@ -574,7 +576,8 @@ class FakeApp:
         record = {
             "id": str(session_id),
             "name": body.get("name", _DEFAULT_SESSION_NAME),
-            "model": self.session_model or body.get("model"),
+            "node_models": self.session_models
+            or {**self.node_models, **body.get("model_overrides", {})},
             "skills": [],
             "project_id": body.get("project_id"),
             "created_at": created_at,
@@ -637,7 +640,7 @@ class FakeApp:
         )
 
     def _list_sessions(self) -> httpx.Response:
-        keys = ("id", "name", "project_id", "model", "updated_at")
+        keys = ("id", "name", "project_id", "node_models", "updated_at")
         rows = [
             {key: record[key] for key in keys}
             for record in self.session_records.values()
@@ -652,7 +655,7 @@ class FakeApp:
         self.foreign_sessions[session_id] = {
             "id": str(session_id),
             "name": name,
-            "model": "gpt-test",
+            "node_models": {"chat": "gpt-test"},
             "project_id": str(project_id or uuid4()),
             "updated_at": "2024-02-01T00:00:00.000000",
             "created_at": "2024-02-01T00:00:00.000000",

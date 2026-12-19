@@ -227,7 +227,7 @@ def _interview(
             "batch": "b1",
             "kind": "concept",
             "key": name,
-            "assistant_model": "m",
+            "assistant_models": {"chat": "m"},
             "session_id": session_id,
             "project_id": project_id,
             "status": "complete",

@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 import redis.asyncio as aioredis
+from redis.asyncio.connection import DEFAULT_SOCKET_TIMEOUT
 
 from pypsa_app.backend.schemas.session_events import TextDeltaFrame
 from pypsa_app.backend.services.assistant import session_log as session_log_module
@@ -260,6 +261,16 @@ async def test_redis_key_carries_a_ttl_and_publish_ids_match_head(
         assert await log.head(session) == ids[0]
     finally:
         await client.aclose()
+        await log.aclose()
+
+
+@pytest.mark.xdist_group("redis")
+async def test_redis_wait_outlasts_the_client_socket_timeout(redis_url: str) -> None:
+    log = RedisSessionLog(redis_url)
+    try:
+        wait = DEFAULT_SOCKET_TIMEOUT + 1
+        assert await log.wait_after(uuid.uuid4(), ZERO_ID, wait) == []
+    finally:
         await log.aclose()
 
 

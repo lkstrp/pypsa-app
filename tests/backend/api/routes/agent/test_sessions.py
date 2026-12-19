@@ -112,8 +112,55 @@ def test_concurrent_edits_on_different_snippets_both_persist(
     assert engine_db.get(Report, report.id).markdown == "1 2"
 
 
-def test_session_create_rejects_a_model_outside_the_allowed_list(
+def test_session_create_pins_a_node_to_a_catalogue_model(
     agent_client, db: Session
+) -> None:
+    db.query(AgentModel).delete()
+    seed_agent_models(db, "model-a", "model-b")
+    project = _add_project(db, _caller(db))
+
+    r = agent_client.post(
+        f"{AGENT_PREFIX}/sessions/",
+        json={
+            "name": "chat",
+            "model_overrides": {"chat": "model-b"},
+            "project_id": str(project.id),
+        },
+    )
+
+    assert r.status_code == 201
+    assert r.json()["node_models"]["chat"] == "model-b"
+    db.expire_all()
+    row = db.get(AgentSession, uuid.UUID(r.json()["id"]))
+    assert row.model_overrides == {"chat": "model-b"}
+    listed = agent_client.get(f"{AGENT_PREFIX}/sessions/").json()
+    assert listed[0]["node_models"]["chat"] == "model-b"
+
+
+def test_session_without_overrides_resolves_node_models_from_the_tiers(
+    agent_client, db: Session
+) -> None:
+    db.query(AgentModel).delete()
+    seed_agent_models(db, "model-a", "model-b")
+    settings_override(agent={"model_tiers": {"standard": "model-b"}})
+    project = _add_project(db, _caller(db))
+
+    r = agent_client.post(
+        f"{AGENT_PREFIX}/sessions/",
+        json={"name": "chat", "project_id": str(project.id)},
+    )
+
+    assert r.status_code == 201
+    assert r.json()["node_models"]["chat"] == "model-b"
+    assert "model" not in r.json()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "named"),
+    [({"nobody": "model-a"}, "nobody"), ({"chat": "not-allowed"}, "chat")],
+)
+def test_session_create_refuses_an_unknown_node_or_model(
+    agent_client, db: Session, overrides: dict[str, str], named: str
 ) -> None:
     db.query(AgentModel).delete()
     seed_agent_models(db, "model-a")
@@ -121,63 +168,21 @@ def test_session_create_rejects_a_model_outside_the_allowed_list(
 
     r = agent_client.post(
         f"{AGENT_PREFIX}/sessions/",
-        json={
-            "name": "chat",
-            "model": "not-allowed",
-            "project_id": str(project.id),
-        },
+        json={"name": "x", "model_overrides": overrides, "project_id": str(project.id)},
     )
+
     assert r.status_code == 422
-    assert r.json()["detail"] == "Model is not in the allowed list"
-
-    r = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/",
-        json={"name": "chat", "model": "model-a", "project_id": str(project.id)},
-    )
-    assert r.status_code == 201
-    assert r.json()["model"] == "model-a"
+    assert named in r.json()["detail"]
 
 
-def test_session_model_selection(agent_client, db: Session) -> None:
-    db.query(AgentModel).delete()
-    seed_agent_models(db, "model-a", "model-b")
+def test_session_patch_no_longer_takes_a_model(agent_client, db: Session) -> None:
     project = _add_project(db, _caller(db))
-
-    r = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/",
-        json={"name": "chat", "project_id": str(project.id)},
-    )
-    assert r.status_code == 201
-    assert r.json()["model"] is None
-
-    session_id = r.json()["id"]
-    r = agent_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}", json={"model": "model-b"}
-    )
-    assert r.status_code == 200
-    assert r.json()["model"] == "model-b"
+    session_id = _create_session(agent_client, str(project.id))
 
     r = agent_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}", json={"model": "not-allowed"}
+        f"{AGENT_PREFIX}/sessions/{session_id}", json={"model": "model-a"}
     )
-    assert r.status_code == 422
 
-    # An empty body says nothing about the model, so it keeps the one it has.
-    r = agent_client.patch(f"{AGENT_PREFIX}/sessions/{session_id}", json={})
-    assert r.status_code == 200
-    assert r.json()["model"] == "model-b"
-
-    # An explicit null is what resets it to the instance default.
-    r = agent_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}", json={"model": None}
-    )
-    assert r.status_code == 200
-    assert r.json()["model"] is None
-
-    r = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/",
-        json={"name": "x", "model": "not-allowed", "project_id": str(project.id)},
-    )
     assert r.status_code == 422
 
 
@@ -187,7 +192,7 @@ def test_update_other_users_session_is_404(
     project = _add_project(db, _caller(db))
     session_id = _create_session(agent_client, str(project.id))
     r = other_user_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}", json={"model": None}
+        f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "x"}
     )
     assert r.status_code == 404
 
@@ -268,6 +273,20 @@ def test_per_message_routes_are_gone(agent_client, db: Session) -> None:
     )
 
     assert (listed.status_code, events.status_code) == (405, 404)
+
+
+@pytest.mark.usefixtures("production_documents")
+def test_a_created_session_has_a_document_at_the_chat_node(
+    agent_client, db: Session
+) -> None:
+    project = _add_project(db, _caller(db))
+    sid = _create_session(agent_client, str(project.id))
+
+    document = db.get(AgentSession, uuid.UUID(sid)).graph_state
+    assert list(document["branches"]) == ["main"]
+    assert {key: step["node_id"] for key, step in document["steps"].items()} == {
+        "s1": "chat"
+    }
 
 
 def test_create_session_creates_its_dir_eagerly(
@@ -723,39 +742,17 @@ def test_blank_name_patch_is_refused(agent_client, db: Session, name: str) -> No
     assert r.json()["name"] == "Q1 scenarios"
 
 
-def test_empty_patch_leaves_name_and_model_alone(agent_client, db: Session) -> None:
-    db.query(AgentModel).delete()
-    seed_agent_models(db, "model-a")
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
-    agent_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}",
-        json={"name": "Q1 scenarios", "model": "model-a"},
-    )
-
-    r = agent_client.patch(f"{AGENT_PREFIX}/sessions/{session_id}", json={})
-
-    assert r.status_code == 200
-    assert r.json()["name"] == "Q1 scenarios"
-    assert r.json()["model"] == "model-a"
-
-
-def test_patching_only_the_model_keeps_the_name(agent_client, db: Session) -> None:
-    db.query(AgentModel).delete()
-    seed_agent_models(db, "model-a")
+def test_empty_patch_leaves_the_name_alone(agent_client, db: Session) -> None:
     project = _add_project(db, _caller(db))
     session_id = _create_session(agent_client, str(project.id))
     agent_client.patch(
         f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "Q1 scenarios"}
     )
 
-    r = agent_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}", json={"model": "model-a"}
-    )
+    r = agent_client.patch(f"{AGENT_PREFIX}/sessions/{session_id}", json={})
 
     assert r.status_code == 200
     assert r.json()["name"] == "Q1 scenarios"
-    assert r.json()["model"] == "model-a"
 
 
 def test_renaming_another_users_session_is_404(
@@ -1602,6 +1599,48 @@ def test_fork_at_a_complete_reply_copies_the_thread_up_to_it(
         params={"filter_q": f'{{"type":"in","field":"parent","values":["{sid}"]}}'},
     )
     assert [s["id"] for s in listed.json()] == [body["session"]["id"]]
+
+
+def test_fork_gets_a_fresh_document_and_its_copied_rows_carry_its_step(
+    agent_client, db: Session
+) -> None:
+    project = _add_project(db, _caller(db))
+    sid = _create_session(agent_client, str(project.id))
+    first = _seed_reply(db, sid, "user", "one", seconds=0)
+    first.step_id = "s9"
+    reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
+    db.commit()
+
+    body = _fork(agent_client, sid, reply.id).json()
+
+    branch = db.get(AgentSession, uuid.UUID(body["session"]["id"]))
+    steps = branch.graph_state["steps"]
+    assert [step["node_id"] for step in steps.values()] == ["chat"]
+    assert list(steps) == ["s1"]
+    assert {m.step_id for m in _forked_rows(db, body)} == {"s1"}
+
+
+def test_a_fork_keeps_the_parents_model_overrides(agent_client, db: Session) -> None:
+    db.query(AgentModel).delete()
+    seed_agent_models(db, "model-a", "model-b")
+    settings_override(agent={"model_tiers": {"standard": "model-a"}})
+    project = _add_project(db, _caller(db))
+    sid = agent_client.post(
+        f"{AGENT_PREFIX}/sessions/",
+        json={
+            "name": "chat",
+            "model_overrides": {"chat": "model-b"},
+            "project_id": str(project.id),
+        },
+    ).json()["id"]
+    first = _seed_reply(db, sid, "user", "one", seconds=0)
+    reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
+
+    body = _fork(agent_client, sid, reply.id).json()
+
+    assert body["session"]["node_models"]["chat"] == "model-b"
+    branch = db.get(AgentSession, uuid.UUID(body["session"]["id"]))
+    assert branch.model_overrides == {"chat": "model-b"}
 
 
 def test_fork_at_an_ask_card_leaves_the_batch_open(agent_client, db: Session) -> None:

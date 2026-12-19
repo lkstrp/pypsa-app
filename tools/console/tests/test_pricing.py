@@ -20,7 +20,7 @@ from console.evals.pricing import (
 
 PINS = Pins(
     app_commit="abc",
-    assistant_model="asst",
+    assistant_models={"chat": "asst"},
     sim_model="sim",
     judge_model="judge",
     console_version="v",
@@ -34,7 +34,7 @@ def _outcome(**overrides: Any) -> Outcome:
         "batch": "b",
         "kind": "study",
         "key": "k",
-        "assistant_model": None,
+        "assistant_models": None,
         "session_id": uuid4(),
         "project_id": uuid4(),
         "status": "complete",
@@ -131,7 +131,7 @@ def test_unpriced_local_covers_only_sim_and_judge() -> None:
 
 def test_a_missing_assistant_cost_marks_the_assistant_model_unpriced() -> None:
     prices = {"sim": PRICE, "judge": PRICE}
-    parts = price_outcome(_outcome(assistant_model="gpt-y"), PINS, prices)
+    parts = price_outcome(_outcome(assistant_models={"chat": "gpt-y"}), PINS, prices)
     assert parts.assistant is None
     assert parts.unpriced == ["gpt-y"]
     fallback = price_outcome(_outcome(), PINS, prices)

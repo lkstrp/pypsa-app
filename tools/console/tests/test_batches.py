@@ -46,7 +46,7 @@ def _outcome(**overrides: Any) -> Outcome:
         "batch": "b1",
         "kind": "concept",
         "key": "case",
-        "assistant_model": "m",
+        "assistant_models": {"chat": "m"},
         "session_id": uuid4(),
         "project_id": uuid4(),
         "status": "complete",

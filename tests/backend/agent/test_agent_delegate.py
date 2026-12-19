@@ -16,7 +16,8 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset
 
 from pypsa_app.backend.agent import effects, subagents
-from pypsa_app.backend.agent.loop import turn_deps, turn_events
+from pypsa_app.backend.agent.loop import turn_deps
+from pypsa_app.backend.agent.runner import turn_events
 from pypsa_app.backend.agent.subagents import (
     SALVAGE_PROMPT,
     Brief,

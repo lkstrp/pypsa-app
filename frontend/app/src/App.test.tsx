@@ -374,7 +374,6 @@ describe("AppRoutes bare project route", () => {
       h.route("/api/v1/version/", {
         ...VERSION,
         agent: "ready",
-        agent_models: ["model-a"],
       })
       h.route("/api/v1/projects/p1", POPULATED_PROJECT)
       h.route("/api/v1/agent/sessions/", [])

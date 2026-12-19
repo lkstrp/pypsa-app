@@ -105,7 +105,11 @@ describe("SessionsPage", () => {
     const user = userEvent.setup()
     http.route("/api/sessions", [])
     http.route("/api/projects", [{ id: "p1", name: "Project One" }])
-    http.route("/api/models", { agent: "assistant", models: ["model-a", "model-b"] })
+    http.route("/api/models", {
+      agent: "assistant",
+      node_models: { chat: "model-a" },
+      agent_models: ["model-a", "model-b"],
+    })
     http.route("/api/personas", [PERSONA])
 
     renderPage()
@@ -128,7 +132,7 @@ describe("SessionsPage", () => {
       {
         id: "new-session-id",
         name: null,
-        model: "model-b",
+        models: "chat=model-b",
         project_id: "p1",
         created_at: null,
         updated_at: null,
@@ -155,7 +159,7 @@ describe("SessionsPage", () => {
     const created = http.requests.find((r) => r.method === "POST" && r.path === "/api/sessions")
     expect(created?.body).toEqual({
       project_id: "p1",
-      model: "model-b",
+      model_overrides: { chat: "model-b" },
       instructions: "Focus on offshore wind.",
     })
   })
@@ -164,7 +168,7 @@ describe("SessionsPage", () => {
     const user = userEvent.setup()
     http.route("/api/sessions", [])
     http.route("/api/projects", { detail: "app unreachable" }, 502)
-    http.route("/api/models", { agent: "assistant", models: ["model-a"] })
+    http.route("/api/models", { agent: "assistant", node_models: { chat: "model-a" }, agent_models: ["model-a"] })
     http.route("/api/personas", [PERSONA])
 
     renderPage()

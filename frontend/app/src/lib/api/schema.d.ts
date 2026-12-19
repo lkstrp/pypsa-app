@@ -2065,7 +2065,7 @@ export interface paths {
         head?: never;
         /**
          * Patch Agent Model
-         * @description Enable, disable or star one model.
+         * @description Enable or disable one model.
          */
         patch: operations["patch_agent_model_api_v1_settings_agent_models_patch"];
         trace?: never;
@@ -2556,8 +2556,6 @@ export interface components {
             available: boolean;
             /** Context Length */
             context_length: number | null;
-            /** Default */
-            default: boolean;
             /** Enabled */
             enabled: boolean;
             /** Id */
@@ -2571,8 +2569,6 @@ export interface components {
         };
         /** AgentModelUpdate */
         AgentModelUpdate: {
-            /** Default */
-            default?: boolean | null;
             /** Enabled */
             enabled?: boolean | null;
             /** Id */
@@ -2601,10 +2597,12 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** Model */
-            model: string | null;
             /** Name */
             name: string;
+            /** Node Models */
+            node_models: {
+                [key: string]: string;
+            };
             /** Parent Message Id */
             parent_message_id?: string | null;
             /** Parent Session Id */
@@ -2630,8 +2628,10 @@ export interface components {
          * @description A session always names its project explicitly.
          */
         AgentSessionCreate: {
-            /** Model */
-            model?: string | null;
+            /** Model Overrides */
+            model_overrides?: {
+                [key: string]: string;
+            };
             /**
              * Name
              * @default New session
@@ -2679,10 +2679,12 @@ export interface components {
              * Format: uuid
              */
             id: string;
-            /** Model */
-            model: string | null;
             /** Name */
             name: string;
+            /** Node Models */
+            node_models: {
+                [key: string]: string;
+            };
             /** Parent Message Id */
             parent_message_id?: string | null;
             /** Parent Session Id */
@@ -2700,14 +2702,11 @@ export interface components {
         };
         /**
          * AgentSessionUpdate
-         * @description Null model resets the session to the instance default.
+         * @description Only the name changes.
          *
-         *     A session's project is fixed at creation, so there is no ``project_id``
-         *     here. A null ``name`` is a no-op; only a real value renames.
+         *     A session's project is fixed at creation, and a null ``name`` is a no-op.
          */
         AgentSessionUpdate: {
-            /** Model */
-            model?: string | null;
             /** Name */
             name?: string | null;
         };
@@ -2729,12 +2728,14 @@ export interface components {
             id: string;
             /** Messages */
             messages?: components["schemas"]["AgentMessageResponse"][];
-            /** Model */
-            model: string | null;
             /** Monitors */
             monitors?: components["schemas"]["MonitorResponse"][];
             /** Name */
             name: string;
+            /** Node Models */
+            node_models: {
+                [key: string]: string;
+            };
             /** Parent Message Id */
             parent_message_id?: string | null;
             /** Parent Session Id */
@@ -6740,8 +6741,6 @@ export interface components {
              * @enum {string}
              */
             event: "session";
-            /** Model */
-            model: string | null;
             /** Name */
             name: string;
             /** Skills */
@@ -7772,6 +7771,10 @@ export interface components {
             mode: "local" | "server";
             /** Model Management */
             model_management: ("admin_page" | "settings_dialog") | null;
+            /** Node Models */
+            node_models: {
+                [key: string]: string;
+            };
             /** Pixi Available */
             pixi_available: boolean;
             /** Pypsa Version */

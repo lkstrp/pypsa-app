@@ -319,8 +319,6 @@ class SessionFields(BaseModel):
     """What a session says about itself, the body of a ``session`` frame."""
 
     name: str
-    # Null means the instance default model.
-    model: str | None
     skills: list[SkillName] = Field(default_factory=list)
 
     @field_validator("skills", mode="before")
@@ -338,7 +336,8 @@ class AgentSessionSummary(BaseModel):
     id: UUID
     name: str
     project_id: UUID
-    model: str | None
+    # The model each graph node runs on for this session, resolved and read-only.
+    node_models: dict[str, str]
     # Set on a forked session, null otherwise.
     parent_session_id: UUID | None = None
     parent_message_id: UUID | None = None
@@ -351,20 +350,21 @@ class AgentSessionCreate(BaseModel):
     """A session always names its project explicitly."""
 
     name: str = Field(default=DEFAULT_SESSION_NAME, min_length=1, max_length=255)
-    model: str | None = Field(default=None, max_length=255)
+    # Node id to catalogue id. Empty runs every node on its tier's model.
+    model_overrides: dict[str, str] = Field(default_factory=dict)
     project_id: UUID
     topic: str | None = Field(default=None, max_length=100)
 
 
 class AgentSessionUpdate(BaseModel):
-    """Null model resets the session to the instance default.
+    """Only the name changes.
 
-    A session's project is fixed at creation, so there is no ``project_id``
-    here. A null ``name`` is a no-op; only a real value renames.
+    A session's project is fixed at creation, and a null ``name`` is a no-op.
     """
 
     name: str | None = Field(default=None, min_length=1, max_length=255, pattern=r"\S")
-    model: str | None = Field(default=None, max_length=255)
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class AgentSessionAdminResponse(AgentSessionSummary):
@@ -427,6 +427,8 @@ class AgentSessionView(SessionFields):
     messages: list[AgentMessageResponse] = Field(default_factory=list)
     # The ledger's spend on the session's messages.
     cost: CostBlock
+    # The model each graph node runs on for this session, resolved and read-only.
+    node_models: dict[str, str]
     # The session log's head when the view was read: the stream starts after it.
     seq: str
     # Input plus output tokens over all the session's messages, null if none report any.

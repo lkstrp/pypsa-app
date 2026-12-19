@@ -26,8 +26,8 @@ export interface AssistantReplyStub {
 }
 
 /**
- * A fixed thread: `agent` defaults to ready, `models` sets the version's agent models and
- * `study` loads the study skill with that study as the session's.
+ * A fixed thread: `agent` defaults to ready and `study` loads the study skill with that
+ * study as the session's.
  */
 export interface AssistantSessionStub {
   projectId: string
@@ -35,7 +35,6 @@ export interface AssistantSessionStub {
   messages: StubMessage[]
   monitors?: object[]
   agent?: "ready" | "unconfigured"
-  models?: string[]
   study?: object
 }
 
@@ -66,7 +65,6 @@ interface Routing {
   messages: object[]
   monitors: object[]
   agent: "ready" | "unconfigured"
-  models?: string[]
   study?: object
   /** Answers the session's stream request. */
   stream: (route: Route, sessionId: string) => Promise<void>
@@ -81,7 +79,6 @@ async function routeSession(page: Page, r: Routing): Promise<{ sessionId: string
   const session = {
     id: sessionId,
     name: r.name,
-    model: r.models?.[0] ?? null,
     project_id: r.projectId,
     created_at: now,
     updated_at: now,
@@ -95,7 +92,6 @@ async function routeSession(page: Page, r: Routing): Promise<{ sessionId: string
       json: {
         ...body,
         agent: r.agent,
-        ...(r.models && { agent_models: r.models }),
       },
     })
   })
@@ -128,15 +124,7 @@ async function routeSession(page: Page, r: Routing): Promise<{ sessionId: string
  */
 export async function stubAssistantSession(
   page: Page,
-  {
-    projectId,
-    name,
-    messages,
-    monitors = [],
-    agent = "ready",
-    models,
-    study,
-  }: AssistantSessionStub,
+  { projectId, name, messages, monitors = [], agent = "ready", study }: AssistantSessionStub,
 ): Promise<{ sessionId: string }> {
   const now = new Date().toISOString()
   return routeSession(page, {
@@ -145,7 +133,6 @@ export async function stubAssistantSession(
     messages: messages.map((m) => wireMessage(m, now)),
     monitors,
     agent,
-    models,
     study,
     listed: messages.length > 0,
     stream: () => new Promise<void>(() => {}),

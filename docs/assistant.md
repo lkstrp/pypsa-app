@@ -59,10 +59,18 @@ with `fetch_files`.
 
 ## Choosing the model
 
-A session runs on one model, which also serves its titles and subagents, chosen from the
-instance's curated catalogue. The settings page lists the catalogue and tests the
-connection. An instance configured through the environment syncs the catalogue once at boot
-while it is empty, so it is ready without an admin opening the settings page.
+Each node of the assistant's graph names a model tier: `fast`, `standard` or `frontier`. The chat
+node asks for `standard`. An admin, or the single user of a local install, maps each tier to a
+model from the instance's curated catalogue in the settings page, which also lists the catalogue
+and tests the connection. The mapping is the live setting `PYPSA_APP_AGENT_MODEL_TIERS`, a JSON
+object such as `{"standard": "provider/model"}`. A tier without a mapping runs on the first model
+in the catalogue, sorted by id, so a fresh install with one model needs no mapping. Boot refuses a
+mapping to a model outside the catalogue, and the settings page refuses to disable a model a tier
+maps to until the tier is remapped. A turn's titles and compaction use the model of its step.
+`PYPSA_APP_AGENT_SUBAGENT_MODELS` still pins a named subagent to its own model.
+
+An instance configured through the environment syncs the catalogue once at boot while it is
+empty, so it is ready without an admin opening the settings page.
 
 ## The knowledge base
 

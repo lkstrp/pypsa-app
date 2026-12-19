@@ -63,7 +63,6 @@ function reduce(view: AgentSessionView, frame: WireFrame, id: string): AgentSess
       return {
         ...view,
         name: frame.name,
-        model: frame.model,
         skills: frame.skills,
       }
     case "project":

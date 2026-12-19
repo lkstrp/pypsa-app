@@ -2,11 +2,14 @@
 
 from datetime import datetime
 
+import pytest
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import AgentCatalogueState, AgentModel
 from pypsa_app.backend.schemas.settings import AgentBootstrapRefusal
 from pypsa_app.backend.services.llm import catalogue
+from tests.support.settings import settings_override
 
 
 def _refusal() -> AgentBootstrapRefusal:
@@ -37,7 +40,7 @@ def test_a_stored_refusal_round_trips_through_the_state_row(db: Session) -> None
 def test_reset_for_base_url_wipes_models_and_the_refusal_on_a_change(
     db: Session,
 ) -> None:
-    db.add(AgentModel(id="m1", is_default=True))
+    db.add(AgentModel(id="m1"))
     catalogue._store_refusal(db, _refusal())
     db.commit()
 
@@ -49,7 +52,7 @@ def test_reset_for_base_url_wipes_models_and_the_refusal_on_a_change(
 
 
 def test_reset_for_base_url_ignores_a_trailing_slash_difference(db: Session) -> None:
-    db.add(AgentModel(id="m1", is_default=True))
+    db.add(AgentModel(id="m1"))
     catalogue._store_refusal(db, _refusal())
     db.commit()
 
@@ -58,3 +61,32 @@ def test_reset_for_base_url_ignores_a_trailing_slash_difference(db: Session) -> 
 
     assert db.query(AgentModel).count() == 1
     assert catalogue._stored_refusal(db) == _refusal()
+
+
+def test_allowed_models_are_sorted_by_id(db: Session) -> None:
+    db.add_all([AgentModel(id="b"), AgentModel(id="a")])
+    db.commit()
+
+    assert catalogue.allowed_models(db) == ["a", "b"]
+
+
+def test_disabling_a_model_a_tier_maps_to_is_refused(db: Session) -> None:
+    db.add_all([AgentModel(id="a"), AgentModel(id="b")])
+    db.commit()
+    settings_override(agent={"model_tiers": {"fast": "a"}})
+
+    with pytest.raises(UnprocessableError, match="Remap tier fast"):
+        catalogue.update_model(db, None, "a", enabled=False)
+    catalogue.update_model(db, None, "b", enabled=False)
+
+    assert catalogue.allowed_models(db) == ["a"]
+
+
+def test_disabling_the_last_model_is_refused(db: Session) -> None:
+    db.add(AgentModel(id="a"))
+    db.commit()
+
+    with pytest.raises(UnprocessableError, match="last one"):
+        catalogue.update_model(db, None, "a", enabled=False)
+
+    assert catalogue.allowed_models(db) == ["a"]

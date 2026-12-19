@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.api.routes.agent import router as agent_router
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import AgentMessage, AgentSession
+from pypsa_app.backend.services.assistant.graph_store import MessageThreads
 from pypsa_app.backend.services.assistant.history import build_history
 from pypsa_app.backend.services.assistant.turn_open import open_regenerate_turn
 from pypsa_app.backend.settings import API_V1_PREFIX
@@ -175,7 +176,10 @@ def test_switching_versions_flips_the_listing_and_the_next_history(
     _seed(db, session_id, "user", "next", seconds=10)
     session = db.get(AgentMessage, reply.id).session
     db.refresh(session)
-    contents = [h.get("content") for h in build_history(session)]
+    contents = [
+        h.get("content")
+        for h in build_history(MessageThreads(db).rows(str(session.id), "s1"))
+    ]
     assert "v1" in contents
     assert "v2" not in contents
 

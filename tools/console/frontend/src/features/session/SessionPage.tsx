@@ -96,9 +96,9 @@ function SessionView({ id }: { id: string }) {
         }
       >
         <LiveChip status={liveStatus} />
-        {session?.model && (
+        {session?.models && (
           <Badge variant="outline" className="font-mono">
-            {session.model}
+            {session.models}
           </Badge>
         )}
         {session?.batch && <Badge variant="secondary">{session.batch}</Badge>}

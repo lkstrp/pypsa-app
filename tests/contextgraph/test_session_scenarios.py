@@ -71,7 +71,7 @@ def test_the_example_session(session: Session) -> None:
     plan = session.take_next(second_home, "plan", {"study_type": "capacity"})
     received = session.step(plan).received
     assert received.fields == {"study_type": "capacity"}
-    assert session.step(plan).thread == ()
+    assert session.thread(plan) == ()
 
     run_branch = session.spawn(plan, "run")
     assert refusal_of(session.take_next, plan, "home") == (

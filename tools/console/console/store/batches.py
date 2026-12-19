@@ -27,7 +27,7 @@ _ROW_SQL = """
 SELECT i.batch, i.name, i.session_id, i.project_id, i.reused, t.trial_id,
   t.trial_key, t.case_name, t.kind, t.tier, t.trial_index, t.origin_batch,
   t.recorded_at, t.branch_path, o.key, o.topic, o.country, o.seeded,
-  o.assistant_model, o.report_ids, o.status, o.passed, o.expectations, o.error,
+  o.assistant_models, o.report_ids, o.status, o.passed, o.expectations, o.error,
   o.turns_used, o.bundle_produced, o.runs, o.run_dispatched, o.charts, o.checks,
   o.closure, o.post_result_turns, o.wall_seconds, o.tokens, o.sim_tokens,
   o.assistant_cost, o.judge_tokens, o.metrics, o.judges, o.cost_parts, o.cost_eur
@@ -139,7 +139,8 @@ class OutcomeRecord(BaseModel):
     topic: str | None = None
     country: str | None = None
     seeded: bool = False
-    assistant_model: str | None = None
+    # The node -> model map as `pins.models_label` text.
+    assistant_models: str | None = None
     session_id: str | None = None
     project_id: str | None = None
     report_ids: str = "[]"
@@ -243,7 +244,7 @@ def _to_record(raw: sqlite3.Row) -> TrialRecord:
         topic=raw["topic"],
         country=raw["country"],
         seeded=bool(raw["seeded"]),
-        assistant_model=raw["assistant_model"],
+        assistant_models=raw["assistant_models"],
         report_ids=raw["report_ids"],
         status=raw["status"],
         passed=None if raw["passed"] is None else bool(raw["passed"]),
@@ -364,7 +365,7 @@ class BatchStore:
             )
             self._conn.execute(
                 "INSERT INTO outcomes (trial_id, key, topic, country, seeded, "
-                "assistant_model, report_ids, status, passed, expectations, error, "
+                "assistant_models, report_ids, status, passed, expectations, error, "
                 "turns_used, bundle_produced, runs, run_dispatched, charts, checks, "
                 "closure, post_result_turns, wall_seconds, tokens, sim_tokens, "
                 "assistant_cost, judge_tokens, metrics, judges, cost_parts, cost_eur) "
@@ -376,7 +377,7 @@ class BatchStore:
                     record.topic,
                     record.country,
                     int(record.seeded),
-                    record.assistant_model,
+                    record.assistant_models,
                     record.report_ids,
                     record.status,
                     None if record.passed is None else int(record.passed),

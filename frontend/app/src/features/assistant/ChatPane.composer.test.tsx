@@ -183,25 +183,11 @@ describe("ChatPane composer", () => {
     expect(box).toHaveValue("A different thought")
   })
 
-  it("keeps the model picker rendered through a pending send", async () => {
-    setup({ messages: [], agentModels: ["model-a", "model-b"] })
-    await settled()
-    const box = screen.getByPlaceholderText(/ask/i)
-    expect(screen.getByTitle("model-a")).toBeTruthy()
-
-    http.reply({ message_id: "m9" })
-    holdBack(MESSAGES_PATH, 150, "POST")
-    await userEvent.type(box, "First question{enter}")
-    await waitFor(() => expect(box).toBeDisabled())
-    expect(screen.getByTitle("model-a")).toBeTruthy()
-  })
-
   describe("with no working model", () => {
-    it("renders no model picker and shows the hint", async () => {
-      setup({ agent: "unconfigured", agentModels: ["model-a", "model-b"] })
+    it("shows the hint", async () => {
+      setup({ agent: "unconfigured" })
 
       await screen.findByPlaceholderText("No working model yet")
-      expect(screen.queryByTitle("model-a")).toBeNull()
       expect(screen.getByText("Ask an admin to enable a model")).toBeTruthy()
     })
 

@@ -1,10 +1,9 @@
 """The curated model catalogue, one `agent_models` row per enabled model.
 
-The rows are the allowlist, and at most one has `is_default`. Reads never touch the
-network, only `sync` fetches `/models`.
+The rows are the allowlist, and `agent.model_tiers` maps tiers to them. Reads never
+touch the network, only `sync` fetches `/models`.
 """
 
-from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -22,28 +21,20 @@ from pypsa_app.backend.services.llm.probe import (
     list_endpoint_models,
     probe_model,
 )
+from pypsa_app.backend.settings import settings
 
 # A fetch's (models, error label, HTTP status), as `list_endpoint_models` returns.
 EndpointFetch = tuple[list[FetchedModel] | None, str | None, int | None]
 
 
 def _rows(db: Session) -> list[AgentModel]:
-    """Every enabled row, default first, rest by id."""
-    rows = db.query(AgentModel).order_by(AgentModel.id).all()
-    return sorted(rows, key=lambda row: not row.is_default)
+    """Every enabled row, by id."""
+    return db.query(AgentModel).order_by(AgentModel.id).all()
 
 
 def allowed_models(db: Session) -> list[str]:
-    """Every enabled model id, default first, rest by id. Rows only."""
+    """Every enabled model id, sorted by id. Rows only."""
     return [row.id for row in _rows(db)]
-
-
-def validated_model(db: Session, model: str | None) -> str | None:
-    """``model`` unchanged when it is unset or on the allowed list, else 422."""
-    if model is not None and model not in allowed_models(db):
-        msg = "Model is not in the allowed list"
-        raise UnprocessableError(msg)
-    return model
 
 
 def _apply_probe(row: AgentModel, result: ProbeResult) -> None:
@@ -52,13 +43,15 @@ def _apply_probe(row: AgentModel, result: ProbeResult) -> None:
     row.probe_checked_at = result.checked_at
 
 
-def _reprobe_default(db: Session, connection: Connection) -> None:
-    """Probe the starred row and store the result, a no-op without one."""
-    row = db.scalar(select(AgentModel).where(AgentModel.is_default.is_(True)))
-    if row is None:
-        return
-    _apply_probe(row, probe_model(connection, row.id))
-    db.commit()
+def _reprobe_mapped(db: Session, connection: Connection) -> None:
+    """Probe each row a turn can run on, the mapped ones and the fallback."""
+    all_rows = _rows(db)
+    used = set(settings.agent.model_tiers.values()) | {row.id for row in all_rows[:1]}
+    rows = [row for row in all_rows if row.id in used]
+    for row in rows:
+        _apply_probe(row, probe_model(connection, row.id))
+    if rows:
+        db.commit()
 
 
 def _state_row(db: Session) -> AgentCatalogueState | None:
@@ -92,34 +85,42 @@ def _store_refusal(db: Session, refusal: AgentBootstrapRefusal | None) -> None:
     db.flush()
 
 
-def reset_for_base_url(db: Session, old: str | None, new: str | None) -> None:
+def reset_for_base_url(db: Session, old: str | None, new: str | None) -> bool:
     """Drop every curated model and the stored refusal when the base URL changed.
 
-    A trailing slash alone is no change. Flushes, never commits.
+    A trailing slash alone is no change. Returns whether it reset. Flushes, never
+    commits.
     """
     if (old or "").rstrip("/") == (new or "").rstrip("/"):
-        return
+        return False
     db.query(AgentModel).delete()
     _store_refusal(db, None)
     db.flush()
+    return True
 
 
 def _bootstrap(
     db: Session, connection: Connection, fetched: list[FetchedModel] | None
 ) -> None:
-    """Seed the first fetched id as the default if it probes ok.
+    """Seed the first fetched id if it probes ok, only while the table is empty.
 
-    It does so only while the table is empty.
+    Each tier-mapped id the endpoint lists is seeded alongside when it probes ok,
+    so a tier map set before the catalogue exists does not refuse boot.
     """
     if not fetched:
         return
     if db.query(AgentModel).first() is not None:
         return
     candidate = fetched[0][0]
+    listed = {model_id for model_id, _ in fetched}
+    mapped = sorted(
+        {m for m in settings.agent.model_tiers.values() if m in listed} - {candidate}
+    )
     result = probe_model(connection, candidate)
+    mapped_results = [(m, probe_model(connection, m)) for m in mapped]
     try:
         if result.ok:
-            row = AgentModel(id=candidate, is_default=True)
+            row = AgentModel(id=candidate)
             _apply_probe(row, result)
             db.add(row)
             _store_refusal(db, None)
@@ -133,6 +134,11 @@ def _bootstrap(
                     message=result.message, checked_at=result.checked_at
                 ),
             )
+        for model_id, mapped_result in mapped_results:
+            if mapped_result.ok:
+                mapped_row = AgentModel(id=model_id)
+                _apply_probe(mapped_row, mapped_result)
+                db.add(mapped_row)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -146,14 +152,14 @@ def _error_text(label: str | None, status: int | None) -> str:
 def sync(
     db: Session, connection: Connection, *, fetch: EndpointFetch | None = None
 ) -> tuple[list[FetchedModel] | None, str | None]:
-    """Re-probe the starred row and bootstrap if empty, reusing the caller's `fetch`.
+    """Re-probe the tier-mapped rows and bootstrap if empty, reusing `fetch`.
 
     Returns the fetched ids, or None with a client-facing error.
     """
     models, label, status = (
         fetch if fetch is not None else list_endpoint_models(connection)
     )
-    _reprobe_default(db, connection)
+    _reprobe_mapped(db, connection)
     _bootstrap(db, connection, models)
     if models is None:
         return None, _error_text(label, status)
@@ -167,7 +173,6 @@ def _entry(
         id=row.id,
         context_length=context_length,
         enabled=True,
-        default=row.is_default,
         available=available,
         probe_status=row.probe_status,
         probe_message=row.probe_message,
@@ -205,7 +210,6 @@ def list_models(
                         id=model_id,
                         context_length=context_length,
                         enabled=False,
-                        default=False,
                         available=True,
                         probe_status=None,
                         probe_message=None,
@@ -230,39 +234,19 @@ def update_model(
     model_id: str,
     *,
     enabled: bool | None,
-    default: bool | None,
 ) -> AgentModelsResponse:
     """Apply one curation edit and return the catalogue view.
 
-    `default=True` implies enabling and probes the id, a refused probe still saves.
-    Disabling the default row raises `UnprocessableError`. Never fetches the endpoint's
-    list.
+    Disabling a model a tier maps to, or the last enabled one, raises
+    `UnprocessableError`. The first enabled row is probed. Never fetches the
+    endpoint's list.
     """
-    still_default_msg = "Star another model before disabling the default"
     row = db.get(AgentModel, model_id)
 
-    if default is True:
-        # Probe before any write so no transaction waits on the network.
-        result = probe_model(connection, model_id) if connection else None
+    if enabled is True:
         if row is None:
-            row = AgentModel(id=model_id)
-            db.add(row)
-        current_default = db.scalar(
-            select(AgentModel).where(AgentModel.is_default.is_(True))
-        )
-        if current_default is not None and current_default.id != model_id:
-            current_default.is_default = False
-            db.flush()
-        row.is_default = True
-        if result is not None:
-            _apply_probe(row, result)
-        _store_refusal(db, None)
-        db.commit()
-    elif enabled is True:
-        if row is None:
-            # The first row must be the default, or the table has none.
             first = db.query(AgentModel).first() is None
-            new_row = AgentModel(id=model_id, is_default=first)
+            new_row = AgentModel(id=model_id)
             if first and connection is not None:
                 _apply_probe(new_row, probe_model(connection, model_id))
             if first:
@@ -271,11 +255,14 @@ def update_model(
             db.commit()
         # Already enabled, a no-op.
     elif enabled is False and row is not None:
-        if row.is_default:
-            raise UnprocessableError(still_default_msg)
+        for tier, mapped in settings.agent.model_tiers.items():
+            if mapped == model_id:
+                msg = f"Remap tier {tier.value} before disabling this model"
+                raise UnprocessableError(msg)
+        if len(_rows(db)) == 1:
+            msg = "Enable another model before disabling the last one"
+            raise UnprocessableError(msg)
         db.delete(row)
         db.commit()
-    # default=False alone moves nothing, the default
-    # only ever changes by starring another model.
 
     return list_models(db, connection, refresh=False)

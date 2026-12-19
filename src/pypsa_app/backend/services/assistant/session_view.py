@@ -17,6 +17,7 @@ from pypsa_app.backend.schemas.agent import (
 from pypsa_app.backend.schemas.cost import CostBlock
 from pypsa_app.backend.schemas.session_events import MessageFrame, SessionFrame
 from pypsa_app.backend.services.assistant.monitors import active_monitors
+from pypsa_app.backend.services.assistant.node_models import node_models, summaries
 from pypsa_app.backend.services.assistant.versions import (
     active_messages,
     version_fields,
@@ -33,9 +34,11 @@ if TYPE_CHECKING:
     from pypsa_app.backend.services.assistant.session_log import SessionLog
 
 
-def session_summaries(sessions: Sequence[AgentSession]) -> list[AgentSessionSummary]:
+def session_summaries(
+    db: Session, sessions: Sequence[AgentSession]
+) -> list[AgentSessionSummary]:
     """Return the sessions as a listing shows them."""
-    return [AgentSessionSummary.model_validate(s) for s in sessions]
+    return summaries(db, sessions, AgentSessionSummary)
 
 
 def _total_tokens(db: Session, session_id: uuid.UUID) -> int | None:
@@ -63,7 +66,7 @@ def _view_fields(db: Session, session: AgentSession) -> dict[str, Any]:
         "parent_session_id": session.parent_session_id,
         "parent_message_id": session.parent_message_id,
         "name": session.name,
-        "model": session.model,
+        "node_models": node_models(db, session.model_overrides),
         "skills": session.skills,
         "created_at": session.created_at,
         "updated_at": session.updated_at,
