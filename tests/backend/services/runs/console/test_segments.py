@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from sqlalchemy import event, select
@@ -241,3 +241,25 @@ def test_a_recreation_before_the_first_cut_is_not_cut_at_offset_0(
     console.flush_segment(run.id)
 
     assert _segments(db, run) == []
+
+
+def test_a_regrowth_during_a_cut_drops_the_cut(
+    db: Session, run: Run, bucket: Bucket, at_checkpoint: Any
+) -> None:
+    run.log_state = RunLogState.LIVE
+    db.commit()
+    console.append(run.id, "first\n")
+    console.flush_segment(run.id)
+    # A file past the last segment, so the cut gets to its copy.
+    console.local_path(run.id).write_text("zzzzzzzzzz")
+
+    def regrow() -> None:
+        # The monitor recreates the log between the marker check and the insert.
+        console.local_path(run.id).unlink()
+        console.append(run.id, "second\nthird\n", offset=6)
+
+    at_checkpoint("runs.console.segment.copied", regrow)
+
+    console.flush_segment(run.id)
+
+    assert _segments(db, run) == [(1, 0, 6)]

@@ -19,6 +19,7 @@ from pypsa_app.backend.services.projects.publish import HubStore
 from pypsa_app.backend.services.runs.console import _files
 from pypsa_app.backend.services.store.pending import claim_digests
 from pypsa_app.backend.workdir.paths import content_store
+from runner import checkpoint
 from runner.plugin.pypsa_app_snapshot import hash_file, upload_blob
 
 if TYPE_CHECKING:
@@ -184,6 +185,7 @@ def flush_segment(run_id: uuid.UUID) -> int:
     try:
         if not _copy(_files.log_path(run_id), path, end, local):
             return end
+        checkpoint("runs.console.segment.copied")
         length = path.stat().st_size
         digest = hash_file(path)
         store = HubStore(new_session, shared, uuid.UUID(int=0))
@@ -225,8 +227,10 @@ def _last_row(db: Session, run_id: uuid.UUID) -> RunLogSegment | None:
 def _insert(run_id: uuid.UUID, end: int, length: int, digest: str) -> bool | None:
     """Insert the segment row under the run lock.
 
-    True when inserted, False when dropped as late, None when the digest's claim
-    failed and the blob must be uploaded again.
+    The regrown marker is checked again here: the monitor sets it under the same
+    lock, so a log recreated during the copy drops the cut. True when inserted,
+    False when dropped, None when the digest's claim failed and the blob must be
+    uploaded again.
     """
     with new_session() as db:
         begin_write(db)
@@ -236,6 +240,10 @@ def _insert(run_id: uuid.UUID, end: int, length: int, digest: str) -> bool | Non
         if run is None or run.log_state != RunLogState.LIVE or current != end:
             db.rollback()
             logger.debug("Run %s: dropped a late console segment", run_id)
+            return False
+        if _files.was_regrown(run_id):
+            db.rollback()
+            logger.debug("Run %s: dropped a segment cut from a regrown log", run_id)
             return False
         shared = bucket()
         assert shared is not None  # noqa: S101
