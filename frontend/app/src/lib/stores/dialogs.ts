@@ -27,7 +27,7 @@ export type DialogRequest =
   | {
       kind: "discard-tab"
       tabs: { key: string; desc: TabDescriptor }[]
-      mode: "close" | "closeOthers" | "replace"
+      mode: "close" | "closeOthers" | "closeAssistant" | "replace"
       discard: () => void
     }
   | { kind: "delete-user"; id: string; label: string }

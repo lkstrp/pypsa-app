@@ -1,5 +1,4 @@
-import { Pin, X } from "lucide-react"
-import { IconButton } from "@/components/icon-button"
+import { Pin } from "lucide-react"
 import { RenameInput } from "@/components/rename-input"
 import {
   ContextMenu,
@@ -8,6 +7,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
+import { TabsTrigger } from "@/components/ui/tabs"
 import { UnseenDot } from "@/components/unseen-dot"
 import { cn } from "@/lib/utils"
 import { unseenLabels, useUnseen } from "../attention"
@@ -20,10 +20,10 @@ import type { TabKind } from "../types"
 import { useEdgeDraggable } from "@/lib/use-edge-drag"
 import type { DragSource } from "./resolve-drop"
 import { isDragSource } from "./use-stage-drop"
-import type { ResolvedSurface } from "./surface"
+import { nameFallback, type ResolvedSurface } from "./surface"
 
 /** A resolved tab's icon, name and trailing status; the kind never changes, so the name hook is stable. */
-function PillLabel({ desc }: { desc: TabDescriptor }) {
+function PillLabel({ desc, fallback }: { desc: TabDescriptor; fallback: string }) {
   const kind = kindOf(desc) as TabKind<TabDescriptor>
   const name = kind.useName(desc)
   const rename = kind.useRename?.(desc) ?? null
@@ -45,7 +45,7 @@ function PillLabel({ desc }: { desc: TabDescriptor }) {
           onDone={(value) => finishRename(value, name, rename)}
         />
       ) : (
-        <span className="truncate">{name ?? "…"}</span>
+        <span className="truncate">{name ?? fallback}</span>
       )}
       {kind.Glyph && <kind.Glyph desc={desc} />}
       {unseenLabels(desc, unseen).map((label) => (
@@ -58,15 +58,15 @@ function PillLabel({ desc }: { desc: TabDescriptor }) {
 /** The pill's name for a surface, also what the overflow menu lists. */
 export function SurfaceName({ surface }: { surface: ResolvedSurface }) {
   return surface.desc ? (
-    <PillName desc={surface.desc} />
+    <PillName desc={surface.desc} fallback={nameFallback(surface.renderer)} />
   ) : (
     <span className="truncate">{surface.token}</span>
   )
 }
 
-function PillName({ desc }: { desc: TabDescriptor }) {
+function PillName({ desc, fallback }: { desc: TabDescriptor; fallback: string }) {
   const kind = kindOf(desc) as TabKind<TabDescriptor>
-  return <span className="truncate">{kind.useName(desc) ?? "…"}</span>
+  return <span className="truncate">{kind.useName(desc) ?? fallback}</span>
 }
 
 export function Pill({
@@ -74,7 +74,6 @@ export function Pill({
   tab,
   surface,
   index,
-  active,
   hidden,
   onlyTab,
   onClose,
@@ -84,7 +83,6 @@ export function Pill({
   tab: Tab
   surface: ResolvedSurface
   index: number
-  active: boolean
   /** Overflowed: kept mounted so it can be measured, but not shown. */
   hidden: boolean
   onlyTab: boolean
@@ -92,7 +90,7 @@ export function Pill({
   onCloseOthers: () => void
 }) {
   const key = refKey(tab.ref)
-  const { ref, dragging, closestEdge } = useEdgeDraggable<HTMLDivElement>({
+  const { ref, dragging, closestEdge } = useEdgeDraggable<HTMLButtonElement>({
     dragData: { type: "pill", ref: tab.ref } satisfies DragSource,
     dropData: { type: "pill", paneId, index },
     allowedEdges: ["left", "right"],
@@ -100,39 +98,27 @@ export function Pill({
     isSelf: (source) => refKey((source as DragSource).ref) === key,
     enabled: !hidden,
   })
-  const activate = () => useLayoutStore.getState().activate(tab.ref)
-
   return (
     <ContextMenu>
       <ContextMenuTrigger
         render={
-          <div
+          <TabsTrigger
             ref={ref}
+            value={key}
+            nativeButton={false}
+            disabled={hidden}
+            render={<div />}
             data-pill={key}
-            role="tab"
-            aria-selected={active}
             aria-hidden={hidden || undefined}
-            tabIndex={hidden ? -1 : 0}
-            onClick={activate}
             onKeyDown={(e) => {
-              // Keys from the Close button bubble up here; leave them to the button.
-              if (e.target !== e.currentTarget) return
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault()
-                activate()
-              } else if (e.key === "Delete") {
-                onClose()
-              }
+              if (e.target === e.currentTarget && e.key === "Delete") onClose()
             }}
             onAuxClick={(e) => {
               if (e.button === 1) onClose()
             }}
             className={cn(
-              "group relative flex h-7 min-w-0 max-w-52 cursor-pointer select-none items-center gap-1.5 rounded-full px-3 text-panel focus-visible:-outline-offset-2",
+              "relative min-w-0 max-w-52 wide:max-w-96 cursor-pointer select-none gap-1.5 focus-visible:-outline-offset-2",
               hidden && "invisible absolute",
-              active
-                ? "bg-accent text-foreground"
-                : "text-muted-foreground hover:bg-chrome hover:text-foreground",
               dragging && "opacity-40",
             )}
           />
@@ -146,6 +132,11 @@ export function Pill({
             )}
           />
         )}
+        {surface.desc ? (
+          <PillLabel desc={surface.desc} fallback={nameFallback(surface.renderer)} />
+        ) : (
+          <span className="truncate">{surface.token}</span>
+        )}
         {tab.pinned && <Pin aria-label="Pinned" className="size-3 shrink-0 fill-current" />}
         {tab.byAssistant && (
           <span
@@ -154,24 +145,6 @@ export function Pill({
             className="size-1.5 shrink-0 rounded-full bg-primary"
           />
         )}
-        {surface.desc ? (
-          <PillLabel desc={surface.desc} />
-        ) : (
-          <span className="truncate">{surface.token}</span>
-        )}
-        <span className={cn("flex shrink-0", !active && "opacity-0 group-hover:opacity-100")}>
-          <IconButton
-            label="Close tab"
-            size="icon-xs"
-            tabIndex={hidden ? -1 : undefined}
-            onClick={(e) => {
-              e.stopPropagation()
-              onClose()
-            }}
-          >
-            <X className="size-3.5" />
-          </IconButton>
-        </span>
       </ContextMenuTrigger>
       <ContextMenuContent>
         {tab.pinned ? (

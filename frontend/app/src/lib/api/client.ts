@@ -1,7 +1,7 @@
 import createClient, { type Middleware } from "openapi-fetch"
 import type { Readable } from "openapi-typescript-helpers"
 import { recordApiFailure } from "../evidence"
-import { ApiError } from "./errors"
+import { ApiError, NetworkError } from "./errors"
 import type { paths } from "./schema"
 
 /** Send an expired session to the login page, back to where it was. */
@@ -43,7 +43,14 @@ export const api = createClient<paths>({
   credentials: "include",
   // Look fetch up per call instead of capturing it when this module loads, so a
   // test can stand in for the network without reordering imports.
-  fetch: (request) => globalThis.fetch(request),
+  // A TypeError means no response, an abort or timeout stays as is.
+  fetch: async (request) => {
+    try {
+      return await globalThis.fetch(request)
+    } catch (error) {
+      throw error instanceof TypeError ? new NetworkError(error) : error
+    }
+  },
 })
 api.use(authRedirect)
 api.use(failureEvidence)

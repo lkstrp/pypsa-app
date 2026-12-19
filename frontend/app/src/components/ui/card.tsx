@@ -1,5 +1,7 @@
 import * as React from "react"
 
+import { mergeProps } from "@base-ui/react/merge-props"
+import { useRender } from "@base-ui/react/use-render"
 import type { VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
@@ -9,16 +11,22 @@ function Card({
   className,
   size = "default",
   variant = "default",
+  render,
   ...props
-}: React.ComponentProps<"div"> & VariantProps<typeof cardVariants> & { size?: "default" | "sm" }) {
-  return (
-    <div
-      data-slot="card"
-      data-size={size}
-      className={cn(cardVariants({ variant }), className)}
-      {...props}
-    />
-  )
+}: useRender.ComponentProps<"div"> &
+  VariantProps<typeof cardVariants> & { size?: "default" | "sm" }) {
+  return useRender({
+    defaultTagName: "div",
+    props: mergeProps<"div">(
+      {
+        "data-slot": "card",
+        "data-size": size,
+        className: cn(cardVariants({ variant }), className),
+      } as React.ComponentProps<"div">,
+      props,
+    ),
+    render,
+  })
 }
 
 function CardHeader({ className, ...props }: React.ComponentProps<"div">) {

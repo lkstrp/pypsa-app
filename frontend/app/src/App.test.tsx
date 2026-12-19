@@ -472,7 +472,7 @@ describe("AppRoutes mis-filed artifacts", () => {
       })
     })
     // The artifact is never moved to its own project; the pane shows the placeholder.
-    expect(await screen.findByText("This item is unavailable")).toBeInTheDocument()
+    expect(await screen.findByText(/no longer exists/)).toBeInTheDocument()
     await waitFor(() => expect(location()).toBe("/projects/p2"))
   })
 
@@ -487,7 +487,7 @@ describe("AppRoutes mis-filed artifacts", () => {
         h.route(`/api/v1/projects/p2/boards/${scope}`, { detail: "Board not found" }, 404)
       }
     })
-    expect(await screen.findByText("This item is unavailable")).toBeInTheDocument()
+    expect(await screen.findByText(/no longer exists/)).toBeInTheDocument()
     await waitFor(() => expect(location()).toBe("/projects/p2"))
   })
 
@@ -507,7 +507,7 @@ describe("AppRoutes mis-filed artifacts", () => {
         updated_at: "2026-01-01T00:00:00Z",
       })
     })
-    expect(await screen.findByText("This item is unavailable")).toBeInTheDocument()
+    expect(await screen.findByText(/no longer exists/)).toBeInTheDocument()
     expect(screen.queryByText(/network not found/i)).not.toBeInTheDocument()
     expect(within(editorTabStrip()).getAllByRole("tab")).toHaveLength(2)
   })

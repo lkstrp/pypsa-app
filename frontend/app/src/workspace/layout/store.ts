@@ -60,6 +60,8 @@ interface LayoutStore {
   close: (ref: M.SurfaceRef) => void
   /** Close the other unpinned tabs of the surface's pane. */
   closeOthers: (ref: M.SurfaceRef) => void
+  /** Close the pane's unpinned tabs the assistant placed, as one undo step. */
+  closeAssistantTabs: (paneId: string) => void
   /** Not an undo step. */
   activate: (ref: M.SurfaceRef) => void
   move: (ref: M.SurfaceRef, paneId: string, index: number) => void
@@ -380,6 +382,15 @@ export const useLayoutStore = create<LayoutStore>()(
           },
           { target: paneOf(ref) },
         ),
+      closeAssistantTabs: (paneId) =>
+        run((l) => {
+          const pane = M.findPane(l, paneId)
+          if (!pane) return l
+          return pane.tabs.reduce(
+            (next, t) => (t.byAssistant && !t.pinned ? M.close(next, t.ref) : next),
+            l,
+          )
+        }),
       activate: (ref) => {
         run((l) => M.activate(l, ref), { undoable: false, target: paneOf(ref) })
         remember(ref)

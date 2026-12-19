@@ -166,7 +166,7 @@ function renderAt(path: string, settle = true, withAppShell = false): RouterProb
   ) : (
     <>
       <UrlSync />
-      <Stage />
+      <Stage empty={null} />
     </>
   )
   const page = <Route path="/projects/:projectId/*" element={element} />
@@ -299,7 +299,7 @@ describe("workspace page routing", () => {
     const hash = hashOf(NET, SECOND)
     useLayoutStore.setState(useLayoutStore.getInitialState(), true)
     const router = renderAt("/projects/A")
-    await screen.findByText(/nothing open here/i)
+    await waitFor(() => expect(document.querySelector("[data-empty-stage]")).toBeInTheDocument())
 
     await act(async () => {
       await router.navigate(`/projects/A${hash}`)

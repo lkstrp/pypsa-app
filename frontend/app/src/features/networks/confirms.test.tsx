@@ -39,7 +39,7 @@ const setup = ({ withEditor = false } = {}) => {
         request={{ kind: "delete-network", projectId: "p1", path: "n1", label: "grid.nc" }}
         onOpenChange={onOpenChange}
       />
-      {withEditor && <Stage />}
+      {withEditor && <Stage empty={null} />}
     </>,
     { stub: http },
   )
@@ -99,6 +99,6 @@ describe("DeleteNetworkConfirm", () => {
     await confirmDelete()
 
     // A deleted surface stays as a placeholder tab, it is not closed behind the user's back.
-    expect(await screen.findByText("This item is unavailable")).toBeInTheDocument()
+    expect(await screen.findByText(/no longer exists/)).toBeInTheDocument()
   })
 })

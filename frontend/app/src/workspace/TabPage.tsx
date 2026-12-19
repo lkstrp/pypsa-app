@@ -5,10 +5,10 @@
  * inside a section body.
  */
 import { Suspense, useEffect, useState, type ReactElement } from "react"
-import { Spinner } from "@/components/ui/spinner"
 import { show, useUnseen } from "./attention"
 import { useTabEntry } from "./hooks"
 import { SectionBar } from "./SectionBar"
+import { PaneSkeleton } from "./stage/PaneSkeleton"
 import { InsideTabPage } from "./section-context"
 import type { TabKind } from "./types"
 
@@ -53,7 +53,7 @@ export function TabPage<D extends { kind: string }, E>({
       )}
       <div className="min-h-0 flex-1">
         <InsideTabPage.Provider value={true}>
-          <Suspense fallback={<Spinner />}>
+          <Suspense fallback={<PaneSkeleton />}>
             <Section entity={entity} />
           </Suspense>
         </InsideTabPage.Provider>

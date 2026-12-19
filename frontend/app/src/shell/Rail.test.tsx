@@ -13,11 +13,25 @@ import { useShellStore } from "./store"
 
 let http: FetchStub
 
-const ADMIN = { ...ME, username: "ada", email: "ada@example.com", role: "admin" as const }
-const MEMBER = { ...ME, username: "bob", email: "bob@example.com", role: "user" as const }
+const ADMIN = {
+  ...ME,
+  username: "ada",
+  email: "ada@example.com",
+  role: "admin" as const,
+}
+const MEMBER = {
+  ...ME,
+  username: "bob",
+  email: "bob@example.com",
+  role: "user" as const,
+}
 
 function routeSession(me: typeof ME = ADMIN, version: Partial<typeof VERSION> = {}) {
-  http.route("/api/v1/version/", { ...VERSION, runs_enabled: true, ...version })
+  http.route("/api/v1/version/", {
+    ...VERSION,
+    runs_enabled: true,
+    ...version,
+  })
   http.route("/api/v1/auth/me", me)
 }
 
@@ -40,7 +54,9 @@ function Probe() {
 }
 
 function renderRail(path = "/projects/A", ui = <Rail />) {
-  useLayoutStore.setState({ activeProjectId: path.match(/^\/projects\/([^/]+)/)?.[1] ?? null })
+  useLayoutStore.setState({
+    activeProjectId: path.match(/^\/projects\/([^/]+)/)?.[1] ?? null,
+  })
   return renderApp(
     <>
       {ui}
@@ -58,10 +74,30 @@ describe("Rail", SLOW, () => {
   it("shows its entries on a project", async () => {
     renderRail()
     await account()
-    expect(screen.getByRole("link", { name: "PyPSA App" })).toHaveAttribute("href", "/projects")
+    expect(screen.getByRole("link", { name: "PyPSA - all projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    )
     for (const name of ["Home", "Library", "Activity", "Settings"]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument()
     }
+  })
+
+  it("lists its entries in dock order", async () => {
+    routeSession(ADMIN, { feedback_enabled: true })
+    renderRail()
+    await account()
+    const rail = screen.getByRole("navigation", { name: "Rail" })
+    const names = [...rail.querySelectorAll("a, button")].map((el) => el.getAttribute("aria-label"))
+    expect(names).toEqual([
+      "PyPSA - all projects",
+      "Home",
+      "Library",
+      "Activity",
+      "Send feedback",
+      "Settings",
+      "Account",
+    ])
   })
 
   it("names an entry in a tooltip on hover", async () => {
@@ -74,7 +110,7 @@ describe("Rail", SLOW, () => {
   it("shows the version in the logo tooltip", async () => {
     renderRail()
     await account()
-    await userEvent.hover(screen.getByRole("link", { name: "PyPSA App" }))
+    await userEvent.hover(screen.getByRole("link", { name: "PyPSA - all projects" }))
     await waitFor(() => expect(tooltip()).toHaveTextContent(/App .* · PyPSA /))
   })
 
@@ -95,6 +131,10 @@ describe("Rail", SLOW, () => {
     await account()
     await userEvent.click(screen.getByRole("button", { name: "Settings" }))
     expect(useDialogStore.getState().open).toMatchObject({ kind: "settings" })
+    const settings = screen.getByRole("button", { name: "Settings" })
+    expect(settings).toHaveAttribute("data-active")
+    expect(settings).toHaveAttribute("aria-haspopup", "dialog")
+    expect(settings).not.toHaveAttribute("aria-expanded")
   })
 
   it("toggles the Library and Activity flyouts, one at a time", async () => {
@@ -106,6 +146,8 @@ describe("Rail", SLOW, () => {
 
     await userEvent.click(library)
     expect(library).toHaveAttribute("aria-expanded", "true")
+    // The dock variant's active tint keys off data-active, not aria-expanded.
+    expect(library).toHaveAttribute("data-active")
     expect(useShellStore.getState().flyout).toBe("library")
 
     await userEvent.click(activity)
@@ -124,6 +166,13 @@ describe("Rail", SLOW, () => {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument()
     }
     expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument()
+  })
+
+  it("marks Home as current while the empty stage shows", async () => {
+    renderRail()
+    await account()
+    expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page")
+    expect(screen.getByRole("button", { name: "Library" })).not.toHaveAttribute("aria-current")
   })
 
   it("does nothing on Mod+B", async () => {
@@ -146,7 +195,7 @@ describe("AccountMenu", SLOW, () => {
     renderRail()
     await userEvent.click(await account())
     const menu = await screen.findByRole("menu")
-    expect(within(menu).getByRole("menuitemradio", { name: "Dark" })).toBeInTheDocument()
+    expect(within(menu).getByRole("button", { name: "Dark" })).toBeInTheDocument()
     expect(within(menu).getByRole("menuitem", { name: "Admin" })).toBeInTheDocument()
     expect(within(menu).getByRole("menuitem", { name: "Sign out" })).toBeInTheDocument()
   })
@@ -154,8 +203,12 @@ describe("AccountMenu", SLOW, () => {
   it("sets the theme", async () => {
     renderRail()
     await userEvent.click(await account())
-    await userEvent.click(await screen.findByRole("menuitemradio", { name: "Dark" }))
+    const dark = await screen.findByRole("button", { name: "Dark" })
+    expect(dark).toHaveAttribute("aria-pressed", "false")
+    await userEvent.click(dark)
     expect(useThemeStore.getState().theme).toBe("dark")
+    await waitFor(() => expect(dark).toHaveAttribute("aria-pressed", "true"))
+    expect(screen.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "false")
   })
 
   it("goes to Admin", async () => {

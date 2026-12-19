@@ -24,5 +24,5 @@ test("logging in from the landing page lands on the projects list", async ({ pag
 
   // `next` was "/", which the route table redirects to the projects list.
   await expect(page).toHaveURL(/\/projects$/)
-  await expect(page.getByRole("link", { name: "PyPSA App" })).toBeVisible()
+  await expect(page.getByRole("link", { name: "PyPSA - all projects" })).toBeVisible()
 })

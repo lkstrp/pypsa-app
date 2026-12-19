@@ -1,4 +1,8 @@
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
+import { FlyoutHint } from "@/components/flyout-hint"
+import { Progress } from "@/components/ui/progress"
+import { Toggle } from "@/components/ui/toggle"
+import { percentOf } from "@/lib/format"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { RunStatusDot } from "@/components/run-status"
 import { Row, EmptyList } from "@/components/list-rows"
@@ -11,10 +15,24 @@ import { useEntryDrag, type TabDescriptor } from "@/workspace"
 
 type RunItem = RunListResponse["data"][number]
 
-/** Running and queued runs first, each group newest first as the list already is. */
-function activityOrder(runs: readonly RunItem[]): RunItem[] {
-  const live = runs.filter((r) => !isTerminalRun(r.status))
-  return [...live, ...runs.filter((r) => isTerminalRun(r.status))]
+type StatusFilter = "running" | "failed" | "finished"
+
+const FILTERS: readonly { id: StatusFilter; label: string }[] = [
+  { id: "running", label: "Running" },
+  { id: "failed", label: "Failed" },
+  { id: "finished", label: "Finished" },
+]
+
+/** The chip a run falls under: queued runs count as running, a crash as failed. */
+function statusGroup(status: string): StatusFilter {
+  if (!isTerminalRun(status)) return "running"
+  return status === "FAILED" || status === "CRASHED" ? "failed" : "finished"
+}
+
+const GROUP_HEADINGS: Record<StatusFilter, string> = {
+  running: "Running and queued",
+  failed: "Needs you",
+  finished: "Finished",
 }
 
 /** Rules running now, from the run's job rows. */
@@ -52,7 +70,7 @@ function ActivityRow({
       <Row
         onClick={onOpen}
         icon={<RunStatusDot status={run.status} cancelling={run.cancelling} />}
-        label={label}
+        label={<span className="font-mono">{label}</span>}
         subtitle={running ? <JobsLine run={run} /> : undefined}
         title={label}
         trailing={
@@ -61,6 +79,13 @@ function ActivityRow({
           </span>
         }
       />
+      {running && !!run.total_job_count && (
+        <Progress
+          value={percentOf(run.jobs_finished, run.total_job_count)}
+          aria-label={`${label} progress`}
+          className="pr-3 pb-1.5 pl-9"
+        />
+      )}
     </div>
   )
 }
@@ -84,15 +109,68 @@ function ActivityBody({
 }) {
   const { runsEnabled } = useAuth()
   const { data } = useProjectRuns(projectId, { enabled: runsEnabled })
-  const runs = useMemo(() => activityOrder(data?.data ?? []), [data])
+  const [filter, setFilter] = useState<StatusFilter | null>(null)
+  const runs = useMemo(() => data?.data ?? [], [data])
   if (!runsEnabled) return <EmptyList>Runs are not enabled on this server</EmptyList>
-  if (data && runs.length === 0) return <EmptyList>No runs yet</EmptyList>
+  if (!data) return null
+  if (runs.length === 0) return <EmptyList>No runs yet</EmptyList>
+  const shown = runs.filter((r) => filter === null || statusGroup(r.status) === filter)
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto py-2">
-      {runs.map((run) => {
-        const desc: TabDescriptor = { kind: "run", runId: run.id, projectId }
-        return <ActivityRow key={run.id} run={run} desc={desc} onOpen={() => onOpen(desc)} />
-      })}
+    <div className="flex h-full min-h-0 flex-col">
+      <div
+        className="flex shrink-0 flex-wrap gap-1.25 px-3 py-2"
+        role="group"
+        aria-label="Filter by status"
+      >
+        <Toggle
+          variant="chip"
+          size="sm"
+          shape="pill"
+          pressed={filter === null}
+          onPressedChange={() => setFilter(null)}
+        >
+          All
+        </Toggle>
+        {FILTERS.map((f) => (
+          <Toggle
+            key={f.id}
+            variant="chip"
+            size="sm"
+            shape="pill"
+            pressed={filter === f.id}
+            onPressedChange={(on) => setFilter(on ? f.id : null)}
+          >
+            {f.label}
+          </Toggle>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto pb-2">
+        {shown.length === 0 && <EmptyList>Nothing matches</EmptyList>}
+        {FILTERS.map(({ id }) => {
+          const group = shown.filter((r) => statusGroup(r.status) === id)
+          if (group.length === 0) return null
+          return (
+            <div key={id} className="flex flex-col" role="group" aria-labelledby={`activity-${id}`}>
+              <div
+                id={`activity-${id}`}
+                className="px-3 pt-2 pb-0.5 text-xs font-medium text-muted-foreground"
+              >
+                {GROUP_HEADINGS[id]}
+              </div>
+              {group.map((run) => {
+                const desc: TabDescriptor = { kind: "run", runId: run.id, projectId }
+                return (
+                  <ActivityRow key={run.id} run={run} desc={desc} onOpen={() => onOpen(desc)} />
+                )
+              })}
+            </div>
+          )
+        })}
+      </div>
+      <FlyoutHint>
+        {data.meta.total} {data.meta.total === 1 ? "run" : "runs"} in this project · click opens the
+        run in the focused pane
+      </FlyoutHint>
     </div>
   )
 }

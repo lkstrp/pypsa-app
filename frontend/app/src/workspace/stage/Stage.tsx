@@ -1,15 +1,16 @@
 import { Suspense, useEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
 import { useGroupRef } from "react-resizable-panels"
+import { Card } from "@/components/ui/card"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { findPane } from "../layout/model"
-import type { Node, Pane as PaneModel, Split } from "../layout/model"
+import type { Node, Split } from "../layout/model"
 import { activeSlice, focusedPane, isStageEmpty, useLayoutStore } from "../layout/store"
 import { roundedSizes } from "./fit"
-import { Pane } from "./Pane"
+import { EmptyStageHeader, Pane } from "./Pane"
 import { usePicking } from "./picking"
 import { isDragSource, useStageDropMonitor } from "./use-stage-drop"
 
@@ -95,9 +96,6 @@ function NodeView({ node, ...view }: { node: Node } & ViewProps) {
   )
 }
 
-/** What an empty stage shows: one empty pane, whose plus opens the first surface. */
-const EMPTY_PANE: PaneModel = { type: "pane", id: "p1", tabs: [], active: 0 }
-
 /**
  * The layout tree as nested resizable panes. Reads the active project's layout
  * from the layout store. A drag end dispatches `resize` with whole-percent sizes.
@@ -110,7 +108,7 @@ export function Stage({
 }: {
   onSettled?: () => void
   /** Filled into one card while the stage holds no tab. */
-  empty?: ReactNode
+  empty: ReactNode
 }) {
   useStageDropMonitor()
   const projectId = useLayoutStore((s) => s.activeProjectId)
@@ -146,25 +144,24 @@ export function Stage({
   }, [layout])
 
   if (!projectId) return null
-  const full = layout?.root ?? EMPTY_PANE
   // A small screen shows only the default target pane.
-  const root = (isMobile && layout && targetPaneId && findPane(layout, targetPaneId)) || full
+  const root =
+    layout && ((isMobile && targetPaneId && findPane(layout, targetPaneId)) || layout.root)
   return (
-    <div ref={stageRef} data-stage className="relative h-full min-h-0 min-w-0 bg-ground">
-      {isEmpty && empty ? (
-        <div
+    <div ref={stageRef} data-stage className="relative h-full min-h-0 min-w-0">
+      {isEmpty || !root ? (
+        <Card
+          variant="surface"
           data-empty-stage
           data-target={picking ? "" : undefined}
-          className={cn(
-            "flex h-full flex-col overflow-hidden rounded-(--radius-surface) bg-editor",
-            picking && "ring-2 ring-inset ring-primary/50",
-          )}
+          className={cn("h-full gap-0 py-0", picking && "ring-2 ring-inset ring-primary/50")}
         >
+          <EmptyStageHeader />
           <div className="min-h-0 flex-1">
             {/* Home suspends, so it sits below the panels to keep them mounted. */}
             <Suspense fallback={<Spinner />}>{empty}</Suspense>
           </div>
-        </div>
+        </Card>
       ) : (
         <NodeView node={root} projectId={projectId} />
       )}

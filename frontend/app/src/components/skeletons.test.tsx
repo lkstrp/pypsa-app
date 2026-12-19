@@ -4,7 +4,7 @@
  */
 import { render, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
-import { DetailSkeleton, PageSkeleton, SkeletonRows, TableSkeleton } from "./skeletons"
+import { DetailSkeleton, SkeletonRows, TableSkeleton } from "./skeletons"
 
 describe("TableSkeleton", () => {
   it("renders the requested row count", () => {
@@ -44,13 +44,6 @@ describe("SkeletonRows", () => {
     const rows = container.querySelectorAll("tbody tr")
     expect(rows).toHaveLength(3)
     for (const row of rows) expect(row.querySelectorAll("td")).toHaveLength(2)
-  })
-})
-
-describe("PageSkeleton", () => {
-  it("renders without crashing", () => {
-    const { container } = render(<PageSkeleton />)
-    expect(container.firstChild).toBeTruthy()
   })
 })
 

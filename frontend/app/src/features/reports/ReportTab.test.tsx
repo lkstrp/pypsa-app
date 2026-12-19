@@ -8,6 +8,7 @@
  * `__reportEditor` in test mode) rather than simulated typing, the same
  * jsdom gap the CodeMirror editor this replaces needed stubbed.
  */
+import { PaneState } from "@/workspace/stage/PaneState"
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import type { Editor } from "@tiptap/core"
@@ -15,13 +16,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { clearStash, peekStash, stashDraft } from "./drafts"
 import { QueryBoundary } from "@/components/QueryBoundary"
-import {
-  PlaceholderSurface,
-  TabProvider,
-  refOf,
-  useLayoutStore,
-  useOpenDescriptors,
-} from "@/workspace"
+import { TabProvider, refOf, useLayoutStore, useOpenDescriptors } from "@/workspace"
 import { seedTabs, stageKeys } from "@/workspace/layout/test-support"
 import type { ReportResponse } from "@/lib/api/types"
 import { apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
@@ -29,7 +24,11 @@ import { DeleteReportConfirm } from "./confirms"
 import ReportTab from "./ReportTab"
 
 Range.prototype.getClientRects = () =>
-  ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] }) as never
+  ({
+    length: 0,
+    item: () => null,
+    [Symbol.iterator]: [][Symbol.iterator],
+  }) as never
 Range.prototype.getBoundingClientRect = () => new DOMRect()
 
 let http: FetchStub
@@ -68,8 +67,9 @@ function Harness() {
   const close = useDialogStore((s) => s.close)
   if (!desc) return null
   const placeholder = (
-    <PlaceholderSurface
-      token="report"
+    <PaneState
+      kind="missing"
+      noun="report"
       onClose={() => useLayoutStore.getState().close(refOf(desc))}
     />
   )
@@ -105,7 +105,10 @@ beforeEach(() => {
   http = stubFetch()
   http.route("/api/v1/projects/p1", project)
   // The `@` picker's lists load beside the report; empty ones keep them out of the way.
-  http.route("/api/v1/runs/", { data: [], meta: { total: 0, count: 0, offset: 0, limit: 500 } })
+  http.route("/api/v1/runs/", {
+    data: [],
+    meta: { total: 0, count: 0, offset: 0, limit: 500 },
+  })
   http.route("/api/v1/projects/p1/networks", { data: [] })
   http.route("/api/v1/reports/", [])
   clearStash(REPORT_ID)
@@ -229,7 +232,9 @@ describe("ReportTab", () => {
     // a genuine assertion that the focus move never happens, not just that
     // it hasn't happened yet.
     await expect(
-      waitFor(() => expect(liveEditor().isFocused).toBe(true), { timeout: 1000 }),
+      waitFor(() => expect(liveEditor().isFocused).toBe(true), {
+        timeout: 1000,
+      }),
     ).rejects.toThrow()
     expect(document.activeElement).toBe(title)
   })
@@ -279,7 +284,7 @@ describe("ReportTab", () => {
     http.route("/api/v1/reports/r1", { detail: "Report not found" }, 404)
     await userEvent.click(screen.getByRole("button", { name: "Delete report" }))
 
-    expect(await screen.findByText("This item is unavailable")).toBeInTheDocument()
+    expect(await screen.findByText(/no longer exists/)).toBeInTheDocument()
   })
 
   it("clears the report's stash when the delete is confirmed", async () => {

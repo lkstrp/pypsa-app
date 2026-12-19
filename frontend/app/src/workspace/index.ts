@@ -11,7 +11,6 @@
  */
 export { KINDS, kindOf, type TabDescriptor, type TabKindId } from "./kinds"
 export { renderers } from "./registry"
-export { PlaceholderSurface } from "./PlaceholderSurface"
 
 export type {
   ExplorerCtx,
@@ -59,6 +58,7 @@ export { ENTRY_DRAG, Stage, beginPicking, stageDropOp, useEntryDrag, usePickingL
 export { clearDirty, isDirtyKey, markDirty, removeProject } from "./close"
 export { UrlSync } from "./UrlSync"
 export { TabPage } from "./TabPage"
+export { PaneSkeleton } from "./stage/PaneSkeleton"
 export { TabWatchers } from "./TabWatchers"
 
 export { Toolbar } from "./Toolbar"

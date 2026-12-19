@@ -68,12 +68,11 @@ describe("ProjectSwitcher", () => {
     expect(await screen.findByRole("button", { name: "Switch project" })).toBeInTheDocument()
   })
 
-  it("reads the project's name on the trigger, with no icon", async () => {
+  it("reads the project's name on the trigger", async () => {
     renderSwitcher()
 
     const trigger = await screen.findByRole("button", { name: "Switch project" })
     expect(trigger).toHaveTextContent("Alpha")
-    expect(trigger.querySelector("svg")).toBeNull()
   })
 
   it("lists recents with the URL project marked, without navigating", async () => {
@@ -81,12 +80,12 @@ describe("ProjectSwitcher", () => {
     renderSwitcher()
 
     await open()
-    expect(await screen.findByRole("button", { name: "Alpha" })).toHaveAttribute(
+    expect(await screen.findByRole("button", { name: /^Alpha/ })).toHaveAttribute(
       "aria-current",
       "true",
     )
-    expect(screen.getByRole("button", { name: "Beta" })).not.toHaveAttribute("aria-current")
-    expect(screen.queryByRole("button", { name: "Gamma" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /^Beta/ })).not.toHaveAttribute("aria-current")
+    expect(screen.queryByRole("button", { name: /^Gamma/ })).not.toBeInTheDocument()
     expect(path()).toBe("/projects/A")
   })
 
@@ -95,13 +94,13 @@ describe("ProjectSwitcher", () => {
     renderSwitcher()
 
     await open()
-    await screen.findByRole("button", { name: "Alpha" })
+    await screen.findByRole("button", { name: /^Alpha/ })
     const popover = screen.getByRole("dialog")
     expect(
       within(popover)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["Alpha", "All projects", "Create project", "Project settings"])
+    ).toEqual(["AlphaOwner", "All projects", "Create project", "Project settings"])
   })
 
   it("filters all projects by the search", async () => {
@@ -110,9 +109,9 @@ describe("ProjectSwitcher", () => {
 
     await open()
     await userEvent.type(await screen.findByRole("searchbox", { name: "Search projects" }), "gam")
-    expect(await screen.findByRole("button", { name: "Gamma" })).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Alpha" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Beta" })).not.toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: /^Gamma/ })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^Alpha/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /^Beta/ })).not.toBeInTheDocument()
   })
 
   it("searches the server for projects beyond the name lookup's page", async () => {
@@ -125,7 +124,7 @@ describe("ProjectSwitcher", () => {
 
     await open()
     await userEvent.type(await screen.findByRole("searchbox"), "zet")
-    expect(await screen.findByRole("button", { name: "Zeta" })).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: /^Zeta/ })).toBeInTheDocument()
     const sent = fetchStub.requests.map((r) => new URL(r.url).searchParams.get("filter_q"))
     expect(sent).toContain(JSON.stringify({ type: "text", value: "zet" }))
   })
@@ -143,7 +142,7 @@ describe("ProjectSwitcher", () => {
     renderSwitcher()
 
     await open()
-    await userEvent.click(await screen.findByRole("button", { name: "Beta" }))
+    await userEvent.click(await screen.findByRole("button", { name: /^Beta/ }))
     expect(path()).toBe("/projects/B")
   })
 

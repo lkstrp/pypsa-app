@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { fitCount } from "./fit"
+import { fitCount, slotCount } from "./fit"
 
 describe("fitCount", () => {
   it("shows every pill when they fit without the chip", () => {
@@ -24,5 +24,11 @@ describe("fitCount", () => {
 
   it("is zero for no pills", () => {
     expect(fitCount(100, [], 60)).toBe(0)
+  })
+})
+
+describe("slotCount", () => {
+  it("offers four slots, or three plus the more pill", () => {
+    expect([1, 4, 5, 9].map(slotCount)).toEqual([1, 4, 3, 3])
   })
 })

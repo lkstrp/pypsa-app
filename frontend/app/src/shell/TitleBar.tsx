@@ -25,6 +25,7 @@ function UndoRedo() {
         label="Undo"
         shortcut={KEYS.undo}
         side="bottom"
+        variant="bar"
         disabled={!undoable}
         onClick={undoLayout}
       >
@@ -34,6 +35,7 @@ function UndoRedo() {
         label="Redo"
         shortcut={KEYS.redo}
         side="bottom"
+        variant="bar"
         disabled={!redoable}
         onClick={redoLayout}
       >
@@ -50,23 +52,20 @@ export function TitleBar({ commandBar }: { commandBar?: ReactNode }) {
   const project = scope.kind === "project"
 
   return (
-    <div
-      data-slot="title-bar"
-      className="flex h-11 shrink-0 items-center gap-2 border-b border-chrome-border px-2 print:hidden"
-    >
-      {/* On desktop both sides take equal widths, so the command bar sits on the same axis on every page. */}
-      <div className="flex min-w-0 items-center gap-2 max-md:shrink md:flex-1 md:basis-0">
+    <div data-slot="title-bar" className="flex h-10 shrink-0 items-center gap-2 px-2 print:hidden">
+      {/* Equal side columns keep the command bar on the title bar's centre axis, whatever the sides hold. */}
+      <div className="flex min-w-0 flex-1 basis-0 items-center gap-2">
         {isMobile && <MobileMenu />}
         {scope.kind === "project" ? (
           <ProjectSwitcher projectId={scope.projectId} />
         ) : (
-          <h1 className="min-w-0 truncate px-2 text-sm font-medium">{scope.title}</h1>
+          <h1 className="min-w-0 truncate px-1.5 text-sm font-semibold">{scope.title}</h1>
         )}
       </div>
-      <div data-slot="command-bar" className="flex min-w-0 flex-1 justify-center">
+      <div data-slot="command-bar" className="flex min-w-0 justify-center">
         {commandBar}
       </div>
-      <div className="flex shrink-0 items-center justify-end gap-0.5 md:flex-1 md:basis-0">
+      <div className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-0.5 md:gap-3">
         {project && (
           <>
             <UndoRedo />

@@ -2,6 +2,7 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
+import { Avatar, AvatarFallback } from "./avatar"
 import { Card, CardContent } from "./card"
 import { InputGroup, InputGroupTextarea } from "./input-group"
 import { EmptyMedia } from "./empty"
@@ -23,6 +24,15 @@ describe("variants", () => {
     )
     expect(screen.getByText("surface body")).toBeVisible()
     expect(screen.getByText("pop body")).toBeVisible()
+  })
+
+  it("renders the dock avatar with its initials", () => {
+    render(
+      <Avatar size="dock">
+        <AvatarFallback>LK</AvatarFallback>
+      </Avatar>,
+    )
+    expect(screen.getByText("LK")).toBeVisible()
   })
 
   it("gives only the default card the 24px radius", () => {

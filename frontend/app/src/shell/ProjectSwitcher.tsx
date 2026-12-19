@@ -1,18 +1,22 @@
 /** The title bar's project switcher: the project name as a trigger opening a popover of projects and project actions. */
 import { useState } from "react"
-import { Check, FolderPlus, Loader2, Settings } from "lucide-react"
+import { Check, ChevronsUpDown, FolderPlus, Loader2, Settings } from "lucide-react"
 import { useNavigate } from "react-router"
+import pypsaLogo from "@/assets/pypsa-logo.svg"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { SearchInput } from "@/components/list-controls"
+import { Item } from "@/components/ui/item"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useNewProject } from "@/features/projects"
 import { PROJECT_NAME_LOOKUP, buildFilterQ, useProject, useProjects } from "@/lib/api/queries"
+import { formatRelativeShort } from "@/lib/format"
+import { ROLE_LABEL } from "@/lib/roles"
+import { Separator } from "@/components/ui/separator"
 import { useDebounced } from "@/lib/use-debounced"
 import { showDialog } from "@/lib/stores/dialogs"
 import { useRecentProjects } from "./recent-projects"
 
-const ROW =
-  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
+const rowButton = <button type="button" />
 
 /** `projectId` comes from the URL, so the switcher names the project before the lazy workspace makes it active. */
 export function ProjectSwitcher({ projectId }: { projectId: string }) {
@@ -64,76 +68,100 @@ export function ProjectSwitcher({ projectId }: { projectId: string }) {
       <PopoverTrigger
         render={
           <Button
-            variant="ghost"
+            variant="bar"
             size="sm"
             aria-label="Switch project"
-            className="min-w-0 shrink justify-start"
+            className="h-7 min-w-0 shrink justify-start gap-1 px-1.5"
           />
         }
       >
-        <span className="truncate">{current ?? "Open a project"}</span>
+        <span className="truncate font-semibold text-foreground">
+          {current ?? "Open a project"}
+        </span>
+        <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 gap-1 p-1.5">
-        <Input
-          type="search"
-          aria-label="Search projects"
-          placeholder="Search projects…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          className="mb-1 h-8"
-        />
+      <PopoverContent variant="pop" align="start" className="w-85">
+        <div className="p-2">
+          <SearchInput
+            type="search"
+            aria-label="Search projects"
+            placeholder="Search projects…"
+            value={query}
+            onChange={setQuery}
+            inputClassName="h-8"
+          />
+        </div>
         {!needle && rows.length > 0 && (
-          <div className="px-2 pt-1 text-xs text-muted-foreground">Recent</div>
+          <div className="px-3 py-0.5 text-xs text-muted-foreground">Recent</div>
         )}
-        {rows.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            aria-current={p.id === projectId ? "true" : undefined}
-            className={ROW}
-            onClick={() => go(`/projects/${p.id}`)}
-          >
-            {p.id === projectId ? <Check className="size-4" /> : <span className="size-4" />}
-            <span className="truncate">{p.name}</span>
-          </button>
-        ))}
+        {rows.map((p) => {
+          const current = p.id === projectId
+          return (
+            <Item
+              key={p.id}
+              variant="row"
+              render={rowButton}
+              aria-current={current ? "true" : undefined}
+              className="flex-nowrap text-left"
+              onClick={() => go(`/projects/${p.id}`)}
+            >
+              <span className="size-2 shrink-0 rounded-full bg-muted-foreground" />
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate">{p.name}</span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {ROLE_LABEL[p.effective_role]}
+                </span>
+              </span>
+              {current ? (
+                <Check className="size-3.5 shrink-0" />
+              ) : (
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {formatRelativeShort(p.updated_at)}
+                </span>
+              )}
+            </Item>
+          )
+        })}
         {needle && rows.length === 0 && (
-          <div className="px-2 py-1.5 text-muted-foreground">No projects match</div>
+          <div className="px-3 py-1.5 text-muted-foreground">No projects match</div>
         )}
-        <div className="my-1 h-px bg-border" />
-        <button type="button" className={ROW} onClick={() => go("/projects")}>
-          <span className="size-4" />
-          All projects
-        </button>
-        <button
-          type="button"
-          className={ROW}
-          disabled={starting}
-          onClick={() => {
-            close()
-            start()
-          }}
-        >
-          {starting ? (
-            <Loader2 className="size-4 animate-spin" />
-          ) : (
-            <FolderPlus className="size-4" />
-          )}
-          Create project
-        </button>
-        {projectId && (
-          <button
-            type="button"
-            className={ROW}
+        <Separator className="mt-1" />
+        <div className="py-1">
+          <Item variant="row" render={rowButton} onClick={() => go("/projects")}>
+            <img src={pypsaLogo} alt="" className="size-3.5" />
+            All projects
+          </Item>
+          <Item
+            variant="row"
+            render={rowButton}
+            aria-disabled={starting || undefined}
             onClick={() => {
+              if (starting) return
               close()
-              showDialog({ kind: "edit-project", projectId })
+              start()
             }}
           >
-            <Settings className="size-4" />
-            Project settings
-          </button>
-        )}
+            {starting ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <FolderPlus className="size-3.5" />
+            )}
+            Create project
+          </Item>
+          {projectId && (
+            <Item
+              variant="row"
+              render={rowButton}
+              onClick={() => {
+                close()
+                showDialog({ kind: "edit-project", projectId })
+              }}
+            >
+              <Settings className="size-3.5" />
+              Project settings
+            </Item>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   )

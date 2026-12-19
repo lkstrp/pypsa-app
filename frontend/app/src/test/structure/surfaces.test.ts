@@ -74,25 +74,9 @@ export function staleSurfaces(files: Record<string, string>, allowed: string[]):
   return allowed.filter((rel) => surfaceViolations(rel, files[rel] ?? "").length === 0)
 }
 
-/** Files that still style surfaces outside ui/. Phases 2 to 4 empty the groups. */
+/** Files that still style surfaces outside ui/. Phases 3 and 4 empty the groups. */
 const SURFACE_DEBT: string[] = [
-  // Phase 2: shell, workspace and stage.
-  "shell/AppShell.tsx",
-  "shell/CommandPalette.tsx",
-  "shell/Flyout.tsx",
-  "shell/LayoutMiniMap.tsx",
-  "shell/OnStage.tsx",
-  "shell/ProjectSwitcher.tsx",
-  "shell/TitleBar.tsx",
-  "workspace/SectionBar.tsx",
-  "workspace/Toolbar.tsx",
-  "workspace/WorkspaceFrame.tsx",
-  "workspace/references/ReferenceChip.tsx",
-  "workspace/stage/Pane.tsx",
-  "workspace/stage/PaneBody.tsx",
-  "workspace/stage/Pill.tsx",
-  "workspace/stage/Stage.tsx",
-  // Renderer contents (map, charts, report documents), outside phases 2 to 4: #1410, #1513, #1391.
+  // Renderer contents (map, charts, report documents), outside phases 3 and 4: #1410, #1513, #1391.
   "components/map/ColormapBar.tsx",
   "components/map/shells.tsx",
   "features/charts/ChartPill.tsx",

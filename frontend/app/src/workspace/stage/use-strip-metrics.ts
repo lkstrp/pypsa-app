@@ -36,12 +36,13 @@ const same = (a: StripMetrics | null, b: StripMetrics) =>
   a.pillWidths.every((w, i) => w === b.pillWidths[i])
 
 /**
- * Observes a pill strip: its own width, each `[data-pill]` child and the
- * `[data-chip]` child. Returns null until measured.
+ * Observes a pill strip's width, its `[data-pill]` and `[data-chip]` children. Null until measured.
+ * With `area`, the width is the area's less its `[data-strip-aside]` child.
  */
 export function useStripMetrics(
   ref: RefObject<HTMLElement | null>,
   signature: string,
+  area?: RefObject<HTMLElement | null>,
 ): StripMetrics | null {
   const [metrics, setMetrics] = useState<StripMetrics | null>(null)
 
@@ -52,8 +53,11 @@ export function useStripMetrics(
     const measure = () => {
       const chip = el.querySelector<HTMLElement>("[data-chip]")
       if (chip) chipWidth = chip.offsetWidth
+      const box = area?.current
+      const aside = box?.querySelector<HTMLElement>("[data-strip-aside]")
+      const areaGap = box ? parseFloat(getComputedStyle(box).columnGap) || 0 : 0
       const next: StripMetrics = {
-        width: el.clientWidth,
+        width: box ? box.clientWidth - (aside ? aside.offsetWidth + areaGap : 0) : el.clientWidth,
         pillWidths: [...el.querySelectorAll<HTMLElement>("[data-pill]")].map(naturalWidth),
         chipWidth,
         gap: parseFloat(getComputedStyle(el).columnGap) || 0,
@@ -65,6 +69,7 @@ export function useStripMetrics(
     const observeChildren = () =>
       el.querySelectorAll("[data-pill], [data-chip]").forEach((child) => observer.observe(child))
     observer.observe(el)
+    if (area?.current) observer.observe(area.current)
     observeChildren()
     // The chip mounts in the render the first measurement causes, after this effect ran.
     const mutations = new MutationObserver(() => {
@@ -76,7 +81,7 @@ export function useStripMetrics(
       observer.disconnect()
       mutations.disconnect()
     }
-  }, [ref, signature])
+  }, [ref, area, signature])
 
   return metrics
 }
