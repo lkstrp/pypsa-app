@@ -67,4 +67,6 @@ class BundleReviewReport(Fields):
     def _filled(self) -> Self:
         if self.outcome == "not_reviewable":
             _require(self, ("reason",))
+        else:
+            _require(self, ("plain_summary",))
         return self

@@ -434,3 +434,8 @@ def test_the_spawn_tool_stales_the_study_its_review_writes() -> None:
 def test_an_unreviewable_report_requires_its_reason() -> None:
     with pytest.raises(ValidationError, match="reason"):
         BundleReviewReport.model_validate({"outcome": "not_reviewable"})
+
+
+def test_a_reviewed_report_requires_its_summary() -> None:
+    with pytest.raises(ValidationError, match="plain_summary"):
+        BundleReviewReport.model_validate({"outcome": "reviewed"})
