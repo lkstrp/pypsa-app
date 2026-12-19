@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import TYPE_CHECKING
 
 import pytest
@@ -341,3 +342,47 @@ async def test_a_log_lost_mid_run_regrows_at_its_offset_and_is_not_cut(world) ->
 
     # The fresh file starts at backend offset 6, so cutting it would shift bytes.
     assert [(r.offset, r.length) for r in segment_rows(db, run.id)] == [(0, 6)]
+
+
+class _HungBucket(WrappedBucket):
+    """The world's bucket whose uploads hang until ``release`` is set."""
+
+    def __init__(self, real: Bucket) -> None:
+        super().__init__(real)
+        self.release = threading.Event()
+        self.calls = 0
+
+    def presign_put(self, digest: str, *a: object, **k: object) -> str:
+        self.calls += 1
+        self.release.wait(timeout=10)
+        return self._real.presign_put(digest, *a, **k)
+
+
+async def test_a_hung_bucket_does_not_hold_up_the_terminal(world) -> None:
+    db, project, bkt = world
+    settings_override(mode="server", runs={"log_segment_seconds": 5})
+    install_fake_backend(
+        FakeComputeBackend(
+            [RUNNING] * 6 + [EXITED], console=["hello\n", ""], shares_storage=False
+        )
+    )
+    hung = _HungBucket(bkt)
+    bucket_client.install(hung)
+    run = _queued_run(db, project, _backend(db))
+
+    try:
+        await asyncio.wait_for(
+            _execute(
+                run,
+                fast_timing(
+                    FakeClock(), monitor_interval=INTERVAL, segment_cut_timeout=0.2
+                ),
+            ),
+            timeout=5,
+        )
+        db.expire_all()
+        assert db.get(Run, run.id).status is RunStatus.COMPLETED
+        assert hung.calls >= 1
+    finally:
+        hung.release.set()
+        await async_wait_for(lambda: not _cut_running() or None, timeout=5)

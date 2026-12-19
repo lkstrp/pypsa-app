@@ -123,10 +123,23 @@ class _SegmentCutter:
         )
 
     async def settle(self) -> None:
-        """Wait out a running cut, so finalize's own cut never races it."""
-        if self._task is not None:
-            await asyncio.wait([self._task])
+        """Wait out a running cut, so finalize's own cut rarely races it.
+
+        A cut past `segment_cut_timeout` is left running: one landing late is
+        dropped by the segment end check, so finalize's cut cannot overlap it.
+        """
+        if self._task is None:
+            return
+        await asyncio.wait([self._task], timeout=self._timing.segment_cut_timeout)
+        if self._task.done():
             self._collect()
+            return
+        logger.warning(
+            "run %s console segment cut still running after %ss, not waiting",
+            self._spec.run_id,
+            self._timing.segment_cut_timeout,
+        )
+        self._task = None
 
     def _collect(self) -> None:
         task, self._task = self._task, None
