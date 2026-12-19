@@ -142,34 +142,37 @@ def test_reads_of_a_regrown_local_log_serve_the_segments(
     assert console.tail(run.id, 10_000) == FIRST
 
 
-def test_a_regrown_log_is_marked_before_its_bytes_land(
-    run: Run, monkeypatch: pytest.MonkeyPatch
+def _block_cursor_writes(run_id: uuid.UUID) -> None:
+    """Make every cursor marker write fail: a directory sits at its temp path."""
+    (_files.run_dir(run_id) / "stdout.tmp").mkdir(parents=True)
+
+
+def test_a_regrown_log_stays_marked_when_a_write_dies_after_its_bytes(
+    run: Run,
 ) -> None:
-    seen: list[bool] = []
-    write = _files.append
+    # An existing cursor skips the marker write before the bytes, so the write
+    # dies after them.
+    _files.run_dir(run.id).mkdir(parents=True)
+    (_files.run_dir(run.id) / "stdout.offset").write_text("0 0")
+    _block_cursor_writes(run.id)
+    end = len(FIRST) + len(SECOND)
 
-    def spy(run_id: uuid.UUID, text: str, **kw: Any) -> int:
-        seen.append(_files.was_regrown(run_id))
-        return write(run_id, text, **kw)
+    with pytest.raises(IsADirectoryError):
+        console.append(run.id, SECOND, offset=len(FIRST), cursor=end)
 
-    monkeypatch.setattr(_files, "append", spy)
-    console.append(run.id, SECOND, offset=len(FIRST))
-
-    assert seen == [True]
+    assert _files.size(run.id) == len(SECOND.encode())
     assert _files.was_regrown(run.id)
 
 
-def test_a_failed_regrown_write_drops_the_mark(
-    run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def fail(*_a: object, **_k: object) -> int:
-        msg = "disk full"
-        raise OSError(msg)
+def test_a_failed_regrown_write_drops_the_mark(run: Run) -> None:
+    # Without a cursor yet, the marker write before the bytes dies.
+    _block_cursor_writes(run.id)
+    end = len(FIRST) + len(SECOND)
 
-    monkeypatch.setattr(_files, "append", fail)
-    with pytest.raises(OSError, match="disk full"):
-        console.append(run.id, SECOND, offset=len(FIRST))
+    with pytest.raises(IsADirectoryError):
+        console.append(run.id, SECOND, offset=len(FIRST), cursor=end)
 
+    assert _files.size(run.id) == 0
     assert not _files.was_regrown(run.id)
 
 

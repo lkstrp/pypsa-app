@@ -710,7 +710,7 @@ async def test_a_rebuild_from_segments_keeps_the_backend_cursor(
 
 
 async def test_a_rebuild_that_dies_before_its_cursor_keeps_it_on_retry(
-    db: Session, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+    db: Session, bucket: Bucket
 ) -> None:
     run = _run(db, state=RunLogState.LIVE)
     data = b"\xff\nBC\n"
@@ -729,14 +729,12 @@ async def test_a_rebuild_that_dies_before_its_cursor_keeps_it_on_retry(
     console.flush_segment(run.id)
     console.local_path(run.id).unlink()
 
-    def crash(*_a: object, **_k: object) -> None:
-        msg = "worker stopped"
-        raise RuntimeError(msg)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(_files, "set_cursor", crash)
-        with pytest.raises(RuntimeError):
-            await console.archive(run.id, tail, window=WINDOW)
+    # A directory at the cursor marker's temp path fails the cursor write.
+    blocker = _files.run_dir(run.id) / "stdout.tmp"
+    blocker.mkdir()
+    with pytest.raises(IsADirectoryError):
+        await console.archive(run.id, tail, window=WINDOW)
+    blocker.rmdir()
 
     await console.archive(run.id, tail, window=WINDOW)
 
