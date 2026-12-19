@@ -16,3 +16,15 @@ export function resolveSurface(ref: SurfaceRef, projectId: string): ResolvedSurf
   const desc = (renderer?.decodeId(ref.id, projectId) as TabDescriptor | null | undefined) ?? null
   return { ref, renderer, desc, token: `${renderer?.token ?? ref.kind}.${ref.id}` }
 }
+
+/** The kind's label as a lower-case singular noun. */
+export function nounOf(renderer: Renderer | undefined): string {
+  const label = renderer?.explorer?.label
+  return label ? label.replace(/s$/, "").toLowerCase() : "item"
+}
+
+/** What a tab shows while its name is unknown (the item is loading, gone or failed): the kind's noun. */
+export function nameFallback(renderer: Renderer | undefined): string {
+  const noun = nounOf(renderer)
+  return noun.charAt(0).toUpperCase() + noun.slice(1)
+}

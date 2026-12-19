@@ -150,7 +150,7 @@ def test_session_summary_validates_a_session_row(engine_db: Session) -> None:
     assert (summary.id, summary.project_id, summary.node_models) == (
         session.id,
         project.id,
-        {"chat": "m"},
+        dict.fromkeys(("bundle_review", "chat", "diagnosis"), "m"),
     )
     assert summary.updated_at == session.updated_at
     assert "monitors" not in AgentSessionSummary.model_fields

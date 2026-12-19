@@ -96,7 +96,11 @@ const METER_DAYS = [
   { day: 8, llm: 1.7, compute: 0.4, exec: 0.4 },
   { day: 9, llm: 0.9, compute: 1.1, exec: 0.2 },
 ]
-const METER_UNITS = { llm: "tokens", compute: "core-hours", exec: "calls" } as const
+const METER_UNITS = {
+  llm: "tokens",
+  compute: "core-hours",
+  exec: "calls",
+} as const
 const METERS = ["llm", "compute", "exec"] as const
 
 /** A priced month of usage across meters, in micro-units, for the current UTC month. */
@@ -232,10 +236,6 @@ async function captureAll(
 test("capture design reference screenshots", async ({ page, request }) => {
   fs.mkdirSync(OUTPUT_DIR, { recursive: true })
 
-  await page.addInitScript(() => {
-    window.localStorage.setItem("pypsa-dev-banner-dismissed", "1")
-  })
-
   const suffix = randomUUID().slice(0, 8)
   const project = await request.post("/api/v1/projects/", {
     data: { name: `Design screenshots ${suffix}` },
@@ -268,7 +268,32 @@ test("capture design reference screenshots", async ({ page, request }) => {
   expect(report.status(), await report.text()).toBe(201)
   const { id: reportId } = (await report.json()) as { id: string }
 
-  const pane = (tabs: { kind: string; id: string }[]) => ({ type: "pane", active: 0, tabs })
+  // Four more reports with long names, so a pane holding six tabs overflows into "N more".
+  const extraNames = [
+    "Hydrogen iron making siting, draft",
+    "DE-GB interconnector: cost-benefit",
+    "Offshore wind curtailment by bus, 2030",
+    "Storage dispatch under the CO2 cap",
+  ].map((name) => `${name} ${suffix}`)
+  for (const name of extraNames) {
+    const extra = await request.post("/api/v1/reports/", {
+      data: { name, project_id: projectId, markdown: "Placeholder." },
+    })
+    expect(extra.status(), await extra.text()).toBe(201)
+  }
+
+  // A second, empty project for the first-run home.
+  const fresh = await request.post("/api/v1/projects/", {
+    data: { name: `Design empty ${suffix}` },
+  })
+  expect(fresh.status(), await fresh.text()).toBe(201)
+  const { id: freshId } = (await fresh.json()) as { id: string }
+
+  const pane = (tabs: { kind: string; id: string }[]) => ({
+    type: "pane",
+    active: 0,
+    tabs,
+  })
   // Held until Home is captured, since the reply's layout replaces the empty stage.
   const release = await stubAssistantReply(page, {
     projectId,
@@ -299,7 +324,10 @@ test("capture design reference screenshots", async ({ page, request }) => {
                 dir: "v",
                 children: [
                   { size: 1, node: pane([{ kind: "map", id: mapId }]) },
-                  { size: 1, node: pane([{ kind: "network", id: network.path }]) },
+                  {
+                    size: 1,
+                    node: pane([{ kind: "network", id: network.path }]),
+                  },
                 ],
               },
             },
@@ -313,6 +341,16 @@ test("capture design reference screenshots", async ({ page, request }) => {
 
   const rail = page.getByRole("navigation", { name: "Rail" })
 
+  // No thread yet, so the empty project shows the assistant's empty greeting.
+  const noThreads = /\/api\/v1\/agent\/sessions\/(\?.*)?$/
+  const answerNoThreads = (route: Route) => route.fulfill({ json: [] })
+  await page.route(noThreads, answerNoThreads)
+  await page.goto(`/projects/${freshId}`)
+  await expect(page.locator("[data-empty-stage]")).toBeVisible()
+  await page.waitForLoadState("networkidle")
+  await captureAll(page, "empty-project")
+  await page.unroute(noThreads, answerNoThreads)
+
   await page.goto(`/projects/${projectId}`)
   await expect(page.locator("[data-empty-stage]")).toBeVisible()
   await page.waitForLoadState("networkidle")
@@ -321,12 +359,14 @@ test("capture design reference screenshots", async ({ page, request }) => {
 
   await expect(page.getByText(CHANGE_LINE)).toBeVisible()
   await expect(page.locator("[data-pane]")).toHaveCount(3)
-  await expect(page.locator('[data-map-idle="true"]')).toBeVisible({ timeout: 60_000 })
+  await expect(page.locator('[data-map-idle="true"]')).toBeVisible({
+    timeout: 60_000,
+  })
   await page.waitForLoadState("networkidle")
-  await captureAll(page, "stage")
+  await captureAll(page, "layout")
 
   for (const name of ["Library", "Activity"]) {
-    await captureAll(page, `flyout-${name.toLowerCase()}`, async () => {
+    await captureAll(page, name.toLowerCase(), async () => {
       // Reopened for each shot, since a resize or a scheme change may close it.
       await page.keyboard.press("Escape")
       await rail.getByRole("button", { name }).click()
@@ -335,7 +375,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
     await page.keyboard.press("Escape")
   }
 
-  await captureAll(page, "on-stage", async () => {
+  await captureAll(page, "onstage", async () => {
     await page.keyboard.press("Escape")
     await page.getByRole("button", { name: "On stage" }).click()
     await page.getByRole("group", { name: "Pane 1" }).waitFor()
@@ -347,27 +387,144 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await expect(page.getByText("Duration", { exact: true }).first()).toBeVisible()
   await captureAll(page, "run")
   await page.locator(`[data-pill^="report:"]`).click()
+  const stageUrl = page.url()
 
-  await page.goto("/projects")
-  await page.waitForLoadState("networkidle")
-  await captureAll(page, "projects")
-
-  await captureAll(page, "settings", async () => {
+  // Overlays over the stage.
+  await captureAll(page, "switcher", async () => {
     await page.keyboard.press("Escape")
-    await rail.getByRole("button", { name: "Settings" }).click()
-    await page.getByRole("dialog", { name: "Settings" }).waitFor()
+    await page.getByRole("button", { name: "Switch project" }).click()
+    await page.getByRole("searchbox", { name: "Search projects" }).waitFor()
+  })
+  await page.keyboard.press("Escape")
+
+  const commandBar = page.getByRole("button", {
+    name: "Type a command or search…",
+  })
+  const openCommand = (query?: string) => async () => {
+    await page.keyboard.press("Escape")
+    await commandBar.click()
+    const input = page.getByPlaceholder("Search commands…")
+    await input.waitFor()
+    if (query) await input.fill(query)
+  }
+  await captureAll(page, "command", openCommand())
+  await page.keyboard.press("Escape")
+  await captureAll(page, "command-results", openCommand("cap"))
+  await page.keyboard.press("Escape")
+  await captureAll(page, "command-empty", openCommand("zzzz"))
+  await page.keyboard.press("Escape")
+
+  await captureAll(page, "account", async () => {
+    await page.keyboard.press("Escape")
+    await rail.getByRole("button", { name: "Account" }).click()
+    await page.getByRole("menu").waitFor()
   })
   await page.keyboard.press("Escape")
 
   await stubMeUsage(page)
-  await captureAll(page, "over-settings-usage", async () => {
+  const settingsDialog = page.getByRole("dialog", { name: "Settings" })
+  const openSettings = async (label?: string) => {
     await page.keyboard.press("Escape")
     await rail.getByRole("button", { name: "Settings" }).click()
-    const dialog = page.getByRole("dialog", { name: "Settings" })
-    await dialog.getByRole("button", { name: "Usage", exact: true }).click()
-    await expect(dialog.getByRole("heading", { name: "Usage" })).toBeVisible()
+    await settingsDialog.waitFor()
+    if (label) await settingsDialog.getByRole("tab", { name: label, exact: true }).click()
+  }
+  await openSettings()
+  const sectionLabels = (
+    await settingsDialog
+      .getByRole("tablist", { name: "Settings sections" })
+      .getByRole("tab")
+      .allInnerTexts()
+  ).map((label) => label.trim())
+  expect(sectionLabels.length).toBeGreaterThan(0)
+  await page.keyboard.press("Escape")
+  for (const label of sectionLabels) {
+    // Named after the board ids, where "Assistant model" is `model`.
+    const section = label === "Assistant model" ? "model" : label.toLowerCase()
+    await captureAll(page, `settings-${section}`, () => openSettings(label))
+    await page.keyboard.press("Escape")
+  }
+
+  // One pane: close the panes beside the report's.
+  while ((await page.locator("[data-pane]").count()) > 1) {
+    await page.locator("[data-pane]").last().getByRole("button", { name: "More" }).click()
+    await page.getByRole("menuitem", { name: "Close", exact: true }).click()
+  }
+  await expect(page.locator("[data-pane]")).toHaveCount(1)
+  await page.waitForLoadState("networkidle")
+  await captureAll(page, "single")
+
+  // Six tabs, the tab list open.
+  for (const name of extraNames) {
+    await page.getByRole("button", { name: "Add a tab to this pane" }).click()
+    await page.getByPlaceholder("Search commands…").fill(name)
+    await page.keyboard.press("Enter")
+    await expect(page.getByPlaceholder("Search commands…")).toBeHidden()
+  }
+  await page.waitForLoadState("networkidle")
+  await captureAll(page, "tabs", async () => {
+    await page.keyboard.press("Escape")
+    await page.locator("[data-more]").click()
+    await page.locator('[data-slot="popover-content"]').waitFor()
   })
   await page.keyboard.press("Escape")
+
+  // A run that no longer exists, opened through a layout link, beside a report whose read fails.
+  const gone = randomUUID()
+  const link = new URL(stageUrl)
+  const reportToken = link.hash.match(new RegExp(`([a-z]+)\\.${reportId}`))?.[1]
+  const runToken = link.hash.match(new RegExp(`([a-z]+)\\.${runId}`))?.[1]
+  expect(reportToken && runToken).toBeTruthy()
+  link.hash = link.hash
+    .replace(`${reportToken}.${reportId}~${runToken}.${runId}`, `${runToken}.${gone}`)
+    .replace(`map.${mapId}`, `${reportToken}.${reportId}`)
+  expect(link.hash).toContain(`${runToken}.${gone}`)
+  const reportRead = new RegExp(`/api/v1/reports/${reportId}/?(\\?.*)?$`)
+  await page.route(reportRead, (route) =>
+    route.fulfill({ status: 500, json: { detail: "Internal Server Error" } }),
+  )
+  // A blank page first, so the link is a fresh load and not a hash change on a warm query cache.
+  await page.goto("about:blank")
+  await page.goto(link.toString())
+  await expect(page.getByText("This run no longer exists")).toBeVisible()
+  await expect(page.getByText("Could not load this report")).toBeVisible({
+    timeout: 30_000,
+  })
+  await page.waitForLoadState("networkidle")
+  await captureAll(page, "pane-states")
+  await page.unroute(reportRead)
+
+  // The route fallback, held by delaying the project read.
+  const releaseProject = await holdRequests(page, /\/api\/v1\/projects\/[^/?]+/)
+  // Every surface read stays pending too, so each pane shows its skeleton and not a half-loaded body.
+  const releaseSurfaces = await holdRequests(
+    page,
+    /\/api\/v1\/(reports|runs|maps|boards|networks)\b|\/api\/v1\/projects\/[^/?]+\/(networks|boards|maps|runs|reports)\b/,
+  )
+  await captureAll(
+    page,
+    "loading",
+    async () => {
+      await page.goto(`/projects/${projectId}`, {
+        waitUntil: "domcontentloaded",
+      })
+      // Skeletons show at once; the shot waits for them, not for a timer.
+      await expect(page.locator("[aria-busy=true] .animate-pulse").first()).toBeVisible()
+      // The shot waits for a skeleton in every pane, none may be blank or half loaded.
+      const panes = page.locator("[data-pane]")
+      const count = await panes.count()
+      for (let i = 0; i < count; i++) {
+        await expect(panes.nth(i).locator("[data-slot=skeleton]").first()).toBeVisible()
+      }
+    },
+    { loading: true },
+  )
+  await releaseSurfaces()
+  await releaseProject()
+
+  await page.goto("/projects")
+  await page.waitForLoadState("networkidle")
+  await captureAll(page, "projects")
 
   await captureAll(page, "global-projects")
 
@@ -383,9 +540,11 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await page.goto("/admin/users")
   await page.waitForLoadState("networkidle")
   const releaseProjects = await holdRequests(page, projectsList)
-  await page.getByRole("link", { name: "PyPSA App" }).click()
+  await page.getByRole("link", { name: "PyPSA - all projects" }).click()
   await expect(page).toHaveURL(/\/projects$/)
-  await captureAll(page, "global-projects-loading", undefined, { loading: true })
+  await captureAll(page, "global-projects-loading", undefined, {
+    loading: true,
+  })
   await releaseProjects()
 
   const usersList = /\/api\/v1\/admin\/users(\?.*)?$/
@@ -425,7 +584,12 @@ test("capture the admin denied state", async ({ browser, request, baseURL }) => 
   const username = `member-${randomUUID().slice(0, 8)}`
   const password = SIGNUP_PASSWORD
   const created = await request.post("/api/v1/admin/users", {
-    data: { username, email: `${username}@example.com`, password, role: "member" },
+    data: {
+      username,
+      email: `${username}@example.com`,
+      password,
+      role: "member",
+    },
   })
   expect(created.status(), await created.text()).toBe(201)
 
@@ -434,9 +598,6 @@ test("capture the admin denied state", async ({ browser, request, baseURL }) => 
     storageState: { cookies: [], origins: [] },
   })
   const page = await context.newPage()
-  await page.addInitScript(() => {
-    window.localStorage.setItem("pypsa-dev-banner-dismissed", "1")
-  })
   await page.goto("/login")
   await page.getByLabel("Username or email").fill(username)
   await page.getByLabel("Password", { exact: true }).fill(password)
@@ -450,12 +611,6 @@ test("capture the admin denied state", async ({ browser, request, baseURL }) => 
 
 test.describe("signed-out auth pages", () => {
   test.use({ storageState: { cookies: [], origins: [] } })
-
-  test.beforeEach(async ({ page }) => {
-    await page.addInitScript(() => {
-      window.localStorage.setItem("pypsa-dev-banner-dismissed", "1")
-    })
-  })
 
   const fillRegister = async (page: Page) => {
     await page.getByLabel("Username").fill("ada")
@@ -480,7 +635,10 @@ test.describe("signed-out auth pages", () => {
 
   test("register", async ({ page, request }) => {
     await ensureUser(request)
-    await stubAuthConfig(page, { registration_enabled: true, setup_required: false })
+    await stubAuthConfig(page, {
+      registration_enabled: true,
+      setup_required: false,
+    })
     await page.goto("/register")
     await expect(page.getByLabel("Username")).toBeVisible()
     await captureAll(page, "auth-register")
@@ -517,7 +675,10 @@ test.describe("signed-out auth pages", () => {
     await page.route(verifyUrl, (route) =>
       route.fulfill({
         status: 400,
-        json: { detail: "Link invalid or expired", code: "verification_token_invalid" },
+        json: {
+          detail: "Link invalid or expired",
+          code: "verification_token_invalid",
+        },
       }),
     )
     await page.goto("/verify?token=design-token")

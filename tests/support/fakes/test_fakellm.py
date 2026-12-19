@@ -166,22 +166,29 @@ def test_parse_directive_submit() -> None:
     assert call.arguments == {}
 
 
-def test_parse_directive_review_delegates_to_the_bundle_reviewer() -> None:
+def test_parse_directive_review_calls_the_bundle_review_tool() -> None:
     call = parse_directive("!review")
     assert call is not None
-    assert call.name == "delegate"
-    assert call.arguments == {"agent": "bundle_reviewer", "brief": "review"}
+    assert call.name == "bundle_review"
+    assert call.arguments == {"note": "review"}
 
 
 def _tool(name: str) -> dict:
     return {"type": "function", "function": {"name": name, "parameters": {}}}
 
 
-def test_reply_for_answers_a_child_with_the_review_output_tool() -> None:
-    tools = [_tool("read_file"), _tool("final_result_BundleReview")]
-    reply = reply_for([{"role": "user", "content": "Question: x"}], tools)
+def test_reply_for_has_the_reviewer_child_read_the_bundle_then_report() -> None:
+    tools = [_tool("read_bundle"), _tool("final_result")]
+    first = reply_for([{"role": "user", "content": "Note: x"}], tools)
+    assert first.tool_call is not None
+    assert first.tool_call.name == "read_bundle"
+    reply = reply_for(
+        [{"role": "user", "content": "Note: x"}, {"role": "tool", "content": "{}"}],
+        tools,
+    )
     assert reply.tool_call is not None
-    assert reply.tool_call.name == "final_result_BundleReview"
+    assert reply.tool_call.name == "final_result"
+    assert reply.tool_call.arguments["outcome"] == "reviewed"
     assert reply.tool_call.arguments["dry_run_ok"] is True
     assert reply.tool_call.arguments["findings"] == []
     assert reply.tool_call.arguments["plain_summary"]

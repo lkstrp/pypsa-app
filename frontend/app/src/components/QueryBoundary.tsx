@@ -3,7 +3,7 @@ import { QueryErrorResetBoundary } from "@tanstack/react-query"
 import { ErrorBoundary, ErrorDisclosure } from "@/components/ErrorBoundary"
 import { NotFound } from "@/components/NotFound"
 import { ErrorState } from "@/components/list-rows"
-import { ApiError, isNotFound } from "@/lib/api/errors"
+import { ApiError, isNotFound, isRequestFailure, type RequestFailure } from "@/lib/api/errors"
 
 function NotFoundFallback({
   error,
@@ -26,7 +26,8 @@ function NotFoundFallback({
  * Where a failed read lands. A 404 renders `notFound` (default `NotFound`) and
  * reports it through `onNotFound`; any other API error renders its message with
  * a retry that refetches the failed queries; a crash in render keeps the plain
- * disclosure. Boundaries nest, and the nearest one to the read wins.
+ * disclosure. `renderError` replaces the fallback for any failed request, so a
+ * crash or a stale chunk still reaches the disclosure. The nearest boundary to the read wins.
  */
 export function QueryBoundary({
   children,
@@ -35,6 +36,7 @@ export function QueryBoundary({
   onNotFound,
   className,
   frame,
+  renderError,
 }: {
   children: ReactNode
   resetKey?: unknown
@@ -43,6 +45,8 @@ export function QueryBoundary({
   className?: string
   /** Wraps whichever fallback renders, for a caller whose children are not inline (a dialog). */
   frame?: (fallback: ReactNode) => ReactNode
+  /** Replaces the fallback for a failed request; a 404 still renders `notFound`, a crash the disclosure. */
+  renderError?: (error: RequestFailure, retry: () => void) => ReactNode
 }) {
   const framed = (node: ReactNode) => (frame ? frame(node) : node)
   return (
@@ -58,6 +62,14 @@ export function QueryBoundary({
                   notFound={notFound}
                   onNotFound={onNotFound}
                 />,
+              )
+            }
+            if (renderError && isRequestFailure(error)) {
+              return framed(
+                renderError(error, () => {
+                  reset()
+                  resetBoundary()
+                }),
               )
             }
             if (error instanceof ApiError) {

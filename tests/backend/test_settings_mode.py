@@ -65,7 +65,6 @@ EXPECTED_SERVER_ONLY = {
     "store.site_idle_days",
     "store.sweep_interval_seconds",
     "runs.token_grace",
-    "agent.subagent_models",
     "infra.redis_url",
     "infra.chart_cache_ttl",
     "infra.ratelimit_enabled",

@@ -5,6 +5,7 @@ import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useShellStore } from "@/shell/store"
 import { activeSlice, useLayoutStore } from "@/workspace/layout/store"
 import { beginPicking } from "@/workspace/stage/picking"
+import { useRenameStore } from "@/workspace/rename"
 import { resetLayoutStore } from "@/workspace/layout/test-support"
 import type { Layout, Pane, SurfaceRef, Tab } from "@/workspace/layout/model"
 import type { StripMetrics } from "@/workspace/stage/use-strip-metrics"
@@ -17,11 +18,15 @@ vi.mock("@/features/reports/ReportTab", () => ({
 vi.mock("@/features/map/MapTab", () => ({ default: () => <p>map pane</p> }))
 
 const metrics = vi.hoisted(() => ({ value: null as StripMetrics | null }))
-vi.mock("@/workspace/stage/use-strip-metrics", () => ({ useStripMetrics: () => metrics.value }))
+vi.mock("@/workspace/stage/use-strip-metrics", () => ({
+  useStripMetrics: () => metrics.value,
+}))
 
 // Capture the splitter's callbacks so a drag end can be simulated; jsdom has no layout to drag.
 const groups = vi.hoisted(() => ({
-  props: [] as { onLayoutChanged?: (l: Record<string, number>, m?: unknown) => void }[],
+  props: [] as {
+    onLayoutChanged?: (l: Record<string, number>, m?: unknown) => void
+  }[],
 }))
 vi.mock("@/components/ui/resizable", async (original) => {
   const actual = await original<typeof import("@/components/ui/resizable")>()
@@ -65,7 +70,12 @@ const tab = (ref: SurfaceRef, flags: Partial<Tab> = {}): Tab => ({
   byAssistant: false,
   ...flags,
 })
-const pane = (id: string, tabs: Tab[], active = 0): Pane => ({ type: "pane", id, tabs, active })
+const pane = (id: string, tabs: Tab[], active = 0): Pane => ({
+  type: "pane",
+  id,
+  tabs,
+  active,
+})
 
 function stage(layout: Layout) {
   resetLayoutStore()
@@ -86,12 +96,16 @@ const two = (left: Pane, right: Pane): Layout => ({
 const present = () => activeSlice(useLayoutStore.getState())!.history.present
 
 let http: FetchStub
-const renderStage = () => renderApp(<Stage />, { stub: http })
+const renderStage = () => renderApp(<Stage empty={null} />, { stub: http })
 
 beforeEach(() => {
   http = stubFetch()
-  for (const id of ["r1", "r2", "r3", "r4", "r5"])
-    http.route(`/api/v1/reports/${id}`, () => ({ id, name: `Report ${id}`, project_id: "A" }))
+  for (const id of ["r1", "r2", "r3", "r4", "r5", "r6"])
+    http.route(`/api/v1/reports/${id}`, () => ({
+      id,
+      name: `Report ${id}`,
+      project_id: "A",
+    }))
   http.route("/api/v1/maps/m1", () => ({
     id: "m1",
     name: "Plan",
@@ -131,7 +145,9 @@ describe("pills", () => {
   })
 
   it("the context menu pins, closes and closes others", async () => {
-    stage({ root: pane("p1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))]) })
+    stage({
+      root: pane("p1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))]),
+    })
     renderStage()
     const user = userEvent.setup()
     const pill = (await screen.findAllByRole("tab"))[1]
@@ -149,27 +165,171 @@ describe("pills", () => {
   })
 })
 
-describe("overflow chip", () => {
-  it("lists the tabs that do not fit and activates one on pick", async () => {
-    stage({ root: pane("p1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))]) })
-    metrics.value = { width: 150, pillWidths: [100, 100, 100], chipWidth: 50, gap: 0 }
-    renderStage()
-    const user = userEvent.setup()
-    expect(screen.getAllByRole("tab")).toHaveLength(1)
-    await user.click(await screen.findByRole("button", { name: "2 more" }))
-    expect(await screen.findByRole("menuitem", { name: "Report r2" })).toBeTruthy()
-    await user.click(await screen.findByRole("menuitem", { name: "Report r3" }))
-    expect((present().root as Pane).active).toBe(2)
-    // The active tab is never the one that overflows.
-    expect(screen.getAllByRole("tab")[0]).toHaveAttribute("aria-selected", "true")
+const pills = () => screen.getAllByRole("tab").filter((el) => el.hasAttribute("data-pill"))
+const six = () =>
+  stage({
+    root: pane(
+      "p1",
+      ["r1", "r2", "r3", "r4", "r5", "r6"].map((id) => tab(report(id))),
+    ),
   })
 
-  it("shows no chip when everything fits", async () => {
+describe("overflow pill", () => {
+  it("shows three pills and a '3 more' pill once there are more than four tabs", async () => {
+    six()
+    renderStage()
+    await screen.findByRole("tab", { name: /3 more/ })
+    expect(pills().filter((p) => p.getAttribute("aria-hidden") !== "true")).toHaveLength(3)
+  })
+
+  it("gives an active tab beyond the cut the last slot", async () => {
+    stage({
+      root: pane(
+        "p1",
+        ["r1", "r2", "r3", "r4", "r5", "r6"].map((id) => tab(report(id))),
+        5,
+      ),
+    })
+    renderStage()
+    await screen.findByRole("tab", { name: /3 more/ })
+    const shown = pills().filter((p) => p.getAttribute("aria-hidden") !== "true")
+    expect(shown.map((p) => p.dataset.pill)).toEqual(["report:r1", "report:r2", "report:r6"])
+    expect(shown[2]).toHaveAttribute("aria-selected", "true")
+  })
+
+  it("opens the tab list without changing the active tab and activates a pick", async () => {
+    six()
+    renderStage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("tab", { name: /3 more/ }))
+    expect((present().root as Pane).active).toBe(0)
+    await user.click(await screen.findByRole("button", { name: "Report r5" }))
+    expect((present().root as Pane).active).toBe(4)
+  })
+
+  it("lists only the tabs the strip hides", async () => {
+    six()
+    renderStage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("tab", { name: /3 more/ }))
+    expect(await screen.findByRole("button", { name: "Report r4" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Report r1" })).toBeNull()
+    expect(screen.getAllByRole("button", { name: "Close tab" })).toHaveLength(3)
+  })
+
+  it("closes a tab from the list", async () => {
+    six()
+    renderStage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("tab", { name: /3 more/ }))
+    await user.click((await screen.findAllByRole("button", { name: "Close tab" }))[0])
+    expect((present().root as Pane).tabs).toHaveLength(5)
+  })
+
+  it("the footer closes the tabs the assistant placed", async () => {
+    stage({
+      root: pane("p1", [
+        tab(report("r1")),
+        tab(report("r2"), { byAssistant: true }),
+        tab(report("r3"), { byAssistant: true, pinned: true }),
+        tab(report("r4"), { byAssistant: true }),
+        tab(report("r5")),
+        tab(report("r6")),
+      ]),
+    })
+    renderStage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("tab", { name: /3 more/ }))
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Close the 2 the assistant placed",
+      }),
+    )
+    expect((present().root as Pane).tabs.map((t) => t.ref)).toEqual([
+      report("r1"),
+      report("r3"),
+      report("r5"),
+      report("r6"),
+    ])
+  })
+
+  it("shows no overflow pill when everything fits", async () => {
     stage({ root: pane("p1", [tab(report("r1")), tab(report("r2"))]) })
-    metrics.value = { width: 400, pillWidths: [100, 100], chipWidth: 50, gap: 0 }
+    metrics.value = {
+      width: 400,
+      pillWidths: [100, 100],
+      chipWidth: 50,
+      gap: 0,
+    }
     renderStage()
     await screen.findAllByRole("tab")
-    expect(screen.queryByRole("button", { name: /more$/ })).toBeNull()
+    expect(screen.queryByRole("tab", { name: /more$/ })).toBeNull()
+  })
+
+  it("moves between pills with the arrow keys", async () => {
+    stage({
+      root: pane("p1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))]),
+    })
+    renderStage()
+    const user = userEvent.setup()
+    const first = (await screen.findAllByRole("tab"))[0]
+    first.focus()
+    await user.keyboard("{ArrowRight}")
+    expect(screen.getAllByRole("tab")[1]).toHaveFocus()
+  })
+})
+
+describe("split and more", () => {
+  it("disables split on a one-tab pane", async () => {
+    stage({ root: pane("p1", [tab(report("r1"))]) })
+    renderStage()
+    expect(await screen.findByRole("button", { name: "Split right" })).toBeDisabled()
+  })
+
+  it("disables split when the stage already holds four panes", async () => {
+    stage({
+      root: {
+        type: "split",
+        id: "s1",
+        dir: "h",
+        children: [
+          { node: pane("p1", [tab(report("r1")), tab(report("r5"))]), size: 25 },
+          ...["r2", "r3", "r4"].map((id, i) => ({
+            node: pane(`p${i + 2}`, [tab(report(id))]),
+            size: 25,
+          })),
+        ],
+      },
+    })
+    renderStage()
+    await screen.findAllByRole("tab")
+    const strip = document.querySelector("[data-pane]:has([data-tabstrip=p1])") as HTMLElement
+    expect(within(strip).getByRole("button", { name: "Split right" })).toBeDisabled()
+  })
+
+  it("splits the active tab of a two-tab pane into a pane on the right", async () => {
+    stage({ root: pane("p1", [tab(report("r1")), tab(report("r2"))], 1) })
+    renderStage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("button", { name: "Split right" }))
+    expect(present().root).toMatchObject({
+      type: "split",
+      children: [
+        { node: { tabs: [{ ref: report("r1") }] } },
+        { node: { tabs: [{ ref: report("r2") }] } },
+      ],
+    })
+  })
+
+  it("the more menu closes the other tabs", async () => {
+    stage({
+      root: pane("p1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))], 1),
+    })
+    renderStage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("button", { name: "More" }))
+    await user.click(await screen.findByRole("menuitem", { name: "Close others" }))
+    expect(present().root).toMatchObject({ tabs: [{ ref: report("r2") }] })
   })
 })
 
@@ -178,7 +338,9 @@ describe("plus and pane interaction", () => {
     stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
     renderStage()
     const user = userEvent.setup()
-    const plus = await screen.findAllByRole("button", { name: "Open in this pane" })
+    const plus = await screen.findAllByRole("button", {
+      name: "Add a tab to this pane",
+    })
     await user.click(plus[1])
     expect(useShellStore.getState().paletteOpen).toBe(true)
     expect(useShellStore.getState().paletteTarget).toBe("p2")
@@ -199,15 +361,19 @@ describe("placeholder", () => {
     renderStage()
     const pill = await screen.findByRole("tab")
     expect(pill).toHaveTextContent("nope.x1")
-    expect(screen.getByText("This item is unavailable")).toBeTruthy()
-    await userEvent.setup().click(screen.getByRole("button", { name: "Close" }))
+    expect(screen.getByText(/no longer exists/)).toBeTruthy()
+    await userEvent.setup().click(screen.getByRole("button", { name: "Close tab" }))
     expect((present().root as Pane).tabs).toHaveLength(0)
   })
 })
 
 describe("small screen", () => {
   const setWidth = (w: number) =>
-    Object.defineProperty(window, "innerWidth", { value: w, configurable: true, writable: true })
+    Object.defineProperty(window, "innerWidth", {
+      value: w,
+      configurable: true,
+      writable: true,
+    })
   afterEach(() => setWidth(1024))
 
   it("shows only the target pane and follows an activation in another pane", async () => {
@@ -240,7 +406,9 @@ describe("resize", () => {
     await screen.findAllByRole("tab")
     const group = groups.props.at(-1)!
     act(() => group.onLayoutChanged?.({ p1: 33.4, p2: 66.6 }, { isUserInteraction: true }))
-    expect(present().root).toMatchObject({ children: [{ size: 33 }, { size: 67 }] })
+    expect(present().root).toMatchObject({
+      children: [{ size: 33 }, { size: 67 }],
+    })
   })
 
   it("ignores programmatic echoes", async () => {
@@ -250,7 +418,9 @@ describe("resize", () => {
     act(() =>
       groups.props.at(-1)!.onLayoutChanged?.({ p1: 10, p2: 90 }, { isUserInteraction: false }),
     )
-    expect(present().root).toMatchObject({ children: [{ size: 60 }, { size: 40 }] })
+    expect(present().root).toMatchObject({
+      children: [{ size: 60 }, { size: 40 }],
+    })
   })
 })
 
@@ -319,7 +489,11 @@ describe("library entry drops", () => {
     const pill = document.querySelector('[data-pill="report:r2"]')!
     const target = monitors.targets.findLast((t) => t.element === pill)!
     const source = {
-      data: { type: "entry", ref: report("r3"), desc: { kind: "report", reportId: "r3" } },
+      data: {
+        type: "entry",
+        ref: report("r3"),
+        desc: { kind: "report", reportId: "r3" },
+      },
     }
     expect(target.canDrop?.({ source } as never)).toBe(true)
   })
@@ -333,6 +507,63 @@ describe("library entry drops", () => {
   })
 })
 
+describe("pane states", () => {
+  it("a deleted report shows the missing state and Close tab closes the tab", async () => {
+    http.route("/api/v1/reports/r1", { detail: "Report not found" }, 404)
+    stage({ root: pane("p1", [tab(report("r1")), tab(report("r2"))]) })
+    renderStage()
+    expect(await screen.findByText("This report no longer exists")).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole("button", { name: "Close tab" }))
+    expect((present().root as Pane).tabs).toHaveLength(1)
+  })
+
+  it("a server error shows the error state, Details expands and Retry recovers", async () => {
+    http.route("/api/v1/reports/r1", { detail: "Database exploded" }, 500)
+    stage({ root: pane("p1", [tab(report("r1"))]) })
+    renderStage()
+    expect(await screen.findByText("Could not load this report")).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole("button", { name: /Details/ }))
+    expect(await screen.findByText("Database exploded")).toBeVisible()
+    http.route("/api/v1/reports/r1", () => ({ id: "r1", name: "Report r1", project_id: "A" }))
+    await user.click(screen.getByRole("button", { name: "Retry" }))
+    expect(await screen.findByText("report pane")).toBeInTheDocument()
+  })
+
+  it("closing the last tab shows the empty stage and no pane", async () => {
+    stage({ root: pane("p1", [tab(report("r1"))]) })
+    renderApp(<Stage empty={<p>home here</p>} />, { stub: http })
+    const user = userEvent.setup()
+    ;(await screen.findByRole("tab")).focus()
+    await user.keyboard("{Delete}")
+    expect(await screen.findByText("home here")).toBeInTheDocument()
+    expect(document.querySelector("[data-empty-stage]")).toBeInTheDocument()
+    expect(document.querySelectorAll("[data-pane]")).toHaveLength(0)
+  })
+
+  it("Delete inside the tab rename input edits the name and keeps the tab", async () => {
+    http.route("/api/v1/projects/A", {
+      id: "A",
+      name: "Alpha",
+      effective_role: "owner",
+      instance_visible: false,
+      via_admin: false,
+      path_missing: false,
+      name_is_default: false,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    })
+    stage({ root: pane("p1", [tab({ kind: "map", id: "m1" }), tab(report("r1"))]) })
+    renderStage()
+    expect(await screen.findByText("Plan")).toBeInTheDocument()
+    act(() => useRenameStore.getState().startRename({ kind: "map", key: "m1", where: "tab" }))
+    const input = await screen.findByRole("textbox", { name: "Rename tab" })
+    input.focus()
+    await userEvent.setup().keyboard("{Delete}")
+    expect((present().root as Pane).tabs).toHaveLength(2)
+  })
+})
+
 describe("empty stage", () => {
   it("fills one card with the empty content, which takes a dropped entry", async () => {
     resetLayoutStore()
@@ -343,6 +574,16 @@ describe("empty stage", () => {
     dropEntry("r1", { type: "stage" })
     expect(await screen.findAllByRole("tab")).toHaveLength(1)
     expect(screen.queryByText("home here")).not.toBeInTheDocument()
+  })
+
+  it("has a Home header whose + opens the palette for the stage", async () => {
+    resetLayoutStore()
+    useLayoutStore.getState().setActiveProject("A")
+    renderApp(<Stage empty={<p>home here</p>} />, { stub: http })
+    expect(screen.getByRole("tab", { name: "Home" })).toHaveAttribute("aria-selected", "true")
+    await userEvent.setup().click(screen.getByRole("button", { name: "Add a tab to this pane" }))
+    expect(useShellStore.getState().paletteOpen).toBe(true)
+    expect(useShellStore.getState().paletteTarget).toBeNull()
   })
 
   it("lights the card while picking, since a pick replaces it", () => {

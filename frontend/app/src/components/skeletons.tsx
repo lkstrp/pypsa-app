@@ -14,17 +14,6 @@ import {
   TableRow,
 } from "@/components/ui/table"
 
-/** The fallback while a route chunk loads: centered fading bars. */
-export function PageSkeleton() {
-  return (
-    <div className="flex h-viewport-60 flex-col items-center justify-center gap-3">
-      <Skeleton className="h-4 w-48" />
-      <Skeleton className="h-3 w-32 opacity-60" />
-      <Skeleton className="h-3 w-56 opacity-40" />
-    </div>
-  )
-}
-
 // The first column's bar varies by row; every other column is 86px.
 const FIRST_COLUMN_WIDTHS = [150, 190, 120, 170, 140, 180]
 

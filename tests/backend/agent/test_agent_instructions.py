@@ -124,7 +124,6 @@ def test_every_fragment_is_rendered_exactly_once_in_the_package() -> None:
 
 _FAMILY_DEPS = {
     "exec": lambda: bare_deps(exec=local_exec()),
-    "subagents": lambda: bare_deps(exec=local_exec()),
     "knowledge": lambda: bare_deps(knowledge=fixture_knowledge()),
     "policy": lambda: bare_deps(policy=fixture_policy()),
     "study": lambda: bare_deps(skills={"study"}),
@@ -173,6 +172,18 @@ async def test_halt_line_comes_last() -> None:
     assert tail
     assert "\n\n" not in tail
     assert "x" in tail
+
+
+async def test_diagnosis_guidance_renders_with_exec_and_no_study_skill() -> None:
+    deps = bare_deps(exec=local_exec())
+
+    text = await instructions_text(deps)
+
+    assert "diagnosis" in await tool_names(deps)
+    assert "wait for the user's" in text
+    assert "bundle_review" not in await tool_names(deps)
+    assert "bundle_review" not in text
+    assert "wait for the user's" not in await instructions_text(bare_deps())
 
 
 async def test_card_index_absent_without_a_knowledge_handle() -> None:

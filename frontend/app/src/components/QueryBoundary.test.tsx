@@ -71,6 +71,29 @@ describe("QueryBoundary", () => {
     expect(await screen.findByRole("button", { name: "Reload app" })).toBeInTheDocument()
   })
 
+  it("hands request failures to renderError and leaves crashes to the disclosure", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    const stub = stubFetch()
+    stub.route(PATH, { detail: "Database exploded" }, 500)
+    const renderError = () => <p>custom error</p>
+    function StaleChunk(): never {
+      throw new Error("Failed to fetch dynamically imported module: /assets/View-0a1b2c3d.js")
+    }
+    renderApp(
+      <>
+        <QueryBoundary renderError={renderError}>
+          <Reader />
+        </QueryBoundary>
+        <QueryBoundary renderError={renderError}>
+          <StaleChunk />
+        </QueryBoundary>
+      </>,
+      { stub },
+    )
+    expect(await screen.findByText("custom error")).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "Reload app" })).toBeInTheDocument()
+  })
+
   it("reloads a read that failed with a non-ApiError", async () => {
     const stub = stubFetch()
     let down = true

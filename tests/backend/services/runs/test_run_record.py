@@ -8,6 +8,7 @@ involved.
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
 import os
 import uuid
@@ -16,8 +17,8 @@ from typing import TYPE_CHECKING, get_args
 
 import pytest
 
-from pypsa_app.backend.agent.diagnostician import Diagnosis
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.graph.diagnosis import DiagnosisReport
 from pypsa_app.backend.models import (
     ComputeBackendRow,
     Project,
@@ -1575,13 +1576,16 @@ CAUSE_CLASSES = [c.value for c in RunJobCauseClass]
 
 def test_diagnosis_admits_every_cause_class() -> None:
     for cause_class in CAUSE_CLASSES:
-        diagnosis = Diagnosis.model_validate(
-            {
-                "run_id": "r",
-                "cause": "c",
-                "cause_class": cause_class,
-                "plain_summary": "s",
-            }
+        diagnosis = DiagnosisReport.model_validate_json(
+            json.dumps(
+                {
+                    "outcome": "diagnosed",
+                    "run_id": "r",
+                    "cause": "c",
+                    "cause_class": cause_class,
+                    "plain_summary": "s",
+                }
+            )
         )
         assert diagnosis.cause_class == RunJobCauseClass(cause_class)
 

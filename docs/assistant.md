@@ -20,9 +20,10 @@ condition holds, so the list a session sees depends on the mode and the project.
 | `backends` | register a cluster from an ssh alias | local mode |
 | `study` | settle or drop a spec, write, check and submit a bundle, close the study | the study skill is loaded |
 | `skills` | load a skill by name | always |
-| `subagents` | `delegate` | a registered subagent's requirements hold |
+| `diagnosis` | `diagnosis` | execution is active |
+| `bundle_review` | `bundle_review` | execution is active and the study skill is loaded |
 
-`delegate` hands a failed run to a specialist, which diagnoses it and applies a config fix
+`diagnosis` hands a failed run to a specialist, which diagnoses it and applies a config fix
 checked by a dry run; it is available while execution is active.
 
 It also hands a study bundle to a reviewer. Before submitting, the assistant checks the bundle,
@@ -67,7 +68,6 @@ object such as `{"standard": "provider/model"}`. A tier without a mapping runs o
 in the catalogue, sorted by id, so a fresh install with one model needs no mapping. Boot refuses a
 mapping to a model outside the catalogue, and the settings page refuses to disable a model a tier
 maps to until the tier is remapped. A turn's titles and compaction use the model of its step.
-`PYPSA_APP_AGENT_SUBAGENT_MODELS` still pins a named subagent to its own model.
 
 An instance configured through the environment syncs the catalogue once at boot while it is
 empty, so it is ready without an admin opening the settings page.
@@ -112,7 +112,6 @@ calls (`PYPSA_APP_AGENT_TOOL_CALL_BUDGET`), 600 s per exec call, 1800 s per turn
 - `PYPSA_APP_AGENT_LLM_API_KEY` and `PYPSA_APP_AGENT_LLM_BASE_URL` for the model provider.
 - `PYPSA_APP_AGENT_TURN_TIMEOUT` for the limit on one turn, and `PYPSA_APP_AGENT_TOOL_CALL_BUDGET` for its tool calls.
 - `PYPSA_APP_AGENT_EXEC_TIMEOUT`, `PYPSA_APP_AGENT_EXEC_OUTPUT_CAP`, `PYPSA_APP_AGENT_EXEC_PYTHON` and `PYPSA_APP_AGENT_DRYRUN_TIMEOUT` for execution calls.
-- `PYPSA_APP_AGENT_SUBAGENT_MODELS` (server mode only) to run a subagent on another model than the session's; it maps a subagent name to a model id from the catalogue.
 - `PYPSA_APP_APP_KNOWLEDGE_DIR` points the assistant at a registry root, from a checkout of the knowledge base, instead of the bundled one; in server mode the path must be visible in both the `api` and `worker` containers.
 
 ### Tracing

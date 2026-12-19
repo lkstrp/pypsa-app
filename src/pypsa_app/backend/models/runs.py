@@ -142,7 +142,7 @@ class RunJobCache(enum.StrEnum):
 
 
 class RunJobCauseClass(enum.StrEnum):
-    """Why a job failed, as filed by the hub's rules or the diagnostician."""
+    """Why a job failed, as filed by the hub's rules or the diagnosis node."""
 
     CONFIG = "config"
     INPUT_DATA = "input-data"

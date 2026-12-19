@@ -1,4 +1,4 @@
-"""The assistant: LLM endpoint, limits and subagent models."""
+"""The assistant: LLM endpoint, limits and model tiers."""
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -6,7 +6,7 @@ from contextgraph import Tier
 
 
 class AgentSettings(BaseModel):
-    """The assistant: LLM endpoint, limits and subagent models."""
+    """The assistant: LLM endpoint, limits and model tiers."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
@@ -70,16 +70,6 @@ class AgentSettings(BaseModel):
         ge=1,
         description="Max tool calls in one agent turn.",
         json_schema_extra={"scope": "both", "editable": "live", "category": "Agent"},
-    )
-
-    subagent_models: dict[str, str] = Field(
-        default_factory=dict,
-        description=(
-            "Model id per subagent name, as JSON. A named subagent runs on that "
-            "model instead of the turn's; each id must be in the model catalogue. "
-            "Checked at boot."
-        ),
-        json_schema_extra={"scope": "server", "editable": "live", "category": "Agent"},
     )
 
     model_tiers: dict[Tier, str] = Field(

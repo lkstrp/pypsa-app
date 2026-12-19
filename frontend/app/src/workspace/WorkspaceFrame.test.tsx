@@ -203,7 +203,7 @@ describe("WorkspaceFrame on desktop", () => {
 
     expect(await screen.findByTestId("chat-pane")).toBeVisible()
     expect(screen.getByTestId("home")).toBeInTheDocument()
-    expect(screen.queryByRole("tab")).not.toBeInTheDocument()
+    expect(document.querySelector("[data-pane]")).toBeNull()
     expect(screen.getByTestId("resize-handle")).toBeInTheDocument()
   })
 
@@ -260,18 +260,6 @@ describe("WorkspaceFrame on desktop", () => {
     expect(await screen.findByTestId("home")).toBeInTheDocument()
     expect(chat()).not.toBeInTheDocument()
     expect(screen.queryByTestId("resize-handle")).not.toBeInTheDocument()
-  })
-
-  it("falls back to the empty pane when the stage is given no empty content", async () => {
-    renderApp(
-      <WorkspaceFrame assistant={<ChatStub />}>
-        <Stage />
-      </WorkspaceFrame>,
-      { route: "/projects/A", stub: fetchStub },
-    )
-    await screen.findByTestId("chat-pane")
-
-    expect(screen.getByRole("button", { name: "Open in this pane" })).toBeInTheDocument()
   })
 
   it("discards sizes persisted under the old surface key but keeps the new one", async () => {

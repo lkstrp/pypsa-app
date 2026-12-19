@@ -37,6 +37,7 @@ from pypsa_app.backend.agent.primary import (
     hooks,
     not_halted,
 )
+from pypsa_app.backend.agent.spawn import NodeBuildError, spawn_tools
 from pypsa_app.backend.agent.tree import TREE, Tree, TreeError
 from pypsa_app.backend.schemas.agent import MessageFailure
 from pypsa_app.backend.schemas.questions import AskPart
@@ -51,13 +52,6 @@ from pypsa_app.backend.services.assistant.turn_sink import (
 from pypsa_app.backend.settings import settings
 
 logger = logging.getLogger(__name__)
-
-
-class NodeBuildError(TreeError):
-    """A graph node could not be turned into an agent, the message names it."""
-
-    def __init__(self, node_id: str, detail: str) -> None:
-        super().__init__(f"node '{node_id}': {detail}")
 
 
 class StepRunner(Protocol):
@@ -110,18 +104,33 @@ def _families(
 
 
 def _build_agent(
-    graph: Graph, node_id: str, families: Sequence[Any], tree: Tree
+    graph: Graph,
+    node_id: str,
+    families: Sequence[Any],
+    tree: Tree,
+    agents: Mapping[str, Agent[TurnDeps, Any]],
 ) -> Agent[TurnDeps, Any]:
     node = graph.node(node_id)
     prose = (graph.prose(node_id) or "").strip()
     if not prose:
         msg = f"a {node.kind} node without prose"
         raise NodeBuildError(node_id, msg)
+    all_families = families
     families = _families(node_id, node.tools, families, tree)
     instructions = [prose, *(f.instructions for f in families), *SHARED_INSTRUCTIONS]
-    toolset = CombinedToolset[TurnDeps](
-        [f.toolset.filtered(gate(f.available)) for f in families]
-    ).filtered(not_halted)
+    held = [f.toolset.filtered(gate(f.available)) for f in families]
+    if node.kind is NodeKind.INTERACTIVE:
+        spawning = spawn_tools(graph, node_id, all_families, agents)
+        taken = {name for f in families for name in f.toolset.tools}
+        for name in spawning.tools:
+            if name in taken:
+                msg = f"spawn tool {name!r} clashes with a family tool"
+                raise NodeBuildError(node_id, msg)
+        held.append(spawning)
+    elif graph.spawn_edges(node_id):
+        msg = "an autonomous node cannot spawn yet"
+        raise NodeBuildError(node_id, msg)
+    toolset = CombinedToolset[TurnDeps](held).filtered(not_halted)
     if node.kind is NodeKind.INTERACTIVE:
         return Agent(
             deps_type=TurnDeps,
@@ -130,10 +139,13 @@ def _build_agent(
             capabilities=[hooks],
             toolsets=[toolset],
         )
+    if node.report is None:
+        msg = "an autonomous node without a report"
+        raise NodeBuildError(node_id, msg)
     return Agent(
         deps_type=TurnDeps,
         instructions=instructions,
-        output_type=str,
+        output_type=node.report,
         toolsets=[toolset],
     )
 
@@ -240,7 +252,7 @@ def build_runners(
     for node_id in sorted(graph.ids):
         node = graph.node(node_id)
         if isinstance(node, Interactive | Autonomous):
-            agents[node_id] = _build_agent(graph, node_id, families, tree)
+            agents[node_id] = _build_agent(graph, node_id, families, tree, agents)
         else:
             msg = "a job node has no runner yet"
             raise NodeBuildError(node_id, msg)

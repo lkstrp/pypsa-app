@@ -11,6 +11,7 @@ import { refKey } from "./layout/model"
 import { refOf, useLayoutStore } from "./layout/store"
 import { resetLayoutStore, stageKeys } from "./layout/test-support"
 import {
+  closeAssistantSurfaces,
   closeOtherSurfaces,
   closeSurface,
   redoLayout,
@@ -102,6 +103,21 @@ describe("closeOtherSurfaces", () => {
 
     expect(useDialogStore.getState().open).toBeNull()
     expect(stageKeys()).toEqual([KEPT])
+  })
+})
+
+describe("closeAssistantSurfaces", () => {
+  it("asks in its own mode when a placed tab is dirty", () => {
+    openTab(REPORT_DESC)
+    markDirty(REPORT_DESC)
+    closeAssistantSurfaces("p1", [surface(REPORT_DESC)])
+
+    expect(stageKeys()).toContain(REPORT)
+    expect(useDialogStore.getState().open).toMatchObject({
+      kind: "discard-tab",
+      mode: "closeAssistant",
+      tabs: [{ key: REPORT }],
+    })
   })
 })
 

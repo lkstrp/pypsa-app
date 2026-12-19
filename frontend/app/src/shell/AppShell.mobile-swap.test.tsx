@@ -155,7 +155,7 @@ const renderShell = (path: string) =>
             <>
               <UrlSync />
               <WorkspaceFrame assistant={<AssistantColumn projectId={ALPHA} />}>
-                <Stage />
+                <Stage empty={null} />
               </WorkspaceFrame>
             </>
           }

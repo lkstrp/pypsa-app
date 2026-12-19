@@ -19,7 +19,8 @@ HOME = (
 SIDE = (
     "from _reports import Done\n"
     "from contextgraph import Autonomous\n"
-    "node = Autonomous(id='side', report=Done, tools={tools!r})\n"
+    "node = Autonomous(id='side', report=Done, tools={tools!r},\n"
+    "    description='Does a side job.')\n"
 )
 
 

@@ -14,6 +14,7 @@ from contextgraph import (
     Facts,
     Graph,
     GraphError,
+    Interactive,
     NodeKind,
     Rule,
     StepView,
@@ -313,3 +314,17 @@ def test_broken_helper_is_a_node_file_violation(tmp_path: Path) -> None:
     assert {(v.rule, v.node) for v in caught.value.violations} == {
         (Rule.NODE_FILE, "_conditions")
     }
+
+
+def test_node_description_defaults_to_empty_and_loads(tmp_path: Path) -> None:
+    folder = _write(
+        tmp_path,
+        {
+            "home.py": "from contextgraph import Interactive, Next\n"
+            "node = Interactive(id='home', entry=True, next=(Next('home'),),\n"
+            "    description='Where it starts.')\n",
+            "home.md": "home\n",
+        },
+    )
+    assert load_graph(folder).node("home").description == "Where it starts."
+    assert Interactive(id="x").description == ""

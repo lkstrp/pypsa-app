@@ -82,6 +82,36 @@ describe("actions", () => {
     expect(panes()[0].active).toBe(0)
   })
 
+  it("closeAssistantTabs keeps pinned and user tabs and undoes in one step", () => {
+    const id = panes()[0].id
+    const flag = (ref: SurfaceRef, flags: { pinned?: boolean; byAssistant?: boolean }) =>
+      useLayoutStore.setState((st) => {
+        const sl = st.projects[P]
+        const l = sl.history.present
+        const edit = (n: typeof l.root): typeof l.root =>
+          n && n.type === "pane"
+            ? {
+                ...n,
+                tabs: n.tabs.map((t) => (refKey(t.ref) === refKey(ref) ? { ...t, ...flags } : t)),
+              }
+            : n
+        return {
+          projects: {
+            ...st.projects,
+            [P]: { ...sl, history: { ...sl.history, present: { ...l, root: edit(l.root) } } },
+          },
+        }
+      })
+    flag(refOf(A), { byAssistant: true })
+    flag(refOf(B), { byAssistant: true, pinned: true })
+    const past = slice().history.past.length
+    s().closeAssistantTabs(id)
+    expect(keys(0)).toEqual([refKey(refOf(B)), refKey(refOf(C))])
+    expect(slice().history.past).toHaveLength(past + 1)
+    s().undo()
+    expect(keys(0)).toHaveLength(3)
+  })
+
   it("splits a tab out and remembers the new pane as the target", () => {
     s().split(refOf(C), panes()[0].id, "right")
     expect(panes()).toHaveLength(2)

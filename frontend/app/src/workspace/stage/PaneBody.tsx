@@ -1,17 +1,16 @@
 import { Suspense, useEffect, useRef, useState } from "react"
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
-import { FileStack, Plus } from "lucide-react"
 import { QueryBoundary } from "@/components/QueryBoundary"
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
-import { Spinner } from "@/components/ui/spinner"
+import type { RequestFailure } from "@/lib/api/errors"
 import { cn } from "@/lib/utils"
 import { kindOf } from "../kinds"
-import { PlaceholderSurface } from "../PlaceholderSurface"
 import { TabProvider } from "../TabProvider"
+import { PaneSkeleton } from "./PaneSkeleton"
+import { PaneState } from "./PaneState"
 import { regionAt, type Region } from "./fit"
 import type { DragSource, DropTarget } from "./resolve-drop"
 import { isDragSource } from "./use-stage-drop"
-import type { ResolvedSurface } from "./surface"
+import { nounOf, type ResolvedSurface } from "./surface"
 
 /** The pane body, doubling as the drop zone for the pane's edges and center. A tint previews the outcome. */
 function BodyDropZone({
@@ -56,7 +55,7 @@ function BodyDropZone({
         <div
           data-drop-region={region}
           className={cn(
-            "pointer-events-none absolute z-overlay border border-primary/40 bg-primary/10",
+            "pointer-events-none absolute z-overlay ring-2 ring-inset ring-primary/40 bg-primary/10",
             region === "center" && "inset-0",
             region === "left" && "inset-y-0 left-0 w-1/2",
             region === "right" && "inset-y-0 right-0 w-1/2",
@@ -69,7 +68,7 @@ function BodyDropZone({
   )
 }
 
-/** The active surface rendered through its renderer, or the placeholder when it cannot be. */
+/** The active surface, or the missing state when it cannot render. */
 function Surface({
   paneId,
   surface,
@@ -80,20 +79,35 @@ function Surface({
   onClose: () => void
 }) {
   const { desc } = surface
-  if (!desc) return <PlaceholderSurface token={surface.token} onClose={onClose} />
-  const placeholder = <PlaceholderSurface token={surface.token} onClose={onClose} />
+  const noun = nounOf(surface.renderer)
+  const missing = (
+    <PaneState
+      kind="missing"
+      noun={noun}
+      token={surface.token}
+      icon={surface.renderer?.Icon}
+      onClose={onClose}
+    />
+  )
+  if (!desc) return missing
   const Content = kindOf(desc).content
+  const renderError = (error: RequestFailure, retry: () => void) => (
+    <PaneState kind="error" noun={noun} error={error} onRetry={retry} />
+  )
   return (
     // Keyed by the surface: content never has to handle its artifact changing under it.
     <TabProvider key={surface.token} paneId={paneId} desc={desc}>
-      <QueryBoundary notFound={placeholder}>
-        <OwnerCheck surface={surface} placeholder={placeholder}>
-          <QueryBoundary notFound={placeholder}>
-            <Suspense fallback={<Spinner />}>
-              <Content />
-            </Suspense>
-          </QueryBoundary>
-        </OwnerCheck>
+      <QueryBoundary notFound={missing} renderError={renderError}>
+        {/* The owner read can suspend too, so the skeleton covers it as well as the content. */}
+        <Suspense fallback={<PaneSkeleton />}>
+          <OwnerCheck surface={surface} placeholder={missing}>
+            <QueryBoundary notFound={missing} renderError={renderError}>
+              <Suspense fallback={<PaneSkeleton />}>
+                <Content />
+              </Suspense>
+            </QueryBoundary>
+          </OwnerCheck>
+        </Suspense>
       </QueryBoundary>
     </TabProvider>
   )
@@ -114,22 +128,6 @@ function OwnerCheck({
   return projectId && projectId !== desc.projectId ? placeholder : children
 }
 
-function EmptyPane() {
-  return (
-    <Empty className="h-full border-0 bg-editor">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <FileStack />
-        </EmptyMedia>
-        <EmptyTitle>Nothing open here</EmptyTitle>
-        <EmptyDescription>
-          Press <Plus className="inline size-3.5" /> to open something in this pane.
-        </EmptyDescription>
-      </EmptyHeader>
-    </Empty>
-  )
-}
-
 export function PaneBody({
   paneId,
   surface,
@@ -137,13 +135,13 @@ export function PaneBody({
   allow,
 }: {
   paneId: string
-  surface: ResolvedSurface | null
+  surface: ResolvedSurface
   onClose: () => void
   allow: (source: DragSource, target: DropTarget) => boolean
 }) {
   return (
     <BodyDropZone paneId={paneId} allow={allow}>
-      {surface ? <Surface paneId={paneId} surface={surface} onClose={onClose} /> : <EmptyPane />}
+      <Surface paneId={paneId} surface={surface} onClose={onClose} />
     </BodyDropZone>
   )
 }

@@ -36,6 +36,25 @@ export class ApiError extends Error {
   }
 }
 
+/** A request that never reached the server or got no response. */
+export class NetworkError extends Error {
+  constructor(cause: unknown) {
+    super("The network request failed.", { cause })
+    this.name = "NetworkError"
+  }
+}
+
+/** A failed request: an error answer, no answer, or an abort or timeout the client passes through. */
+export type RequestFailure = ApiError | NetworkError | DOMException
+
+/** Whether an error came from a request rather than from code, such as a render crash or a stale chunk. */
+export function isRequestFailure(error: unknown): error is RequestFailure {
+  if (error instanceof ApiError || error instanceof NetworkError) return true
+  return (
+    error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")
+  )
+}
+
 /** Whether a failure is the server saying the thing is not there. */
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404

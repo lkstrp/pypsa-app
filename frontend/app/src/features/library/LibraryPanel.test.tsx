@@ -81,6 +81,19 @@ describe("LibraryPanel", () => {
     expect(screen.queryByRole("button", { name: /base case/i })).toBeNull()
   })
 
+  it("shows no count in the search box until every list has loaded", async () => {
+    renderApp(<LibraryPanel projectId="A" onOpen={openTab} />, {
+      route: "/projects/A",
+      stub,
+      auth: { version: { runs_enabled: true } },
+    })
+    const search = screen.getByRole("textbox", { name: "Search library" })
+    expect(search).toHaveAttribute("placeholder", "Search library")
+    await screen.findByRole("button", { name: /r1/i })
+    await screen.findByRole("button", { name: /base case/i })
+    expect(search.getAttribute("placeholder")).toMatch(/^Search \d+ things?$/)
+  })
+
   it("limits the sections to the selected kinds", async () => {
     await renderPanel()
     await screen.findByRole("button", { name: /base case/i })
@@ -90,6 +103,20 @@ describe("LibraryPanel", () => {
     expect(screen.queryByRole("button", { name: /base case/i })).toBeNull()
     await userEvent.click(screen.getByRole("button", { name: "Runs", pressed: true }))
     expect(await screen.findByRole("button", { name: /base case/i })).toBeInTheDocument()
+  })
+
+  it("presses All when no kind is selected, and All clears the selection", async () => {
+    await renderPanel()
+    const filters = screen.getByRole("group", { name: "Filter by kind" })
+    expect(within(filters).getByRole("button", { name: "All", pressed: true })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Runs", pressed: false }))
+    expect(screen.queryByRole("button", { name: /base case/i })).toBeNull()
+    expect(within(filters).getByRole("button", { name: "All", pressed: false })).toBeInTheDocument()
+    await userEvent.click(within(filters).getByRole("button", { name: "All" }))
+    expect(await screen.findByRole("button", { name: /base case/i })).toBeInTheDocument()
+    expect(
+      within(filters).getByRole("button", { name: "Runs", pressed: false }),
+    ).toBeInTheDocument()
   })
 
   it("opens a clicked item in the default target pane", async () => {

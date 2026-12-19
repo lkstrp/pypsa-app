@@ -2,6 +2,7 @@
  * Shared setup of the RunPage test files: a run mounted inside a live tab over a
  * strict stub that routes everything the page reads, config snapshots included.
  */
+import { PaneState } from "@/workspace/stage/PaneState"
 import { screen } from "@testing-library/react"
 import { afterEach, beforeAll, beforeEach, vi } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
@@ -9,7 +10,6 @@ import { useDialogStore } from "@/lib/stores/dialogs"
 import { useActiveSessions } from "@/features/assistant"
 import {
   DEFAULT_FRAME,
-  PlaceholderSurface,
   TabProvider,
   refOf,
   useLayoutStore,
@@ -109,8 +109,9 @@ function Host() {
     <TabProvider paneId="p1" desc={desc}>
       <QueryBoundary
         notFound={
-          <PlaceholderSurface
-            token="run"
+          <PaneState
+            kind="missing"
+            noun="run"
             onClose={() => useLayoutStore.getState().close(refOf(desc))}
           />
         }
@@ -170,7 +171,10 @@ export const setup = ({
   /** The tab entry's scratch state, as a persisted compare choice would leave it. */
   scratch = {} as Record<string, unknown>,
 } = {}) => {
-  routeAuth(http, { version: { mode, runs_enabled: runsEnabled }, me: { ...ME, username } })
+  routeAuth(http, {
+    version: { mode, runs_enabled: runsEnabled },
+    me: { ...ME, username },
+  })
   if (authPending) http.route("/api/v1/auth/me", () => new Promise(() => {}))
   if (runFails) {
     http.route(`/api/v1/runs/${RUN_ID}`, { detail: "Database unavailable" }, 500)
@@ -180,11 +184,18 @@ export const setup = ({
     http.route(`/api/v1/runs/${RUN_ID}`, run(runOverrides))
   }
   // Overview's tiles and the failure banner read the job records; a test that cares routes its own.
-  http.route(`/api/v1/runs/${RUN_ID}/jobs`, { jobs: [], rules: [], rulegraph: null })
+  http.route(`/api/v1/runs/${RUN_ID}/jobs`, {
+    jobs: [],
+    rules: [],
+    rulegraph: null,
+  })
   routeConfig(RUN_ID, config)
   routeDeviations(RUN_ID, deviations)
   for (const [id, text] of Object.entries(otherConfigs)) routeConfig(id, text)
-  http.route("/api/v1/runs/", { data: runsList.map((r) => ({ ...RUN, ...r })), meta: LIST_META })
+  http.route("/api/v1/runs/", {
+    data: runsList.map((r) => ({ ...RUN, ...r })),
+    meta: LIST_META,
+  })
   // A literal path keeps the route schema-checked against RUN.project_id, a template string would widen it to `string`.
   http.route(`/api/v1/projects/${PROJECT_ID}/files`, {
     path: "",
@@ -203,6 +214,8 @@ export const setup = ({
   } as Partial<TabState>)
   // seedTabs resets the whole store.
   useLayoutStore.setState({ frame: { ...DEFAULT_FRAME } })
-  return renderApp(<Host />, { route: `/projects/${activeProjectId}/runs/${RUN_ID}`, stub: http })
-    .client
+  return renderApp(<Host />, {
+    route: `/projects/${activeProjectId}/runs/${RUN_ID}`,
+    stub: http,
+  }).client
 }

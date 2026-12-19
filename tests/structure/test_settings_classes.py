@@ -101,7 +101,7 @@ def test_every_field_resolves_to_a_control() -> None:
     assert control("app.cors_origins")[0] == "list"
     assert control("runs.worker_kinds")[0] == "list"
     assert control("runs.callback_url_allowed_domains")[0] == "list"
-    assert control("agent.subagent_models")[0] == "json"
+    assert control("agent.model_tiers")[0] == "json"
     assert control("store.exclude_patterns")[0] == "json"
     assert control("auth.oidc_only")[0] == "boolean"
     assert control("infra.sentry_dsn")[0] == "string"
@@ -139,3 +139,7 @@ def test_categories_follow_the_declared_order() -> None:
         "Sharing",
         "Billing",
     )
+
+
+def test_the_retired_subagent_models_setting_is_gone() -> None:
+    assert "agent.subagent_models" not in FIELDS

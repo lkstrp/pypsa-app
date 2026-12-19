@@ -29,6 +29,7 @@ from pypsa_app.backend.services.access.resolve import (
     load_project_for_access,
     resolve_access,
 )
+from pypsa_app.backend.services.assistant.graph import fail_stale_branches
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.assistant.turn_input import TurnInput, build_turn_input
 from pypsa_app.backend.services.assistant.turn_sink import interrupt_turn
@@ -126,6 +127,8 @@ def begin_turn(message_id: uuid.UUID) -> TurnInput | TurnRefused | None:
             db.rollback()
             return None
         db.refresh(row)
+        # `group_key` serializes turns, so a branch this step left open is stale.
+        fail_stale_branches(db, session.id, row.step_id)
         try:
             turn = build_turn_input(db, row, networks)
         except DomainError as e:

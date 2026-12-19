@@ -4,7 +4,7 @@
 A file that breaks a rule raises `TreeError` naming the file and the rule.
 
 Layout under the root: `families/<id>.md` with an
-optional `<id>.off.md`, `subagents/<name>.md`, `skills/<name>/SKILL.md` and
+optional `<id>.off.md`, `skills/<name>/SKILL.md` and
 `fragments/<name>.md`.
 """
 
@@ -21,19 +21,7 @@ from pydantic import BaseModel, ValidationError
 from pypsa_app.backend.errors import TreeError
 from pypsa_app.backend.schemas.agent import LOAD_TOOL_NAME, SKILL_NAMES
 
-# A subagent config's request budget when its frontmatter names none.
-DEFAULT_REQUEST_LIMIT = 12
-
 CONTEXT_ROOT = Path(__file__).parent / "context"
-
-
-class SubagentSpec(BaseModel, frozen=True):
-    """One parsed `subagents/*.md` file."""
-
-    name: str
-    description: str
-    request_limit: int = DEFAULT_REQUEST_LIMIT
-    body: str
 
 
 class SkillSpec(BaseModel, frozen=True):
@@ -53,7 +41,6 @@ class Tree:
 
     families: Mapping[str, str]
     family_offs: Mapping[str, str]
-    subagent_specs: Mapping[str, SubagentSpec]
     skills: tuple[SkillSpec, ...]
     fragments: Mapping[str, str]
 
@@ -92,18 +79,6 @@ class Tree:
         msg = f"no skill named {name!r}"
         raise TreeError(msg)
 
-    def subagents(self) -> list[SubagentSpec]:
-        """Every subagent config, in file-name order."""
-        return list(self.subagent_specs.values())
-
-    def subagent(self, name: str) -> SubagentSpec:
-        """Return the named subagent config. Raises `TreeError` for an unknown name."""
-        spec = self.subagent_specs.get(name)
-        if spec is None:
-            msg = f"no subagent named {name!r}"
-            raise TreeError(msg)
-        return spec
-
     def render(self, fragment: str, **values: str) -> str:
         """`fragment`'s text with `$placeholder` values substituted.
 
@@ -119,14 +94,6 @@ class Tree:
         except KeyError as exc:
             msg = f"fragment {fragment!r} is missing a value for {exc}"
             raise TreeError(msg) from exc
-
-
-class _RawSubagentFrontmatter(BaseModel, extra="forbid"):
-    """The unvalidated shape of a `subagents/*.md` frontmatter block."""
-
-    name: str
-    description: str
-    request_limit: int = DEFAULT_REQUEST_LIMIT
 
 
 class _RawSkillFrontmatter(BaseModel, extra="forbid"):
@@ -162,25 +129,6 @@ def _split_frontmatter(text: str, path: Path) -> tuple[dict[str, Any], str]:
         raise TreeError(msg)
     body = "".join(lines[end + 1 :]).lstrip("\n")
     return raw, body
-
-
-def _load_subagent(path: Path) -> SubagentSpec:
-    """Parse and validate one `subagents/*.md` file."""
-    raw, body = _split_frontmatter(path.read_text(encoding="utf-8"), path)
-    try:
-        parsed = _RawSubagentFrontmatter.model_validate(raw)
-    except ValidationError as exc:
-        msg = f"{path}: invalid subagent frontmatter: {exc}"
-        raise TreeError(msg) from exc
-    if parsed.name != path.stem:
-        msg = f"{path}: name {parsed.name!r} does not match the file name {path.stem!r}"
-        raise TreeError(msg)
-    return SubagentSpec(
-        name=parsed.name,
-        description=parsed.description,
-        request_limit=parsed.request_limit,
-        body=body,
-    )
 
 
 def _load_skill(skill_dir: Path) -> SkillSpec:
@@ -257,13 +205,6 @@ def load_tree(root: Path) -> Tree:
     """
     families, family_offs = _load_families(root / "families")
 
-    subagents: dict[str, SubagentSpec] = {}
-    subagents_dir = root / "subagents"
-    if subagents_dir.is_dir():
-        for path in sorted(subagents_dir.glob("*.md")):
-            spec = _load_subagent(path)
-            subagents[spec.name] = spec
-
     skills_dir = root / "skills"
     skill_dirs: list[Path] = []
     if skills_dir.is_dir():
@@ -279,7 +220,6 @@ def load_tree(root: Path) -> Tree:
     return Tree(
         families=MappingProxyType(families),
         family_offs=MappingProxyType(family_offs),
-        subagent_specs=MappingProxyType(subagents),
         skills=tuple(skills),
         fragments=MappingProxyType(_load_fragments(root / "fragments")),
     )

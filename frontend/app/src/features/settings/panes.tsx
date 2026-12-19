@@ -2,6 +2,7 @@
 import { useState, type FormEvent } from "react"
 import { Loader2, Monitor, Moon, Sun } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Separator } from "@/components/ui/separator"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { PasswordField, PasswordInput } from "@/components/password-input"
@@ -14,26 +15,38 @@ import { useThemeStore, type Theme } from "@/lib/theme"
 export function GeneralSection() {
   const { theme, setTheme } = useThemeStore()
   return (
-    <ToggleGroup
-      aria-label="Theme"
-      variant="outline"
-      value={[theme]}
-      onValueChange={(v) => v[0] && setTheme(v[0] as Theme)}
-      className="justify-start"
-    >
-      <ToggleGroupItem value="light">
-        <Sun className="size-4" />
-        Light
-      </ToggleGroupItem>
-      <ToggleGroupItem value="dark">
-        <Moon className="size-4" />
-        Dark
-      </ToggleGroupItem>
-      <ToggleGroupItem value="system">
-        <Monitor className="size-4" />
-        System
-      </ToggleGroupItem>
-    </ToggleGroup>
+    <>
+      <div className="flex items-center justify-between gap-5 pb-3.5">
+        <div>
+          <div className="font-medium" id="theme-setting">
+            Theme
+          </div>
+          <div className="text-xs text-muted-foreground">
+            Light, dark, or whatever your system uses
+          </div>
+        </div>
+        <ToggleGroup
+          aria-labelledby="theme-setting"
+          variant="segmented"
+          value={[theme]}
+          onValueChange={(v) => v[0] && setTheme(v[0] as Theme)}
+        >
+          <ToggleGroupItem value="light">
+            <Sun className="size-4" />
+            Light
+          </ToggleGroupItem>
+          <ToggleGroupItem value="dark">
+            <Moon className="size-4" />
+            Dark
+          </ToggleGroupItem>
+          <ToggleGroupItem value="system">
+            <Monitor className="size-4" />
+            System
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </div>
+      <Separator />
+    </>
   )
 }
 
@@ -71,7 +84,7 @@ export function AccountSection() {
   }
 
   return (
-    <form onSubmit={submit} className="flex max-w-sm flex-col gap-4">
+    <form onSubmit={submit} className="flex max-w-85 flex-col gap-3">
       <Field>
         <FieldLabel htmlFor="current-password">Current password</FieldLabel>
         <PasswordInput
@@ -115,11 +128,11 @@ export function AccountSection() {
 export function AboutSection() {
   const { version, mode, user, authEnabled } = useAuth()
   return (
-    <dl className="grid grid-cols-fields gap-x-6 gap-y-1.5 text-sm wrap-anywhere">
+    <dl data-slot="settings-about" className="text-sm wrap-anywhere">
       <dt className="text-muted-foreground">App version</dt>
-      <dd>{version?.version ?? "–"}</dd>
+      <dd className="font-mono">{version?.version ?? "–"}</dd>
       <dt className="text-muted-foreground">PyPSA version</dt>
-      <dd>{version?.pypsa_version ?? "–"}</dd>
+      <dd className="font-mono">{version?.pypsa_version ?? "–"}</dd>
       <dt className="text-muted-foreground">Mode</dt>
       <dd>{version?.mode ? humanize(version.mode) : "–"}</dd>
       <dt className="text-muted-foreground">Runs enabled</dt>

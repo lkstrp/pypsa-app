@@ -70,6 +70,15 @@ describe("ReferenceChip", () => {
     expect(screen.getByRole("img", { name: "Completed" })).toBeInTheDocument()
   })
 
+  it("keeps the surrounding prose size and colour on a resolved chip", async () => {
+    http.route("/api/v1/runs/r1", { ...RUN, id: "r1", project_id: "p1" })
+    setup("run", "r1")
+
+    const link = await screen.findByRole("link")
+    expect(link).not.toHaveClass("text-2xs")
+    expect(link).not.toHaveClass("text-muted-foreground")
+  })
+
   it("renders a resolved network with its name and the PyPSA icon", async () => {
     http.route("/api/v1/projects/p1/networks", {
       data: [{ path: "n1", name: "Base network", state: "ready", origin: "workflow" }],

@@ -58,7 +58,7 @@ def test_a_fired_bundle_monitor_with_no_row_says_no_settlement_recorded(
 
     assert "Bundle verdict: infra-error" in text
     assert "Cause: no settlement recorded" in text
-    assert 'delegate(agent="diagnostician"' in text
+    assert "diagnosis(run_id=" in text
 
 
 def test_verdict_block_renders_the_cause_then_the_fail_lines() -> None:

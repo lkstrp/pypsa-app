@@ -71,11 +71,13 @@ Three tiers, each built only from the one before:
 
 ## 2. Layout and hierarchy
 
-- Shell: `DevBanner` > the `Rail` beside a column of title bar slot and routed page. The rail, the title bar and the stage background sit on `bg-ground`, and the assistant column paints nothing and inherits it, a step darker than `bg-editor`. Each pane is a `bg-editor` card with `--radius-surface`; the transparent gaps between panes are the resize handles, `--stage-gap` wide, with a primary line on hover, drag and drop-over (`workspace/stage/Stage.tsx`). Below `md` the stage shows only the default target pane; below `md` the rail gives way to a top-left `MobileMenu`. Every page
-  has the title bar row (`shell/TitleBar.tsx`): the project switcher,
-  command bar, undo, redo and On stage on a project, the page title on a global page. On `md` and up the
-  assistant column is always there; below `md` the title bar carries the stage/assistant toggle.
-  Pages render in `Outlet` and own their scroll (`h-full overflow-y-auto`). `body` never scrolls.
+- Shell: the `Rail` beside a column of title bar slot and routed page, all on `bg-ground`, a step darker than `bg-editor`; the assistant column paints nothing and inherits it. Board `shell-layout` on the canvas, <https://scratch.home.lkstrp.de/pypsa-app/design/#b=shell-layout>; the other `shell-*` and `over-*` boards cover each state below.
+  - Rail: a floating dock, `nav[aria-label=Rail]`, of `Button variant="dock"` entries on a Card `surface`; the account avatar and settings sit at its foot (`shell/Rail.tsx`). Library and Activity open as Card `pop` flyouts beside it.
+  - Title bar (`shell/TitleBar.tsx`): 40px and borderless, with the project switcher, the command bar (`Button variant="command"`, `shell/CommandPalette.tsx`), undo, redo and On stage on a project, the page title on a global page. On `md` and up the assistant column is always there. Below `md` the rail gives way to a top-left `MobileMenu`, the stage shows only the default target pane and the title bar carries the stage/assistant toggle.
+  - Pane (`workspace/stage/Pane.tsx`): a Card `surface`, `--radius-surface`, with the transparent gaps between panes as the resize handles, `--stage-gap` wide, lit with a primary line on hover, drag and drop-over (`workspace/stage/Stage.tsx`). Its header is `Tabs variant="pill"` and four slots: the tab strip, then the "Add a tab to this pane" plus, split right and the more menu. Tabs that do not fit collapse into an "N more" pill that opens the tab list.
+  - A pane is never empty: closing its last tab removes it, and a project with no tab shows the empty stage (`data-empty-stage`, home) in a card with a 38px header holding an active Home pill and the + button. A tab whose surface is gone shows the missing state ("This <noun> no longer exists", Close tab); a failed read shows the error state ("Could not load this <noun>", Retry, Details) (`workspace/stage/PaneState.tsx`). Both keep the layout.
+  - The `wide:` breakpoint (`--breakpoint-wide`, 1600px) carries the 1920 board values, such as the home column cap and the palette height; everything below it uses the 1280 values.
+  - Pages render in `Outlet` and own their scroll (`h-full overflow-y-auto`). `body` never scrolls.
 - Global page: `GlobalPage` (`components/global-page.tsx`), a `surface` card filling the stage on the ground. Its body scrolls and is centred with `18px 22px` padding, capped at 920px with 28px top (`projects`) or 1152px with 10px top (`admin`); `center` centres one block both ways (404, access denied). `GlobalPageHeader` is the h1 (`text-title`), a muted description 3px below and the right-aligned actions. `ListShell` is that header over the list. A tab's `NotFound` renders without the card; the catch-all route passes `framed`.
   Header row `flex flex-wrap items-end gap-4`: `h1.text-title` + one-line
   `p.text-sm.text-muted-foreground` left, actions right (`ProjectsListPage.tsx`). Admin `max-w-6xl`.
@@ -121,10 +123,10 @@ Three tiers, each built only from the one before:
   | Card        | `surface`                                      | `--background`, `--pane-shadow`, `--radius-surface`, overflow hidden. A global page is one filling the stage (`shell-layout`)                                                                                                  |
   | Card        | `pop`                                          | `--card`, `--pop-shadow`, `--radius-surface`. Popover-like content slots share its `--pop-shadow` and `--radius-surface` through the `[data-slot]` block in `src/index.css`; dialog radii are in §3 Overlays (`over-switcher`) |
   | AuthPanel   | (one)                                          | `--muted` right half of the signed-out pages, hidden below `lg`; the large logo inset 96px, `object-contain` (`auth-login`)                                                                                                    |
-  | AuthForm    | (one)                                          | Form column of the signed-out pages: 5px label gap, 10px input indent, page-coloured dark fills, `text-xs` hints (`auth-login`)                                                                                                |
-  | Tabs        | `pill`                                         | 26px, `0 9px`, `--radius-control`, 12.5px. Inactive muted, active on `--accent`. `data-preview` is italic; `data-more` is the 11px "N more" pill, radius 999, on `--accent` (`shell-tabs`, `global-admin-users`)               |
+  | AuthForm    | (one)                                          | Form column of the signed-out pages: 5px label gap, 10px input indent, page-coloured dark fills, `text-xs` hints (`auth-login`) |
+  | Tabs        | `pill`                                         | 26px, `0 9px`, `--radius-control`, 12.5px. Inactive muted, active on `--accent`. `data-preview` is italic; `data-more` is the 11px "N more" pill, 18px high, radius 999, on `--accent` (`shell-tabs`, `global-admin-users`)               |
   | Tabs        | `nav` (vertical)                               | 30px. Active on `--background` with `--pane-shadow`; the list sits on `--ground` (`over-settings-general`)                                                                                                                     |
-  | Button      | `dock`                                         | 28x28, `--radius-control`. Hover foreground 8%; current is primary 14% with primary text (`shell-home`)                                                                                                                        |
+  | Button      | `dock`                                         | 28x28, `--radius-control`. Idle muted. Hover foreground 8%; current (Home while the home or the empty stage shows) is primary 14% with primary text (`shell-home`)                                                                                                                        |
   | Button      | `solid`                                        | `--foreground` fill, `--background` text, fades to 85% on hover. The composer's Stop, a filled square in a 30px pill (`asst-working`)                                                                                          |
   | Button      | `send`                                         | the `default` primary fill that stays at full strength while disabled, so an empty composer's Send does not dim (`asst-idle`)                                                                                                  |
   | Button      | `link-destructive`                             | destructive text, underlined, no fill, for an action inside an error line (`asst-thread-parts`)                                                                                                                                |
@@ -157,6 +159,8 @@ Three tiers, each built only from the one before:
     slot). `code`: radius 6, 1px border on `--surface-low` (a log or shell command). `log`: top hairline on
     `--surface-low`, no radius (the log panel). `band`: top and bottom hairlines on `--muted` 20%, overflow hidden
     (the job peek). `fault`: radius 6 on `--destructive` 5% (a job error message).
+  - `Input` `command`: the `Button` `command` look on a typed field, no border, `--background`, `--pane-shadow` (the
+    library search, through `SearchInput`).
   - `Item` `option`: radius 4, `4px 6px`, gap 8, `--muted` on hover (a checkbox row in a popover).
   - `Table`: `TableHeader` `sticky` pins at the top on `--card` over `shadow-header-rule`; `TableRow` `canvas` is a
     row on the page background, `--accent` while `aria-current`, with `PINNED_CELL_CANVAS` for its pinned column.
@@ -165,7 +169,7 @@ Three tiers, each built only from the one before:
   `Surface` (`ui/surface.tsx`, any element through `render`) holds the looks nothing else carries:
   `round` (radius 8), `edges` (top and bottom hairlines, transparent until `data-overflow`, the dialog body),
   `thumb` (radius 4, border, `object-cover`), `drop` (radius 4, 2px dashed border on `--popover`) and `capture`
-  (radius 4 with `shadow-capture-dim`, the screen-capture cut-out).
+  (radius 4 with `shadow-capture-dim`, the screen-capture cut-out) and `reference` (radius 4 on `--muted`, `--accent` on hover, the inline reference chip).
 
   `Timeline` (`ui/timeline.tsx`) draws the run timeline: `TimelineLabel` (hover and pressed `--muted`),
   `TimelineBar` (status fill, outline when `cached`, ring when `selected`), `TimelineHeader` and `TimelinePeek`

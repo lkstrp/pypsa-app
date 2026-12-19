@@ -22,7 +22,6 @@ test("capturing the network map attaches a screenshot that is not blank", async 
 
   await page.addInitScript(() => {
     window.localStorage.setItem("pypsa-basemap", '{"state":{"basemap":"none"},"version":0}')
-    window.localStorage.setItem("pypsa-dev-banner-dismissed", "1")
   })
 
   // The Send feedback entry exists only when the server names a feedback sink.

@@ -59,6 +59,7 @@ from tests.support.agent import instructions_text, networks_payload
 from tests.support.agent_llm import seed_agent_models
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import settings_override
+from tests.support.side_rows import add_side_row, spawn_open
 from tests.support.streaming_asgi import StreamingASGITransport
 from tests.support.users import add_member, anonymous, authenticate_as, editor_access
 
@@ -1786,3 +1787,47 @@ def test_fork_relinks_board_entries_to_the_copied_messages(
         .order_by(BoardEntry.position)
     ).all()
     assert [e.message_id for e in entries] == [kept_reply.id, None]
+
+
+def _session_with_side_row(
+    agent_client, db: Session
+) -> tuple[str, AgentMessage, AgentMessage, AgentMessage]:
+    project = _add_project(db, _caller(db))
+    sid = _create_session(agent_client, str(project.id))
+    first = _seed_reply(db, sid, "user", "one", seconds=0)
+    reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
+    opened = spawn_open(db, uuid.UUID(sid))
+    side = add_side_row(db, uuid.UUID(sid), opened)
+    side.created_at = datetime(2024, 1, 1, tzinfo=UTC) + timedelta(seconds=2)
+    db.commit()
+    return sid, first, reply, side
+
+
+def test_a_side_row_is_not_in_the_session_view(agent_client, db: Session) -> None:
+    sid, first, reply, side = _session_with_side_row(agent_client, db)
+
+    body = _session_row(agent_client, sid)
+
+    assert [m["id"] for m in body["messages"]] == [str(first.id), str(reply.id)]
+    assert str(side.id) not in {m["id"] for m in body["messages"]}
+
+
+def test_a_forked_session_keeps_its_side_rows_hidden(agent_client, db: Session) -> None:
+    sid, _first, reply, _side = _session_with_side_row(agent_client, db)
+
+    forked = _fork(agent_client, sid, reply.id)
+
+    assert forked.status_code == 201
+    body = forked.json()
+    assert [m["role"] for m in body["session"]["messages"]] == ["user", "assistant"]
+    assert len(_forked_rows(db, body)) == 2  # the side row is not copied
+    assert (
+        _session_row(agent_client, body["session"]["id"])["messages"]
+        == body["session"]["messages"]
+    )
+
+
+def test_a_fork_cannot_target_a_side_row(agent_client, db: Session) -> None:
+    sid, _first, _reply, side = _session_with_side_row(agent_client, db)
+
+    assert _fork(agent_client, sid, side.id).status_code == 404

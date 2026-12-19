@@ -2,8 +2,9 @@ import { useQueryClient } from "@tanstack/react-query"
 import { ChevronDown, ChevronRight, Plus } from "lucide-react"
 import { Fragment, useMemo, useState } from "react"
 import { QueryBoundary } from "@/components/QueryBoundary"
-import { SearchInput } from "@/components/list-controls"
+import { FlyoutHint } from "@/components/flyout-hint"
 import { EmptyList } from "@/components/list-rows"
+import { SearchInput } from "@/components/list-controls"
 import { Item } from "@/components/ui/item"
 import { Toggle } from "@/components/ui/toggle"
 import {
@@ -170,25 +171,42 @@ function LibraryBody({
     />
   )
 
+  // No count until every list has landed, so it does not climb from zero.
+  const loading = lists.some((l) => !l.unavailable && l.items === undefined)
+  const total = lists.reduce((n, l) => n + (l.unavailable ? 0 : (l.items?.length ?? 0)), 0)
+
   const toggleKind = (id: TabKindId) =>
     setKinds((ks) => (ks.includes(id) ? ks.filter((k) => k !== id) : [...ks, id]))
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 flex-col gap-2 px-3 py-2">
+      <div className="flex shrink-0 flex-col gap-2 px-3 pt-2 pb-1.5">
         <SearchInput
+          variant="command"
           value={query}
           onChange={setQuery}
-          placeholder="Search library"
+          placeholder={
+            loading ? "Search library" : `Search ${total} ${total === 1 ? "thing" : "things"}`
+          }
           aria-label="Search library"
         />
-        <div className="flex flex-wrap gap-1" role="group" aria-label="Filter by kind">
+        <div className="flex flex-wrap gap-1.25" role="group" aria-label="Filter by kind">
+          <Toggle
+            variant="chip"
+            size="sm"
+            shape="pill"
+            pressed={kinds.length === 0}
+            onPressedChange={() => setKinds([])}
+          >
+            All
+          </Toggle>
           {/* `lists` follows LIBRARY_KINDS, so an index finds the kind's list. */}
           {LIBRARY_KINDS.filter((_, i) => !lists[i].unavailable).map((kind) => {
             const id = kind.id as TabKindId
             return (
               <Toggle
                 key={id}
+                variant="chip"
                 size="sm"
                 shape="pill"
                 pressed={kinds.includes(id)}
@@ -309,6 +327,7 @@ function LibraryBody({
           </div>
         ))}
       </div>
+      <FlyoutHint>Click opens in the focused pane · drag onto any pane or gap</FlyoutHint>
     </div>
   )
 }

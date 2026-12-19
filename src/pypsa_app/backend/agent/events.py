@@ -33,7 +33,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
 )
 
 TREE_REQUEST_BUDGET = 80
-MAX_CONCURRENT_DELEGATIONS = 4
+MAX_CONCURRENT_SPAWNS = 4
 SUMMARY_CAP = 200
 
 

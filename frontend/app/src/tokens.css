@@ -128,12 +128,14 @@
   --shadow-xl: 0 12px 28px -6px oklch(0 0 0 / 0.35), 0 4px 8px -4px oklch(0 0 0 / 0.17);
   --shadow-2xl: 0 24px 48px -12px oklch(0 0 0 / 0.45);
 
-  --scrim: oklch(0 0 0 / 0.5);
+  --scrim: oklch(0 0 0 / 0.28);
   --pane-shadow: 0 0 0 1px oklch(1 0 0 / 0.07);
   --pop-shadow: 0 12px 40px rgb(0 0 0 / 0.22), var(--pane-shadow);
 }
 
 @theme inline {
+  /* Where the 1920 values of the design take over. */
+  --breakpoint-wide: 100rem;
   --color-background: var(--background);
   --color-canvas: var(--canvas);
   --color-foreground: var(--foreground);
@@ -214,5 +216,4 @@
   --animate-thinking-pulse: thinking-pulse 1.2s ease-in-out infinite both;
   --grid-template-columns-fields: auto 1fr;
   --grid-template-columns-fields-fixed: 6rem 1fr;
-  --grid-template-columns-settings: 14rem minmax(0, 1fr);
 }

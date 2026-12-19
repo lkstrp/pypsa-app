@@ -7,17 +7,14 @@ function Box({ node, targetId }: { node: Node; targetId: string | undefined }) {
     const target = node.id === targetId
     return (
       <div
-        data-pane=""
+        data-mini-pane=""
         data-target={target ? "" : undefined}
-        className={cn(
-          "min-h-0 min-w-0 flex-1 rounded-sm bg-muted",
-          target && "outline-2 -outline-offset-2 outline-primary",
-        )}
+        className="min-h-0 min-w-0 flex-1"
       />
     )
   }
   return (
-    <div className={cn("flex min-h-0 min-w-0 flex-1 gap-0.5", node.dir === "v" && "flex-col")}>
+    <div className={cn("flex min-h-0 min-w-0 flex-1 gap-0.75", node.dir === "v" && "flex-col")}>
       {node.children.map((c) => (
         <div
           key={c.node.id}
@@ -31,11 +28,11 @@ function Box({ node, targetId }: { node: Node; targetId: string | undefined }) {
   )
 }
 
-/** The layout tree as nested flex boxes sized by percent, the target pane outlined. */
+/** The layout tree as nested flex boxes, the target pane marked. */
 export function LayoutMiniMap({ layout, targetId }: { layout: Layout; targetId?: string }) {
   if (!layout.root) return null
   return (
-    <div role="img" aria-label="Layout" className="flex h-16 w-full">
+    <div role="img" aria-label="Layout" className="flex h-18.5 w-full gap-0.75 px-3 pt-1 pb-1.5">
       <Box node={layout.root} targetId={targetId} />
     </div>
   )

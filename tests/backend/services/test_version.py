@@ -50,7 +50,9 @@ def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
     assert response.sharing.member_lookup is False
     assert response.agent == "ready"
     assert response.agent_models == ["m1"]
-    assert response.node_models == {"chat": "m1"}
+    assert response.node_models == dict.fromkeys(
+        ("bundle_review", "chat", "diagnosis"), "m1"
+    )
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
