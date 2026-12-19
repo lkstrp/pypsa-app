@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 from typing import TYPE_CHECKING
 
 import pytest
 import sqlalchemy as sa
 
+from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.queue import Outcome
 from pypsa_app.backend.models import Job, Project, Run, RunStatus, StorePublishRequest
 from pypsa_app.backend.services.projects import publish as hub
-from pypsa_app.backend.services.runs import storage
-from pypsa_app.backend.services.runs.logs import console_text
+from pypsa_app.backend.services.runs.console import console_text
 from pypsa_app.backend.services.runs.status import REASON_WORKDIR_UNAVAILABLE
 from pypsa_app.backend.services.store.snapshots import current_files
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs import run as run_job
+from pypsa_app.worker.jobs.archive_log import entry as archive_entry
 from runner._models import JobStatusResponse
 from tests.support import s3
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
@@ -274,7 +277,7 @@ async def test_a_refused_pull_leaves_the_run_unpublished_with_a_proposal_job(
     assert len(_proposal_jobs(db, run)) == 1
 
 
-async def test_a_settled_run_keeps_its_console_log_in_the_bucket(world) -> None:
+async def test_the_archive_job_keeps_the_console_log_in_the_bucket(world) -> None:
     db, project, bkt = world
     install_fake_backend(
         FakeComputeBackend([EXITED], console=["hello\nworld\n"], shares_storage=False)
@@ -284,14 +287,19 @@ async def test_a_settled_run_keeps_its_console_log_in_the_bucket(world) -> None:
     await _execute(run)
 
     db.expire_all()
+    assert db.get(Run, run.id).log_hash is None
+    # The monitor drained the console, so the job finds nothing past the local file.
+    install_fake_backend(FakeComputeBackend(console=[""], shares_storage=False))
+    assert await asyncio.to_thread(archive_entry, run.id) == Outcome.SETTLED
+    db.expire_all()
     digest = db.get(Run, run.id).log_hash
     assert digest is not None
     assert bkt.head_blob(digest) == len(b"hello\nworld\n")
-    shutil.rmtree(storage.run_dir(run.id))
+    shutil.rmtree(settings.runs_path / str(run.id), ignore_errors=True)
     assert b"".join([c async for c in console_text(run.id)]) == b"hello\nworld\n"
 
 
-async def test_a_failed_log_upload_leaves_the_run_settled(
+async def test_a_failing_bucket_leaves_the_run_settled_and_the_job_open(
     world, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db, project, bkt = world
@@ -307,7 +315,10 @@ async def test_a_failed_log_upload_leaves_the_run_settled(
     monkeypatch.setattr(bkt, "head_blob", boom)
     await _execute(run)
 
+    assert await asyncio.to_thread(archive_entry, run.id) == Outcome.FAILED
+
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.COMPLETED
     assert row.log_hash is None
+    assert queue.open_job(db, "archive_log", run.id) is not None

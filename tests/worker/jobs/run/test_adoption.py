@@ -16,12 +16,13 @@ from pypsa_app.backend.models import (
     RunJobStatus,
     RunStatus,
 )
-from pypsa_app.backend.services.runs import storage
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import (
     REASON_ADOPTION_FAILED,
     REASON_JOB_UNKNOWN,
     REASON_NONZERO_EXIT,
+    transition,
 )
 from pypsa_app.worker.jobs import run as run_job
 from runner._models import JobStatusResponse
@@ -38,6 +39,7 @@ from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
 )
+from tests.support.jobs import assert_one_archive_log
 from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
@@ -63,7 +65,7 @@ async def test_adoption_of_live_job_resumes_console_from_log_size_and_events_fro
     backend_row = _backend(db)
     run = _running_run(db, project, backend_row)
     already_copied = "already-copied\n"
-    storage.append_console(run.id, already_copied)
+    console.append(run.id, already_copied)
     fake = FakeComputeBackend(
         statuses=[
             JobStatusResponse(job_id="x", state="running"),
@@ -92,7 +94,7 @@ async def test_adoption_of_live_job_resumes_console_from_log_size_and_events_fro
     assert console_offsets[0] == len(already_copied.encode())
     assert events_offsets[0] == 0
 
-    log_text = storage.read_console_tail(run.id, 1 << 20)
+    log_text = console.tail(run.id, 1 << 20)
     assert log_text == "already-copied\nfresh-tail\n"
     assert fake.created == []
 
@@ -152,6 +154,28 @@ async def test_adoption_of_already_exited_job_finalizes_normally(
     assert row.exit_code == 1
     assert row.status_reason == REASON_NONZERO_EXIT.format(code=1)
     assert row.completed_at is not None
+    assert_one_archive_log(run.id)
+
+
+async def test_adoption_of_an_already_terminal_row_leaves_one_archive_log(
+    db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _project(db)
+    _make_clone_dir(project)
+    backend_row = _backend(db)
+    run = _running_run(db, project, backend_row)
+    transition(db, run.id, RunStatus.CANCELLED, reason="cancelled")
+    db.commit()
+    fake = FakeComputeBackend(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
+    )
+    install_fake_backend(fake)
+
+    await _adopt(run)
+
+    db.expire_all()
+    assert db.get(Run, run.id).status is RunStatus.CANCELLED
+    assert_one_archive_log(run.id)
 
 
 async def test_adoption_of_unknown_job_marks_row_crashed(

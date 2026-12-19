@@ -456,7 +456,8 @@ containers = ["pypsa_app.backend.services"]
 layers = ["assistant", "study", "projects", "reports", "charts", "map | networks", "runs", "monitor_subjects | llm", "store"]
 # File-bound charts read their input files through the files door. Network uploads
 # and deletes ask the project's publish site for a snapshot, and a run create
-# rebuilds a cold workdir from its snapshot.
+# rebuilds a cold workdir from its snapshot. The console archive uploads a run's
+# log through the hub's in-process store.
 ignore_imports = [
     "pypsa_app.backend.services.charts.bind -> pypsa_app.backend.services.projects.files",
     "pypsa_app.backend.services.charts.bind -> pypsa_app.backend.services.projects.workdir",
@@ -464,6 +465,7 @@ ignore_imports = [
     "pypsa_app.backend.services.networks.reconcile -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.networks.records -> pypsa_app.backend.services.projects.publish",
     "pypsa_app.backend.services.runs.dispatch -> pypsa_app.backend.services.projects.publish",
+    "pypsa_app.backend.services.runs.console._archive -> pypsa_app.backend.services.projects.publish",
 ]
 unmatched_ignore_imports_alerting = "error"
 

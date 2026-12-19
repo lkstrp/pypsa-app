@@ -6393,6 +6393,12 @@ export interface components {
             data: components["schemas"]["RunSummary"][];
             meta: components["schemas"]["RunListMeta"];
         };
+        /**
+         * RunLogState
+         * @description Where a run's console log stands, NULL until its first byte or archive job.
+         * @enum {string}
+         */
+        RunLogState: "none" | "live" | "archiving" | "archived" | "local" | "partial" | "lost";
         /** RunRefPart */
         RunRefPart: {
             /** Name */
@@ -6467,6 +6473,7 @@ export interface components {
              * @default []
              */
             keep: string[];
+            log_state?: components["schemas"]["RunLogState"] | null;
             /**
              * Monitored
              * @default false
@@ -6553,6 +6560,7 @@ export interface components {
             id: string;
             /** Jobs Finished */
             jobs_finished?: number | null;
+            log_state?: components["schemas"]["RunLogState"] | null;
             /**
              * Monitored
              * @default false

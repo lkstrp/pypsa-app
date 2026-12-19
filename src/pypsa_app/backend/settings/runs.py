@@ -137,6 +137,17 @@ class RunsSettings(BaseModel):
         json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
     )
 
+    log_archive_window: int = Field(
+        default=86400,
+        ge=60,
+        description=(
+            "Seconds after a run settles that the log archive job keeps "
+            "retrying an unavailable backend console. Past it the job archives "
+            "the log it holds locally as partial, or marks the log lost"
+        ),
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
+    )
+
     callback_url_allowed_domains: str = Field(
         default="",
         description=(

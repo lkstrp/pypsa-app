@@ -9,6 +9,7 @@ through it, and never writes a terminal.
 """
 
 import uuid
+from datetime import timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
 from sqlalchemy import and_, func, update
@@ -31,6 +32,9 @@ TERMINAL_STATUSES = frozenset(
         RunStatus.CRASHED,
     }
 )
+
+ARCHIVE_LOG_DELAY = timedelta(seconds=60)
+"""Margin beyond the run's grace so the worker's last append lands first."""
 
 # Client-facing reasons for forced terminals, shown as-is so they carry no paths.
 REASON_BUDGET = "Budget exhausted: the wallet balance went below zero"
@@ -87,7 +91,8 @@ def transition(  # noqa: PLR0913 every terminal writer shares this one guarded w
 
     A won terminal with a ``callback_url`` writes its outbox row in the same
     transaction, and queues a study run's ``settle`` job unless ``settle`` is False,
-    which leaves it to the caller's own job.
+    which leaves it to the caller's own job. It also queues the run's ``archive_log``
+    job, held back by ``ARCHIVE_LOG_DELAY``, unless one is already open.
 
     The QUEUED insert in `dispatch.py` is the only status write outside this one.
     """
@@ -129,6 +134,14 @@ def transition(  # noqa: PLR0913 every terminal writer shares this one guarded w
         queue.mark_done(db, "run", run_id)
         if settle and row[1] is not None:
             queue.enqueue(db, "settle", run_id, group_key=f"run:{run_id}")
+        if queue.open_job(db, "archive_log", run_id) is None:
+            queue.enqueue(
+                db,
+                "archive_log",
+                run_id,
+                group_key=f"run:{run_id}",
+                delay=ARCHIVE_LOG_DELAY,
+            )
         if row[0]:
             callback_id = record_callback(db, run_id, to, row[0], now)
     return Transitioned(callback_id)

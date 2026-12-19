@@ -116,6 +116,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_RUNS_PIXI_PATH` | Pixi executable the local compute backend and the assistant's snakemake dry run use in-process. A bare name is resolved via PATH; a full path bypasses PATH lookup. | `pixi` | both | live |
 | `PYPSA_APP_RUNS_MAX_QUEUE_AGE` | Maximum seconds a run may stay QUEUED before the reconcile loop fails the run with a 'no worker' reason | `1800` | server | live |
 | `PYPSA_APP_RUNS_MAX_DURATION` | Maximum seconds a run may stay RUNNING before it is stopped and failed: the run's own supervisor stops it locally, the reconcile loop fails it | `259200` | both | live |
+| `PYPSA_APP_RUNS_LOG_ARCHIVE_WINDOW` | Seconds after a run settles that the log archive job keeps retrying an unavailable backend console. Past it the job archives the log it holds locally as partial, or marks the log lost | `86400` | both | live |
 | `PYPSA_APP_RUNS_CALLBACK_URL_ALLOWED_DOMAINS` | Comma-separated list of allowed domains for run callback URLs (e.g. hooks.myorg.dev,example.com). Callbacks are rejected unless the host matches. Empty disables callbacks entirely. | `` | server | live |
 | `PYPSA_APP_RUNS_TOKEN_GRACE` | Seconds a run bearer token stays valid after its run finishes. | `3600` | server | live |
 | `PYPSA_APP_RUNS_BACKENDS_FILE` | Path to a YAML file declaring compute backends. Defaults to backends.yaml under data_dir. | - | both | live |

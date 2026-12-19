@@ -36,9 +36,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import StoreFile, UploadParts, UploadRequest
-from pypsa_app.backend.services.projects import publish as publish_mod
 from pypsa_app.backend.services.projects.publish import HubStore
-from pypsa_app.backend.services.runs import storage as runs_storage
 from pypsa_app.backend.services.store import (
     apply_cache_cap,
     apply_retention,
@@ -53,7 +51,6 @@ from pypsa_app.backend.services.store.uploads import (
     request_upload,
 )
 from tests.support import s3
-from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
@@ -993,26 +990,3 @@ def test_a_pointer_commit_removes_the_blobs_candidate_row(
     write_pointer(db, "n", [StoreFile(path="", hash=digest, size=18)], run.id)
 
     assert _candidates(db) == set()
-
-
-def test_a_run_log_the_collector_deleted_before_the_claim_is_uploaded_again(
-    db: Session,
-    monkeypatch: pytest.MonkeyPatch,
-    at_checkpoint: Any,
-) -> None:
-    for hub in hub_bucket(monkeypatch):
-        project = _project(db)
-        run = _run(db, project)
-        runs_storage.append_console(run.id, "console output\n")
-        digest = hashlib.sha256(b"console output\n").hexdigest()
-        # The collector wins the race once, after the upload and before the claim.
-        at_checkpoint(
-            "projects.publish.run_log_uploaded",
-            lambda: hub.delete_keys([f"objects/{digest}"]),
-        )
-
-        assert publish_mod.store_run_log(run.id) == digest
-
-        assert _exists(hub, digest)
-        db.expire_all()
-        assert db.get(Run, run.id).log_hash == digest

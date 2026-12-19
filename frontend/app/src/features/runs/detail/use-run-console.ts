@@ -26,7 +26,7 @@ export function useRunConsole(
 } {
   const terminal = isTerminalRun(run.status)
   const stream = useLogStream(enabled && !terminal ? `/api/v1/runs/${run.id}/logs` : null)
-  const loaded = useRunConsoleLines(run.id, enabled && terminal)
+  const loaded = useRunConsoleLines(run.id, enabled && terminal, run.log_state)
 
   // Each raw frame is parsed once: a flush hands over the whole buffer again.
   const parsed = useRef(new Map<string, TaggedLine | null>())

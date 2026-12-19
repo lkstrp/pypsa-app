@@ -36,6 +36,7 @@ LEASE: dict[JobKind, timedelta] = {
     "publish": timedelta(seconds=60),
     "proposal": timedelta(seconds=60),
     "stop": timedelta(seconds=60),
+    "archive_log": timedelta(seconds=60),
     "meter": timedelta(seconds=60),
     "email": timedelta(seconds=60),
     "callback": timedelta(seconds=30),
@@ -93,8 +94,11 @@ def enqueue(
     *,
     group_key: str | None,
     wake: bool = False,
+    delay: timedelta | None = None,
 ) -> Job:
     """Add an open job row, or with ``wake`` wake the open one due now.
+
+    ``delay`` holds a new row back, so it is not claimable until then.
 
     The caller commits.
     """
@@ -111,6 +115,8 @@ def enqueue(
     if woken is not None:
         return db.get_one(Job, woken, populate_existing=True)
     job = Job(kind=kind, ref_id=ref_id, group_key=group_key)
+    if delay is not None:
+        job.run_after = db_now(delay)
     db.add(job)
     return job
 

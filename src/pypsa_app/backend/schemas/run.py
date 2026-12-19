@@ -11,6 +11,7 @@ from pypsa_app.backend.models import (
     RunJobCache,
     RunJobCauseClass,
     RunJobStatus,
+    RunLogState,
     RunStatus,
 )
 from pypsa_app.backend.schemas.backend import BackendPublicResponse
@@ -87,6 +88,8 @@ class RunSummary(BaseModel):
     status_reason: str | None = None
     # True when a job-reported terminal run emitted no events, null until decided.
     telemetry_missing: bool | None = None
+    # Where the console log stands, null before its first byte.
+    log_state: RunLogState | None = None
     # Whether a config snapshot was captured. The content is served separately.
     has_config_snapshot: bool = False
     # A cancel was requested and the worker has not settled the run yet.

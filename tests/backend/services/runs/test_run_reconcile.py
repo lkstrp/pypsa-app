@@ -37,6 +37,7 @@ from pypsa_app.backend.services.runs.exec_host import ExecHostMismatchError
 from pypsa_app.backend.services.runs.status import REASON_NO_WORKER, REASON_TIMED_OUT
 from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.jobs import assert_one_archive_log
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
 from tests.support.worker import IdleWorker
@@ -289,6 +290,7 @@ async def test_a_running_run_past_the_cap_fails_and_its_job_is_stopped(
     engine_db.expire_all()
     row = engine_db.get(Run, run_id)
     assert (row.status, row.status_reason) == (RunStatus.FAILED, REASON_TIMED_OUT)
+    assert_one_archive_log(run_id)
 
 
 @pytest.mark.usefixtures("_caps")

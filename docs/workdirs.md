@@ -127,9 +127,15 @@ unpublished or its token is valid, and goes when a commit names the blob. The ca
 (`PYPSA_APP_STORE_CACHE_CAP_BYTES`) drops the least recently used pointers first, and a pointer goes with
 the blob the collector deletes.
 
-**Run log.** At settle the worker stores the console log as a blob and records its hash on the
-run. Storing is best effort: a failed upload leaves the hash unset and the log lives only on
-disk. The run routes read the log from disk and fall back to the blob.
+**Run log.** Every terminal status enqueues an `archive_log` job, held back a minute so the
+run's last console lines land first. It drains the rest of the backend's console into the
+local `stdout.log`, uploads the file as one blob, records its hash on the run and deletes the
+local file. A failed upload, or a backend it cannot reach, fails the job and the worker
+retries. Past the runs' log archive window (`log_archive_window`, a day by default) it stops
+waiting for the backend. `Run.log_state` records the outcome: `archived`, `partial` when
+output is known to be missing, `lost` when a started run kept nothing, `none` when there was
+no output, and `local` without a bucket, where the log stays on disk. The run routes read the
+local file while it exists and the blob after that, without copying it back to disk.
 
 ## Reading files
 

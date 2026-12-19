@@ -13,7 +13,7 @@ from pypsa_app.backend.services.assistant.results import (
     AgentRunJob,
     AgentRunStatusResponse,
 )
-from pypsa_app.backend.services.runs import logs, storage
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.failures import status_failed_jobs
 
 RECENT_JOBS = 10
@@ -85,11 +85,11 @@ def build_run_view(
     )
     log_tail = None
     if log_lines > 0:
-        text = storage.read_console_tail(run.id, LOG_TAIL_WINDOW_BYTES)
+        text = console.tail(run.id, LOG_TAIL_WINDOW_BYTES)
         log_tail = "\n".join(text.splitlines()[-log_lines:])
     job_log = None
     if job is not None:
-        tagged = logs.console_lines(run.id, job=job, tail=JOB_LOG_LINES)
+        tagged = console.lines(run.id, job=job, tail=JOB_LOG_LINES)
         job_log = "\n".join(line.text for line in tagged)
     failed_jobs = status_failed_jobs(run)
     return AgentRunStatusResponse(

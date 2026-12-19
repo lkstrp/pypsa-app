@@ -118,4 +118,50 @@ describe("useRunConsole", () => {
     expect(result.current.live).toBe(true)
     expect(result.current.lines).toEqual([])
   })
+
+  it("refetches the snapshot once the log state settles", async () => {
+    http.route("/api/v1/runs/r1/logs", consoleJson(["a"]))
+    const { result, rerender } = renderAppHook(
+      ({ state }: { state: "archiving" | "archived" }) =>
+        useRunConsole({ ...RUN, id: "r1", status: "COMPLETED", log_state: state }, true),
+      { stub: http, initialProps: { state: "archiving" } },
+    )
+    await waitFor(() => expect(result.current.status).toBe("done"))
+    expect(result.current.lines).toHaveLength(1)
+
+    http.route("/api/v1/runs/r1/logs", consoleJson(["a", "b"]))
+    rerender({ state: "archived" })
+    await waitFor(() => expect(result.current.lines).toHaveLength(2))
+  })
+
+  it("fetches the snapshot once while the log state is still settling", async () => {
+    http.route("/api/v1/runs/r1/logs", consoleJson(["a"]))
+    const { result, rerender } = renderAppHook(
+      ({ state }: { state: "live" | "archiving" }) =>
+        useRunConsole({ ...RUN, id: "r1", status: "COMPLETED", log_state: state }, true),
+      { stub: http, initialProps: { state: "live" } },
+    )
+    await waitFor(() => expect(result.current.status).toBe("done"))
+
+    rerender({ state: "archiving" })
+    await new Promise((r) => setTimeout(r, 50))
+    const logs = apiRequests(http).filter((r) => r.path === "/api/v1/runs/r1/logs")
+    expect(logs).toHaveLength(1)
+  })
+
+  it("keeps the lines visible while a state change refetches", async () => {
+    http.route("/api/v1/runs/r1/logs", consoleJson(["a"]))
+    const { result, rerender } = renderAppHook(
+      ({ state }: { state: "archiving" | "archived" }) =>
+        useRunConsole({ ...RUN, id: "r1", status: "COMPLETED", log_state: state }, true),
+      { stub: http, initialProps: { state: "archiving" } },
+    )
+    await waitFor(() => expect(result.current.status).toBe("done"))
+
+    http.route("/api/v1/runs/r1/logs", consoleJson(["a", "b"]))
+    rerender({ state: "archived" })
+    expect(result.current.lines).toHaveLength(1)
+    expect(result.current.status).toBe("done")
+    await waitFor(() => expect(result.current.lines).toHaveLength(2))
+  })
 })

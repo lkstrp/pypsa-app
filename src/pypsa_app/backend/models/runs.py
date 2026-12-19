@@ -100,6 +100,30 @@ class RunStatus(enum.StrEnum):
     CRASHED = "CRASHED"
 
 
+class RunLogState(enum.StrEnum):
+    """Where a run's console log stands, NULL until its first byte or archive job."""
+
+    NONE = "none"
+    LIVE = "live"
+    ARCHIVING = "archiving"
+    ARCHIVED = "archived"
+    LOCAL = "local"
+    PARTIAL = "partial"
+    LOST = "lost"
+
+
+# States the archive job leaves a log in for good.
+FINAL_LOG_STATES = frozenset(
+    {
+        RunLogState.NONE,
+        RunLogState.ARCHIVED,
+        RunLogState.LOCAL,
+        RunLogState.PARTIAL,
+        RunLogState.LOST,
+    }
+)
+
+
 class RunJobStatus(enum.StrEnum):
     """Coarse status of one Snakemake job within a run."""
 
@@ -264,6 +288,7 @@ class Run(Base):
         nullable=False,
     )
     exit_code: Mapped[int | None] = mapped_column(Integer)
+    log_state: Mapped[RunLogState | None] = mapped_column(str_enum(RunLogState))
     # Set only when a forced terminal fires, not on a natural report.
     status_reason: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(TIMESTAMP)

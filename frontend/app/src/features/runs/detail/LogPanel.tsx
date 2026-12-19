@@ -1,10 +1,13 @@
 import { useEffect, useRef } from "react"
-import { ArrowDownToLine, Copy, XIcon } from "lucide-react"
+import { ArrowDownToLine, Copy, Loader2, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { isLogSettling } from "@/lib/api/queries"
 import { copyToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
+import type { RunLogState } from "@/lib/api/types"
 import type { TaggedLine } from "./timeline-model"
 
 interface LogPanelProps {
@@ -13,6 +16,8 @@ interface LogPanelProps {
   lines: TaggedLine[]
   total: number
   live: boolean
+  logState: RunLogState | null
+  terminal: boolean
   dropped: number
   streamLabel: string | null
   pickedJob?: number | null
@@ -26,6 +31,8 @@ export function LogPanel({
   lines,
   total,
   live,
+  logState,
+  terminal,
   dropped,
   streamLabel,
   pickedJob,
@@ -62,6 +69,17 @@ export function LogPanel({
     }
   }, [lines, live])
 
+  // A settled run's log is still being saved until the archive job records its state.
+  const saving = terminal && isLogSettling(logState)
+  const emptyCopy =
+    terminal && total === 0 && logState === "none"
+      ? "No output."
+      : terminal && total === 0 && logState === "lost"
+        ? "Log unavailable."
+        : total === 0
+          ? "No log output yet."
+          : "No lines for this scope."
+
   return (
     <Card variant="log" className="h-full min-h-0">
       <div className="flex shrink-0 items-center gap-3 px-3 py-1 text-xs">
@@ -69,6 +87,18 @@ export function LogPanel({
         <span className="min-w-0 truncate whitespace-nowrap text-muted-foreground">
           {streamLabel && `${streamLabel} · `}
           {lines.length} of {total} lines
+          {saving && (
+            <span>
+              {" · "}
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex items-center gap-1" />}>
+                  <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                  Saving log…
+                </TooltipTrigger>
+                <TooltipContent>The run finished; its log is being saved.</TooltipContent>
+              </Tooltip>
+            </span>
+          )}
         </span>
         <div className="ml-auto flex shrink-0 items-center gap-2">
           <Button
@@ -115,17 +145,23 @@ export function LogPanel({
         {dropped > 0 && (
           // The head of a Snakemake log is where the failure usually is.
           <>
-            <div className="whitespace-normal text-muted-foreground">
+            <div className="whitespace-normal pl-2.5 text-muted-foreground">
               {dropped.toLocaleString()} earlier lines dropped from this view — download the log for
               the full output.
             </div>
             <Separator className="my-2" />
           </>
         )}
+        {terminal && logState === "partial" && (
+          <>
+            <div className="whitespace-normal pl-2.5 text-muted-foreground">
+              Log truncated: part of the output was lost.
+            </div>
+            <Separator className="my-2" />
+          </>
+        )}
         {lines.length === 0 ? (
-          <div className="text-muted-foreground">
-            {total === 0 ? "No log output yet." : "No lines for this scope."}
-          </div>
+          <div className="text-muted-foreground">{emptyCopy}</div>
         ) : (
           lines.map((l) => {
             const picked = pickedJob != null && l.job === pickedJob

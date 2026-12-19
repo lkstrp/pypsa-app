@@ -21,10 +21,12 @@ from pypsa_app.backend.models import (
     RunJobCache,
     RunJobCauseClass,
     RunJobStatus,
+    RunLogState,
     RunStatus,
 )
 from pypsa_app.backend.services.metering import record_usage
-from pypsa_app.backend.services.runs import logs, storage
+from pypsa_app.backend.services.runs import console
+from pypsa_app.backend.services.runs.console import _stream
 from runner._models import JobStatusResponse
 from tests.backend.api.routes.runs.helpers import (
     _add_hpc_backend,
@@ -191,7 +193,7 @@ def test_run_logs_sse_yields_one_frame_per_line_and_ends_done_on_terminal_row(
     """
     project = add_project(db, admin_user(db))
     run = add_run(db, project)
-    storage.append_console(run.id, "line one\nline two\n")
+    console.append(run.id, "line one\nline two\n")
 
     res = TestClient(app).get(f"/runs/{run.id}/logs")
 
@@ -208,7 +210,7 @@ def test_run_logs_text_format_returns_the_file_content(
 ) -> None:
     project = add_project(db, admin_user(db))
     run = add_run(db, project)
-    storage.append_console(run.id, "line one\nline two\n")
+    console.append(run.id, "line one\nline two\n")
 
     res = TestClient(app).get(f"/runs/{run.id}/logs", params={"format": "text"})
 
@@ -222,7 +224,7 @@ def test_run_logs_json_format_returns_the_tagged_lines(
 ) -> None:
     project = add_project(db, admin_user(db))
     run = add_run(db, project)
-    storage.append_console(run.id, "rule a:\n    jobid: 2\nplain\n")
+    console.append(run.id, "rule a:\n    jobid: 2\nplain\n")
 
     res = TestClient(app).get(f"/runs/{run.id}/logs", params={"format": "json"})
 
@@ -234,13 +236,40 @@ def test_run_logs_json_format_returns_the_tagged_lines(
     ]
 
 
+@pytest.mark.parametrize("params", [{}, {"format": "text"}, {"format": "json"}])
+def test_run_logs_carry_the_log_state_header(
+    app: FastAPI, db: Session, params: dict[str, str]
+) -> None:
+    project = add_project(db, admin_user(db))
+    run = add_run(db, project, status=RunStatus.COMPLETED)
+
+    res = TestClient(app).get(f"/runs/{run.id}/logs", params=params)
+    assert res.headers["X-Log-State"] == ""
+
+    run.log_state = RunLogState.PARTIAL
+    db.commit()
+    res = TestClient(app).get(f"/runs/{run.id}/logs", params=params)
+    assert res.headers["X-Log-State"] == "partial"
+
+
+def test_run_detail_carries_the_log_state(app: FastAPI, db: Session) -> None:
+    project = add_project(db, admin_user(db))
+    run = add_run(db, project)
+    assert TestClient(app).get(f"/runs/{run.id}").json()["log_state"] is None
+
+    run.log_state = RunLogState.LIVE
+    db.commit()
+
+    assert TestClient(app).get(f"/runs/{run.id}").json()["log_state"] == "live"
+
+
 def test_run_logs_on_a_running_row_with_an_empty_file_ends_once_flipped_terminal(
     app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A run that has not launched yet (nothing in its log) streams nothing
     until its row turns terminal, then ends — proof the log route needs no
     job id at all to know when to stop."""
-    monkeypatch.setattr(logs, "LOG_POLL_INTERVAL", 0.01)
+    monkeypatch.setattr(_stream, "LOG_POLL_INTERVAL", 0.01)
     polls = LogPolls(monkeypatch)
     project = add_project(db, admin_user(db))
     run = add_run(db, project, status=RunStatus.RUNNING)
@@ -431,8 +460,8 @@ def test_delete_calls_the_backend_removes_job_rows_and_storage(
         )
     )
     db.commit()
-    storage.append_console(run_id, "hello\n")
-    storage_dir = storage.run_dir(run_id)
+    console.append(run_id, "hello\n")
+    storage_dir = console.local_path(run_id).parent
     assert storage_dir.is_dir()
 
     res = TestClient(app).delete(f"/runs/{run_id}")

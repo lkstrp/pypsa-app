@@ -1,0 +1,283 @@
+"""The archive state machine: a settled run's console becomes one blob."""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import timedelta
+from typing import TYPE_CHECKING
+
+import pytest
+
+from pypsa_app.backend.errors import NotFoundError, UnavailableError
+from pypsa_app.backend.models import Project, Run, RunLogState, RunStatus
+from pypsa_app.backend.models.base import utcnow
+from pypsa_app.backend.services.runs import console
+from tests.support.fakes.console_tail import FakeTail
+
+if TYPE_CHECKING:
+    from typing import Any
+
+    from sqlalchemy.orm import Session
+
+    from pypsa_app.backend.bucket.client import Bucket
+    from runner import TailResponse
+
+WINDOW = timedelta(hours=24)
+TEXT = "".join(f"line {i:02d}\n" for i in range(20))
+
+
+def _run(
+    db: Session,
+    *,
+    started: bool = True,
+    age: timedelta = timedelta(0),
+    state: RunLogState | None = None,
+) -> Run:
+    project = Project(name=f"p-{uuid.uuid4().hex[:6]}")
+    db.add(project)
+    db.flush()
+    now = utcnow()
+    run = Run(
+        id=uuid.uuid4(),
+        project_id=project.id,
+        workflow="x",
+        status=RunStatus.COMPLETED,
+        started_at=now - age if started else None,
+        completed_at=now - age,
+        log_state=state,
+    )
+    db.add(run)
+    db.commit()
+    return run
+
+
+def _reload(db: Session, run: Run) -> Run:
+    db.expire_all()
+    return db.get(Run, run.id)
+
+
+def _exists(bucket: Bucket, digest: str) -> bool:
+    return bucket.head(digest) is not None
+
+
+async def test_a_drained_log_is_archived(db: Session, bucket: Bucket) -> None:
+    run = _run(db)
+    digest = hashlib.sha256(TEXT.encode()).hexdigest()
+
+    assert await console.archive(run.id, FakeTail(TEXT), window=WINDOW) is True
+
+    run = _reload(db, run)
+    assert (run.log_state, run.log_hash) == (RunLogState.ARCHIVED, digest)
+    assert _exists(bucket, digest)
+    assert not console.local_path(run.id).parent.exists()
+    assert console.read(run.id, 0, 1000) == TEXT.encode()
+    assert console.tail(run.id, 20) == "line 18\nline 19\n"
+
+
+async def test_the_drain_continues_from_the_local_file(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db)
+    console.append(run.id, TEXT[:30])
+
+    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
+
+    run = _reload(db, run)
+    assert run.log_hash == hashlib.sha256(TEXT.encode()).hexdigest()
+    assert _exists(bucket, run.log_hash)
+
+
+async def test_a_backend_gone_archives_the_local_file(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db)
+    console.append(run.id, "kept\n")
+
+    await console.archive(run.id, FakeTail(raises=NotFoundError("gone")), window=WINDOW)
+    assert _reload(db, run).log_state is RunLogState.ARCHIVED
+
+    other = _run(db)
+    console.append(other.id, "no backend\n")
+    await console.archive(other.id, None, window=WINDOW)
+    assert _reload(db, other).log_state is RunLogState.ARCHIVED
+
+
+async def test_unavailable_past_the_window_archives_a_partial_log(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, age=timedelta(days=2))
+    console.append(run.id, "some\n")
+
+    done = await console.archive(
+        run.id, FakeTail(raises=UnavailableError("down")), window=WINDOW
+    )
+
+    assert done is True
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.PARTIAL
+    assert run.log_hash is not None
+    assert console.tail(run.id, 100) == "some\n"
+
+
+async def test_chunks_read_before_the_backend_fails_are_kept(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, age=timedelta(days=2))
+    first = "x" * console.TAIL_LIMIT
+    tail = FakeTail(first + "rest\n")
+    calls = 0
+
+    async def fails_after_one(offset: int, limit: int) -> TailResponse:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise UnavailableError("down")
+        return await tail(offset, limit)
+
+    await console.archive(run.id, fails_after_one, window=WINDOW)
+
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.PARTIAL
+    assert console.read(run.id, 0, 2 * console.TAIL_LIMIT) == first.encode()
+
+
+async def test_unavailable_past_the_window_with_nothing_is_lost(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, age=timedelta(days=2))
+
+    await console.archive(
+        run.id, FakeTail(raises=UnavailableError("down")), window=WINDOW
+    )
+
+    run = _reload(db, run)
+    assert (run.log_state, run.log_hash) == (RunLogState.LOST, None)
+
+
+async def test_unavailable_inside_the_window_retries_later(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db)
+    console.append(run.id, "some\n")
+
+    done = await console.archive(
+        run.id, FakeTail(raises=UnavailableError("down")), window=WINDOW
+    )
+
+    assert done is False
+    assert _reload(db, run).log_state is RunLogState.ARCHIVING
+    assert console.local_path(run.id).read_bytes() == b"some\n"
+
+
+async def test_a_started_run_whose_backend_is_gone_with_nothing_is_lost(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db)
+    await console.archive(run.id, FakeTail(raises=NotFoundError("gone")), window=WINDOW)
+    assert _reload(db, run).log_state is RunLogState.LOST
+
+    other = _run(db)
+    await console.archive(other.id, None, window=WINDOW)
+    assert _reload(db, other).log_state is RunLogState.LOST
+
+    never = _run(db, started=False)
+    await console.archive(never.id, None, window=WINDOW)
+    assert _reload(db, never).log_state is RunLogState.NONE
+
+
+async def test_a_run_that_never_started_and_has_no_output_is_none(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, started=False, age=timedelta(days=2))
+
+    await console.archive(
+        run.id, FakeTail(raises=UnavailableError("down")), window=WINDOW
+    )
+
+    assert _reload(db, run).log_state is RunLogState.NONE
+
+
+async def test_no_output_is_none(db: Session, bucket: Bucket) -> None:
+    run = _run(db)
+
+    await console.archive(run.id, FakeTail(""), window=WINDOW)
+
+    run = _reload(db, run)
+    assert (run.log_state, run.log_hash) == (RunLogState.NONE, None)
+
+
+async def test_without_a_bucket_the_log_stays_local(db: Session) -> None:
+    run = _run(db)
+
+    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
+
+    run = _reload(db, run)
+    assert (run.log_state, run.log_hash) == (RunLogState.LOCAL, None)
+    assert console.local_path(run.id).read_text() == TEXT
+
+
+async def test_a_second_call_is_a_no_op(db: Session, bucket: Bucket) -> None:
+    run = _run(db)
+    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
+    digest = _reload(db, run).log_hash
+
+    done = await console.archive(run.id, FakeTail("other\n"), window=WINDOW)
+
+    run = _reload(db, run)
+    assert done is True
+    assert (run.log_state, run.log_hash) == (RunLogState.ARCHIVED, digest)
+    assert not console.local_path(run.id).parent.exists()
+
+
+async def test_a_missing_run_is_done(db: Session) -> None:
+    assert await console.archive(uuid.uuid4(), None, window=WINDOW) is True
+
+
+async def test_a_log_the_collector_deleted_before_the_claim_is_uploaded_again(
+    db: Session, bucket: Bucket, at_checkpoint: Any
+) -> None:
+    run = _run(db)
+    digest = hashlib.sha256(TEXT.encode()).hexdigest()
+    # The collector wins the race once, after the upload and before the claim.
+    at_checkpoint(
+        "runs.console.archive.log_uploaded",
+        lambda: bucket.delete_keys([f"objects/{digest}"]),
+    )
+
+    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
+
+    assert _exists(bucket, digest)
+    assert _reload(db, run).log_hash == digest
+
+
+async def test_a_backend_gone_after_a_full_chunk_archives_a_partial_log(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db)
+    first = "x" * console.TAIL_LIMIT
+    tail = FakeTail(first + "rest\n")
+
+    async def gone_after_one(offset: int, limit: int) -> TailResponse:
+        if tail.calls:
+            raise NotFoundError("gone")
+        return await tail(offset, limit)
+
+    await console.archive(run.id, gone_after_one, window=WINDOW)
+
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.PARTIAL
+    assert console.read(run.id, 0, 2 * console.TAIL_LIMIT) == first.encode()
+
+
+@pytest.mark.parametrize("state", [RunLogState.ARCHIVED, RunLogState.PARTIAL])
+async def test_a_retry_after_the_claim_drops_the_leftover_local_file(
+    db: Session, state: RunLogState
+) -> None:
+    run = _run(db, state=state)
+    console.append(run.id, "left behind\n")
+
+    assert await console.archive(run.id, None, window=WINDOW) is True
+
+    assert not console.local_path(run.id).parent.exists()
+    assert _reload(db, run).log_state is state

@@ -47,7 +47,7 @@ from pypsa_app.backend.services.assistant.session_log import (
     MemorySessionLog,
 )
 from pypsa_app.backend.services.networks import scan as scan_module
-from pypsa_app.backend.services.runs import storage
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.record import apply_events
 from pypsa_app.backend.workdir.paths import project_dir
 from runner._events import parse_events
@@ -101,7 +101,7 @@ def test_run_outcome_text_includes_networks_bundle_and_log_tail(
         configfile="bundle.yaml",
     )
     net = add_network(project=project, run=run, name="base")
-    storage.append_console(run.id, "line one\nboom: it failed\n")
+    console.append(run.id, "line one\nboom: it failed\n")
 
     add_study_run(db, session, run, verdict="pass")
     monitor = monitors_module.arm_monitor(
@@ -268,7 +268,7 @@ def test_run_outcome_text_leads_with_the_plugins_paired_exception(
     project = add_project(db, user)
     session = add_session(db, user, project)
     run = add_run(db, project=project, status=RunStatus.FAILED, exit_code=1)
-    storage.append_console(run.id, "WARNING: harmless pypsa warning\n")
+    console.append(run.id, "WARNING: harmless pypsa warning\n")
     apply_events(db, run, parse_events(events_path.read_text()))
     db.commit()
 
@@ -316,7 +316,7 @@ def test_run_outcome_text_keeps_the_tail_when_an_enriched_job_has_no_cause(
         )
     )
     db.commit()
-    storage.append_console(run.id, "fixture workflow: failing on purpose\n")
+    console.append(run.id, "fixture workflow: failing on purpose\n")
 
     text = outcomes_module.outcome_text(db, _fired_run_monitor(db, run, session))
 
@@ -341,7 +341,7 @@ def test_run_outcome_text_keeps_the_tail_when_no_job_has_an_exception(
         )
     )
     db.commit()
-    storage.append_console(run.id, "fixture workflow: failing on purpose\n")
+    console.append(run.id, "fixture workflow: failing on purpose\n")
 
     text = outcomes_module.outcome_text(db, _fired_run_monitor(db, run, session))
 
@@ -356,7 +356,7 @@ def test_run_outcome_text_crashed_run_without_jobs_keeps_the_tail(db: Session) -
     project = add_project(db, user)
     session = add_session(db, user, project)
     run = add_run(db, project=project, status=RunStatus.CRASHED, exit_code=None)
-    storage.append_console(
+    console.append(
         run.id, "".join(f"line {n}\n" for n in range(50)) + "snakemake died\n"
     )
 

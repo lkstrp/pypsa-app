@@ -19,7 +19,7 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP
 from pypsa_app.backend.models import Run, RunStatus, StorePublishRequest
 from pypsa_app.backend.services.projects.publish import ensure_current, publish_project
-from pypsa_app.backend.services.runs import storage
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.record import apply_events
 from pypsa_app.backend.services.runs.status import (
     REASON_WORKDIR_UNAVAILABLE,
@@ -92,7 +92,7 @@ async def _supervise(
             result = await monitor(
                 spec,
                 backend,
-                console_offset=storage.console_size(spec.run_id),
+                console_offset=console.size(spec.run_id),
                 events_offset=0,
                 timing=timing,
                 meter=meter,

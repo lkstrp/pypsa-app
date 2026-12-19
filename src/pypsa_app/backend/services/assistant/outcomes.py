@@ -21,7 +21,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.directive import network_ref
 from pypsa_app.backend.schemas.study import Finding, Verdict
 from pypsa_app.backend.services.networks.scan import scan
-from pypsa_app.backend.services.runs import storage
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.failures import failed_jobs_block, failure_line
 from pypsa_app.backend.services.runs.live import run_label
 from pypsa_app.backend.services.runs.record import failed_jobs_of
@@ -87,7 +87,7 @@ def _log_tail(run: Run) -> str:
     before it ever launched) or a read fails outright.
     """
     try:
-        text = storage.read_console_tail(run.id, _LOG_READ_WINDOW)
+        text = console.tail(run.id, _LOG_READ_WINDOW)
     except OSError:
         logger.warning("Log tail read failed for run %s", run.id, exc_info=True)
         return _LOGS_UNAVAILABLE

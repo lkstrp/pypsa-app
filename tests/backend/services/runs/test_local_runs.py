@@ -31,7 +31,7 @@ from pypsa_app.backend.models import (
     Run,
     RunStatus,
 )
-from pypsa_app.backend.services.runs import storage
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
 from pypsa_app.backend.settings import install_overrides
@@ -169,7 +169,7 @@ def test_local_run_completes_end_to_end_through_the_api(
     assert row.git_sha == _head_sha(origin_repo)
     assert row.git_dirty is False
 
-    log_text = storage.read_console_tail(run_id, 1 << 20)
+    log_text = console.tail(run_id, 1 << 20)
     assert "snakemake starting" in log_text
     assert "snakemake done" in log_text
 
