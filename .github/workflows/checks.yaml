@@ -107,9 +107,8 @@ jobs:
         files: frontend/app/coverage/lcov.info
         flags: frontend
 
-  # Named `Testbench` because the ruleset requires that name.
   console:
-    name: Testbench
+    name: Console
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
