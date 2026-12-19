@@ -37,9 +37,39 @@ logger = logging.getLogger(__name__)
 
 SETTINGS_RELOAD_SECONDS = 60
 
-# Field listeners run inside the write transaction with the old and new values.
+TIERS_FIELD = "agent.model_tiers"
+
+
+def _reset_catalogue(db: Session, old: str | None, new: str | None) -> None:
+    """Wipe the catalogue on a base URL change, and the stored tier map with it.
+
+    The new endpoint may not list the mapped ids, and a map outside the catalogue
+    refuses boot.
+    """
+    if catalogue.reset_for_base_url(db, old, new):
+        row = db.get(RuntimeSetting, TIERS_FIELD)
+        if row is not None:
+            db.delete(row)
+            db.flush()
+
+
+def _check_model_tiers(db: Session, _old: Any, new: Mapping[Any, str]) -> None:
+    """Refuse a tier map naming a model outside the catalogue."""
+    allowed = set(catalogue.allowed_models(db))
+    for tier, model in new.items():
+        if model not in allowed:
+            name = getattr(tier, "value", tier)
+            raise _refusal(
+                TIERS_FIELD,
+                f"tier {name} maps to {model}, which is not in the catalogue",
+            )
+
+
+# Field listeners run inside the write transaction with the old and new values,
+# in this order. One that raises rolls the whole write back.
 _LISTENERS: Mapping[str, Callable[[Session, Any, Any], None]] = {
-    "agent.llm_base_url": catalogue.reset_for_base_url,
+    "agent.llm_base_url": _reset_catalogue,
+    TIERS_FIELD: _check_model_tiers,
 }
 
 
@@ -193,9 +223,13 @@ def write(db: Session, edits: Mapping[str, Any], *, actor: str) -> WriteReport:
             row.value = json.dumps(dumped[name])
             row.updated_by = actor
     db.flush()
-    for name, listener in _LISTENERS.items():
-        if name in edits:
-            listener(db, old[name], settings_module.value_of(candidate, name))
+    try:
+        for name, listener in _LISTENERS.items():
+            if name in edits:
+                listener(db, old[name], settings_module.value_of(candidate, name))
+    except Exception:
+        db.rollback()
+        raise
     db.commit()
     for name in edits:
         audit.audit_settings_event(

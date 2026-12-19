@@ -46,7 +46,9 @@ class VersionResponse(BaseModel):
     auth_enabled: bool
     runs_enabled: bool
     agent: AgentState
-    # Models users may pick for the assistant. The first entry is the default.
+    # The model each graph node runs on by the instance's tiers, no overrides.
+    node_models: dict[str, str]
+    # Every catalogue model id, sorted, which a session override may name.
     agent_models: list[str]
     auth: AuthCapabilities
     sharing: SharingCapabilities

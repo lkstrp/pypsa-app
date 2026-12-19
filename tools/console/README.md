@@ -35,7 +35,7 @@ All settings are environment variables with the `CONSOLE_` prefix, loaded by `co
 | `CONSOLE_APP_PASSWORD` | unset | |
 | `CONSOLE_WORKFLOW_URL` | `https://github.com/PyPSA/pypsa-eur` | Workflow repo the harness provisions per project |
 | `CONSOLE_WORKFLOW_REF` | unset | Optional ref/branch/tag of the workflow repo |
-| `CONSOLE_ASSISTANT_MODEL` | unset | Session model override; unset uses the instance default |
+| `CONSOLE_NODE_MODELS` | unset | JSON map of node id to catalogue model id (`{"chat": "model-id"}`), sent as the session's `model_overrides`; unset nodes use the instance's own model |
 | `CONSOLE_ASSISTANT_BASE_URL` | unset | Sim fallback: the OpenAI-compatible endpoint the sim uses while `CONSOLE_SIM_API_KEY` is unset |
 | `CONSOLE_ASSISTANT_API_KEY` | unset | Sim fallback: its key |
 | `CONSOLE_ASSISTANT_MODELS` | unset | Sim fallback: comma-separated model ids, the first the default sim model |
@@ -332,7 +332,7 @@ One `console.evals.outcome.Outcome` per interview, stored as one `outcomes` row:
 | Field | Meaning |
 |---|---|
 | `name`, `batch`, `kind`, `key`, `topic`, `country`, `tile` | Identity - `key` is the persona's slug (a study's topic when it has none), `tile` the landing tile the session opened from |
-| `assistant_model` | The session's model, if the instance reports a non-default one |
+| `assistant_models` | The session's resolved model per node (`node_models`), e.g. `{"chat": "model-id"}`; results show and group by the sorted `node=model` label |
 | `session_id`, `project_id`, `report_ids` | The session and project this interview ran in, and the reports its messages linked |
 | `status` | See "Status vocabulary" below |
 | `error` | The exception repr when `status` is `infra`, else `null` |

@@ -23,7 +23,7 @@ def _outcome(**overrides: Any) -> Outcome:
         "key": "topic",
         "topic": "topic",
         "country": "FR",
-        "assistant_model": None,
+        "assistant_models": None,
         "session_id": uuid4(),
         "project_id": uuid4(),
         "status": "complete",

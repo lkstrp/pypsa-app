@@ -1,4 +1,4 @@
-"""The assistant's instruction composers; `primary.INSTRUCTIONS` fixes their order."""
+"""The assistant's instruction composers, ordered by `primary.SHARED_INSTRUCTIONS`."""
 
 from pathlib import Path
 
@@ -10,12 +10,6 @@ from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.turn import BackendInfo
 from pypsa_app.backend.services.projects.project import model_listing
 from pypsa_app.backend.settings import settings
-
-
-def primary_instructions(ctx: RunContext[TurnDeps]) -> str:
-    """Return the primary text."""
-    del ctx
-    return TREE.primary
 
 
 def _backends_notice(backends: list[BackendInfo]) -> str:

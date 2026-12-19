@@ -739,10 +739,6 @@
       ],
       "title": "Context Length"
      },
-     "default": {
-      "title": "Default",
-      "type": "boolean"
-     },
      "enabled": {
       "title": "Enabled",
       "type": "boolean"
@@ -794,7 +790,6 @@
      "id",
      "context_length",
      "enabled",
-     "default",
      "available",
      "probe_status",
      "probe_message",
@@ -805,17 +800,6 @@
    },
    "AgentModelUpdate": {
     "properties": {
-     "default": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Default"
-     },
      "enabled": {
       "anyOf": [
        {
@@ -890,20 +874,16 @@
       "title": "Id",
       "type": "string"
      },
-     "model": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Model"
-     },
      "name": {
       "title": "Name",
       "type": "string"
+     },
+     "node_models": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Node Models",
+      "type": "object"
      },
      "parent_message_id": {
       "anyOf": [
@@ -949,7 +929,7 @@
      "id",
      "name",
      "project_id",
-     "model",
+     "node_models",
      "updated_at",
      "user_id",
      "created_at"
@@ -960,17 +940,12 @@
    "AgentSessionCreate": {
     "description": "A session always names its project explicitly.",
     "properties": {
-     "model": {
-      "anyOf": [
-       {
-        "maxLength": 255,
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Model"
+     "model_overrides": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Model Overrides",
+      "type": "object"
      },
      "name": {
       "default": "New session",
@@ -1074,20 +1049,16 @@
       "title": "Id",
       "type": "string"
      },
-     "model": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Model"
-     },
      "name": {
       "title": "Name",
       "type": "string"
+     },
+     "node_models": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Node Models",
+      "type": "object"
      },
      "parent_message_id": {
       "anyOf": [
@@ -1128,27 +1099,16 @@
      "id",
      "name",
      "project_id",
-     "model",
+     "node_models",
      "updated_at"
     ],
     "title": "AgentSessionSummary",
     "type": "object"
    },
    "AgentSessionUpdate": {
-    "description": "Null model resets the session to the instance default.\n\nA session's project is fixed at creation, so there is no ``project_id``\nhere. A null ``name`` is a no-op; only a real value renames.",
+    "additionalProperties": false,
+    "description": "Only the name changes.\n\nA session's project is fixed at creation, and a null ``name`` is a no-op.",
     "properties": {
-     "model": {
-      "anyOf": [
-       {
-        "maxLength": 255,
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Model"
-     },
      "name": {
       "anyOf": [
        {
@@ -1190,17 +1150,6 @@
       "title": "Messages",
       "type": "array"
      },
-     "model": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Model"
-     },
      "monitors": {
       "items": {
        "$ref": "#/components/schemas/MonitorResponse"
@@ -1211,6 +1160,13 @@
      "name": {
       "title": "Name",
       "type": "string"
+     },
+     "node_models": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Node Models",
+      "type": "object"
      },
      "parent_message_id": {
       "anyOf": [
@@ -1272,12 +1228,12 @@
     },
     "required": [
      "name",
-     "model",
      "id",
      "project_id",
      "created_at",
      "updated_at",
      "cost",
+     "node_models",
      "seq"
     ],
     "title": "AgentSessionView",
@@ -11465,17 +11421,6 @@
       "title": "Event",
       "type": "string"
      },
-     "model": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Model"
-     },
      "name": {
       "title": "Name",
       "type": "string"
@@ -11490,8 +11435,7 @@
      }
     },
     "required": [
-     "name",
-     "model"
+     "name"
     ],
     "title": "SessionFrame",
     "type": "object"
@@ -14207,6 +14151,13 @@
       ],
       "title": "Model Management"
      },
+     "node_models": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Node Models",
+      "type": "object"
+     },
      "pixi_available": {
       "title": "Pixi Available",
       "type": "boolean"
@@ -14235,6 +14186,7 @@
      "auth_enabled",
      "runs_enabled",
      "agent",
+     "node_models",
      "agent_models",
      "auth",
      "sharing",
@@ -20733,7 +20685,7 @@
     ]
    },
    "patch": {
-    "description": "Enable, disable or star one model.",
+    "description": "Enable or disable one model.",
     "operationId": "patch_agent_model_api_v1_settings_agent_models_patch",
     "requestBody": {
      "content": {

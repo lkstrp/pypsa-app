@@ -28,6 +28,7 @@ from pypsa_app.backend.schemas.agent import (
 )
 from pypsa_app.backend.schemas.cost import CostBlock
 from pypsa_app.backend.services.assistant import monitors as monitors_module
+from pypsa_app.backend.services.assistant.node_models import summaries
 from tests.backend.api.routes.agent.helpers import (
     AGENT_PREFIX,
     _add_project,
@@ -246,7 +247,7 @@ def test_agent_session_summary_model_validate_does_not_select_monitor_rows(
     engine = get_engine()
     event.listen(engine, "before_cursor_execute", _capture)
     try:
-        AgentSessionSummary.model_validate(fresh)
+        summaries(db, [fresh], AgentSessionSummary)
     finally:
         event.remove(engine, "before_cursor_execute", _capture)
 
@@ -271,7 +272,7 @@ def test_agent_session_view_explicit_monitors_kwarg_survives_validation() -> Non
         seq="0-0",
         id=uuid.uuid4(),
         name="s",
-        model=None,
+        node_models={},
         project_id=uuid.uuid4(),
         created_at=datetime.now(UTC),
         updated_at=datetime.now(UTC),

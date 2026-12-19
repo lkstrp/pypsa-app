@@ -16,8 +16,6 @@ interface PromptInputProps {
   placeholder?: string
   className?: string
   autoFocus?: boolean
-  /** Rendered in the toolbar's right cluster, before the send/stop button. */
-  modelSlot?: ReactNode
   /** Lets Send fire on empty text, for a turn that carries no words of its own. */
   allowEmpty?: boolean
   /** A muted 12px line centred under the composer. */
@@ -37,7 +35,6 @@ function PromptInput({
   placeholder = "Ask anything…",
   className,
   autoFocus,
-  modelSlot,
   allowEmpty = false,
   hint,
 }: PromptInputProps) {
@@ -105,7 +102,6 @@ function PromptInput({
               <Plus />
             </Button>
             <div className="ml-auto flex items-center gap-1.5">
-              {modelSlot}
               <Button
                 type="button"
                 size="icon"

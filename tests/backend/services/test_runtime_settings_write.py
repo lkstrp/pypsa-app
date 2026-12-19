@@ -226,7 +226,7 @@ def test_audit_record_has_actor_and_field_but_no_value(
 
 
 def test_base_url_change_wipes_the_catalogue_in_the_same_commit(db: Session) -> None:
-    db.add(AgentModel(id="m1", is_default=True))
+    db.add(AgentModel(id="m1"))
     db.commit()
 
     runtime_settings.write(
@@ -235,6 +235,38 @@ def test_base_url_change_wipes_the_catalogue_in_the_same_commit(db: Session) -> 
 
     assert db.query(AgentModel).count() == 0
     assert settings.agent.llm_base_url == "http://other.example/v1"
+
+
+def test_base_url_change_clears_the_tier_map(db: Session) -> None:
+    db.add(AgentModel(id="m1"))
+    db.commit()
+    runtime_settings.write(db, {"agent.model_tiers": {"standard": "m1"}}, actor=ACTOR)
+
+    runtime_settings.write(
+        db, {"agent.llm_base_url": "http://other.example/v1"}, actor=ACTOR
+    )
+
+    assert "agent.model_tiers" not in _rows(db)
+    assert settings.agent.model_tiers == {}
+
+
+def test_a_tier_map_outside_the_catalogue_is_refused_and_stores_nothing(
+    db: Session,
+) -> None:
+    db.add(AgentModel(id="m1"))
+    db.commit()
+
+    with pytest.raises(
+        UnprocessableError, match=r"agent\.model_tiers: tier standard maps to nope"
+    ):
+        runtime_settings.write(
+            db,
+            {"store.lazy_min_bytes": 99, "agent.model_tiers": {"standard": "nope"}},
+            actor=ACTOR,
+        )
+
+    assert _rows(db) == {}
+    assert settings.agent.model_tiers == {}
 
 
 def test_load_overrides_skips_bad_rows(db: Session) -> None:

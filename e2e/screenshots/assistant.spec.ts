@@ -21,8 +21,6 @@ const VIEWPORTS = [
 ]
 const SCHEMES = ["light", "dark"] as const
 
-const MODELS = ["anthropic/claude-sonnet-4-5", "anthropic/claude-opus-4-5"]
-
 /**
  * Waits for network idle plus a pause that covers `Spinner`'s show delay.
  */
@@ -94,7 +92,6 @@ async function open(page: Page, session: Omit<AssistantSessionStub, "projectId" 
   const stub = await stubAssistantSession(page, {
     projectId,
     name: "Assistant screenshots",
-    models: MODELS,
     ...session,
   })
   await page.goto(`/projects/${projectId}`)
@@ -216,19 +213,12 @@ test("gone", async ({ page }) => {
 test("popovers", async ({ page }) => {
   await open(page, {
     messages: [user("Hello"), assistant([text("Hi there.")])],
-    models: MODELS,
   })
   await expect(page.getByText("Hi there.").first()).toBeVisible()
   await captureAll(page, "asst-popovers-history", async () => {
     await page.keyboard.press("Escape")
     await page.getByRole("button", { name: "History" }).click()
     await page.getByRole("listbox", { name: "Chats" }).waitFor()
-  })
-  await page.keyboard.press("Escape")
-  await captureAll(page, "asst-popovers-models", async () => {
-    await page.keyboard.press("Escape")
-    await page.getByRole("button", { name: /claude-sonnet|sonnet/i }).click()
-    await page.getByPlaceholder("Search models…").waitFor()
   })
 })
 
@@ -242,7 +232,6 @@ test("thread-parts", async ({ page }) => {
   }
   const asked = [question("p1", "mode", "Which mode?", ["Dispatch", "Capacity"])]
   await open(page, {
-    models: MODELS,
     study: {
       id: randomUUID(),
       stage: "pre-bundle",

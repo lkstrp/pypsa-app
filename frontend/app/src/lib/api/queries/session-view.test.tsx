@@ -50,7 +50,7 @@ const view = (extra: Partial<AgentSessionView> = {}): AgentSessionView => ({
   id: SESSION,
   project_id: PROJECT,
   name: "Session",
-  model: "sonnet",
+  node_models: {},
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   seq: "0",
@@ -555,7 +555,7 @@ describe("useSessionView", () => {
   it("renames the view and the session list on a session frame", async () => {
     const summary: AgentSessionSummary = {
       id: SESSION,
-      model: "sonnet",
+      node_models: {},
       name: "Session",
       project_id: PROJECT,
       updated_at: "2026-01-01T00:00:00Z",
@@ -567,7 +567,6 @@ describe("useSessionView", () => {
       source().emit({
         event: "session",
         name: "Renamed",
-        model: "sonnet",
         skills: ["study"],
       }),
     )

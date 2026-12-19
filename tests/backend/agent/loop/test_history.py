@@ -20,7 +20,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     ToolResult,
 )
 from tests.backend.agent.loop.helpers import _exec_request, _request, _stub_networks
-from tests.support.agent import collect_events, of, tool_calls
+from tests.support.agent import chat_prose, collect_events, of, tool_calls
 from tests.support.agent_llm import patch_build_model
 
 
@@ -102,7 +102,7 @@ async def test_recorded_history_carries_no_instructions_but_the_wire_does(
     events = await collect_events(_exec_request())
 
     assert len(sent) == 2
-    assert all(text and TREE.primary in text for text in sent)
+    assert all(text and chat_prose() in text for text in sent)
     messages = of(events, History)[0].messages
     requests = [m for m in messages if m["kind"] == "request"]
     assert len(requests) == 2
@@ -222,7 +222,7 @@ def _answered_session(text: str) -> AgentSession:
 
 
 def test_history_renders_unanswered_and_own_words_lines() -> None:
-    history = build_history(_answered_session("about ten years"))
+    history = build_history(_answered_session("about ten years").messages)
     assert history == [
         {
             "kind": "text",
@@ -238,7 +238,7 @@ def test_history_renders_unanswered_and_own_words_lines() -> None:
 
 
 def test_history_without_composer_text_has_no_own_words_line() -> None:
-    history = build_history(_answered_session(""))
+    history = build_history(_answered_session("").messages)
     assert history[0]["content"].endswith("The region question: unanswered")
     assert "own words" not in history[0]["content"]
 

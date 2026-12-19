@@ -33,10 +33,6 @@ def test_tree_module_and_root_resolve() -> None:
 
 def test_valid_fixture_loads() -> None:
     tree = load_tree(FIXTURES / "valid")
-    assert tree.primary == (
-        "You are a test assistant. This is the primary text for the valid\n"
-        "fixture tree."
-    )
     assert tree.family_ids == {"demo"}
     assert tree.family("demo") == "Demo family text."
     assert tree.family_off("demo") == "Demo family is off."
@@ -125,9 +121,7 @@ def test_subagent_lookup_and_default_request_limit(tmp_path: Path) -> None:
 def test_tree_without_families_dir_has_empty_family_mappings(tmp_path: Path) -> None:
     root = tmp_path / "tree"
     root.mkdir()
-    (root / "primary.md").write_text("Primary.\n")
     tree = load_tree(root)
-    assert tree.primary == "Primary."
     assert tree.family_ids == frozenset()
     assert tree.subagents() == []
     assert tree.fragment_names == frozenset()
@@ -136,7 +130,6 @@ def test_tree_without_families_dir_has_empty_family_mappings(tmp_path: Path) -> 
 # --- broken fixtures ---------------------------------------------------------
 
 _BROKEN: list[tuple[str, str]] = [
-    ("broken-missing-primary", "primary.md"),
     ("broken-orphan-off-text", "x.off.md"),
     ("broken-no-frontmatter", "main.md"),
     ("broken-bad-yaml", "main.md"),

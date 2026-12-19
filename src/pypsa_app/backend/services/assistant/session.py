@@ -38,8 +38,10 @@ from pypsa_app.backend.schemas.agent import (
 from pypsa_app.backend.schemas.study import SpecsEntry
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.access.resolve import resolve_access
+from pypsa_app.backend.services.assistant.graph import chat_graph, start_document
+from pypsa_app.backend.services.assistant.node_models import summaries
 from pypsa_app.backend.services.assistant.status import settle_message
-from pypsa_app.backend.services.llm import validated_model
+from pypsa_app.backend.services.llm import allowed_models
 from pypsa_app.backend.services.study.lifecycle import open_study
 from pypsa_app.backend.services.study.topics import topic_tiles
 from pypsa_app.backend.workdir.paths import create_session_dir
@@ -139,7 +141,7 @@ def list_sessions_page(
     )
     sessions = db.scalars(sessions_query).all()
     return AgentSessionListResponse(
-        data=[AgentSessionAdminResponse.model_validate(s) for s in sessions],
+        data=summaries(db, sessions, AgentSessionAdminResponse),
         meta=list_meta(total, filters, len(sessions)),
     )
 
@@ -212,12 +214,13 @@ def create_session(
             if body.name == DEFAULT_SESSION_NAME
             else TitleSource.USER
         ),
-        model=validated_model(db, body.model),
+        model_overrides=_checked_overrides(db, body.model_overrides),
         project_id=project.id,
     )
     db.add(session)
+    db.flush()
+    start_document(db, session.id)
     if tile is not None:
-        db.flush()
         session.skills = [STUDY_SKILL]
         study = open_study(db, session)
         pick = SpecsEntry(
@@ -231,6 +234,20 @@ def create_session(
     return session
 
 
+def _checked_overrides(db: Session, overrides: dict[str, str]) -> dict[str, str]:
+    """Return `overrides` once every node id and model id is known, else 422."""
+    nodes = chat_graph().ids
+    allowed = allowed_models(db)
+    for node_id, model in overrides.items():
+        if node_id not in nodes:
+            msg = f"model_overrides: unknown node '{node_id}'"
+            raise UnprocessableError(msg)
+        if model not in allowed:
+            msg = f"model_overrides: model for node {node_id!r} is not allowed"
+            raise UnprocessableError(msg)
+    return dict(overrides)
+
+
 def update_session(
     db: Session, session: AgentSession, body: AgentSessionUpdate
 ) -> AgentSession:
@@ -238,9 +255,6 @@ def update_session(
     if "name" in body.model_fields_set and body.name is not None:
         session.name = body.name
         session.title_source = TitleSource.USER
-    # Null resets the model to the default, an omitted field must survive.
-    if "model" in body.model_fields_set:
-        session.model = validated_model(db, body.model)
     db.commit()
     db.refresh(session)
     return session

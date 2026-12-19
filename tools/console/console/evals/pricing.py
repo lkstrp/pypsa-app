@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 
 from console.evals.outcome import run_cost_eur
+from console.evals.pins import UNKNOWN
 from console.store.schedules import ModelPrice
 
 if TYPE_CHECKING:
@@ -15,6 +16,8 @@ if TYPE_CHECKING:
     from console.evals.pins import Pins
 
 _PER = 1_000_000
+# The nodes whose model calls the app's ledger charges.
+_PRICED_NODES = ("chat",)
 
 
 # Keyed by model name as the app reports it.
@@ -81,7 +84,8 @@ def price_outcome(outcome: Outcome, pins: Pins, prices: PriceTable) -> CostParts
     if cost is not None:
         note(cost.unpriced)
     elif outcome.session_id is not None:
-        note([outcome.assistant_model or pins.assistant_model])
+        ran = outcome.assistant_models or pins.assistant_models
+        note([ran.get(node, UNKNOWN) for node in _PRICED_NODES])
     for run in outcome.runs:
         if run.cost is not None:
             note(run.cost.unpriced)

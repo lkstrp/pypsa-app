@@ -1,6 +1,7 @@
 """Unit tests for `open_interactive_turn`, the sync block `post_message` runs
 in a threadpool."""
 
+import copy
 import uuid
 
 import pytest
@@ -177,6 +178,24 @@ def test_open_interactive_turn_queues_the_reply_with_its_turn_job(db: Session) -
         f"session:{session.id}",
         None,
     )
+
+
+def test_a_queued_prompt_and_its_reply_carry_the_current_step(db: Session) -> None:
+    session = _session(db, _user(db))
+    # Off the `s1` the row's step_id defaults to, so a dropped stamp shows.
+    state = copy.deepcopy(session.graph_state)
+    step = state["steps"].pop("s1")
+    state["steps"]["s7"] = {**step, "id": "s7"}
+    state["branches"]["main"]["step_ids"] = ["s7"]
+    state["step_counter"] = 7
+    session.graph_state = state
+    db.commit()
+    message_id = uuid.uuid4()
+
+    open_interactive_turn(db, session, "hello", message_id)
+
+    rows = db.scalars(select(AgentMessage).where(AgentMessage.session_id == session.id))
+    assert {row.role: row.step_id for row in rows} == {"user": "s7", "assistant": "s7"}
 
 
 def test_open_interactive_turn_titles_session_history_ends_with_user_message(

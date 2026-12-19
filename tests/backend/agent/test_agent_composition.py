@@ -27,7 +27,6 @@ from pypsa_app.backend.agent.instructions import (
     backends_instructions,
     halt_instructions,
     monitor_instructions,
-    primary_instructions,
     project_instructions,
     skill_instructions,
     study_instructions,
@@ -53,6 +52,7 @@ from tests.support.agent import (
     EXEC_TOOLS,
     backticked_tool_mentions,
     bare_deps,
+    chat_prose,
     collect_events,
     instructions_text,
     local_exec,
@@ -161,10 +161,6 @@ async def _registered_tool_names(
 
 
 # --- instructions composition ------------------------------------------------
-
-
-def test_primary_instructions_are_the_primary_text() -> None:
-    assert primary_instructions(run_context(bare_deps())) == TREE.primary
 
 
 def test_skills_instructions_carry_the_text_and_the_catalog() -> None:
@@ -321,7 +317,7 @@ async def test_a_real_turn_orders_the_parts_stable_first(
     text = await instructions_text(deps)
 
     parts = [
-        TREE.primary,
+        chat_prose(),
         TREE.family("exec"),
         TREE.family("runs"),
         TREE.family("reports"),
@@ -349,7 +345,7 @@ async def test_a_real_turn_orders_the_parts_stable_first(
     assert text.endswith(TREE.render("halt", reason="HALT-REASON"))
     # one blank line between consecutive parts
     for earlier, later in [
-        (TREE.primary, TREE.family("exec")),
+        (chat_prose(), TREE.family("exec")),
         (TREE.family("exec"), TREE.family("runs")),
         (CHARTS_TEXT, TREE.family("networks")),
         (TREE.family("subagents"), card_index(fixture_knowledge())),
@@ -403,10 +399,10 @@ async def test_an_exec_on_turn_carries_exec_and_the_content_pins(
 
 
 def test_system_no_longer_steers_analysis_tools() -> None:
-    assert "call `statistics`" not in TREE.primary
-    assert "network_metadata" not in TREE.primary
-    assert "run_python" not in TREE.primary
-    assert not backticked_tool_mentions(TREE.primary) - {"ask", "load_skill", "study"}
+    assert "call `statistics`" not in chat_prose()
+    assert "network_metadata" not in chat_prose()
+    assert "run_python" not in chat_prose()
+    assert not backticked_tool_mentions(chat_prose()) - {"ask", "load_skill", "study"}
 
 
 # --- tool visibility ----------------------------------------------------------
@@ -737,7 +733,7 @@ async def test_every_tool_mention_is_a_registered_tool_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A backticked tool name drifting from the family modules breaks this test."""
-    mentioned = backticked_tool_mentions(TREE.primary)
+    mentioned = backticked_tool_mentions(chat_prose())
     for text in (*TREE.families.values(), *TREE.family_offs.values()):
         mentioned |= backticked_tool_mentions(text)
     for skill in TREE.skills:

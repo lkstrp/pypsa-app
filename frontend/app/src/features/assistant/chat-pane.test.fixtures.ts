@@ -104,7 +104,6 @@ export interface SetupOptions {
   /** Fields of the routed view beyond its messages. */
   view?: Partial<AgentSession>
   runs?: components["schemas"]["RunResponse"][]
-  agentModels?: string[]
   modelManagement?: "admin_page" | "settings_dialog" | null
   agent?: "ready" | "unconfigured"
 }
@@ -112,7 +111,7 @@ export interface SetupOptions {
 export const session = (over: Partial<AgentSession> = {}): AgentSession => ({
   id: "s1",
   name: "chat",
-  model: null,
+  node_models: {},
   project_id: "p1",
   created_at: "2026-08-17T09:00:00Z",
   updated_at: "2026-08-17T09:00:00Z",
@@ -133,14 +132,12 @@ export const setup = ({
   messages = [],
   view: viewFields,
   runs,
-  agentModels = [],
   modelManagement = null,
   agent = "ready",
 }: SetupOptions = {}) => {
   http.route("/api/v1/version/", {
     ...VERSION,
     agent,
-    agent_models: agentModels,
     model_management: modelManagement,
   })
   http.route("/api/v1/auth/me", ME)

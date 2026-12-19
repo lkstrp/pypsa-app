@@ -51,7 +51,7 @@ def test_build_is_deterministic_and_has_header_tiers_and_table() -> None:
     text = build(batch_manifest(), rows)
     assert text == build(batch_manifest(), rows)
     assert "app_commit=abc123" in text
-    assert "assistant_model=asst-1" in text
+    assert "assistant_models=chat=asst-1" in text
     assert "trials: 2" in text
     assert "## capability" in text
     assert "pass rate: 50%" in text

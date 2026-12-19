@@ -35,6 +35,7 @@ from pypsa_app.backend.schemas.project import (
     WorkflowCloneRequest,
     WorkflowStatusResponse,
 )
+from pypsa_app.backend.services.assistant.session_view import session_summaries
 from pypsa_app.backend.services.projects import delete
 from pypsa_app.backend.services.projects.listing import list_projects_page
 from pypsa_app.backend.services.projects.local import (
@@ -107,7 +108,12 @@ def get_project_contents(
     db: Annotated[Session, Depends(get_db)],
 ) -> ProjectContentsResponse:
     """Everything the project holds, with only the caller's own chats."""
-    return project_contents_response(db, auth.model, auth.user)
+    return project_contents_response(
+        db,
+        auth.model,
+        auth.user,
+        lambda sessions: session_summaries(db, sessions),
+    )
 
 
 @router.patch("/{project_id}")

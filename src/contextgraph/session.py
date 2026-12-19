@@ -28,6 +28,7 @@ from contextgraph.state import (
     Via,
     WaitFor,
 )
+from contextgraph.threads import InMemoryThreads
 from contextgraph.view import CallStatus, CallView, StepView
 
 if TYPE_CHECKING:
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from contextgraph.graph import Graph
     from contextgraph.nodes import Fields, Next, Node, Spawn
     from contextgraph.store import SessionStore
+    from contextgraph.threads import ThreadStore
 
 MAIN = "main"
 
@@ -152,7 +154,6 @@ def _open_step(
         status=StepStatus.ACTIVE,
         wait=None,
         received=received,
-        thread=(),
         events=(),
         reports=(),
         values={},
@@ -277,12 +278,14 @@ class Session:
         graph: Graph,
         store: SessionStore,
         session_id: str,
+        threads: ThreadStore,
         facts: FactProvider | None = None,
     ) -> None:
         self._graph = graph
         self._store = store
         self._id = session_id
         self._facts = facts
+        self._threads = threads
 
     @property
     def id(self) -> str:
@@ -291,6 +294,10 @@ class Session:
     @property
     def state(self) -> SessionState:
         return self._store.load(self._id)
+
+    def thread(self, step_id: str) -> tuple[JsonValue, ...]:
+        """Return the step's thread, empty for a step with no entries."""
+        return self._threads.thread(self._id, step_id)
 
     def step(self, step_id: str) -> Step:
         """Return the step, or `KeyError` for an unknown id."""
@@ -301,9 +308,7 @@ class Session:
         return self.state.branches[branch_id]
 
     def _change[T](self, change: Callable[[SessionState], tuple[SessionState, T]]) -> T:
-        state, result = change(self.state)
-        self._store.save(state)
-        return result
+        return self._store.update(self._id, change)
 
     def _node(self, state: SessionState, step_id: str) -> Node:
         return self._graph.node(state.steps[step_id].node_id)
@@ -494,8 +499,8 @@ class Session:
             if step.status is StepStatus.CLOSED:
                 raise Refused(Refusal.STEP_CLOSED, f"step {step_id} is closed")
             _require_finite(entry, "the thread entry")
-            thread = (*step.thread, entry)
-            return _with_step(state, step.model_copy(update={"thread": thread})), None
+            self._threads.append(self._id, step_id, entry)
+            return state, None
 
         self._change(change)
 
@@ -629,10 +634,12 @@ class Engine:
         graph: Graph,
         store: SessionStore,
         facts: FactProvider | None = None,
+        threads: ThreadStore | None = None,
     ) -> None:
         self._graph = graph
         self._store = store
         self._facts = facts
+        self._threads = threads if threads is not None else InMemoryThreads()
 
     def start(
         self,
@@ -669,9 +676,11 @@ class Engine:
         received = Received(via=Via.START, fields=handover, note=note)
         state, _ = _open_step(state, branch_id, entry, received)
         self._store.create(state)
-        return Session(self._graph, self._store, state.session_id, self._facts)
+        return Session(
+            self._graph, self._store, state.session_id, self._threads, self._facts
+        )
 
     def open(self, session_id: str) -> Session:
         """Return a handle on a stored session, or `KeyError` for an unknown id."""
         self._store.load(session_id)
-        return Session(self._graph, self._store, session_id, self._facts)
+        return Session(self._graph, self._store, session_id, self._threads, self._facts)

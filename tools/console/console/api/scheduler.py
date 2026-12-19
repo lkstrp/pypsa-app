@@ -44,7 +44,7 @@ def unchanged(target: Target, last: BatchManifest | None) -> bool:
         return False
     pairs = (
         (target.app_commit, last.app_commit),
-        (target.assistant_model, last.assistant_model),
+        (target.assistant_models, last.assistant_models),
         (target.sim_model, last.sim_model),
         (target.judge_model, last.judge_model),
     )

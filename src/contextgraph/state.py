@@ -65,7 +65,6 @@ class Step(_State):
     status: StepStatus
     wait: WaitFor | None
     received: Received
-    thread: tuple[JsonValue, ...]
     events: tuple[JsonValue, ...]
     reports: tuple[Report, ...]
     values: dict[str, JsonValue]

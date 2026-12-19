@@ -165,7 +165,7 @@ def test_a_waiting_step_holds_the_conversation_and_can_chat(session: Session) ->
     assert (step.status, step.wait) == (StepStatus.WAITING, WaitFor.BRANCH)
     assert session.holder() == at
     session.append(at, "still here")
-    assert session.step(at).thread == ("still here",)
+    assert session.thread(at) == ("still here",)
 
 
 def test_a_closed_or_waiting_step_cannot_wait(session: Session) -> None:

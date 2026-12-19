@@ -35,6 +35,8 @@ from pypsa_app.backend.services.assistant.exec_view import (
     backends_payload,
     exec_payload,
 )
+from pypsa_app.backend.services.assistant.graph import chat_engine, chat_graph
+from pypsa_app.backend.services.assistant.graph_store import MessageThreads
 from pypsa_app.backend.services.assistant.history import build_history
 from pypsa_app.backend.services.assistant.resume import monitor_context
 from pypsa_app.backend.services.assistant.stage import TurnView, describe_stage
@@ -42,6 +44,7 @@ from pypsa_app.backend.services.assistant.titles import title_plan
 from pypsa_app.backend.services.assistant.versions import prompt_text
 from pypsa_app.backend.services.llm import (
     allowed_models,
+    node_model,
     resolve_connection,
 )
 from pypsa_app.backend.services.study.lifecycle import open_study_of
@@ -53,6 +56,7 @@ from pypsa_app.backend.workflows.profile import knowledge_for, profile_for_proje
 
 if TYPE_CHECKING:
     import uuid
+    from collections.abc import Mapping
 
     from sqlalchemy.orm import Session
 
@@ -67,6 +71,8 @@ class TurnInput:
 
     session_id: uuid.UUID
     message_id: uuid.UUID
+    step_id: str
+    node_id: str
     user_id: uuid.UUID
     project_id: uuid.UUID
     prompt: str
@@ -88,18 +94,20 @@ class TurnInput:
     view: TurnView
 
 
-def _model_config(model: str | None, db: Session) -> ModelConfig:
+def _model_config(
+    node_id: str, db: Session, overrides: Mapping[str, str]
+) -> ModelConfig:
     """Return the turn's model, from the instance-wide assistant connection."""
     connection = resolve_connection(db)
     allowed = allowed_models(db)
     if connection is None or not allowed:
         msg = "No assistant model is configured. Ask an admin to enable one."
         raise UnavailableError(msg)
-    # A stale session choice degrades to the default rather than erroring.
+    model = node_model(
+        chat_graph().node(node_id), overrides, settings.agent.model_tiers, allowed
+    )
     return ModelConfig(
-        model=model if model in allowed else allowed[0],
-        api_key=connection.api_key,
-        base_url=connection.base_url,
+        model=model, api_key=connection.api_key, base_url=connection.base_url
     )
 
 
@@ -142,18 +150,24 @@ def build_turn_input(
     profile = profile_for_project(project) if project is not None else None
     exec_config = exec_payload()
     study = open_study_of(db, session.id)
+    step_id = message.step_id
+    node_id = chat_engine(db).open(str(session.id)).step(step_id).node_id
     return TurnInput(
         session_id=session.id,
         message_id=message.id,
+        step_id=step_id,
+        node_id=node_id,
         user_id=session.user_id,
         project_id=session.project_id,
         prompt=prompt_text(prompt_row) if prompt_row is not None else "",
-        history=_HISTORY.validate_python(build_history(session)),
+        history=_HISTORY.validate_python(
+            build_history(MessageThreads(db).rows(str(session.id), step_id))
+        ),
         skills=tuple(session.skills),
         monitors=MonitorContext.model_validate(
             monitor_context(db, session, delivered_message_id=message.prompt_id)
         ),
-        model=_model_config(session.model, db),
+        model=_model_config(node_id, db, session.model_overrides),
         exec=ExecConfig.model_validate(exec_config) if exec_config else None,
         project=ProjectDirInfo.model_validate(
             {

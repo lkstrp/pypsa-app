@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import TYPE_CHECKING
 
 import pytest
 
-from console.store.migrations import MIGRATIONS, StoreError, classify, migrate, pending
+from console.store.migrations import (
+    MIGRATIONS,
+    StoreError,
+    _statements,
+    classify,
+    migrate,
+    pending,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -149,3 +157,65 @@ def test_feedback_status_defaults_to_untriaged_and_rejects_unknown_values(
     assert conn.execute("SELECT status FROM feedback").fetchone() == ("untriaged",)
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("UPDATE feedback SET status = 'bogus'")
+
+
+def test_the_outcome_model_column_becomes_a_chat_entry_in_the_models_label(
+    conn: sqlite3.Connection,
+) -> None:
+    for version, script in MIGRATIONS[:2]:
+        for statement in _statements(script):
+            conn.execute(statement)
+    conn.execute(
+        "CREATE TABLE schema_migrations "
+        "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+    )
+    conn.executemany(
+        "INSERT INTO schema_migrations VALUES (?, 'then')",
+        [(version,) for version, _ in MIGRATIONS[:2]],
+    )
+    conn.execute(
+        "INSERT INTO outcomes (trial_id, key, assistant_model, report_ids, status, "
+        "expectations, turns_used, runs, checks, closure, wall_seconds, tokens, "
+        "sim_tokens, judge_tokens, judges) "
+        "VALUES ('t1', 'k', 'gpt-old', '[]', 'pass', '[]', 1, '[]', '{}', 'done', "
+        "0, '{}', '{}', '{}', '[]')"
+    )
+    conn.commit()
+
+    migrate(conn)
+
+    assert conn.execute("SELECT assistant_models FROM outcomes").fetchall() == [
+        ("chat=gpt-old",)
+    ]
+
+
+def test_a_batch_manifests_model_becomes_a_chat_entry(
+    conn: sqlite3.Connection,
+) -> None:
+    for version, script in MIGRATIONS[:2]:
+        for statement in _statements(script):
+            conn.execute(statement)
+    conn.execute(
+        "CREATE TABLE schema_migrations "
+        "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+    )
+    conn.executemany(
+        "INSERT INTO schema_migrations VALUES (?, 'then')",
+        [(version,) for version, _ in MIGRATIONS[:2]],
+    )
+    conn.executemany(
+        "INSERT INTO batches (batch, manifest, started_at, trigger) "
+        "VALUES (?, ?, 'then', 'manual')",
+        [
+            ("b1", json.dumps({"batch": "b1", "assistant_model": "gpt-old"})),
+            ("b2", json.dumps({"batch": "b2", "assistant_model": None})),
+        ],
+    )
+    conn.commit()
+
+    migrate(conn)
+
+    rows = conn.execute("SELECT batch, manifest FROM batches ORDER BY batch")
+    manifests = {batch: json.loads(manifest) for batch, manifest in rows}
+    assert manifests["b1"] == {"batch": "b1", "assistant_models": {"chat": "gpt-old"}}
+    assert "assistant_models" not in manifests["b2"]

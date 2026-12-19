@@ -238,7 +238,7 @@ def test_study_started_from_free_chat(engine: Engine) -> None:
     _, scoping = start_study(session)
     step = session.step(scoping)
     assert step.received.fields == scoping_in()
-    assert step.thread == ()
+    assert session.thread(scoping) == ()
 
 
 def test_spec_dropped_after_the_bundle(

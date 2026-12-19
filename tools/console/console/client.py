@@ -506,7 +506,7 @@ class AppClient:
         project_id: UUID | None,
         name: str | None = None,
         *,
-        model: str | None = None,
+        model_overrides: dict[str, str] | None = None,
         instructions: str | None = None,
     ) -> dict[str, Any]:
         """Create a session, returning the app's full `AgentSessionResponse` row.
@@ -516,7 +516,7 @@ class AppClient:
         landing tile travels: a tile only seeds the user's first sentence.
         """
         body: dict[str, Any] = {
-            "model": model,
+            "model_overrides": model_overrides or {},
             "project_id": str(project_id) if project_id is not None else None,
             "instructions": instructions,
         }

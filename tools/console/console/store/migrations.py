@@ -89,9 +89,22 @@ CREATE TABLE branch_trees (
 
 _SCHEMA_2 = "ALTER TABLE feedback ADD COLUMN origin TEXT;"
 
+# The old single model becomes the `chat` node's entry, in the outcomes' `node=model`
+# label and in each batch manifest's `assistant_models` map.
+_SCHEMA_3 = """
+ALTER TABLE outcomes RENAME COLUMN assistant_model TO assistant_models;
+UPDATE outcomes SET assistant_models = 'chat=' || assistant_models
+  WHERE assistant_models IS NOT NULL;
+UPDATE batches SET manifest = json_set(
+    json_remove(manifest, '$.assistant_model'),
+    '$.assistant_models',
+    json_object('chat', json_extract(manifest, '$.assistant_model')))
+  WHERE json_extract(manifest, '$.assistant_model') IS NOT NULL;
+"""
+
 type Migration = tuple[int, str]
 
-MIGRATIONS: list[Migration] = [(1, _SCHEMA_1), (2, _SCHEMA_2)]
+MIGRATIONS: list[Migration] = [(1, _SCHEMA_1), (2, _SCHEMA_2), (3, _SCHEMA_3)]
 
 
 class StoreError(Exception):

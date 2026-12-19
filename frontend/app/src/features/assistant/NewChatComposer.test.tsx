@@ -1,7 +1,6 @@
 /**
- * The no-session composer: a one-line prompt, the composer and the model label.
- * It creates the session on the first send and hands the project id back to the
- * parent.
+ * The no-session composer creates the session on the first send and hands the
+ * project id back to the parent.
  */
 import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -26,7 +25,6 @@ import { focusedReportId, useLayoutStore } from "@/workspace"
 import { seedTabs } from "@/workspace/layout/test-support"
 import { NewChatComposer } from "./NewChatComposer"
 
-let agentModels: string[] = ["model-a", "model-b"]
 let modelManagement: "admin_page" | "settings_dialog" | null = null
 let agent: "ready" | "unconfigured" = "ready"
 
@@ -59,7 +57,6 @@ const mountComposer = async (
       auth: {
         version: {
           agent,
-          agent_models: agentModels,
           model_management: modelManagement,
         },
         me: ME,
@@ -82,7 +79,7 @@ const sessionView = (
 ): components["schemas"]["AgentSessionView"] => ({
   id: "s9",
   name: "New session",
-  model: null,
+  node_models: {},
   project_id: PROJECT,
   created_at: "2026-08-17T09:00:00Z",
   updated_at: "2026-08-17T09:00:00Z",
@@ -116,7 +113,6 @@ beforeEach(() => {
   http = stubFetch()
   client = testQueryClient()
   useDialogStore.setState({ open: null })
-  agentModels = ["model-a", "model-b"]
   modelManagement = null
   agent = "ready"
   routeCreate()
@@ -185,15 +181,14 @@ describe("NewChatComposer", () => {
     expect(screen.queryByRole("link", { name: "Manage models" })).toBeNull()
   })
 
-  it("shows the default model as a plain label when only one is configured", async () => {
-    agentModels = ["only-model"]
+  it("renders no model control", async () => {
     await renderComposer({ projectId: PROJECT, onStarted: vi.fn() })
 
-    expect(screen.getByText("only-model")).toBeTruthy()
-    expect(screen.queryByRole("button", { name: "only-model" })).toBeNull()
+    expect(screen.getByPlaceholderText(/ask/i)).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /model/i })).toBeNull()
   })
 
-  it("creates a default-model session and hands back the id and text on send", async () => {
+  it("creates a session and hands back the id and text on send", async () => {
     const onStarted = vi.fn(() => posts().length)
     await renderComposer({ projectId: PROJECT, onStarted })
 
@@ -224,21 +219,6 @@ describe("NewChatComposer", () => {
     expect(errorToasts()).toEqual([{ kind: "error", message: "boom" }])
     expect(useActiveSessions.getState().activeSessions[PROJECT]).toBe("s9")
     expect(peekChatDraft(sessionDraftKey("s9"))).toBe("Lost text")
-  })
-
-  it("passes a non-default model chosen before the first message", async () => {
-    await renderComposer({ projectId: PROJECT, onStarted: vi.fn() })
-
-    await userEvent.click(screen.getByRole("button", { name: "model-a" }))
-    await userEvent.click(await screen.findByRole("option", { name: /model-b/ }))
-
-    const box = screen.getByPlaceholderText(/ask/i)
-    await userEvent.type(box, "Hello")
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-
-    await waitFor(() =>
-      expect(creates().map((r) => r.body)).toEqual([{ project_id: PROJECT, model: "model-b" }]),
-    )
   })
 
   it("keeps the text and skips onStarted when the create fails", async () => {
@@ -295,17 +275,6 @@ describe("NewChatComposer", () => {
       },
     })
     expect(focusedReportId(PROJECT)).toBe(REPORT_ID)
-  })
-
-  it("shows the Manage models… footer only when models can be managed", async () => {
-    modelManagement = "admin_page"
-    await renderComposer({ projectId: PROJECT, onStarted: vi.fn() })
-
-    await userEvent.click(screen.getByRole("button", { name: "model-a" }))
-    expect(await screen.findByRole("link", { name: "Manage models…" })).toHaveAttribute(
-      "href",
-      "/admin/models",
-    )
   })
 })
 

@@ -31,6 +31,7 @@ __all__ = [
     "PublishPendingError",
     "RunVersionGoneError",
     "TooManyRequestsError",
+    "TreeError",
     "UnauthenticatedError",
     "UnavailableError",
     "UnprocessableError",
@@ -251,3 +252,7 @@ def recordstats_status(exc: RecordStatsError) -> int:
         if cls in RECORDSTATS_STATUS:
             return RECORDSTATS_STATUS[cls]
     return 422
+
+
+class TreeError(Exception):
+    """An instruction tree, node graph or model mapping failed a boot check."""

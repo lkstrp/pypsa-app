@@ -2325,16 +2325,19 @@
             ],
             "title": "App Commit"
           },
-          "assistant_model": {
+          "assistant_models": {
             "anyOf": [
               {
-                "type": "string"
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Assistant Model"
+            "title": "Assistant Models"
           },
           "judge_model": {
             "anyOf": [
@@ -4292,18 +4295,26 @@
             "type": "string",
             "title": "Agent"
           },
-          "models": {
+          "node_models": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Node Models"
+          },
+          "agent_models": {
             "items": {
               "type": "string"
             },
             "type": "array",
-            "title": "Models"
+            "title": "Agent Models"
           }
         },
         "type": "object",
         "required": [
           "agent",
-          "models"
+          "node_models",
+          "agent_models"
         ],
         "title": "ModelsResponse",
         "description": "The app's assistant capability, folded from its version payload."
@@ -4333,16 +4344,13 @@
             ],
             "title": "Name"
           },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
+          "model_overrides": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Model Overrides",
+            "default": {}
           },
           "instructions": {
             "anyOf": [
@@ -4931,7 +4939,7 @@
             ],
             "title": "Name"
           },
-          "model": {
+          "models": {
             "anyOf": [
               {
                 "type": "string"
@@ -4940,7 +4948,7 @@
                 "type": "null"
               }
             ],
-            "title": "Model"
+            "title": "Models"
           },
           "project_id": {
             "anyOf": [
@@ -5120,7 +5128,7 @@
         "required": [
           "id",
           "name",
-          "model",
+          "models",
           "project_id",
           "created_at",
           "updated_at",

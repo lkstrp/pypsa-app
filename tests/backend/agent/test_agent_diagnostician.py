@@ -15,7 +15,8 @@ from pydantic_ai.models.test import TestModel
 
 from pypsa_app.backend.agent import model as model_module
 from pypsa_app.backend.agent.diagnostician import Diagnosis
-from pypsa_app.backend.agent.loop import turn_deps, turn_events
+from pypsa_app.backend.agent.loop import turn_deps
+from pypsa_app.backend.agent.runner import turn_events
 from pypsa_app.backend.agent.subagents import (
     REGISTRY,
     SALVAGE_PROMPT,

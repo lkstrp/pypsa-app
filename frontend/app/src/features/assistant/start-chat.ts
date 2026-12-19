@@ -22,7 +22,6 @@ export function useStartChat(projectId?: string) {
 
   const start = async (
     message: Omit<OutgoingMessage, "context">,
-    model: string | null,
     topic: string | null,
   ): Promise<string | undefined> => {
     setSending(true)
@@ -32,7 +31,7 @@ export function useStartChat(projectId?: string) {
         resolvedProjectId = (await createProject.mutateAsync({})).id
         createdProjectId.current = resolvedProjectId
       }
-      const session = await createAgentSession(qc, resolvedProjectId, model, topic)
+      const session = await createAgentSession(qc, resolvedProjectId, topic)
       // A failed send, such as a 409, still leaves the session watched.
       watchSession(session.id)
       try {

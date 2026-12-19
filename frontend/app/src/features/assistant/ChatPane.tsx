@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Conversation, ConversationContent } from "./Conversation"
 import { PromptInput } from "./PromptInput"
 import { ChatMessage } from "./ChatMessage"
-import { ModelPicker } from "./ModelPicker"
 import { ModelSettingsHint } from "./ModelSettingsHint"
 import { MonitorCard } from "./MonitorCard"
 import { StudyReviewCard } from "./StudyReviewCard"
@@ -14,7 +13,6 @@ import {
   useSendAgentMessage,
   useSessionStudy,
   useSetActiveVersion,
-  useUpdateAgentSession,
   type OutgoingMessage,
 } from "@/lib/api/queries"
 import { useAuth } from "@/lib/stores/auth"
@@ -57,14 +55,10 @@ export function ChatPane({
   const regenerate = useRegenerateMessage(sessionId)
   const setVersion = useSetActiveVersion(sessionId)
   const cancel = useCancelAgentSession(sessionId)
-  const updateSession = useUpdateAgentSession(sessionId)
   const study = useSessionStudy(sessionId, view?.skills?.includes("study") ?? false)
-  const { agentModels, agent, mode } = useAuth()
+  const { agent, mode } = useAuth()
   // Until the version loads, `agent` is only a default, so the composer stays usable.
   const noWorkingModel = mode !== "loading" && agent === "unconfigured"
-  // Selecting the default stores null, so the session follows a later change of
-  // the instance default.
-  const sessionModel = view?.model ?? agentModels[0]
   const messages = useMemo(() => view?.messages ?? [], [view?.messages])
   const last = messages.length - 1
   const states = useMemo(() => batchStates(messages), [messages])
@@ -204,14 +198,6 @@ export function ChatPane({
       disabled={send.isPending || regenerate.isPending || noWorkingModel}
       placeholder={
         noWorkingModel ? "No working model yet" : (answerPlaceholder ?? "Ask about your networks…")
-      }
-      modelSlot={
-        noWorkingModel ? undefined : (
-          <ModelPicker
-            value={sessionModel}
-            onChange={(m) => updateSession.mutate({ model: m === agentModels[0] ? null : m })}
-          />
-        )
       }
       hint={
         noWorkingModel ? (

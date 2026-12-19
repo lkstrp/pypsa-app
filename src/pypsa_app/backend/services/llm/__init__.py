@@ -8,7 +8,6 @@ from pypsa_app.backend.services.llm.catalogue import (
     list_models,
     sync,
     update_model,
-    validated_model,
 )
 from pypsa_app.backend.services.llm.connection import (
     AgentCapability,
@@ -33,6 +32,7 @@ from pypsa_app.backend.services.llm.probe import (
     probe_model,
     test_connection,
 )
+from pypsa_app.backend.services.llm.tiers import node_model, verify_model_tiers
 
 __all__ = [
     "AgentCapability",
@@ -47,6 +47,7 @@ __all__ = [
     "list_endpoint_models",
     "list_models",
     "llm_settings",
+    "node_model",
     "probe_model",
     "resolve_connection",
     "save_and_test",
@@ -58,5 +59,5 @@ __all__ = [
     "test_llm_connection",
     "update_agent_model",
     "update_model",
-    "validated_model",
+    "verify_model_tiers",
 ]

@@ -30,7 +30,7 @@ def _outcome(**overrides: Any) -> Outcome:
         "batch": "b",
         "kind": "study",
         "key": "x",
-        "assistant_model": None,
+        "assistant_models": None,
         "session_id": None,
         "project_id": None,
         "status": "complete",

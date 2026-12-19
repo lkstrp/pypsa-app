@@ -102,7 +102,7 @@ async def test_budget_spends_per_model_request() -> None:
 async def test_closing_the_event_stream_cancels_a_running_tool(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pypsa_app.backend.agent import loop
+    from pypsa_app.backend.agent.runner import runner_for, turn_events
     from pypsa_app.backend.schemas.turn import ModelConfig
     from tests.support.agent import bare_deps, make_turn
 
@@ -122,10 +122,10 @@ async def test_closing_the_event_stream_cancels_a_running_tool(
             raise
         return "pong"
 
-    monkeypatch.setattr(loop, "agent", child)
+    monkeypatch.setitem(runner_for("chat").agents, "chat", child)
     patch_build_model(monkeypatch, _model())
     request = make_turn(model=ModelConfig(model="x", api_key="k", base_url="http://x/"))
-    stream = loop.turn_events(request, bare_deps())
+    stream = turn_events(request, bare_deps())
     async for event in stream:
         if isinstance(event, NewPart):
             break

@@ -65,7 +65,9 @@ def test_naive_stored_timestamps_are_read_as_utc() -> None:
 
 
 def pins_target() -> Target:
-    return Target(app_commit="abc", assistant_model="a", sim_model="s", judge_model="j")
+    return Target(
+        app_commit="abc", assistant_models={"chat": "a"}, sim_model="s", judge_model="j"
+    )
 
 
 def manifest(**kw: object) -> BatchManifest:
@@ -73,7 +75,7 @@ def manifest(**kw: object) -> BatchManifest:
         "batch": "b",
         "started_at": at(2026, 3, 1),
         "app_commit": "abc",
-        "assistant_model": "a",
+        "assistant_models": {"chat": "a"},
         "sim_model": "s",
         "judge_model": "j",
     }
@@ -82,8 +84,10 @@ def manifest(**kw: object) -> BatchManifest:
 
 def test_unchanged_needs_all_four_fields_equal() -> None:
     assert unchanged(pins_target(), manifest())
-    for field in ("app_commit", "assistant_model", "sim_model", "judge_model"):
+    for field in ("app_commit", "sim_model", "judge_model"):
         assert not unchanged(pins_target(), manifest(**{field: "other"}))
+    other = manifest(assistant_models={"chat": "other"})
+    assert not unchanged(pins_target(), other)
 
 
 def test_unchanged_is_false_without_last_or_with_a_missing_field() -> None:

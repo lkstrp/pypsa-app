@@ -10,6 +10,8 @@ from console.llm import read_assistant_settings, sqlite_path
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 
 def _app_db(data_dir: Path) -> sqlite3.Connection:
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -19,13 +21,20 @@ def _app_db(data_dir: Path) -> sqlite3.Connection:
         CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT);
         CREATE TABLE user_settings (user_id TEXT, key TEXT, value TEXT);
         CREATE TABLE runtime_settings (key TEXT PRIMARY KEY, value TEXT);
-        CREATE TABLE agent_models (id TEXT PRIMARY KEY, is_default INTEGER);
+        CREATE TABLE agent_models (
+            id TEXT PRIMARY KEY,
+            probe_status TEXT,
+            probe_message TEXT,
+            probe_checked_at TIMESTAMP
+        );
         """
     )
     return con
 
 
-def test_reads_connection_and_models_with_the_default_first(tmp_path: Path) -> None:
+def test_reads_connection_and_models_with_the_standard_tier_first(
+    tmp_path: Path,
+) -> None:
     con = _app_db(tmp_path)
     con.execute("INSERT INTO users VALUES ('u1', 'system')")
     con.execute(
@@ -37,8 +46,12 @@ def test_reads_connection_and_models_with_the_default_first(tmp_path: Path) -> N
     con.execute(
         "INSERT INTO runtime_settings VALUES ('agent.llm_api_key', '\"instance-key\"')"
     )
-    con.execute("INSERT INTO agent_models VALUES ('cheap', 0)")
-    con.execute("INSERT INTO agent_models VALUES ('main', 1)")
+    con.execute(
+        "INSERT INTO runtime_settings VALUES "
+        "('agent.model_tiers', '{\"standard\": \"main\"}')"
+    )
+    con.execute("INSERT INTO agent_models (id) VALUES ('cheap')")
+    con.execute("INSERT INTO agent_models (id) VALUES ('main')")
     con.commit()
     con.close()
 
@@ -84,7 +97,42 @@ def test_ignores_flat_runtime_setting_keys_the_app_ignores(tmp_path: Path) -> No
     con.execute(
         "INSERT INTO runtime_settings VALUES ('agent_llm_api_key', '\"stale-key\"')"
     )
-    con.execute("INSERT INTO agent_models VALUES ('main', 1)")
+    con.execute("INSERT INTO agent_models (id) VALUES ('main')")
     con.commit()
     con.close()
     assert read_assistant_settings(tmp_path) is None
+
+
+def test_reads_the_models_by_id_without_a_tier_map(tmp_path: Path) -> None:
+    con = _app_db(tmp_path)
+    con.execute("INSERT INTO runtime_settings VALUES ('agent.llm_api_key', '\"k\"')")
+    con.execute("INSERT INTO agent_models (id) VALUES ('main')")
+    con.execute("INSERT INTO agent_models (id) VALUES ('cheap')")
+    con.commit()
+    con.close()
+
+    settings = read_assistant_settings(tmp_path)
+
+    assert settings is not None
+    assert settings.models == ["cheap", "main"]
+
+
+def test_an_env_pinned_tier_map_puts_its_standard_model_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    con = _app_db(tmp_path)
+    con.execute("INSERT INTO runtime_settings VALUES ('agent.llm_api_key', '\"k\"')")
+    con.execute(
+        "INSERT INTO runtime_settings VALUES "
+        "('agent.model_tiers', '{\"standard\": \"cheap\"}')"
+    )
+    con.execute("INSERT INTO agent_models (id) VALUES ('cheap')")
+    con.execute("INSERT INTO agent_models (id) VALUES ('main')")
+    con.commit()
+    con.close()
+    monkeypatch.setenv("PYPSA_APP_AGENT_MODEL_TIERS", '{"standard": "main"}')
+
+    settings = read_assistant_settings(tmp_path)
+
+    assert settings is not None
+    assert settings.models == ["main", "cheap"]

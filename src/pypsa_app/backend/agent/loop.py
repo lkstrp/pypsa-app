@@ -1,13 +1,9 @@
-"""Translate one PydanticAI run into sink signals."""
+"""The turn helpers around a PydanticAI run: failure text, history and deps."""
 
-import asyncio
 import dataclasses
 import logging
-from collections.abc import AsyncGenerator
-from typing import Any
 
-from pydantic_ai import AgentRun
-from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
+from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import (
     ModelMessage,
     ModelMessagesTypeAdapter,
@@ -16,32 +12,15 @@ from pydantic_ai.messages import (
     TextPart,
     UserPromptPart,
 )
-from pydantic_ai.usage import UsageLimits
 
-from pypsa_app.backend.agent import model, telemetry
 from pypsa_app.backend.agent.deps import Exec, TurnDeps
-from pypsa_app.backend.agent.events import (
-    StreamEnd,
-    TreeBudgetExceeded,
-    stream_nodes,
-)
-from pypsa_app.backend.agent.primary import agent
 from pypsa_app.backend.agent.tree import TREE
-from pypsa_app.backend.schemas.agent import MessageFailure
-from pypsa_app.backend.schemas.questions import AskPart
 from pypsa_app.backend.schemas.turn import (
     HistoryEntry,
     RecordedEntry,
     TextEntry,
 )
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
-from pypsa_app.backend.services.assistant.turn_sink import (
-    Failed,
-    History,
-    NewPart,
-    TurnSignal,
-)
-from pypsa_app.backend.settings import settings
 from runner.calls import CallSurface
 
 logger = logging.getLogger(__name__)
@@ -150,94 +129,3 @@ def turn_deps(
         stage=turn.view.stage,
         focused_pane=turn.view.focused_pane,
     )
-
-
-class _StreamClosed(Exception):  # noqa: N818 internal control flow, not an error
-    """The consumer closed the turn stream."""
-
-
-async def _pump(run: AgentRun[Any, Any], deps: TurnDeps) -> None:
-    """Feed the run's events onto the turn queue, then the end sentinel."""
-    try:
-        async for event in stream_nodes(run, budget=deps.budget):
-            await deps.events.put(event)
-    finally:
-        await deps.events.put(StreamEnd.END)
-
-
-async def turn_events(turn: TurnInput, deps: TurnDeps) -> AsyncGenerator[TurnSignal]:
-    """Run one turn, yielding sink signals."""
-    telemetry.configure()
-    with telemetry.turn_span(
-        str(turn.session_id), str(turn.message_id), turn.user_id, turn.project_id
-    ) as span:
-        try:
-            built = model.build_model(turn.model)
-            history = to_history(turn.history)
-            budget_message: str | None = None
-            async with agent.iter(
-                turn.prompt,
-                deps=deps,
-                model=built,
-                message_history=history,
-                usage_limits=UsageLimits(
-                    tool_calls_limit=settings.agent.tool_call_budget,
-                    # The tree budget is the only request cap across delegations.
-                    request_limit=None,
-                ),
-            ) as run:
-                pump = asyncio.create_task(_pump(run, deps))
-                try:
-                    while (item := await deps.events.get()) is not StreamEnd.END:
-                        yield item
-                    await pump
-                except GeneratorExit:
-                    # `iter` awaits while unwinding, which GeneratorExit cannot do.
-                    raise _StreamClosed from None
-                except UsageLimitExceeded as exc:
-                    budget_message = (
-                        str(exc)
-                        if isinstance(exc, TreeBudgetExceeded)
-                        else (
-                            f"Tool-call budget of {settings.agent.tool_call_budget} "
-                            "exhausted for this turn"
-                        )
-                    )
-                    logger.warning(
-                        "Turn hit a request budget",
-                        extra={
-                            "message_id": str(turn.message_id),
-                            "budget": budget_message,
-                        },
-                    )
-                finally:
-                    # Closing the stream cancels the run and its tool tasks.
-                    pump.cancel()
-                    await asyncio.gather(pump, return_exceptions=True)
-            result = run.result
-            if (
-                budget_message is None
-                and result is not None
-                and isinstance(result.output, AskPart)
-            ):
-                yield NewPart(result.output)
-            # build_history never replays an error row's blob.
-            # Stored history drops instructions, pydantic-ai sends the current ones.
-            yield History(
-                ModelMessagesTypeAdapter.dump_python(
-                    strip_instructions(run.new_messages()), mode="json"
-                )
-            )
-            if budget_message is not None:
-                yield Failed(MessageFailure(kind="budget", message=budget_message))
-        except _StreamClosed:
-            return
-        except Exception as e:  # noqa: BLE001 failure_message logs it, the turn reports it
-            telemetry.record_error(span, e)
-            yield Failed(
-                MessageFailure(
-                    kind="provider",
-                    message=failure_message(e),
-                    status=e.status_code if isinstance(e, ModelHTTPError) else None,
-                )
-            )

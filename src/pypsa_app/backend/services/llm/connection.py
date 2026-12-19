@@ -167,11 +167,10 @@ def agent_models(db: Session, *, refresh: bool) -> AgentModelsResponse:
 
 
 def update_agent_model(db: Session, body: AgentModelUpdate) -> AgentModelsResponse:
-    """Enable, disable or star one model."""
+    """Enable or disable one model."""
     return catalogue.update_model(
         db,
         resolve_connection(db),
         body.id,
         enabled=body.enabled,
-        default=body.default,
     )

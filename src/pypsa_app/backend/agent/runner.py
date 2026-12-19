@@ -1,0 +1,267 @@
+"""The model runner: one pydantic-ai agent per graph node, built at boot.
+
+The runner is the only layer that touches pydantic-ai agents. A node's `tools`
+are family ids, mapped here through `FAMILIES`.
+"""
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncGenerator, Mapping, Sequence
+from functools import cache
+from typing import Any, Protocol
+
+from pydantic_ai import Agent, AgentRun
+from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
+from pydantic_ai.messages import ModelMessagesTypeAdapter
+from pydantic_ai.toolsets import CombinedToolset
+from pydantic_ai.usage import UsageLimits
+
+from contextgraph import Autonomous, Graph, Interactive, NodeKind
+from pypsa_app.backend.agent import model, study_tools, telemetry
+from pypsa_app.backend.agent.deps import TurnDeps
+from pypsa_app.backend.agent.events import (
+    StreamEnd,
+    TreeBudgetExceeded,
+    stream_nodes,
+)
+from pypsa_app.backend.agent.loop import (
+    failure_message,
+    strip_instructions,
+    to_history,
+)
+from pypsa_app.backend.agent.primary import (
+    FAMILIES,
+    SHARED_INSTRUCTIONS,
+    gate,
+    hooks,
+    not_halted,
+)
+from pypsa_app.backend.agent.tree import TREE, Tree, TreeError
+from pypsa_app.backend.schemas.agent import MessageFailure
+from pypsa_app.backend.schemas.questions import AskPart
+from pypsa_app.backend.services.assistant.graph import chat_graph
+from pypsa_app.backend.services.assistant.turn_input import TurnInput
+from pypsa_app.backend.services.assistant.turn_sink import (
+    Failed,
+    History,
+    NewPart,
+    TurnSignal,
+)
+from pypsa_app.backend.settings import settings
+
+logger = logging.getLogger(__name__)
+
+
+class NodeBuildError(TreeError):
+    """A graph node could not be turned into an agent, the message names it."""
+
+    def __init__(self, node_id: str, detail: str) -> None:
+        super().__init__(f"node '{node_id}': {detail}")
+
+
+class StepRunner(Protocol):
+    """Runs one step of a turn and yields sink signals."""
+
+    def run(self, turn: TurnInput, deps: TurnDeps) -> AsyncGenerator[TurnSignal]: ...
+
+
+class _StreamClosed(Exception):  # noqa: N818 internal control flow, not an error
+    """The consumer closed the turn stream."""
+
+
+async def _pump(run: AgentRun[Any, Any], deps: TurnDeps) -> None:
+    """Feed the run's events onto the turn queue, then the end sentinel."""
+    try:
+        async for event in stream_nodes(run, budget=deps.budget):
+            await deps.events.put(event)
+    finally:
+        await deps.events.put(StreamEnd.END)
+
+
+def _budget_message(exc: UsageLimitExceeded) -> str:
+    if isinstance(exc, TreeBudgetExceeded):
+        return str(exc)
+    limit = settings.agent.tool_call_budget
+    return f"Tool-call budget of {limit} exhausted for this turn"
+
+
+def _families(
+    node_id: str, ids: tuple[Any, ...], families: Sequence[Any], tree: Tree
+) -> list[Any]:
+    by_id = {f.toolset.id: f for f in families}
+    picked: list[Any] = []
+    seen: dict[str, str] = {}
+    for family_id in ids:
+        family = by_id.get(family_id) if isinstance(family_id, str) else None
+        if family is None:
+            msg = f"unknown tool family {family_id!r}"
+            raise NodeBuildError(node_id, msg)
+        if family_id not in tree.family_ids:
+            msg = f"family {family_id!r} has no text in the context tree"
+            raise NodeBuildError(node_id, msg)
+        for name in family.toolset.tools:
+            if name in seen:
+                msg = f"tool {name!r} is in both {seen[name]!r} and {family_id!r}"
+                raise NodeBuildError(node_id, msg)
+            seen[name] = family_id
+        picked.append(family)
+    return picked
+
+
+def _build_agent(
+    graph: Graph, node_id: str, families: Sequence[Any], tree: Tree
+) -> Agent[TurnDeps, Any]:
+    node = graph.node(node_id)
+    prose = (graph.prose(node_id) or "").strip()
+    if not prose:
+        msg = f"a {node.kind} node without prose"
+        raise NodeBuildError(node_id, msg)
+    families = _families(node_id, node.tools, families, tree)
+    instructions = [prose, *(f.instructions for f in families), *SHARED_INSTRUCTIONS]
+    toolset = CombinedToolset[TurnDeps](
+        [f.toolset.filtered(gate(f.available)) for f in families]
+    ).filtered(not_halted)
+    if node.kind is NodeKind.INTERACTIVE:
+        return Agent(
+            deps_type=TurnDeps,
+            instructions=instructions,
+            output_type=[str, study_tools.ASK_OUTPUT],
+            capabilities=[hooks],
+            toolsets=[toolset],
+        )
+    return Agent(
+        deps_type=TurnDeps,
+        instructions=instructions,
+        output_type=str,
+        toolsets=[toolset],
+    )
+
+
+class ModelRunner(StepRunner):
+    """Runs model nodes, each on the agent built for it. The model comes per run."""
+
+    def __init__(self, agents: Mapping[str, Agent[TurnDeps, Any]]) -> None:
+        self.agents = agents
+
+    async def run(self, turn: TurnInput, deps: TurnDeps) -> AsyncGenerator[TurnSignal]:
+        """Run one turn, yielding sink signals."""
+        telemetry.configure()
+        with telemetry.turn_span(
+            str(turn.session_id), str(turn.message_id), turn.user_id, turn.project_id
+        ) as span:
+            try:
+                built = model.build_model(turn.model)
+                history = to_history(turn.history)
+                budget_message: str | None = None
+                async with self.agents[turn.node_id].iter(
+                    turn.prompt,
+                    deps=deps,
+                    model=built,
+                    message_history=history,
+                    usage_limits=UsageLimits(
+                        tool_calls_limit=settings.agent.tool_call_budget,
+                        # The tree budget is the only request cap across delegations.
+                        request_limit=None,
+                    ),
+                ) as run:
+                    pump = asyncio.create_task(_pump(run, deps))
+                    try:
+                        while (item := await deps.events.get()) is not StreamEnd.END:
+                            yield item
+                        await pump
+                    except GeneratorExit:
+                        # `iter` awaits while unwinding, which GeneratorExit cannot do.
+                        raise _StreamClosed from None
+                    except UsageLimitExceeded as exc:
+                        budget_message = _budget_message(exc)
+                        logger.warning(
+                            "Turn hit a request budget",
+                            extra={
+                                "message_id": str(turn.message_id),
+                                "budget": budget_message,
+                            },
+                        )
+                    finally:
+                        # Closing the stream cancels the run and its tool tasks.
+                        pump.cancel()
+                        await asyncio.gather(pump, return_exceptions=True)
+                result = run.result
+                if (
+                    budget_message is None
+                    and result is not None
+                    and isinstance(result.output, AskPart)
+                ):
+                    yield NewPart(result.output)
+                # Stored history drops instructions, pydantic-ai sends the current ones.
+                yield History(
+                    ModelMessagesTypeAdapter.dump_python(
+                        strip_instructions(run.new_messages()), mode="json"
+                    )
+                )
+                if budget_message is not None:
+                    yield Failed(MessageFailure(kind="budget", message=budget_message))
+            except _StreamClosed:
+                return
+            except Exception as e:  # noqa: BLE001 failure_message logs it, the turn reports it
+                telemetry.record_error(span, e)
+                yield Failed(
+                    MessageFailure(
+                        kind="provider",
+                        message=failure_message(e),
+                        status=e.status_code if isinstance(e, ModelHTTPError) else None,
+                    )
+                )
+
+
+def _check_family_texts(families: Sequence[Any], tree: Tree) -> None:
+    """Every family has a text file and every text file a family."""
+    ids = {f.toolset.id for f in families}
+    if ids == tree.family_ids:
+        return
+    msg = (
+        "the families differ from the context tree's families/: "
+        f"families without a file {sorted(ids - tree.family_ids)}, "
+        f"files without a family {sorted(tree.family_ids - ids)}"
+    )
+    raise TreeError(msg)
+
+
+def build_runners(
+    graph: Graph,
+    families: Sequence[Any] = FAMILIES,
+    tree: Tree = TREE,
+) -> dict[NodeKind, StepRunner]:
+    """Build an agent for every model node of `graph`, failing on a broken one.
+
+    `families` and `tree` default to the app's own, tests pass their own.
+    """
+    agents: dict[str, Agent[TurnDeps, Any]] = {}
+    for node_id in sorted(graph.ids):
+        node = graph.node(node_id)
+        if isinstance(node, Interactive | Autonomous):
+            agents[node_id] = _build_agent(graph, node_id, families, tree)
+        else:
+            msg = "a job node has no runner yet"
+            raise NodeBuildError(node_id, msg)
+    _check_family_texts(families, tree)
+    runner = ModelRunner(agents)
+    return {NodeKind.INTERACTIVE: runner, NodeKind.AUTONOMOUS: runner}
+
+
+@cache
+def runners() -> dict[NodeKind, StepRunner]:
+    """Return the chat graph's runners, built once per process."""
+    return build_runners(chat_graph())
+
+
+def runner_for(node_id: str) -> StepRunner:
+    """Return the runner of the node `node_id`."""
+    return runners()[chat_graph().kind(node_id)]
+
+
+async def turn_events(turn: TurnInput, deps: TurnDeps) -> AsyncGenerator[TurnSignal]:
+    """Run one turn on its node's runner, yielding sink signals."""
+    async with contextlib.aclosing(runner_for(turn.node_id).run(turn, deps)) as signals:
+        async for signal in signals:
+            yield signal

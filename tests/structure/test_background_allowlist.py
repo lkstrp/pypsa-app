@@ -55,7 +55,7 @@ BACKGROUND_TASKS = frozenset(
 # Each entry is `structural` (lives as long as its owner) or `lossy, #1320` (work a
 # crash drops, to move onto the queue).
 GRANDFATHERED: dict[str, int] = {
-    "pypsa_app.backend.agent.loop": 1,  # structural: turn pump
+    "pypsa_app.backend.agent.runner": 1,  # structural: turn pump
     "pypsa_app.backend.agent.turn_job": 2,  # structural: turn extras and stop watch
     "pypsa_app.backend.boot": 3,  # structural: heartbeat, settings watch, worker loop
     "pypsa_app.backend.bucket.tiered": 1,  # structural: blob fill thread

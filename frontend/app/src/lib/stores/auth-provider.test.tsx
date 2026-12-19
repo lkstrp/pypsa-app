@@ -58,6 +58,7 @@ const versionWith = (auth: Record<string, boolean> | null) => ({
   pypsa_version: "0",
   runs_enabled: false,
   agent: "unconfigured",
+  node_models: {},
   agent_models: [],
   ...(auth ? { auth } : {}),
 })
@@ -229,6 +230,7 @@ describe("AuthProvider capabilities", () => {
         pypsa_version: "0",
         runs_enabled: false,
         agent_enabled: false,
+        node_models: {},
         agent_models: [],
         auth: {
           enabled: true,

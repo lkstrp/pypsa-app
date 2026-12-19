@@ -40,11 +40,9 @@ export interface AuthState {
   pixiAvailable: boolean
   user: UserResponse | null
   version: VersionResponse | null
+  /** Code execution (assistant tool calls, report cells) is on. */
   runsEnabled: boolean
   agent: AgentState
-  /** Models users may pick for the assistant. The first entry is the default. */
-  agentModels: string[]
-  /** Code execution (assistant tool calls, report cells) is on. */
   /** No admin account exists yet, so every route funnels to the setup screen. */
   setupRequired: boolean
   /** Self-service registration is open, so the login page offers a way to it. */
@@ -76,7 +74,6 @@ export const AuthContext = createContext<AuthState>({
   version: null,
   runsEnabled: false,
   agent: "unconfigured",
-  agentModels: [],
   setupRequired: false,
   registrationEnabled: false,
   passwordLoginEnabled: true,

@@ -14,6 +14,7 @@ import httpx
 
 from console.api.schemas import SessionRow
 from console.client import AppError, TokenTotals
+from console.evals.pins import models_label
 from console.evals.results import cache_stats
 
 if TYPE_CHECKING:
@@ -33,6 +34,12 @@ _CACHE_READ_ATTRS = (
 )
 _USER_HASH_ATTR = "pypsa_app.user_hash"
 _PROJECT_HASH_ATTR = "pypsa_app.project_hash"
+
+
+def models_text(app_row: dict[str, Any]) -> str | None:
+    """Return the app row's `node_models` as a `models_label`, None when it has none."""
+    node_models = app_row.get("node_models")
+    return models_label(node_models) if node_models else None
 
 
 def _ns_to_datetime(nanoseconds: int) -> datetime:
@@ -186,7 +193,7 @@ async def list_sessions(
             SessionRow(
                 id=session_id,
                 name=app_row["name"] if app_row else None,
-                model=app_row["model"] if app_row else None,
+                models=models_text(app_row) if app_row else None,
                 project_id=app_row["project_id"] if app_row else None,
                 created_at=parse_app_datetime(app_row.get("created_at"))
                 if app_row

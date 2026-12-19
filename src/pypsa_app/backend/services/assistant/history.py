@@ -5,10 +5,9 @@ The final user or event row is the new prompt, never part of history.
 
 from typing import Any
 
-from pypsa_app.backend.models import AgentMessage, AgentSession, MessageStatus
+from pypsa_app.backend.models import AgentMessage, MessageStatus
 from pypsa_app.backend.services.assistant.versions import (
     PROMPT_ROLES,
-    active_messages,
     prompt_text,
     text_of,
 )
@@ -35,13 +34,15 @@ def _compaction_cut(
     return None
 
 
-def build_history(session: AgentSession) -> list[dict[str, Any]]:
+def build_history(rows: list[AgentMessage]) -> list[dict[str, Any]]:
     """Prior turns as history entries, the payload the turn loop takes.
+
+    `rows` are the step's active rows, oldest first (`MessageThreads.rows`).
 
     A prompt row followed by a complete assistant row with `model_messages` is
     skipped, since that blob already holds the prompt.
     """
-    messages = active_messages(session)
+    messages = rows
     final_prompt_index = max(
         (i for i, m in enumerate(messages) if m.role in PROMPT_ROLES),
         default=None,

@@ -139,7 +139,7 @@ def test_session_summaries_read_no_relation_and_carry_no_monitors(
     engine = get_engine()
     event.listen(engine, "before_cursor_execute", _capture)
     try:
-        summaries = session_summaries(sessions)
+        summaries = session_summaries(db, sessions)
     finally:
         event.remove(engine, "before_cursor_execute", _capture)
 
@@ -275,7 +275,7 @@ def test_the_session_lists_return_summaries_without_monitors(
         "id",
         "name",
         "project_id",
-        "model",
+        "node_models",
         "parent_session_id",
         "parent_message_id",
         "updated_at",
@@ -402,9 +402,7 @@ def test_session_title_source_follows_how_the_name_was_set(
     assert db.get(AgentSession, default_id).title_source == TitleSource.DERIVED
     assert db.get(AgentSession, named_id).title_source == TitleSource.USER
 
-    r = agent_client.patch(
-        f"{AGENT_PREFIX}/sessions/{default_id}", json={"model": None}
-    )
+    r = agent_client.patch(f"{AGENT_PREFIX}/sessions/{default_id}", json={})
     db.expire_all()
     assert db.get(AgentSession, default_id).title_source == TitleSource.DERIVED
 

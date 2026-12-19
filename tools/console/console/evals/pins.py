@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict
 from console.llm import sim_config
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from console.config import ConsoleConfig
     from console.evals.branching import BranchStep
@@ -33,7 +33,7 @@ class Pins(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     app_commit: str
-    assistant_model: str
+    assistant_models: dict[str, str]
     sim_model: str
     judge_model: str
     console_version: str
@@ -43,9 +43,21 @@ class Target(BaseModel):
     """What a batch would run against; None for a part the target did not report."""
 
     app_commit: str | None = None
-    assistant_model: str | None = None
+    assistant_models: dict[str, str] | None = None
     sim_model: str | None = None
     judge_model: str | None = None
+
+
+def models_label(models: Mapping[str, str]) -> str:
+    """Return sorted `node=model` pairs joined by `,`, for display and grouping."""
+    return ",".join(f"{node}={model}" for node, model in sorted(models.items()))
+
+
+def parse_models_label(label: str | None) -> dict[str, str]:
+    """Return the map a `models_label` wrote, empty for an empty or missing label."""
+    if not label:
+        return {}
+    return dict(pair.split("=", 1) for pair in label.split(","))
 
 
 @cache
@@ -85,11 +97,12 @@ def target_pins(version: dict[str, Any], config: ConsoleConfig) -> Target:
     A part the version body does not report is None. The sim model resolves
     through `sim_config`.
     """
-    models = version.get("agent_models") or []
+    reported = version.get("node_models") or {}
+    models = {**{str(k): str(v) for k, v in reported.items()}, **config.node_models}
     sim = sim_config(config).sim_model
     return Target(
         app_commit=commit_from_version(version.get("version")),
-        assistant_model=config.assistant_model or (str(models[0]) if models else None),
+        assistant_models=models or None,
         sim_model=sim,
         judge_model=config.judge_model or sim,
     )
@@ -100,7 +113,7 @@ def resolve_pins(version: dict[str, Any], config: ConsoleConfig) -> Pins:
     target = target_pins(version, config)
     return Pins(
         app_commit=target.app_commit or UNKNOWN,
-        assistant_model=target.assistant_model or UNKNOWN,
+        assistant_models=target.assistant_models or {},
         sim_model=target.sim_model or UNKNOWN,
         judge_model=target.judge_model or UNKNOWN,
         console_version=console_version(),
