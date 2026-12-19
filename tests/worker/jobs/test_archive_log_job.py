@@ -19,6 +19,7 @@ from pypsa_app.worker.timing import REAL
 from runner import JobStatusResponse
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.hubstore import hub_bucket
+from tests.support.log_segments import segment_rows
 from tests.worker.jobs.run.helpers import (
     _backend,
     _make_clone_dir,
@@ -129,6 +130,27 @@ def test_a_gone_run_closes_the_row(db: Session) -> None:
         other.commit()
 
     assert job.entry(run_id) == Outcome.SETTLED
+
+
+def test_the_job_compacts_segments_when_the_local_file_is_gone(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _settled(db)
+    with new_session() as other:
+        other.get_one(Run, run.id).log_state = RunLogState.LIVE
+        other.commit()
+    console.append(run.id, "hello\n")
+    console.flush_segment(run.id)
+    console.local_path(run.id).unlink()
+    # The fake ignores the drain offset, so it holds only the bytes past the segment.
+    install_fake_backend(_exited("world\n"))
+
+    assert job.entry(run.id) == Outcome.SETTLED
+
+    row = _state(db, run)
+    assert row.log_state is RunLogState.ARCHIVED
+    assert b"".join(bucket.iter_blob(row.log_hash)) == b"hello\nworld\n"
+    assert segment_rows(db, run.id) == []
 
 
 def test_a_retry_after_the_claim_drops_the_leftover_local_file(

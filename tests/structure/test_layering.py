@@ -181,6 +181,29 @@ def test_runs_path_is_confined_to_settings_and_the_console_package() -> None:
     assert not offenders, offenders
 
 
+_SEGMENT_TOKENS = ("RunLogSegment", "run_log_segments")
+_SEGMENT_ALLOWED = (
+    "pypsa_app/backend/models/",
+    "pypsa_app/backend/alembic/versions/",
+    "pypsa_app/backend/services/runs/console/",
+    "pypsa_app/backend/services/store/gc.py",
+)
+
+
+def test_log_segment_rows_are_named_only_by_models_migration_console_and_gc() -> None:
+    """The segment table is read and written by the console package alone, the
+    store collector names it only as a GC root."""
+    offenders = {
+        rel: hits
+        for path in py_files(PYPSA_APP_ROOT)
+        for rel in [str(path.relative_to(SRC_ROOT))]
+        if not rel.startswith(_SEGMENT_ALLOWED)
+        for hits in [{t for t in _SEGMENT_TOKENS if t in path.read_text()}]
+        if hits
+    }
+    assert not offenders, offenders
+
+
 def test_workdir_root_names_are_confined_to_settings_and_projects_workdir() -> None:
     """`projects_path`/`projects_root`/`workdir_root` never appear outside the
     two modules allowed to read them, across the whole backend, the agent

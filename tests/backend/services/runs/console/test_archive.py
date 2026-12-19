@@ -12,11 +12,20 @@ import pytest
 
 from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.errors import NotFoundError, UnavailableError
-from pypsa_app.backend.models import Project, Run, RunLogState, RunStatus
+from pypsa_app.backend.models import (
+    Project,
+    Run,
+    RunLogState,
+    RunStatus,
+)
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.runs import console
+from pypsa_app.backend.services.runs.console import _files
+from pypsa_app.backend.services.store import collect
 from runner import TailResponse
+from tests.support.bucket import FailingBucket, evict_local
 from tests.support.fakes.console_tail import FakeTail
+from tests.support.log_segments import segment_rows
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -266,6 +275,248 @@ async def test_a_log_the_collector_deleted_before_the_claim_is_uploaded_again(
 
     assert _exists(bucket, digest)
     assert _reload(db, run).log_hash == digest
+
+
+def _segmented(db: Session, run: Run, *parts: str) -> list[str]:
+    """Cut one segment per part and return the segment digests."""
+    for part in parts:
+        console.append(run.id, part)
+        console.flush_segment(run.id)
+    return [r.digest for r in segment_rows(db, run.id)]
+
+
+async def test_segments_and_a_deleted_local_file_compact_to_the_backend_console(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    _segmented(db, run, TEXT[:40], TEXT[40:100])
+    console.local_path(run.id).unlink()
+
+    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
+
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.ARCHIVED
+    assert run.log_hash == hashlib.sha256(TEXT.encode()).hexdigest()
+    assert console.read(run.id, 0, 10_000) == TEXT.encode()
+    assert segment_rows(db, run.id) == []
+
+
+async def test_a_local_file_covering_the_segments_is_drained_from_its_end(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    _segmented(db, run, TEXT[:40])
+    console.append(run.id, TEXT[40:60])
+
+    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
+
+    run = _reload(db, run)
+    assert run.log_hash == hashlib.sha256(TEXT.encode()).hexdigest()
+    assert segment_rows(db, run.id) == []
+
+
+async def test_a_segment_flushed_after_archiving_is_rejected_and_collected(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    console.append(run.id, "late\n")
+    await console.archive(run.id, None, window=WINDOW)
+    # A write that raced the archive's lock: append itself now drops it.
+    _files.append(run.id, "later\n")
+    run = _reload(db, run)
+    run.log_state = RunLogState.ARCHIVING
+    db.commit()
+
+    console.flush_segment(run.id)
+
+    assert segment_rows(db, run.id) == []
+    late = hashlib.sha256(b"later\n").hexdigest()
+    assert _exists(bucket, late)
+    collect(db, bucket, utcnow())
+    collect(db, bucket, utcnow() + timedelta(days=2))
+    assert not _exists(bucket, late)
+
+
+async def test_a_gone_backend_with_segments_and_no_local_file_is_partial(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    _segmented(db, run, TEXT[:40], TEXT[40:100])
+    console.local_path(run.id).unlink()
+
+    await console.archive(run.id, FakeTail(raises=NotFoundError("gone")), window=WINDOW)
+
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.PARTIAL
+    assert run.log_hash == hashlib.sha256(TEXT[:100].encode()).hexdigest()
+    assert segment_rows(db, run.id) == []
+
+    other = _run(db, state=RunLogState.LIVE)
+    _segmented(db, other, TEXT[:40])
+    console.local_path(other.id).unlink()
+    await console.archive(other.id, None, window=WINDOW)
+    assert _reload(db, other).log_state is RunLogState.PARTIAL
+
+
+async def test_a_gap_ends_the_trusted_prefix_and_the_backend_fills_in(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    _segmented(db, run, TEXT[:40], TEXT[40:100])
+    rows = segment_rows(db, run.id)
+    rows[1].offset += 5
+    db.commit()
+    console.local_path(run.id).unlink()
+
+    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
+
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.ARCHIVED
+    assert run.log_hash == hashlib.sha256(TEXT.encode()).hexdigest()
+    assert segment_rows(db, run.id) == []
+
+
+async def test_unavailable_inside_the_window_keeps_the_segments(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    _segmented(db, run, TEXT[:40])
+    console.local_path(run.id).unlink()
+
+    done = await console.archive(
+        run.id, FakeTail(raises=UnavailableError("down")), window=WINDOW
+    )
+
+    assert done is False
+    assert len(segment_rows(db, run.id)) == 1
+
+
+async def test_segment_blobs_are_collected_after_compaction_but_the_archive_stays(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    digests = _segmented(db, run, TEXT[:40], TEXT[40:100])
+    console.local_path(run.id).unlink()
+
+    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
+
+    archived = _reload(db, run).log_hash
+    collect(db, bucket, utcnow())
+    collect(db, bucket, utcnow() + timedelta(days=2))
+    assert all(not _exists(bucket, d) for d in digests)
+    assert _exists(bucket, archived)
+
+
+async def test_a_retry_after_a_rebuild_still_gives_partial_when_the_backend_is_gone(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    _segmented(db, run, TEXT[:40], TEXT[40:100])
+    console.local_path(run.id).unlink()
+
+    done = await console.archive(
+        run.id, FakeTail(raises=UnavailableError("down")), window=WINDOW
+    )
+    assert done is False
+    assert len(console.read(run.id, 0, 10_000)) == 100
+
+    done = await console.archive(
+        run.id, FakeTail(raises=NotFoundError("gone")), window=WINDOW
+    )
+
+    assert done is True
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.PARTIAL
+    assert run.log_hash == hashlib.sha256(TEXT[:100].encode()).hexdigest()
+
+
+async def test_a_failed_segment_fetch_propagates_and_keeps_the_segments(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    evict_local(_segmented(db, run, TEXT[:40], TEXT[40:100]))
+    console.local_path(run.id).unlink()
+    bucket_client.install(FailingBucket(bucket, "head_blob", message="timeout"))
+
+    gone = FakeTail(raises=NotFoundError("gone"))
+    with pytest.raises(OSError, match="timeout"):
+        await console.archive(run.id, gone, window=WINDOW)
+
+    assert _reload(db, run).log_state is RunLogState.ARCHIVING
+    assert len(segment_rows(db, run.id)) == 2
+
+
+async def test_a_local_log_covering_the_segments_fetches_no_segment_blob(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    digests = _segmented(db, run, TEXT[:40], TEXT[40:100])
+    evict_local(digests)
+    bucket_client.install(
+        FailingBucket(bucket, "head_blob", digests=digests, message="timeout")
+    )
+
+    await console.archive(run.id, FakeTail(raises=NotFoundError("gone")), window=WINDOW)
+
+    assert _reload(db, run).log_hash == hashlib.sha256(TEXT[:100].encode()).hexdigest()
+
+
+async def test_a_segment_blob_missing_from_the_bucket_ends_the_prefix(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    digests = _segmented(db, run, TEXT[:40])
+    evict_local(digests)
+    bucket.delete_keys([f"objects/{d}" for d in digests])
+    console.local_path(run.id).unlink()
+
+    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
+
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.ARCHIVED
+    assert run.log_hash == hashlib.sha256(TEXT.encode()).hexdigest()
+
+
+async def test_a_local_log_regrown_after_a_delete_is_not_cut_and_archive_rebuilds(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    _segmented(db, run, TEXT[:40])
+    console.local_path(run.id).unlink()
+    # The monitor keeps appending from its backend offset into a fresh file.
+    console.append(run.id, TEXT[60:160], offset=60)
+
+    assert console.flush_segment(run.id) == 40
+    assert [(r.offset, r.length) for r in segment_rows(db, run.id)] == [(0, 40)]
+
+    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
+
+    run = _reload(db, run)
+    assert run.log_state is RunLogState.ARCHIVED
+    assert run.log_hash == hashlib.sha256(TEXT.encode()).hexdigest()
+
+
+async def test_a_local_log_rebuilt_from_offset_0_keeps_being_cut(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db, state=RunLogState.LIVE)
+    _segmented(db, run, TEXT[:40])
+    console.local_path(run.id).unlink()
+    # An adopting worker without the file drains the backend from 0 again.
+    console.append(run.id, TEXT[:100], offset=0)
+
+    assert console.flush_segment(run.id) == 100
+    assert [(r.offset, r.length) for r in segment_rows(db, run.id)] == [
+        (0, 40),
+        (40, 60),
+    ]
+
+    await console.archive(run.id, FakeTail(raises=NotFoundError("gone")), window=WINDOW)
+
+    run = _reload(db, run)
+    # No drain read the end, so the log may be a prefix.
+    assert run.log_state is RunLogState.PARTIAL
+    assert run.log_hash == hashlib.sha256(TEXT[:100].encode()).hexdigest()
 
 
 async def test_a_backend_gone_after_a_full_chunk_archives_a_partial_log(

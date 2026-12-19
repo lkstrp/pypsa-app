@@ -148,6 +148,26 @@ class RunsSettings(BaseModel):
         json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
     )
 
+    log_segment_seconds: int = Field(
+        default=30,
+        ge=5,
+        description=(
+            "Seconds between live console segments uploaded to the bucket "
+            "while a run is live, once any output is pending"
+        ),
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
+    )
+
+    log_segment_bytes: int = Field(
+        default=1048576,
+        ge=4096,
+        description=(
+            "Pending console bytes that cut a live segment before "
+            "`log_segment_seconds` elapses"
+        ),
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
+    )
+
     callback_url_allowed_domains: str = Field(
         default="",
         description=(

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from pypsa_app.backend.database import begin_write, new_session
-from pypsa_app.backend.models import Run, RunLogState
+from pypsa_app.backend.models import Run, RunLogSegment, RunLogState
 from pypsa_app.backend.services.runs.console import _files
 
 if TYPE_CHECKING:
@@ -17,16 +17,24 @@ _WRITABLE = frozenset({None, RunLogState.LIVE})
 
 
 def append(
-    run_id: uuid.UUID, text: str, *, cursor: int | None = None, complete: bool = False
+    run_id: uuid.UUID,
+    text: str,
+    *,
+    offset: int = 0,
+    cursor: int | None = None,
+    complete: bool = False,
 ) -> int:
-    """Append ``text`` to the run's console log and return the file's new size.
+    """Append ``text``, read from backend ``offset``, and return the file's new size.
 
     ``cursor`` is the backend offset the log reaches after ``text``, ``complete``
     that ``text`` ends the backend's output.
 
     Writes only while ``log_state`` is NULL or ``live``, under the run row's lock:
     once the archive marks the log ``archiving`` it is the only writer, and a late
-    monitor drain is dropped. The first byte sets ``log_state`` to ``live``.
+    monitor drain is dropped. The first byte sets ``log_state`` to ``live``. A file
+    created at a non-zero offset while segment rows exist holds shifted bytes, so it
+    is marked regrown. One recreated from offset 0, as an adopting worker drains it,
+    is not.
     """
     with new_session() as db:
         begin_write(db)
@@ -35,6 +43,12 @@ def append(
             db.rollback()
             return _files.size(run_id)
         new_size = _files.append(run_id, text, cursor=cursor, complete=complete)
+        if text and new_size == len(text.encode()) and offset > 0:
+            segmented = db.scalar(
+                select(RunLogSegment.seq).where(RunLogSegment.run_id == run_id).limit(1)
+            )
+            if segmented is not None:
+                _files.mark_regrown(run_id)
         if run is not None and text and run.log_state is None:
             run.log_state = RunLogState.LIVE
         db.commit()

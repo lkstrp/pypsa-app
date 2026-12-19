@@ -51,6 +51,7 @@ from pypsa_app.backend.services.store.uploads import (
     request_upload,
 )
 from tests.support import s3
+from tests.support.log_segments import add_segment
 from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
@@ -478,6 +479,60 @@ def test_run_log_is_kept(db: Session, bkt: Bucket) -> None:
     _two_passes(db, bkt)
 
     assert _exists(bkt, log)
+
+
+def test_a_digest_only_a_segment_row_names_is_kept(db: Session, bkt: Bucket) -> None:
+    project = _project(db)
+    run = _run(db, project)
+    segment = _blob(bkt, b"segment")
+    add_segment(db, run.id, segment)
+
+    _two_passes(db, bkt)
+
+    assert _exists(bkt, segment)
+
+
+def test_a_segment_row_added_after_the_mark_keeps_the_digest(
+    db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The locked re-check names a segment that was unreachable at mark time."""
+    project = _project(db)
+    run = _run(db, project)
+    segment = _blob(bkt, b"late segment")
+    collect(db, bkt, utcnow())
+    real = bkt.list_objects
+    calls: list[int] = []
+
+    def _list_then_segment(prefix: str) -> list:
+        calls.append(1)
+        # The third listing is the delete loop's, after the mark was read.
+        if len(calls) == 3:
+            add_segment(db, run.id, segment)
+        return real(prefix)
+
+    monkeypatch.setattr(bkt, "list_objects", _list_then_segment)
+
+    result = collect(db, bkt, utcnow() + LATER)
+
+    assert result.deleted == 0
+    assert _exists(bkt, segment)
+
+
+def test_a_segment_digest_goes_once_its_row_is_deleted(
+    db: Session, bkt: Bucket
+) -> None:
+    project = _project(db)
+    run = _run(db, project)
+    segment = _blob(bkt, b"compacted")
+    row = add_segment(db, run.id, segment)
+    _two_passes(db, bkt)
+    assert _exists(bkt, segment)
+
+    db.delete(row)
+    db.commit()
+    _two_passes(db, bkt)
+
+    assert not _exists(bkt, segment)
 
 
 def test_chunked_blob_kept_while_named_and_removed_with_parts_when_not(

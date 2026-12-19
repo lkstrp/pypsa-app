@@ -4,19 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.database import begin_write, new_session
 from pypsa_app.backend.errors import NotFoundError, UnavailableError
-from pypsa_app.backend.models import Run, RunLogState
+from pypsa_app.backend.models import Run, RunLogSegment, RunLogState
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.models.runs import FINAL_LOG_STATES
 from pypsa_app.backend.services.projects.publish import HubStore
-from pypsa_app.backend.services.runs.console import _files
+from pypsa_app.backend.services.runs.console import _files, _segments
 from pypsa_app.backend.services.runs.console._drain import (
     ConsoleTail,
     chunks,
@@ -44,13 +45,15 @@ async def archive(
 
     True when done: a final state is committed or nothing was left to do. False
     when the backend is unavailable or its job still running inside `window` of the
-    settle and the caller should retry later. An upload failure propagates.
+    settle and the caller should retry later. An upload or segment fetch failure
+    propagates.
     """
     started = await asyncio.to_thread(_begin, run_id)
     if started is None:
         return True
     started_at, completed_at = started
 
+    await asyncio.to_thread(_restore_segments, run_id)
     settled = await _drain(
         run_id, tail, in_window=completed_at is None or utcnow() - completed_at < window
     )
@@ -79,6 +82,37 @@ async def archive(
     logger.info("Run %s: console log archived as %s (%s)", run_id, digest, final)
     _files.delete(run_id)
     return True
+
+
+def _restore_segments(run_id: uuid.UUID) -> None:
+    """Rebuild a local log shorter than the segments from their blobs.
+
+    The rebuilt file's bytes stop at the last trusted segment and the backend drain
+    fills in the rest from the rebuilt size, as no drain marker survives the rebuild.
+    A fetch error other than a missing blob propagates, so the job retries. A
+    regrown local log holds shifted bytes, so it is dropped first.
+    """
+    if _files.was_regrown(run_id):
+        _files.reset(run_id)
+    rows = _segments.gapless(run_id, _segments.load(run_id))
+    # A local log covering the segments needs none of their blobs.
+    if _files.size(run_id) >= _segments.end_of(rows):
+        return
+    prefix = _segments.fetch(run_id, rows)
+    if _files.size(run_id) >= _segments.end_of([row for row, _ in prefix]):
+        return
+    _files.run_dir(run_id).mkdir(parents=True, exist_ok=True)
+    tmp = _files.run_dir(run_id) / f"rebuild-{uuid.uuid4().hex}.tmp"
+    try:
+        with tmp.open("wb") as out:
+            for _, path in prefix:
+                with path.open("rb") as f:
+                    shutil.copyfileobj(f, out, 1 << 20)
+        # A stale cursor or complete mark would skip the bytes past the segments.
+        _files.reset(run_id)
+        tmp.replace(_files.log_path(run_id))
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 async def _drain(
@@ -141,6 +175,7 @@ def _finish(run_id: uuid.UUID, state: RunLogState, digest: str | None) -> None:
             .where(Run.id == run_id, Run.log_state == RunLogState.ARCHIVING)
             .values(**values)
         )
+        db.execute(delete(RunLogSegment).where(RunLogSegment.run_id == run_id))
         db.commit()
 
 
@@ -162,6 +197,7 @@ def _upload_and_claim(run_id: uuid.UUID, state: RunLogState) -> str:
                     .where(Run.id == run_id, Run.log_state == RunLogState.ARCHIVING)
                     .values(log_hash=digest, log_state=state)
                 )
+                db.execute(delete(RunLogSegment).where(RunLogSegment.run_id == run_id))
                 db.commit()
                 return digest
             db.rollback()

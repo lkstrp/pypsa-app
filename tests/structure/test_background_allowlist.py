@@ -73,6 +73,8 @@ GRANDFATHERED: dict[str, int] = {
     "pypsa_app.backend.services.runs.compute.adapter": 1,  # structural: shell start
     "pypsa_app.cli": 1,  # structural: browser opener
     "pypsa_app.worker.__main__": 2,  # structural: heartbeat, settings watch
+    # structural: console segment cut, settled before the monitor returns
+    "pypsa_app.worker.jobs.run._monitor": 1,
     "pypsa_app.worker.loop": 6,  # structural: worker loop
 }
 
