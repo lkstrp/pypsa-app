@@ -342,7 +342,7 @@ describe("NewChatComposer draft stash", () => {
   })
 })
 
-/** The zero-projects landing composer: no `projectId` prop at all. */
+/** The new-project composer: no `projectId` prop at all. */
 describe("NewChatComposer with no project yet", () => {
   it("creates a project before the session, and hands its id back on start", async () => {
     const onStarted = vi.fn()
@@ -410,5 +410,89 @@ describe("NewChatComposer with no project yet", () => {
       { project_id: NEW_PROJECT },
       { project_id: NEW_PROJECT },
     ])
+  })
+})
+
+describe("NewChatComposer hero", () => {
+  const TOPICS = [
+    { id: "alpha", title: "Alpha topic", question: "What is alpha?" },
+    { id: "beta", title: "Beta topic", question: "What is beta?" },
+  ]
+  beforeEach(() => http.route("/api/v1/agent/topics", TOPICS))
+
+  it("shows the heading, a focused composer and the topic tiles", async () => {
+    await renderComposer({ hero: true, onStarted: vi.fn() })
+
+    expect(screen.getByRole("heading", { name: "Where would you like to start?" })).toBeTruthy()
+    expect(screen.getByPlaceholderText(/ask/i)).toHaveFocus()
+    expect(await screen.findByRole("button", { name: "Alpha topic" })).toBeTruthy()
+    expect(screen.queryByText("What should we look at?")).toBeNull()
+  })
+
+  it("holds a picked tile, focuses the composer and sends the topic with no text", async () => {
+    const onStarted = vi.fn()
+    await renderComposer({ hero: true, onStarted })
+
+    const send = screen.getByRole("button", { name: "Send" })
+    expect(send).toBeDisabled()
+    const alpha = await screen.findByRole("button", { name: "Alpha topic" })
+    screen.getByPlaceholderText(/ask/i).blur()
+    await userEvent.click(alpha)
+    expect(alpha).toHaveAttribute("aria-pressed", "true")
+    expect(screen.getByPlaceholderText(/ask/i)).toHaveFocus()
+    expect(send).toBeEnabled()
+    await userEvent.click(send)
+
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(NEW_PROJECT))
+    expect(creates().map((r) => r.body)).toEqual([{ project_id: NEW_PROJECT, topic: "alpha" }])
+    expect(posts().map((r) => r.body)).toMatchObject([{ content: "" }])
+  })
+
+  it("sends no topic once the picked tile is picked again", async () => {
+    const onStarted = vi.fn()
+    await renderComposer({ hero: true, onStarted })
+
+    const alpha = await screen.findByRole("button", { name: "Alpha topic" })
+    await userEvent.click(alpha)
+    await userEvent.click(alpha)
+    expect(alpha).toHaveAttribute("aria-pressed", "false")
+    await userEvent.type(screen.getByPlaceholderText(/ask/i), "Hello")
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(NEW_PROJECT))
+    expect(creates().map((r) => r.body)).toEqual([{ project_id: NEW_PROJECT }])
+  })
+
+  it("drops a picked tile once the tiles are hidden", async () => {
+    const onStarted = vi.fn()
+    function Toggle() {
+      const [hero, setHero] = useState(true)
+      return (
+        <>
+          <button onClick={() => setHero(false)}>leave the hero</button>
+          <NewChatComposer hero={hero} onStarted={onStarted} />
+        </>
+      )
+    }
+    await mountComposer({}, <Toggle />)
+
+    await userEvent.click(await screen.findByRole("button", { name: "Alpha topic" }))
+    await userEvent.click(screen.getByRole("button", { name: "leave the hero" }))
+    expect(screen.queryByRole("button", { name: "Alpha topic" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled()
+    await userEvent.type(screen.getByPlaceholderText(/ask/i), "Hello")
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(NEW_PROJECT))
+    expect(creates().map((r) => r.body)).toEqual([{ project_id: NEW_PROJECT }])
+  })
+
+  it("disables the composer and the tiles with no working model", async () => {
+    agent = "unconfigured"
+    await renderComposer({ hero: true, onStarted: vi.fn() })
+
+    expect(screen.getByPlaceholderText("No working model yet")).toBeDisabled()
+    expect(screen.getByText("Ask an admin to enable a model")).toBeTruthy()
+    expect(await screen.findByRole("button", { name: "Alpha topic" })).toBeDisabled()
   })
 })

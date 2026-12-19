@@ -1,6 +1,7 @@
 import { PanelRight } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
+import { useLayoutStore } from "./layout/store"
 import { toggleChat } from "./actions"
 import { useChatShowing } from "./use-chat-showing"
 
@@ -8,7 +9,8 @@ import { useChatShowing } from "./use-chat-showing"
 export function ChatToggle() {
   const isMobile = useIsMobile()
   const showing = useChatShowing()
-  if (!isMobile) return null
+  const chatOnly = useLayoutStore((s) => s.chatOnly)
+  if (!isMobile || chatOnly) return null
 
   return (
     <IconButton

@@ -7,11 +7,13 @@ import { ME, VERSION, renderApp, stubFetch, type FetchStub } from "@/test/query-
 import { useThemeStore } from "@/lib/theme"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { useLayoutStore } from "@/workspace"
+import { seedTabs } from "@/workspace/layout/test-support"
 import { MobileMenu } from "./MobileMenu"
 import { Rail } from "./Rail"
 import { useShellStore } from "./store"
 
 let http: FetchStub
+const PROJECT = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 
 const ADMIN = {
   ...ME,
@@ -39,7 +41,7 @@ beforeEach(() => {
   http = stubFetch()
   routeSession()
   localStorage.removeItem("pypsa-version-cache")
-  useLayoutStore.setState({ activeProjectId: null })
+  useLayoutStore.setState({ activeProjectId: null, chatOnly: false })
   useShellStore.setState(useShellStore.getInitialState())
   useDialogStore.setState({ open: null })
   useThemeStore.setState({ theme: "system" })
@@ -173,6 +175,20 @@ describe("Rail", SLOW, () => {
     await account()
     expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page")
     expect(screen.getByRole("button", { name: "Library" })).not.toHaveAttribute("aria-current")
+  })
+
+  it("does not mark Home as current while chat-only", async () => {
+    useLayoutStore.setState({ chatOnly: true })
+    renderRail()
+    await account()
+    expect(screen.getByRole("button", { name: "Home" })).not.toHaveAttribute("aria-current")
+  })
+
+  it("marks Home as current when a populated project focuses Home", async () => {
+    seedTabs([{ kind: "home", projectId: PROJECT }])
+    renderRail(`/projects/${PROJECT}`)
+    await account()
+    expect(screen.getByRole("button", { name: "Home" })).toHaveAttribute("aria-current", "page")
   })
 
   it("does nothing on Mod+B", async () => {

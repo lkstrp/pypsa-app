@@ -6,6 +6,7 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  FolderPlus,
   House,
   Library,
   Map as MapIcon,
@@ -132,6 +133,13 @@ const inWorkspace = (ctx: CommandCtx) => !!ctx.inWorkspace
 
 /** Static commands. Later features append here; the palette component never changes. */
 export const commands: Command[] = [
+  {
+    id: "create.project",
+    label: "New project",
+    group: "Create",
+    icon: FolderPlus,
+    run: (c) => c.navigate("/projects/new"),
+  },
   {
     id: "create.network",
     label: "Import network",

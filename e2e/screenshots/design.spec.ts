@@ -3,7 +3,7 @@
  *
  * Run it with `make screenshots`, which brings the stack up and writes
  * `<stem>-<width>-<scheme>.png` into `frontend/screenshots/`. It needs no credentials: the
- * `setup` project signs in the stack's test admin, and the spec seeds a fresh project with
+ * `setup` project signs in the stack's test admin, and the spec seeds a project with
  * the fixture network, the fixture workflow and one settled run, a map and a report. The
  * stack has no LLM key, so the assistant reply that opens them on the stage is stubbed at
  * the network layer, as journey 6 does. Not part of `make test-e2e` or CI.
@@ -282,13 +282,6 @@ test("capture design reference screenshots", async ({ page, request }) => {
     expect(extra.status(), await extra.text()).toBe(201)
   }
 
-  // A second, empty project for the first-run home.
-  const fresh = await request.post("/api/v1/projects/", {
-    data: { name: `Design empty ${suffix}` },
-  })
-  expect(fresh.status(), await fresh.text()).toBe(201)
-  const { id: freshId } = (await fresh.json()) as { id: string }
-
   const pane = (tabs: { kind: string; id: string }[]) => ({
     type: "pane",
     active: 0,
@@ -341,15 +334,11 @@ test("capture design reference screenshots", async ({ page, request }) => {
 
   const rail = page.getByRole("navigation", { name: "Rail" })
 
-  // No thread yet, so the empty project shows the assistant's empty greeting.
-  const noThreads = /\/api\/v1\/agent\/sessions\/(\?.*)?$/
-  const answerNoThreads = (route: Route) => route.fulfill({ json: [] })
-  await page.route(noThreads, answerNoThreads)
-  await page.goto(`/projects/${freshId}`)
-  await expect(page.locator("[data-empty-stage]")).toBeVisible()
+  // New project is a blank chat that creates nothing until the first send.
+  await page.goto("/projects/new")
+  await expect(page.getByRole("heading", { name: "Where would you like to start?" })).toBeVisible()
   await page.waitForLoadState("networkidle")
-  await captureAll(page, "empty-project")
-  await page.unroute(noThreads, answerNoThreads)
+  await captureAll(page, "new-project")
 
   await page.goto(`/projects/${projectId}`)
   await expect(page.locator("[data-empty-stage]")).toBeVisible()
@@ -529,11 +518,6 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await captureAll(page, "global-projects")
 
   const projectsList = /\/api\/v1\/projects\/(\?.*)?$/
-  await stubEmptyList(page, projectsList)
-  await page.goto("/projects")
-  await page.waitForLoadState("networkidle")
-  await captureAll(page, "global-projects-empty")
-  await page.unroute(projectsList)
 
   // The shell and the lazy page chunk mount first; only then is the list request held, and the
   // page is reached by a client-side link, so the boarded page card shows its loading table.

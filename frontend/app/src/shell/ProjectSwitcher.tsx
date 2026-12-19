@@ -1,13 +1,12 @@
 /** The title bar's project switcher: the project name as a trigger opening a popover of projects and project actions. */
 import { useState } from "react"
-import { Check, ChevronsUpDown, FolderPlus, Loader2, Settings } from "lucide-react"
+import { Check, ChevronsUpDown, FolderPlus, Settings } from "lucide-react"
 import { useNavigate } from "react-router"
 import pypsaLogo from "@/assets/pypsa-logo.svg"
 import { Button } from "@/components/ui/button"
 import { SearchInput } from "@/components/list-controls"
 import { Item } from "@/components/ui/item"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { useNewProject } from "@/features/projects"
 import { PROJECT_NAME_LOOKUP, buildFilterQ, useProject, useProjects } from "@/lib/api/queries"
 import { formatRelativeShort } from "@/lib/format"
 import { ROLE_LABEL } from "@/lib/roles"
@@ -33,7 +32,6 @@ export function ProjectSwitcher({ projectId }: { projectId: string }) {
   ).data?.data
   // Decorative observer, a project 404 belongs to the workspace boundary.
   const detail = useProject(projectId, { throwOnError: false }).data?.name
-  const { start, starting } = useNewProject()
 
   const current =
     recents.find((p) => p.id === projectId)?.name ??
@@ -131,22 +129,9 @@ export function ProjectSwitcher({ projectId }: { projectId: string }) {
             <img src={pypsaLogo} alt="" className="size-3.5" />
             All projects
           </Item>
-          <Item
-            variant="row"
-            render={rowButton}
-            aria-disabled={starting || undefined}
-            onClick={() => {
-              if (starting) return
-              close()
-              start()
-            }}
-          >
-            {starting ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <FolderPlus className="size-3.5" />
-            )}
-            Create project
+          <Item variant="row" render={rowButton} onClick={() => go("/projects/new")}>
+            <FolderPlus className="size-3.5" />
+            New project
           </Item>
           {projectId && (
             <Item

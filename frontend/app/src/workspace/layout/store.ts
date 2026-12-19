@@ -97,6 +97,9 @@ interface LayoutStore {
   /** Bring the editor back over the full-frame chat below md. */
   showEditor: () => void
   setSizes: (surface: string, layout: unknown) => void
+  /** Whether the frame is in chat-only mode. Mirrored from the shell, never persisted. */
+  chatOnly: boolean
+  setChatOnly: (v: boolean) => void
 }
 
 /** The surface a descriptor stands for: its kind and the renderer's encoded id. */
@@ -465,6 +468,8 @@ export const useLayoutStore = create<LayoutStore>()(
       showEditor,
       setSizes: (surface, layout) =>
         set((s) => ({ frame: { ...s.frame, sizes: { ...s.frame.sizes, [surface]: layout } } })),
+      chatOnly: false,
+      setChatOnly: (v) => set((s) => (s.chatOnly === v ? s : { chatOnly: v })),
     }
   }, persistOptions),
 )

@@ -143,8 +143,7 @@ class AppSettings(BaseModel):
     default_model: str = Field(
         default="pypsa-eur",
         description=(
-            "Registry model id a new project is bound to when its creation "
-            "names none, and the Projects page model select's preselection."
+            "Registry model id a new project is bound to when its creation names none."
         ),
         json_schema_extra={
             "scope": "both",

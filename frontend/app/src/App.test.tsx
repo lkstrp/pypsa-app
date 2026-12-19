@@ -3,10 +3,13 @@
  * and the bare admin path are contracts with bookmarks, so they are pinned here.
  */
 import type { ReactNode } from "react"
+import type { QueryClient } from "@tanstack/react-query"
 import { screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { useLocation, useNavigationType } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useLastSettingsSection } from "@/features/settings"
+import { projectsQuery } from "@/lib/api/queries"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { DEFAULT_FRAME, useLayoutStore } from "@/workspace"
 import { seedTabs } from "@/workspace/layout/test-support"
@@ -23,6 +26,7 @@ import {
   RUN,
   RUN_JOBS,
   stubFetch,
+  testQueryClient,
   VERSION,
   type FetchStub,
 } from "@/test/query-harness"
@@ -66,7 +70,7 @@ function LocationProbe() {
   )
 }
 
-const setup = (path: string, extra?: (http: FetchStub) => void) => {
+const setup = (path: string, extra?: (http: FetchStub) => void, client?: QueryClient) => {
   http.route("/api/v1/version/", { ...VERSION, agent: "unconfigured" })
   http.route("/api/v1/auth/me", ME)
   http.route("/api/v1/reports/", [])
@@ -138,7 +142,7 @@ const setup = (path: string, extra?: (http: FetchStub) => void) => {
       <AppRoutes />
       <LocationProbe />
     </>,
-    { stub: http, route: path },
+    { stub: http, route: path, client },
   ).client
 }
 
@@ -152,9 +156,20 @@ describe("AppRoutes", () => {
     expect(snapshotEvidence().recent_routes).toEqual(["/nonsense"])
   })
 
-  it("sends the root to the projects list", async () => {
-    setup("/")
+  it("sends the root to the projects list when there are projects", async () => {
+    setup("/", (h) => {
+      h.route("/api/v1/projects/", {
+        data: [projectRow("p1", "Acme")],
+        meta: { ...LIST_META, total: 1, count: 1 },
+      })
+    })
     await waitFor(() => expect(location()).toBe("/projects"))
+    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument()
+  })
+
+  it("sends the root to /projects/new with zero projects", async () => {
+    setup("/")
+    await waitFor(() => expect(location()).toBe("/projects/new"))
   })
 
   it("says so on the withdrawn networks list route", async () => {
@@ -214,12 +229,75 @@ describe("AppRoutes", () => {
 })
 
 describe("AppRoutes global pages", () => {
-  it("renders the projects list, its header actions and the assistant column", async () => {
-    setup("/projects")
+  const oneProject = (h: FetchStub) =>
+    h.route("/api/v1/projects/", {
+      data: [projectRow("p1", "Acme")],
+      meta: { ...LIST_META, total: 1, count: 1 },
+    })
+
+  it("renders the projects list with one New project button and no assistant column", async () => {
+    setup("/projects", oneProject)
     expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument()
-    expect(await screen.findByRole("button", { name: /create project/i })).toBeInTheDocument()
-    expect(await screen.findByText(/no projects yet/i)).toBeInTheDocument()
-    expect(await screen.findByRole("complementary")).toBeInTheDocument()
+    expect(await screen.findByText("Acme")).toBeInTheDocument()
+    expect(screen.getAllByRole("button", { name: "New project" })).toHaveLength(1)
+    expect(screen.queryByRole("button", { name: /create project/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText(/ask/i)).not.toBeInTheDocument()
+  })
+
+  it("redirects /projects to /projects/new with zero projects", async () => {
+    setup("/projects")
+    await waitFor(() => expect(location()).toBe("/projects/new"))
+    expect(screen.getByTestId("navtype").textContent).toBe("REPLACE")
+  })
+
+  it("shows no empty list before the zero-projects redirect", async () => {
+    let answer: () => void = () => {}
+    const lookup = new Promise<void>((resolve) => (answer = resolve))
+    setup("/projects", (h) =>
+      h.route("/api/v1/projects/", async (r: { url: string }) => {
+        if (new URL(r.url).searchParams.get("limit") === "100") await lookup
+        return { data: [], meta: LIST_META }
+      }),
+    )
+    await waitFor(() =>
+      expect(http.requests.filter((r) => r.path === "/api/v1/projects/")).toHaveLength(2),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(screen.queryByText("No projects")).not.toBeInTheDocument()
+    answer()
+    await waitFor(() => expect(location()).toBe("/projects/new"))
+  })
+
+  it("waits for the refetch before redirecting on a stale cached zero", async () => {
+    const client = testQueryClient()
+    const { queryKey } = projectsQuery()
+    client.setQueryDefaults(queryKey, { gcTime: Infinity })
+    client.setQueryData(queryKey, { data: [], meta: LIST_META })
+    await client.invalidateQueries({ queryKey, refetchType: "none" })
+    let answer: () => void = () => {}
+    const lookup = new Promise<void>((resolve) => (answer = resolve))
+    setup(
+      "/projects",
+      (h) =>
+        h.route("/api/v1/projects/", async () => {
+          await lookup
+          return { data: [projectRow("p1", "Acme")], meta: { ...LIST_META, total: 1, count: 1 } }
+        }),
+      client,
+    )
+    await screen.findByRole("heading", { name: "Projects" })
+    await waitFor(() => expect(client.isFetching({ queryKey })).toBe(1))
+    expect(location()).toBe("/projects")
+    answer()
+    expect(await screen.findByText("Acme")).toBeInTheDocument()
+    expect(location()).toBe("/projects")
+  })
+
+  it("does not redirect while the projects query errors", async () => {
+    setup("/projects", (h) => h.route("/api/v1/projects/", { detail: "boom" }, 500))
+    expect(await screen.findByText(/boom/i)).toBeInTheDocument()
+    expect(location()).toBe("/projects")
   })
 
   it("shows the command bar in the title bar of /projects", async () => {
@@ -395,37 +473,19 @@ describe("AppRoutes bare project route", () => {
     expect(location()).toBe("/projects/p1")
   })
 
-  it("lands Create project on the bare project route, Home and chat showing, no dialog", async () => {
-    const NEW_ID = "44444444-4444-4444-4444-444444444444"
-    setup("/projects", (h) => {
-      h.route(`/api/v1/projects/${NEW_ID}`, {
-        ...POPULATED_PROJECT,
-        id: NEW_ID,
-        name: "Untitled project 1",
-        name_is_default: true,
-      })
-      h.route(`/api/v1/projects/${NEW_ID}/contents`, EMPTY_CONTENTS)
-      h.route(`/api/v1/projects/${NEW_ID}/networks`, { data: [] })
-    })
+  it("opens /projects/new from the New project button without a POST", async () => {
+    setup("/projects", (h) =>
+      h.route("/api/v1/projects/", {
+        data: [projectRow("p1", "Acme")],
+        meta: { ...LIST_META, total: 1, count: 1 },
+      }),
+    )
     const { default: userEvent } = await import("@testing-library/user-event")
-    const [launcher] = await screen.findAllByRole("button", {
-      name: /^create project$/i,
-    })
-    http.reply({
-      ...POPULATED_PROJECT,
-      id: NEW_ID,
-      name: "Untitled project 1",
-      name_is_default: true,
-    })
 
-    await userEvent.click(launcher)
+    await userEvent.click(await screen.findByRole("button", { name: "New project" }))
 
-    await waitFor(() => expect(location()).toBe(`/projects/${NEW_ID}`))
-    expect(await screen.findByText(/ask your admin to enable a model/i)).toBeInTheDocument()
-    const post = http.requests.find((r) => r.method === "POST" && r.path === "/api/v1/projects/")
-    expect(post?.body).toEqual({ model: "alpha" })
-    expect(useDialogStore.getState().open).toBeNull()
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    await waitFor(() => expect(location()).toBe("/projects/new"))
+    expect(http.requests.filter((r) => r.method === "POST")).toEqual([])
   })
 
   it("renders no overview content on the withdrawn overview route", async () => {
@@ -697,5 +757,144 @@ describe("AppRoutes run page", () => {
     })
 
     await waitFor(() => expect(document.title).toBe("config.validator.yaml · Acme · PyPSA App"))
+  })
+})
+
+describe("AppRoutes new project", () => {
+  const TOPICS = [
+    { id: "alpha", title: "Alpha topic", question: "What is alpha?" },
+    { id: "beta", title: "Beta topic", question: "What is beta?" },
+  ]
+  const SESSION = {
+    id: "s9",
+    name: "New session",
+    node_models: {},
+    project_id: "p9",
+    created_at: "2026-08-17T09:00:00Z",
+    updated_at: "2026-08-17T09:00:00Z",
+    seq: "0",
+    cost: { amount: 0, currency: "EUR", unpriced: [] },
+  }
+  const posts = () => http.requests.filter((r) => r.method === "POST")
+  const postTo = (path: string) => posts().filter((r) => r.path === path)
+
+  /** A ready agent, topics, and the three creates a first send makes. */
+  const newProject = (path = "/projects/new", agent: "ready" | "unconfigured" = "ready") =>
+    setup(path, (h) => {
+      h.route("/api/v1/version/", { ...VERSION, agent })
+      h.route("/api/v1/agent/topics", TOPICS)
+      h.route(
+        "/api/v1/agent/sessions/",
+        (r: { method: string }) => (r.method === "POST" ? SESSION : [SESSION]),
+        200,
+      )
+      h.route(
+        "/api/v1/agent/sessions/s9",
+        {
+          ...SESSION,
+          messages: [
+            {
+              id: "m9",
+              role: "user",
+              parts: { version: 1, parts: [{ type: "text", text: "Hello" }] },
+              parts_seq: "0",
+              active: true,
+              status: "complete",
+              created_at: "2026-08-17T09:00:00Z",
+            },
+          ],
+          monitors: [],
+        },
+        200,
+      )
+      h.route("/api/v1/agent/sessions/s9/messages", { message_id: "m9" }, 200)
+      h.route(
+        "/api/v1/projects/",
+        (r: { method: string }) =>
+          r.method === "POST" ? { ...PROJECT, id: "p9" } : { data: [], meta: LIST_META },
+        200,
+      )
+      h.route("/api/v1/projects/p9", { ...PROJECT, id: "p9" })
+      h.route("/api/v1/projects/p9/networks", { data: [] })
+      h.route("/api/v1/projects/p9/contents", EMPTY_CONTENTS)
+    })
+
+  it("opens the blank state without creating anything", async () => {
+    newProject()
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Where would you like to start?",
+      }),
+    ).toBeInTheDocument()
+    expect(await screen.findByPlaceholderText(/ask/i)).toHaveFocus()
+    expect(await screen.findByRole("group", { name: "Study topics" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "New project" })).toBeInTheDocument()
+    await waitFor(() => expect(document.title).toBe("New project · PyPSA App"))
+    expect(location()).toBe("/projects/new")
+    expect(posts()).toEqual([])
+  })
+
+  it("creates the project, session and message on the first send, then replaces the URL", async () => {
+    newProject()
+    const box = await screen.findByPlaceholderText(/ask/i)
+    await userEvent.type(box, "Hello")
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+
+    // Home never shows across the hand-over, from the first render of /projects/p9 on.
+    const homeSeen = vi.fn()
+    const watcher = new MutationObserver(() => {
+      if (location() === "/projects/p9" && screen.queryByText(/ask the assistant/i)) homeSeen()
+    })
+    watcher.observe(document.body, { childList: true, subtree: true })
+    await waitFor(() => expect(location()).toBe("/projects/p9"))
+    expect(screen.getByTestId("navtype").textContent).toBe("REPLACE")
+    expect(postTo("/api/v1/projects/").map((r) => r.body)).toEqual([{}])
+    expect(postTo("/api/v1/agent/sessions/").map((r) => r.body)).toEqual([{ project_id: "p9" }])
+    expect(postTo("/api/v1/agent/sessions/s9/messages").map((r) => r.body)).toMatchObject([
+      { content: "Hello" },
+    ])
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("heading", { name: "Where would you like to start?" }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(await screen.findByText("Hello")).toBeInTheDocument()
+    watcher.disconnect()
+    expect(homeSeen).not.toHaveBeenCalled()
+    expect(screen.queryByText(/ask the assistant/i)).toBeNull()
+  })
+
+  it("sends a picked tile's topic with no text", async () => {
+    newProject()
+    await userEvent.click(await screen.findByRole("button", { name: "Alpha topic" }))
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+
+    await waitFor(() => expect(location()).toBe("/projects/p9"))
+    expect(postTo("/api/v1/agent/sessions/").map((r) => r.body)).toEqual([
+      { project_id: "p9", topic: "alpha" },
+    ])
+    expect(postTo("/api/v1/agent/sessions/s9/messages").map((r) => r.body)).toMatchObject([
+      { content: "" },
+    ])
+  })
+
+  it("sends no topic when the picked tile is picked again", async () => {
+    newProject()
+    const alpha = await screen.findByRole("button", { name: "Alpha topic" })
+    await userEvent.click(alpha)
+    await userEvent.click(alpha)
+    await userEvent.type(screen.getByPlaceholderText(/ask/i), "Hello")
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+
+    await waitFor(() => expect(location()).toBe("/projects/p9"))
+    expect(postTo("/api/v1/agent/sessions/").map((r) => r.body)).toEqual([{ project_id: "p9" }])
+  })
+
+  it("disables the composer and shows the setup hint with the agent unconfigured", async () => {
+    newProject("/projects/new", "unconfigured")
+
+    expect(await screen.findByPlaceholderText("No working model yet")).toBeDisabled()
+    expect(screen.getByText(/ask an admin to enable a model/i)).toBeInTheDocument()
   })
 })

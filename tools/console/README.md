@@ -52,7 +52,7 @@ All settings are environment variables with the `CONSOLE_` prefix, loaded by `co
 | `CONSOLE_MAX_TURNS` | `16` | Cap on interview turns before the harness gives up |
 | `CONSOLE_MAX_ORACLE` | `2` | Cap on oracle/run cycles per interview |
 | `CONSOLE_TOKEN_CAP` | `4000000` | Cap on consultant input+output tokens per interview |
-| `CONSOLE_DATA_DIR` | `~/.console` | Where the console keeps its SQLite file |
+| `CONSOLE_DATA_DIR` | `~/.pypsa-app-console` | Where the console keeps its SQLite file |
 | `CONSOLE_HOST` | `127.0.0.1` | Host the receiver/console binds to |
 | `CONSOLE_PORT` | `4318` | Port the receiver/console binds to |
 | `CONSOLE_RECEIVER_TOKEN` | unset | Set, `POST /v1/traces` requires `Authorization: Bearer <token>`; unset, the receiver is open (the localhost default) |
@@ -126,15 +126,6 @@ Otherwise `python -m console` prints `refusing to bind <host>: set CONSOLE_BEHIN
 proxy guards this address` and exits 2 before serving. The image binds `0.0.0.0` but does not set
 the flag; the deployment does.
 
-**Upgrading from the testbench.** The `TESTBENCH_*` variables are now `CONSOLE_*` with the same
-suffix (`TESTBENCH_RECEIVER_TOKEN` becomes `CONSOLE_RECEIVER_TOKEN`). The console refuses to start
-while any `TESTBENCH_*` variable is set and names the replacement for each. The default
-data dir moved from `~/.testbench` to `~/.console`. The console does not read a store file from
-before its numbered migrations (see "Store"): start it on an empty data dir. Retention moved to
-the Settings page: set the retention days again there, or the sweep keeps every span. The console
-refuses to start while `CONSOLE_RETENTION_DAYS`, `CONSOLE_APP_SERVICE_NAME`, `CONSOLE_RESULTS_DIR`
-or `CONSOLE_INSTANCE_DATA_DIR` is set.
-
 **Image.** Pull `ghcr.io/lukas-develops/pypsa-app-console` (tagged per branch, sha and release like
 the app image), or build from the repo root, which the console image needs for the app's UI primitives:
 `docker build -f tools/console/Dockerfile -t console .`. Run it with a volume on `/data`. The image holds
@@ -195,7 +186,7 @@ uv run python -m console [--host HOST] [--port PORT]      # run the console
 
 | Variable | Default | Notes |
 |---|---|---|
-| `CONSOLE_DATA_DIR` | `~/.console` | Where the console keeps its SQLite file |
+| `CONSOLE_DATA_DIR` | `~/.pypsa-app-console` | Where the console keeps its SQLite file |
 | `CONSOLE_HOST` | `127.0.0.1` | Host the receiver/console binds to |
 | `CONSOLE_PORT` | `4318` | Port the receiver/console binds to |
 | `CONSOLE_BEHIND_PROXY` | `false` | Required `true` for a non-loopback host |

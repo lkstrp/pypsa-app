@@ -13,6 +13,8 @@ const surfaceVariants = cva("", {
       drop: "rounded-sm border-2 border-dashed bg-popover",
       capture: "rounded-sm shadow-capture-dim",
       reference: "rounded-sm bg-muted hover:bg-accent",
+      tray: "rounded-md bg-surface-low dark:data-[tone=ground]:bg-card",
+      tile: "rounded-sm border border-transparent hover:not-aria-pressed:bg-list-item-hover aria-pressed:border-ring aria-pressed:bg-accent aria-pressed:text-accent-foreground",
     },
   },
 })

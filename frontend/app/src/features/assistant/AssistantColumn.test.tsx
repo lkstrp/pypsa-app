@@ -33,6 +33,7 @@ import {
   stubFetch,
   toasts,
   type FetchStub,
+  type RecordedRequest,
 } from "@/test/query-harness"
 import { ScriptedEventSource } from "@/test/scripted-event-source"
 import type { components } from "@/lib/api/schema"
@@ -245,10 +246,17 @@ const expectActive = (name: string | null) =>
     }
   })
 
+/** The history popover's own row, apart from the header button of the same name. */
+const popoverNewConversation = () =>
+  screen
+    .queryAllByRole("button", { name: "New conversation" })
+    .filter((b) => !screen.getByTestId("assistant-header").contains(b))
+
 /** Start a new conversation through the history popover's first row. */
 const startNewConversation = async () => {
   await openHistory()
-  await userEvent.click(await screen.findByRole("button", { name: "New conversation" }))
+  await waitFor(() => expect(popoverNewConversation()).toHaveLength(1))
+  await userEvent.click(popoverNewConversation()[0])
 }
 
 /** Open a history row's own overflow menu (Rename/Delete for that row). */
@@ -267,12 +275,16 @@ describe("AssistantColumn", () => {
     renderUi(<AssistantColumn projectId={ALPHA} />)
     await screen.findByTestId("assistant-header")
     expect(
-      screen.queryByRole("button", { name: "Let the assistant arrange the stage" }),
+      screen.queryByRole("button", {
+        name: "Let the assistant arrange the stage",
+      }),
     ).not.toBeInTheDocument()
     act(() => openSettings())
     const dialog = await screen.findByRole("dialog", { name: "Settings" })
     expect(
-      within(dialog).queryByRole("switch", { name: "Let the assistant arrange the stage" }),
+      within(dialog).queryByRole("switch", {
+        name: "Let the assistant arrange the stage",
+      }),
     ).not.toBeInTheDocument()
   })
 
@@ -310,6 +322,42 @@ describe("AssistantColumn", () => {
 
     await expectActive("Grid capacity")
     await waitFor(() => expect(lastSessionFilter()).toEqual(projectFacet(ALPHA)))
+  })
+
+  it("offers history and a new chat in the header without a project, and New conversation clears the composer", async () => {
+    routes()
+    renderUi(<AssistantColumn />)
+    const header = await screen.findByTestId("assistant-header")
+    expect(within(header).getByRole("button", { name: "History" })).toBeInTheDocument()
+    const textarea = screen.getByRole("textbox")
+    await userEvent.type(textarea, "Draft text")
+    await userEvent.click(within(header).getByRole("button", { name: "New conversation" }))
+    expect(screen.getByRole("textbox")).toHaveValue("")
+    await openHistory()
+    expect(await screen.findByText("No chats yet")).toBeInTheDocument()
+  })
+
+  it("reuses the project a failed first send created after New conversation", async () => {
+    routes()
+    const list = {
+      data: [project(ALPHA, "Alpha")],
+      meta: { ...LIST_META, total: 1, count: 1 },
+    }
+    http.route("/api/v1/projects/", (r: RecordedRequest) =>
+      r.method === "POST" ? project(ALPHA, "Alpha") : list,
+    )
+    http.route(SESSIONS_PATH, { detail: "Session store is down" }, 500)
+    renderUi(<AssistantColumn />)
+    const header = await screen.findByTestId("assistant-header")
+
+    await userEvent.type(screen.getByRole("textbox"), "First{Enter}")
+    await waitFor(() => expect(postsTo(SESSIONS_PATH)).toHaveLength(1))
+    await waitFor(() => expect(screen.getByRole("textbox")).toBeEnabled())
+    await userEvent.click(within(header).getByRole("button", { name: "New conversation" }))
+    await userEvent.type(screen.getByRole("textbox"), "Again{Enter}")
+    await waitFor(() => expect(postsTo(SESSIONS_PATH)).toHaveLength(2))
+
+    expect(postsTo("/api/v1/projects/")).toHaveLength(1)
   })
 
   it("shows the new-chat composer, not an eager session, when the project has none", async () => {
@@ -510,7 +558,8 @@ describe("AssistantColumn", () => {
     await expectActive("Grid capacity")
 
     await openHistory()
-    expect(screen.queryByRole("button", { name: "New conversation" })).not.toBeInTheDocument()
+    await screen.findByRole("listbox", { name: "Chats" })
+    expect(popoverNewConversation()).toHaveLength(0)
     expect(screen.queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole("option", { name: /Cost curve/ }))
     await expectActive("Cost curve")
@@ -740,7 +789,9 @@ describe("AssistantColumn", () => {
   })
 
   it("brings the assistant forward when a message is requested", () => {
-    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, mobileView: "editor" } })
+    useLayoutStore.setState({
+      frame: { ...DEFAULT_FRAME, mobileView: "editor" },
+    })
     act(() => requestChatMessage(ALPHA, "hi"))
     expect(useLayoutStore.getState().frame.mobileView).toBe("chat")
     expect(useActiveSessions.getState().pendingMessage[ALPHA]).toBe("hi")
@@ -828,8 +879,6 @@ describe("AssistantColumn", () => {
     renderUi(<AssistantColumn projectId={ALPHA} />)
 
     expect(await screen.findByTestId("panel-loading")).toBeInTheDocument()
-    expect(screen.getByRole("status", { name: "Loading" })).toBeInTheDocument()
-    expect(screen.queryByTestId("assistant-status")).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "History" })).not.toBeInTheDocument()
   })
 
@@ -1022,16 +1071,37 @@ describe("AssistantColumn", () => {
 describe("AssistantColumn header", () => {
   const status = () => screen.getByTestId("assistant-status")
 
-  it("shows the name and the ready status", async () => {
+  it("shows neither the name nor the ready phrase, only History and New conversation", async () => {
     routes({ sessions: [session("s1", "Grid capacity", ALPHA)] })
     renderUi(<AssistantColumn projectId={ALPHA} />)
 
     const header = await screen.findByTestId("assistant-header")
-    expect(within(header).getByText("Assistant")).toBeInTheDocument()
     await expectActive("Grid capacity")
     await screen.findByPlaceholderText(/ask/i)
-    expect(status()).toHaveTextContent("ready")
+    expect(within(header).queryByText("Assistant")).not.toBeInTheDocument()
+    expect(within(header).getByRole("button", { name: "History" })).toBeInTheDocument()
+    expect(within(header).getByRole("button", { name: "New conversation" })).toBeInTheDocument()
     expect(status()).toHaveAttribute("aria-live", "polite")
+  })
+
+  it("opens the empty composer from the New conversation button", async () => {
+    routes({ sessions: TWO })
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+    await expectActive("Grid capacity")
+
+    await userEvent.click(screen.getByRole("button", { name: "New conversation" }))
+
+    expect(await screen.findByText("What should we look at?")).toBeInTheDocument()
+    await expectActive(null)
+  })
+
+  it("disables New conversation for a viewer", async () => {
+    routes({ sessions: TWO })
+    http.route(`/api/v1/projects/${ALPHA}`, project(ALPHA, "Alpha", "viewer"))
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+    await expectActive("Grid capacity")
+
+    expect(screen.getByRole("button", { name: "New conversation" })).toBeDisabled()
   })
 
   it("switches to writing the report while a stream runs save_report", async () => {
