@@ -5,14 +5,18 @@ import logging
 import uuid
 from collections.abc import Callable, Sequence
 
-from pypsa_app.backend.database import new_session
+from sqlalchemy import select
+
+from pypsa_app.backend.database import db_now, new_session
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import claim_job
-from pypsa_app.backend.models import Project, Run, RunStatus
+from pypsa_app.backend.models import Job, Project, Run, RunStatus
 from pypsa_app.backend.services.accounts.email_outbox import deliver_email
 from pypsa_app.backend.services.assistant.resume import deliver
 from pypsa_app.backend.services.projects.workflow import clone_workflow
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
 from pypsa_app.backend.settings import JobKind
+from pypsa_app.worker.jobs.archive_log import entry as archive_log_entry
 from pypsa_app.worker.jobs.clone import entry as clone_entry
 from pypsa_app.worker.jobs.reconcile import entry as reconcile_entry
 from pypsa_app.worker.jobs.run import execute_run
@@ -43,6 +47,7 @@ _EXECUTORS: dict[JobKind, Callable[[uuid.UUID], object]] = {
     "reconcile": reconcile_entry,
     "clone": clone_entry,
     "email": deliver_email,
+    "archive_log": archive_log_entry,
 }
 
 
@@ -86,3 +91,27 @@ def terminal_run(run_id: uuid.UUID, *, timeout: float = 30.0) -> Run:
             return row
 
     return wait_for(_settled, timeout=timeout, message=f"run {run_id} never settled")
+
+
+def assert_one_archive_log(run_id: uuid.UUID) -> None:
+    """Assert the run has one open `archive_log` job, held back and grouped."""
+    with new_session() as db:
+        jobs = list(
+            db.scalars(
+                select(Job).where(
+                    Job.kind == "archive_log",
+                    Job.ref_id == run_id,
+                    Job.done_at.is_(None),
+                )
+            )
+        )
+        assert len(jobs) == 1
+        assert jobs[0].group_key == f"run:{run_id}"
+        assert jobs[0].run_after is not None
+        assert jobs[0].run_after > db.scalar(select(db_now()))
+
+
+def assert_no_archive_log(run_id: uuid.UUID) -> None:
+    """Assert the run has no committed open `archive_log` job."""
+    with new_session() as db:
+        assert queue.open_job(db, "archive_log", run_id) is None

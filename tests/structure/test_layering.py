@@ -160,22 +160,21 @@ def test_app_layout_scanner_reports_planted_violations(tmp_path: Path) -> None:
 
 
 _RUNS_PATH_NAME = frozenset({"runs_path"})
-_RUNS_PATH_ALLOWED_FILES = frozenset(
-    {
-        "pypsa_app/backend/settings/model.py",
-        "pypsa_app/backend/services/runs/storage.py",
-    }
-)
+_RUNS_PATH_SETTINGS_FILE = "pypsa_app/backend/settings/model.py"
+_RUNS_PATH_CONSOLE_DIR = "pypsa_app/backend/services/runs/console/"
 
 
-def test_runs_path_is_confined_to_settings_and_run_storage() -> None:
-    """`runs_path` never appears outside the two modules allowed to read it:
-    `runs/storage.py` is the only reader, every caller goes through a run id
-    instead (`run_dir`, `console_log_path`, ...)."""
+def _may_read_runs_path(rel: str) -> bool:
+    return rel == _RUNS_PATH_SETTINGS_FILE or rel.startswith(_RUNS_PATH_CONSOLE_DIR)
+
+
+def test_runs_path_is_confined_to_settings_and_the_console_package() -> None:
+    """`runs_path` never appears outside settings and the console package: every
+    caller goes through a run id (`console.append`, `console.local_path`, ...)."""
     offenders = {
         str(path.relative_to(SRC_ROOT)): hits
         for path in py_files(PYPSA_APP_ROOT)
-        if str(path.relative_to(SRC_ROOT)) not in _RUNS_PATH_ALLOWED_FILES
+        if not _may_read_runs_path(str(path.relative_to(SRC_ROOT)))
         for hits in [names_and_attrs_of(path) & _RUNS_PATH_NAME]
         if hits
     }

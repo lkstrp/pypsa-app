@@ -18,7 +18,7 @@ from pypsa_app.backend.models import (
     RunStatus,
     utcnow,
 )
-from pypsa_app.backend.services.runs import storage
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.status import (
     REASON_TIMED_OUT,
 )
@@ -33,6 +33,7 @@ from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
 )
+from tests.support.jobs import assert_one_archive_log
 from tests.support.timing import fast_timing
 
 if TYPE_CHECKING:
@@ -111,7 +112,7 @@ async def test_row_cancelled_by_route_mid_monitor_does_not_double_fire(
     assert row.status is RunStatus.CANCELLED
     assert row.status_reason == "cancelled by route"
     assert row.telemetry_missing is None
-    assert "tail-after-cancel\n" in storage.read_console_tail(run.id, 1 << 20)
+    assert "tail-after-cancel\n" in console.tail(run.id, 1 << 20)
 
 
 async def test_cancel_racing_a_monitor_failed_leaves_the_row_cancelled(
@@ -495,6 +496,7 @@ async def test_instant_exit_at_launch_completes_with_started_at_backfilled(
     assert row.status is RunStatus.COMPLETED
     assert row.started_at is not None
     assert row.completed_at is not None
+    assert_one_archive_log(run.id)
 
 
 async def test_launch_stamps_running_when_the_backend_creates_queued(

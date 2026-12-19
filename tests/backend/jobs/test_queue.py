@@ -78,6 +78,23 @@ def test_the_lease_table_covers_every_job_kind() -> None:
     assert set(queue.LEASE) == set(JOB_KINDS)
 
 
+def test_a_delayed_enqueue_is_not_claimable_before_it_is_due(engine_db) -> None:
+    job = queue.enqueue(
+        engine_db,
+        "run",
+        uuid.uuid4(),
+        group_key=None,
+        delay=timedelta(minutes=5),
+    )
+    engine_db.commit()
+    assert _claim(engine_db) is None
+    engine_db.execute(
+        update(Job).where(Job.id == job.id).values(run_after=db_now(-timedelta(1)))
+    )
+    engine_db.commit()
+    assert _claim(engine_db) is not None
+
+
 @pytest.mark.parametrize(
     ("kind", "low", "high"),
     [

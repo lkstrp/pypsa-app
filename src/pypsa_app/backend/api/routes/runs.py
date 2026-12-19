@@ -32,15 +32,15 @@ from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.services.runs.backends import user_backends
 from pypsa_app.backend.services.runs.config_deviations import run_config_deviations
 from pypsa_app.backend.services.runs.config_snapshot import read_config_snapshot
+from pypsa_app.backend.services.runs.console import (
+    console_json_bytes,
+    console_sse,
+    console_text,
+)
 from pypsa_app.backend.services.runs.dispatch import (
     RunCreateParams,
     dispatch_run,
     resolve_run_target,
-)
-from pypsa_app.backend.services.runs.logs import (
-    console_json_bytes,
-    console_sse,
-    console_text,
 )
 from pypsa_app.backend.services.runs.queries import list_runs_page, run_response
 from pypsa_app.backend.services.runs.record import jobs_response
@@ -198,19 +198,21 @@ async def stream_run_logs(
     or lines land.
     """
     run_id = auth.model.id
+    log_state = auth.model.log_state
+    headers = {**NOSNIFF, "X-Log-State": log_state.value if log_state else ""}
     await run_in_threadpool(release_db, db)
     if output_format == "json":
         return Response(
             await console_json_bytes(run_id),
             media_type="application/json",
-            headers=NOSNIFF,
+            headers=headers,
         )
     if output_format == "text":
         return StreamingResponse(
-            console_text(run_id), media_type="text/plain", headers=NOSNIFF
+            console_text(run_id), media_type="text/plain", headers=headers
         )
     return StreamingResponse(
-        console_sse(run_id), media_type="text/event-stream", headers=NOSNIFF
+        console_sse(run_id), media_type="text/event-stream", headers=headers
     )
 
 

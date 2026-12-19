@@ -47,7 +47,7 @@ from pypsa_app.backend.services.assistant.session_log import (
     MemorySessionLog,
 )
 from pypsa_app.backend.services.assistant.turn_open import open_interactive_turn
-from pypsa_app.backend.services.runs import reconcile, storage
+from pypsa_app.backend.services.runs import console, reconcile
 from pypsa_app.backend.services.runs.status import transition
 from pypsa_app.worker.jobs.delivery import run_delivery
 from tests.support.agent import (
@@ -198,7 +198,7 @@ async def test_an_early_wake_names_the_failed_job_and_leaves_the_row_armed(
     run.total_job_count = 10
     run.jobs_finished = 4
     db.commit()
-    storage.append_console(run.id, "fixture workflow: failing on purpose\n")
+    console.append(run.id, "fixture workflow: failing on purpose\n")
     monitor = arm_run(db, session, run)
     fail_job(db, run)
 
@@ -400,7 +400,7 @@ async def test_a_delivery_after_the_owner_lost_edit_access_drops_the_monitors(
             .values(role=demoted_to)
         )
     db.commit()
-    storage.append_console(run.id, "secret-after-removal marker\n")
+    console.append(run.id, "secret-after-removal marker\n")
     run.status = RunStatus.FAILED
     run.exit_code = 1
     db.commit()

@@ -26,9 +26,9 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.common import MessageResponse
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.boards.rows import drop_board
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES, transition
-from pypsa_app.backend.services.runs.storage import delete_run_storage
 from pypsa_app.backend.workdir.paths import project_dir
 
 if TYPE_CHECKING:
@@ -200,7 +200,7 @@ async def release_run(db: Session, run: Run) -> None:
     run_id = run.id
 
     await _best_effort_backend_delete(run_id, target)
-    await run_in_threadpool(delete_run_storage, run_id)
+    await run_in_threadpool(console.delete, run_id)
 
 
 async def _delete_run(db: Session, run: Run, *, force: bool) -> MessageResponse:
@@ -218,7 +218,7 @@ async def _delete_run(db: Session, run: Run, *, force: bool) -> MessageResponse:
         if not force:
             raise
         logger.warning("Removing run %s with its job left behind", run_id)
-    await run_in_threadpool(delete_run_storage, run_id)
+    await run_in_threadpool(console.delete, run_id)
     await run_in_threadpool(_remove_row, db, run)
     return MessageResponse(message="Run removed")
 

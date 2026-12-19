@@ -411,6 +411,7 @@ def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
             "meter",
             "email",
             "callback",
+            "archive_log",
         }
         checks = client.get("/health").json()["checks"]
         assert checks["worker"]["status"] == "healthy"

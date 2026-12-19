@@ -10577,6 +10577,20 @@
     "title": "RunListResponse",
     "type": "object"
    },
+   "RunLogState": {
+    "description": "Where a run's console log stands, NULL until its first byte or archive job.",
+    "enum": [
+     "none",
+     "live",
+     "archiving",
+     "archived",
+     "local",
+     "partial",
+     "lost"
+    ],
+    "title": "RunLogState",
+    "type": "string"
+   },
    "RunRefPart": {
     "properties": {
      "name": {
@@ -10768,6 +10782,16 @@
       },
       "title": "Keep",
       "type": "array"
+     },
+     "log_state": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RunLogState"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "monitored": {
       "default": false,
@@ -11028,6 +11052,16 @@
        }
       ],
       "title": "Jobs Finished"
+     },
+     "log_state": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/RunLogState"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "monitored": {
       "default": false,

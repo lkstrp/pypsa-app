@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.services.runs import logs
+from pypsa_app.backend.services.runs.console import _stream
 from tests.support.waiting import async_wait_for, wait_for
 
 if TYPE_CHECKING:
@@ -24,7 +24,7 @@ class LogPolls:
     ) -> None:
         """``before`` runs ahead of each terminal check, to mutate in that gap."""
         self.count = 0
-        real = logs._row_terminal
+        real = _stream._row_terminal
 
         def _counting(run_id: uuid.UUID) -> bool:
             if before is not None:
@@ -33,7 +33,7 @@ class LogPolls:
             self.count += 1
             return terminal
 
-        monkeypatch.setattr(logs, "_row_terminal", _counting)
+        monkeypatch.setattr(_stream, "_row_terminal", _counting)
 
     def wait(self, polls: int = 1) -> None:
         """Block (in a thread) until the tail has polled ``polls`` times."""

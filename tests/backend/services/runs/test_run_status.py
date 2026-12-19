@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Job, Project, Run, RunStatus
+from pypsa_app.backend.services.runs.budget import cancel_for_budget
 from pypsa_app.backend.services.runs.status import (
     TERMINAL_STATUSES,
     apply_backend_status,
@@ -22,7 +23,9 @@ from pypsa_app.backend.services.runs.status import (
 )
 from runner._models import JobStatusResponse
 from tests.support.callbacks import open_callback_jobs, outbox_for
+from tests.support.jobs import assert_no_archive_log, assert_one_archive_log
 from tests.support.study import study_of
+from tests.support.users import add_user
 
 
 @pytest.fixture
@@ -269,6 +272,52 @@ def test_terminal_transition_marks_the_open_job_done(
 
     assert won is not None
     assert queue.open_job(db, "run", run.id) is None
+
+
+@pytest.mark.parametrize(
+    "to",
+    sorted(TERMINAL_STATUSES, key=lambda status: status.value),
+    ids=lambda status: status.value,
+)
+def test_terminal_transition_enqueues_one_held_back_archive_log(
+    db: Session, to: RunStatus
+) -> None:
+    run = _run(db, RunStatus.RUNNING)
+
+    assert transition(db, run.id, to) is not None
+    db.commit()
+
+    assert_one_archive_log(run.id)
+
+
+def test_a_budget_cancel_enqueues_an_archive_log(db: Session) -> None:
+    run = _run(db, RunStatus.RUNNING)
+    user = add_user(db)
+    run.user_id = user.id
+    db.commit()
+
+    assert cancel_for_budget(db, user.id)
+
+    assert_one_archive_log(run.id)
+
+
+def test_a_second_terminal_write_keeps_one_archive_log(db: Session) -> None:
+    run = _run(db, RunStatus.RUNNING)
+    transition(db, run.id, RunStatus.FAILED)
+    db.commit()
+    assert transition(db, run.id, RunStatus.CANCELLED) is None
+    db.commit()
+
+    assert_one_archive_log(run.id)
+
+
+def test_losing_transition_enqueues_no_archive_log(db: Session) -> None:
+    run = _run(db, RunStatus.COMPLETED)
+
+    assert transition(db, run.id, RunStatus.FAILED) is None
+    db.commit()
+
+    assert_no_archive_log(run.id)
 
 
 def test_running_transition_leaves_the_job_open(db: Session) -> None:

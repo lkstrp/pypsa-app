@@ -17,7 +17,7 @@ from pypsa_app.backend.api.deps import get_db
 from pypsa_app.backend.api.routes.agent import router as agent_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.models import AgentSession, RunStatus
-from pypsa_app.backend.services.runs import storage
+from pypsa_app.backend.services.runs import console
 from tests.backend.api.routes.agent.helpers import AGENT_PREFIX
 from tests.backend.api.routes.runs.helpers import add_run
 from tests.support.streaming_asgi import StreamingASGITransport
@@ -57,7 +57,7 @@ def _session_stream_url(db: Session) -> str:
 
 def _run_logs_url(db: Session, output_format: str | None) -> str:
     run = add_run(db, add_project(db, admin_user(db)), status=RunStatus.RUNNING)
-    storage.append_console(run.id, "line one\nline two\n")
+    console.append(run.id, "line one\nline two\n")
     query = f"?format={output_format}" if output_format else ""
     return f"/runs/{run.id}/logs{query}"
 

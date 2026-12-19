@@ -27,6 +27,8 @@ const panel = (over: Partial<Parameters<typeof LogPanel>[0]> = {}) => (
     lines={LINES}
     total={120}
     live={false}
+    logState="archived"
+    terminal
     dropped={0}
     streamLabel={null}
     onClose={() => {}}
@@ -109,5 +111,42 @@ describe("LogPanel", () => {
     expect(screen.getByText("No log output yet.")).toBeInTheDocument()
     rerender(panel({ lines: [], total: 50 }))
     expect(screen.getByText("No lines for this scope.")).toBeInTheDocument()
+  })
+
+  describe("log state on a terminal run", () => {
+    it("says no output for none", () => {
+      render(panel({ lines: [], total: 0, logState: "none" }))
+      expect(screen.getByText("No output.")).toBeInTheDocument()
+    })
+
+    it("says log unavailable for lost", () => {
+      render(panel({ lines: [], total: 0, logState: "lost" }))
+      expect(screen.getByText("Log unavailable.")).toBeInTheDocument()
+    })
+
+    it("shows a truncation banner above the archived lines for partial", () => {
+      render(panel({ logState: "partial" }))
+      expect(screen.getByText("Log truncated: part of the output was lost.")).toBeInTheDocument()
+      expect(screen.getByText("rule solve:")).toBeInTheDocument()
+    })
+
+    it.each(["archiving", "live", null] as const)("shows saving next to the count for %s", (s) => {
+      render(panel({ logState: s }))
+      expect(screen.getByText(/Saving log…/)).toBeInTheDocument()
+      expect(screen.getByText(/2 of 120 lines/)).toBeInTheDocument()
+      expect(screen.getByText("rule solve:")).toBeInTheDocument()
+    })
+
+    it("shows nothing extra once archived", () => {
+      render(panel({ logState: "archived" }))
+      expect(screen.queryByText(/Saving log/)).toBeNull()
+      expect(screen.queryByText(/truncated/)).toBeNull()
+    })
+
+    it("keeps the empty live copy for a run that is not terminal", () => {
+      render(panel({ lines: [], total: 0, logState: null, terminal: false, live: true }))
+      expect(screen.getByText("No log output yet.")).toBeInTheDocument()
+      expect(screen.queryByText(/Saving log/)).toBeNull()
+    })
   })
 })

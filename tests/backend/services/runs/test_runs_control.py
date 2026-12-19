@@ -30,6 +30,7 @@ from pypsa_app.backend.services.runs.compute import resolve
 from pypsa_app.worker.jobs import CARRIER
 from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.jobs import assert_no_archive_log, assert_one_archive_log
 from tests.support.settings import settings_override
 from tests.support.users import editor_access
 
@@ -173,6 +174,7 @@ def test_cancel_and_follow_up_schedules_nothing_when_the_transition_is_lost(
 
     assert response.message == "Run already finished"
     assert _open_stops(run.id) == []
+    assert_no_archive_log(run.id)
 
 
 def test_cancel_and_follow_up_enqueues_the_stop_after_a_won_cancel(
@@ -185,6 +187,7 @@ def test_cancel_and_follow_up_enqueues_the_stop_after_a_won_cancel(
 
     assert _load(run.id).status == RunStatus.CANCELLED
     _assert_one_open_stop(run.id)
+    assert_one_archive_log(run.id)
 
 
 def test_a_repeated_cancel_keeps_one_open_stop(
@@ -481,6 +484,7 @@ def test_cancel_of_an_unclaimed_queued_run_settles_it_and_enqueues_the_stop(
     assert _load(run.id).status == RunStatus.CANCELLED
     assert queue.open_job(db, "run", run.id) is None
     _assert_one_open_stop(run.id)
+    assert_one_archive_log(run.id)
     assert len(outbox_for(db, run.id)) == 1
     assert len(open_callback_jobs(db, run.id)) == 1
 
@@ -504,6 +508,7 @@ def test_cancel_of_a_held_run_only_flags_the_job(
     assert job is not None
     assert job.cancel_requested is True
     assert _open_stops(run.id) == []
+    assert_no_archive_log(run.id)
     outcome = control.cancel_run(db, editor_access(run.project), run)
     assert outcome == control.CancelOutcome(settled=False)
 

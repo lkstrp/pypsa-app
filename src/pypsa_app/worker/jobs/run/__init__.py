@@ -27,13 +27,11 @@ from pypsa_app.worker.jobs._stopping import (
     stop_deferred,
 )
 from pypsa_app.worker.jobs.run._launch import LAUNCH_ATTEMPTS, launch
-from pypsa_app.worker.jobs.run._monitor import TAIL_LIMIT
 from pypsa_app.worker.jobs.run._outcome import PreparationError, WorkflowFailedError
 from pypsa_app.worker.jobs.run._supervise import entry, execute_run
 
 __all__ = [
     "LAUNCH_ATTEMPTS",
-    "TAIL_LIMIT",
     "PreparationError",
     "RunSpec",
     "WorkerStopping",

@@ -4,6 +4,7 @@ reads them."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import uuid
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
@@ -20,9 +21,10 @@ from pypsa_app.backend.services.assistant.turn_actions import (
     cancel_session_run_action,
     session_run_view,
 )
-from pypsa_app.backend.services.runs import storage
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.failures import STATUS_TRACEBACK_MAX_CHARS
 from tests.support.agent_monitors import add_run, add_session
+from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user, editor_access
 
@@ -251,11 +253,30 @@ def test_the_view_tails_the_console_when_asked(
 
     assert _view(run, session, log_lines=3)["log_tail"] == ""
 
-    storage.append_console(run.id, "".join(f"line {i}\n" for i in range(10)))
+    console.append(run.id, "".join(f"line {i}\n" for i in range(10)))
 
     assert _view(run, session)["log_tail"] is None
     tail = _view(run, session, log_lines=3)["log_tail"]
     assert tail.splitlines() == ["line 7", "line 8", "line 9"]
+
+
+def test_the_view_tails_an_evicted_archived_log(
+    engine_db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings_override(mode="server", app={"data_dir": str(tmp_path)})
+    session, project = _setup(engine_db)
+    blob = "".join(f"line {i}\n" for i in range(10)).encode()
+    digest = hashlib.sha256(blob).hexdigest()
+    run = _run(engine_db, session, project, status=RunStatus.COMPLETED)
+    run.log_hash = digest
+    engine_db.commit()
+    for bucket in hub_bucket(monkeypatch):
+        bucket.put_bytes(f"objects/{digest}", blob)
+
+        tail = _view(run, session, log_lines=3)["log_tail"]
+
+    assert tail.splitlines() == ["line 7", "line 8", "line 9"]
+    assert not console.local_path(run.id).parent.exists()
 
 
 def test_the_view_carries_one_jobs_lines_when_asked(
@@ -264,7 +285,7 @@ def test_the_view_carries_one_jobs_lines_when_asked(
     settings_override(mode="server", app={"data_dir": str(tmp_path)})
     session, project = _setup(engine_db)
     run = _run(engine_db, session, project, status=RunStatus.FAILED)
-    storage.append_console(
+    console.append(
         run.id,
         "rule a:\n    jobid: 1\nrule b:\n    jobid: 2\nJob 2: b\nFinished jobid: 1\n",
     )
@@ -283,7 +304,7 @@ def test_the_jobs_lines_are_capped_to_the_last_200(
     settings_override(mode="server", app={"data_dir": str(tmp_path)})
     session, project = _setup(engine_db)
     run = _run(engine_db, session, project, status=RunStatus.FAILED)
-    storage.append_console(run.id, "".join(f"Job 1: step {i}\n" for i in range(250)))
+    console.append(run.id, "".join(f"Job 1: step {i}\n" for i in range(250)))
 
     lines = _view(run, session, job=1)["job_log"].splitlines()
 

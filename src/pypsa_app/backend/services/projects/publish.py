@@ -21,7 +21,7 @@ from sqlalchemy import and_, or_, select, text, true, update
 
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.database import get_engine, new_session
-from pypsa_app.backend.errors import BlobCorruptError, NotFoundError, UnavailableError
+from pypsa_app.backend.errors import BlobCorruptError, NotFoundError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     Job,
@@ -42,11 +42,9 @@ from pypsa_app.backend.schemas.store import (
     UploadPresent,
     UploadRequest,
 )
-from pypsa_app.backend.services.runs import storage
 from pypsa_app.backend.services.runs.compute import fetch_from_sites
 from pypsa_app.backend.services.runs.live import live_run
 from pypsa_app.backend.services.store import snapshots, uploads
-from pypsa_app.backend.services.store.pending import claim_digests
 from pypsa_app.backend.services.store.tier import BlobTier, durable_tier
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir import tree
@@ -59,7 +57,6 @@ from pypsa_app.backend.workdir.paths import (
     workdir_locks_dir,
 )
 from pypsa_app.backend.workflows.profile import retrieved_rows
-from runner import checkpoint
 from runner.plugin.pypsa_app_snapshot import (
     EntryRow,
     FileRow,
@@ -73,12 +70,10 @@ from runner.plugin.pypsa_app_snapshot import (
     Upload,
     fetch_blob,
     fetch_lazy,
-    hash_file,
     load_state,
     materialise,
     publish,
     tier_object,
-    upload_blob,
 )
 from runner.sitetier import tier_root
 
@@ -90,7 +85,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_LOG_CLAIM_TRIES = 3  # uploads of the run log before giving up on the collector
 _LINK_ENTRY = 5  # a walk state entry of a link: inode 0, size, mtime, hash, mode
 
 
@@ -313,33 +307,6 @@ def request_publish(
     queue.enqueue(
         db, "publish", project_id, group_key=f"project:{project_id}", wake=True
     )
-
-
-def store_run_log(run_id: uuid.UUID) -> str | None:
-    """Store the run's console log as a bucket blob and record `Run.log_hash`.
-
-    Returns the digest, None when there is no bucket or no log. Raises on a failed
-    upload, which the caller treats as best effort.
-    """
-    shared = bucket()
-    path = storage.console_log_path(run_id)
-    if shared is None or not path.is_file():
-        return None
-    digest, size = hash_file(path), path.stat().st_size
-    store = HubStore(new_session, shared, uuid.UUID(int=0))
-    for _ in range(_LOG_CLAIM_TRIES):
-        upload_blob(store, digest, size, path)
-        checkpoint("projects.publish.run_log_uploaded")
-        with new_session() as db:
-            # Claim and log_hash share a transaction, so the collector deleted
-            # the blob before it or finds it named.
-            if claim_digests(db, shared, [digest])[digest] == size:
-                db.execute(update(Run).where(Run.id == run_id).values(log_hash=digest))
-                db.commit()
-                return digest
-            db.rollback()
-    msg = f"the collector keeps deleting the log blob {digest}"
-    raise UnavailableError(msg)
 
 
 def publish_project(

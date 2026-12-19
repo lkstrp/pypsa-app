@@ -23,7 +23,8 @@ from pypsa_app.backend.models import (
     RunJobStatus,
     RunStatus,
 )
-from pypsa_app.backend.services.runs import storage
+from pypsa_app.backend.services.runs import console
+from pypsa_app.backend.services.runs.console import _files
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import (
     REASON_BACKEND_UNREACHABLE,
@@ -125,8 +126,10 @@ async def test_walks_queued_running_completed_with_console_and_job_rows(
     assert row.git_dirty is False
     assert row.telemetry_missing is False
 
-    log_text = storage.read_console_tail(run.id, 1 << 20)
+    log_text = console.tail(run.id, 1 << 20)
     assert log_text == "line one\nline two\n"
+    # The exited job's final drain proved the log whole for the archiver.
+    assert _files.is_complete(run.id)
 
     jobs = job_rows(db, run.id)
     assert len(jobs) == 1
@@ -722,7 +725,7 @@ async def test_transient_tail_error_mid_monitor_keeps_polling_no_fail_no_cancel(
     row = db.get(Run, run.id)
     assert row.status is RunStatus.COMPLETED
     assert fake.cancelled == []
-    log_text = storage.read_console_tail(run.id, 1 << 20)
+    log_text = console.tail(run.id, 1 << 20)
     assert "after-retry\n" in log_text
 
 
@@ -748,7 +751,7 @@ async def test_transient_tail_error_on_the_exited_tick_retries_not_abandons(
     row = db.get(Run, run.id)
     assert row.status is RunStatus.COMPLETED
     assert fake.cancelled == []
-    log_text = storage.read_console_tail(run.id, 1 << 20)
+    log_text = console.tail(run.id, 1 << 20)
     assert log_text == "the-full-line\n"
 
 
@@ -839,7 +842,7 @@ async def test_drain_measures_consumed_bytes_not_characters() -> None:
     """
     # Each "é" is 2 UTF-8 bytes, so this is exactly TAIL_LIMIT bytes but only
     # half as many characters.
-    first = "é" * (run_job.TAIL_LIMIT // 2)
+    first = "é" * (console.TAIL_LIMIT // 2)
     second = "tail-remainder"
     backend = _ByteMismatchTailBackend([first, second])
     spec = run_job.RunSpec(
@@ -855,7 +858,7 @@ async def test_drain_measures_consumed_bytes_not_characters() -> None:
         keep=[],
     )
 
-    text, offset = await _monitor._drain(backend, spec, "console", 0)
+    text, offset, _ = await _monitor._drain(backend, spec, "console", 0)
 
     assert text == first + second
     assert backend.calls == 2
@@ -869,7 +872,7 @@ async def test_drain_applies_an_event_line_over_the_tail_limit() -> None:
     workdir, job_id = "/work/project", str(run_id)
     transport = FakeTransport()
     transport.mark_running(workdir, job_id)
-    big = job_info(1, shellcmd="x" * (run_job.TAIL_LIMIT + 1000))
+    big = job_info(1, shellcmd="x" * (console.TAIL_LIMIT + 1000))
     content = jsonl(big, job_started(1))
     events_path = control.control_file(workdir, job_id, control.STREAM_FILES["events"])
     transport.files[str(events_path)] = content.encode()
@@ -887,13 +890,13 @@ async def test_drain_applies_an_event_line_over_the_tail_limit() -> None:
         keep=[],
     )
 
-    text, offset = await _monitor._drain(backend, spec, "events", 0)
+    text, offset, _ = await _monitor._drain(backend, spec, "events", 0)
 
     assert parse_events(text) == [big, job_started(1)]
     assert offset == len(content.encode())
 
 
-async def _drain_console(console: bytes, *, running: bool) -> tuple[str, int]:
+async def _drain_console(output: bytes, *, running: bool) -> tuple[str, int, bool]:
     """`_drain` of a job's console through a real `ShellBackend` on a fake transport."""
     run_id = uuid.uuid4()
     workdir, job_id = "/work/project", str(run_id)
@@ -908,7 +911,7 @@ async def _drain_console(console: bytes, *, running: bool) -> tuple[str, int]:
             str(control.control_file(workdir, job_id, control.EXIT_FILE))
         ] = b"0"
     transport.files[str(control.control_file(workdir, job_id, control.CONSOLE_LOG))] = (
-        console
+        output
     )
     spec = run_job.RunSpec(
         run_id=run_id,
@@ -929,18 +932,18 @@ async def _drain_console(console: bytes, *, running: bool) -> tuple[str, int]:
 
 async def test_drain_reads_an_exited_console_past_a_utf8_boundary_cut() -> None:
     """A character across the chunk boundary shortens that chunk, not the log."""
-    console = b"a" * (run_job.TAIL_LIMIT - 1) + "€".encode() + b"b" * 200_000
+    output = b"a" * (console.TAIL_LIMIT - 1) + "€".encode() + b"b" * 200_000
 
-    text, offset = await _drain_console(console, running=False)
+    text, offset, _ = await _drain_console(output, running=False)
 
-    assert text == console.decode()
-    assert offset == len(console)
+    assert text == output.decode()
+    assert offset == len(output)
 
 
 async def test_drain_of_a_running_console_stops_after_its_chunk_budget() -> None:
     """Steady newline-free output yields the monitor after one bounded drain."""
-    console = b"a" * (run_job.TAIL_LIMIT * (_monitor._LIVE_DRAIN_CHUNKS + 4))
+    output = b"a" * (console.TAIL_LIMIT * (_monitor._LIVE_DRAIN_CHUNKS + 4))
 
-    _, offset = await _drain_console(console, running=True)
+    _, offset, _ = await _drain_console(output, running=True)
 
-    assert offset == run_job.TAIL_LIMIT * _monitor._LIVE_DRAIN_CHUNKS
+    assert offset == console.TAIL_LIMIT * _monitor._LIVE_DRAIN_CHUNKS

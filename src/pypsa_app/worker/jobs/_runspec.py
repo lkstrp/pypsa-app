@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pypsa_app.backend.services.runs.compute import ComputeBackend
+    from pypsa_app.backend.services.runs.console import ConsoleTail
+    from runner import Stream, TailResponse
 
 
 class RunNotFoundError(RuntimeError):
@@ -87,3 +89,14 @@ def _resolve_backend(backend_id: uuid.UUID) -> ComputeBackend:
         msg = f"backend {backend_id} no longer exists"
         raise RunNotFoundError(msg)
     return resolve_backend(backend)
+
+
+def _tail_of(backend: ComputeBackend, spec: RunSpec, stream: Stream) -> ConsoleTail:
+    """Bind the backend's tail to this run and stream."""
+
+    async def tail(offset: int, limit: int) -> TailResponse:
+        return await backend.tail(
+            str(spec.run_id), str(spec.workdir), stream, offset, limit
+        )
+
+    return tail

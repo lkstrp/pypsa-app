@@ -53,6 +53,7 @@ from pypsa_app.backend.models.runs import (
     RunJobCache,
     RunJobCauseClass,
     RunJobStatus,
+    RunLogState,
     RunStatus,
     backend_allowlist,
 )
@@ -112,6 +113,7 @@ __all__ = [
     "RunJobCache",
     "RunJobCauseClass",
     "RunJobStatus",
+    "RunLogState",
     "RunStatus",
     "RuntimeSetting",
     "SnapshotCause",

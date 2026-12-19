@@ -195,6 +195,8 @@ export function ExecutionTab({
               lines={shown}
               total={consoleState.lines.length}
               live={consoleState.live}
+              logState={run.log_state ?? null}
+              terminal={terminal}
               dropped={consoleState.dropped}
               streamLabel={streamLabel}
               pickedJob={selectedJob?.snakemake_job_id ?? null}

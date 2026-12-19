@@ -16,7 +16,7 @@ import type { paths } from "../schema"
 import { api, unwrap } from "../client"
 import { isNotFound } from "../errors"
 import { openStream } from "../stream"
-import type { RunStatus } from "../types"
+import type { RunLogState, RunStatus } from "../types"
 import { adminKeys } from "./admin"
 import { projectFilterQ } from "./projects"
 import { gated, showApiError, type ReadOptions } from "./shared"
@@ -29,7 +29,9 @@ export const runKeys = {
   detail: (id: string | undefined) => ["run", id] as const,
   jobs: (id: string | undefined) => ["run", id, "jobs"] as const,
   config: (id: string | undefined) => ["run", id, "config"] as const,
-  consoleLines: (id: string | undefined) => ["run", id, "console-lines"] as const,
+  // Settling states share one key, so the snapshot refetches once, when the state is final.
+  consoleLines: (id: string | undefined, logState?: RunLogState | null) =>
+    ["run", id, "console-lines", isLogSettling(logState) ? "settling" : logState] as const,
   configDeviations: (id: string | undefined) => ["run", id, "config-deviations"] as const,
 }
 
@@ -40,6 +42,11 @@ export const invalidateRunLists = (qc: QueryClient) => {
 }
 
 const NON_TERMINAL = new Set(["QUEUED", "RUNNING"])
+
+/** The archive job has not yet given the log a final state. */
+export function isLogSettling(logState: RunLogState | null | undefined): boolean {
+  return logState == null || logState === "live" || logState === "archiving"
+}
 
 const runsQuery = (params: RunListParams) =>
   queryOptions({
@@ -106,7 +113,10 @@ export function useRun(id: string | undefined, opts?: ReadOptions) {
     // (`published` false while a proposal is pending), so conflicts show up.
     refetchInterval: (q) => {
       const run = q.state.data
-      return run && (NON_TERMINAL.has(run.status) || run.published === false) ? 5000 : false
+      if (!run) return false
+      // The archive job settles the log state after the run is terminal.
+      const logSettling = !NON_TERMINAL.has(run.status) && isLogSettling(run.log_state)
+      return NON_TERMINAL.has(run.status) || run.published === false || logSettling ? 5000 : false
     },
     ...gated(query, opts),
   })
@@ -182,9 +192,9 @@ export function useRunJobs(id: string | undefined, live: boolean, opts?: ReadOpt
 }
 
 /** A finished run's whole console as server-tagged lines, dropped from the cache on close because it can be large. */
-const runConsoleLinesQuery = (id: string | undefined) =>
+const runConsoleLinesQuery = (id: string | undefined, logState?: RunLogState | null) =>
   queryOptions({
-    queryKey: runKeys.consoleLines(id),
+    queryKey: runKeys.consoleLines(id, logState),
     queryFn: async ({ signal }) =>
       unwrap(
         await api.GET("/api/v1/runs/{run_id}/logs", {
@@ -195,10 +205,16 @@ const runConsoleLinesQuery = (id: string | undefined) =>
     enabled: !!id,
     staleTime: Infinity,
     gcTime: 0,
+    // Keep the run's lines while a log state change swaps the query key.
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
   })
 
-export function useRunConsoleLines(id: string | undefined, enabled: boolean) {
-  const query = runConsoleLinesQuery(id)
+export function useRunConsoleLines(
+  id: string | undefined,
+  enabled: boolean,
+  logState?: RunLogState | null,
+) {
+  const query = runConsoleLinesQuery(id, logState)
   return useQuery({ ...query, enabled: !!id && enabled })
 }
 

@@ -11,7 +11,7 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import DomainError, NotFoundError, UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus
-from pypsa_app.backend.services.runs import storage
+from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.status import (
     TERMINAL_STATUSES,
@@ -146,7 +146,7 @@ def prepare(spec: RunSpec) -> None:
     exclude_app_dir(spec.workdir)
     # A stale log from an earlier attempt must not be appended to, since monitor
     # tails console output from offset 0.
-    storage.console_log_path(spec.run_id).unlink(missing_ok=True)
+    console.reset(spec.run_id)
 
 
 async def launch(
