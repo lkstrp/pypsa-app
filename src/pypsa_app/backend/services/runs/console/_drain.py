@@ -13,6 +13,15 @@ ConsoleTail = Callable[[int, int], Awaitable[TailResponse]]
 """A backend tail bound to one run and stream, called as (offset, limit)."""
 
 
+def _short(consumed: int) -> bool:
+    return consumed <= TAIL_LIMIT - 4
+
+
+def reached_end(chunk: TailResponse, offset: int) -> bool:
+    """Whether `chunk`, read at `offset`, is the exited job's last: nothing follows."""
+    return chunk.exited and _short(chunk.next_offset - offset)
+
+
 async def chunks(
     tail: ConsoleTail, offset: int, *, live_chunks: int | None
 ) -> AsyncIterator[TailResponse]:
@@ -28,7 +37,7 @@ async def chunks(
         yield chunk
         consumed = chunk.next_offset - offset
         offset = chunk.next_offset
-        if consumed <= TAIL_LIMIT - 4 or (
+        if _short(consumed) or (
             live_chunks is not None and not chunk.exited and turn >= live_chunks
         ):
             return
@@ -36,10 +45,15 @@ async def chunks(
 
 async def drain(
     tail: ConsoleTail, offset: int, *, live_chunks: int | None
-) -> tuple[str, int]:
-    """Join the `chunks` from `offset`, returning the text and the next offset."""
+) -> tuple[str, int, bool]:
+    """Join the `chunks` from `offset`.
+
+    Return the text, the next offset and whether the drain `reached_end`.
+    """
     parts: list[str] = []
+    ended = False
     async for chunk in chunks(tail, offset, live_chunks=live_chunks):
         parts.append(chunk.data)
+        ended = reached_end(chunk, offset)
         offset = chunk.next_offset
-    return "".join(parts), offset
+    return "".join(parts), offset, ended

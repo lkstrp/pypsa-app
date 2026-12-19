@@ -17,7 +17,11 @@ from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.models.runs import FINAL_LOG_STATES
 from pypsa_app.backend.services.projects.publish import HubStore
 from pypsa_app.backend.services.runs.console import _files
-from pypsa_app.backend.services.runs.console._drain import ConsoleTail, chunks
+from pypsa_app.backend.services.runs.console._drain import (
+    ConsoleTail,
+    chunks,
+    reached_end,
+)
 from pypsa_app.backend.services.store.pending import claim_digests
 from runner import checkpoint
 from runner.plugin.pypsa_app_snapshot import hash_file, upload_blob
@@ -47,21 +51,20 @@ async def archive(
         return True
     started_at, completed_at = started
 
-    drained = await _drain(
+    settled = await _drain(
         run_id, tail, in_window=completed_at is None or utcnow() - completed_at < window
     )
-    if drained is None:
+    if not settled:
         return False
-    degraded, missing = drained
-    # Kept across an upload failure, so the retry still knows the log is partial.
-    _files.mark_incomplete(run_id, incomplete=degraded)
+    # Only a drain that read the exited job's last chunk proves the log whole.
+    complete = _files.is_complete(run_id)
 
     size = _files.size(run_id)
     if size == 0:
         # A started run with nothing kept lost its output, an unstarted one had none.
         final = (
             RunLogState.LOST
-            if (degraded or missing) and started_at is not None
+            if not complete and started_at is not None
             else RunLogState.NONE
         )
         await asyncio.to_thread(_finish, run_id, final, None)
@@ -69,10 +72,9 @@ async def archive(
         return True
     shared = bucket()
     if shared is None:
-        _files.mark_incomplete(run_id, incomplete=False)
         await asyncio.to_thread(_finish, run_id, RunLogState.LOCAL, None)
         return True
-    final = RunLogState.PARTIAL if degraded else RunLogState.ARCHIVED
+    final = RunLogState.ARCHIVED if complete else RunLogState.PARTIAL
     digest = await asyncio.to_thread(_upload_and_claim, run_id, final)
     logger.info("Run %s: console log archived as %s (%s)", run_id, digest, final)
     _files.delete(run_id)
@@ -81,38 +83,31 @@ async def archive(
 
 async def _drain(
     run_id: uuid.UUID, tail: ConsoleTail | None, *, in_window: bool
-) -> tuple[bool, bool] | None:
+) -> bool:
     """Append the backend's remaining output to the local log.
 
-    Return (degraded, missing): whether the log stops short of the output and
-    whether the backend job is gone. None to retry later, with the local log
-    marked incomplete when this attempt stopped mid-drain.
+    Marks the log complete on the exited job's last chunk. False to retry later:
+    the backend is unavailable or its job still running inside the window. Past
+    the window, and with the backend gone, the log stays as far as it got.
     """
-    # An earlier attempt that stopped mid-drain left the local log a prefix.
-    earlier = _files.is_incomplete(run_id)
-    if tail is None:
-        return earlier, True
-    read_any, stopped = False, False
+    if tail is None or _files.is_complete(run_id):
+        return True
+    offset = _files.cursor(run_id)
     try:
         # Append chunk by chunk: memory stays flat and a later failure keeps them.
-        async for chunk in chunks(
-            tail, _files.cursor(run_id), live_chunks=_LIVE_CHUNKS
-        ):
-            # A job still running (a stop job retrying) may write more.
-            read_any, stopped = True, not chunk.exited
-            _files.append(run_id, chunk.data, cursor=chunk.next_offset)
-    except UnavailableError:
-        stopped = True
+        async for chunk in chunks(tail, offset, live_chunks=_LIVE_CHUNKS):
+            # A job still running (a stop job retrying) may write more, so only an
+            # exited job's short chunk ends the output.
+            last = reached_end(chunk, offset)
+            offset = chunk.next_offset
+            _files.append(run_id, chunk.data, cursor=offset, complete=last)
+            if last:
+                return True
     except NotFoundError:
-        # A chunk before it came back full, so more output was pending.
-        return earlier or read_any, True
-    if not stopped:
-        return False, False
-    if not in_window:
-        return True, False
-    if read_any:
-        _files.mark_incomplete(run_id, incomplete=True)
-    return None
+        return True
+    except UnavailableError:
+        pass
+    return not in_window
 
 
 def _begin(run_id: uuid.UUID) -> tuple[datetime | None, datetime | None] | None:

@@ -39,7 +39,7 @@ _LIVE_DRAIN_CHUNKS = 16
 
 async def _drain(
     backend: ComputeBackend, spec: RunSpec, stream: Stream, offset: int
-) -> tuple[str, int]:
+) -> tuple[str, int, bool]:
     """Drain `stream` from `offset`, a running job at most `_LIVE_DRAIN_CHUNKS`."""
     return await console.drain(
         _tail_of(backend, spec, stream), offset, live_chunks=_LIVE_DRAIN_CHUNKS
@@ -117,14 +117,20 @@ async def monitor(
             if status.state == "exited":
                 # Stamped before the drains, so a drain retry never moves it later.
                 _commit_stop(spec, timing)
-            console_text, console_offset = await _drain(
+            console_text, console_offset, console_ended = await _drain(
                 backend, spec, "console", console_offset
             )
-            if console_text:
-                console.append(spec.run_id, console_text, cursor=console_offset)
+            if console_text or console_ended:
+                # The final drain marks the log whole, so the archiver skips the tail.
+                console.append(
+                    spec.run_id,
+                    console_text,
+                    cursor=console_offset,
+                    complete=console_ended,
+                )
             events_text = ""
             if not events_stopped:
-                events_text, events_offset = await _drain(
+                events_text, events_offset, _ = await _drain(
                     backend, spec, "events", events_offset
                 )
         except UnavailableError as exc:

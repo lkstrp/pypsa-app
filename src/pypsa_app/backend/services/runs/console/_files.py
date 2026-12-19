@@ -17,8 +17,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _CONSOLE_LOG_NAME = "stdout.log"
-# Present while the local log is a prefix of output the backend still holds.
-_INCOMPLETE_NAME = "stdout.incomplete"
+# Present once a drain read the exited job's last chunk: the local log is whole.
+_COMPLETE_NAME = "stdout.complete"
 # The backend offset the local log reaches. It differs from the file size once the
 # backend replaced invalid UTF-8, which re-encodes to more bytes.
 _CURSOR_NAME = "stdout.offset"
@@ -34,11 +34,14 @@ def log_path(run_id: uuid.UUID) -> Path:
     return run_dir(run_id) / _CONSOLE_LOG_NAME
 
 
-def append(run_id: uuid.UUID, text: str, *, cursor: int | None = None) -> int:
+def append(
+    run_id: uuid.UUID, text: str, *, cursor: int | None = None, complete: bool = False
+) -> int:
     """Append ``text`` to the run's console log.
 
     Creates the directory on first write and returns the file's new size in bytes.
-    With ``cursor``, also records the backend offset the log now reaches.
+    With ``cursor``, also records the backend offset the log now reaches. With
+    ``complete``, ``text`` ends the backend's output, recorded last of all.
     """
     path = log_path(run_id)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -51,6 +54,8 @@ def append(run_id: uuid.UUID, text: str, *, cursor: int | None = None) -> int:
         tmp = marker.with_suffix(".tmp")
         tmp.write_text(str(cursor))
         tmp.replace(marker)
+    if complete:
+        (run_dir(run_id) / _COMPLETE_NAME).touch()
     return new_size
 
 
@@ -106,26 +111,16 @@ def tail_of(path: Path, max_bytes: int) -> str | None:
     return after if newline else text
 
 
-def mark_incomplete(run_id: uuid.UUID, *, incomplete: bool) -> None:
-    """Record whether the local log stops short of the backend's output."""
-    marker = run_dir(run_id) / _INCOMPLETE_NAME
-    if incomplete:
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.touch()
-    else:
-        marker.unlink(missing_ok=True)
-
-
-def is_incomplete(run_id: uuid.UUID) -> bool:
-    """Whether an earlier drain stopped before the end of the backend's output."""
-    return (run_dir(run_id) / _INCOMPLETE_NAME).exists()
+def is_complete(run_id: uuid.UUID) -> bool:
+    """Whether a drain read the end of the backend's output into the local log."""
+    return (run_dir(run_id) / _COMPLETE_NAME).exists()
 
 
 def reset(run_id: uuid.UUID) -> None:
     """Unlink the local console log and its markers. A no-op when absent."""
     log_path(run_id).unlink(missing_ok=True)
     (run_dir(run_id) / _CURSOR_NAME).unlink(missing_ok=True)
-    mark_incomplete(run_id, incomplete=False)
+    (run_dir(run_id) / _COMPLETE_NAME).unlink(missing_ok=True)
 
 
 def delete(run_id: uuid.UUID) -> None:

@@ -90,19 +90,31 @@ async def test_the_drain_continues_from_the_local_file(
     assert _exists(bucket, run.log_hash)
 
 
-async def test_a_backend_gone_archives_the_local_file(
+async def test_a_backend_gone_archives_the_local_file_as_partial(
     db: Session, bucket: Bucket
 ) -> None:
+    # Nothing shows the local log reached the end, so it may be a prefix.
     run = _run(db)
     console.append(run.id, "kept\n")
 
     await console.archive(run.id, FakeTail(raises=NotFoundError("gone")), window=WINDOW)
-    assert _reload(db, run).log_state is RunLogState.ARCHIVED
+    assert _reload(db, run).log_state is RunLogState.PARTIAL
 
     other = _run(db)
     console.append(other.id, "no backend\n")
     await console.archive(other.id, None, window=WINDOW)
-    assert _reload(db, other).log_state is RunLogState.ARCHIVED
+    assert _reload(db, other).log_state is RunLogState.PARTIAL
+
+
+async def test_a_log_the_monitor_drained_to_the_end_is_archived_without_a_tail(
+    db: Session, bucket: Bucket
+) -> None:
+    run = _run(db)
+    console.append(run.id, "whole\n", cursor=6, complete=True)
+
+    await console.archive(run.id, None, window=WINDOW)
+
+    assert _reload(db, run).log_state is RunLogState.ARCHIVED
 
 
 async def test_unavailable_past_the_window_archives_a_partial_log(
