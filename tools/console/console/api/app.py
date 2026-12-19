@@ -39,7 +39,12 @@ from console.api.schemas import (
     SpanNode,
     Turn,
 )
-from console.api.sessions import get_session, list_sessions, parse_app_datetime
+from console.api.sessions import (
+    get_session,
+    list_sessions,
+    models_text,
+    parse_app_datetime,
+)
 from console.api.turns import build_tree, build_turns, span_detail
 from console.client import AppClient, AppError, TokenTotals
 from console.evals.outcome import StudySnapshot
@@ -178,7 +183,7 @@ def _new_session_row(app_row: dict[str, Any]) -> SessionRow:
     return SessionRow(
         id=str(app_row["id"]),
         name=app_row.get("name"),
-        model=app_row.get("model"),
+        models=models_text(app_row),
         project_id=app_row.get("project_id"),
         created_at=parse_app_datetime(app_row.get("created_at")),
         updated_at=updated_at,
@@ -261,7 +266,7 @@ def _add_acting_routes(router: APIRouter, config: ConsoleConfig) -> None:
             app_row = await client.create_session(
                 body.project_id,
                 body.name,
-                model=body.model,
+                model_overrides=body.model_overrides,
                 instructions=body.instructions,
             )
         return _new_session_row(app_row)
@@ -409,7 +414,9 @@ def _add_proxy_routes(router: APIRouter) -> None:
         async with _proxy_errors():
             version = await request.app.state.client.version()
         return ModelsResponse(
-            agent=str(version["agent"]), models=version["agent_models"]
+            agent=str(version["agent"]),
+            node_models=version["node_models"],
+            agent_models=version["agent_models"],
         )
 
 

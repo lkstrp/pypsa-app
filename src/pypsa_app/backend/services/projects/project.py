@@ -19,7 +19,6 @@ from pypsa_app.backend.models import (
     Run,
     User,
 )
-from pypsa_app.backend.schemas.agent import AgentSessionSummary
 from pypsa_app.backend.schemas.models import ModelListResponse, ModelSummary
 from pypsa_app.backend.schemas.project import (
     ProjectContentsResponse,
@@ -45,19 +44,27 @@ from pypsa_app.backend.workdir.paths import (
 
 if TYPE_CHECKING:
     import uuid
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from sqlalchemy import CursorResult
     from sqlalchemy.orm import Session
+
+    from pypsa_app.backend.schemas.agent import AgentSessionSummary
 
 
 logger = logging.getLogger(__name__)
 
 
 def project_contents_response(
-    db: Session, project: Project, user: User
+    db: Session,
+    project: Project,
+    user: User,
+    summarise: Callable[[Sequence[AgentSession]], list[AgentSessionSummary]],
 ) -> ProjectContentsResponse:
     """Everything attached to a project, with report network links, newest first.
+
+    `summarise` turns the caller's sessions into their listing rows.
 
     Sessions are ``user``'s own: assistant chats are private to their creator.
     Other users' chats are only counted, since a delete takes them too.
@@ -94,7 +101,7 @@ def project_contents_response(
             )
             for r in reports
         ],
-        sessions=[AgentSessionSummary.model_validate(s) for s in sessions],
+        sessions=summarise(sessions),
         other_session_count=other_session_count or 0,
     )
 

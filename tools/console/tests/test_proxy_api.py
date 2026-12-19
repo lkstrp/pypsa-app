@@ -250,12 +250,17 @@ async def test_models_route_reflects_fake_data(
 ) -> None:
     _app, http_client, fake = console_app
     fake.agent_state = "ready"
+    fake.node_models = {"chat": "model-a"}
     fake.agent_models = ["model-a", "model-b"]
 
     response = await http_client.get("/api/models")
 
     assert response.status_code == httpx.codes.OK
-    assert response.json() == {"agent": "ready", "models": ["model-a", "model-b"]}
+    assert response.json() == {
+        "agent": "ready",
+        "node_models": {"chat": "model-a"},
+        "agent_models": ["model-a", "model-b"],
+    }
 
 
 async def test_projects_route_502s_when_app_unreachable(

@@ -148,7 +148,7 @@ def test_connection_test_never_probes_an_unlisted_starred_default(
     local_app: TestClient, endpoint: FakeEndpoint
 ) -> None:
     with new_session() as db:
-        seed_agent_models(db, "gone", default="gone")
+        seed_agent_models(db, "gone")
     endpoint.models = TWO_MODELS
     endpoint.probes = {"alpha": "refused"}
     calls = endpoint.calls
@@ -246,7 +246,7 @@ def test_put_with_a_new_key_reprobes_the_starred_default(
     env_app: TestClient, endpoint: FakeEndpoint
 ) -> None:
     with new_session() as db:
-        seed_agent_models(db, "gone", default="gone")
+        seed_agent_models(db, "gone")
     endpoint.models = TWO_MODELS
     calls = endpoint.calls
 
@@ -266,7 +266,7 @@ def test_put_with_a_new_key_still_saves_when_the_reprobe_is_refused(
     env_app: TestClient, endpoint: FakeEndpoint
 ) -> None:
     with new_session() as db:
-        seed_agent_models(db, "gone", default="gone")
+        seed_agent_models(db, "gone")
     endpoint.models = TWO_MODELS
     endpoint.probes = {"gone": "no access"}
 
@@ -285,7 +285,7 @@ def test_put_without_a_key_change_still_reprobes_the_default(
 ) -> None:
     env_app.put(f"{API}/settings/agent-llm", json={"api_key": "sk-same"})
     with new_session() as db:
-        seed_agent_models(db, "gone", default="gone")
+        seed_agent_models(db, "gone")
     endpoint.models = TWO_MODELS
     calls = endpoint.calls
 
@@ -312,7 +312,7 @@ def test_put_with_a_new_base_url_and_key_wipes_rows_and_does_not_probe(
     local_app: TestClient, endpoint: FakeEndpoint
 ) -> None:
     with new_session() as db:
-        seed_agent_models(db, "gone", default="gone")
+        seed_agent_models(db, "gone")
     endpoint.models = []
     calls = endpoint.calls
 

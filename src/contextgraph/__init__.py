@@ -10,7 +10,8 @@ Node. A base context that works like a function. It `accepts` fields, may `write
   keys its tools record, and has an optional `report` shape, which marks that it may
   end a side branch. Kind is interactive (model with the user), autonomous (model
   alone) or job (code, no model, `run` is an opaque reference to its code the engine
-  never calls).
+  never calls). An interactive or autonomous node has a `tier` (fast, standard or
+  frontier), the capability of model it asks for, standard by default.
 Entry. A node mark. A session starts at an entry the caller names.
 Edge. Declared on the source by target id. `next` is a handover: the step closes and
   the next node gets exactly the fields it accepts, nothing comes back. `spawn` is a
@@ -18,11 +19,12 @@ Edge. Declared on the source by target id. `next` is a handover: the step closes
   of the shape the edge declares, from whichever node ends the called branch. A call
   is blocking (the caller's `next` waits) or not. A condition is a function
   `(StepView, Facts)`, and the edge is available only while it holds.
-Step. A node plus the context passed to it, with its own thread. It knows what it
-  received, the values its own tools recorded under its node's `writes` keys, and
-  its calls: per callee node id, the newest call's outcome (pending, done, failed or
-  cancelled) and, when done, the report fields. The same node can get several steps.
-  Steps are never reopened, and a loop starts a fresh step with only its handover.
+Step. A node plus the context passed to it, with its own thread, which lives in the
+  engine's thread store, not in the state. It knows what it received, the values its
+  own tools recorded under its node's `writes` keys, and its calls: per callee node
+  id, the newest call's outcome (pending, done, failed or cancelled) and, when done,
+  the report fields. The same node can get several steps. Steps are never reopened,
+  and a loop starts a fresh step with only its handover.
 Branch. A chain of steps joined by `next`. The main branch only visits interactive
   nodes and never finishes. A side branch starts at a spawn, has no depth limit (it
   can spawn more) and ends with exactly one report.
@@ -51,6 +53,7 @@ from contextgraph.nodes import (
     Node,
     NodeKind,
     Spawn,
+    Tier,
 )
 from contextgraph.session import Available, Engine, Session
 from contextgraph.state import (
@@ -65,6 +68,7 @@ from contextgraph.state import (
     WaitFor,
 )
 from contextgraph.store import InMemoryStore, SessionStore
+from contextgraph.threads import InMemoryThreads, ThreadStore
 from contextgraph.view import CallStatus, CallView, StepView
 
 __all__ = [
@@ -82,6 +86,7 @@ __all__ = [
     "GraphError",
     "Handle",
     "InMemoryStore",
+    "InMemoryThreads",
     "Interactive",
     "Job",
     "Next",
@@ -100,6 +105,8 @@ __all__ = [
     "Step",
     "StepStatus",
     "StepView",
+    "ThreadStore",
+    "Tier",
     "Via",
     "Violation",
     "WaitFor",

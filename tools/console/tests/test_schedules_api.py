@@ -46,7 +46,7 @@ async def h(tmp_path: Path) -> AsyncIterator[Harness]:
     batches = BatchStore(db)
     schedules = ScheduleStore(db)
     starter = FakeStarter()
-    client = VersionClient({"version": "1.0+gabc", "agent_models": ["m"]})
+    client = VersionClient({"version": "1.0+gabc", "node_models": {"chat": "m"}})
     app = create_app(
         config,
         batches=batches,
@@ -202,7 +202,7 @@ async def test_branches_join_each_leaf_to_its_row(h: Harness) -> None:
                 "batch": "b1",
                 "kind": "study",
                 "key": "p",
-                "assistant_model": "m",
+                "assistant_models": {"chat": "m"},
                 "session_id": "11111111-1111-1111-1111-111111111111",
                 "project_id": None,
                 "status": "complete",
@@ -253,7 +253,7 @@ async def test_branches_return_a_leaf_rows_error(h: Harness) -> None:
                 "batch": "b1",
                 "kind": "study",
                 "key": "p",
-                "assistant_model": "m",
+                "assistant_models": {"chat": "m"},
                 "session_id": None,
                 "project_id": None,
                 "status": "infra",
@@ -301,7 +301,7 @@ async def test_the_digest_is_built_from_the_stored_rows(h: Harness) -> None:
                 "batch": "b1",
                 "kind": "study",
                 "key": "p",
-                "assistant_model": "m",
+                "assistant_models": {"chat": "m"},
                 "session_id": None,
                 "project_id": None,
                 "status": "complete",
@@ -354,7 +354,7 @@ def _aa_outcome(index: int, *, passed: bool, batch: str = "aa") -> Outcome:
             "batch": batch,
             "kind": "study",
             "key": "p",
-            "assistant_model": "m",
+            "assistant_models": {"chat": "m"},
             "session_id": None,
             "project_id": None,
             "status": "complete",

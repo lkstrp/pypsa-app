@@ -270,7 +270,7 @@ def _outcome_of(found: TrialRow, name: str, batch: str, trial: _Trial) -> Outcom
         trial_key=trial.key,
         trial_index=trial.index,
         key=trial.persona.key,
-        assistant_model=None,
+        assistant_models=None,
         session_id=None,
         project_id=None,
         status=_STATUS.validate_python(found.status),
@@ -373,6 +373,16 @@ async def _run_branches(
     return outcomes
 
 
+def _model_drift(seen: dict[str, str], pinned: dict[str, str]) -> str | None:
+    """Return a message naming the first node whose model differs, else None."""
+    for node in sorted(seen):
+        if node in pinned and seen[node] != pinned[node]:
+            return (
+                f"{node} model {seen[node]} differs from the manifest's {pinned[node]}"
+            )
+    return None
+
+
 async def _finish(
     interview: BaseInterview,
     outcome: Outcome,
@@ -390,16 +400,11 @@ async def _finish(
     key = trial_key(trial.persona, pins, trial.index, path) if path else trial.key
     outcome.trial_key = key
     outcome.trial_index = trial.index
-    if (
-        outcome.status != "infra"
-        and outcome.assistant_model is not None
-        and outcome.assistant_model != pins.assistant_model
-    ):
-        outcome.status = "infra"
-        outcome.error = (
-            f"assistant model {outcome.assistant_model} differs from the "
-            f"manifest's {pins.assistant_model}"
-        )
+    if outcome.status != "infra" and outcome.assistant_models is not None:
+        drift = _model_drift(outcome.assistant_models, pins.assistant_models)
+        if drift:
+            outcome.status = "infra"
+            outcome.error = drift
     fidelity = None
     try:
         fidelity = await _persist(interview, outcome, plan)
@@ -528,7 +533,7 @@ async def drive(  # noqa: PLR0913 - the batch's fixed inputs and steps
         pins = resolve_pins(version, config)
         plan.watch.pinned = commit_from_version(version.get("version"))
         manifest.app_commit = pins.app_commit
-        manifest.assistant_model = pins.assistant_model
+        manifest.assistant_models = pins.assistant_models
         manifest.sim_model = pins.sim_model
         manifest.judge_model = pins.judge_model
         manifest.console_version = pins.console_version

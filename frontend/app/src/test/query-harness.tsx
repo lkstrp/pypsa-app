@@ -130,6 +130,7 @@ export const VERSION: components["schemas"]["VersionResponse"] = {
   auth_enabled: true,
   runs_enabled: false,
   agent: "ready" as const,
+  node_models: {},
   agent_models: [],
   local_files: false,
   feedback_enabled: true,

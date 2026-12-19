@@ -195,7 +195,7 @@ describe("Chat sessions in the palette", () => {
         {
           id: "s1",
           name: "Grid tweaks",
-          model: null,
+          node_models: {},
           project_id: "p1",
           updated_at: "2026-01-01T00:00:00Z",
         },
@@ -254,7 +254,7 @@ const setupScoped = (extra?: ReactNode) => {
       {
         id: "sa",
         name: "Alpha chat",
-        model: null,
+        node_models: {},
         project_id: "A",
         updated_at: "2026-01-01T00:00:00Z",
       },

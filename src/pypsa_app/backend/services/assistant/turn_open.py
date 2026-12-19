@@ -27,6 +27,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.agent import TurnStartedResponse
 from pypsa_app.backend.services.access.policy import require
+from pypsa_app.backend.services.assistant.graph import current_step
 from pypsa_app.backend.services.assistant.titles import derive_title
 from pypsa_app.backend.services.assistant.versions import last_prompt, last_reply
 from pypsa_app.backend.services.llm import agent_capability
@@ -58,6 +59,7 @@ def _queue_reply(
     reply = AgentMessage(
         id=message_id,
         session_id=session.id,
+        step_id=current_step(db, session.id),
         prompt_id=prompt_id,
         role="assistant",
         parts={},
@@ -151,6 +153,7 @@ def open_interactive_turn(
         parts.append({"type": "text", "text": content})
     prompt_row = AgentMessage(
         session_id=session.id,
+        step_id=current_step(db, session.id),
         role="user",
         parts={"version": 1, "parts": parts},
         context=context.model_dump() if context is not None else None,
@@ -206,13 +209,15 @@ def copy_thread_message(
     *,
     message_id: uuid.UUID,
     session_id: uuid.UUID,
+    step_id: str,
     prompt_id: uuid.UUID | None,
     remap: Callable[[Any], Any],
 ) -> AgentMessage:
-    """``old`` as an active row of a fork's thread, ``remap`` applied to its JSON."""
+    """``old`` as an active row of a fork's step, ``remap`` applied to its JSON."""
     return AgentMessage(
         id=message_id,
         session_id=session_id,
+        step_id=step_id,
         role=old.role,
         prompt_id=prompt_id,
         active=True,

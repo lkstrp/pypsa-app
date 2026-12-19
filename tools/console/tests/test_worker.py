@@ -613,7 +613,7 @@ def test_manifest_is_pinned_from_the_version_endpoint() -> None:
 
     manifest = _manifest("pin")
     assert manifest.app_commit == "1a2b3c4"
-    assert manifest.assistant_model == "gpt-test"
+    assert manifest.assistant_models == {"chat": "gpt-test"}
     assert manifest.sim_model
     assert manifest.judge_model == manifest.sim_model
     assert manifest.console_version
@@ -622,24 +622,24 @@ def test_manifest_is_pinned_from_the_version_endpoint() -> None:
 
 def test_a_session_on_another_model_is_recorded_infra() -> None:
     fake = FakeApp()
-    fake.session_model = "drifted"
+    fake.session_models = {"chat": "drifted"}
     _run_chat(fake)
 
     [outcome] = _outcomes("pin").values()
     assert outcome.status == "infra"
-    assert outcome.error == (
-        "assistant model drifted differs from the manifest's gpt-test"
-    )
+    assert outcome.error == ("chat model drifted differs from the manifest's gpt-test")
     assert outcome.passed is None
     assert outcome.trial_key
 
 
 def test_the_configured_assistant_model_is_pinned_and_asked_for() -> None:
     fake = FakeApp()
-    config = _config().model_copy(update={"assistant_model": "other"})
+    config = _config().model_copy(update={"node_models": {"chat": "other"}})
     _run_chat(fake, config=config)
 
-    assert _manifest("pin").assistant_model == "other"
+    assert _manifest("pin").assistant_models == {"chat": "other"}
+    [outcome] = _outcomes("pin").values()
+    assert outcome.assistant_models == {"chat": "other"}
 
 
 def test_trials_run_each_persona_n_times_under_distinct_names() -> None:

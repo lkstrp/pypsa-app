@@ -74,6 +74,14 @@ def _holds_handle(annotation: object) -> bool:
     )
 
 
+class Tier(StrEnum):
+    """How capable a model an interactive or autonomous node asks for."""
+
+    FAST = "fast"
+    STANDARD = "standard"
+    FRONTIER = "frontier"
+
+
 class NodeKind(StrEnum):
     INTERACTIVE = "interactive"
     AUTONOMOUS = "autonomous"
@@ -193,12 +201,14 @@ class Interactive(Node):
     """A model working together with the user."""
 
     kind: ClassVar[NodeKind] = NodeKind.INTERACTIVE
+    tier: Tier = Tier.STANDARD
 
 
 class Autonomous(Node):
     """A model working alone."""
 
     kind: ClassVar[NodeKind] = NodeKind.AUTONOMOUS
+    tier: Tier = Tier.STANDARD
 
 
 class Job(Node):

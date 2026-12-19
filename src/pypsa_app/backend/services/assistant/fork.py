@@ -26,6 +26,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.agent_fork import AgentSessionForkResponse
 from pypsa_app.backend.services.access.policy import require
+from pypsa_app.backend.services.assistant.graph import start_document
 from pypsa_app.backend.services.assistant.session_view import session_view
 from pypsa_app.backend.services.assistant.turn_open import (
     copy_thread_message,
@@ -141,17 +142,19 @@ def fork_session(
             parent_message_id=target.id,
             name=session.name,
             title_source=session.title_source,
-            model=session.model,
             skills=list(session.skills),
+            model_overrides=dict(session.model_overrides),
         )
         db.add(branch)
         db.flush()
+        step_id = start_document(db, new_session_id)
         for old in kept:
             db.add(
                 copy_thread_message(
                     old,
                     message_id=new_ids[old.id],
                     session_id=new_session_id,
+                    step_id=step_id,
                     prompt_id=new_ids[old.prompt_id] if old.prompt_id else None,
                     remap=id_map.remap,
                 )

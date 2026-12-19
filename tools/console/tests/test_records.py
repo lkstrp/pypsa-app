@@ -53,7 +53,7 @@ def _full_outcome() -> Outcome:
         "topic": "wind",
         "country": "FR",
         "seeded": True,
-        "assistant_model": "model-a",
+        "assistant_models": {"chat": "model-a"},
         "session_id": uuid4(),
         "project_id": uuid4(),
         "report_ids": ["r1", "r2"],

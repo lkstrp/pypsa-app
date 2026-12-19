@@ -3,7 +3,7 @@
 `TREE` is the packaged tree, loaded eagerly so a malformed tree fails at import.
 A file that breaks a rule raises `TreeError` naming the file and the rule.
 
-Layout under the root: `primary.md` (required), `families/<id>.md` with an
+Layout under the root: `families/<id>.md` with an
 optional `<id>.off.md`, `subagents/<name>.md`, `skills/<name>/SKILL.md` and
 `fragments/<name>.md`.
 """
@@ -18,16 +18,13 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ValidationError
 
+from pypsa_app.backend.errors import TreeError
 from pypsa_app.backend.schemas.agent import LOAD_TOOL_NAME, SKILL_NAMES
 
 # A subagent config's request budget when its frontmatter names none.
 DEFAULT_REQUEST_LIMIT = 12
 
 CONTEXT_ROOT = Path(__file__).parent / "context"
-
-
-class TreeError(Exception):
-    """An instruction tree failed to load or was queried by an unknown name."""
 
 
 class SubagentSpec(BaseModel, frozen=True):
@@ -54,7 +51,6 @@ class SkillSpec(BaseModel, frozen=True):
 class Tree:
     """The whole parsed and validated instruction tree."""
 
-    primary: str
     families: Mapping[str, str]
     family_offs: Mapping[str, str]
     subagent_specs: Mapping[str, SubagentSpec]
@@ -259,12 +255,6 @@ def load_tree(root: Path) -> Tree:
 
     Raises `TreeError` on the first rule the tree breaks.
     """
-    primary_path = root / "primary.md"
-    if not primary_path.is_file():
-        msg = f"{primary_path}: missing primary.md"
-        raise TreeError(msg)
-    primary = primary_path.read_text(encoding="utf-8").strip()
-
     families, family_offs = _load_families(root / "families")
 
     subagents: dict[str, SubagentSpec] = {}
@@ -287,7 +277,6 @@ def load_tree(root: Path) -> Tree:
     skills = [_load_skill(skill_dir) for skill_dir in skill_dirs]
 
     return Tree(
-        primary=primary,
         families=MappingProxyType(families),
         family_offs=MappingProxyType(family_offs),
         subagent_specs=MappingProxyType(subagents),

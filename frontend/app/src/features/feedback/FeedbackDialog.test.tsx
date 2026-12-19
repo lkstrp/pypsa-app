@@ -102,7 +102,7 @@ function renderDialog(
 const VIEW: AgentSessionView = {
   id: SESSION,
   name: "Chat",
-  model: "test-model",
+  node_models: {},
   project_id: "p1",
   created_at: "2025-01-01T00:00:00Z",
   updated_at: "2025-01-01T00:00:00Z",
@@ -129,7 +129,7 @@ function withSession() {
     {
       id: SESSION,
       name: "Chat",
-      model: "m",
+      node_models: {},
       project_id: "p1",
       updated_at: "2025-01-01T00:00:00Z",
     },
@@ -719,7 +719,7 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     const body = await postedBody()
     expect(body.diagnostics.snapshot).toMatchObject({
       version: 1,
-      model: "test-model",
+      node_models: {},
       messages: [
         {
           role: "user",

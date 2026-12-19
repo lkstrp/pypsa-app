@@ -51,7 +51,6 @@ class AgentModelEntry(BaseModel):
     id: str
     context_length: int | None
     enabled: bool
-    default: bool
     # False on an enabled row the endpoint's model list does not return.
     available: bool
     probe_status: Literal["ok", "refused"] | None
@@ -66,7 +65,7 @@ class AgentBootstrapRefusal(BaseModel):
 
 class AgentModelsResponse(BaseModel):
     models: list[AgentModelEntry]
-    # Set while the first-contact probe was refused and no default exists.
+    # Set while the first-contact probe was refused and the catalogue is empty.
     bootstrap_refusal: AgentBootstrapRefusal | None
     error: str | None
 
@@ -75,7 +74,6 @@ class AgentModelUpdate(BaseModel):
     # The id travels in the body, since provider ids contain slashes.
     id: str
     enabled: bool | None = None
-    default: bool | None = None
 
 
 class SettingField(BaseModel):

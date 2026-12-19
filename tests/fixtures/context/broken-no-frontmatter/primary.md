@@ -1,1 +1,0 @@
-Valid primary prose.

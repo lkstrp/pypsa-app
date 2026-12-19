@@ -2,6 +2,8 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from contextgraph import Tier
+
 
 class AgentSettings(BaseModel):
     """The assistant: LLM endpoint, limits and subagent models."""
@@ -78,4 +80,15 @@ class AgentSettings(BaseModel):
             "Checked at boot."
         ),
         json_schema_extra={"scope": "server", "editable": "live", "category": "Agent"},
+    )
+
+    model_tiers: dict[Tier, str] = Field(
+        default_factory=dict,
+        description=(
+            "Model id per tier (fast, standard, frontier), as JSON. Each node "
+            "runs on the model its tier maps to; an unmapped tier uses the first "
+            "model in the catalogue. Each id must be in the model catalogue, "
+            "checked at boot."
+        ),
+        json_schema_extra={"scope": "both", "editable": "live", "category": "Agent"},
     )

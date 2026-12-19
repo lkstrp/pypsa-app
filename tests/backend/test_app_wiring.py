@@ -278,7 +278,7 @@ def test_version_agent_flags_flip_after_a_settings_put(
 
     before = client.get(VERSION_PATH).json()
     assert before["agent"] == "unconfigured"
-    assert before["agent_models"] == []
+    assert before["node_models"] == {}
 
     put_res = client.put(
         AGENT_LLM_PATH, json={"api_key": "sk-test", "base_url": fakellm_endpoint.url}
@@ -287,7 +287,7 @@ def test_version_agent_flags_flip_after_a_settings_put(
 
     after = client.get(VERSION_PATH).json()
     assert after["agent"] == "ready"
-    assert after["agent_models"] == ["gpt-4o"]
+    assert after["node_models"]["chat"] == "gpt-4o"
 
 
 def test_version_reports_agent_state_in_server_mode(
@@ -304,19 +304,19 @@ def test_version_reports_agent_state_in_server_mode(
     assert client.get(VERSION_PATH).json()["agent"] == "ready"
 
 
-def test_version_lists_enabled_models_default_first_without_the_endpoint(
+def test_version_lists_enabled_models_by_id_without_the_endpoint(
     tmp_path: Path,
 ) -> None:
-    """`agent_models` mirrors `allowed_models` from curated rows alone, so an
+    """`node_models` resolves from curated rows alone, so an
     unreachable endpoint cannot empty the allowlist."""
     _migrate(tmp_path, mode="server", agent={"llm_api_key": "sk-test"})
     with new_session() as db:
-        seed_agent_models(db, "a", "b", "c", default="b")
+        seed_agent_models(db, "c", "a", "b")
 
     body = TestClient(build_authenticated()).get(VERSION_PATH).json()
 
     assert body["agent"] == "ready"
-    assert body["agent_models"] == ["b", "a", "c"]
+    assert body["node_models"]["chat"] == "a"
 
 
 REGISTER_PATH = f"{API_V1_PREFIX}/projects/register"
@@ -448,7 +448,7 @@ def test_lifespan_seeds_the_catalogue_from_an_env_connection(
         body = client.get(VERSION_PATH).json()
 
     assert body["agent"] == "ready"
-    assert body["agent_models"] == ["gpt-4o"]
+    assert body["node_models"]["chat"] == "gpt-4o"
     assert fakellm_endpoint.calls["n"] == 1
 
 

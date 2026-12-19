@@ -373,7 +373,7 @@ def test_shared_spend_is_deducted_part_by_part() -> None:
             "kind": "study",
             "key": "p",
             "batch": "b",
-            "assistant_model": None,
+            "assistant_models": None,
             "session_id": None,
             "project_id": None,
             "status": "complete",

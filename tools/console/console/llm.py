@@ -6,6 +6,7 @@ It is `CONSOLE_ASSISTANT_*`, or the connection an app data dir holds.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from typing import TYPE_CHECKING
 
@@ -36,6 +37,9 @@ class AssistantSettings(BaseModel):
 _BASE_URL_FIELD = "agent.llm_base_url"
 _API_KEY_FIELD = "agent.llm_api_key"
 _KEY_LEGACY_MODELS = "agent_llm_models"
+_TIERS_FIELD = "agent.model_tiers"
+# The app pins a setting given in its env, and stores no row for it then.
+_TIERS_ENV = "PYPSA_APP_AGENT_MODEL_TIERS"
 # The system user's `user_settings` rows predate the dotted keys.
 _LEGACY_USER_KEYS = {
     "agent_llm_base_url": _BASE_URL_FIELD,
@@ -52,6 +56,16 @@ def _decode(raw: object) -> object:
         return None
 
 
+def _standard_first(models: list[str], stored: dict[str, object]) -> list[str]:
+    """Move the standard tier's model to the front, the env map winning."""
+    pinned = _decode(os.environ.get(_TIERS_ENV, ""))
+    tiers = pinned if isinstance(pinned, dict) else stored
+    standard = tiers.get("standard")
+    if isinstance(standard, str) and standard in models:
+        return [standard, *(m for m in models if m != standard)]
+    return models
+
+
 def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
     """Return the assistant connection another app data dir holds.
 
@@ -60,8 +74,9 @@ def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
 
     An instance-wide `runtime_settings` row wins over the system user's own
     `user_settings` row. Its value is JSON-encoded, so a string setting reads
-    back through `json.loads`; the enabled models come from `agent_models`, the
-    default first.
+    back through `json.loads`; the enabled models come from `agent_models` by id,
+    the `agent.model_tiers` standard model first, `PYPSA_APP_AGENT_MODEL_TIERS`
+    winning over the stored row as it does in the app.
     """
     source = sqlite_path(data_dir)
     if not source.is_file():
@@ -72,6 +87,7 @@ def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
         return None
     try:
         values: dict[str, str] = {}
+        tiers: dict[str, object] = {}
         for query, encoded in (
             (
                 (
@@ -88,12 +104,15 @@ def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
                 continue
             for key, raw in rows:
                 value = _decode(raw) if encoded else raw
+                if encoded and key == _TIERS_FIELD and isinstance(value, dict):
+                    tiers = value
+                    continue
                 if value:
                     name = str(key) if encoded else _LEGACY_USER_KEYS.get(key, key)
                     values[name] = str(value)
         try:
             model_rows = con.execute(
-                "SELECT id, is_default FROM agent_models ORDER BY is_default DESC, id"
+                "SELECT id FROM agent_models ORDER BY id"
             ).fetchall()
         except sqlite3.Error:
             model_rows = []
@@ -101,7 +120,8 @@ def read_assistant_settings(data_dir: Path) -> AssistantSettings | None:
         con.close()
     base_url = values.get(_BASE_URL_FIELD) or _DEFAULT_BASE_URL
     api_key = values.get(_API_KEY_FIELD)
-    models = [str(model_id) for model_id, _default in model_rows]
+    models = [str(model_id) for (model_id,) in model_rows]
+    models = _standard_first(models, tiers)
     if not models and values.get(_KEY_LEGACY_MODELS):
         # Before the model table: a comma-separated setting, first the default.
         legacy = values[_KEY_LEGACY_MODELS].split(",")

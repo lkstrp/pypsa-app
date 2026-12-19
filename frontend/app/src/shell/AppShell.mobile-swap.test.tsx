@@ -49,7 +49,7 @@ const project = (id: string, name: string) => ({
 const session = (id: string, name: string) => ({
   id,
   name,
-  model: null,
+  node_models: {},
   project_id: ALPHA,
   created_at: "2025-01-01T00:00:00Z",
   updated_at: "2025-01-01T00:00:00Z",

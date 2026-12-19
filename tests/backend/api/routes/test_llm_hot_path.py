@@ -55,10 +55,15 @@ def test_the_hot_path_runs_off_rows_with_http_forbidden(
     version = client.get(VERSION_PATH).json()
     assert version["agent"] == "ready"
     assert version["agent_models"] == ["m1", "m2"]
+    assert version["node_models"] == {"chat": "m1"}
 
     created = client.post(
         f"{AGENT_PREFIX}/sessions/",
-        json={"name": "chat", "model": "m2", "project_id": str(project.id)},
+        json={
+            "name": "chat",
+            "model_overrides": {"chat": "m2"},
+            "project_id": str(project.id),
+        },
     )
     assert created.status_code == 201
     session_id = created.json()["id"]

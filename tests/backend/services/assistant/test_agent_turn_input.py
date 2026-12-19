@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from knowledge import Policy, registry_root
+from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentModel,
@@ -321,27 +322,64 @@ def test_build_turn_input_backends_without_a_sentinel_flag_none(db: Session) -> 
     assert not any(b.default for b in request.backends)
 
 
-def test_build_turn_input_model_resolution(db: Session) -> None:
-    _ready_model(db, "default-model", "other-model")
-    assert _build(db, seed_turn(db, model=None)).model.model == "default-model"
-    assert _build(db, seed_turn(db, model="other-model")).model.model == "other-model"
-    # A model removed from the allowlist degrades to the default.
-    stale = _build(db, seed_turn(db, model="retired-model"))
-    assert stale.model.model == "default-model"
-
-
-def test_build_turn_input_model_resolves_an_enabled_but_unlisted_model(
+def test_a_chat_turn_runs_on_the_model_the_standard_tier_maps_to(
     db: Session,
 ) -> None:
-    """A session model with a curated, enabled row the endpoint's `/models`
-    does not list still resolves, since the curated table is the allowlist
-    (a proxy may serve models it does not list)."""
-    runtime_settings.write(db, {"agent.llm_api_key": "sk-test"}, actor="test")
-    seed_agent_models(db, "default-model", "other-model")
+    _ready_model(db, "alpha-model", "beta-model")
+    runtime_settings.write(
+        db, {"agent.model_tiers": {"standard": "beta-model"}}, actor="test"
+    )
 
-    request = _build(db, seed_turn(db, model="other-model"))
+    assert _build(db, seed_turn(db)).model.model == "beta-model"
 
-    assert request.model.model == "other-model"
+
+def test_a_session_override_wins_over_the_tier_map(db: Session) -> None:
+    _ready_model(db, "alpha-model", "beta-model")
+    runtime_settings.write(
+        db, {"agent.model_tiers": {"standard": "alpha-model"}}, actor="test"
+    )
+    message = seed_turn(db, model_overrides={"chat": "beta-model"})
+
+    assert _build(db, message).model.model == "beta-model"
+
+
+def test_an_unmapped_tier_runs_on_the_first_catalogue_id(db: Session) -> None:
+    _ready_model(db, "zeta-model", "alpha-model")
+
+    assert _build(db, seed_turn(db)).model.model == "alpha-model"
+
+
+def test_a_live_write_to_model_tiers_changes_the_next_turns_model(
+    db: Session,
+) -> None:
+    _ready_model(db, "alpha-model", "beta-model")
+    assert _build(db, seed_turn(db)).model.model == "alpha-model"
+
+    runtime_settings.write(
+        db, {"agent.model_tiers": {"standard": "beta-model"}}, actor="test"
+    )
+
+    assert _build(db, seed_turn(db)).model.model == "beta-model"
+
+
+def test_a_tier_mapped_outside_the_catalogue_makes_the_turn_unavailable(
+    db: Session,
+) -> None:
+    _ready_model(db, "alpha-model")
+    settings_override(mode="local", agent={"model_tiers": {"standard": "gone-model"}})
+
+    with pytest.raises(UnavailableError, match="remap tier standard"):
+        _build(db, seed_turn(db))
+
+
+def test_an_override_outside_the_catalogue_falls_back_to_the_tier(
+    db: Session,
+) -> None:
+    _ready_model(db, "alpha-model", "beta-model")
+    settings_override(mode="local", agent={"model_tiers": {"standard": "beta-model"}})
+    message = seed_turn(db, model_overrides={"chat": "gone-model"})
+
+    assert _build(db, message).model.model == "beta-model"
 
 
 def test_build_turn_input_knowledge_root(db: Session) -> None:

@@ -80,7 +80,7 @@ def patch_agent_model(
     db: Annotated[Session, Depends(get_db)],
     admin: Annotated[User, Depends(require_admin)],  # noqa: ARG001 auth dependency gates the route
 ) -> AgentModelsResponse:
-    """Enable, disable or star one model."""
+    """Enable or disable one model."""
     return llm.update_agent_model(db, body)
 
 

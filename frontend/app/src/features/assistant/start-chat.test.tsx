@@ -18,7 +18,7 @@ const SESSIONS_PATH = "/api/v1/agent/sessions/"
 const view = {
   id: "s9",
   name: "New session",
-  model: null,
+  node_models: {},
   project_id: "p1",
   created_at: "2026-08-17T09:00:00Z",
   updated_at: "2026-08-17T09:00:00Z",
@@ -58,7 +58,7 @@ describe("useStartChat", () => {
     const probe = mount("p1")
     let landed: string | undefined
     await act(async () => {
-      landed = await probe.current.start({ content: "" }, null, "alpha")
+      landed = await probe.current.start({ content: "" }, "alpha")
     })
     expect(landed).toBe("p1")
     expect(creates().map((r) => r.body)).toEqual([{ project_id: "p1", topic: "alpha" }])
@@ -70,7 +70,7 @@ describe("useStartChat", () => {
     const probe = mount("p1")
     expect(useLayoutStore.getState().frame.mobileView).toBe("editor")
     await act(async () => {
-      await probe.current.start({ content: "" }, null, "alpha")
+      await probe.current.start({ content: "" }, "alpha")
     })
     expect(useLayoutStore.getState().frame.mobileView).toBe("chat")
   })
@@ -79,7 +79,7 @@ describe("useStartChat", () => {
     const probe = mount()
     let landed: string | undefined
     await act(async () => {
-      landed = await probe.current.start({ content: "hi" }, null, null)
+      landed = await probe.current.start({ content: "hi" }, null)
     })
     expect(landed).toBe("p9")
     expect(projectCreates()).toHaveLength(1)
@@ -91,7 +91,7 @@ describe("useStartChat", () => {
     const probe = mount()
     let first: string | undefined = "unset"
     await act(async () => {
-      first = await probe.current.start({ content: "hi" }, null, null)
+      first = await probe.current.start({ content: "hi" }, null)
     })
     expect(first).toBeUndefined()
     await waitFor(() => expect(probe.current.sending).toBe(false))
@@ -99,7 +99,7 @@ describe("useStartChat", () => {
     http.route(SESSIONS_PATH, view, 200)
     let second: string | undefined
     await act(async () => {
-      second = await probe.current.start({ content: "hi" }, null, null)
+      second = await probe.current.start({ content: "hi" }, null)
     })
     expect(second).toBe("p9")
     expect(projectCreates()).toHaveLength(1)
@@ -110,7 +110,7 @@ describe("useStartChat", () => {
     const probe = mount("p1")
     let landed: string | undefined
     await act(async () => {
-      landed = await probe.current.start({ content: "Lost text" }, null, null)
+      landed = await probe.current.start({ content: "Lost text" }, null)
     })
     expect(landed).toBe("p1")
     expect(peekChatDraft(sessionDraftKey("s9"))).toBe("Lost text")
@@ -128,7 +128,7 @@ describe("useStartChat", () => {
     )
     const probe = mount("p1")
     await act(async () => {
-      await probe.current.start({ content: "Hi" }, null, null)
+      await probe.current.start({ content: "Hi" }, null)
     })
     expect(JSON.parse(watchedAtPost ?? "null")).toEqual({ s9: [] })
   })

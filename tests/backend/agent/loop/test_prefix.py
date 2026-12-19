@@ -17,7 +17,8 @@ import pytest
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
 from pypsa_app.backend.agent import primary, study_tools
-from pypsa_app.backend.agent.loop import turn_deps, turn_events
+from pypsa_app.backend.agent.loop import turn_deps
+from pypsa_app.backend.agent.runner import turn_events
 from pypsa_app.backend.schemas.agent import MonitorResponse
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.results import AgentWorkflowClonedResponse
@@ -34,7 +35,7 @@ from tests.backend.agent.loop.helpers import (
     _exec_request,
     tool_defs,
 )
-from tests.support.agent import of, run_context
+from tests.support.agent import chat_agent, chat_prose, of, run_context
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_services import STARTED, stub_service
 from tests.support.knowledge import fixture_knowledge
@@ -135,19 +136,29 @@ def assert_prefix_change(
     return keys
 
 
+def _chat_instructions() -> list:
+    """The `chat` agent's instruction sources, in the order it sends them."""
+    sources = chat_agent()._instructions
+    return [getattr(source, "instruction", source) for source in sources]
+
+
 async def _labelled_instructions(deps, info: AgentInfo) -> tuple[tuple[str, str], ...]:
-    """`primary.INSTRUCTIONS` evaluated on the turn's deps, each part labelled,
+    """The `chat` agent's instructions evaluated on the turn's deps, each part labelled,
     checked against the parts pydantic-ai hands the model."""
     ctx = run_context(deps)
     parts: list[tuple[str, str]] = []
-    for render in primary.INSTRUCTIONS:
-        content = render(ctx)
+    for render in _chat_instructions():
+        content = render(ctx) if callable(render) else render
         if inspect.isawaitable(content):
             content = await content
         if not content:
             continue
-        label = _FAMILY_LABELS.get(
-            id(render), getattr(render, "__name__", repr(render))
+        label = (
+            "node:chat"
+            if render == chat_prose()
+            else _FAMILY_LABELS.get(
+                id(render), getattr(render, "__name__", repr(render))
+            )
         )
         parts.append((label, content))
     sent = [p.content for p in info.model_request_parameters.instruction_parts or []]
@@ -291,6 +302,16 @@ def _prefix(
     tools: Sequence[ToolDef] = (), instructions: Sequence[tuple[str, str]] = ()
 ) -> Prefix:
     return Prefix(tuple(tools), (("ask", "", "{}"),), tuple(instructions))
+
+
+def test_chat_instructions_are_the_prose_then_families_then_the_shared_tail() -> None:
+    expected = [
+        chat_prose(),
+        *(f.instructions for f in primary.FAMILIES),
+        *primary.SHARED_INSTRUCTIONS,
+    ]
+
+    assert _chat_instructions() == expected
 
 
 def test_prefix_diff_names_the_part_that_changed() -> None:

@@ -835,8 +835,10 @@ export interface components {
             sim_model?: string | null;
             /** App Commit */
             app_commit?: string | null;
-            /** Assistant Model */
-            assistant_model?: string | null;
+            /** Assistant Models */
+            assistant_models?: {
+                [key: string]: string;
+            } | null;
             /** Judge Model */
             judge_model?: string | null;
             /** Console Version */
@@ -1468,8 +1470,12 @@ export interface components {
         ModelsResponse: {
             /** Agent */
             agent: string;
-            /** Models */
-            models: string[];
+            /** Node Models */
+            node_models: {
+                [key: string]: string;
+            };
+            /** Agent Models */
+            agent_models: string[];
         };
         /**
          * NewSessionRequest
@@ -1480,8 +1486,13 @@ export interface components {
             project_id?: string | null;
             /** Name */
             name?: string | null;
-            /** Model */
-            model?: string | null;
+            /**
+             * Model Overrides
+             * @default {}
+             */
+            model_overrides: {
+                [key: string]: string;
+            };
             /** Instructions */
             instructions?: string | null;
         };
@@ -1694,8 +1705,8 @@ export interface components {
             id: string;
             /** Name */
             name: string | null;
-            /** Model */
-            model: string | null;
+            /** Models */
+            models: string | null;
             /** Project Id */
             project_id: string | null;
             /** Created At */

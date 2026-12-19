@@ -28,6 +28,7 @@ def test_local_mode_reports_version_mode_and_closed_capabilities(db: Session) ->
     assert response.sharing.member_lookup is False
     assert response.agent == "unconfigured"
     assert response.agent_models == []
+    assert response.node_models == {}
 
 
 def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
@@ -49,6 +50,7 @@ def test_server_mode_reports_auth_and_sharing_settings(db: Session) -> None:
     assert response.sharing.member_lookup is False
     assert response.agent == "ready"
     assert response.agent_models == ["m1"]
+    assert response.node_models == {"chat": "m1"}
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
@@ -66,3 +68,9 @@ def test_billing_follows_the_setting(db: Session) -> None:
 
     settings_override(mode="server", billing={"enabled": True})
     assert version_response(db).billing is True
+
+
+def test_agent_models_lists_the_whole_catalogue(db: Session) -> None:
+    seed_agent_models(db, "m2", "m1")
+
+    assert version_response(db).agent_models == ["m1", "m2"]

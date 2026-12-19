@@ -17,7 +17,8 @@ from pypsa_app.backend.services.accounts.auth import (
     login_capable_user_exists,
     password_login_enabled,
 )
-from pypsa_app.backend.services.llm import agent_capability
+from pypsa_app.backend.services.assistant.node_models import node_models
+from pypsa_app.backend.services.llm import agent_capability, allowed_models
 from pypsa_app.backend.services.runs.exec_host import in_process_pixi_missing
 from pypsa_app.backend.settings import current, settings
 
@@ -85,7 +86,8 @@ def version_response(db: Session, user: User | None = None) -> VersionResponse:
         auth_enabled=settings.auth_enabled,
         runs_enabled=settings.runs_enabled,
         agent=agent.state,
-        agent_models=agent.models,
+        node_models=node_models(db, {}),
+        agent_models=allowed_models(db),
         auth=_auth_capabilities(db),
         sharing=_sharing_capabilities(),
         local_files=settings.local_files_enabled,

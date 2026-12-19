@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel
 
 from console.evals.gate import GateResult, counted
-from console.evals.pins import Pins
+from console.evals.pins import Pins, models_label
 from console.evals.pricing import unpriced_local
 
 if TYPE_CHECKING:
@@ -37,11 +37,19 @@ _UNCOUNTED = ("sim-error", "infra", "budget")
 
 def pins_of(manifest: BatchManifest) -> Pins:
     """Return the manifest's pins, with `unknown` for any not yet resolved."""
-    return Pins(**dict(_pins(manifest)))
+    pins = dict(_pins(manifest))
+    del pins["assistant_models"]
+    return Pins(assistant_models=manifest.assistant_models or {}, **pins)
 
 
 def _pins(manifest: BatchManifest) -> list[tuple[str, str]]:
-    return [(name, str(getattr(manifest, name) or "unknown")) for name in _PINS]
+    return [(name, _pin_text(name, getattr(manifest, name))) for name in _PINS]
+
+
+def _pin_text(name: str, value: object) -> str:
+    if name == "assistant_models":
+        return models_label(value or {})  # ty: ignore[invalid-argument-type]
+    return str(value or "unknown")
 
 
 def seed_of(manifest: BatchManifest) -> int:

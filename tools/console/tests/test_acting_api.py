@@ -146,7 +146,7 @@ async def test_create_session_forwards_fields_and_returns_merged_row(
         json={
             "project_id": str(project_id),
             "name": "acting session",
-            "model": "claude",
+            "model_overrides": {"chat": "claude"},
             "instructions": "be terse",
         },
     )
@@ -154,7 +154,7 @@ async def test_create_session_forwards_fields_and_returns_merged_row(
     assert response.status_code == httpx.codes.CREATED
     body = response.json()
     assert body["name"] == "acting session"
-    assert body["model"] == "claude"
+    assert body["models"] == "chat=claude"
     assert body["project_id"] == str(project_id)
     assert body["known_to_app"] is True
     assert body["turns"] == 0

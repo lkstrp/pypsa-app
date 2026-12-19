@@ -20,7 +20,7 @@ from sqlalchemy.orm import (
     mapped_column,
     relationship,
 )
-from sqlalchemy.sql import false, func, text, true
+from sqlalchemy.sql import func, text, true
 
 from pypsa_app.backend.models.base import Base, str_enum, utcnow
 
@@ -91,10 +91,14 @@ class AgentSession(Base):
     )
     # When a generated title was last written, null until one is.
     title_set_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, default=None)
-    # Null means the instance default model.
-    model: Mapped[str | None] = mapped_column(String(255), default=None)
+    # Node id to catalogue id, the models this session pins. Reassign, never mutate.
+    model_overrides: Mapped[dict[str, str]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
     # Reassign, never mutate in place: a plain JSON column does not track mutation.
     skills: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    # The context graph's session document, null until creation. Reassign, never mutate.
+    graph_state: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
 
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
@@ -167,6 +171,7 @@ class AgentMessage(Base):
             sqlite_where=text("active = 1 AND prompt_id IS NOT NULL"),
             postgresql_where=text("active AND prompt_id IS NOT NULL"),
         ),
+        Index("ix_agent_messages_session_step", "session_id", "step_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -179,6 +184,8 @@ class AgentMessage(Base):
     )
 
     role: Mapped[str] = mapped_column(String(16))
+    # The graph step this row belongs to, `s1` is only a test default.
+    step_id: Mapped[str] = mapped_column(String(16), default="s1")
     # On an assistant row, the prompt row it answers. Regenerated replies share one.
     prompt_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("agent_messages.id", ondelete="CASCADE"), index=True
@@ -327,27 +334,13 @@ class AgentMonitor(Base):
 class AgentModel(Base):
     """One curated, enabled assistant model, id is the provider's own model id.
 
-    A disabled model has no row at all. Exactly one row is the default
-    whenever the table is non-empty, enforced by the partial unique index
-    below rather than in application code alone.
+    A disabled model has no row at all. Tiers map to these ids through
+    `agent.model_tiers`.
     """
 
     __tablename__ = "agent_models"
-    __table_args__ = (
-        # SQLite needs `is_default = 1`, Postgres the bare column, so two where clauses.
-        Index(
-            "uq_agent_models_default",
-            "is_default",
-            unique=True,
-            sqlite_where=text("is_default = 1"),
-            postgresql_where=text("is_default"),
-        ),
-    )
 
     id: Mapped[str] = mapped_column(String(512), primary_key=True)
-    is_default: Mapped[bool] = mapped_column(
-        Boolean, default=False, server_default=false(), nullable=False
-    )
     # The last probe of this id: "ok", "refused", or NULL when never probed.
     probe_status: Mapped[Literal["ok", "refused"] | None] = mapped_column(String(16))
     probe_message: Mapped[str | None] = mapped_column(Text)
@@ -357,7 +350,7 @@ class AgentModel(Base):
 class AgentCatalogueState(Base):
     """Cache state of the model catalogue, a single row with `id` 1.
 
-    Holds the bootstrap probe's refusal while no default model exists.
+    Holds the bootstrap probe's refusal while the catalogue is empty.
     """
 
     __tablename__ = "agent_catalogue_state"

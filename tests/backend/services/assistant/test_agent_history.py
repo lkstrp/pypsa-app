@@ -15,6 +15,7 @@ from pypsa_app.backend.models import (
     UserRole,
     UserStatus,
 )
+from pypsa_app.backend.services.assistant.graph_store import MessageThreads
 from pypsa_app.backend.services.assistant.history import build_history
 
 
@@ -38,6 +39,10 @@ def add_session(db: Session, user: User) -> AgentSession:
     db.add(session)
     db.commit()
     return session
+
+
+def _history(db: Session, session: AgentSession) -> list[dict[str, Any]]:
+    return build_history(MessageThreads(db).rows(str(session.id), "s1"))
 
 
 def add_text_message(
@@ -80,7 +85,7 @@ def test_skips_user_row_before_recorded_assistant_row(db: Session) -> None:
     add_text_message(db, session, "user", "the new prompt")
 
     db.refresh(session)
-    history = build_history(session)
+    history = _history(db, session)
 
     assert history == [
         {"kind": "recorded", "messages": [{"kind": "request", "parts": []}]}
@@ -95,7 +100,7 @@ def test_keeps_user_text_before_errored_assistant_row(db: Session) -> None:
     add_text_message(db, session, "user", "the new prompt")
 
     db.refresh(session)
-    history = build_history(session)
+    history = _history(db, session)
 
     assert history == [{"kind": "text", "role": "user", "content": "hi"}]
 
@@ -108,7 +113,7 @@ def test_drops_streaming_assistant_rows(db: Session) -> None:
     add_text_message(db, session, "user", "the new prompt")
 
     db.refresh(session)
-    history = build_history(session)
+    history = _history(db, session)
 
     assert history == [{"kind": "text", "role": "user", "content": "hi"}]
 
@@ -119,7 +124,7 @@ def test_excludes_the_final_prompt_row(db: Session) -> None:
     add_text_message(db, session, "user", "only prompt")
 
     db.refresh(session)
-    history = build_history(session)
+    history = _history(db, session)
 
     assert history == []
 
@@ -131,7 +136,7 @@ def test_event_row_becomes_user_text(db: Session) -> None:
     add_text_message(db, session, "user", "the new prompt")
 
     db.refresh(session)
-    history = build_history(session)
+    history = _history(db, session)
 
     assert history == [{"kind": "text", "role": "user", "content": "run finished"}]
 
@@ -144,7 +149,7 @@ def test_complete_assistant_without_model_messages_becomes_text(db: Session) -> 
     add_text_message(db, session, "user", "the new prompt")
 
     db.refresh(session)
-    history = build_history(session)
+    history = _history(db, session)
 
     assert history == [
         {"kind": "text", "role": "user", "content": "hi"},
@@ -165,7 +170,7 @@ def test_superseded_assistant_row_never_reaches_the_model(db: Session) -> None:
     add_text_message(db, session, "user", "the new prompt")
 
     db.refresh(session)
-    history = build_history(session)
+    history = _history(db, session)
 
     assert history == [
         {"kind": "recorded", "messages": [{"kind": "request", "parts": ["new"]}]}
@@ -201,7 +206,7 @@ def test_history_after_a_compaction_is_summary_then_its_turn_then_later_turns(
 
     db.refresh(session)
 
-    assert build_history(session) == [
+    assert _history(db, session) == [
         {"kind": "summary", "content": "gist"},
         {"kind": "recorded", "messages": [{"blob": "two"}]},
         {"kind": "text", "role": "user", "content": "three"},
@@ -219,7 +224,7 @@ def test_a_second_compaction_supersedes_the_first(db: Session) -> None:
 
     db.refresh(session)
 
-    assert build_history(session) == [
+    assert _history(db, session) == [
         {"kind": "summary", "content": "new gist"},
         {"kind": "recorded", "messages": [{"blob": "two"}]},
     ]
@@ -239,7 +244,7 @@ def test_a_superseded_compacting_row_falls_back_to_the_older_summary(
 
     db.refresh(session)
 
-    assert build_history(session) == [
+    assert _history(db, session) == [
         {"kind": "summary", "content": "old gist"},
         {"kind": "recorded", "messages": [{"blob": "one"}]},
         {"kind": "text", "role": "user", "content": "two"},
@@ -254,9 +259,7 @@ def test_an_errored_compacting_row_is_ignored(db: Session) -> None:
 
     db.refresh(session)
 
-    assert build_history(session) == [
-        {"kind": "text", "role": "user", "content": "one"}
-    ]
+    assert _history(db, session) == [{"kind": "text", "role": "user", "content": "one"}]
 
 
 def test_a_compacting_turn_whose_prompt_is_the_final_prompt_is_ignored(
@@ -269,7 +272,7 @@ def test_a_compacting_turn_whose_prompt_is_the_final_prompt_is_ignored(
     _compacted(db, session, final, "gist", "regen")
 
     db.refresh(session)
-    history = build_history(session)
+    history = _history(db, session)
 
     assert history[0] == {"kind": "recorded", "messages": [{"blob": "one"}]}
     assert all(entry["kind"] != "summary" for entry in history)

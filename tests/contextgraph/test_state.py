@@ -56,7 +56,6 @@ def _state() -> SessionState:
                 status=StepStatus.WAITING,
                 wait=WaitFor.BRANCH,
                 received=received,
-                thread=("m", {"n": 1}),
                 events=(["e"],),
                 reports=(report,),
                 values={"k": {"n": [1, None]}},
@@ -77,7 +76,7 @@ def test_store_returns_what_was_saved() -> None:
     state = _state()
     store.create(state)
     updated = state.model_copy(update={"step_counter": 5})
-    store.save(updated)
+    store.update("sess", lambda _: (updated, None))
     assert store.load("sess") == updated
 
 
@@ -121,7 +120,7 @@ def test_unknown_session_raises_key_error() -> None:
     with pytest.raises(KeyError):
         store.load("nope")
     with pytest.raises(KeyError):
-        store.save(_state())
+        store.update("sess", lambda s: (s, None))
 
 
 def test_unknown_fields_are_refused() -> None:

@@ -402,24 +402,18 @@ export function useSessionView(
 }
 
 /**
- * Create a session imperatively. The new-chat composer only learns the project
- * id once the project exists, so it cannot hand one to the hook above. A model
- * chosen before the first message is passed at create time. A null (the default)
- * is left off, so the session follows a later change of the instance default.
- * Errors reach the caller, which decides what to do with a
- * project it cannot fill.
+ * Create a session imperatively, for the new-chat composer, which only learns the
+ * project id once the project exists.
  */
 export async function createAgentSession(
   qc: QueryClient,
   projectId: string,
-  model?: string | null,
   topic?: string | null,
 ): Promise<AgentSessionView> {
   const session = unwrapSchema<AgentSessionView>(
     await api.POST("/api/v1/agent/sessions/", {
       body: {
         project_id: projectId,
-        ...(model ? { model } : {}),
         ...(topic ? { topic } : {}),
       } as AgentSessionCreate, // `name` is required only by the generator; the server defaults it
     }),
@@ -427,7 +421,7 @@ export async function createAgentSession(
   const summary: AgentSessionSummary = {
     id: session.id,
     name: session.name,
-    model: session.model,
+    node_models: session.node_models,
     project_id: session.project_id,
     updated_at: session.updated_at,
   }

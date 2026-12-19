@@ -20,7 +20,7 @@ from tests.backend.agent.loop.helpers import (
     _request,
     tool_defs,
 )
-from tests.support.agent import collect_events
+from tests.support.agent import chat_prose, collect_events
 from tests.support.agent_llm import patch_build_model
 from tests.support.knowledge import fixture_knowledge
 
@@ -111,7 +111,7 @@ async def test_first_request_orders_primary_opening_before_the_catalog(
 
     instructions = received[0][-1].instructions
     assert instructions is not None
-    opening = instructions.index(TREE.primary.splitlines()[0])
+    opening = instructions.index(chat_prose().splitlines()[0])
     catalog_idx = instructions.index(TREE.render("skill-catalog"))
     assert opening < catalog_idx
 

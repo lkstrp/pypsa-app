@@ -149,7 +149,7 @@ class Outcome(BaseModel):
     country: str | None = None
     # Whether the opener quoted a landing tile's seed sentence.
     seeded: bool = False
-    assistant_model: str | None
+    assistant_models: dict[str, str] | None
     session_id: UUID | None
     project_id: UUID | None
     # Every report the session's messages link, in first-seen order.

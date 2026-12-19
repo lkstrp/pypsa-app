@@ -18,7 +18,8 @@ class SessionRow(BaseModel):
 
     id: str
     name: str | None
-    model: str | None
+    # The session's node -> model map as `pins.models_label` text.
+    models: str | None
     project_id: str | None
     created_at: datetime | None
     updated_at: datetime | None
@@ -151,7 +152,8 @@ class ModelsResponse(BaseModel):
     """The app's assistant capability, folded from its version payload."""
 
     agent: str  # the app's agent capability state
-    models: list[str]
+    node_models: dict[str, str]
+    agent_models: list[str]  # the app's catalogue, which an override may name
 
 
 class SpanDetail(BaseModel):
@@ -198,7 +200,7 @@ class NewSessionRequest(BaseModel):
 
     project_id: UUID | None = None
     name: str | None = None
-    model: str | None = None
+    model_overrides: dict[str, str] = {}
     instructions: str | None = None
 
 

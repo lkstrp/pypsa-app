@@ -1,11 +1,4 @@
-/**
- * The connection form and the curated model table, covering grouping by
- * prefix, open/closed defaults driven by whether a group holds an enabled
- * model, the enabled/search filters, the switch and star PATCH bodies, and
- * that the connection form never renders or sends a key value it doesn't
- * have to, the probe badges, the visible Add model id field, the starring
- * warning and the no-default notice carrying the bootstrap refusal.
- */
+/** The connection form, the curated model table and the tier selects. */
 import { QueryClientProvider } from "@tanstack/react-query"
 import { act, renderHook, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -69,7 +62,6 @@ const MODELS: AgentModelsResponse = {
       id: "openai/gpt-4o",
       context_length: 128000,
       enabled: true,
-      default: true,
       available: true,
       ...PROBE_NONE,
     },
@@ -77,7 +69,6 @@ const MODELS: AgentModelsResponse = {
       id: "openai/gpt-4o-mini",
       context_length: 128000,
       enabled: false,
-      default: false,
       available: true,
       ...PROBE_NONE,
     },
@@ -85,7 +76,6 @@ const MODELS: AgentModelsResponse = {
       id: "anthropic/claude-3",
       context_length: 200000,
       enabled: false,
-      default: false,
       available: true,
       ...PROBE_NONE,
     },
@@ -93,7 +83,6 @@ const MODELS: AgentModelsResponse = {
       id: "mistral-large",
       context_length: null,
       enabled: true,
-      default: false,
       available: false,
       ...PROBE_NONE,
     },
@@ -430,7 +419,7 @@ describe("AgentModelsPanel test connection", () => {
     expect(screen.getByLabelText("API key")).toHaveValue("")
   })
 
-  it("shows the starred row's re-probed badge after a key save", async () => {
+  it("shows the re-probed badge after a key save", async () => {
     setup()
     let saved = false
     http.route(KEY_PATH, () => {
@@ -514,27 +503,6 @@ describe("AgentModelsPanel model table", () => {
     expect(screen.queryByText("Refused")).toBeNull()
   })
 
-  it("warns when starring a model the provider refused", async () => {
-    setup(withRow("mistral-large", { probe_status: "refused", probe_message: "model not found" }))
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Make mistral-large the default" }),
-    )
-
-    await waitFor(() => expect(toasts().filter((t) => t.kind === "warning")).toHaveLength(1))
-    const warning = toasts().find((t) => t.kind === "warning")
-    expect(warning?.message).toContain("mistral-large")
-    expect(warning?.message).toContain("model not found")
-  })
-
-  it("does not warn when starring a model that was not refused", async () => {
-    setup()
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Make mistral-large the default" }),
-    )
-    await waitFor(() => expect(apiRequests(http).some((r) => r.method === "PATCH")).toBe(true))
-    expect(toasts().filter((t) => t.kind === "warning")).toEqual([])
-  })
-
   it("adds a typed model id the endpoint does not list, then clears the field", async () => {
     setup()
     await screen.findByText("openai/gpt-4o")
@@ -568,33 +536,26 @@ describe("AgentModelsPanel model table", () => {
     await waitFor(() => expect(apiRequests(http).some((r) => r.method === "PATCH")).toBe(true))
   })
 
-  it("shows the bootstrap refusal while no model is the default", async () => {
+  it("shows the bootstrap refusal while no model is enabled", async () => {
     setup({
       error: null,
-      models: MODELS.models.map((m) => ({ ...m, default: false })),
+      models: MODELS.models.map((m) => ({ ...m, enabled: false })),
       bootstrap_refusal: { message: "model_not_found: gpt-4o", checked_at: minutesAgo(3) },
     })
-    expect(await screen.findByText("No default model yet")).toBeInTheDocument()
+    expect(await screen.findByText("No model enabled yet")).toBeInTheDocument()
     expect(screen.getByText(/model_not_found: gpt-4o/)).toBeInTheDocument()
     expect(screen.getByText(/checked 3 minutes ago/)).toBeInTheDocument()
   })
 
-  it("shows no notice when a default exists, even with a stale refusal", async () => {
+  it("shows no notice when a model is enabled, even with a stale refusal", async () => {
     setup({ ...MODELS, bootstrap_refusal: { message: "old refusal", checked_at: minutesAgo(3) } })
     await screen.findByText("openai/gpt-4o")
-    expect(screen.queryByText("No default model yet")).toBeNull()
+    expect(screen.queryByText("No model enabled yet")).toBeNull()
   })
 
   it("renders the inline error when the catalogue reports one", async () => {
     setup({ ...MODELS, error: "Could not reach the endpoint" })
     expect(await screen.findByText("Could not reach the endpoint")).toBeInTheDocument()
-  })
-
-  it("disables the default row's switch behind a tooltip", async () => {
-    setup()
-    await screen.findByText("openai/gpt-4o")
-    const defaultSwitch = screen.getByRole("switch", { name: "Disable openai/gpt-4o" })
-    expect(defaultSwitch).toHaveAttribute("aria-disabled", "true")
   })
 
   it("sends enabled in the PATCH body when a switch is toggled", async () => {
@@ -606,17 +567,6 @@ describe("AgentModelsPanel model table", () => {
     await waitFor(() => expect(apiRequests(http).some((r) => r.method === "PATCH")).toBe(true))
     const patch = apiRequests(http).find((r) => r.method === "PATCH")
     expect(patch?.body).toEqual({ id: "openai/gpt-4o-mini", enabled: true })
-  })
-
-  it("sends default: true in the PATCH body when a star is clicked", async () => {
-    setup()
-    await screen.findByText("mistral-large")
-    const star = screen.getByRole("button", { name: "Make mistral-large the default" })
-    await userEvent.click(star)
-
-    await waitFor(() => expect(apiRequests(http).some((r) => r.method === "PATCH")).toBe(true))
-    const patch = apiRequests(http).find((r) => r.method === "PATCH")
-    expect(patch?.body).toEqual({ id: "mistral-large", default: true })
   })
 
   it("hides disabled rows behind the Enabled filter", async () => {
@@ -658,5 +608,87 @@ describe("AgentModelsPanel model table", () => {
     await userEvent.type(screen.getByLabelText("Search models"), "claude")
     expect(await screen.findByText("anthropic/claude-3")).toBeInTheDocument()
     expect(screen.queryByText("openai/gpt-4o", { exact: true })).toBeNull()
+  })
+})
+
+describe("AgentModelsPanel tiers", () => {
+  const TIERS_PATH = `${LIST_PATH}/agent.model_tiers`
+  const TIERS_FIELD = field("agent.model_tiers", {
+    control: "json",
+    value: { fast: "mistral-large", standard: "openai/gpt-4o" },
+    is_set: true,
+    source: "override",
+  })
+
+  it("shows the current tier mapping and no star control", async () => {
+    setup(MODELS, [BASE_FIELD, KEY_FIELD, TIERS_FIELD])
+    await screen.findByRole("combobox", { name: "Fast" })
+
+    expect(screen.getByRole("combobox", { name: "Fast" })).toHaveTextContent("mistral-large")
+    expect(screen.getByRole("combobox", { name: "Standard" })).toHaveTextContent("openai/gpt-4o")
+    expect(screen.getByRole("combobox", { name: "Frontier" })).toHaveTextContent(
+      "First catalogue model",
+    )
+    expect(screen.queryByRole("button", { name: /default/i })).toBeNull()
+  })
+
+  it("sends the whole map when a tier is chosen", async () => {
+    setup(MODELS, [BASE_FIELD, KEY_FIELD, TIERS_FIELD])
+    http.route(TIERS_PATH, TIERS_FIELD)
+    await screen.findByRole("combobox", { name: "Fast" })
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Frontier" }))
+    await userEvent.click(await screen.findByRole("option", { name: "openai/gpt-4o" }))
+
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    expect(puts()[0]?.path).toBe(TIERS_PATH)
+    expect(puts()[0]?.body).toEqual({
+      value: { fast: "mistral-large", standard: "openai/gpt-4o", frontier: "openai/gpt-4o" },
+    })
+  })
+
+  it("drops a tier from the map when it is set back to unmapped", async () => {
+    setup(MODELS, [BASE_FIELD, KEY_FIELD, TIERS_FIELD])
+    http.route(TIERS_PATH, TIERS_FIELD)
+    await screen.findByRole("combobox", { name: "Fast" })
+
+    await userEvent.click(screen.getByRole("combobox", { name: "Fast" }))
+    await userEvent.click(await screen.findByRole("option", { name: "First catalogue model" }))
+
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    expect(puts()[0]?.body).toEqual({ value: { standard: "openai/gpt-4o" } })
+  })
+
+  it("disables the tier selects while the tier setting is not loaded", async () => {
+    setup(MODELS, [BASE_FIELD, KEY_FIELD])
+    await screen.findByRole("combobox", { name: "Fast" })
+
+    for (const name of ["Fast", "Standard", "Frontier"]) {
+      expect(screen.getByRole("combobox", { name })).toBeDisabled()
+    }
+  })
+
+  it("only offers enabled models", async () => {
+    setup(MODELS, [BASE_FIELD, KEY_FIELD, TIERS_FIELD])
+    await screen.findByRole("combobox", { name: "Fast" })
+    await userEvent.click(screen.getByRole("combobox", { name: "Frontier" }))
+
+    expect(await screen.findByRole("option", { name: "mistral-large" })).toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: "anthropic/claude-3" })).toBeNull()
+  })
+
+  it("toasts the server message when a disable is refused because a tier maps to it", async () => {
+    setup(MODELS, [BASE_FIELD, KEY_FIELD, TIERS_FIELD])
+    await screen.findByRole("combobox", { name: "Fast" })
+
+    http.reply({ detail: "Remap tier standard before disabling this model" }, 422)
+    await userEvent.click(screen.getByRole("switch", { name: "Disable openai/gpt-4o" }))
+
+    await waitFor(() =>
+      expect(toasts()).toContainEqual({
+        kind: "error",
+        message: "Remap tier standard before disabling this model",
+      }),
+    )
   })
 })

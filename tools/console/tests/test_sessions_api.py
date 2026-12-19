@@ -37,7 +37,7 @@ def _outcome(**overrides: Any) -> Outcome:
         "key": "topic",
         "topic": "topic",
         "country": "FR",
-        "assistant_model": None,
+        "assistant_models": None,
         "session_id": uuid4(),
         "project_id": uuid4(),
         "status": "complete",
@@ -133,7 +133,7 @@ async def test_known_session_two_turns_summed_tokens_and_app_fields(
     row = _row(response.json(), str(session_id))
     assert row["known_to_app"] is True
     assert row["name"] == "eval-session"
-    assert row["model"] == app.state.config.assistant_model
+    assert row["models"] == "chat=gpt-test"
     assert row["turns"] == 2
     expected_input, expected_output = _expected_tokens(payload_1, payload_2)
     assert row["input_tokens"] == expected_input
@@ -367,7 +367,7 @@ async def test_none_last_activity_sorts_after_every_dated_row() -> None:
                     {
                         "id": "undated",
                         "name": "undated",
-                        "model": None,
+                        "node_models": {},
                         "project_id": None,
                         "created_at": None,
                         "updated_at": None,

@@ -19,7 +19,8 @@ from pypsa_app.backend.agent.compaction import (
     context_tokens,
     summarize,
 )
-from pypsa_app.backend.agent.loop import to_history, turn_deps, turn_events
+from pypsa_app.backend.agent.loop import to_history, turn_deps
+from pypsa_app.backend.agent.runner import turn_events
 from pypsa_app.backend.agent.title import title_turn
 from pypsa_app.backend.jobs.inloop import JobSignals
 from pypsa_app.backend.schemas.agent import MessageFailure

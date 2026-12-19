@@ -24,6 +24,7 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.schemas.report import REPORT_TEXT_MAX
+from pypsa_app.backend.services.assistant.session_view import session_summaries
 from pypsa_app.backend.services.projects.project import project_contents_response
 from tests.support.users import (
     add_member,
@@ -703,7 +704,9 @@ def test_the_list_and_project_contents_carry_the_slug(
     create(client, project, name="Scenario notes")
 
     listed = client.get("/reports/").json()
-    contents = project_contents_response(db, project, caller(db))
+    contents = project_contents_response(
+        db, project, caller(db), lambda sessions: session_summaries(db, sessions)
+    )
 
     assert [r["slug"] for r in listed] == ["scenario-notes"]
     assert [r.slug for r in contents.reports] == ["scenario-notes"]

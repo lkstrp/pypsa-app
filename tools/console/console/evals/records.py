@@ -21,6 +21,7 @@ from console.evals.outcome import (
     StudySnapshot,
 )
 from console.evals.personas import Kind, Tier
+from console.evals.pins import models_label, parse_models_label
 from console.evals.pricing import CostParts
 from console.evals.sim import Closure
 from console.store.batches import OutcomeRecord
@@ -146,7 +147,9 @@ def outcome_to_record(
         topic=outcome.topic,
         country=outcome.country,
         seeded=outcome.seeded,
-        assistant_model=outcome.assistant_model,
+        assistant_models=(
+            models_label(outcome.assistant_models) if outcome.assistant_models else None
+        ),
         session_id=str(outcome.session_id) if outcome.session_id else None,
         project_id=str(outcome.project_id) if outcome.project_id else None,
         report_ids=_dump(_REPORT_IDS, outcome.report_ids),
@@ -189,7 +192,7 @@ def record_to_outcome(record: TrialRecord) -> Outcome:
         topic=record.topic,
         country=record.country,
         seeded=record.seeded,
-        assistant_model=record.assistant_model,
+        assistant_models=parse_models_label(record.assistant_models) or None,
         session_id=UUID(record.session_id) if record.session_id else None,
         project_id=UUID(record.project_id) if record.project_id else None,
         report_ids=_REPORT_IDS.validate_json(record.report_ids),

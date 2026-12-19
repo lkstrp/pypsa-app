@@ -220,11 +220,14 @@ async def test_create_session_returns_the_full_row() -> None:
     async with AppClient(_config(), transport=fake.transport) as client:
         project_id = uuid4()
         row = await client.create_session(
-            project_id, "s", model="claude", instructions="be terse"
+            project_id,
+            "s",
+            model_overrides={"chat": "claude"},
+            instructions="be terse",
         )
 
     assert row["name"] == "s"
-    assert row["model"] == "claude"
+    assert row["node_models"] == {"chat": "claude"}
     assert row["project_id"] == str(project_id)
     assert json.loads(fake.last_request_body)["instructions"] == "be terse"
     assert "created_at" in row
@@ -261,12 +264,12 @@ async def test_list_projects_requests_a_high_page_limit() -> None:
 async def test_version_returns_the_fake_agent_state() -> None:
     fake = FakeApp()
     fake.agent_state = "ready"
-    fake.agent_models = ["model-a"]
+    fake.node_models = {"chat": "model-a"}
     async with AppClient(_config(), transport=fake.transport) as client:
         body = await client.version()
 
     assert body["agent"] == "ready"
-    assert body["agent_models"] == ["model-a"]
+    assert body["node_models"] == {"chat": "model-a"}
 
 
 async def test_run_returns_the_run_detail_and_404s_when_unknown() -> None:

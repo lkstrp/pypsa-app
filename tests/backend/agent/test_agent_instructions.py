@@ -20,6 +20,7 @@ from pypsa_app.backend.schemas.turn import (
 from tests.support.agent import (
     backticked_tool_mentions,
     bare_deps,
+    chat_prose,
     instructions_text,
     local_exec,
     run_context,
@@ -152,7 +153,7 @@ async def test_family_text_names_only_tools_its_turn_offers(family) -> None:
 
 async def test_primary_names_only_always_on_tools() -> None:
     """Skill names are backticked in primary but are not tools."""
-    mentioned = backticked_tool_mentions(TREE.primary) - TREE.skill_names
+    mentioned = backticked_tool_mentions(chat_prose()) - TREE.skill_names
     assert mentioned <= await tool_names(bare_deps())
 
 

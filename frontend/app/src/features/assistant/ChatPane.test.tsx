@@ -36,6 +36,14 @@ describe("ChatPane", () => {
     expect(screen.queryByRole("button", { expanded: false })).toBeNull()
   })
 
+  it("renders no model picker next to the composer", async () => {
+    setup()
+
+    await screen.findByPlaceholderText(/ask/i)
+    expect(screen.queryByRole("button", { name: /model/i })).toBeNull()
+    expect(screen.queryByRole("combobox")).toBeNull()
+  })
+
   it("shows the composer for the session it was given", async () => {
     setup()
     expect(await screen.findByPlaceholderText(/ask/i)).toBeTruthy()

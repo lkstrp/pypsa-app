@@ -1,19 +1,10 @@
 /**
- * The instance-wide assistant connection (base URL + API key) and the
- * curated model table it feeds, one place to point the assistant at an
- * OpenAI-compatible endpoint, refresh its catalogue, and decide which of its
- * models the assistant may pick from. Each row carries the outcome of the
- * last probe of that model (Verified or Refused, with when it was checked),
- * a model the endpoint does not list is badged Unlisted, and a model the
- * endpoint serves without listing is enabled through the Add model id field.
- * While the first probe was refused and there is no default, a notice shows
- * the provider's reason. Mounted in Admin > Models and, in
- * local mode only, in Settings; the connection form renders card-free and
- * only the model table carries its own `Card`, so either caller can drop
- * this straight into a plain section without doubling up on containers.
+ * The assistant's endpoint connection, its curated model table and the tier-to-model
+ * map. Mounted in Admin > Models and, in local mode only, in Settings, so the
+ * connection form renders card-free.
  */
 import { Fragment, useMemo, useRef, useState } from "react"
-import { ChevronRight, Loader2, Plus, RefreshCw, Star } from "lucide-react"
+import { ChevronRight, Loader2, Plus, RefreshCw } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -26,6 +17,13 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { PasswordInput } from "@/components/password-input"
 import { SearchInput } from "@/components/list-controls"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -43,7 +41,6 @@ import {
   useUpdateAgentModel,
   useSyncAgentLLM,
   useWriteSetting,
-  toast,
 } from "@/lib/api/queries"
 import { ApiError } from "@/lib/api/errors"
 import { LockedHint } from "@/features/instance-settings"
@@ -133,7 +130,9 @@ function ConnectionForm() {
         if (syncAfterBase) void syncAgentLLM()
         return
       }
-      const body: AgentConnectionTestRequest = { base_url: shownBaseUrl.trim() }
+      const body: AgentConnectionTestRequest = {
+        base_url: shownBaseUrl.trim(),
+      }
       if (keyChanged) body.api_key = apiKey.trim()
       setApiKey("")
       setBaseUrl(null)
@@ -278,63 +277,13 @@ function AddModelField() {
 function ModelRow({ model }: { model: AgentModelEntry }) {
   const update = useUpdateAgentModel()
 
-  const switchEl = (
-    <Switch
-      checked={model.enabled}
-      disabled={model.default}
-      onCheckedChange={(checked) => update.mutate({ id: model.id, enabled: checked })}
-      aria-label={`${model.enabled ? "Disable" : "Enable"} ${model.id}`}
-    />
-  )
-
-  const star = (
-    <div className="flex w-6 shrink-0 justify-center">
-      {model.enabled && (
-        <button
-          type="button"
-          aria-label={
-            model.default ? `${model.id} is the default model` : `Make ${model.id} the default`
-          }
-          aria-pressed={model.default}
-          disabled={model.default}
-          onClick={() =>
-            update.mutate(
-              { id: model.id, default: true },
-              {
-                onSuccess: (view) => {
-                  // The star moves even for a refused model.
-                  const row = view.models.find((m) => m.id === model.id)
-                  if (row?.probe_status === "refused") {
-                    toast.warning(
-                      `${model.id} is now the default, but the provider refused it${row.probe_message ? `: ${row.probe_message}` : ""}`,
-                    )
-                  }
-                },
-              },
-            )
-          }
-          className={cn(
-            "disabled:cursor-default",
-            model.default ? "text-warning" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <Star className="size-3.5" fill={model.default ? "currentColor" : "none"} />
-        </button>
-      )}
-    </div>
-  )
-
   return (
     <Item variant="row" size="xs" className="flex-nowrap gap-3 rounded-none py-1.5">
-      {model.default ? (
-        <Tooltip>
-          <TooltipTrigger render={<span />}>{switchEl}</TooltipTrigger>
-          <TooltipContent>Star another model to change the default</TooltipContent>
-        </Tooltip>
-      ) : (
-        switchEl
-      )}
-      {star}
+      <Switch
+        checked={model.enabled}
+        onCheckedChange={(checked) => update.mutate({ id: model.id, enabled: checked })}
+        aria-label={`${model.enabled ? "Disable" : "Enable"} ${model.id}`}
+      />
       <div className="flex min-w-0 flex-1 items-baseline gap-2">
         <span className="min-w-0 truncate font-mono text-xs font-medium" title={model.id}>
           {model.id}
@@ -413,6 +362,91 @@ function GroupSection({
   )
 }
 
+const TIERS = [
+  { tier: "fast", label: "Fast" },
+  { tier: "standard", label: "Standard" },
+  { tier: "frontier", label: "Frontier" },
+] as const
+
+type TierName = (typeof TIERS)[number]["tier"]
+
+/** The select value for a tier with no model, since an empty string cannot be an item value. */
+const UNMAPPED = "__unmapped__"
+
+/** Maps each tier onto an enabled model, writing the whole map on every change. */
+function TierMap({ models }: { models: AgentModelEntry[] }) {
+  const { data } = useInstanceSettings()
+  const write = useWriteSetting()
+  const field = data?.fields.find((f) => f.name === "agent.model_tiers")
+  const locked = isLocked(field)
+  const current: Partial<Record<TierName, string>> =
+    field?.value && typeof field.value === "object" ? (field.value as never) : {}
+  const enabled = models.filter((m) => m.enabled).map((m) => m.id)
+
+  const choose = async (tier: TierName, id: string | null) => {
+    const next = { ...current }
+    if (id === null) delete next[tier]
+    else next[tier] = id
+    try {
+      await write.mutateAsync({ name: "agent.model_tiers", value: next })
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 422) showApiError(e)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div>
+        <h2 className="text-section">Model tiers</h2>
+        <FieldDescription>
+          Each step of the assistant runs on the model its tier maps to. An unmapped tier uses the
+          first model in the catalogue.
+        </FieldDescription>
+      </div>
+      <div className="grid gap-3 md:grid-cols-3">
+        {TIERS.map(({ tier, label }) => {
+          const value = current[tier] ?? UNMAPPED
+          const ids = value === UNMAPPED || enabled.includes(value) ? enabled : [...enabled, value]
+          return (
+            <div key={tier} className="flex min-w-0 flex-col gap-1.5">
+              <Label>{label}</Label>
+              <Select
+                value={value}
+                onValueChange={(v) => v && void choose(tier, v === UNMAPPED ? null : v)}
+                items={[
+                  { value: UNMAPPED, label: "First catalogue model" },
+                  ...ids.map((id) => ({ value: id, label: id })),
+                ]}
+                disabled={!field || locked || write.isPending}
+              >
+                <SelectTrigger
+                  aria-label={label}
+                  className={cn(
+                    "w-full",
+                    value === UNMAPPED ? "text-muted-foreground" : "font-mono text-xs",
+                  )}
+                >
+                  <SelectValue className="truncate" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={UNMAPPED} className="text-muted-foreground">
+                    First catalogue model
+                  </SelectItem>
+                  {ids.map((id) => (
+                    <SelectItem key={id} value={id} className="font-mono text-xs">
+                      {id}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 export function AgentModelsPanel() {
   const { data, isPending, isFetching, refetch } = useAgentModels()
   const [search, setSearch] = useState("")
@@ -422,7 +456,7 @@ export function AgentModelsPanel() {
   const models = useMemo(() => data?.models ?? [], [data])
   const searching = search.trim() !== ""
   const refusal = data?.bootstrap_refusal
-  const noDefault = !isPending && !models.some((m) => m.default)
+  const noneEnabled = !isPending && !models.some((m) => m.enabled)
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -464,8 +498,10 @@ export function AgentModelsPanel() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-8">
       <ConnectionForm />
+
+      {!isPending && <TierMap models={models} />}
 
       <div className="flex flex-col gap-3">
         {data?.error && (
@@ -474,13 +510,12 @@ export function AgentModelsPanel() {
           </Alert>
         )}
 
-        {noDefault && refusal && (
+        {noneEnabled && refusal && (
           <Alert variant="destructive">
-            <AlertTitle>No default model yet</AlertTitle>
+            <AlertTitle>No model enabled yet</AlertTitle>
             <AlertDescription>
               The provider refused the first model it listed: {refusal.message} (checked{" "}
-              {formatRelative(refusal.checked_at)}). Enable a model id below, or enable one and star
-              it.
+              {formatRelative(refusal.checked_at)}). Enable a model id below.
             </AlertDescription>
           </Alert>
         )}

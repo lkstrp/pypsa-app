@@ -63,7 +63,6 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.agent.calls", "workflow_not_ready"): 1,
     ("pypsa_app.backend.agent.calls", "workflow_status"): 2,
     ("pypsa_app.backend.agent.deps", "TREE_REQUEST_BUDGET"): 2,
-    ("pypsa_app.backend.agent.loop", "agent"): 1,
     ("pypsa_app.backend.agent.subagents", "REGISTRY"): 2,
     ("pypsa_app.backend.agent.turn_job", "COMPACT_AT_TOKENS"): 1,
     ("pypsa_app.backend.agent.turn_job", "ensure_current"): 1,
@@ -82,9 +81,13 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.migrations", "verify_schema"): 1,
     ("pypsa_app.backend.observability.health", "PROBE_TIMEOUT"): 1,
     ("pypsa_app.backend.services.assistant.monitors", "clone_state"): 1,
+    ("pypsa_app.backend.services.assistant.fork", "start_document"): 1,
     ("pypsa_app.backend.services.assistant.resume", "open_spec"): 1,
     ("pypsa_app.backend.services.assistant.resume", "outcome_text"): 1,
     ("pypsa_app.backend.services.assistant.resume", "pending_wakes"): 1,
+    # The document start of `tests/support/graph_docs.py`, which tolerates the one
+    # its flush hook began for rows a test inserts by hand.
+    ("pypsa_app.backend.services.assistant.session", "start_document"): 1,
     ("pypsa_app.backend.services.assistant.session_stream", "SSE_WAIT"): 1,
     ("pypsa_app.backend.services.assistant.session_view", "_view_fields"): 1,
     ("pypsa_app.backend.services.assistant.titles", "derive_title"): 1,

@@ -17,6 +17,7 @@ from console.api.results_schemas import (
 from console.api.schemas import batch_row
 from console.evals import results
 from console.evals.gate import regression_gate
+from console.evals.pins import models_label
 from console.evals.records import TrialRow, trial_rows
 from console.evals.report import BatchManifest, CommitDrift
 from console.evals.results import BatchChange, BatchNumbers  # noqa: TC001
@@ -117,7 +118,9 @@ def _build(
         schedule_name=None if schedule is None else schedule.name,
         app_commit=manifest.app_commit,
         models={
-            "assistant": manifest.assistant_model,
+            "assistant": None
+            if manifest.assistant_models is None
+            else models_label(manifest.assistant_models),
             "sim": manifest.sim_model,
             "judge": manifest.judge_model,
         },

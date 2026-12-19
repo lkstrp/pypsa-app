@@ -7,7 +7,7 @@ export const SNAPSHOT_MAX_BYTES = 256 * 1024
 export interface Snapshot {
   [key: string]: unknown
   version: 1
-  model: string | null
+  node_models: Record<string, string>
   messages: { role: string; status: string; parts: unknown }[]
 }
 
@@ -33,9 +33,9 @@ export function buildSnapshot(view: AgentSessionView): Snapshot {
   // Size each message once: the array's JSON is its items joined by commas, so the
   // total drops by one item plus its comma per discarded message.
   const sizes = messages.map(size)
-  let total = size({ version: 1, model: view.model, messages: [] }) + sizes.length - 1
+  let total = size({ version: 1, node_models: view.node_models, messages: [] }) + sizes.length - 1
   for (const s of sizes) total += s
   let start = 0
   while (start < messages.length && total > SNAPSHOT_MAX_BYTES) total -= sizes[start++] + 1
-  return { version: 1, model: view.model, messages: messages.slice(start) }
+  return { version: 1, node_models: view.node_models, messages: messages.slice(start) }
 }

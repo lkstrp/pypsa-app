@@ -90,7 +90,7 @@ const view = (
 ): AgentSession => ({
   id: "s1",
   name: "chat",
-  model: null,
+  node_models: {},
   project_id: "p1",
   created_at: "2026-08-17T09:00:00Z",
   updated_at: "2026-08-17T09:00:00Z",
@@ -111,7 +111,7 @@ function Host() {
 }
 
 const setup = (messages?: TestMessage[]) => {
-  http.route("/api/v1/version/", { ...VERSION, agent: "ready" as const, agent_models: [] })
+  http.route("/api/v1/version/", { ...VERSION, agent: "ready" as const })
   http.route(VIEW_PATH, view(messages), 200)
   http.route("/api/v1/runs/", { data: [], meta: LIST_META })
 

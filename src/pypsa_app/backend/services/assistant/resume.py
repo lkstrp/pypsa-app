@@ -43,6 +43,7 @@ from pypsa_app.backend.services.access.resolve import (
     load_project_for_access,
     resolve_access,
 )
+from pypsa_app.backend.services.assistant.graph import current_step
 from pypsa_app.backend.services.assistant.monitors import pending_wakes
 from pypsa_app.backend.services.assistant.outcomes import (
     clone_failure,
@@ -259,6 +260,7 @@ def deliver(session_id: uuid.UUID) -> Delivery:
         # Its parts are filled once the stamp says which wakes it carries.
         event_row = AgentMessage(
             session_id=session.id,
+            step_id=current_step(db, session.id),
             role="event",
             parts={"version": 1, "parts": []},
         )

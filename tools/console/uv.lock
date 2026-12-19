@@ -11,6 +11,7 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P3D"
 
 [options.exclude-newer-package]
+datarecord = "2026-12-15T00:00:00Z"
 microsandbox = "2026-10-25T00:00:00Z"
 ty = "2026-12-17T10:21:00Z"
 

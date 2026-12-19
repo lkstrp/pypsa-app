@@ -57,7 +57,7 @@ const CREATED = {
 const CREATED_SESSION = {
   id: SESSION_ID,
   name: null,
-  model: "model-a",
+  node_models: {},
   project_id: NEW_ID,
   monitors: [],
   created_at: "2026-01-01T00:00:00Z",
@@ -69,7 +69,6 @@ const setup = (path: string, me: typeof ME = ME) => {
   http.route("/api/v1/version/", {
     ...VERSION,
     agent: "ready",
-    agent_models: ["model-a"],
   })
   http.route("/api/v1/auth/me", me)
   http.route("/api/v1/agent/topics", [])
@@ -103,7 +102,7 @@ const setup = (path: string, me: typeof ME = ME) => {
   http.route(`/api/v1/agent/sessions/${SESSION_ID}`, {
     id: SESSION_ID,
     name: "chat",
-    model: "model-a",
+    node_models: {},
     project_id: NEW_ID,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",

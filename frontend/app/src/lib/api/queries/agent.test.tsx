@@ -1,8 +1,6 @@
 /**
  * The agent hooks' real behaviour: which endpoint a write lands on, which cache
- * keys it invalidates, and what a session create reports back. createAgentSession
- * is the imperative create the new-chat composer calls before a session exists;
- * it forwards a chosen model only when one is given.
+ * keys it invalidates, and what a session create reports back.
  */
 import { waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -44,7 +42,7 @@ const PROJECT = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 const session: components["schemas"]["AgentSessionView"] = {
   id: "s1",
   name: "New session",
-  model: null,
+  node_models: {},
   project_id: PROJECT,
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
@@ -62,18 +60,8 @@ beforeEach(() => {
 const keys = (invalidated: unknown[][]) => invalidated.map((k) => JSON.stringify(k))
 
 describe("createAgentSession", () => {
-  it("posts the project id alone when no model is given", async () => {
+  it("posts the project id alone", async () => {
     await createAgentSession(testQueryClient(), PROJECT)
-    expect(lastCreate()?.body).toEqual({ project_id: PROJECT })
-  })
-
-  it("forwards a chosen model in the body", async () => {
-    await createAgentSession(testQueryClient(), PROJECT, "claude-x")
-    expect(lastCreate()?.body).toEqual({ project_id: PROJECT, model: "claude-x" })
-  })
-
-  it("omits the model when it is null", async () => {
-    await createAgentSession(testQueryClient(), PROJECT, null)
     expect(lastCreate()?.body).toEqual({ project_id: PROJECT })
   })
 
@@ -103,7 +91,7 @@ describe("createAgentSession", () => {
     expect(list?.[0]).toEqual({
       id: "s9",
       name: "New session",
-      model: null,
+      node_models: {},
       project_id: "p1",
       updated_at: "t",
     })
@@ -152,31 +140,22 @@ describe("useSendAgentMessage", () => {
 describe("useUpdateAgentSession", () => {
   const route = () => http.route("/api/v1/agent/sessions/s1", session)
 
-  it("patches the model and refreshes the session list", async () => {
+  it("patches the name and refreshes the session list", async () => {
     route()
     const { result, client } = renderAppHook(() => useUpdateAgentSession("s1"), { stub: http })
     const invalidated = recordInvalidations(client)
-    result.current.mutate({ model: "claude-haiku-4-5" })
+    result.current.mutate({ name: "Renamed" })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(apiRequests(http).at(-1)).toMatchObject({
       method: "PATCH",
       path: "/api/v1/agent/sessions/s1",
-      body: { model: "claude-haiku-4-5" },
+      body: { name: "Renamed" },
     })
     expect(keys(invalidated)).toEqual([`["agent-sessions"]`, `["project"]`])
   })
 
-  it("resets to the default with a null model", async () => {
-    route()
-    const { result } = renderAppHook(() => useUpdateAgentSession("s1"), { stub: http })
-    result.current.mutate({ model: null })
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(apiRequests(http).at(-1)).toMatchObject({ body: { model: null } })
-  })
-
-  it("patches a rename without touching the model", async () => {
+  it("patches a rename", async () => {
     route()
     const { result } = renderAppHook(() => useUpdateAgentSession("s1"), { stub: http })
     result.current.mutate({ name: "Levelised cost" })

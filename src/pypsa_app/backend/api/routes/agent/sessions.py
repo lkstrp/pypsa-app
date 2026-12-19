@@ -91,7 +91,7 @@ def list_sessions(
     user: Annotated[User, Depends(get_active_user)],
     filter_q: Annotated[str | None, Query(description="JSON filter AST")] = None,
 ) -> list[AgentSessionSummary]:
-    return session_summaries(list_own_sessions(db, user, filter_q))
+    return session_summaries(db, list_own_sessions(db, user, filter_q))
 
 
 @router.get("/sessions/{session_id}")
