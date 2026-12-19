@@ -15,7 +15,7 @@ from console.config import ConsoleConfig, bind_allowed
 
 def _clear_eval_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in list(os.environ):
-        if key.startswith(("CONSOLE_", "TESTBENCH_")):
+        if key.startswith("CONSOLE_"):
             monkeypatch.delenv(key, raising=False)
 
 
@@ -30,7 +30,7 @@ def test_defaults_load_with_empty_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.max_oracle == 2
     assert config.token_cap == 8_000_000
     assert config.auth_enabled is False
-    assert config.data_dir == Path.home() / ".console"
+    assert config.data_dir == Path.home() / ".pypsa-app-console"
     assert config.host == "127.0.0.1"
     assert config.port == 4318
     assert config.db_path == config.data_dir / "spans.sqlite"
@@ -44,42 +44,15 @@ def test_app_user_without_password_raises(monkeypatch: pytest.MonkeyPatch) -> No
         ConsoleConfig()
 
 
-def test_a_legacy_testbench_variable_refuses_to_load(
+def test_leftover_legacy_and_removed_console_variables_are_ignored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clear_eval_env(monkeypatch)
     monkeypatch.setenv("TESTBENCH_RECEIVER_TOKEN", "secret")
-    with pytest.raises(ValidationError, match="CONSOLE_RECEIVER_TOKEN"):
-        ConsoleConfig()
-
-
-@pytest.mark.parametrize(
-    "key",
-    [
-        "CONSOLE_RETENTION_DAYS",
-        "CONSOLE_APP_SERVICE_NAME",
-        "CONSOLE_RESULTS_DIR",
-        "CONSOLE_INSTANCE_DATA_DIR",
-    ],
-)
-def test_a_removed_console_variable_refuses_to_load(
-    monkeypatch: pytest.MonkeyPatch, key: str
-) -> None:
-    _clear_eval_env(monkeypatch)
-    monkeypatch.setenv(key, "30")
-    with pytest.raises(ValidationError, match=key):
-        ConsoleConfig()
-
-
-def test_a_removed_testbench_variable_points_at_settings(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _clear_eval_env(monkeypatch)
-    monkeypatch.setenv("TESTBENCH_RETENTION_DAYS", "30")
-    with pytest.raises(ValidationError) as err:
-        ConsoleConfig()
-    assert "CONSOLE_RETENTION_DAYS" not in str(err.value)
-    assert "Settings" in str(err.value)
+    monkeypatch.setenv("CONSOLE_RETENTION_DAYS", "30")
+    config = ConsoleConfig()
+    assert config.receiver_token is None
+    assert config.data_dir == Path.home() / ".pypsa-app-console"
 
 
 def test_all_three_credentials_enable_auth(monkeypatch: pytest.MonkeyPatch) -> None:

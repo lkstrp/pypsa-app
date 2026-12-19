@@ -18,6 +18,7 @@ from tests.structure.walker import REPO_ROOT
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 CHECKS = WORKFLOWS / "checks.yaml"
 RELEASE = WORKFLOWS / "release-docker.yaml"
+FORGEJO_CHECKS = REPO_ROOT / ".forgejo" / "workflows" / "checks.yml"
 
 # Job id -> the check name the ruleset lists. `integration` renders its matrix
 # stack, and `fakellm` is the one leg every event runs.
@@ -88,6 +89,13 @@ def test_required_names_match_the_jobs(workflow: dict[Any, Any]) -> None:
         "${{ matrix.stack }}", "fakellm"
     )
     assert names == REQUIRED
+
+
+# The upstream GitHub mirror ships without `.forgejo/`.
+@pytest.mark.skipif(not FORGEJO_CHECKS.exists(), reason="no Forgejo workflows")
+def test_the_forgejo_console_job_matches_the_github_check_name() -> None:
+    jobs = _load(FORGEJO_CHECKS)["jobs"]
+    assert jobs["console"]["name"] == REQUIRED["console"]
 
 
 def test_pytest_fans_in_over_the_shards(workflow: dict[Any, Any]) -> None:
