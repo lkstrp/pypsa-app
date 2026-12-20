@@ -1,5 +1,5 @@
 /** The assistant column of a project workspace, scoped to that project's sessions. */
-import { useState } from "react"
+import { useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
 import { History, MessageSquare, Settings, SquarePen, TriangleAlert } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -37,11 +37,22 @@ import { assistantStatus, type AssistantStatus } from "./thread"
 const READY: AssistantStatus = { phrase: "ready", busy: false }
 
 /** The column of a project, or without one the blank state whose first send creates it. */
-export default function AssistantColumn({ projectId }: { projectId?: string }) {
-  return projectId ? <ProjectColumn projectId={projectId} /> : <NewProjectColumn />
+export default function AssistantColumn({
+  projectId,
+  startFooter,
+}: {
+  projectId?: string
+  /** Shown under the blank state's topic chips. */
+  startFooter?: ReactNode
+}) {
+  return projectId ? (
+    <ProjectColumn projectId={projectId} />
+  ) : (
+    <NewProjectColumn footer={startFooter} />
+  )
 }
 
-function NewProjectColumn() {
+function NewProjectColumn({ footer }: { footer?: ReactNode }) {
   const navigate = useNavigate()
   useDocumentTitle("New project")
   // Without a project there are no chats yet, so a new chat only starts the composer over. The
@@ -66,6 +77,7 @@ function NewProjectColumn() {
         key={round}
         chat={chat}
         hero
+        footer={footer}
         onStarted={(id) => navigate(`/projects/${id}`, { replace: true })}
       />
     </div>

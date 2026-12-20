@@ -73,6 +73,22 @@ describe("variants", () => {
     expect(screen.getByLabelText("msg")).toHaveValue("hi")
   })
 
+  it("keeps a green border and no ring while the composer is focused", () => {
+    render(
+      <InputGroup variant="composer" data-testid="g">
+        <InputGroupTextarea aria-label="msg" />
+      </InputGroup>,
+    )
+    const cls = screen.getByTestId("g").className
+    const f = "has-[[data-slot=input-group-control]:focus-visible]:"
+    expect(cls).toContain(`${f}border-[color-mix(in_oklab,var(--primary)_60%,var(--input))]`)
+    expect(cls).toContain(`${f}ring-0`)
+    expect(cls).not.toContain(`${f}ring-3`)
+    expect(cls).not.toContain(`${f}border-ring`)
+    expect(cls).toContain("has-[[data-slot][aria-invalid=true]]:border-destructive")
+    expect(cls).toContain("shadow-composer")
+  })
+
   it.each(["bubble", "row"] as const)("renders an item in the %s variant", (variant) => {
     render(<Item variant={variant}>content</Item>)
     expect(screen.getByText("content")).toBeVisible()

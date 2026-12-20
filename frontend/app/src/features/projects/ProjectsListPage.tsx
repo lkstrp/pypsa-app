@@ -84,7 +84,6 @@ export default function ProjectsListPage({ hold = false }: { hold?: boolean }) {
 
   return (
     <ListShell
-      title="Projects"
       description={
         authEnabled
           ? "Group networks, runs, reports and chats, and share them as one."

@@ -13,12 +13,6 @@ export interface ShellState {
   paletteOpen: boolean
   /** Pane the open palette opens surfaces into. Set by a pane's plus, cleared when the palette closes. Never persisted. */
   paletteTarget: string | null
-  /** The flyout over the stage, one at a time. Never persisted. */
-  flyout: "library" | "activity" | null
-  /** The open flyout shrunk to a strip while an entry is dragged. Never persisted. */
-  flyoutCollapsed: boolean
-  setFlyout: (flyout: "library" | "activity" | null) => void
-  setFlyoutCollapsed: (collapsed: boolean) => void
   setPaletteOpen: (open: boolean) => void
   /** Open the palette scoped to a pane. */
   openPaletteFor: (paneId: string) => void
@@ -46,11 +40,7 @@ export const useShellStore = create<ShellState>()(
       recentProjects: [],
       paletteOpen: false,
       paletteTarget: null,
-      flyout: null,
-      flyoutCollapsed: false,
 
-      setFlyout: (flyout) => set({ flyout, flyoutCollapsed: false }),
-      setFlyoutCollapsed: (collapsed) => set({ flyoutCollapsed: collapsed }),
       setPaletteOpen: (open) =>
         set(open ? { paletteOpen: true } : { paletteOpen: false, paletteTarget: null }),
       openPaletteFor: (paneId) => set({ paletteOpen: true, paletteTarget: paneId }),

@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { ChevronDown, ChevronRight, Plus } from "lucide-react"
 import { Fragment, useMemo, useState } from "react"
 import { QueryBoundary } from "@/components/QueryBoundary"
-import { FlyoutHint } from "@/components/flyout-hint"
+import { PanelHint } from "@/components/panel-hint"
 import { EmptyList } from "@/components/list-rows"
 import { SearchInput } from "@/components/list-controls"
 import { Item } from "@/components/ui/item"
@@ -327,7 +327,7 @@ function LibraryBody({
           </div>
         ))}
       </div>
-      <FlyoutHint>Click opens in the focused pane · drag onto any pane or gap</FlyoutHint>
+      <PanelHint>Click opens in the focused pane · drag onto any pane or gap</PanelHint>
     </div>
   )
 }

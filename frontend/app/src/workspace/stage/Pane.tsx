@@ -4,7 +4,7 @@ import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element"
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
+import { ShellCard, ShellCardHeader } from "@/components/ui/shell-card"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -80,110 +80,116 @@ export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }
     )
 
   return (
-    <Card
-      variant="surface"
+    <ShellCard
       data-pane={pane.id}
       data-target={lit ? "" : undefined}
-      className={cn("h-full gap-0 py-0", lit && "ring-2 ring-inset ring-primary/50")}
+      className={cn("h-full", lit && "ring-2 ring-inset ring-ring")}
       onPointerDownCapture={() => useLayoutStore.getState().touchPane(pane.id)}
-    >
-      <div
-        data-tabstrip={pane.id}
-        className="flex h-9.5 shrink-0 items-center gap-0.75 px-1.5 print:hidden"
-      >
-        <div ref={areaRef} className="flex min-w-0 flex-1 items-center gap-0.75">
-          <Tabs
-            value={activeTab ? refKey(activeTab.ref) : ""}
-            onValueChange={(value) => {
-              const tab = pane.tabs.find((t) => refKey(t.ref) === value)
-              if (tab && value !== MORE_VALUE) useLayoutStore.getState().activate(tab.ref)
-            }}
-            className="min-w-0 gap-0"
-          >
-            <TabsList
-              ref={stripRef}
-              variant="pill"
-              className="relative w-full min-w-0 justify-start overflow-clip"
-            >
-              {pane.tabs.map((tab, i) => (
-                <Pill
-                  key={refKey(tab.ref)}
-                  paneId={pane.id}
-                  tab={tab}
-                  surface={surfaces[i]}
-                  index={i}
-                  hidden={!shown.has(i)}
-                  onlyTab={pane.tabs.length === 1}
-                  onClose={() => closeAt(i)}
-                  onCloseOthers={() => closeOthersAt(i)}
-                />
-              ))}
-              {hiddenIndexes.length > 0 && (
-                <TabListPill
-                  paneId={pane.id}
-                  tabs={pane.tabs}
-                  surfaces={surfaces}
-                  hidden={hiddenIndexes}
-                  onClose={closeAt}
-                />
-              )}
-            </TabsList>
-          </Tabs>
-          <IconButton
-            label="Add a tab to this pane"
-            variant="muted"
-            size="icon-xs"
-            data-strip-aside=""
-            onClick={() => useShellStore.getState().openPaletteFor(pane.id)}
-          >
-            <Plus className="size-3.5" />
-          </IconButton>
-        </div>
-        <IconButton
-          label="Split right"
-          variant="muted"
-          size="icon-xs"
-          disabled={!canSplitRight}
-          onClick={() =>
-            activeTab && useLayoutStore.getState().split(activeTab.ref, pane.id, "right")
+      header={
+        <ShellCardHeader
+          data-tabstrip={pane.id}
+          actions={
+            <>
+              <IconButton
+                label="Split right"
+                variant="muted"
+                size="icon-xs"
+                disabled={!canSplitRight}
+                onClick={() =>
+                  activeTab && useLayoutStore.getState().split(activeTab.ref, pane.id, "right")
+                }
+              >
+                <Columns2 className="size-3.5" />
+              </IconButton>
+              <DropdownMenu>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <DropdownMenuTrigger
+                        render={<Button aria-label="More" variant="muted" size="icon-xs" />}
+                      />
+                    }
+                  >
+                    <Ellipsis className="size-3.5" />
+                  </TooltipTrigger>
+                  <TooltipContent>More</TooltipContent>
+                </Tooltip>
+                <DropdownMenuContent variant="pop" align="end">
+                  {activeTab && (
+                    <DropdownMenuItem
+                      onClick={() =>
+                        useLayoutStore.getState().pin(activeTab.ref, !activeTab.pinned)
+                      }
+                    >
+                      {activeTab.pinned ? "Unpin" : "Pin"}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem disabled={!activeTab} onClick={() => closeAt(pane.active)}>
+                    Close
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={pane.tabs.length <= 1}
+                    onClick={() => closeOthersAt(pane.active)}
+                  >
+                    Close others
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
           }
         >
-          <Columns2 className="size-3.5" />
-        </IconButton>
-        <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <DropdownMenuTrigger
-                  render={<Button aria-label="More" variant="muted" size="icon-xs" />}
-                />
-              }
+          <div ref={areaRef} className="flex min-w-0 flex-1 items-center gap-1">
+            <Tabs
+              value={activeTab ? refKey(activeTab.ref) : ""}
+              onValueChange={(value) => {
+                const tab = pane.tabs.find((t) => refKey(t.ref) === value)
+                if (tab && value !== MORE_VALUE) useLayoutStore.getState().activate(tab.ref)
+              }}
+              className="min-w-0 gap-0"
             >
-              <Ellipsis className="size-3.5" />
-            </TooltipTrigger>
-            <TooltipContent>More</TooltipContent>
-          </Tooltip>
-          <DropdownMenuContent variant="pop" align="end">
-            {activeTab && (
-              <DropdownMenuItem
-                onClick={() => useLayoutStore.getState().pin(activeTab.ref, !activeTab.pinned)}
+              <TabsList
+                ref={stripRef}
+                variant="pill"
+                className="relative w-full min-w-0 justify-start overflow-clip"
               >
-                {activeTab.pinned ? "Unpin" : "Pin"}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem disabled={!activeTab} onClick={() => closeAt(pane.active)}>
-              Close
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={pane.tabs.length <= 1}
-              onClick={() => closeOthersAt(pane.active)}
+                {pane.tabs.map((tab, i) => (
+                  <Pill
+                    key={refKey(tab.ref)}
+                    paneId={pane.id}
+                    tab={tab}
+                    surface={surfaces[i]}
+                    index={i}
+                    hidden={!shown.has(i)}
+                    onlyTab={pane.tabs.length === 1}
+                    onClose={() => closeAt(i)}
+                    onCloseOthers={() => closeOthersAt(i)}
+                  />
+                ))}
+                {hiddenIndexes.length > 0 && (
+                  <TabListPill
+                    paneId={pane.id}
+                    tabs={pane.tabs}
+                    surfaces={surfaces}
+                    hidden={hiddenIndexes}
+                    onClose={closeAt}
+                  />
+                )}
+              </TabsList>
+            </Tabs>
+            <IconButton
+              label="Add a tab to this pane"
+              variant="muted"
+              size="icon-xs"
+              data-strip-aside=""
+              onClick={() => useShellStore.getState().openPaletteFor(pane.id)}
             >
-              Close others
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+              <Plus className="size-3.5" />
+            </IconButton>
+          </div>
+        </ShellCardHeader>
+      }
+    >
       {activeSurface && (
         <PaneBody
           paneId={pane.id}
@@ -195,14 +201,14 @@ export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }
           }}
         />
       )}
-    </Card>
+    </ShellCard>
   )
 }
 
 /** The header of the empty stage's card: the active Home pill and the +, which opens the palette for the stage. */
 export function EmptyStageHeader() {
   return (
-    <div className="flex h-9.5 shrink-0 items-center gap-0.75 px-1.5 print:hidden">
+    <ShellCardHeader>
       <Tabs value="home" className="min-w-0 gap-0">
         <TabsList variant="pill">
           <TabsTrigger value="home" className="gap-1.5">
@@ -219,6 +225,6 @@ export function EmptyStageHeader() {
       >
         <Plus className="size-3.5" />
       </IconButton>
-    </div>
+    </ShellCardHeader>
   )
 }

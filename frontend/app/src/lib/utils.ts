@@ -12,6 +12,7 @@ export const FONT_SIZE_TOKENS = [
   "dialog",
   "thread",
   "section",
+  "hero",
 ] as const
 
 // Custom shadows: `--shadow-*` tokens and the box-shadow `@utility` blocks in index.css.

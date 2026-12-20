@@ -69,7 +69,7 @@ async function launchRun(
   // Straight to /projects/new: on an empty stack /projects redirects there, and its header
   // New project button draws before that check answers. App.test.tsx covers the button.
   await page.goto("/projects/new")
-  await page.getByPlaceholder("Ask about your networks…").fill("Start a new study")
+  await page.getByPlaceholder("Describe a question or a scenario…").fill("Start a new study")
   await page.getByRole("button", { name: "Send", exact: true }).click()
   // The first send replaces the URL with the new project's.
   await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}/)
@@ -85,9 +85,8 @@ async function launchRun(
 }
 
 /**
- * The active strip tab's status glyph (RunStatusDot), the run pane's only
- * status indicator. Scoped to the tab strip: the Library flyout, when open, lists the
- * same run with its own glyph.
+ * The active strip tab's status glyph (RunStatusDot). Scoped to the tab strip
+ * because the Library tab lists the same run with its own glyph.
  */
 function runStatusGlyph(page: Page): Locator {
   return page

@@ -1,20 +1,65 @@
 /**
- * The title bar above the stage. On a project page: the project switcher, the
- * command bar slot, undo, redo and On stage. On a global page: the page's
- * title and the slot. Below `md` it also carries the rail's menu button and
- * the chat toggle, since there is no rail and the tab strip's toggle is gone.
+ * The top bar: logo and switcher, the command bar slot, undo/redo and the account menu.
  */
-import type { ReactNode } from "react"
+import { useEffect, type ReactNode } from "react"
 import { Redo2, Undo2 } from "lucide-react"
+import { Link } from "react-router"
 import { IconButton } from "@/components/icon-button"
+import { Button } from "@/components/ui/button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { readJson, writeJson } from "@/lib/storage"
+import { useAuth } from "@/lib/stores/auth"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { KEYS } from "@/lib/keys"
 import { ChatToggle, canRedo, canUndo, useLayoutStore } from "@/workspace"
 import { redoLayout, undoLayout } from "@/workspace/stage/close"
-import { MobileMenu } from "./MobileMenu"
+import { AccountMenu } from "./AccountMenu"
 import { OnStage } from "./OnStage"
 import { ProjectSwitcher } from "./ProjectSwitcher"
 import { usePageScope } from "./scope"
+
+/** The last /version payload, so the badge paints before the fetch resolves. */
+const VERSION_CACHE_KEY = "pypsa-version-cache"
+
+interface CachedVersion {
+  version: string
+  pypsa_version: string
+}
+
+const isCachedVersion = (v: unknown): v is CachedVersion =>
+  !!v &&
+  typeof v === "object" &&
+  typeof (v as Partial<CachedVersion>).version === "string" &&
+  typeof (v as Partial<CachedVersion>).pypsa_version === "string"
+
+const readCachedVersion = (): CachedVersion | null => readJson(VERSION_CACHE_KEY, isCachedVersion)
+
+/** The brand mark linking to all projects, showing the app and PyPSA versions on hover. */
+function LogoLink() {
+  const { version: freshVersion } = useAuth()
+  const version = freshVersion ?? readCachedVersion()
+
+  useEffect(() => {
+    if (!freshVersion) return
+    const { version: v, pypsa_version } = freshVersion
+    writeJson(VERSION_CACHE_KEY, { version: v, pypsa_version })
+  }, [freshVersion])
+
+  const trigger = (
+    <Button variant="dock" aria-label="PyPSA - all projects" render={<Link to="/projects" />}>
+      <img src="/favicon.svg" alt="" className="size-5 shrink-0" />
+    </Button>
+  )
+
+  if (!version) return trigger
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={trigger} />
+      <TooltipContent side="bottom">{`App ${version.version} · PyPSA ${version.pypsa_version}`}</TooltipContent>
+    </Tooltip>
+  )
+}
 
 function UndoRedo() {
   const undoable = useLayoutStore(canUndo)
@@ -52,15 +97,12 @@ export function TitleBar({ commandBar }: { commandBar?: ReactNode }) {
   const project = scope.kind === "project"
 
   return (
-    <div data-slot="title-bar" className="flex h-10 shrink-0 items-center gap-2 px-2 print:hidden">
+    <div data-slot="title-bar" className="flex h-11 shrink-0 items-center gap-2 px-3 print:hidden">
       {/* Equal side columns keep the command bar on the title bar's centre axis, whatever the sides hold. */}
       <div className="flex min-w-0 flex-1 basis-0 items-center gap-2">
-        {isMobile && <MobileMenu />}
-        {scope.kind === "project" ? (
-          <ProjectSwitcher projectId={scope.projectId} />
-        ) : (
-          <h1 className="min-w-0 truncate px-1.5 text-sm font-semibold">{scope.title}</h1>
-        )}
+        <LogoLink />
+        {/* A global page's card header names it, so the bar holds no title there. */}
+        {scope.kind === "project" && <ProjectSwitcher projectId={scope.projectId} />}
       </div>
       <div data-slot="command-bar" className="flex min-w-0 justify-center">
         {commandBar}
@@ -69,10 +111,15 @@ export function TitleBar({ commandBar }: { commandBar?: ReactNode }) {
         {project && (
           <>
             <UndoRedo />
-            <OnStage />
-            {isMobile && <ChatToggle />}
+            {isMobile && (
+              <>
+                <OnStage />
+                <ChatToggle />
+              </>
+            )}
           </>
         )}
+        <AccountMenu />
       </div>
     </div>
   )

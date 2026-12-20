@@ -43,7 +43,8 @@ test("capturing the network map attaches a screenshot that is not blank", async 
   expect(box).not.toBeNull()
   const { x, y, width, height } = box!
 
-  await page.getByRole("button", { name: "Send feedback" }).click()
+  await page.getByRole("button", { name: "Account" }).click()
+  await page.getByRole("menuitem", { name: "Send feedback" }).click()
   await page.getByRole("button", { name: "Capture part of the page" }).click()
 
   // 45%-80% of the map on both axes: the line runs through it, clear of the legend and toolbar.

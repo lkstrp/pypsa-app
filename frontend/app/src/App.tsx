@@ -5,7 +5,7 @@ import { QueryBoundary } from "@/components/QueryBoundary"
 import { Spinner } from "@/components/ui/spinner"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { RootLayout } from "@/shell"
+import { RootLayout, StartRecents } from "@/shell"
 import { NotFound } from "@/components/NotFound"
 import { AuthProvider } from "@/lib/stores/auth-provider"
 import { LoginPage, RegisterPage, SetupPage, VerifyPage } from "@/features/auth"
@@ -28,7 +28,9 @@ export function AppRoutes() {
   const { pathname } = useLocation()
   const workspace = (
     <WorkspaceShell
-      assistant={(projectId) => <AssistantColumn projectId={projectId} />}
+      assistant={(projectId) => (
+        <AssistantColumn projectId={projectId} startFooter={<StartRecents />} />
+      )}
       home={(projectId) => <HomeSurface projectId={projectId} />}
     />
   )

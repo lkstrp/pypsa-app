@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/empty"
 import { useDocumentTitle } from "@/lib/document-title"
 import { GlobalPage } from "@/components/global-page"
+import { ShellCardHeader, ShellCardTitle } from "@/components/ui/shell-card"
 import { cn } from "@/lib/utils"
 
 /**
@@ -34,7 +35,8 @@ export function NotFound({
         <EmptyMedia variant="icon">
           <FileQuestion />
         </EmptyMedia>
-        <EmptyTitle>Page not found</EmptyTitle>
+        {/* The framed card header already says it. */}
+        {!framed && <EmptyTitle>Page not found</EmptyTitle>}
         <EmptyDescription>
           Nothing matches <code className="font-mono">{pathname}</code>.
         </EmptyDescription>
@@ -46,5 +48,18 @@ export function NotFound({
       </EmptyContent>
     </Empty>
   )
-  return framed ? <GlobalPage width="center">{block}</GlobalPage> : block
+  return framed ? (
+    <GlobalPage
+      width="center"
+      header={
+        <ShellCardHeader>
+          <ShellCardTitle>Page not found</ShellCardTitle>
+        </ShellCardHeader>
+      }
+    >
+      {block}
+    </GlobalPage>
+  ) : (
+    block
+  )
 }

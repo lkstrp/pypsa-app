@@ -1,4 +1,4 @@
-/** On stage: the layout mini map and every open surface listed under its pane. */
+/** On stage: every open surface listed under its pane. */
 import { screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -6,7 +6,6 @@ import { focusedRef, refOf, useLayoutStore } from "@/workspace"
 import { refKey } from "@/workspace/layout/model"
 import { seedTabs, stageKeys } from "@/workspace/layout/test-support"
 import { renderApp, stubFetch } from "@/test/query-harness"
-import { LayoutMiniMap } from "./LayoutMiniMap"
 import { paneTitle, paneTitles } from "./pane-title"
 import { OnStage } from "./OnStage"
 
@@ -33,7 +32,7 @@ const openPopover = async () => {
 beforeEach(() => seedTwoPanes())
 
 describe("OnStage", () => {
-  it("lists the surfaces under their pane with a mini map of the layout", async () => {
+  it("lists the surfaces under their pane", async () => {
     const popover = await openPopover()
 
     const pane1 = within(popover).getByRole("group", { name: "Pane 1" })
@@ -41,7 +40,6 @@ describe("OnStage", () => {
     expect(within(pane1).getByRole("button", { name: "Library" })).toBeInTheDocument()
     const pane2 = within(popover).getByRole("group", { name: "Pane 2" })
     expect(within(pane2).getByRole("button", { name: "Activity" })).toBeInTheDocument()
-    expect(popover.querySelectorAll("[data-mini-pane]")).toHaveLength(2)
   })
 
   it("counts panes and surfaces and names each pane by its position", async () => {
@@ -76,24 +74,6 @@ describe("OnStage", () => {
     await userEvent.click(within(popover).getByRole("button", { name: "Close Library" }))
     expect(stageKeys(P)).not.toContain(refKey(refOf(library)))
     expect(stageKeys(P)).toHaveLength(2)
-  })
-})
-
-describe("LayoutMiniMap", () => {
-  it("renders one box per pane and outlines the target", () => {
-    const layout = useLayoutStore.getState().projects[P].history.present
-    const target = useLayoutStore.getState().projects[P].history.present.root
-    if (target?.type !== "split") throw new Error("expected a split")
-    const { container } = renderApp(
-      <LayoutMiniMap layout={layout} targetId={target.children[1].node.id} />,
-      {
-        stub: stubFetch(),
-      },
-    )
-    const boxes = container.querySelectorAll("[data-mini-pane]")
-    expect(boxes).toHaveLength(2)
-    expect(container.querySelectorAll("[data-target]")).toHaveLength(1)
-    expect(boxes[1]).toHaveAttribute("data-target")
   })
 })
 

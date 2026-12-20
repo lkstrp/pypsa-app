@@ -223,7 +223,7 @@ describe("ChatPane empty session", () => {
 
     await screen.findByPlaceholderText(/ask/i)
     expect(screen.getByRole("log")).toBeTruthy()
-    expect(screen.queryByRole("heading", { name: "Where would you like to start?" })).toBeNull()
+    expect(screen.queryByRole("heading", { name: "What do you want to model?" })).toBeNull()
     expect(screen.queryByText(/where would you like to start/i)).toBeNull()
     expect(screen.queryByRole("link", { name: "Browse networks" })).toBeNull()
   })
@@ -232,7 +232,7 @@ describe("ChatPane empty session", () => {
     setup({ messages: [] })
 
     await screen.findByPlaceholderText(/ask/i)
-    expect(screen.queryByRole("heading", { name: "Where would you like to start?" })).toBeNull()
+    expect(screen.queryByRole("heading", { name: "What do you want to model?" })).toBeNull()
     expect(screen.queryByText(/where would you like to start/i)).toBeNull()
     expect(screen.queryByRole("link", { name: "Browse networks" })).toBeNull()
   })
@@ -260,7 +260,7 @@ describe("ChatPane conversation", () => {
     expect(await screen.findByText("Two networks.")).toBeTruthy()
     expect(screen.getByRole("log")).toBeTruthy()
     expect(screen.getByPlaceholderText(/ask/i)).toBeTruthy()
-    expect(screen.queryByRole("heading", { name: "Where would you like to start?" })).toBeNull()
+    expect(screen.queryByRole("heading", { name: "What do you want to model?" })).toBeNull()
     expect(screen.queryByRole("link", { name: "Browse networks" })).toBeNull()
   })
 })

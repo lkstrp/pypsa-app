@@ -1,0 +1,75 @@
+import type { ComponentProps, ReactNode } from "react"
+import { ChevronRight } from "lucide-react"
+
+import { cn } from "@/lib/utils"
+
+/** A white rounded card on the ground: one header row, then the body. */
+function ShellCard({
+  header,
+  children,
+  className,
+  ...props
+}: { header: ReactNode } & ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="shell-card"
+      className={cn(
+        "flex flex-col overflow-hidden rounded-(--radius-surface) bg-card text-sm text-card-foreground shadow-pane",
+        className,
+      )}
+      {...props}
+    >
+      {header}
+      {children}
+    </div>
+  )
+}
+
+/** The single header row: tabs, a path or a title on the left, actions on the right. */
+function ShellCardHeader({
+  children,
+  actions,
+  className,
+  ...props
+}: { actions?: ReactNode } & ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="shell-card-header"
+      className={cn("flex h-10.5 shrink-0 items-center gap-1 px-1.5 print:hidden", className)}
+      {...props}
+    >
+      {children}
+      {actions}
+    </div>
+  )
+}
+
+function ShellCardPath({ segments }: { segments: ReactNode[] }) {
+  return (
+    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 px-2 text-sm">
+      {segments.map((segment, i) => {
+        const last = i === segments.length - 1
+        return (
+          <span key={i} className="flex min-w-0 items-center gap-1">
+            {i > 0 && <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
+            {last ? (
+              <h1 className="truncate font-medium text-foreground">{segment}</h1>
+            ) : (
+              <span className="truncate text-muted-foreground">{segment}</span>
+            )}
+          </span>
+        )
+      })}
+    </nav>
+  )
+}
+
+function ShellCardTitle({ children }: { children: ReactNode }) {
+  return <h1 className="truncate px-2 text-sm font-medium">{children}</h1>
+}
+
+function ShellCardBody({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={cn("min-h-0 flex-1", className)}>{children}</div>
+}
+
+export { ShellCard, ShellCardHeader, ShellCardPath, ShellCardTitle, ShellCardBody }

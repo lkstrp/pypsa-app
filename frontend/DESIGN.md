@@ -1,13 +1,13 @@
 # frontend/DESIGN.md
 
 Rules for anyone touching `frontend/`. Paths are relative to `frontend/app/`. Each rule cites the file that
-defines or exemplifies it. The reference is the design canvas, <https://scratch.home.lkstrp.de/pypsa-app/design/>;
-the boards named below are its screens.
+defines or exemplifies it. The reference is the shell prototype, rows H - Shell and H - Dark: its values are
+the reference, not its code. Styling inside the cards (report, tables, run cards, forms) is not covered by it.
 
 Three tiers, each built only from the one before:
 
 1. Tokens: every colour, shadow, radius and type size, in `src/tokens.css` and `src/index.css`.
-2. `ui/` variants: every look a board needs is a named `cva` variant in `src/components/ui/`.
+2. `ui/` variants: every look the shell needs is a named `cva` variant in `src/components/ui/`.
 3. Screens compose variants and own layout only (spacing, flex, grid, width). They do not restyle surfaces.
 
 ## 1. Tokens
@@ -17,8 +17,9 @@ Three tiers, each built only from the one before:
 - Type scale, app chrome, named `--text-*` tokens in `src/tokens.css`, never `text-[13px]`: 11 (`text-2xs`), 12
   (`text-xs`), 12.5 (`text-caption`, pill and table), 13 (`text-panel`, body), 13.5 (`text-thread`, assistant
   text, line-height 1.5), 14 (`text-section`, h2 at 600; `text-sm` stays the plain body size), 16
-  (`text-dialog`, dialog heading), 20 (`text-title`, page h1: 600, -.01em). 24 / 700 (`text-2xl font-bold`) is
-  the auth h1 only, plus the New project hero heading (24 / 600, `NewChatComposer.tsx`). No `text-base`, `text-lg`, `text-xl` in chrome. A new token is also registered in `cn`
+  (`text-dialog`, dialog heading), 20 (`text-title`, title), 28 / 600 (`text-hero`, line-height 36, the start
+  screen heading in `features/assistant/NewChatComposer.tsx`). 24 / 700 (`text-2xl font-bold`) is the auth h1
+  only. No `text-base`, `text-lg`, `text-xl` in chrome. A new token is also registered in `cn`
   (`src/lib/utils.ts`: `FONT_SIZE_TOKENS`, `SHADOW_TOKENS`), or tailwind-merge reads `text-<name>` as a
   colour and drops the wrong class.
 - Type scale, report document only: 32px title, 20px H2, 16px H3, 15px body at 1.6 line-height,
@@ -27,19 +28,17 @@ Three tiers, each built only from the one before:
 - Weights: `font-semibold` page titles, `font-medium` emphasis and headers, regular body. Hierarchy descends
   in weight and tone, never in size alone. `font-mono text-xs` for paths, ids, logs (`features/runs/detail/LogPanel.tsx`).
 - Spacing: Tailwind 4px grid only. No arbitrary `[Npx]` sizes; `h-[22px]` is `h-6`, `[35px]` is `h-9`.
-  Page container `px-6 py-10 gap-8` (`features/projects/ProjectsListPage.tsx`), sections `gap-8`, inside a
+  Page content `gap-8` (`features/projects/ProjectsListPage.tsx`), sections `gap-8`, inside a
   block `gap-2` to `gap-4`, toolbars `px-3 py-1.5` (`workspace/Toolbar.tsx`).
-- Radius: tokens in `src/tokens.css`: `--radius-control` 8px (button, pill, input), `--radius-surface` 12px
-  (pane, dock, popover), `--radius-dialog` 16px (settings dialog, composer), `--radius` 10px (base of the `rounded-*` scale). The
-  default Card is `rounded-2xl` (24px); `surface` and `pop` cards take `--radius-surface`. Badge and
+- Radius: tokens in `src/tokens.css`: `--radius-control` 8px (button, input), `--radius-surface` 14px
+  (the card, popover), `--radius-dialog` 16px (settings dialog, composer), `--radius` 10px (base of the `rounded-*` scale). The
+  default Card is `rounded-2xl` (24px); `pop` cards take `--radius-surface`. Pill tabs are 9px. Badge and
   skeleton 6px, `kbd` 5px, chip 999px (plain values, not tokens). Only `ui/` uses the named tokens (`rounded-(--radius-*)`); the
   `radius-token` design-lint rule rejects them elsewhere. Nesting rule: outer = inner + padding.
-- Shadows, tokens in `src/tokens.css`: `--pane-shadow` is the shared edge of pane, dock and command bar (a 1px
-  ring plus a faint drop in light mode, the ring alone in dark). `--pop-shadow` is one shadow for popover, menu,
+- Shadows, tokens in `src/tokens.css`: `--pane-shadow` is the card's soft shadow and edge, shared by the card, the
+  command field and the segmented control (a 1px card line plus a faint drop). `--pop-shadow` is one shadow for popover, menu,
   dialog and palette, over `--scrim` (see §3 Overlays). Utilities `shadow-pane`, `shadow-pop`; the composer's
-  `shadow-composer` composes with its ring (`src/index.css`).
-- Tab strip rules are inset, casting nothing: `shadow-tab-active` (primary top rule) and `shadow-tab-unseen` (warning top rule plus inset glow, outranks the active rule; the flagged tab keeps its
-  normal text colour), defined in `src/index.css`.
+  `shadow-composer` adds a faint green glow (`src/index.css`).
 - Z-index: one named scale outside `ui/`, utilities in `src/index.css`, merged by `cn()` (`z` group in
   `src/lib/utils.ts`); the lint message sends bare `z-N` here. Levels, lowest first:
   - none: DOM order. An element that only needs to paint above unlifted siblings gets no z utility (the
@@ -57,30 +56,81 @@ Three tiers, each built only from the one before:
   so a level only competes with its siblings (`features/networks/tables/TablesView.tsx`,
   `workspace/stage/PaneBody.tsx`).
 
-- Palette: semantic tokens only, no primitive layer (`:root` and `.dark` in `src/tokens.css`). `primary` (brand
-  green) is the one saturated UI colour; status colours are `success`, `info`, `warning`, `destructive`.
-  Dark steps, lightest last: `--ground` .14, `--background` (pane, dock, command bar) .205, `--card` and
-  `--popover` .235. The active pill is `--accent`.
+- Palette: semantic tokens only, no primitive layer (`:root` and `.dark` in `src/tokens.css`). Values follow the
+  shell prototype; the shipped values in `src/tokens.css` win over any hex quoted here. See §2 Surfaces for the roles.
+  Status colours are `success`, `info`, `warning`, `destructive`, muted; none is a UI accent.
 - Run status maps onto Badge variants: QUEUED `secondary`, RUNNING `info`, COMPLETED `success`, FAILED
   and CRASHED `destructive`, CANCELLED `muted` (`components/run-status.tsx`).
-- Dark mode: `.dark` class (`@custom-variant dark`, `src/lib/theme.ts`). Every surface is a lighter
-  tone of the dark ground, never a light card. Saturated hues only through the lower-chroma dark tokens.
+- Dark mode: `.dark` class (`@custom-variant dark`, `src/lib/theme.ts`), the same three roles on dark values
+  (shell prototype, row H - Dark). Ground is the darkest step (`--ground`, about #121211) and the card one step
+  lighter (`--card`, about #1b1b1a), never a light card. The card edge is its dark line. Saturated hues only
+  through the lower-chroma dark tokens; `--primary` keeps its dark value. Ink and muted ink are pinned by the
+  AA and ring-contrast tests in both schemes.
 - Icons: lucide only (`components.json`), colored by `currentColor` or `text-muted-foreground`. Colored
-  icons only for status through the status tokens, except the study-topic tile glyphs (`features/assistant/topic-icons.tsx`, two-tone: `currentColor` plus one `chart-N` accent). `size-4` in buttons, `size-3.5` in cells, `size-3` in
+  icons only for status through the status tokens, except the study-topic chip glyphs (`features/assistant/topic-icons.tsx`, two-tone: `currentColor` plus one `chart-N` accent). `size-4` in buttons, `size-3.5` in cells, `size-3` in
   xs controls.
 
 ## 2. Layout and hierarchy
 
-- Shell: the `Rail` beside a column of title bar slot and routed page, all on `bg-ground`, a step darker than `bg-editor`; the assistant column paints nothing and inherits it. Board `shell-layout` on the canvas, <https://scratch.home.lkstrp.de/pypsa-app/design/#b=shell-layout>; the other `shell-*` and `over-*` boards cover each state below.
-  - Rail: a floating dock, `nav[aria-label=Rail]`, of `Button variant="dock"` entries on a Card `surface`; the account avatar and settings sit at its foot (`shell/Rail.tsx`). Library and Activity open as Card `pop` flyouts beside it.
-  - Title bar (`shell/TitleBar.tsx`): 40px and borderless, with the project switcher, the command bar (`Button variant="command"`, `shell/CommandPalette.tsx`), undo, redo and On stage on a project, the page title on a global page. On `md` and up the assistant column is always there. Below `md` the rail gives way to a top-left `MobileMenu`, the stage shows only the default target pane and the title bar carries the stage/assistant toggle.
-  - Pane (`workspace/stage/Pane.tsx`): a Card `surface`, `--radius-surface`, with the transparent gaps between panes as the resize handles, `--stage-gap` wide, lit with a primary line on hover, drag and drop-over (`workspace/stage/Stage.tsx`). Its header is `Tabs variant="pill"` and four slots: the tab strip, then the "Add a tab to this pane" plus, split right and the more menu. Tabs that do not fit collapse into an "N more" pill that opens the tab list.
-  - A pane is never empty: closing its last tab removes it, and a project with no tab shows the empty stage (`data-empty-stage`, home) in a card with a 38px header holding an active Home pill and the + button. A fresh project with no networks, runs or reports and no tab shows no stage at all: the assistant column alone, until a tab opens (`workspace/chat-only.ts`). A tab whose surface is gone shows the missing state ("This <noun> no longer exists", Close tab); a failed read shows the error state ("Could not load this <noun>", Retry, Details) (`workspace/stage/PaneState.tsx`). Both keep the layout.
-  - The `wide:` breakpoint (`--breakpoint-wide`, 1600px) carries the 1920 board values, such as the home column cap and the palette height; everything below it uses the 1280 values.
+### Surfaces
+
+Three roles, nothing else. Dark mode maps the same roles (§1 Dark mode).
+
+| Role   | Token                                | Light                 | Look                                                                                    |
+| ------ | ------------------------------------ | --------------------- | --------------------------------------------------------------------------------------- |
+| Ground | `--ground`, `bg-ground`              | warm grey, #f5f5f2    | The page behind everything. The chat column sits on it, never in a card.                |
+| Card   | `--card`, `--pane-shadow`            | white                 | `--radius-surface` (14px), soft shadow with a 1px card line. Holds tabs and pages.      |
+| Ink    | `--foreground`, `--muted-foreground` | near-black, warm grey | Text on card and ground. Muted ink is darker than the prototype's grey so it passes AA. |
+
+Supporting tokens: `--accent` and `--secondary` are the active-pill fill, `--muted` and `--surface-low` a faint
+fill, `--border` and `--input` the hairlines, `--primary` the brand green (#0f7a55 in light), and `--info`,
+`--warning`, `--success` and `--destructive` the muted status colours. `--accent` is not the ground: the two
+tokens are independent. The exact values are in `src/tokens.css`; a change there is checked by the AA and
+ring-contrast tests (`src/test/structure/ring-contrast.test.ts`).
+
+The card is `ShellCard` (`components/ui/shell-card.tsx`): a rounded card with `--pane-shadow` and one header row
+above its body. There is no second card surface. A card never holds another card.
+
+### Shell
+
+- Shell: the title bar over a row of the assistant column and the workspace (or a page), all on the ground.
+  The assistant column paints nothing and inherits it. There is no rail, no Library or Activity flyout and no
+  layout mini-map. Library and Runs stay reachable through the project's own surface and the command palette.
+  - Top bar (`shell/TitleBar.tsx`): 44px and borderless. Left: the logo, a `Button variant="dock"` linking to all projects
+    (its tooltip shows the app and PyPSA versions), and the project switcher on a project. Centre: the command
+    field (`Button variant="command"`, `shell/CommandPalette.tsx`), which opens the existing palette (⌘K). Right: undo and redo on a project
+    and the account menu. Equal side columns keep the field on the centre axis. On a global page the title bar is the same minus the project parts.
+  - Account menu (`shell/AccountMenu.tsx`): the avatar `Button variant="dock"` with the accessible name Account, at every
+    width. It holds Settings, the balance line, feedback, Admin for admins, the theme and Sign out. Admin and Settings live only here.
+    When the balance line warns (below 10% of the monthly credit, or zero), an 8px dot in its tone sits on the avatar's
+    outer corner and the name and tooltip add the balance line, so the state is in words too. It is the one status dot
+    besides `UnseenDot`, and only ever on the avatar.
+    In local mode there is no user: the trigger is a `CircleUser` icon, and the menu drops the user header and Sign out.
+  - Below `md`: no menu button (the logo goes to all projects, the command bar to Home), and the chat and the active tab swap, one at a time. `OnStage`
+    (the list of open surfaces, `shell/OnStage.tsx`) and `ChatToggle` (the stage and assistant toggle) show only there.
+  - Workspace card (`workspace/stage/Pane.tsx`): a `ShellCard`, with the transparent gaps between cards as the resize handles, `--stage-gap` (8px) wide, lit with a primary line on hover and drag (`workspace/stage/Stage.tsx`). Its header row is the soft-pill tab strip (below) and four slots: the tab strip, then the "Add a tab to this pane" plus, split right and the more menu. Tabs that do not fit collapse into an "N more" pill that opens the tab list.
+  - A pane is never empty: closing its last tab removes it, and a project with no tab shows the empty stage (`data-empty-stage`, home) in a card with a header holding an active Home pill and the + button. A fresh project with no networks, runs or reports and no tab shows no stage at all: the assistant column alone, until a tab opens (`workspace/chat-only.ts`). A tab whose surface is gone shows the missing state ("This <noun> no longer exists", Close tab); a failed read shows the error state ("Could not load this <noun>", Retry, Details) (`workspace/stage/PaneState.tsx`). Both keep the layout.
+  - The `wide:` breakpoint (`--breakpoint-wide`, 1600px) carries the 1920 values, such as the home column cap and the palette height; everything below it uses the 1280 values.
   - Pages render in `Outlet` and own their scroll (`h-full overflow-y-auto`). `body` never scrolls.
-- Global page: `GlobalPage` (`components/global-page.tsx`), a `surface` card filling the stage on the ground. Its body scrolls and is centred with `18px 22px` padding, capped at 920px with 28px top (`projects`) or 1152px with 10px top (`admin`); `center` centres one block both ways (404, access denied). `GlobalPageHeader` is the h1 (`text-title`), a muted description 3px below and the right-aligned actions. `ListShell` is that header over the list. A tab's `NotFound` renders without the card; the catch-all route passes `framed`.
-  Header row `flex flex-wrap items-end gap-4`: `h1.text-title` + one-line
+- Card header row: every card has one header row (`ShellCardHeader`, 42px) that holds one of three things: tabs
+  (a workspace card), a path (`ShellCardPath`, Admin › Users, the last segment in foreground) or a title
+  (`ShellCardTitle`, Projects and the 404). Actions sit on its right. A page title lives in this row only; the
+  body repeats none.
+- Tabs, soft pill (`Tabs variant="pill"`): the active tab is a filled rounded pill on `--accent`, 30px high, `0 12px`,
+  9px radius. No dividers between tabs, no folder shape, no top rule. Inactive tabs are muted text. The prototype's T8 is the reference.
+- Global page: `GlobalPage` (`components/global-page.tsx`), a `ShellCard` filling the stage on the ground, with the page's header row above a scrolling body. The body is centred with `18px 22px` padding, capped at 920px with 28px top (`projects`) or 1152px with 10px top (`admin`); `center` centres one block both ways (404, access denied). An optional `aside` column holds the vertical Admin nav. Projects and Admin render this card; Admin shows no chat. `GlobalPageHeader` is the muted description and the right-aligned actions under the card header's title, as an h2. `ListShell` is that header over the list. A tab's `NotFound` renders without the card; the catch-all route passes `framed`.
+  Header row `flex flex-wrap items-end gap-4`: one-line
   `p.text-sm.text-muted-foreground` left, actions right (`ProjectsListPage.tsx`). Admin `max-w-6xl`.
+- Start screen (`features/assistant/NewChatComposer.tsx`, `TopicTiles.tsx`, `shell/StartRecents.tsx`), on the ground with no card:
+  the heading "What do you want to model?" (`text-hero`), the composer, all 14 study topics as two-tone icon
+  chips (`Surface variant="chip"`) that wrap under the composer, then recent projects. Recent projects are a
+  header row ("Recent projects", an "All projects" link to `/projects`) over up to 3 `Surface variant="row"` rows;
+  nothing renders when there are none. A topic chip starts the session on its study.
+- Composer: a subtle brand-green border and a faint green glow (`InputGroup variant="composer"`, `shadow-composer`),
+  everywhere it appears; it is the one control whose focus stays green (a stronger green border, no ring). It is one of the only two places brand green is a surface colour.
+- Colour rules: brand green marks the primary action and the composer, and nothing else. Focus rings and text
+  selection are neutral (`--ring`, `::selection` in `src/index.css`). Status colours are muted, and state is
+  never colour alone (§8).
 - Tab pane: `flex h-full flex-col` > `SectionBar` (`workspace/SectionBar.tsx`, `h-8`, `text-panel`, scrolls sideways with a trailing fade, rendered only when a kind has more than one section) >
   the active section's `Toolbar` (`workspace/Toolbar.tsx`, left and right clusters, `px-3 py-1.5`) > body,
   assembled by `workspace/TabPage.tsx` from the kind's descriptor. A section has its own toolbar, body and
@@ -90,8 +140,8 @@ Three tiers, each built only from the one before:
 - Settings is a dialog, not a page: a section list
   in a 14rem column (`grid-cols-settings`) beside a scrolling pane (`features/settings/SettingsDialog.tsx`,
   panes in `panes.tsx`).
-- Containers: white space groups, surfaces emphasize. One `Card` per view at most, and only around a table
-  or a floating panel. No card inside a card, no bordered section wrappers.
+- Containers: white space groups, surfaces emphasize. A view is one `ShellCard` (a workspace holds one to three side by side); inside it a
+  `Card` only around a table or a floating panel. No card inside a card, no bordered section wrappers.
 - Metadata: one `·`-separated `text-xs text-muted-foreground` line (`features/runs/detail/RunMetaLine.tsx`).
 - Metric blocks (reports, run overview): label `text-xs text-muted-foreground`, hero number
   `text-2xl font-semibold tabular-nums`, one context or delta line, one metadata line, left-aligned. No
@@ -102,7 +152,7 @@ Three tiers, each built only from the one before:
   in a header or an alert, the rest in a `DropdownMenu` overflow (`ProjectsListPage.tsx`).
 - Progressive disclosure over density: advanced options behind `Collapsible`, details behind the
   row menu, never all at once.
-- Text alignment: left. Centered only for single-line titles in `Empty` and auth cards, plus the New project hero heading and topic-tile titles (`NewChatComposer.tsx`, `TopicTiles.tsx`).
+- Text alignment: left. Centered only for single-line titles in `Empty` and auth cards, plus the start screen heading (`NewChatComposer.tsx`) and the Home topic tiles, whose titles may wrap (`TopicTiles.tsx` grid layout, mounted by `features/home/TopicStarters.tsx`).
 - Responsive: only `md` and `lg` breakpoints (`hidden md:table-cell`, `hidden lg:table-cell` in
   `ProjectsListPage.tsx`). Every page is usable at 768px.
 
@@ -115,40 +165,40 @@ Three tiers, each built only from the one before:
 - A new `ui/` primitive only when no variant of an existing component fits (`Surface`, `Swatch`, `AuthPanel`). Otherwise add via the shadcn registry. Never edit `ui/` files
   beyond authoring variants (`*-variants.ts` plus the prop pass-through in the component); override
   structural primitives with `className` or `[data-slot]` rules in `src/index.css` (input-fill block at its end).
-- Variants, one per look. Each has an example board on the canvas (board id in brackets). Add a look as a
+- Variants, one per look. Add a look as a
   variant here, never as classes on a screen:
 
-  | Component   | Variant                                        | Look (example board)                                                                                                                                                                                                           |
+  | Component   | Variant                                        | Look                                                                                                                                                                                                                            |
   | ----------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-  | Card        | `surface`                                      | `--background`, `--pane-shadow`, `--radius-surface`, overflow hidden. A global page is one filling the stage (`shell-layout`)                                                                                                  |
-  | Card        | `pop`                                          | `--card`, `--pop-shadow`, `--radius-surface`. Popover-like content slots share its `--pop-shadow` and `--radius-surface` through the `[data-slot]` block in `src/index.css`; dialog radii are in §3 Overlays (`over-switcher`) |
-  | AuthPanel   | (one)                                          | `--muted` right half of the signed-out pages, hidden below `lg`; the large logo inset 96px, `object-contain` (`auth-login`)                                                                                                    |
-  | AuthForm    | (one)                                          | Form column of the signed-out pages: 5px label gap, 10px input indent, page-coloured dark fills, `text-xs` hints (`auth-login`) |
-  | Tabs        | `pill`                                         | 26px, `0 9px`, `--radius-control`, 12.5px. Inactive muted, active on `--accent`. `data-preview` is italic; `data-more` is the 11px "N more" pill, 18px high, radius 999, on `--accent` (`shell-tabs`, `global-admin-users`)               |
-  | Tabs        | `nav` (vertical)                               | 30px. Active on `--background` with `--pane-shadow`; the list sits on `--ground` (`over-settings-general`)                                                                                                                     |
-  | Button      | `dock`                                         | 28x28, `--radius-control`. Idle muted. Hover foreground 8%; current (Home while the home or the empty stage shows) is primary 14% with primary text (`shell-home`)                                                                                                                        |
-  | Button      | `solid`                                        | `--foreground` fill, `--background` text, fades to 85% on hover. The composer's Stop, a filled square in a 30px pill (`asst-working`)                                                                                          |
-  | Button      | `send`                                         | the `default` primary fill that stays at full strength while disabled, so an empty composer's Send does not dim (`asst-idle`)                                                                                                  |
-  | Button      | `link-destructive`                             | destructive text, underlined, no fill, for an action inside an error line (`asst-thread-parts`)                                                                                                                                |
-  | Button      | `command`                                      | 380x28, `--radius-control`, `--background`, `--pane-shadow`, `0 9px`, muted placeholder, `Kbd` on the right (`shell-home`)                                                                                                     |
-  | InputGroup  | `composer`                                     | `--radius-dialog`, `12px 10px 8px 14px`, `--card`, `shadow-composer`. Disabled: keeps `--card`, takes `--pane-shadow`; placeholder at opacity .7, the button row at .5 and Send at .45 (`asst-gate`)                           |
-  | Item        | `bubble`                                       | `--muted`, radius 16, `7px 12px` (`asst-working`)                                                                                                                                                                              |
+  | Card        | `surface`                                      | `--background`, `--pane-shadow`, `--radius-surface`, overflow hidden. Only the shell skeleton uses it; every card is a `ShellCard`                                                                                                  |
+  | Card        | `pop`                                          | `--card`, `--pop-shadow`, `--radius-surface`. Popover-like content slots share its `--pop-shadow` and `--radius-surface` through the `[data-slot]` block in `src/index.css`; dialog radii are in §3 Overlays |
+  | AuthPanel   | (one)                                          | `--muted` right half of the signed-out pages, hidden below `lg`; the large logo inset 96px, `object-contain`                                                                                                    |
+  | AuthForm    | (one)                                          | Form column of the signed-out pages: 5px label gap, 10px input indent, page-coloured dark fills, `text-xs` hints |
+  | Tabs        | `pill`                                         | 30px, `0 12px`, 9px radius, 13px. Inactive muted, active a filled pill on `--accent`, no dividers. `data-preview` is italic; `data-more` is the 11px "N more" pill, 18px high, radius 999, on `--accent`               |
+  | Tabs        | `nav` (vertical)                               | 30px. Active on `--background` with `--pane-shadow`; the list sits on `--ground`                                                                                                                     |
+  | Button      | `dock`                                         | 28x28, `--radius-control`. Idle muted. Hover foreground 8%; current (Home while the home or the empty stage shows) is primary 14% with primary text                                                                                                                        |
+  | Button      | `solid`                                        | `--foreground` fill, `--background` text, fades to 85% on hover. The composer's Stop, a filled square in a 30px pill                                                                                          |
+  | Button      | `send`                                         | the `default` primary fill that stays at full strength while disabled, so an empty composer's Send does not dim                                                                                                  |
+  | Button      | `link-destructive`                             | destructive text, underlined, no fill, for an action inside an error line                                                                                                                                |
+  | Button      | `command`                                      | 380x28, `--radius-control`, `--background`, `--pane-shadow`, `0 9px`, muted placeholder, `Kbd` on the right                                                                                                     |
+  | InputGroup  | `composer`                                     | `--radius-dialog`, `12px 10px 8px 14px`, `--card`, `shadow-composer`. Disabled: keeps `--card`, takes `--pane-shadow`; placeholder at opacity .7, the button row at .5 and Send at .45                           |
+  | Item        | `bubble`                                       | `--muted`, radius 16, `7px 12px`                                                                                                                                                                              |
   | ItemMedia   | `tile`                                         | 28x28, radius 8, `--muted` fill, muted-foreground `size-4` glyph; a card's leading icon (`asst-thread-parts` chart reference)                                                                                                  |
-  | Item        | `row`                                          | `6px 12px`, gap 9, `--accent` when current (`over-switcher`)                                                                                                                                                                   |
-  | Skeleton    | `ground`                                       | `--foreground` at 9%, radius 6, for bars on the ground (`asst-loading`)                                                                                                                                                        |
-  | EmptyMedia  | `round`                                        | 36px, `rounded-full`, `--foreground` at 7%, muted-foreground `size-4` glyph; the icon of a column empty state (`asst-gone`, `asst-gate`)                                                                                       |
-  | ToggleGroup | `segmented`                                    | `--ground`, radius 10, padding 2. Active on `--background` with `--pane-shadow` (`over-account`)                                                                                                                               |
-  | ChoiceMark  | (component)                                    | 14px `aria-hidden` radio (round) or checkbox (rounded square) of an ask row. Checked: primary fill with a check. Unchecked: `--muted-foreground` border (`asst-ask-inline`)                                                    |
-  | Toggle      | `chip` (`shape="pill"`)                        | radius 999, 12px, on state on `--accent` (`asst-idle`, `shell-activity`)                                                                                                                                                       |
-  | Badge       | `success`, `destructive`, `warning`, `outline` | radius 6px, 11px text (`global-admin-runs`)                                                                                                                                                                                    |
+  | Item        | `row`                                          | `6px 12px`, gap 9, `--accent` when current                                                                                                                                                                   |
+  | Skeleton    | `ground`                                       | `--foreground` at 9%, radius 6, for bars on the ground                                                                                                                                                        |
+  | EmptyMedia  | `round`                                        | 36px, `rounded-full`, `--foreground` at 7%, muted-foreground `size-4` glyph; the icon of a column empty state                                                                                       |
+  | ToggleGroup | `segmented`                                    | `--ground`, radius 10, padding 2. Active on `--background` with `--pane-shadow`                                                                                                                               |
+  | ChoiceMark  | (component)                                    | 14px `aria-hidden` radio (round) or checkbox (rounded square) of an ask row. Checked: primary fill with a check. Unchecked: `--muted-foreground` border                                                    |
+  | Toggle      | `chip` (`shape="pill"`)                        | radius 999, 12px, on state on `--accent`                                                                                                                                                       |
+  | Badge       | `success`, `destructive`, `warning`, `outline` | radius 6px, 11px text                                                                                                                                                                                    |
 
   `Swatch` (`ui/swatch.tsx`) is the 7px, radius-2 legend square; the colour comes from `chartPalette`
-  (`global-admin-usage`).
+ .
 
   `Kbd` `code` (`ui/kbd.tsx`) is a typed phrase: mono, radius 4, `--muted`, selectable. `Swatch`
   `carrier` is the 10px square with a hairline `foreground` 10% border, for carrier identity.
 
-  Looks of files without a board sit on existing parts, one variant per look:
+  Looks beyond the table sit on existing parts, one variant per look:
   - `Card` `outline`: radius 8, 1px border, no padding or gap. `embed`: the same on `--card` with `--border`
     (chat cards). `well`: radius 6 on `--muted` (a mono list).
   - `Badge` `chip`: border, `--card`, `--accent` on hover (monitor and run chips; link, button or span through
@@ -169,7 +219,7 @@ Three tiers, each built only from the one before:
   `Surface` (`ui/surface.tsx`, any element through `render`) holds the looks nothing else carries:
   `round` (radius 8), `edges` (top and bottom hairlines, transparent until `data-overflow`, the dialog body),
   `thumb` (radius 4, border, `object-cover`), `drop` (radius 4, 2px dashed border on `--popover`) and `capture`
-  (radius 4 with `shadow-capture-dim`, the screen-capture cut-out) `reference` (radius 4 on `--muted`, `--accent` on hover, the inline reference chip), `tray` (radius 6 on `--surface-low`, `--card` in dark when `data-tone=ground`, the topic-tile tray) and `tile` (radius 4, transparent border, list hover, `--accent` with a ring border while `aria-pressed`, a topic tile).
+  (radius 4 with `shadow-capture-dim`, the screen-capture cut-out) `reference` (radius 4 on `--muted`, `--accent` on hover, the inline reference chip), `tray` (radius 6 on `--surface-low`, `--card` in dark when `data-tone=ground`, the topic-tile tray) and `tile` (radius 4, transparent border, list hover, `--accent` with a ring border while `aria-pressed`, a topic tile), `chip` (radius 999, 1px border on `--card`, `--accent` on hover, `--accent` with a `--ring` border while `aria-pressed`, a start-screen topic chip) and `row` (radius 6, `--accent` on hover, a recent-project row).
 
   `Timeline` (`ui/timeline.tsx`) draws the run timeline: `TimelineLabel` (hover and pressed `--muted`),
   `TimelineBar` (status fill, outline when `cached`, ring when `selected`), `TimelineHeader` and `TimelinePeek`
@@ -207,7 +257,7 @@ Three tiers, each built only from the one before:
     in a filled pill reads as "unread", so it is never used.
 - Button states: default, hover, `active:translate-y-px`, loading (`Spinner` or `Loader2 animate-spin`
   inside, button disabled), disabled, `aria-disabled` (dimmed but still hoverable, for a tooltip
-  explaining why), focus ring in `primary`, offset 2px on the `default` variant (`ui/button-variants.ts`). Dialog footer buttons `min-w-24`.
+  explaining why), neutral focus ring (`--ring`), offset 2px on the `default` variant (`ui/button-variants.ts`). Dialog footer buttons `min-w-24`.
 - Reveal-on-hover lives on a row-owned wrapper around the button (`opacity-0 group-hover:opacity-100`),
   never on the button (`workspace/stage/Pill.tsx`).
 - Tooltips on every icon-only button. A button bound in `src/lib/keys.ts` shows its shortcut with `Kbd`
@@ -217,7 +267,7 @@ Three tiers, each built only from the one before:
 - Empty: a 36px round `EmptyMedia variant="icon"`, a 600 title and muted text; `Empty` + `EmptyHeader` + `EmptyTitle` + one `EmptyDescription` sentence of at most
   40 characters (one line at 375px at `text-sm`) + at most one CTA in `EmptyContent`, present only when an
   action from here ends the empty state; `border-0 py-0` inside a table (`ProjectsListPage.tsx`,
-  `components/NotFound.tsx`); inside a tab or board, `border-0` and top-aligned in the section's flow
+  `components/NotFound.tsx`); inside a tab, `border-0` and top-aligned in the section's flow
   (`flex-none`, never centred in the tab height), see `features/runs/detail/OutputsTab.tsx`.
 - Error: read hooks throw and `QueryBoundary.tsx` catches, so a failed read never renders as an empty
   state. The ladder: a 404 renders `NotFound` (or the caller's `notFound`) and reports through
@@ -340,7 +390,7 @@ colors, arbitrary values, bare `z-N`, `shadow-md` and up, `font-bold`, `text-3xl
 `rounded-xl` and up (named radius tokens outside `ui/`), "New X" and bare "OK" copy, and restyled Button, Badge, Tabs and Toggle. What
 they cannot see:
 
-- Gradients, hero sections, heading-over-three-cards, marketing layouts. Exempt: `features/auth/*Page.tsx` keep the shadcn login split (brand panel
+- Gradients, hero sections beyond the start screen, heading-over-three-cards, marketing layouts. Exempt: `features/auth/*Page.tsx` keep the shadcn login split (brand panel
   `lg:block`, `text-2xl font-bold` h1, centered intro); the section bar's trailing fade
   (`[data-section-bar]::after` in `src/index.css`), masking its scrollable cut edge.
 - Decorative icons, decorative badges, sparkline squiggles, emoji.
@@ -353,18 +403,19 @@ they cannot see:
   `menu` in a panel list; raw `size-*` overrides on an icon button.
 - Hand-rolled tables, menus, dialogs, toasts, tooltips, empty states, spinners.
 - Multiple inline row actions, checkboxes without bulk actions, dropdowns for four or fewer options.
-- Centered multi-line text (except the New project topic-tile titles, which may wrap to two lines), toasts for in-place edits, raw exception text as an error headline, raw enums.
+- Centered multi-line text (outside the Home topic tiles), toasts for in-place edits, raw exception text as an error headline, raw enums.
 - Entrance animations on content.
 - A bare number in a filled Badge.
 
 ## 10. Reference screens
 
-New screens must match one of these (routes in `src/App.tsx`):
+The shell-level look, light and dark, is the shell prototype, rows H - Shell and H - Dark (start screen S1, soft-pill
+tabs T8). The old design canvas is retired as a reference. New screens must match one of these (routes in `src/App.tsx`):
 
 - `/projects` list page: `features/projects/ProjectsListPage.tsx`
 - run tab, inside a project workspace (`/projects/:projectId/*`, `workspace/kinds.ts`): `features/runs/RunPage.tsx`
-- settings dialog: `features/settings/SettingsDialog.tsx`, opened only through `openSettings` (the rail's Settings button); `/settings` renders NotFound
+- settings dialog: `features/settings/SettingsDialog.tsx`, opened only through `openSettings` (the account menu's Settings item); `/settings` renders NotFound
 
-The repo-root `e2e/screenshots/design.spec.ts` captures these screens, plus the shell, flyouts and On stage,
-on the e2e test stack via `make screenshots`, at 1280 and 1920 wide, light and dark, into the gitignored
+The repo-root `e2e/screenshots/design.spec.ts` captures these screens, plus the start screen, the workspace, the
+account menu and Settings (both opened from the top bar's Account button), Admin and its sections, on the e2e test stack via `make screenshots`, at 1280 and 1920 wide, light and dark, into the gitignored
 `frontend/screenshots/`. It commits nothing.

@@ -6,9 +6,7 @@
 import { randomUUID } from "node:crypto"
 import { expect, test } from "@playwright/test"
 
-// On a desktop-wide title bar the whole name fits, so the ellipsis check
-// below would never hold. At phone width the menu, undo/redo, On stage and the
-// chat toggle share the row, and the name has to clip.
+// Phone width, because the whole name fits on a desktop-wide title bar and the ellipsis check would never hold.
 test.use({ viewport: { width: 390, height: 844 } })
 
 test("a long project name truncates inside the title bar switcher", async ({ page, request }) => {
@@ -24,6 +22,10 @@ test("a long project name truncates inside the title bar switcher", async ({ pag
 
   const trigger = page.getByRole("button", { name: "Switch project" })
   await expect(trigger).toContainText(projectName)
+
+  // The row holds the logo and account menu with no rail.
+  await expect(page.getByRole("link", { name: "PyPSA - all projects" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Account" })).toBeVisible()
 
   // The trigger must end before the stage controls, not run under them.
   const onStage = page.getByRole("button", { name: "On stage" })
