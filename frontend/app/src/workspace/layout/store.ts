@@ -90,6 +90,8 @@ interface LayoutStore {
   setFields: (ref: M.SurfaceRef, patch: FieldPatch) => void
   /** Merge a patch (object or updater) into one scratch slot of a surface. */
   setScratch: (ref: M.SurfaceRef, section: ScratchSection, patch: ScratchPatch) => void
+  /** Open or close a surface's inspector column. Not an undo step. */
+  setInspector: (ref: M.SurfaceRef, open: boolean) => void
   /** Dirty marks name their project: a save can settle after a switch to another one. */
   markDirty: (projectId: string, ref: M.SurfaceRef) => void
   clearDirty: (projectId: string, ref: M.SurfaceRef) => void
@@ -515,6 +517,20 @@ export const useLayoutStore = create<LayoutStore>()(
             viewState: { ...slice.viewState, [key]: { ...state, scratch } },
           }
         }),
+      setInspector: (ref, open) =>
+        onActive((slice) => {
+          const key = M.refKey(ref)
+          const state = slice.viewState[key] ?? EMPTY_STATE
+          if (!!state.inspector === open) return slice
+          const { inspector: _, ...rest } = state
+          return {
+            ...slice,
+            viewState: {
+              ...slice.viewState,
+              [key]: open ? { ...rest, inspector: true } : rest,
+            },
+          }
+        }),
       markDirty: (projectId, ref) =>
         onProject(projectId, (slice) => {
           const key = M.refKey(ref)
@@ -571,6 +587,11 @@ export function focusedGroup(s: Roots): M.Group | undefined {
   if (!slice) return undefined
   const layout = slice.history.present
   return (slice.focusedGroupId && M.findGroup(layout, slice.focusedGroupId)) || layout.groups[0]
+}
+
+/** Whether the surface's inspector column is open. */
+export function inspectorOpen(s: Roots, ref: M.SurfaceRef): boolean {
+  return !!activeSlice(s)?.viewState[M.refKey(ref)]?.inspector
 }
 
 /** The tab showing in the default target group, or undefined. "Focused" means this. */

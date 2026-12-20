@@ -116,6 +116,17 @@ const SAMPLES: Record<keyof typeof KINDS, Sample> = {
   },
 }
 
+describe("registry", () => {
+  it("registers every kind", () => {
+    expect(
+      renderers()
+        .map((r) => r.id)
+        .sort(),
+    ).toEqual(Object.keys(KINDS).sort())
+    expect(Object.keys(KINDS).sort()).toEqual(Object.keys(SAMPLES).sort())
+  })
+})
+
 const kinds = renderers().map((r) => [r.id, r] as [keyof typeof KINDS, TabKind])
 
 describe.each(kinds)("kind %s", (id, kind) => {
@@ -126,6 +137,13 @@ describe.each(kinds)("kind %s", (id, kind) => {
     expect(kind.isDescriptor(sample.desc)).toBe(true)
     expect(kind.isDescriptor({ kind: "other" })).toBe(false)
     expect(kind.isDescriptor(null)).toBe(false)
+  })
+
+  it("declares content and inspector sections with unique ids", () => {
+    expect(kind.content).toBeDefined()
+    expect(Array.isArray(kind.inspector)).toBe(true)
+    const ids = kind.inspector.map((s) => s.id)
+    expect(new Set(ids).size).toBe(ids.length)
   })
 
   it("has unique field and section names", () => {
@@ -342,6 +360,10 @@ describe("registry", () => {
   it("picks the run section from its status", () => {
     expect(KINDS.run.defaultSection(run("COMPLETED"))).toBe("overview")
     expect(KINDS.run.defaultSection(run("RUNNING"))).toBe("execution")
+  })
+
+  it("leaves the run section open without a loaded run", () => {
+    expect(KINDS.run.defaultSection(undefined)).toBeUndefined()
   })
 
   it("pushes history on the map fields only", () => {

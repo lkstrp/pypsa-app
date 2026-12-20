@@ -6,7 +6,7 @@
  * DOM, which jsdom does not do, so edits go through the editor's own
  * transaction API rather than simulated typing.
  */
-import { act, waitFor } from "@testing-library/react"
+import { act, renderHook, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { isDirtyKey, useLayoutStore } from "@/workspace"
 import { clearStash, peekStash, stashDraft } from "./drafts"
@@ -18,7 +18,10 @@ import {
   type FetchStub,
 } from "@/test/query-harness"
 import type { ReportResponse } from "@/lib/api/types"
+import { REPORT_KIND } from "./kind"
 import { useReportDoc } from "./use-report-doc"
+
+const DESC = { kind: "report", reportId: "r1", projectId: "p1" } as const
 
 Range.prototype.getClientRects = () =>
   ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] }) as never
@@ -704,5 +707,29 @@ describe("useReportDoc", () => {
 
     expect(result.current.report?.name).toBe("Renamed")
     expect(puts()[0].body).toMatchObject({ name: "Renamed" })
+  })
+  it("exposes its rename to the tab pill while mounted, so the palette's Rename lands", async () => {
+    http.route("/api/v1/reports/r1", report())
+    const { result, unmount } = setup()
+    await waitFor(() => expect(result.current.editor).toBeTruthy())
+    const { result: pill } = renderHook(() => REPORT_KIND.useRename!(DESC))
+    await waitFor(() => expect(pill.current).toBeTypeOf("function"))
+
+    act(() => pill.current!("Via pill"))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900)
+    })
+    expect(puts()[0].body).toMatchObject({ name: "Via pill" })
+
+    unmount()
+    expect(pill.current).toBeNull()
+  })
+
+  it("offers no tab rename to a viewer", async () => {
+    http.route("/api/v1/reports/r1", report({ effective_role: "viewer" }))
+    const { result } = setup()
+    await waitFor(() => expect(result.current.editor).toBeTruthy())
+    const { result: pill } = renderHook(() => REPORT_KIND.useRename!(DESC))
+    expect(pill.current).toBeNull()
   })
 })

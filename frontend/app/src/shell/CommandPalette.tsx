@@ -25,7 +25,15 @@ import { useShellStore } from "./store"
 import { useProjectContents, useProjects } from "@/lib/api/queries"
 import { KEYS, isMac, isTypingTarget } from "@/lib/keys"
 import { canEdit } from "@/lib/roles"
-import { beginPicking, useFocusedDescriptor, useLayoutStore, useProjectId } from "@/workspace"
+import {
+  beginPicking,
+  kindOf,
+  openTab,
+  useFocusedDescriptor,
+  useLayoutStore,
+  useProjectId,
+  useRenameStore,
+} from "@/workspace"
 import { SurfaceName } from "@/workspace/stage/Pill"
 import {
   ON_STAGE,
@@ -34,6 +42,7 @@ import {
   projectCommands,
   sessionCommands,
   stageCommands,
+  tabCommands,
   compareCommands,
   type Command as CommandDef,
   type CommandCtx,
@@ -44,7 +53,6 @@ import { searchCommandGroups } from "./search"
 function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolean }) {
   const selectSession = useActiveSessions((s) => s.setActiveSession)
   const focused = useFocusedDescriptor()
-  const networkPath = focused?.kind === "network" ? focused.path : undefined
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { runsEnabled, canAdminister, localFiles } = useAuth()
@@ -68,7 +76,6 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
   const ctx: CommandCtx = useMemo(
     () => ({
       groupId,
-      networkPath,
       runsEnabled,
       canAdminister,
       inWorkspace,
@@ -81,7 +88,6 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
     }),
     [
       groupId,
-      networkPath,
       runsEnabled,
       canAdminister,
       inWorkspace,
@@ -95,6 +101,16 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
   )
 
   const kindItems = lists.map((l) => (l.unavailable ? undefined : l.items))
+  // The focused tab's own row, when its kind's list is loaded.
+  const focusedItem = (() => {
+    if (!focused || !activeProjectId) return undefined
+    const i = LIBRARY_KINDS.findIndex((k) => k.id === focused.kind)
+    if (i < 0) return undefined
+    const kind = kindOf(focused)
+    return kindItems[i]?.find(
+      (item) => kind.key(kind.explorer!.rowOf(item, activeProjectId).desc) === kind.key(focused),
+    )
+  })()
   const all = useMemo(
     () =>
       groupedCommands(
@@ -102,6 +118,14 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
         activeProjectId
           ? [
               ...stageCommands(),
+              ...tabCommands(focused ?? null, {
+                projectId: activeProjectId,
+                canEdit: canEditActiveProject,
+                open: (desc) => openTab(desc, { groupId }),
+                startRename: useRenameStore.getState().startRename,
+                queryClient,
+                item: focusedItem,
+              }),
               ...compareCommands(),
               ...LIBRARY_KINDS.flatMap((kind, i) =>
                 kindItems[i] ? entityCommands(kind, kindItems[i], activeProjectId) : [],
@@ -111,8 +135,9 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
           : projectCommands(projects?.data ?? []),
       ),
     // `kindItems` is rebuilt each render; its contents change only with the queries.
+    // oxfmt-ignore
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ctx, ...kindItems, contents?.sessions, projects, activeProjectId, layoutState],
+    [ctx, ...kindItems, focused, focusedItem, contents?.sessions, projects, activeProjectId, layoutState],
   )
   // On stage lists the open surfaces up front, once typing starts the Open groups find them.
   const groups = query

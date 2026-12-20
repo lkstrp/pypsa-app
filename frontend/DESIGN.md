@@ -138,6 +138,7 @@ above its body. There is no second card surface. A card never holds another card
   the `section` URL field; anything that switches rendering inside a section is a toolbar control
   (`features/runs/detail/ConfigTab.tsx`), never a second bar; one item's detail is a sheet addressed in
   the URL (`features/runs/detail/JobSheet.tsx`); the tab strip names the entity, so no group repeats it.
+- Inspector (`workspace/stage/`): a right column inside the focused group's card, toggled by ⌘I and the Inspector `IconButton` at the right end of the tab row. It is hidden by default and its open state is remembered per tab. Its sections (labels in sentence case) come from the tab kind's `inspector` declaration, and a kind with none shows no button. A report has Outline, Properties and Linked; Versions is parked until the API has a version history. Anything not tied to one tab is a tab or a group, never a panel.
 - Settings is a dialog, not a page: a section list
   in a 14rem column (`grid-cols-settings`) beside a scrolling pane (`features/settings/SettingsDialog.tsx`,
   panes in `panes.tsx`).

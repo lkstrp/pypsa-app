@@ -43,6 +43,7 @@
   --sidebar: oklch(0.973 0 0);
   --sidebar-border: oklch(0.905 0 0);
   --list-item-hover: oklch(0.915 0 0);
+  --inspector: #fbfbf9;
 
   /* Workbench chrome, the editor is the lightest surface and everything around it is one step down. */
   --editor: var(--background);
@@ -111,6 +112,7 @@
   --sidebar: oklch(0.215 0 0);
   --sidebar-border: oklch(1 0 0 / 9%);
   --list-item-hover: oklch(0.27 0 0);
+  --inspector: #1f1f1d;
 
   --editor: var(--background);
   --ground: oklch(0.182 0.002 106.6);
@@ -171,6 +173,7 @@
   --color-sidebar: var(--sidebar);
   --color-sidebar-border: var(--sidebar-border);
   --color-list-item-hover: var(--list-item-hover);
+  --color-inspector: var(--inspector);
   --color-editor: var(--editor);
   --color-chrome: var(--chrome);
   --color-chrome-border: var(--chrome-border);

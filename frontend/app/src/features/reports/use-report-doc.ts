@@ -28,6 +28,7 @@ import type { Editor } from "@tiptap/core"
 import type { ReportResponse } from "@/lib/api/types"
 import { ReportConflictError, useReport, useSaveReport, toast } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
+import { registerReportRenamer } from "./rename-registry"
 import { clearDirty, markDirty } from "@/workspace"
 import { tabHref } from "@/workspace"
 import { copyToClipboard } from "@/lib/clipboard"
@@ -385,6 +386,14 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
     if (!meta) return
     editorRef.current?.setEditable(canEdit(meta.effective_role), false)
   }, [meta])
+
+  // The tab pill renames through this editor, only while the user may edit.
+  const renamerId = meta?.id
+  const editable = meta ? canEdit(meta.effective_role) : false
+  useEffect(
+    () => (renamerId && editable ? registerReportRenamer(renamerId, rename) : undefined),
+    [renamerId, editable, rename],
+  )
 
   // Closing the tab right after an edit must not drop the debounced save.
   // Declared (and so cleaned up) before the destroy effect below, React runs

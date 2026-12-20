@@ -7,8 +7,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { KEYS } from "@/lib/keys"
 import { stubFetch, testQueryClient, type FetchStub } from "@/test/query-harness"
-import { DEFAULT_FRAME, focusedGroup, useLayoutStore } from "@/workspace"
-import { resetLayoutStore, stageKeys } from "@/workspace/layout/test-support"
+import { DEFAULT_FRAME, focusedGroup, useLayoutStore, type TabActionCtx } from "@/workspace"
+import { KINDS } from "@/workspace/kinds"
+import { resetLayoutStore, seedTabs, stageKeys } from "@/workspace/layout/test-support"
 import { activeSlice } from "@/workspace/layout/store"
 import {
   commands,
@@ -16,6 +17,8 @@ import {
   entityCommands,
   projectCommands,
   sessionCommands,
+  tabCommands,
+  TAB_ACTIONS,
   type CommandCtx,
 } from "./commands"
 import { LIBRARY_KINDS } from "@/features/library"
@@ -31,7 +34,6 @@ const ids = (groups: [string, { id: string }[]][]) =>
 const navigate = () => {}
 /** Every gate open, so a command missing from this list is one that is gated. */
 const FULL: CommandCtx = {
-  networkPath: "networks/n1.record",
   runsEnabled: true,
   canAdminister: true,
   inWorkspace: true,
@@ -518,5 +520,102 @@ describe("sessionCommands", () => {
     expect(selected).toEqual([["p1", "s1"]])
     expect(useLayoutStore.getState().frame.mobileView).toBe("chat")
     expect(routes).toEqual([])
+  })
+})
+
+describe("tabCommands", () => {
+  const REPORT = { kind: "report", reportId: "r1", projectId: "p1" } as const
+  const NETWORK = { kind: "network", path: "n1.record", projectId: "p1" } as const
+  const RUN = { kind: "run", runId: "j1", projectId: "p1" } as const
+  const tabCtx = (over: Partial<TabActionCtx> = {}): TabActionCtx => ({
+    projectId: "p1",
+    canEdit: true,
+    open: () => {},
+    startRename: () => {},
+    queryClient: testQueryClient(),
+    item: undefined,
+    ...over,
+  })
+  const labels = (cs: { label: string }[]) => cs.map((c) => c.label)
+
+  afterEach(() => {
+    resetLayoutStore()
+    useLayoutStore.setState({ activeProjectId: null })
+  })
+
+  it("lists nothing without a focused tab", () => {
+    expect(tabCommands(null, tabCtx())).toEqual([])
+  })
+
+  it("gives a focused report Rename, Delete and Toggle inspector under Actions", () => {
+    seedTabs([REPORT])
+    const item = { id: "r1", name: "Summary" } as never
+    const cs = tabCommands(REPORT, tabCtx({ item }))
+    expect(labels(cs)).toEqual(["Rename", "Delete", "Toggle inspector"])
+    expect(cs.every((c) => c.group === TAB_ACTIONS)).toBe(true)
+    expect(cs.map((c) => c.id)).toEqual(["tab.report.rename", "tab.report.delete", "tab.inspector"])
+    expect(cs[2].shortcut).toBe(KEYS.inspector)
+  })
+
+  it("starts a tab rename from Rename", () => {
+    seedTabs([REPORT])
+    const startRename = vi.fn()
+    tabCommands(REPORT, tabCtx({ startRename }))[0].run(FULL)
+    expect(startRename).toHaveBeenCalledWith({ kind: "report", key: "r1", where: "tab" })
+  })
+
+  it("omits Delete while the row is not loaded", () => {
+    seedTabs([REPORT])
+    expect(labels(tabCommands(REPORT, tabCtx()))).toEqual(["Rename", "Toggle inspector"])
+  })
+
+  it("gives a viewer no Rename or Delete", () => {
+    seedTabs([REPORT])
+    const cs = tabCommands(
+      REPORT,
+      tabCtx({ canEdit: false, item: { id: "r1", name: "S" } as never }),
+    )
+    expect(labels(cs)).toEqual(["Toggle inspector"])
+  })
+
+  it("hides Toggle inspector on mobile", () => {
+    seedTabs([REPORT])
+    const toggle = tabCommands(REPORT, tabCtx()).find((c) => c.id === "tab.inspector")!
+    expect(toggle.enabled?.({ ...FULL, isMobile: true })).toBe(false)
+    expect(toggle.enabled?.(FULL)).toBe(true)
+  })
+
+  it("gives a kind with no inspector no Toggle inspector", () => {
+    seedTabs([NETWORK])
+    expect(tabCommands(NETWORK, tabCtx()).map((c) => c.id)).toEqual([
+      "tab.section.map",
+      "tab.section.tables",
+    ])
+  })
+
+  it("offers Show for every section but the current one", () => {
+    seedTabs([NETWORK], { fields: { section: "map" }, scratch: {} })
+    expect(labels(tabCommands(NETWORK, tabCtx()))).toEqual(["Show Results", "Show Tables"])
+  })
+
+  it("offers every run section while the run is not loaded", () => {
+    seedTabs([RUN])
+    expect(labels(tabCommands(RUN, tabCtx()))).toEqual(
+      KINDS.run.sections.map((s) => `Show ${s.label}`),
+    )
+  })
+
+  it("lists Cancel run only while the run is not terminal", () => {
+    seedTabs([RUN])
+    const run = (status: string) =>
+      labels(tabCommands(RUN, tabCtx({ item: { id: "j1", status, workflow: "w" } as never })))
+    expect(run("RUNNING")).toContain("Cancel run")
+    expect(run("COMPLETED")).not.toContain("Cancel run")
+    expect(run("COMPLETED")).toContain("Delete")
+  })
+
+  it("no longer carries the global view commands", () => {
+    expect(commands.some((c) => c.id.startsWith("view.") && c.id !== "view.chat")).toBe(false)
+    expect(commands.find((c) => c.id === "view.map")).toBeUndefined()
   })
 })

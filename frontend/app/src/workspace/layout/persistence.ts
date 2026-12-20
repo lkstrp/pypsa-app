@@ -92,6 +92,7 @@ function parseViewState(raw: unknown, projectId: string): Record<string, TabStat
     out[key] = {
       fields: parseFields(desc as TabDescriptor, value.fields),
       scratch: parseScratch(desc as TabDescriptor, value.scratch),
+      ...(value.inspector === true && { inspector: true as const }),
     }
   }
   return out

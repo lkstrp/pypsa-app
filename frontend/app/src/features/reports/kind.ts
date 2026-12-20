@@ -1,11 +1,19 @@
 import { createElement, lazy } from "react"
-import { FileText, Plus, Trash2 } from "lucide-react"
+import { FileText, Pencil, Plus, Trash2 } from "lucide-react"
 import type { ProjectReportRef } from "@/lib/api/types"
 import { createProjectReport, useProjectContents, useReport } from "@/lib/api/queries"
 import { showDialog } from "@/lib/stores/dialogs"
+import { useReportRenamers } from "./rename-registry"
 import type { RowMenuItem, TabKind } from "@/workspace"
 
-export type ReportDescriptor = { kind: "report"; reportId: string; projectId: string }
+const deleteReport = (r: ProjectReportRef) =>
+  showDialog({ kind: "delete-report", id: r.id, label: r.name })
+
+export type ReportDescriptor = {
+  kind: "report"
+  reportId: string
+  projectId: string
+}
 
 export const REPORT_KIND = {
   id: "report",
@@ -33,8 +41,48 @@ export const REPORT_KIND = {
   ],
   defaultSection: () => "document",
   content: lazy(() => import("./ReportTab")),
+  inspector: [
+    {
+      id: "outline",
+      label: "Outline",
+      component: lazy(() => import("./inspector").then((m) => ({ default: m.OutlineSection }))),
+    },
+    {
+      id: "properties",
+      label: "Properties",
+      component: lazy(() => import("./inspector").then((m) => ({ default: m.PropertiesSection }))),
+    },
+    {
+      id: "linked",
+      label: "Linked",
+      component: lazy(() => import("./inspector").then((m) => ({ default: m.LinkedSection }))),
+    },
+  ],
+  actions: (desc, ctx) =>
+    ctx.canEdit
+      ? [
+          {
+            id: "rename",
+            label: "Rename",
+            icon: Pencil,
+            run: () => ctx.startRename({ kind: "report", key: desc.reportId, where: "tab" }),
+          },
+          ...(ctx.item
+            ? [
+                {
+                  id: "delete",
+                  label: "Delete",
+                  icon: Trash2,
+                  destructive: true,
+                  run: () => deleteReport(ctx.item!),
+                },
+              ]
+            : []),
+        ]
+      : [],
   Icon: FileText,
   useName: (desc) => useReport(desc.reportId, { throwOnError: false }).data?.name,
+  useRename: (desc) => useReportRenamers((s) => s.renamers[desc.reportId]) ?? null,
   useOwner: (desc) => {
     const { data } = useReport(desc.reportId)
     return { projectId: data?.project_id }
@@ -50,7 +98,9 @@ export const REPORT_KIND = {
     rowOf: (r, projectId) => ({
       desc: { kind: "report", reportId: r.id, projectId },
       label: r.name,
-      icon: createElement(FileText, { className: "size-3.5 shrink-0 text-muted-foreground" }),
+      icon: createElement(FileText, {
+        className: "size-3.5 shrink-0 text-muted-foreground",
+      }),
       trailing:
         r.network_paths.length > 0
           ? createElement(
@@ -70,7 +120,7 @@ export const REPORT_KIND = {
               label: "Delete",
               icon: Trash2,
               destructive: true,
-              onSelect: () => showDialog({ kind: "delete-report", id: r.id, label: r.name }),
+              onSelect: () => deleteReport(r),
             },
           ]
         : [],
@@ -83,7 +133,11 @@ export const REPORT_KIND = {
               onSelect: () => {
                 void createProjectReport(ctx.queryClient, ctx.projectId).then((report) => {
                   if (report)
-                    ctx.open({ kind: "report", reportId: report.id, projectId: ctx.projectId })
+                    ctx.open({
+                      kind: "report",
+                      reportId: report.id,
+                      projectId: ctx.projectId,
+                    })
                 })
               },
             },

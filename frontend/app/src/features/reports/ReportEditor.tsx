@@ -8,7 +8,7 @@ import { DragHandle } from "@tiptap/extension-drag-handle-react"
 import { Check, CloudOff, GripVertical, Loader2, MoreHorizontal, Trash2 } from "lucide-react"
 import { DetailSkeleton } from "@/components/skeletons"
 import { IconButton } from "@/components/icon-button"
-import { Toolbar } from "@/workspace"
+import { Toolbar, useTabBridge } from "@/workspace"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -22,7 +22,6 @@ import { formatRelative } from "@/lib/format"
 import { canEdit } from "@/lib/roles"
 import { showDialog } from "@/lib/stores/dialogs"
 import { MathEditPopover } from "./MathEditPopover"
-import { Toc } from "./Toc"
 import { useReportDoc, type ReportDoc, type SaveState } from "./use-report-doc"
 
 /** The per-block hover handle, drag to reorder, or open its menu for the one
@@ -196,7 +195,6 @@ function ReportEditorBody({
           {editable && <ReportDragHandle editor={editor} />}
         </div>
       </div>
-      <Toc editor={editor} />
     </div>
   )
 }
@@ -204,6 +202,13 @@ function ReportEditorBody({
 export default function ReportEditor({ reportId }: { reportId: string }) {
   const { report, editor, saveState, saveError, retry, rename, draft } = useReportDoc(reportId)
   const { data: project } = useProject(report?.project_id)
+
+  // The inspector's outline reads the live editor from here.
+  const [, publishEditor] = useTabBridge<Editor>("editor")
+  useEffect(() => {
+    publishEditor(editor ?? undefined)
+    return () => publishEditor(undefined)
+  }, [editor, publishEditor])
 
   // The input's own text, decoupled from the committed name, a blank field
   // reads as still typing, not as a rename to nothing, so clearing the

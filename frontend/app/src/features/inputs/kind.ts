@@ -48,6 +48,7 @@ export const INPUTS_KIND = {
   ],
   defaultSection: () => "board",
   content: lazy(() => import("./InputsTab")),
+  inspector: [],
   Watch: lazy(() => import("./BoardWatch")),
   Icon: FolderInput,
   useName: (desc) => `Inputs · ${desc.run}`,

@@ -19,6 +19,8 @@ const surfaceVariants = cva("", {
       pill: "rounded-full border bg-card shadow-(--pop-shadow)",
       grip: "rounded-sm bg-input",
       inline: "rounded-sm",
+      rail: "border-l",
+      rule: "border-b",
       tile: "rounded-sm border border-transparent hover:not-aria-pressed:bg-list-item-hover aria-pressed:border-ring aria-pressed:bg-accent aria-pressed:text-accent-foreground",
     },
   },

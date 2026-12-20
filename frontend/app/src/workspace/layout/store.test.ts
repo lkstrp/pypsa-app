@@ -11,6 +11,7 @@ import {
   canUndo,
   focusedGroup,
   focusedRef,
+  inspectorOpen,
   isStageEmpty,
   parseStored,
   refOf,
@@ -521,6 +522,56 @@ describe("view state", () => {
     s().close(refOf(A))
     s().undo()
     expect(slice().viewState[refKey(refOf(A))].fields.section).toBe("map")
+  })
+})
+
+describe("inspector flag", () => {
+  const stored = () => JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+  const open = () => inspectorOpen(s(), refOf(A))
+
+  it("opens and closes without leaving a flag, and is no undo step", () => {
+    s().open(A)
+    const past = steps()
+    s().setInspector(refOf(A), true)
+    expect(open()).toBe(true)
+    s().setInspector(refOf(A), false)
+    expect(open()).toBe(false)
+    expect(slice().viewState[refKey(refOf(A))]).not.toHaveProperty("inspector")
+    expect(steps()).toBe(past)
+  })
+
+  it("survives a move and a new group", () => {
+    s().open(A)
+    s().open(B)
+    s().setInspector(refOf(A), true)
+    s().newGroup(refOf(A), "right", groups()[0].id)
+    expect(open()).toBe(true)
+    s().move(refOf(A), groups()[0].id, 0)
+    expect(open()).toBe(true)
+  })
+
+  it("survives a close and undo", () => {
+    s().open(A)
+    s().setInspector(refOf(A), true)
+    s().close(refOf(A))
+    s().undo()
+    expect(open()).toBe(true)
+  })
+
+  it("round trips through storage, and a non-true value is dropped", () => {
+    s().open(A)
+    s().setInspector(refOf(A), true)
+    const raw = JSON.parse(JSON.stringify(stored()))
+    expect(parseStored(raw).projects.p1.viewState[refKey(refOf(A))].inspector).toBe(true)
+    raw.projects.p1.viewState[refKey(refOf(A))].inspector = "yes"
+    expect(parseStored(raw).projects.p1.viewState[refKey(refOf(A))]).not.toHaveProperty("inspector")
+  })
+
+  it("is pruned from storage when the tab is closed", () => {
+    s().open(A)
+    s().setInspector(refOf(A), true)
+    s().close(refOf(A))
+    expect(stored().projects.p1.viewState).toEqual({})
   })
 })
 

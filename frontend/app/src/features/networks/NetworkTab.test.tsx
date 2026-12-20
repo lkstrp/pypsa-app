@@ -8,7 +8,7 @@ import { QueryBoundary } from "@/components/QueryBoundary"
 import { TabProvider } from "@/workspace"
 import type { TabDescriptor, TabEntry } from "@/workspace"
 import { resetLayoutStore, seedTabs, tabStateOf } from "@/workspace/layout/test-support"
-import { commands } from "@/shell/commands"
+import { tabCommands } from "@/shell/commands"
 import { NETWORK_ENTRY, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import NetworkTab from "./NetworkTab"
 
@@ -49,6 +49,14 @@ vi.mock("@/features/networks/map/NetworkPreview", () => ({
 }))
 
 const DESC: TabDescriptor = { kind: "network", path: NETWORK_ID, projectId: "p1" }
+const tabCtx = {
+  projectId: "p1",
+  canEdit: true,
+  open: () => {},
+  startRename: () => {},
+  queryClient: new QueryClient(),
+  item: undefined,
+}
 const entryOf = () => ({ state: tabStateOf(DESC) })
 
 /** Reads the live tab entry from the store, so a section write re-renders the page. */
@@ -107,10 +115,14 @@ describe("NetworkTab", () => {
     expect(screen.getByRole("tab", { name: "Map" })).toHaveAttribute("aria-selected", "true")
   })
 
-  it("lands on the preview when View: Map runs on a network tab", async () => {
+  it("lands on the preview when Show Map runs on a network tab", async () => {
     setup()
     await screen.findByTestId("board-view")
-    act(() => commands.find((c) => c.id === "view.map")!.run({} as never))
+    act(() =>
+      tabCommands(DESC, tabCtx)
+        .find((c) => c.id === "tab.section.map")!
+        .run({} as never),
+    )
     expect(await screen.findByTestId("map-view")).toHaveTextContent(`map:${NETWORK_ID}`)
     expect(entryOf()?.state.fields).toMatchObject({ section: "map" })
   })
@@ -156,46 +168,5 @@ describe("NetworkTab", () => {
     setup()
     await screen.findByTestId("board-view")
     expect(screen.queryByText("My Network")).not.toBeInTheDocument()
-  })
-})
-
-describe("view.map and view.tables commands", () => {
-  const mapCmd = commands.find((c) => c.id === "view.map")!
-  const tablesCmd = commands.find((c) => c.id === "view.tables")!
-  const navigate = () => {}
-  const selectSession = () => {}
-  const queryClient = new QueryClient()
-
-  it("are hidden with no focused network", () => {
-    expect(mapCmd.enabled?.({ navigate, selectSession, queryClient })).toBe(false)
-    expect(tablesCmd.enabled?.({ navigate, selectSession, queryClient })).toBe(false)
-  })
-
-  it("are offered once a network tab is focused", () => {
-    expect(
-      mapCmd.enabled?.({
-        networkPath: NETWORK_ID,
-        navigate,
-        selectSession,
-        queryClient,
-      }),
-    ).toBe(true)
-    expect(
-      tablesCmd.enabled?.({
-        networkPath: NETWORK_ID,
-        navigate,
-        selectSession,
-        queryClient,
-      }),
-    ).toBe(true)
-  })
-
-  it("write their section into the focused tab", () => {
-    setup()
-    tablesCmd.run({ networkPath: NETWORK_ID, navigate, selectSession, queryClient })
-    expect(entryOf()?.state.fields.section).toBe("tables")
-
-    mapCmd.run({ networkPath: NETWORK_ID, navigate, selectSession, queryClient })
-    expect(entryOf()?.state.fields.section).toBe("map")
   })
 })
