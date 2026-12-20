@@ -28,10 +28,10 @@ export function TabPage<D extends { kind: string }, E>({
   // saw, and never recomputes as entity changes underneath the same tab.
   const [defaultSection] = useState(() => kind.defaultSection(entity))
 
-  const section = kind.sections.some((s) => s.id === raw) ? raw : defaultSection
-  // section is either raw or defaultSection, both checked or produced against
-  // kind.sections, so the find below always resolves.
-  const active = kind.sections.find((s) => s.id === section)!
+  // With the entity in hand the default is always a declared section, so the find resolves.
+  const wanted = kind.sections.some((s) => s.id === raw) ? raw : defaultSection
+  const active = kind.sections.find((s) => s.id === wanted)!
+  const section = active.id
   const Section = active.component
 
   // A section that flags new content counts as on screen while it is the active one here.

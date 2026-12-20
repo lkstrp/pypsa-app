@@ -1,6 +1,7 @@
 import type { FieldPatch } from "./codec"
 import type { TabDescriptor } from "./kinds"
-import { activeSlice, focusedGroup, refOf, useLayoutStore } from "./layout/store"
+import { rendererOf } from "./registry"
+import { activeSlice, focusedGroup, inspectorOpen, refOf, useLayoutStore } from "./layout/store"
 import { findTabGroup } from "./layout/model"
 
 /**
@@ -72,4 +73,13 @@ export function newGroupFromFocused(): void {
     const at = findTabGroup(activeSlice(useLayoutStore.getState())!.history.present, ref)
     if (at) s.focusGroup(at.id)
   } else s.newGroup(ref, "left", null, desc)
+}
+
+/** Mod+I and the palette entry: toggle the focused tab's inspector, a no-op without sections. */
+export function toggleInspector(): void {
+  const s = useLayoutStore.getState()
+  const group = focusedGroup(s)
+  const tab = group?.tabs[group.active]
+  if (!tab || !rendererOf(tab.ref.kind)?.inspector.length) return
+  s.setInspector(tab.ref, !inspectorOpen(s, tab.ref))
 }

@@ -19,6 +19,7 @@ export type {
   FieldDef,
   RowMenuItem,
   ScratchDef,
+  TabActionCtx,
   TabKind,
 } from "./types"
 export { tabHref, tabKey } from "./codec"
@@ -34,6 +35,7 @@ export {
   openTab,
   showChat,
   toggleChatHidden,
+  toggleInspector,
 } from "./actions"
 export { DEFAULT_FRAME } from "./layout/persistence"
 export type { TabEntry, TabState } from "./types"
@@ -45,6 +47,7 @@ export {
   useProjectId,
   useScratch,
   useSetFields,
+  useTabBridge,
   useTabEntry,
   useTabField,
 } from "./hooks"
@@ -56,6 +59,7 @@ export {
   descOf,
   focusedGroup,
   focusedRef,
+  inspectorOpen,
   isStageEmpty,
   refOf,
   useLayoutStore,

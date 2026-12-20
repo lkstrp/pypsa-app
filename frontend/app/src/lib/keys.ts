@@ -2,8 +2,22 @@ export const isMac =
   typeof navigator !== "undefined" && navigator.platform.toUpperCase().includes("MAC")
 
 export const KEYS = isMac
-  ? { palette: "⌘K", chat: "⌘J", newGroup: "⌘\\", undo: "⌘Z", redo: "⇧⌘Z" }
-  : { palette: "Ctrl+K", chat: "Ctrl+J", newGroup: "Ctrl+\\", undo: "Ctrl+Z", redo: "Ctrl+Shift+Z" }
+  ? {
+      palette: "⌘K",
+      chat: "⌘J",
+      inspector: "⌘I",
+      newGroup: "⌘\\",
+      undo: "⌘Z",
+      redo: "⇧⌘Z",
+    }
+  : {
+      palette: "Ctrl+K",
+      chat: "Ctrl+J",
+      inspector: "Ctrl+I",
+      newGroup: "Ctrl+\\",
+      undo: "Ctrl+Z",
+      redo: "Ctrl+Shift+Z",
+    }
 
 /** Whether a keydown's target is already taking text input, so a single-key
  *  shortcut (palette's `/`, the explorer filter's `/`) does not steal it. */

@@ -99,6 +99,9 @@ function networkGroups(
   return [...folders, ...runGroups]
 }
 
+const deleteNetwork = (projectId: string, n: NetworkEntry) =>
+  showDialog({ kind: "delete-network", projectId, path: n.path, label: n.name })
+
 export const NETWORK_KIND = {
   id: "network",
   segment: "networks",
@@ -140,6 +143,19 @@ export const NETWORK_KIND = {
   ],
   defaultSection: () => "results",
   content: lazy(() => import("./NetworkTab")),
+  inspector: [],
+  actions: (_desc, ctx) =>
+    ctx.canEdit && ctx.item?.origin === "upload"
+      ? [
+          {
+            id: "delete",
+            label: "Delete",
+            icon: Trash2,
+            destructive: true,
+            run: () => deleteNetwork(ctx.projectId, ctx.item!),
+          },
+        ]
+      : [],
   // Lazy: the kind imports @/workspace as types only.
   Watch: lazy(() => import("./BoardWatch")),
   Icon: PypsaIcon,
@@ -198,13 +214,7 @@ export const NETWORK_KIND = {
               label: "Delete",
               icon: Trash2,
               destructive: true,
-              onSelect: () =>
-                showDialog({
-                  kind: "delete-network",
-                  projectId: ctx.projectId,
-                  path: n.path,
-                  label: n.name,
-                }),
+              onSelect: () => deleteNetwork(ctx.projectId, n),
             },
           ]
         : [],

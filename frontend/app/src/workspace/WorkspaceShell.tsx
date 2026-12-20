@@ -9,6 +9,7 @@ import { PaneSkeleton } from "./stage/PaneSkeleton"
 import { Stage } from "./stage"
 import { UrlSync } from "./UrlSync"
 import { useChatKeys } from "./use-chat-keys"
+import { useInspectorKeys } from "./use-inspector-keys"
 import { WorkspaceFrame } from "./WorkspaceFrame"
 import { WorkspaceTitle } from "./WorkspaceTitle"
 import { NotFound } from "@/components/NotFound"
@@ -26,6 +27,7 @@ function Workspace({ assistant, home, projectId }: Slots & { projectId: string |
   const [settled, setSettled] = useState(0)
   const mode = useChatOnlyState(projectId)
   useChatKeys()
+  useInspectorKeys()
   const chatOnly = mode === "chat-only"
   useLayoutEffect(() => {
     useLayoutStore.getState().setChatOnly(chatOnly)

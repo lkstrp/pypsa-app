@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react"
-import { Ellipsis, House, Plus } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { Ellipsis, House, PanelRight, Plus } from "lucide-react"
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element"
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine"
@@ -16,9 +16,12 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { IconButton } from "@/components/icon-button"
+import { useIsMobile } from "@/lib/hooks/use-mobile"
+import { KEYS } from "@/lib/keys"
 import { useShellStore } from "@/shell/store"
 import { EMPTY_LAYOUT, refKey, type Group as GroupModel } from "../layout/model"
-import { activeSlice, useLayoutStore } from "../layout/store"
+import { toggleInspector } from "../actions"
+import { activeSlice, focusedGroup, inspectorOpen, useLayoutStore } from "../layout/store"
 import { closeOtherSurfaces, closeSurface } from "./close"
 import { fitCount, slotCount, visibleIndexes } from "./fit"
 import { GroupBody } from "./GroupBody"
@@ -65,6 +68,18 @@ export function Group({ group, projectId }: { group: GroupModel; projectId: stri
 
   const activeSurface = surfaces[group.active] ?? null
   const activeTab = group.tabs[group.active]
+  const mobile = useIsMobile()
+  // Tokens of surfaces that showed the missing state (404 or another project's): they get no inspector.
+  const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set())
+  const activeGone = !!activeSurface && gone.has(activeSurface.token)
+  const hasInspector =
+    !mobile && !!activeSurface?.desc && !activeGone && !!activeSurface.renderer?.inspector.length
+  const inspectorShowing = useLayoutStore(
+    (s) => !!activeTab && focusedGroup(s)?.id === group.id && inspectorOpen(s, activeTab.ref),
+  )
+  // Whether this group had focus before the latest pointerdown focused it: in an unfocused group the
+  // Inspector button means "show", not "toggle the remembered flag".
+  const focusedBeforePointer = useRef(false)
   const closeAt = (i: number) => closeSurface(surfaces[i])
   const closeOthersAt = (i: number) =>
     closeOtherSurfaces(
@@ -77,7 +92,11 @@ export function Group({ group, projectId }: { group: GroupModel; projectId: stri
       data-group-id={group.id}
       data-target={lit ? "" : undefined}
       className={cn("h-full", lit && "ring-2 ring-inset ring-ring")}
-      onPointerDownCapture={() => useLayoutStore.getState().focusGroup(group.id)}
+      onPointerDownCapture={() => {
+        const s = useLayoutStore.getState()
+        focusedBeforePointer.current = focusedGroup(s)?.id === group.id
+        s.focusGroup(group.id)
+      }}
       header={
         <ShellCardHeader
           data-tabstrip={group.id}
@@ -118,6 +137,26 @@ export function Group({ group, projectId }: { group: GroupModel; projectId: stri
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              {hasInspector && (
+                <IconButton
+                  label="Inspector"
+                  shortcut={KEYS.inspector}
+                  variant={inspectorShowing ? "ghost" : "muted"}
+                  size="icon-xs"
+                  aria-pressed={inspectorShowing}
+                  onClick={(e) => {
+                    const s = useLayoutStore.getState()
+                    // A keyboard click (detail 0) has no pointerdown, so focus is still as it was.
+                    const wasFocused =
+                      e.detail > 0 ? focusedBeforePointer.current : focusedGroup(s)?.id === group.id
+                    s.focusGroup(group.id)
+                    if (wasFocused) toggleInspector()
+                    else if (activeTab) s.setInspector(activeTab.ref, true)
+                  }}
+                >
+                  <PanelRight className="size-3.5" />
+                </IconButton>
+              )}
             </>
           }
         >
@@ -177,6 +216,10 @@ export function Group({ group, projectId }: { group: GroupModel; projectId: stri
           groupId={group.id}
           surface={activeSurface}
           onClose={() => closeSurface(activeSurface)}
+          gone={activeGone}
+          onGone={() =>
+            setGone((s) => (s.has(activeSurface.token) ? s : new Set(s).add(activeSurface.token)))
+          }
           allow={(source, target) => {
             const layout = activeSlice(useLayoutStore.getState())?.history.present ?? EMPTY_LAYOUT
             const { maxGroups } = useLayoutStore.getState().frame

@@ -6,9 +6,9 @@
  */
 import { useState } from "react"
 import { Route, Routes } from "react-router"
-import { act, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Stage } from "./stage"
 import { useAuth } from "@/lib/stores/auth"
 import {
@@ -25,7 +25,10 @@ import {
 } from "@/test/query-harness"
 import { openTab as openTabDoor } from "./actions"
 import { DEFAULT_FRAME, type FrameState } from "./layout/persistence"
-import { useLayoutStore } from "./layout/store"
+import { inspectorOpen, useLayoutStore } from "./layout/store"
+import { rendererOf } from "./registry"
+import { isMac } from "@/lib/keys"
+import { useNetworkDetail } from "@/lib/api/queries"
 
 const setFrame = (patch: Partial<FrameState>) =>
   useLayoutStore.setState((s) => ({ frame: { ...s.frame, ...patch } }))
@@ -68,7 +71,10 @@ const panelApi = {
   }),
   isCollapsed: () => collapsed,
 }
-const groupApi = { setLayout: vi.fn(), getLayout: () => ({ assistant: 28, "editor-area": 72 }) }
+const groupApi = {
+  setLayout: vi.fn(),
+  getLayout: () => ({ assistant: 28, "editor-area": 72 }),
+}
 
 vi.mock("@/components/ui/resizable", async () => {
   const { useEffect } = await import("react")
@@ -149,8 +155,16 @@ beforeEach(() => {
   panelApi.collapse.mockClear()
   groupApi.setLayout.mockClear()
   fetchStub = stubFetch()
-  routeProject(fetchStub, { ...PROJECT, id: "A", name: "Alpha", effective_role: "owner" })
-  fetchStub.route("/api/v1/projects/", { data: [], meta: { ...LIST_META, limit: 100 } })
+  routeProject(fetchStub, {
+    ...PROJECT,
+    id: "A",
+    name: "Alpha",
+    effective_role: "owner",
+  })
+  fetchStub.route("/api/v1/projects/", {
+    data: [],
+    meta: { ...LIST_META, limit: 100 },
+  })
   fetchStub.route("/api/v1/reports/", [])
   // The network tabs the tests open mount the real network pane.
   fetchStub.route("/api/v1/projects/A/networks/detail", {
@@ -180,7 +194,11 @@ beforeEach(() => {
     offset: 0,
     total: 0,
   })
-  useLayoutStore.setState({ projects: {}, activeProjectId: null, frame: { ...DEFAULT_FRAME } })
+  useLayoutStore.setState({
+    projects: {},
+    activeProjectId: null,
+    frame: { ...DEFAULT_FRAME },
+  })
   useLayoutStore.getState().setActiveProject("A")
 })
 
@@ -209,7 +227,12 @@ const renderFrame = ({
   agent = "ready" as AgentState,
   path = "/projects/A",
   toggle = false,
-}: { chat?: boolean; agent?: AgentState; path?: string; toggle?: boolean } = {}) =>
+}: {
+  chat?: boolean
+  agent?: AgentState
+  path?: string
+  toggle?: boolean
+} = {}) =>
   renderApp(
     <>
       <AgentProbe />
@@ -253,7 +276,11 @@ describe("WorkspaceFrame on desktop", () => {
     await within(editorTabStrip()).findByRole("tab")
 
     expect(chat()).toBeVisible()
-    expect(screen.queryByRole("button", { name: /(hide|show) (chat|assistant|stage)/i })).toBeNull()
+    expect(
+      screen.queryByRole("button", {
+        name: /(hide|show) (chat|assistant|stage)/i,
+      }),
+    ).toBeNull()
     expect(screen.queryByTestId("home")).not.toBeInTheDocument()
   })
 
@@ -542,7 +569,12 @@ describe("on mobile", () => {
   })
 })
 
-const ALPHA = { ...PROJECT, id: "A", name: "Alpha", effective_role: "owner" as const }
+const ALPHA = {
+  ...PROJECT,
+  id: "A",
+  name: "Alpha",
+  effective_role: "owner" as const,
+}
 
 /** The real shell on a project route, with the column stubbed. */
 const renderShell = (path = "/projects/A") =>
@@ -601,5 +633,202 @@ describe("the workspace shell's chat-only mode", () => {
 
     await waitFor(() => expect(screen.getByTestId("chat-pane")).toBeVisible())
     expect(screen.queryByRole("button", { name: /show (assistant|stage)/i })).toBeNull()
+  })
+})
+
+describe("the inspector column", () => {
+  const net = (path: string) => ({
+    kind: "network" as const,
+    path,
+    projectId: "A",
+  })
+  const netRef = (path: string) => ({ kind: "network" as const, id: path })
+  const mod = isMac ? { metaKey: true } : { ctrlKey: true }
+  const column = () => screen.queryByTestId("inspector")
+  const button = () => screen.queryByRole("button", { name: "Inspector" })
+  const pressI = (target: Element | Window = window) =>
+    fireEvent.keyDown(target, { key: "i", ...mod })
+
+  let original: unknown
+  beforeEach(() => {
+    const kind = rendererOf("network")!
+    original = kind.inspector
+    kind.inspector = [
+      {
+        id: "a",
+        label: "Alpha section",
+        component: ({ desc }) => <div>A for {(desc as unknown as { path: string }).path}</div>,
+      },
+      {
+        id: "b",
+        label: "Broken section",
+        component: () => {
+          throw new Error("boom")
+        },
+      },
+    ]
+  })
+  afterEach(() => {
+    rendererOf("network")!.inspector = original as never
+  })
+
+  const renderOpen = async (...paths: string[]) => {
+    renderShell()
+    act(() => paths.forEach((p) => openTabDoor(net(p))))
+    await screen.findByRole("button", { name: "Inspector" })
+  }
+
+  it("is hidden by default and the button opens and closes it", async () => {
+    const user = userEvent.setup()
+    await renderOpen("n1")
+    expect(column()).toBeNull()
+    await user.click(button()!)
+    expect(await screen.findByText("A for n1")).toBeInTheDocument()
+    expect(button()).toHaveAttribute("aria-pressed", "true")
+    await user.click(button()!)
+    expect(column()).toBeNull()
+  })
+
+  it("keeps the other sections and the content when one section fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    await renderOpen("n1")
+    act(() => useLayoutStore.getState().setInspector(netRef("n1"), true))
+    expect(await screen.findByText("A for n1")).toBeInTheDocument()
+    expect(screen.getByText("Alpha section")).toBeInTheDocument()
+    expect(screen.getByText("Broken section")).toBeInTheDocument()
+  })
+
+  it("toggles on Mod+I", async () => {
+    await renderOpen("n1")
+    pressI()
+    expect(await screen.findByTestId("inspector")).toBeInTheDocument()
+    pressI()
+    await waitFor(() => expect(column()).toBeNull())
+  })
+
+  it("stands aside for Mod+I inside a contenteditable", async () => {
+    await renderOpen("n1")
+    const editable = document.createElement("div")
+    editable.contentEditable = "true"
+    document.body.append(editable)
+    // jsdom does not reflect contentEditable, so state the property the handler reads.
+    Object.defineProperty(editable, "isContentEditable", { value: true })
+    pressI(editable)
+    expect(column()).toBeNull()
+    editable.remove()
+  })
+
+  it("remembers the state per tab", async () => {
+    await renderOpen("n1", "n2")
+    const user = userEvent.setup()
+    await user.click(button()!)
+    await screen.findByText("A for n2")
+    act(() => useLayoutStore.getState().activate(netRef("n1")))
+    await waitFor(() => expect(column()).toBeNull())
+    act(() => useLayoutStore.getState().activate(netRef("n2")))
+    expect(await screen.findByText("A for n2")).toBeInTheDocument()
+  })
+
+  it("follows a tab moved into another group", async () => {
+    await renderOpen("n1", "n2")
+    act(() => useLayoutStore.getState().setInspector(netRef("n2"), true))
+    await screen.findByText("A for n2")
+    act(() => useLayoutStore.getState().newGroup(netRef("n2"), "right", null, net("n2")))
+    expect(await screen.findByText("A for n2")).toBeInTheDocument()
+  })
+
+  it("shows a column only in the focused group", async () => {
+    await renderOpen("n1", "n2")
+    act(() => {
+      const s = useLayoutStore.getState()
+      s.setInspector(netRef("n1"), true)
+      s.setInspector(netRef("n2"), true)
+      s.newGroup(netRef("n2"), "right", null, net("n2"))
+    })
+    await screen.findByText("A for n2")
+    expect(screen.queryByText("A for n1")).toBeNull()
+    const first = document.querySelector("[data-group-id]")!
+    act(() => {
+      const s = useLayoutStore.getState()
+      s.focusGroup(first.getAttribute("data-group-id")!)
+    })
+    expect(await screen.findByText("A for n1")).toBeInTheDocument()
+    expect(screen.queryByText("A for n2")).toBeNull()
+  })
+
+  it("shows a remembered column when the button is clicked in an unfocused group", async () => {
+    await renderOpen("n1", "n2")
+    act(() => {
+      const s = useLayoutStore.getState()
+      s.setInspector(netRef("n1"), true)
+      s.newGroup(netRef("n2"), "right", null, net("n2"))
+    })
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Inspector" })).toHaveLength(2),
+    )
+    expect(column()).toBeNull()
+    const first = document.querySelector("[data-group-id]")!
+    await userEvent.click(within(first as HTMLElement).getByRole("button", { name: "Inspector" }))
+    expect(await screen.findByText("A for n1")).toBeInTheDocument()
+    expect(inspectorOpen(useLayoutStore.getState(), netRef("n1"))).toBe(true)
+  })
+
+  it("shows no column beside the missing placeholder of a tab whose artifact is gone", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    fetchStub.route("/api/v1/projects/A/networks/detail", { detail: "gone" }, 404)
+    rendererOf("network")!.inspector = [
+      {
+        id: "a",
+        label: "Alpha section",
+        component: function DetailSection({ desc }) {
+          const { path, projectId } = desc as unknown as { path: string; projectId: string }
+          const { data } = useNetworkDetail(projectId, path)
+          return <div>A for {data?.path}</div>
+        },
+      },
+    ]
+    renderShell()
+    act(() => {
+      openTabDoor(net("n1"))
+      useLayoutStore.getState().setInspector(netRef("n1"), true)
+    })
+    expect(await screen.findByText("This network no longer exists")).toBeInTheDocument()
+    expect(column()).toBeNull()
+    expect(button()).toBeNull()
+    expect(screen.queryByText("Page not found")).toBeNull()
+  })
+
+  it("shows no button or column on a tab another project owns", async () => {
+    const kind = rendererOf("network")!
+    const useOwner = kind.useOwner
+    kind.useOwner = () => ({ projectId: "B" })
+    try {
+      renderShell()
+      act(() => {
+        openTabDoor(net("n1"))
+        useLayoutStore.getState().setInspector(netRef("n1"), true)
+      })
+      expect(await screen.findByText("This network no longer exists")).toBeInTheDocument()
+      expect(column()).toBeNull()
+      expect(button()).toBeNull()
+    } finally {
+      kind.useOwner = useOwner
+    }
+  })
+
+  it("shows no button and ignores Mod+I for a kind without sections", async () => {
+    renderShell()
+    act(() => openTabDoor({ kind: "library", projectId: "A" }))
+    await screen.findByRole("tab", { name: /project/i })
+    expect(button()).toBeNull()
+    pressI()
+    expect(column()).toBeNull()
+    expect(useLayoutStore.getState().activeProjectId).toBe("A")
+  })
+
+  it("shows no button on mobile", async () => {
+    await renderOpen("n1")
+    await setMobile(true)
+    expect(button()).toBeNull()
   })
 })

@@ -49,6 +49,7 @@ export function projectSurfaceKind<const K extends string>(
     sections: [{ id, label, fields, component: content }],
     defaultSection: () => id,
     content,
+    inspector: [],
     Icon,
     useName: () => label,
     useOwner: (desc) => ({ projectId: desc.projectId }),

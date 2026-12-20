@@ -31,6 +31,9 @@ export interface TabContextValue {
   setFields: (patch: FieldPatch) => void
   /** Merge a patch (an object, or an updater of the current slot) into one scratch slot of this tab. */
   setScratch: (section: ScratchSection, patch: ScratchPatch) => void
+  /** In-memory values the tab's content publishes for its inspector, by name. */
+  bridge: Readonly<Record<string, unknown>>
+  setBridge: (name: string, value: unknown) => void
 }
 
 export const TabContext = createContext<TabContextValue | null>(null)
@@ -39,6 +42,13 @@ export function useTabEntry(): TabContextValue {
   const ctx = useContext(TabContext)
   if (!ctx) throw new Error("useTabEntry must be used inside an editor group's content")
   return ctx
+}
+
+/** A live value shared between a tab's content and its inspector sections, in memory only. */
+export function useTabBridge<T>(name: string): [T | undefined, (v: T | undefined) => void] {
+  const { bridge, setBridge } = useTabEntry()
+  const set = useCallback((v: T | undefined) => setBridge(name, v), [setBridge, name])
+  return [bridge[name] as T | undefined, set]
 }
 
 /** This tab's descriptor, narrowed to `kind`. Throws when the tab is of another kind. */

@@ -34,6 +34,23 @@ export interface SectionDef<
   component: ComponentType<{ entity: E }>
 }
 
+/** One section of a tab's inspector column. */
+interface InspectorSectionDef<D = unknown> {
+  id: string
+  label: string
+  /** Bivariant in `D`, like a method, so a kind stays assignable to `TabKind<TabDescriptor>`. */
+  component: { bivarianceHack(props: { desc: D }): ReactNode }["bivarianceHack"]
+}
+
+/** One palette action of the focused tab. */
+interface TabAction {
+  id: string
+  label: string
+  icon: ComponentType<{ className?: string }>
+  destructive?: boolean
+  run(): void
+}
+
 /** Which project an artifact belongs to, as its own endpoint says. A 404 throws to the tab boundary. */
 interface Owner {
   projectId: string | undefined
@@ -97,6 +114,9 @@ export interface ExplorerRowSpec {
   trailing?: ReactNode
 }
 
+/** What a kind's tab actions may use: the explorer's door and the tab's row when loaded. */
+export type TabActionCtx<T = unknown> = ExplorerCtx & { item: T | undefined }
+
 /** How a kind lists itself in the explorer and the palette. */
 export interface ExplorerKind<T, S = undefined> {
   label: string
@@ -156,8 +176,13 @@ export interface TabKind<
   fields: readonly FieldDef[]
   /** Each section owns its fields. */
   sections: readonly SectionDef<E>[]
-  defaultSection(entity: E): string
+  /** Undefined only when the default depends on an entity the caller does not have. */
+  defaultSection(entity: E | undefined): string | undefined
   content: ComponentType
+  /** Sections of the inspector column. Empty means the kind has no inspector and no button. */
+  inspector: readonly InspectorSectionDef<D>[]
+  /** The tab's palette actions. */
+  actions?(desc: D, ctx: TabActionCtx<T>): readonly TabAction[]
   Icon: ComponentType<{ className?: string }>
   useName(desc: D): string | undefined
   /** The artifact's owning project. Unknown while loading. */
@@ -187,6 +212,8 @@ export type ScratchPatch<T = Record<string, unknown>> =
 export interface TabState {
   fields: Partial<Record<FieldName, string>>
   scratch: Partial<Record<ScratchSection, unknown>>
+  /** Whether the tab's inspector column is open. Absent means closed. */
+  inspector?: true
 }
 
 export interface TabEntry {

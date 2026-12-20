@@ -14,6 +14,11 @@ import { CONFIG_SCRATCH, EXECUTION_SCRATCH } from "./scratch"
 
 export type RunDescriptor = { kind: "run"; runId: string; projectId: string }
 
+const cancelRun = (r: RunSummary) =>
+  showDialog({ kind: "cancel-run", id: r.id, label: runLabel(r.configfile, r.workflow) })
+const deleteRun = (r: RunSummary) =>
+  showDialog({ kind: "delete-run", id: r.id, label: runLabel(r.configfile, r.workflow) })
+
 export const RUN_KIND = {
   id: "run",
   segment: "runs",
@@ -72,8 +77,25 @@ export const RUN_KIND = {
       component: lazy(() => import("./sections").then((m) => ({ default: m.ConfigSection }))),
     },
   ],
-  defaultSection: (run) => (isTerminalRun(run.status) ? "overview" : "execution"),
+  defaultSection: (run) => run && (isTerminalRun(run.status) ? "overview" : "execution"),
   content: lazy(() => import("./RunPage")),
+  inspector: [],
+  actions: (_desc, ctx) => {
+    const run = ctx.item
+    if (!ctx.canEdit || !run) return []
+    return [
+      ...(isTerminalRun(run.status)
+        ? []
+        : [{ id: "cancel", label: "Cancel run", icon: Ban, run: () => cancelRun(run) }]),
+      {
+        id: "delete",
+        label: "Delete",
+        icon: Trash2,
+        destructive: true,
+        run: () => deleteRun(run),
+      },
+    ]
+  },
   Watch: lazy(() => import("./BoardWatch")),
   Icon: Play,
   useName: (desc) => {
@@ -117,23 +139,11 @@ export const RUN_KIND = {
     }),
     actions: (r, ctx): RowMenuItem[] => {
       if (!ctx.canEdit) return []
-      const label = runLabel(r.configfile, r.workflow)
       return [
         ...(isTerminalRun(r.status)
           ? []
-          : [
-              {
-                label: "Cancel run",
-                icon: Ban,
-                onSelect: () => showDialog({ kind: "cancel-run", id: r.id, label }),
-              },
-            ]),
-        {
-          label: "Delete",
-          icon: Trash2,
-          destructive: true,
-          onSelect: () => showDialog({ kind: "delete-run", id: r.id, label }),
-        },
+          : [{ label: "Cancel run", icon: Ban, onSelect: () => cancelRun(r) }]),
+        { label: "Delete", icon: Trash2, destructive: true, onSelect: () => deleteRun(r) },
       ]
     },
     categoryActions: () => [],

@@ -34,6 +34,7 @@ export const COMPARE_KIND = {
   sections: [{ id: "compare", label: "Compare", fields: [], component: content }],
   defaultSection: () => "compare",
   content,
+  inspector: [],
   Icon: Columns2,
   useName: useCompareName,
   useOwner: (desc) => ({ projectId: desc.projectId }),

@@ -844,19 +844,6 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   cursor: grabbing;
 }
 
-/* The floating table of contents only has room from 1,280px per the report
-   page's global constraints, but the `design/banned-classes` rule bans Tailwind's sm/xl/2xl
-   breakpoint variants outright, hence a plain class with its own explicit
-   media query here instead of `hidden xl:block` in the component. */
-.report-toc {
-  display: none;
-}
-@media (min-width: 1280px) {
-  .report-toc {
-    display: block;
-  }
-}
-
 /* A thin, arrowless scrollbar for the log panel. */
 @utility scrollbar-slim {
   scrollbar-width: thin;
@@ -868,6 +855,14 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   display: grid;
   grid-template-columns: 150px 1fr;
   row-gap: 10px;
+}
+
+/* Inspector properties: label column sized to its widest label. */
+[data-slot="inspector-properties"] {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 24px;
+  row-gap: 6px;
 }
 
 ::selection {

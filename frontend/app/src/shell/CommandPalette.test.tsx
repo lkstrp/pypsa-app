@@ -568,3 +568,83 @@ describe("Command bar", () => {
     expect(keysIn(0)).toEqual(["report:ra", "library:", "activity:", "home:"])
   })
 })
+
+describe("Focused tab actions", () => {
+  const report = { kind: "report", reportId: "ra", projectId: "A" } as const
+  const network = { kind: "network", path: "networks/na.record", projectId: "A" } as const
+  const openBar = async () => {
+    const user = userEvent.setup()
+    await user.keyboard("{Control>}k{/Control}")
+    await screen.findByPlaceholderText(/search commands/i)
+    return user
+  }
+
+  const routeReport = (http: ReturnType<typeof setupScoped>) =>
+    http.route("/api/v1/reports/ra", {
+      id: "ra",
+      name: "Alpha summary",
+      slug: "alpha-summary",
+      project_id: "A",
+      markdown: "",
+      effective_role: "editor",
+      ...REF,
+      updated_at: REF.created_at,
+    })
+
+  it("lists the focused report's actions in an Actions group after On stage", async () => {
+    routeReport(setupScoped())
+    seedTabs([report, network])
+    await openBar()
+    await screen.findByRole("option", { name: "Delete" })
+    const groups = [...document.querySelectorAll<HTMLElement>("[data-slot=command-group]")]
+    expect(within(groups[0]).getByText("On stage")).toBeInTheDocument()
+    expect(within(groups[1]).getByText("Actions")).toBeInTheDocument()
+    expect(
+      within(groups[1])
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Rename", "Delete", expect.stringContaining("Toggle inspector")])
+  })
+
+  it("opens the inspector from Toggle inspector", async () => {
+    routeReport(setupScoped())
+    seedTabs([report])
+    const user = await openBar()
+    await user.click(await screen.findByRole("option", { name: /Toggle inspector/ }))
+    expect(useLayoutStore.getState().projects.A.viewState[`report:ra`]?.inspector).toBe(true)
+  })
+
+  it("lists Show Map and Show Tables for a network on Results, and Show Map switches the section", async () => {
+    setupScoped()
+    seedTabs([network])
+    const user = await openBar()
+    expect(await screen.findByRole("option", { name: "Show Map" })).toBeInTheDocument()
+    expect(screen.getByRole("option", { name: "Show Tables" })).toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: "Show Results" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: /Toggle inspector/ })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("option", { name: "Show Map" }))
+    expect(
+      useLayoutStore.getState().projects.A.viewState["network:networks/na.record"].fields,
+    ).toMatchObject({
+      section: "map",
+    })
+  })
+
+  it("lists nothing tab-tied without a focused tab", async () => {
+    setupScoped()
+    seedTabs([])
+    useLayoutStore.setState({ activeProjectId: "A" })
+    await openBar()
+    await screen.findByRole("option", { name: "Settings" })
+    expect(screen.queryByText("Actions")).not.toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: /^Show / })).not.toBeInTheDocument()
+  })
+
+  it("no longer lists the global View: Map command", async () => {
+    setupScoped()
+    seedTabs([network])
+    await openBar()
+    await screen.findByRole("option", { name: "Settings" })
+    expect(screen.queryByRole("option", { name: "View: Map" })).not.toBeInTheDocument()
+  })
+})

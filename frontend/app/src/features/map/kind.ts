@@ -28,6 +28,12 @@ const newMap = (ctx: ExplorerCtx) => {
     .catch(showApiError)
 }
 
+const duplicate = (ctx: ExplorerCtx, id: string) => {
+  duplicateMap(ctx.queryClient, id).catch(showApiError)
+}
+const deleteMap = (map: MapListItem) =>
+  showDialog({ kind: "delete-map", id: map.id, label: map.name })
+
 export const MAP_KIND = {
   id: "map",
   segment: "maps",
@@ -52,6 +58,35 @@ export const MAP_KIND = {
   ],
   defaultSection: () => "layers",
   content: lazy(() => import("./MapTab")),
+  inspector: [],
+  actions: (desc, ctx) =>
+    ctx.canEdit
+      ? [
+          {
+            id: "rename",
+            label: "Rename",
+            icon: Pencil,
+            run: () => ctx.startRename({ kind: "map", key: desc.mapId, where: "tab" }),
+          },
+          {
+            id: "duplicate",
+            label: "Duplicate",
+            icon: Copy,
+            run: () => duplicate(ctx, desc.mapId),
+          },
+          ...(ctx.item
+            ? [
+                {
+                  id: "delete",
+                  label: "Delete",
+                  icon: Trash2,
+                  destructive: true,
+                  run: () => deleteMap(ctx.item!),
+                },
+              ]
+            : []),
+        ]
+      : [],
   Icon: Layers,
   useName: (desc) => {
     const draftName = useMapDocStore((s) => s.drafts[desc.mapId]?.name)
@@ -103,15 +138,13 @@ export const MAP_KIND = {
             {
               label: "Duplicate",
               icon: Copy,
-              onSelect: () => {
-                duplicateMap(ctx.queryClient, map.id).catch(showApiError)
-              },
+              onSelect: () => duplicate(ctx, map.id),
             },
             {
               label: "Delete",
               icon: Trash2,
               destructive: true,
-              onSelect: () => showDialog({ kind: "delete-map", id: map.id, label: map.name }),
+              onSelect: () => deleteMap(map),
             },
           ]
         : [],

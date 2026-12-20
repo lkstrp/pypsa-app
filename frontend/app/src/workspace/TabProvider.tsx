@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactNode } from "react"
+import { useCallback, useMemo, useState, type ReactNode } from "react"
 import { tabKey, type FieldPatch } from "./codec"
 import { TabContext, type TabContextValue } from "./hooks"
 import type { ScratchSection, TabDescriptor } from "./kinds"
@@ -33,6 +33,14 @@ export function TabProvider({
       useLayoutStore.getState().setScratch(ref, section, patch),
     [ref],
   )
+  const [bridge, setBridgeState] = useState<Record<string, unknown>>({})
+  const setBridge = useCallback((name: string, v: unknown) => {
+    setBridgeState((b) => {
+      if (Object.is(b[name], v)) return b
+      const { [name]: _, ...rest } = b
+      return v === undefined ? rest : { ...rest, [name]: v }
+    })
+  }, [])
   const value = useMemo<TabContextValue>(
     () => ({
       groupId,
@@ -40,8 +48,10 @@ export function TabProvider({
       entry: { key: tabKey(desc), desc, state: state ?? NO_STATE },
       setFields,
       setScratch,
+      bridge,
+      setBridge,
     }),
-    [groupId, desc, state, setFields, setScratch],
+    [groupId, desc, state, setFields, setScratch, bridge, setBridge],
   )
   return <TabContext.Provider value={value}>{children}</TabContext.Provider>
 }

@@ -363,6 +363,16 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await expect(page.getByText("Duration", { exact: true }).first()).toBeVisible()
   await captureAll(page, "run")
   await page.locator(`[data-pill^="report:"]`).click()
+
+  // The report's inspector column, light and dark at 1280. Closed again so later captures stay as they were.
+  await page.setViewportSize(VIEWPORTS[0])
+  await page.getByRole("button", { name: "Inspector" }).click()
+  for (const label of ["Outline", "Properties", "Linked"]) {
+    await expect(page.getByText(label, { exact: true }).first()).toBeVisible()
+  }
+  await captureAll(page, "report-inspector", undefined, { viewports: [VIEWPORTS[0]] })
+  await page.getByRole("button", { name: "Inspector" }).click()
+  await expect(page.getByText("Properties", { exact: true })).toHaveCount(0)
   const stageUrl = page.url()
 
   // Three groups, from a link, at a width that holds them. A third group needs 1440 px.

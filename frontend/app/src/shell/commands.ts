@@ -8,8 +8,8 @@ import {
   FolderOpen,
   FolderPlus,
   House,
+  PanelRight,
   LayoutGrid,
-  Map as MapIcon,
   MessageSquare,
   Monitor,
   Moon,
@@ -17,7 +17,6 @@ import {
   Settings,
   Shield,
   Sun,
-  Table,
   X,
 } from "lucide-react"
 import type { QueryClient } from "@tanstack/react-query"
@@ -27,7 +26,9 @@ import { createProjectReport } from "@/lib/api/queries"
 import { openHome } from "@/features/home"
 import { openSettings, showDialog } from "@/lib/stores/dialogs"
 import {
+  activeSlice,
   descOf,
+  refOf,
   kindOf,
   focusedGroup,
   focusedRef,
@@ -37,9 +38,11 @@ import {
   isStageEmpty,
   openTab,
   setFocusedFields,
+  toggleInspector,
   showChat,
   toggleChatHidden,
   useLayoutStore,
+  type TabActionCtx,
   type TabDescriptor,
   type TabKind,
 } from "@/workspace"
@@ -49,8 +52,6 @@ import { resolveSurface, type ResolvedSurface } from "@/workspace/stage/surface"
 import { useThemeStore } from "@/lib/theme"
 
 export interface CommandCtx {
-  /** Set to the record path when the focused workspace tab is a network. */
-  networkPath?: string
   /** Runs are enabled on this deployment. */
   runsEnabled?: boolean
   /** The administration surface is meaningful — there are other accounts to manage. */
@@ -101,6 +102,9 @@ const moveFocusedTab = (delta: number) => {
 
 /** Group of the open surfaces, listed first on an empty query. */
 export const ON_STAGE = "On stage"
+
+/** Group of the focused tab's own actions, listed right after On stage. */
+export const TAB_ACTIONS = "Actions"
 
 export interface Command {
   id: string
@@ -224,23 +228,6 @@ export const commands: Command[] = [
     run: (c) => c.navigate("/admin/users"),
   },
 
-  {
-    id: "view.map",
-    label: "View: Map",
-    group: "View",
-    icon: MapIcon,
-    // Nothing to draw a map of outside a focused network tab.
-    enabled: (c) => !!c.networkPath,
-    run: () => setFocusedFields({ section: "map" }),
-  },
-  {
-    id: "view.tables",
-    label: "View: Tables",
-    group: "View",
-    icon: Table,
-    enabled: (c) => !!c.networkPath,
-    run: () => setFocusedFields({ section: "tables" }),
-  },
   {
     id: "chat.toggle",
     label: "Toggle chat",
@@ -430,6 +417,50 @@ export function sessionCommands(
       showChat()
     },
   }))
+}
+
+/** The focused tab's commands: the kind's actions, a Show per other section, and Toggle inspector. */
+export function tabCommands(desc: TabDescriptor | null, ctx: TabActionCtx): Command[] {
+  if (!desc) return []
+  const kind = kindOf(desc)
+  const own: Command[] = (kind.actions?.(desc, ctx) ?? []).map((a) => ({
+    id: `tab.${kind.id}.${a.id}`,
+    label: a.label,
+    group: TAB_ACTIONS,
+    icon: a.icon,
+    run: () => a.run(),
+  }))
+
+  const raw = activeSlice(useLayoutStore.getState())?.viewState[refKey(refOf(desc))]?.fields.section
+  // The palette has the explorer row, not the tab's entity, so a default that reads the entity stays unknown.
+  const current = kind.sections.some((s) => s.id === raw) ? raw : kind.defaultSection(undefined)
+  const shows: Command[] =
+    kind.sections.length > 1
+      ? kind.sections
+          .filter((s) => s.id !== current)
+          .map((s) => ({
+            id: `tab.section.${s.id}`,
+            label: `Show ${s.label}`,
+            group: TAB_ACTIONS,
+            icon: kind.Icon,
+            run: () => setFocusedFields({ section: s.id }),
+          }))
+      : []
+
+  const inspector: Command[] = kind.inspector.length
+    ? [
+        {
+          id: "tab.inspector",
+          label: "Toggle inspector",
+          group: TAB_ACTIONS,
+          icon: PanelRight,
+          shortcut: KEYS.inspector,
+          enabled: (c) => !c.isMobile,
+          run: () => toggleInspector(),
+        },
+      ]
+    : []
+  return [...own, ...shows, ...inspector]
 }
 
 /** The commands the given context allows, grouped, dynamic groups first. */
