@@ -163,3 +163,14 @@ def test_candidates_summary_lists_every_area(runs: dict[str, _Run]) -> None:
     for area in ("api", "services", "backend-rest", "runner", "worker", "leaf"):
         assert f"| {area} | 0 | 0 |" in md
     assert "## api" not in md
+
+
+def test_compare_matches_files_across_worktrees(
+    runs: dict[str, _Run], tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    root = _plant(tmp_path_factory.mktemp("other-worktree"))
+    out_dir = root / "out-full"
+    out_dir.mkdir()
+    assert collect(out_dir, [], label="full", workers="0", cwd=root) == 0
+    analyze(out_dir)
+    assert compare(runs["full"].data, out_dir / ".coverage") == {}

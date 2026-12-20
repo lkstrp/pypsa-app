@@ -423,24 +423,29 @@ def analyze(out_dir: Path) -> Analysis:
 
 def compare(old: Path, new: Path) -> dict[str, Lost]:
     """Per source file, the lines and arcs measured in `old` but not in `new`."""
-    root = _root_of(old.resolve().parent)
+    old_root = _root_of(old.resolve().parent)
+    new_root = _root_of(new.resolve().parent)
     old_data = CoverageData(basename=str(old))
     old_data.read()
     new_data = CoverageData(basename=str(new))
     new_data.read()
-    new_files = set(new_data.measured_files())
+    # Runs from separate worktrees measure different absolute paths, so match
+    # files by their root-relative path and keep the measured name for lookups.
+    new_files = {_relative(n, new_root): n for n in new_data.measured_files()}
     lost: dict[str, Lost] = {}
     for name in sorted(old_data.measured_files()):
+        rel = _relative(name, old_root)
         old_lines = set(old_data.lines(name) or ())
         old_arcs = set(old_data.arcs(name) or ())
-        if name in new_files:
-            new_lines = set(new_data.lines(name) or ())
-            new_arcs = set(new_data.arcs(name) or ())
+        new_name = new_files.get(rel)
+        if new_name is not None:
+            new_lines = set(new_data.lines(new_name) or ())
+            new_arcs = set(new_data.arcs(new_name) or ())
         else:
             new_lines, new_arcs = set(), set()
         lines, arcs = sorted(old_lines - new_lines), sorted(old_arcs - new_arcs)
         if lines or arcs:
-            lost[_relative(name, root)] = Lost(lines, arcs)
+            lost[rel] = Lost(lines, arcs)
     return lost
 
 
