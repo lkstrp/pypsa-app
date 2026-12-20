@@ -465,7 +465,7 @@ export const useLayoutStore = create<LayoutStore>()(
       applyLink: (next) => {
         const s = useLayoutStore.getState()
         if (!activeSlice(s)) return false
-        // Flags and ids of the present layout carry over.
+        // The browser-only tab flags of the present layout carry over.
         run((l) => M.apply(l, next, maxGroups()))
         return true
       },

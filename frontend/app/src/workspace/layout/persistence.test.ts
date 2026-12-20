@@ -47,7 +47,7 @@ describe("parseStoredWorkspace layout", () => {
     ["a group without a size", { groups: [{ id: "g1", tabs: [tab("a")], active: 0 }] }],
     [
       "a group with a non-finite size",
-      { groups: [{ id: "g1", tabs: [tab("a")], active: 0, size: "wide" }] },
+      { groups: [{ id: "g1", tabs: [tab("a")], active: 0, size: Infinity }] },
     ],
     ["a non-object", 7],
     ["nothing", undefined],

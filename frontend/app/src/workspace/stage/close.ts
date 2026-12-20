@@ -40,6 +40,21 @@ function droppedDirty(next: Layout): DirtySurface[] {
   )
 }
 
+/** The dirty surfaces closing `refs` takes off the stage, shown by them and by no other tab. */
+function closedDirty(refs: SurfaceRef[]): DirtySurface[] {
+  const s = useLayoutStore.getState()
+  const slice = activeSlice(s)
+  const projectId = s.activeProjectId
+  if (!slice || !projectId) return []
+  const closing = new Set(refs.map(refKey))
+  const kept = new Set(
+    listTabs(slice.history.present)
+      .filter((t) => !closing.has(refKey(t.ref)))
+      .flatMap((t) => shownRefs(t.ref, projectId).map(refKey)),
+  )
+  return dirtyShown(refs).filter((d) => !kept.has(d.key))
+}
+
 /** Runs `change`, which swaps the layout for `next`, now or after a discard confirm. Returns whether it ran now. */
 export function replaceLayout(next: Layout, change: () => void): boolean {
   const dirty = droppedDirty(next)
@@ -71,7 +86,7 @@ export interface PillSurface {
 }
 
 export function closeSurface({ ref, desc }: PillSurface) {
-  const dirty = desc ? dirtyShown([ref]) : []
+  const dirty = desc ? closedDirty([ref]) : []
   if (dirty.length === 0) {
     useLayoutStore.getState().close(ref)
     return
@@ -90,7 +105,7 @@ function closeManyWithConfirm(
   mode: "closeOthers" | "closeAssistant",
   close: () => void,
 ) {
-  const dirty = dirtyShown(taking.filter((o) => o.desc).map((o) => o.ref))
+  const dirty = closedDirty(taking.filter((o) => o.desc).map((o) => o.ref))
   if (dirty.length === 0) {
     close()
     return

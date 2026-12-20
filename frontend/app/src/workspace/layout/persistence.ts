@@ -9,7 +9,8 @@ import {
 } from "../kinds"
 import { rendererOf } from "../registry"
 import type { TabState } from "../types"
-import { fromTree, isString, parseStoredTree, parseTab } from "./legacy"
+import { fromTree, parseStoredTree } from "./legacy"
+import { isString, parseTab } from "./parse-tab"
 import {
   EMPTY_LAYOUT,
   RECENT_CAP,
