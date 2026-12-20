@@ -1,7 +1,7 @@
 """Agent chat schemas. Message parts are a discriminated union like report blocks."""
 
 from datetime import datetime
-from typing import Annotated, Any, Literal, Self, cast, overload
+from typing import Annotated, Any, Literal, Self, cast
 from uuid import UUID
 
 from pydantic import (
@@ -167,21 +167,23 @@ class StagePane(BaseModel):
     active: int = Field(ge=0)
 
 
+MAX_STAGE_PANES = 3
+
+
 class StageChild(BaseModel):
-    node: "StageNode"
+    node: StagePane
     size: int = Field(ge=1, le=100)
 
 
 class StageSplit(BaseModel):
+    """The row of groups, one pane each."""
+
     type: Literal["split"]
-    dir: Literal["h", "v"]
-    children: list[StageChild] = Field(min_length=2, max_length=4)
+    dir: Literal["h"]
+    children: list[StageChild] = Field(min_length=2, max_length=MAX_STAGE_PANES)
 
 
 StageNode = Annotated[StagePane | StageSplit, Discriminator("type")]
-
-StageChild.model_rebuild()
-StageSplit.model_rebuild()
 
 
 class LayoutPane(BaseModel):
@@ -208,14 +210,10 @@ LayoutSplit.model_rebuild()
 
 
 class LayoutAdd(BaseModel):
-    """A surface the turn opened in the main or side group.
-
-    Parts stored before the group model carry `edge` and no `slot`, so they
-    open in main.
-    """
+    """A surface the turn opened in the main or side group."""
 
     surface: StageSurface
-    slot: Literal["main", "side"] = "main"
+    slot: Literal["main", "side"]
     # The shown surface of the group it opens in, None for a new first group.
     anchor: StageSurface | None = None
 
@@ -224,12 +222,12 @@ class LayoutPart(BaseModel):
     """The stage the assistant wants.
 
     `adds` lists what the turn opened, so the browser can apply it without
-    replacing the user's layout. Stored parts of older turns may lack it.
+    replacing the user's layout.
     """
 
     type: Literal["layout"]
     layout: LayoutNode
-    adds: list[LayoutAdd] | None = None
+    adds: list[LayoutAdd]
     lines: list[str]
 
 
@@ -439,28 +437,8 @@ class SessionStudyResponse(BaseModel):
     study: StudyView | None
 
 
-MAX_STAGE_PANES = 3
 MAX_STAGE_TABS = 50
 FULL = 100
-
-
-def _flat_panes[P: StagePane | LayoutPane](
-    node: StageNode | LayoutNode,
-) -> list[P]:
-    if node.type == "pane":
-        return [cast("P", node)]
-    children: list[StageChild] | list[LayoutChild] = node.children
-    return [p for child in children for p in _flat_panes(child.node)]
-
-
-def _group_of[P: StagePane | LayoutPane](panes: list[P]) -> P:
-    """One group from panes read in order: their tabs, the first pane's active tab."""
-    first = panes[0]
-    shown = first.tabs[min(first.active, len(first.tabs) - 1)]
-    tabs = [t for p in panes for t in p.tabs]
-    return cast(
-        "P", first.model_copy(update={"tabs": tabs, "active": tabs.index(shown)})
-    )
 
 
 def _whole_percents(sizes: list[int]) -> list[int]:
@@ -479,30 +457,20 @@ def _whole_percents(sizes: list[int]) -> list[int]:
     return out
 
 
-def flat_groups[P: StagePane | LayoutPane](
-    node: StageNode | LayoutNode,
-) -> list[tuple[P, int]]:
-    """Each group of a tree with its size in percent.
+def flat_groups(node: StageNode) -> list[tuple[StagePane, int]]:
+    """Each group of the row with its size in whole percents.
 
-    A child of a top-level `h` split is one group, anything else is one group.
-    Children past the cap fold into the last group, a surface keeps its first
-    place and empty groups drop. Mirrors the browser's `fromTree`.
+    A repeated surface keeps its first place and a group left empty drops.
     """
-    if node.type == "split" and node.dir == "h":
-        raw = [(_flat_panes(c.node), c.size) for c in node.children]
-    else:
-        raw = [(_flat_panes(node), FULL)]
-    if len(raw) > MAX_STAGE_PANES:
-        tail = raw[MAX_STAGE_PANES - 1 :]
-        raw = [
-            *raw[: MAX_STAGE_PANES - 1],
-            ([p for ps, _ in tail for p in ps], sum(s for _, s in tail)),
-        ]
+    raw = (
+        [(node, FULL)]
+        if node.type == "pane"
+        else [(c.node, c.size) for c in node.children]
+    )
     seen: set[tuple[str, str]] = set()
-    groups: list[tuple[P, int]] = []
-    for panes, size in raw:
-        group = _group_of(panes)
-        shown = group.tabs[group.active]
+    groups: list[tuple[StagePane, int]] = []
+    for group, size in raw:
+        shown = group.tabs[min(group.active, len(group.tabs) - 1)]
         kept = [t for t in group.tabs if (t.kind, t.id) not in seen]
         seen.update((t.kind, t.id) for t in kept)
         if not kept:
@@ -511,30 +479,6 @@ def flat_groups[P: StagePane | LayoutPane](
         groups.append((group.model_copy(update={"tabs": kept, "active": active}), size))
     sizes = _whole_percents([s for _, s in groups]) if groups else []
     return list(zip((g for g, _ in groups), sizes, strict=True))
-
-
-@overload
-def groups_of(node: StageNode) -> list[StagePane]: ...
-@overload
-def groups_of(node: LayoutNode) -> list[LayoutPane]: ...
-def groups_of(node: StageNode | LayoutNode) -> list[StagePane] | list[LayoutPane]:
-    """Return the groups left to right, flattened from any tree."""
-    return [g for g, _ in flat_groups(node)]
-
-
-def group_position(node: StageNode, position: int) -> int | None:
-    """Map a 1-based pane position of a tree to the 1-based group holding it."""
-    if node.type == "split" and node.dir == "h":
-        spans = [len(_flat_panes(c.node)) for c in node.children]
-    else:
-        spans = [len(_flat_panes(node))]
-    if len(spans) > MAX_STAGE_PANES:
-        spans = [*spans[: MAX_STAGE_PANES - 1], sum(spans[MAX_STAGE_PANES - 1 :])]
-    for i, span in enumerate(spans, 1):
-        if position <= span:
-            return i
-        position -= span
-    return None
 
 
 class MessageContext(BaseModel):
@@ -548,9 +492,6 @@ class MessageContext(BaseModel):
     def _stage_is_bounded(self) -> Self:
         if self.stage is None:
             return self
-        # A stale client may still send a pane tree, it merges into groups.
-        if self.focused is not None:
-            self.focused = group_position(self.stage, self.focused)
         groups = flat_groups(self.stage)
         if sum(len(g.tabs) for g, _ in groups) > MAX_STAGE_TABS:
             msg = f"a stage has at most {MAX_STAGE_TABS} tabs"

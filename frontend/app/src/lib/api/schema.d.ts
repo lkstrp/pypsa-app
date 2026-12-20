@@ -4641,15 +4641,11 @@ export interface components {
         /**
          * LayoutAdd
          * @description A surface the turn opened in the main or side group.
-         *
-         *     Parts stored before the group model carry `edge` and no `slot`, so they
-         *     open in main.
          */
         LayoutAdd: {
             anchor?: components["schemas"]["StageSurface"] | null;
             /**
              * Slot
-             * @default main
              * @enum {string}
              */
             slot: "main" | "side";
@@ -4679,11 +4675,11 @@ export interface components {
          * @description The stage the assistant wants.
          *
          *     `adds` lists what the turn opened, so the browser can apply it without
-         *     replacing the user's layout. Stored parts of older turns may lack it.
+         *     replacing the user's layout.
          */
         LayoutPart: {
             /** Adds */
-            adds?: components["schemas"]["LayoutAdd"][] | null;
+            adds: components["schemas"]["LayoutAdd"][];
             /** Layout */
             layout: components["schemas"]["LayoutPane"] | components["schemas"]["LayoutSplit"];
             /** Lines */
@@ -7051,8 +7047,7 @@ export interface components {
         };
         /** StageChild */
         StageChild: {
-            /** Node */
-            node: components["schemas"]["StagePane"] | components["schemas"]["StageSplit"];
+            node: components["schemas"]["StagePane"];
             /** Size */
             size: number;
         };
@@ -7068,15 +7063,18 @@ export interface components {
              */
             type: "pane";
         };
-        /** StageSplit */
+        /**
+         * StageSplit
+         * @description The row of groups, one pane each.
+         */
         StageSplit: {
             /** Children */
             children: components["schemas"]["StageChild"][];
             /**
              * Dir
-             * @enum {string}
+             * @constant
              */
-            dir: "h" | "v";
+            dir: "h";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}

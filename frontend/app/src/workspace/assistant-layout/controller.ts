@@ -8,8 +8,8 @@ import { isRecord } from "@/lib/persisted"
 import { readJson, writeJson } from "@/lib/storage"
 import { applyAdds, type Adds } from "../layout/assistant"
 import { listTabs, refKey, type Layout, type SurfaceRef } from "../layout/model"
-import { useLayoutStore } from "../layout/store"
-import { fromWireLayout, fromWireSurface } from "./wire"
+import { shownRefs, useLayoutStore } from "../layout/store"
+import { fromWireSurface } from "./wire"
 
 /** Session id to the keys of the parts handled there; `[]` means seen with none. */
 export const LAYOUT_APPLIED_KEY = "pypsa-assistant-layout"
@@ -54,14 +54,6 @@ function animated(change: () => void) {
 }
 
 function addsOf(part: LayoutPart, projectId: string, onUnmappable?: (kind: string) => void): Adds {
-  // A stored arrange_stage part has no adds, its tabs open in main.
-  if (!part.adds) {
-    return listTabs(fromWireLayout(part.layout, projectId, onUnmappable)).map((t) => ({
-      surface: t.ref,
-      slot: "main",
-      anchor: null,
-    }))
-  }
   return part.adds.flatMap((a) => {
     const surface = fromWireSurface(a.surface, projectId)
     if (!surface) {
@@ -92,11 +84,14 @@ function compute(
   const slice = state.projects[projectId]
   if (state.activeProjectId !== projectId || !slice) return "inactive"
   const present = slice.history.present
-  const guard = { isDirty: (ref: SurfaceRef) => !!slice.dirty[refKey(ref)] }
+  // A compare is dirty when either half is.
+  const guard = {
+    isDirty: (ref: SurfaceRef) => shownRefs(ref, projectId).some((r) => !!slice.dirty[refKey(r)]),
+  }
   return applyAdds(present, addsOf(entry.part, projectId, onUnmappable), guard)
 }
 
-/** Every surface the part names that maps to one: its adds, or else the tabs of its layout. */
+/** Every surface the part's adds name that maps to one. */
 function namedSurfaces(part: LayoutPart, projectId: string): SurfaceRef[] {
   return addsOf(part, projectId).map((a) => a.surface)
 }

@@ -346,7 +346,7 @@ async def test_a_second_report_ref_with_the_same_id_replaces_in_place(
 def _layout(*lines: str) -> LayoutPart:
     tab = StageSurface(kind="map", id="europe")
     pane = LayoutPane(type="pane", tabs=[tab], active=0)
-    return LayoutPart(type="layout", layout=pane, lines=list(lines))
+    return LayoutPart(type="layout", layout=pane, adds=[], lines=list(lines))
 
 
 async def test_a_second_layout_part_replaces_the_first_in_place(

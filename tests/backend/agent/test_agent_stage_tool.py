@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -14,13 +14,11 @@ from pypsa_app.backend.schemas.agent import (
     LayoutAdd,
     LayoutPane,
     LayoutPart,
-    MessageContext,
     StageChild,
     StagePane,
     StageSplit,
     StageSurface,
     StageTab,
-    groups_of,
 )
 from pypsa_app.backend.services.reports import document
 from tests.support.agent import deps_for, run_context
@@ -79,7 +77,10 @@ def _parts(tool: str, result: dict) -> list[LayoutPart]:
 
 
 def _groups(part: LayoutPart) -> list[LayoutPane]:
-    return groups_of(part.layout)
+    layout = part.layout
+    if layout.type == "pane":
+        return [layout]
+    return [cast("LayoutPane", c.node) for c in layout.children]
 
 
 def test_arrange_stage_is_gone_from_the_toolset() -> None:
@@ -332,38 +333,6 @@ async def test_comparing_a_compare_errors(
     assert _parts("show_on_stage", result) == []
 
 
-async def test_a_four_pane_legacy_context_flattens_to_three_groups(
-    engine_db: Session, project: tuple[User, Project]
-) -> None:
-    user, proj = project
-    legacy = MessageContext.model_validate(
-        {
-            "stage": {
-                "type": "split",
-                "dir": "h",
-                "children": [
-                    {"node": _pane((k, i)).model_dump(), "size": 25}
-                    for k, i in (
-                        ("home", "h"),
-                        ("map", "a"),
-                        ("map", "b"),
-                        ("map", "c"),
-                    )
-                ],
-            }
-        }
-    )
-
-    result = await show_on_stage(
-        _ctx(engine_db, user, proj, stage=legacy.stage), surface="map:new"
-    )
-
-    (part,) = _parts("show_on_stage", result)
-    groups = _groups(part)
-    assert len(groups) == 3
-    assert [t.id for t in groups[2].tabs] == ["b", "c", "new"]
-
-
 async def test_an_unknown_slug_errors_and_emits_no_part(
     engine_db: Session, project: tuple[User, Project]
 ) -> None:
@@ -386,10 +355,3 @@ async def test_a_run_outside_the_project_errors(
 
     assert result["error"] == f"No run {RUN_B!r} in this project."
     assert _parts("show_on_stage", result) == []
-
-
-def test_a_stored_edge_add_opens_in_main() -> None:
-    add = LayoutAdd.model_validate(
-        {"surface": {"kind": "map", "id": "a"}, "edge": "right", "anchor": None}
-    )
-    assert add.slot == "main"

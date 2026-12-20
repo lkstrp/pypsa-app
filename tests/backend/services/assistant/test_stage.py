@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Report
-from pypsa_app.backend.schemas.agent import MessageContext, StageSurface, groups_of
+from pypsa_app.backend.schemas.agent import MessageContext, StageSurface, flat_groups
 from pypsa_app.backend.services.assistant.stage import (
     STAGE_SURFACE_KINDS,
     StageError,
@@ -55,49 +55,27 @@ def _report(db: Session, project, name: str, slug: str) -> Report:
     return report
 
 
-def test_a_tree_flattens_to_one_group_per_top_level_child() -> None:
-    stage = _context(
+@pytest.mark.parametrize(
+    "stage",
+    [
+        _split("v", (_pane(_tab("map", "m")), 50), (_pane(_tab("home", "h")), 50)),
         _split(
             "h",
             (_pane(_tab("map", "m")), 50),
             (
                 _split(
-                    "v",
-                    (_pane(_tab("home", "h")), 60),
-                    (_pane(_tab("library", "l")), 40),
+                    "v", (_pane(_tab("home", "h")), 60), (_pane(_tab("map", "l")), 40)
                 ),
                 50,
             ),
-        )
-    ).stage
-
-    groups = groups_of(stage)
-
-    assert [[t.kind for t in g.tabs] for g in groups] == [["map"], ["home", "library"]]
-    assert [c.size for c in stage.children] == [50, 50]
-
-
-def test_a_vertical_split_is_one_group() -> None:
-    stage = _context(
-        _split(
-            "v", (_pane(_tab("map", "m")), 50), (_pane(_tab("home", "h"), active=0), 50)
-        )
-    ).stage
-
-    assert [t.kind for t in stage.tabs] == ["map", "home"]
-
-
-def test_four_panes_fold_into_the_third_group_and_sizes_stay_whole() -> None:
-    stage = _context(
-        _split("h", *[(_pane(_tab("map", str(i))), 25) for i in range(4)])
-    ).stage
-
-    assert [[t.id for t in g.tabs] for g in groups_of(stage)] == [
-        ["0"],
-        ["1"],
-        ["2", "3"],
-    ]
-    assert [c.size for c in stage.children] == [25, 25, 50]
+        ),
+        _split("h", *[(_pane(_tab("map", str(i))), 25) for i in range(4)]),
+    ],
+    ids=["vertical split", "nested split", "four groups"],
+)
+def test_a_stage_other_than_a_row_of_up_to_three_groups_is_refused(stage: dict) -> None:
+    with pytest.raises(ValidationError):
+        _context(stage)
 
 
 def test_a_repeated_surface_stays_in_its_first_group() -> None:
@@ -109,15 +87,7 @@ def test_a_repeated_surface_stays_in_its_first_group() -> None:
         )
     ).stage
 
-    assert [[t.id for t in g.tabs] for g in groups_of(stage)] == [["a"], ["b"]]
-
-
-def test_a_focused_pane_maps_to_its_group() -> None:
-    context = _context(
-        _split("h", *[(_pane(_tab("map", str(i))), 25) for i in range(4)]), focused=4
-    )
-
-    assert context.focused == 3
+    assert [[t.id for t in g.tabs] for g, _ in flat_groups(stage)] == [["a"], ["b"]]
 
 
 def test_the_block_lists_every_group_and_every_kind(db: Session) -> None:
@@ -281,6 +251,17 @@ def test_a_compare_resolves_each_half_and_refuses_a_nested_compare(db: Session) 
         resolve_surface(db, access, f"compare:map:a|run:{uuid.uuid4()}")
 
 
+def test_a_compare_half_names_a_report_by_slug(db: Session) -> None:
+    access = editor_access(add_project(db, add_user(db)))
+    report = document.create_report(db, access, "Q3", "")
+
+    surface, _ = resolve_surface(db, access, f"compare:report:{report.slug}|map:a")
+
+    assert surface.id == f"report:{report.id}|map:a"
+    with pytest.raises(UnprocessableError, match="cannot hold another compare"):
+        resolve_surface(db, access, "compare:map:a|compare:map:b")
+
+
 def test_a_compare_of_a_surface_with_itself_is_refused(db: Session) -> None:
     access = editor_access(add_project(db, add_user(db)))
     report = document.create_report(db, access, "Q3", "")
@@ -301,7 +282,8 @@ def test_main_is_the_widest_unpinned_group_and_side_the_next() -> None:
         )
     ).stage
     groups = [
-        (g, c.size) for g, c in zip(groups_of(stage), stage.children, strict=True)
+        (g, c.size)
+        for (g, _), c in zip(flat_groups(stage), stage.children, strict=True)
     ]
 
     main, side = roles(groups, {("library", "")})

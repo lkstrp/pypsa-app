@@ -19,7 +19,7 @@ const replace = (to: string): LayoutPart => ({
     active: 0,
     tabs: [{ kind: "network", id: to }],
   },
-  adds: null,
+  adds: [{ surface: { kind: "network", id: to }, slot: "main", anchor: null }],
   lines: ["Changed the stage"],
 })
 const shown = () =>

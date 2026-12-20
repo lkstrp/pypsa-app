@@ -239,17 +239,18 @@ STAGE_SURFACE_KINDS = frozenset(
 def _resolve_compare(
     db: Session, access: Access, ident: str
 ) -> tuple[StageSurface, str]:
-    """Check each half of a compare with the single-surface rules."""
-    halves = compare_halves(StageSurface(kind="compare", id=ident))
-    if halves is None:
+    """Check each half of a compare with the single-surface rules.
+
+    A half is resolved before it becomes a surface, so a report may be a slug.
+    """
+    halves = ident.split("|")
+    if len(halves) != 2 or any(h.startswith("compare:") for h in halves):  # noqa: PLR2004 - a compare has two sides
         msg = (
             "A compare is compare:<kind>:<id>|<kind>:<id>, ids URI-encoded, "
             "and cannot hold another compare."
         )
         raise UnprocessableError(msg)
-    (a, a_name), (b, b_name) = (
-        resolve_surface(db, access, f"{h.kind}:{h.id}") for h in halves
-    )
+    (a, a_name), (b, b_name) = (resolve_surface(db, access, unquote(h)) for h in halves)
     if _key(a) == _key(b):
         msg = "A compare needs two different surfaces."
         raise UnprocessableError(msg)

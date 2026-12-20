@@ -1,6 +1,5 @@
-import type { LayoutNode, StageNode, StageSurface } from "@/lib/api/types"
+import type { StageNode, StagePane, StageSurface } from "@/lib/api/types"
 import { KINDS, kindOf, type TabDescriptor } from "../kinds"
-import { fromTree, type TreeNode } from "../layout/legacy"
 import * as M from "../layout/model"
 import { singleDescriptor, surfaceId } from "../surface-id"
 import { descOf, focusedGroup, refOf, useLayoutStore } from "../layout/store"
@@ -86,7 +85,7 @@ export function toWireStage(
   const capped = total > MAX_WIRE_TABS ? capTabs(all, MAX_WIRE_TABS) : all
   if (capped.length === 0) return { stage: null, focused: null }
   const sizes = M.normalize({ groups: capped }).groups.map((g) => g.size)
-  const toPane = (g: M.Group): StageNode => ({
+  const toPane = (g: M.Group): StagePane => ({
     type: "pane",
     active: g.active,
     tabs: g.tabs.map((t) => ({
@@ -105,44 +104,6 @@ export function toWireStage(
         }
   const index = shown.findIndex((e) => e.id === focusGroupId)
   return { stage, focused: index < 0 ? null : index + 1 }
-}
-
-/**
- * A wire layout as a group layout: any tree flattens through `fromTree`. A tab that
- * maps to no surface is dropped and `onUnmappable` hears its kind; a surface named twice
- * keeps its first tab.
- */
-export function fromWireLayout(
-  node: LayoutNode,
-  projectId: string,
-  onUnmappable?: (kind: string) => void,
-): M.Layout {
-  const build = (w: LayoutNode): TreeNode => {
-    if (w.type === "split")
-      return {
-        type: "split",
-        id: "",
-        dir: w.dir,
-        children: w.children.map((c) => ({
-          size: c.size,
-          node: build(c.node),
-        })),
-      }
-    const tabs: M.Tab[] = []
-    let active = 0
-    w.tabs.forEach((s, i) => {
-      const ref = fromWireSurface(s, projectId)
-      if (!ref) {
-        onUnmappable?.(s.kind)
-        return
-      }
-      const seen = tabs.findIndex((t) => M.refKey(t.ref) === M.refKey(ref))
-      if (i === w.active) active = seen >= 0 ? seen : tabs.length
-      if (seen < 0) tabs.push({ ref, pinned: false, byAssistant: false })
-    })
-    return { type: "pane", id: "", tabs, active }
-  }
-  return fromTree(build(node))
 }
 
 /** The report the focused group shows, which Add to report offers first. */

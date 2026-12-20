@@ -5,7 +5,7 @@ import type { Layout, SurfaceRef } from "../layout/model"
 import { useLayoutStore } from "../layout/store"
 import { resetLayoutStore } from "../layout/test-support"
 import { viewContext } from "../view-context"
-import { focusedReportId, fromWireLayout, fromWireSurface, toWireSurface } from "./wire"
+import { focusedReportId, fromWireSurface, toWireSurface } from "./wire"
 
 const P = "p1"
 const REPORT = "11111111-1111-4111-8111-111111111111"
@@ -142,70 +142,5 @@ describe("wire surfaces", () => {
     )
     expect(fromWireSurface({ kind: "mystery", id: "x" }, P)).toBeNull()
     expect(toWireSurface({ kind: "mystery", id: "x" }, P)).toBeNull()
-  })
-})
-
-describe("fromWireLayout", () => {
-  const pane = (ids: string[], active = 0) => ({
-    type: "pane" as const,
-    active,
-    tabs: ids.map((id) => ({ kind: "network", id })),
-  })
-
-  it("flattens a split into groups and drops tabs that do not decode, with the groups they empty", () => {
-    const unmapped: string[] = []
-    const layout = fromWireLayout(
-      {
-        type: "split",
-        dir: "h",
-        children: [
-          {
-            size: 70,
-            node: {
-              type: "pane",
-              active: 1,
-              tabs: [
-                { kind: "mystery", id: "x" },
-                { kind: "network", id: "a b.nc" },
-              ],
-            },
-          },
-          {
-            size: 30,
-            node: { type: "pane", active: 0, tabs: [{ kind: "mystery", id: "y" }] },
-          },
-        ],
-      },
-      P,
-      (k) => unmapped.push(k),
-    )
-    expect(layout.groups).toHaveLength(1)
-    expect(layout.groups[0]).toMatchObject({ id: "g1", active: 0, size: 100 })
-    expect(unmapped).toEqual(["mystery", "mystery"])
-  })
-
-  it("folds a nested tree to groups of one row", () => {
-    const layout = fromWireLayout(
-      {
-        type: "split",
-        dir: "h",
-        children: [
-          { size: 50, node: pane(["a"]) },
-          {
-            size: 50,
-            node: {
-              type: "split",
-              dir: "v",
-              children: [
-                { size: 50, node: pane(["b"]) },
-                { size: 50, node: pane(["c"]) },
-              ],
-            },
-          },
-        ],
-      },
-      P,
-    )
-    expect(layout.groups.map((g) => g.tabs.map((t) => t.ref.id))).toEqual([["a"], ["b", "c"]])
   })
 })

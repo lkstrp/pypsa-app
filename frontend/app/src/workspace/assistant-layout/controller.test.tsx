@@ -16,7 +16,8 @@ import { ScriptedEventSource } from "@/test/scripted-event-source"
 import { FLUSH_MS } from "@/lib/api/queries/agent"
 import { createHistory } from "../layout/history"
 import { refKey, type Layout } from "../layout/model"
-import { useLayoutStore } from "../layout/store"
+import type { TabDescriptor } from "../kinds"
+import { refOf, useLayoutStore } from "../layout/store"
 import { resetLayoutStore } from "../layout/test-support"
 import { LAYOUT_APPLIED_KEY, layoutCallbacks, resetController, watchSession } from "./controller"
 
@@ -36,10 +37,14 @@ const wirePane = (shows: string[]): LayoutNode => ({
   active: 0,
   tabs: shows.map((id) => ({ kind: "network", id })),
 })
+/** A part whose turn opened each tab of the pane in main. */
 const part = (layout: LayoutNode, extra: Partial<LayoutPart> = {}): LayoutPart => ({
   type: "layout",
   layout,
-  adds: null,
+  adds:
+    layout.type === "pane"
+      ? layout.tabs.map((surface) => ({ surface, slot: "main" as const, anchor: null }))
+      : [],
   lines: ["Changed the stage"],
   ...extra,
 })
@@ -238,6 +243,30 @@ describe("a turn's layout part", () => {
     expect(shown()).toEqual(["network:a,network:d,network:e,network:f,network:b"])
   })
 
+  it("keeps an assistant compare whose half is dirty from the tab cap", async () => {
+    const half: TabDescriptor = { kind: "network", path: "a", projectId: PROJECT }
+    const compare = refOf({
+      kind: "compare",
+      projectId: PROJECT,
+      a: half,
+      b: { kind: "network", path: "z", projectId: PROJECT },
+    })
+    const placed = [
+      { ref: compare, pinned: false, byAssistant: true },
+      ...["c", "d", "e", "f"].map((id) => tab(id, { byAssistant: true })),
+    ]
+    seedStage(
+      { groups: [{ id: "g1", size: 100, active: 4, tabs: placed }] },
+      { [refKey(refOf(half))]: true },
+    )
+    await mounted(view([row("m1", [], "streaming")]))
+    const adds = [{ surface: { kind: "network", id: "b" }, slot: "main" as const, anchor: null }]
+    await settle("m1", [part(wirePane(["b"]), { adds })])
+    expect(slice().history.present.groups[0].tabs.map((t) => refKey(t.ref))).toContain(
+      refKey(compare),
+    )
+  })
+
   it("restores the previous layout with one undo", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
@@ -296,20 +325,6 @@ describe("a turn's layout part", () => {
     await settle("m1", [part(wirePane(["a"]), { adds })])
     expect(shown()).toEqual(["network:a", "network:c,network:b"])
     expect(slice().focusedGroupId).toBe("g2")
-  })
-
-  it("opens the tabs of a legacy full-layout part in main, in reading order", async () => {
-    await mounted(view([row("m1", [], "streaming")]))
-    const layout: LayoutNode = {
-      type: "split",
-      dir: "h",
-      children: [
-        { size: 50, node: wirePane(["x", "y"]) },
-        { size: 50, node: wirePane(["z"]) },
-      ],
-    }
-    await settle("m1", [part(layout)])
-    expect(shown()).toEqual(["network:a,network:x,network:y,network:z"])
   })
 
   it("activates a surface already on the stage in place", async () => {

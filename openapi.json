@@ -5921,7 +5921,7 @@
     ]
    },
    "LayoutAdd": {
-    "description": "A surface the turn opened in the main or side group.\n\nParts stored before the group model carry `edge` and no `slot`, so they\nopen in main.",
+    "description": "A surface the turn opened in the main or side group.",
     "properties": {
      "anchor": {
       "anyOf": [
@@ -5934,7 +5934,6 @@
       ]
      },
      "slot": {
-      "default": "main",
       "enum": [
        "main",
        "side"
@@ -5947,7 +5946,8 @@
      }
     },
     "required": [
-     "surface"
+     "surface",
+     "slot"
     ],
     "title": "LayoutAdd",
     "type": "object"
@@ -6016,21 +6016,14 @@
     "type": "object"
    },
    "LayoutPart": {
-    "description": "The stage the assistant wants.\n\n`adds` lists what the turn opened, so the browser can apply it without\nreplacing the user's layout. Stored parts of older turns may lack it.",
+    "description": "The stage the assistant wants.\n\n`adds` lists what the turn opened, so the browser can apply it without\nreplacing the user's layout.",
     "properties": {
      "adds": {
-      "anyOf": [
-       {
-        "items": {
-         "$ref": "#/components/schemas/LayoutAdd"
-        },
-        "type": "array"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Adds"
+      "items": {
+       "$ref": "#/components/schemas/LayoutAdd"
+      },
+      "title": "Adds",
+      "type": "array"
      },
      "layout": {
       "discriminator": {
@@ -6066,6 +6059,7 @@
     "required": [
      "type",
      "layout",
+     "adds",
      "lines"
     ],
     "title": "LayoutPart",
@@ -12344,22 +12338,7 @@
    "StageChild": {
     "properties": {
      "node": {
-      "discriminator": {
-       "mapping": {
-        "pane": "#/components/schemas/StagePane",
-        "split": "#/components/schemas/StageSplit"
-       },
-       "propertyName": "type"
-      },
-      "oneOf": [
-       {
-        "$ref": "#/components/schemas/StagePane"
-       },
-       {
-        "$ref": "#/components/schemas/StageSplit"
-       }
-      ],
-      "title": "Node"
+      "$ref": "#/components/schemas/StagePane"
      },
      "size": {
       "maximum": 100.0,
@@ -12406,21 +12385,19 @@
     "type": "object"
    },
    "StageSplit": {
+    "description": "The row of groups, one pane each.",
     "properties": {
      "children": {
       "items": {
        "$ref": "#/components/schemas/StageChild"
       },
-      "maxItems": 4,
+      "maxItems": 3,
       "minItems": 2,
       "title": "Children",
       "type": "array"
      },
      "dir": {
-      "enum": [
-       "h",
-       "v"
-      ],
+      "const": "h",
       "title": "Dir",
       "type": "string"
      },

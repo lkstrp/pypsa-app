@@ -937,10 +937,10 @@ def _pane(*tabs: dict, active: int = 0) -> dict:
     return {"type": "pane", "tabs": list(tabs), "active": active}
 
 
-def _split(*panes: dict, dir_: str = "h") -> dict:
+def _split(*panes: dict) -> dict:
     return {
         "type": "split",
-        "dir": dir_,
+        "dir": "h",
         "children": [{"node": p, "size": 100 // len(panes)} for p in panes],
     }
 
@@ -977,14 +977,11 @@ async def test_the_turn_renders_the_stage_with_positions_and_every_kind(
         {
             "stage": _split(
                 _pane({"kind": "map", "id": "main"}, {"kind": "library", "id": "l"}),
-                _split(
-                    _pane({"kind": "report", "id": str(focused.id)}),
-                    _pane(
-                        {"kind": "activity", "id": "feed"},
-                        {"kind": "home", "id": "start"},
-                        {"kind": "network", "id": "results/base.nc"},
-                    ),
-                    dir_="v",
+                _pane(
+                    {"kind": "report", "id": str(focused.id)},
+                    {"kind": "activity", "id": "feed"},
+                    {"kind": "home", "id": "start"},
+                    {"kind": "network", "id": "results/base.nc"},
                 ),
             ),
             "focused": 2,
@@ -1047,14 +1044,14 @@ def _tab(i: int) -> dict:
 @pytest.mark.parametrize(
     "stage",
     [
-        _split(*[_pane(_tab(i)) for i in range(5)]),
+        _split(*[_pane(_tab(i)) for i in range(4)]),
         _split(
             _pane(*[_tab(i) for i in range(26)]),
             _pane(*[_tab(i) for i in range(26, 51)]),
         ),
         _pane({"kind": "report", "id": "not-a-uuid"}),
     ],
-    ids=["five panes", "fifty-one tabs", "report id not a uuid"],
+    ids=["four groups", "fifty-one tabs", "report id not a uuid"],
 )
 def test_an_invalid_stage_is_rejected(agent_client, db: Session, stage: dict) -> None:
     project = _add_project(db, _caller(db))

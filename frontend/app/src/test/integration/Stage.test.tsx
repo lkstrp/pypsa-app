@@ -728,7 +728,7 @@ describe("an assistant layout", () => {
             active: 0,
             tabs: [{ kind: "report", id: "r2" }],
           },
-          adds: null,
+          adds: [{ surface: { kind: "report", id: "r2" }, slot: "main", anchor: null }],
           lines: ["Swapped the report"],
         },
         "k1:0",

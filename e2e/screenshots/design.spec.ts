@@ -306,7 +306,12 @@ test("capture design reference screenshots", async ({ page, request }) => {
             { kind: "network", id: network.path },
           ],
         },
-        adds: null,
+        adds: [
+          { kind: "report", id: reportId },
+          { kind: "run", id: runId },
+          { kind: "map", id: mapId },
+          { kind: "network", id: network.path },
+        ].map((surface) => ({ surface, slot: "main", anchor: null })),
         lines: [CHANGE_LINE],
       },
     ],
