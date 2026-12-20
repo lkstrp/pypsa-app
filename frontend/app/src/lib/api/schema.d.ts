@@ -4640,15 +4640,19 @@ export interface components {
         } | null;
         /**
          * LayoutAdd
-         * @description A surface the turn opened in a new pane beside or below an anchor.
+         * @description A surface the turn opened in the main or side group.
+         *
+         *     Parts stored before the group model carry `edge` and no `slot`, so they
+         *     open in main.
          */
         LayoutAdd: {
             anchor?: components["schemas"]["StageSurface"] | null;
             /**
-             * Edge
+             * Slot
+             * @default main
              * @enum {string}
              */
-            edge: "right" | "bottom";
+            slot: "main" | "side";
             surface: components["schemas"]["StageSurface"];
         };
         /** LayoutChild */
@@ -4662,7 +4666,6 @@ export interface components {
         LayoutPane: {
             /** Active */
             active: number;
-            continues?: components["schemas"]["StageSurface"] | null;
             /** Tabs */
             tabs: components["schemas"]["StageSurface"][];
             /**
@@ -4675,8 +4678,8 @@ export interface components {
          * LayoutPart
          * @description The stage the assistant wants.
          *
-         *     `adds` is set while the turn only opened panes, so the browser can apply
-         *     them without touching the user's layout.
+         *     `adds` lists what the turn opened, so the browser can apply it without
+         *     replacing the user's layout. Stored parts of older turns may lack it.
          */
         LayoutPart: {
             /** Adds */

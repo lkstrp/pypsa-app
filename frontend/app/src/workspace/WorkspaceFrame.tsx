@@ -12,6 +12,8 @@ import { Surface } from "@/components/ui/surface"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { useLayoutStore } from "./layout/store"
 import { TabWatchers } from "./TabWatchers"
+import { useGroupCap } from "./use-group-cap"
+import { useGroupKeys } from "./use-group-keys"
 
 /** The split's key in the frame's per-surface sizes. */
 const SURFACE = "workspace-split"
@@ -28,6 +30,8 @@ export function WorkspaceFrame({
   chatOnly?: boolean
   children: ReactNode
 }) {
+  useGroupCap()
+  useGroupKeys()
   const isMobile = useIsMobile()
   const mobileChat = useLayoutStore((s) => s.frame.mobileView === "chat")
   const chatHidden = useLayoutStore((s) => s.frame.chatHidden)

@@ -993,12 +993,11 @@ async def test_the_turn_renders_the_stage_with_positions_and_every_kind(
 
     turn = _turn_for(db, message_id)
     assert turn.view.focused_report_id == focused.id
-    assert turn.view.focused_pane == 2
     text = await instructions_text(turn_deps(turn, None))
     for expected in (
-        "pane 1 (left, 50%):",
-        "pane 2 (top right, 50%), last used:",
-        "pane 3 (bottom right, 50%):",
+        "The user's stage has 2 groups.",
+        "group 1 (left, main):",
+        "group 2 (right, side, last used):",
         'report "Scenario notes", address report:scenario-notes (shown)',
         "map:main",
         "library:l",
@@ -1009,7 +1008,6 @@ async def test_the_turn_renders_the_stage_with_positions_and_every_kind(
         assert expected in text
     deps = turn_deps(turn, None)
     assert deps.stage == turn.view.stage
-    assert deps.focused_pane == 2
 
 
 async def test_a_report_of_another_project_is_dropped(
@@ -1051,7 +1049,8 @@ def _tab(i: int) -> dict:
     [
         _split(*[_pane(_tab(i)) for i in range(5)]),
         _split(
-            _pane(*[_tab(i) for i in range(26)]), _pane(*[_tab(i) for i in range(25)])
+            _pane(*[_tab(i) for i in range(26)]),
+            _pane(*[_tab(i) for i in range(26, 51)]),
         ),
         _pane({"kind": "report", "id": "not-a-uuid"}),
     ],

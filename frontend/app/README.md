@@ -25,7 +25,7 @@ The exception is the workspace, the app's one tabbed surface, mounted under
 `/projects/:projectId/*`. There the shell reads:
 
 ```
-rail | stage (panes) | assistant column
+rail | stage (1 to 3 groups) | assistant column
 ```
 
 The rail, title bar (project switcher, command bar, undo and redo, On stage) and the Library and Activity flyouts belong to the shell (`src/shell/`); `App.tsx` is the route table only. `workspace/WorkspaceFrame.tsx` owns the
@@ -42,17 +42,17 @@ commands iterate the kinds.
 
 **Tabs** are the artifacts worth editing side by side, and there are three kinds: `network`,
 `report` and `run`. Each kind is one `features/<kind>/kind.ts`, registered in the one table
-`workspace/kinds.ts`. `workspace/layout/store.ts` is the source of truth: one pane layout per
-project, with undo. The URL is a projection of the active project's layout (`#v1/...`, encoded by
+`workspace/kinds.ts`. `workspace/layout/store.ts` is the source of truth: one layout per
+project, a row of 1 to 3 groups, with undo. The URL is a projection of the active project's layout (`#v2/...`, encoded by
 `workspace/layout/codec.ts`), maintained by `workspace/UrlSync.tsx`, which is the only code that
 writes the router from the store. There are two doors: `tabHref` (`workspace/codec.ts`) for
 anything a user may middle-click or copy, and `openTab` (`workspace/actions.ts`) for programmatic
 opens. Content reads *its own* tab through `useTabEntry`/`useTabField` (`workspace/hooks.ts`),
-never "the active tab", so the same component works in every pane.
+never "the active tab", so the same component works in every group.
 
-`workspace/stage/Stage.tsx` lays out the panes, up to four in nested splits, and `stage/Pane.tsx`
-pairs a strip of `Pill`s with the active tab's kind `content` (`stage/PaneBody.tsx`), which renders a
-`TabPage`.
+`workspace/stage/Stage.tsx` lays out the groups as one resizable row, and `stage/Group.tsx`
+pairs a strip of `Pill`s with the active tab's kind `content` (`stage/GroupBody.tsx`), which renders a
+`TabPage`. Side by side within a group is a Compare tab (`features/compare`).
 
 Start at `src/workspace/kinds.ts` and `src/workspace/WorkspaceFrame.tsx` — between them they
 explain most of the shell.
@@ -62,7 +62,7 @@ explain most of the shell.
 | Path | Holds |
 |---|---|
 | `src/components/ui/` | Base UI primitives (Base UI + Tailwind), no domain knowledge |
-| `src/workspace/` | The one tabbed surface: kind table, layout store and codec (`layout/`), URL sync, stage of panes and pills (`stage/`), tab page |
+| `src/workspace/` | The one tabbed surface: kind table, layout store and codec (`layout/`), URL sync, stage of groups and pills (`stage/`), tab page |
 | `src/shell/` | App chrome: `RootLayout`, rail, title bar, flyouts, project switcher, command bar, On stage, dialog host, shell store |
 | `src/components/` (root) | Widgets shared across features — list controls and rows, confirm dialog, error boundary |
 | `src/features/<domain>/` | One domain each: its pages, its panels, its dialogs |

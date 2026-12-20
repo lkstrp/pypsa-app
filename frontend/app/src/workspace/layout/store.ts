@@ -1,5 +1,5 @@
 /**
- * The workspace stage's state: per project a layout with undo history, the pane
+ * The workspace stage's state: per project a layout with undo history, the group
  * last interacted with, and per-surface view state. Every action acts on the active project.
  */
 import { useMemo } from "react"
@@ -13,7 +13,6 @@ import { rendererOf } from "../registry"
 import type { ScratchPatch, TabState } from "../types"
 import * as H from "./history"
 import * as M from "./model"
-import type { PlaceOp } from "../stage/resolve-drop"
 import {
   DEFAULT_FRAME,
   parseStoredWorkspace,
@@ -27,9 +26,9 @@ export const LEGACY_STORAGE_KEY = "pypsa-workspace"
 
 export interface ProjectSlice {
   history: H.History<M.Layout>
-  /** The pane last interacted with, the default target. Always a pane of the present layout, or null. */
-  lastPaneId: string | null
-  /** Per surface key (`refKey`), the fields and scratch of a tab. Kept across move, split and undo. */
+  /** The group last interacted with, the default target. Always a group of the present layout, or null. */
+  focusedGroupId: string | null
+  /** Per surface key (`refKey`), the fields and scratch of a tab. Kept across move, new group and undo. */
   viewState: Record<string, TabState>
   /** Surfaces holding work that exists only in memory, by surface key. Not persisted. */
   dirty: Record<string, true>
@@ -45,41 +44,47 @@ interface LayoutStore {
   removeProject: (projectId: string) => void
 
   /**
-   * Open a surface (activate it where it is when already on the stage) in `paneId`, else
-   * the pane last interacted with, optionally seeding its view fields. A `background` open
-   * adds the tab without activating it and leaves an open surface alone.
+   * Open a surface (activate it where it is when already on the stage) in `groupId`, else
+   * the focused group, optionally seeding its view fields. A `background` open
+   * adds the tab without activating it and leaves an open surface alone. An `index`
+   * places the tab at that position in `groupId`, in the same undo step as the open.
    */
   open: (
     desc: TabDescriptor,
-    opts?: { paneId?: string; fields?: FieldPatch; background?: boolean },
+    opts?: { groupId?: string; fields?: FieldPatch; background?: boolean; index?: number },
   ) => void
-  /** Apply a resolved drop of a library entry as one undo step. */
-  place: (desc: TabDescriptor, op: PlaceOp) => void
-  /** Show a surface beside the default target pane, activating it where it is. */
-  openBeside: (desc: TabDescriptor) => void
   close: (ref: M.SurfaceRef) => void
-  /** Close the other unpinned tabs of the surface's pane. */
+  /** Close the other unpinned tabs of the surface's group. */
   closeOthers: (ref: M.SurfaceRef) => void
-  /** Close the pane's unpinned tabs the assistant placed, as one undo step. */
-  closeAssistantTabs: (paneId: string) => void
+  /** Close the group's unpinned tabs the assistant placed, as one undo step. */
+  closeAssistantTabs: (groupId: string) => void
   /** Not an undo step. */
   activate: (ref: M.SurfaceRef) => void
-  move: (ref: M.SurfaceRef, paneId: string, index: number) => void
-  split: (ref: M.SurfaceRef, paneId: string, edge: M.Edge) => void
-  insertAtGap: (ref: M.SurfaceRef, splitId: string, index: number) => void
-  resize: (splitId: string, sizes: number[]) => void
+  move: (ref: M.SurfaceRef, groupId: string, index: number) => void
+  /**
+   * Put a surface (moved when on the stage, else opened) in a new group beside group `of`, or
+   * at the row's edge when `of` is null. Refused at `frame.maxGroups`. `desc` names the kind
+   * that sizes the group when the ref is not on the stage yet.
+   */
+  newGroup: (ref: M.SurfaceRef, side: M.Side, of: string | null, desc?: TabDescriptor) => void
+  /** One whole percent per group, left to right. */
+  resize: (sizes: number[]) => void
   pin: (ref: M.SurfaceRef, pinned: boolean) => void
-  /** Replace the whole layout, as a link does. The previous layout lands on the undo stack. Returns false when refused. */
+  /** Replace the whole layout, as a link does. The previous layout lands on the undo stack. Returns false without an active project. */
   applyLink: (next: M.Layout) => boolean
   /**
    * Replace the whole layout with one the assistant reconciled: one undo step, no dirty
    * check. The tabs' active state is part of the layout, so focus undoes with it.
+   * `focusGroupId` names the group it placed into, by its id in the resulting layout.
    */
-  applyAssistant: (next: M.Layout) => void
+  applyAssistant: (next: M.Layout, focusGroupId?: string) => void
   undo: () => void
   redo: () => void
-  /** Make a pane the default target. */
-  touchPane: (paneId: string) => void
+  /** Make a group the default target. */
+  focusGroup: (groupId: string) => void
+  /** Lower the cap and the layout folds to it, as a replace; raising it keeps the layout. */
+  setMaxGroups: (n: 2 | 3) => void
+  setStageWidth: (px: number) => void
 
   /** Patch a surface's view fields; null, empty and default values clear the field. */
   setFields: (ref: M.SurfaceRef, patch: FieldPatch) => void
@@ -89,7 +94,7 @@ interface LayoutStore {
   markDirty: (projectId: string, ref: M.SurfaceRef) => void
   clearDirty: (projectId: string, ref: M.SurfaceRef) => void
 
-  /** Panel sizes, chatHidden and the mobile view, of which only sizes and chatHidden persist. */
+  /** Panel sizes, chatHidden, the mobile view, the group cap and the stage width. Only sizes and chatHidden persist. */
   frame: FrameState
   /** Flip the mobile view between stage and assistant. The desktop column is always there. */
   toggleChat: () => void
@@ -117,38 +122,86 @@ const sameLayout = (a: M.Layout, b: M.Layout) => a === b || JSON.stringify(a) ==
 
 const emptySlice = (): ProjectSlice => ({
   history: H.createHistory(M.EMPTY_LAYOUT),
-  lastPaneId: null,
+  focusedGroupId: null,
   viewState: {},
   dirty: {},
   recent: [],
 })
 
-const sliceOf = (stored: StoredProject): ProjectSlice => ({
-  ...emptySlice(),
-  history: H.createHistory(stored.layout),
-  viewState: stored.viewState,
-  recent: stored.recent,
-  lastPaneId: M.listPanes(stored.layout)[0]?.id ?? null,
-})
+const sliceOf = (stored: StoredProject): ProjectSlice => {
+  const layout = M.fold(stored.layout, M.MAX_GROUPS)
+  return {
+    ...emptySlice(),
+    history: H.createHistory(layout),
+    viewState: stored.viewState,
+    recent: stored.recent,
+    focusedGroupId: layout.groups[0]?.id ?? null,
+  }
+}
 
-const openKeys = (layout: M.Layout): Set<string> =>
-  new Set(M.listPanes(layout).flatMap((p) => p.tabs.map((t) => M.refKey(t.ref))))
+/** The surfaces a tab shows: the tab itself, and both halves when it is a compare. */
+export const shownRefs = (ref: M.SurfaceRef, projectId: string): M.SurfaceRef[] => {
+  const desc = ref.kind === "compare" ? descOf(ref, projectId) : null
+  return desc?.kind === "compare" ? [ref, refOf(desc.a), refOf(desc.b)] : [ref]
+}
 
-/** Keep `lastPaneId` on a pane that exists, and drop dirty marks of surfaces no longer on the stage. */
-function settle(slice: ProjectSlice, target?: string | null): ProjectSlice {
+/** The live surfaces, whose view state and dirty marks are kept: the open tabs and the halves of an open compare. */
+const viewKeys = (layout: M.Layout, projectId: string): Set<string> =>
+  new Set(M.listTabs(layout).flatMap((t) => shownRefs(t.ref, projectId).map(M.refKey)))
+
+/**
+ * Keep `focusedGroupId` on a group that exists, and drop dirty marks of surfaces no longer on
+ * the stage. `target` wins when it exists. Otherwise the focus follows the shown tab of the
+ * group that had it in `prev`, since group ids are positions and shift when groups come and go.
+ */
+function settle(
+  slice: ProjectSlice,
+  projectId: string,
+  opts: { prev?: M.Layout; target?: string | null } = {},
+): ProjectSlice {
   const layout = slice.history.present
-  const panes = M.listPanes(layout)
-  const wanted = target === undefined ? slice.lastPaneId : target
-  const lastPaneId = panes.some((p) => p.id === wanted) ? wanted : (panes[0]?.id ?? null)
+  const groups = layout.groups
+  let focusedGroupId: string | null = null
+  if (opts.target && groups.some((g) => g.id === opts.target)) {
+    focusedGroupId = opts.target
+  } else {
+    const was = opts.prev?.groups.findIndex((g) => g.id === slice.focusedGroupId) ?? -1
+    const shown = was >= 0 ? opts.prev!.groups[was] : undefined
+    const ref = shown?.tabs[shown.active]?.ref
+    const followed = ref && M.findTabGroup(layout, ref)
+    if (followed) focusedGroupId = followed.id
+    else if (was >= 0) focusedGroupId = groups[Math.min(was, groups.length - 1)]?.id ?? null
+    else if (groups.some((g) => g.id === slice.focusedGroupId))
+      focusedGroupId = slice.focusedGroupId
+    else focusedGroupId = groups[0]?.id ?? null
+  }
   let dirty = slice.dirty
   if (Object.keys(dirty).length > 0) {
-    const open = openKeys(layout)
+    const open = viewKeys(layout, projectId)
     const kept = Object.entries(dirty).filter(([k]) => open.has(k))
     if (kept.length !== Object.keys(dirty).length) dirty = Object.fromEntries(kept) as typeof dirty
   }
-  return lastPaneId === slice.lastPaneId && dirty === slice.dirty
+  return focusedGroupId === slice.focusedGroupId && dirty === slice.dirty
     ? slice
-    : { ...slice, lastPaneId, dirty }
+    : { ...slice, focusedGroupId, dirty }
+}
+
+/** The slice with its present layout folded to `max`, as a replace that leaves the undo stack alone. */
+function foldSlice(slice: ProjectSlice, projectId: string, max: number): ProjectSlice {
+  const present = slice.history.present
+  const folded = M.fold(present, max)
+  if (folded === present) return slice
+  return settle({ ...slice, history: H.replace(slice.history, folded) }, projectId, {
+    prev: present,
+  })
+}
+
+/** The group's share of the stage, in whole percent, from the kind's preferred width. */
+function groupSizeOf(kind: string, frame: FrameState): number | undefined {
+  const width = rendererOf(kind)?.groupWidth
+  const stage = frame.stageWidth
+  if (!width || !stage) return undefined
+  return Math.round(Math.min(Math.max((width / stage) * 100, 15), 50))
 }
 
 /** Apply a patch to stored fields: null, empty and default values delete the key. */
@@ -167,8 +220,6 @@ function applyFields(desc: TabDescriptor, fields: TabState["fields"], patch: Fie
 /** The descriptor a surface ref decodes to in a project, null for a placeholder. */
 export const descOf = (ref: M.SurfaceRef, projectId: string): TabDescriptor | null =>
   (rendererOf(ref.kind)?.decodeId(ref.id, projectId) as TabDescriptor | null | undefined) ?? null
-
-const setPaneOf = (layout: M.Layout, ref: M.SurfaceRef) => M.findTabPane(layout, ref)?.id
 
 type Stored = {
   projects: Record<string, StoredProject>
@@ -191,7 +242,7 @@ const persistOptions = persisted<LayoutStore, Stored>(
     projects: Object.fromEntries(
       Object.entries(s.projects).map(([id, p]) => {
         const layout = p.history.present
-        const open = openKeys(layout)
+        const open = viewKeys(layout, id)
         const viewState = Object.fromEntries(
           Object.entries(p.viewState).filter(([k]) => open.has(k)),
         )
@@ -236,9 +287,12 @@ export const useLayoutStore = create<LayoutStore>()(
     /** Runs a model operation, adding an undo step only when the result differs structurally. */
     const run = (
       op: (layout: M.Layout) => M.Layout,
-      opts: { undoable?: boolean; target?: (next: M.Layout) => string | undefined | null } = {},
+      opts: {
+        undoable?: boolean
+        target?: (next: M.Layout) => string | undefined | null
+      } = {},
     ) =>
-      onActive((slice) => {
+      onActive((slice, projectId) => {
         const present = slice.history.present
         const next = op(present)
         const changed = !sameLayout(next, present)
@@ -248,16 +302,16 @@ export const useLayoutStore = create<LayoutStore>()(
             ? H.replace(slice.history, next)
             : H.commit(slice.history, next)
         const target = opts.target?.(changed ? next : present)
-        return settle(
-          history === slice.history ? slice : { ...slice, history },
-          target ?? undefined,
-        )
+        return settle(history === slice.history ? slice : { ...slice, history }, projectId, {
+          prev: present,
+          target,
+        })
       })
 
     /** Move a surface that is on the stage to the head of the recents. */
     const remember = (ref: M.SurfaceRef) =>
       onActive((slice) => {
-        if (!M.findTabPane(slice.history.present, ref)) return slice
+        if (!M.findTabGroup(slice.history.present, ref)) return slice
         const key = M.refKey(ref)
         if (slice.recent[0] && M.refKey(slice.recent[0]) === key) return slice
         const recent = [ref, ...slice.recent.filter((r) => M.refKey(r) !== key)]
@@ -269,7 +323,23 @@ export const useLayoutStore = create<LayoutStore>()(
         s.frame.mobileView === "editor" ? s : { frame: { ...s.frame, mobileView: "editor" } },
       )
 
-    const paneOf = (ref: M.SurfaceRef) => (l: M.Layout) => setPaneOf(l, ref)
+    const groupOf = (ref: M.SurfaceRef) => (l: M.Layout) => M.findTabGroup(l, ref)?.id
+    const maxGroups = (): number => useLayoutStore.getState().frame.maxGroups
+
+    /** The history step `history` went to, folded to the cap when the past or future held more groups. */
+    const undoRedo = (
+      slice: ProjectSlice,
+      projectId: string,
+      history: H.History<M.Layout>,
+    ): ProjectSlice => {
+      const max = maxGroups()
+      const folded = M.fold(history.present, max)
+      const moved = {
+        ...slice,
+        history: folded === history.present ? history : H.replace(history, folded),
+      }
+      return settle(moved, projectId, { prev: slice.history.present })
+    }
 
     return {
       projects: {},
@@ -280,10 +350,13 @@ export const useLayoutStore = create<LayoutStore>()(
         set((s) => {
           if (s.activeProjectId === projectId) return s
           if (!projectId) return { activeProjectId: null }
-          const projects = s.projects[projectId]
-            ? s.projects
-            : { ...s.projects, [projectId]: emptySlice() }
-          return { projects, activeProjectId: projectId }
+          const known = s.projects[projectId]
+          // A project that was parked while the cap was lower folds on entry.
+          const slice = known ? foldSlice(known, projectId, s.frame.maxGroups) : emptySlice()
+          return {
+            projects: { ...s.projects, [projectId]: slice },
+            activeProjectId: projectId,
+          }
         }),
       removeProject: (projectId) =>
         set((s) => {
@@ -298,23 +371,26 @@ export const useLayoutStore = create<LayoutStore>()(
         const ref = refOf(desc)
         const slice = useLayoutStore.getState().projects[id]
         const present = slice?.history.present ?? M.EMPTY_LAYOUT
-        const isOpen = !!M.findTabPane(present, ref)
+        const isOpen = !!M.findTabGroup(present, ref)
         // A background open leaves a surface that is already open alone.
         if (opts?.background && isOpen) return
-        const paneId = opts?.paneId ?? slice?.lastPaneId ?? undefined
+        const groupId = opts?.groupId ?? slice?.focusedGroupId ?? undefined
         run(
           (l) => {
-            const next = M.open(l, ref, paneId)
+            const opened = M.open(l, ref, groupId)
+            const next =
+              opts?.index !== undefined && opts.groupId
+                ? M.moveTab(opened, ref, opts.groupId, opts.index)
+                : opened
             if (!opts?.background) return next
-            // The target pane keeps showing what it showed, unless it showed nothing.
-            const before = (paneId && M.findPane(l, paneId)) || M.listPanes(l)[0]
+            const before = (groupId && M.findGroup(l, groupId)) || l.groups[0]
             const shown = before?.tabs[before.active]
             return shown ? M.activate(next, shown.ref) : next
           },
           {
             // An already open surface is only activated.
-            undoable: !isOpen,
-            target: opts?.background ? undefined : paneOf(ref),
+            undoable: !isOpen || opts?.index !== undefined,
+            target: opts?.background ? undefined : groupOf(ref),
           },
         )
         // A surface opened behind the mobile assistant must not stay hidden.
@@ -327,112 +403,90 @@ export const useLayoutStore = create<LayoutStore>()(
             const key = M.refKey(ref)
             const state = slice.viewState[key] ?? EMPTY_STATE
             const fields = applyFields(desc, state.fields, opts.fields!)
-            return { ...slice, viewState: { ...slice.viewState, [key]: { ...state, fields } } }
+            return {
+              ...slice,
+              viewState: { ...slice.viewState, [key]: { ...state, fields } },
+            }
           })
         }
-      },
-      place: (desc, op) => {
-        const id = useLayoutStore.getState().activeProjectId
-        if (!id || desc.projectId !== id) return
-        const ref = refOf(desc)
-        run(
-          (l) => {
-            switch (op.op) {
-              case "open": {
-                const opened = M.open(l, ref, op.paneId ?? undefined)
-                const pane = M.findTabPane(opened, ref)
-                return pane && op.paneId ? M.moveTab(opened, ref, pane.id, op.index) : opened
-              }
-              case "openSplit":
-                return M.splitAt(l, ref, op.paneId, op.edge)
-              case "openGap":
-                return M.insertAtGap(l, ref, op.splitId, op.index)
-            }
-          },
-          { target: paneOf(ref) },
-        )
-        showEditor()
-        remember(ref)
-      },
-      openBeside: (desc) => {
-        const state = useLayoutStore.getState()
-        const id = state.activeProjectId
-        if (!id || desc.projectId !== id) return
-        const ref = refOf(desc)
-        const present = activeSlice(state)?.history.present ?? M.EMPTY_LAYOUT
-        if (M.findTabPane(present, ref)) {
-          state.activate(ref)
-          showEditor()
-          return
-        }
-        const target = focusedPane(state)
-        run(
-          (l) =>
-            !target || M.listPanes(l).length >= M.MAX_PANES
-              ? M.open(l, ref, target?.id)
-              : M.splitAt(l, ref, target.id, "right"),
-          { target: paneOf(ref) },
-        )
-        showEditor()
-        remember(ref)
       },
       close: (ref) => run((l) => M.close(l, ref)),
       closeOthers: (ref) =>
         run(
           (l) => {
-            const pane = M.findTabPane(l, ref)
-            if (!pane) return l
+            const group = M.findTabGroup(l, ref)
+            if (!group) return l
             const keep = M.refKey(ref)
             let next = l
-            for (const t of pane.tabs) {
+            for (const t of group.tabs) {
               if (!t.pinned && M.refKey(t.ref) !== keep) next = M.close(next, t.ref)
             }
             return M.activate(next, ref)
           },
-          { target: paneOf(ref) },
+          { target: groupOf(ref) },
         ),
-      closeAssistantTabs: (paneId) =>
+      closeAssistantTabs: (groupId) =>
         run((l) => {
-          const pane = M.findPane(l, paneId)
-          if (!pane) return l
-          return pane.tabs.reduce(
+          const group = M.findGroup(l, groupId)
+          if (!group) return l
+          return group.tabs.reduce(
             (next, t) => (t.byAssistant && !t.pinned ? M.close(next, t.ref) : next),
             l,
           )
         }),
       activate: (ref) => {
-        run((l) => M.activate(l, ref), { undoable: false, target: paneOf(ref) })
+        run((l) => M.activate(l, ref), {
+          undoable: false,
+          target: groupOf(ref),
+        })
         remember(ref)
       },
-      move: (ref, paneId, index) =>
-        run((l) => M.moveTab(l, ref, paneId, index), { target: () => paneId }),
-      split: (ref, paneId, edge) =>
-        run((l) => M.splitAt(l, ref, paneId, edge), { target: paneOf(ref) }),
-      insertAtGap: (ref, splitId, index) =>
-        run((l) => M.insertAtGap(l, ref, splitId, index), { target: paneOf(ref) }),
-      resize: (splitId, sizes) => run((l) => M.resize(l, splitId, sizes)),
-      pin: (ref, pinned) => run((l) => M.pin(l, ref, pinned), { target: paneOf(ref) }),
+      move: (ref, groupId, index) =>
+        run((l) => M.moveTab(l, ref, groupId, index), {
+          // By the tab's group in the result: emptying its source renumbers the ids.
+          target: groupOf(ref),
+        }),
+      newGroup: (ref, side, of, desc) => {
+        const state = useLayoutStore.getState()
+        const id = state.activeProjectId
+        if (!id || (desc && desc.projectId !== id)) return
+        const size = groupSizeOf((desc ?? ref).kind, state.frame)
+        run((l) => M.newGroup(l, ref, { side, of, max: state.frame.maxGroups, size }), {
+          target: groupOf(ref),
+        })
+        const now = useLayoutStore.getState()
+        if (M.findTabGroup(activeSlice(now)?.history.present ?? M.EMPTY_LAYOUT, ref)) {
+          showEditor()
+          remember(ref)
+        }
+      },
+      resize: (sizes) => run((l) => M.resize(l, sizes)),
+      pin: (ref, pinned) => run((l) => M.pin(l, ref, pinned), { target: groupOf(ref) }),
       applyLink: (next) => {
         const s = useLayoutStore.getState()
-        const present = s.activeProjectId && s.projects[s.activeProjectId]?.history.present
-        if (!present) return false
-        const applied = M.apply(present, next)
-        // `apply` hands back the current layout when it refuses the link.
-        if (applied === present && !sameLayout(M.normalize(next), present)) return false
-        // A decoded link carries fresh ids; one that only renumbers the present layout changes nothing.
-        if (sameLayout(M.reid(applied), M.reid(present))) return true
-        run(() => applied)
+        if (!activeSlice(s)) return false
+        // Flags and ids of the present layout carry over.
+        run((l) => M.apply(l, next, maxGroups()))
         return true
       },
-      applyAssistant: (next) => run(() => M.normalize(next)),
-      undo: () => onActive((slice) => settle({ ...slice, history: H.undo(slice.history) })),
-      redo: () => onActive((slice) => settle({ ...slice, history: H.redo(slice.history) })),
-      touchPane: (paneId) =>
-        onActive((slice) => {
-          if (!M.findPane(slice.history.present, paneId) || slice.lastPaneId === paneId)
-            return slice
-          return { ...slice, lastPaneId: paneId }
+      applyAssistant: (next, focusGroupId) =>
+        run((l) => M.apply(l, next, maxGroups()), {
+          target: () => focusGroupId,
         }),
+      undo: () => onActive((slice, id) => undoRedo(slice, id, H.undo(slice.history))),
+      redo: () => onActive((slice, id) => undoRedo(slice, id, H.redo(slice.history))),
+      focusGroup: (groupId) =>
+        onActive((slice) => {
+          if (!M.findGroup(slice.history.present, groupId) || slice.focusedGroupId === groupId)
+            return slice
+          return { ...slice, focusedGroupId: groupId }
+        }),
+      setMaxGroups: (n) => {
+        set((s) => (s.frame.maxGroups === n ? s : { frame: { ...s.frame, maxGroups: n } }))
+        onActive((slice, id) => foldSlice(slice, id, n))
+      },
+      setStageWidth: (px) =>
+        set((s) => (s.frame.stageWidth === px ? s : { frame: { ...s.frame, stageWidth: px } })),
 
       setFields: (ref, patch) =>
         onActive((slice, projectId) => {
@@ -441,7 +495,10 @@ export const useLayoutStore = create<LayoutStore>()(
           const key = M.refKey(ref)
           const state = slice.viewState[key] ?? EMPTY_STATE
           const fields = applyFields(desc, state.fields, patch)
-          return { ...slice, viewState: { ...slice.viewState, [key]: { ...state, fields } } }
+          return {
+            ...slice,
+            viewState: { ...slice.viewState, [key]: { ...state, fields } },
+          }
         }),
       setScratch: (ref, section, patch) =>
         onActive((slice) => {
@@ -449,13 +506,19 @@ export const useLayoutStore = create<LayoutStore>()(
           const state = slice.viewState[key] ?? EMPTY_STATE
           const current = (state.scratch[section] as Record<string, unknown> | undefined) ?? {}
           const next = typeof patch === "function" ? patch(current) : patch
-          const scratch = { ...state.scratch, [section]: { ...current, ...next } }
-          return { ...slice, viewState: { ...slice.viewState, [key]: { ...state, scratch } } }
+          const scratch = {
+            ...state.scratch,
+            [section]: { ...current, ...next },
+          }
+          return {
+            ...slice,
+            viewState: { ...slice.viewState, [key]: { ...state, scratch } },
+          }
         }),
       markDirty: (projectId, ref) =>
         onProject(projectId, (slice) => {
           const key = M.refKey(ref)
-          if (slice.dirty[key] || !openKeys(slice.history.present).has(key)) return slice
+          if (slice.dirty[key] || !viewKeys(slice.history.present, projectId).has(key)) return slice
           return { ...slice, dirty: { ...slice.dirty, [key]: true } }
         }),
       clearDirty: (projectId, ref) =>
@@ -468,17 +531,26 @@ export const useLayoutStore = create<LayoutStore>()(
 
       toggleChat: () =>
         set((s) => ({
-          frame: { ...s.frame, mobileView: s.frame.mobileView === "chat" ? "editor" : "chat" },
+          frame: {
+            ...s.frame,
+            mobileView: s.frame.mobileView === "chat" ? "editor" : "chat",
+          },
         })),
       showChat: () =>
-        set((s) => ({ frame: { ...s.frame, mobileView: "chat", chatHidden: false } })),
+        set((s) => ({
+          frame: { ...s.frame, mobileView: "chat", chatHidden: false },
+        })),
       setChatHidden: (v) =>
         set((s) => (s.frame.chatHidden === v ? s : { frame: { ...s.frame, chatHidden: v } })),
       toggleChatHidden: () =>
-        set((s) => ({ frame: { ...s.frame, chatHidden: !s.frame.chatHidden } })),
+        set((s) => ({
+          frame: { ...s.frame, chatHidden: !s.frame.chatHidden },
+        })),
       showEditor,
       setSizes: (surface, layout) =>
-        set((s) => ({ frame: { ...s.frame, sizes: { ...s.frame.sizes, [surface]: layout } } })),
+        set((s) => ({
+          frame: { ...s.frame, sizes: { ...s.frame.sizes, [surface]: layout } },
+        })),
       chatOnly: false,
       setChatOnly: (v) => set((s) => (s.chatOnly === v ? s : { chatOnly: v })),
     }
@@ -493,24 +565,24 @@ export const activeSlice = (s: Pick<LayoutStore, "projects" | "activeProjectId">
 
 type Roots = Pick<LayoutStore, "projects" | "activeProjectId">
 
-/** The default target pane: the one last interacted with, else the first. Undefined without a stage. */
-export function focusedPane(s: Roots): M.Pane | undefined {
+/** The default target group: the one last interacted with, else the first. Undefined without a stage. */
+export function focusedGroup(s: Roots): M.Group | undefined {
   const slice = activeSlice(s)
   if (!slice) return undefined
   const layout = slice.history.present
-  return (slice.lastPaneId && M.findPane(layout, slice.lastPaneId)) || M.listPanes(layout)[0]
+  return (slice.focusedGroupId && M.findGroup(layout, slice.focusedGroupId)) || layout.groups[0]
 }
 
-/** The tab showing in the default target pane, or undefined. "Focused" means this. */
+/** The tab showing in the default target group, or undefined. "Focused" means this. */
 export function focusedRef(s: Roots): M.SurfaceRef | undefined {
-  const pane = focusedPane(s)
-  return pane?.tabs[pane.active]?.ref
+  const group = focusedGroup(s)
+  return group?.tabs[group.active]?.ref
 }
 
 /** Whether the active project's stage holds no tab at all. */
 export function isStageEmpty(s: Roots): boolean {
   const slice = activeSlice(s)
-  return !slice || M.listPanes(slice.history.present).every((p) => p.tabs.length === 0)
+  return !slice || M.listTabs(slice.history.present).length === 0
 }
 
 export const canUndo = (s: Roots): boolean => {

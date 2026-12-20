@@ -242,7 +242,7 @@ describe("WorkspaceFrame on desktop", () => {
 
     expect(await screen.findByTestId("chat-pane")).toBeVisible()
     expect(screen.getByTestId("home")).toBeInTheDocument()
-    expect(document.querySelector("[data-pane]")).toBeNull()
+    expect(document.querySelector("[data-group-id]")).toBeNull()
     expect(screen.getByTestId("resize-handle")).toBeInTheDocument()
   })
 
@@ -275,7 +275,7 @@ describe("WorkspaceFrame on desktop", () => {
     expect(screen.getByTestId("resize-handle")).toHaveAttribute("data-with-handle", "false")
   })
 
-  it("opening the first tab swaps Home for a pane and keeps the column's DOM node", async () => {
+  it("opening the first tab swaps Home for a group and keeps the column's DOM node", async () => {
     renderFrame()
     await screen.findByTestId("chat-pane")
     const box = draftBox()

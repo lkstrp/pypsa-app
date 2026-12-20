@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react"
-import { Columns2, Ellipsis, House, Plus } from "lucide-react"
+import { Ellipsis, House, Plus } from "lucide-react"
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element"
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine"
@@ -17,11 +17,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils"
 import { IconButton } from "@/components/icon-button"
 import { useShellStore } from "@/shell/store"
-import { EMPTY_LAYOUT, refKey, type Pane as PaneModel } from "../layout/model"
+import { EMPTY_LAYOUT, refKey, type Group as GroupModel } from "../layout/model"
 import { activeSlice, useLayoutStore } from "../layout/store"
 import { closeOtherSurfaces, closeSurface } from "./close"
 import { fitCount, slotCount, visibleIndexes } from "./fit"
-import { PaneBody } from "./PaneBody"
+import { GroupBody } from "./GroupBody"
 import { Pill } from "./Pill"
 import { MORE_VALUE, TabListPill } from "./TabList"
 import { isDragSource } from "./use-stage-drop"
@@ -31,28 +31,28 @@ import { resolveSurface } from "./surface"
 import { useStripMetrics } from "./use-strip-metrics"
 
 /**
- * One pane: the pill strip, its buttons and the active surface. A press inside makes it the default target pane.
+ * One group: the pill strip, its buttons and the active surface. A press inside makes it the default target group.
  */
-export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }) {
+export function Group({ group, projectId }: { group: GroupModel; projectId: string }) {
   const stripRef = useRef<HTMLDivElement>(null)
   const areaRef = useRef<HTMLDivElement>(null)
-  const lit = usePickingLit(pane.id)
-  const surfaces = pane.tabs.map((t) => resolveSurface(t.ref, projectId))
-  const signature = pane.tabs.map((t) => refKey(t.ref)).join("|")
+  const lit = usePickingLit(group.id)
+  const surfaces = group.tabs.map((t) => resolveSurface(t.ref, projectId))
+  const signature = group.tabs.map((t) => refKey(t.ref)).join("|")
   const metrics = useStripMetrics(stripRef, signature, areaRef)
 
   const fit = metrics
     ? fitCount(metrics.width, metrics.pillWidths, metrics.chipWidth, metrics.gap)
-    : pane.tabs.length
-  const slots = Math.min(fit, slotCount(pane.tabs.length))
-  const shown = visibleIndexes(pane.tabs.length, slots, pane.active)
-  const hiddenIndexes = pane.tabs.map((_, i) => i).filter((i) => !shown.has(i))
+    : group.tabs.length
+  const slots = Math.min(fit, slotCount(group.tabs.length))
+  const shown = visibleIndexes(group.tabs.length, slots, group.active)
+  const hiddenIndexes = group.tabs.map((_, i) => i).filter((i) => !shown.has(i))
 
-  // The strip itself catches drops past the last pill; the single monitor in Stage resolves them.
+  // The strip catches drops past the last pill.
   useEffect(() => {
     const list = areaRef.current
     if (!list) return
-    const data: DropTarget = { type: "tail", paneId: pane.id }
+    const data: DropTarget = { type: "tail", groupId: group.id }
     return combine(
       dropTargetForElements({
         element: list,
@@ -61,46 +61,28 @@ export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }
       }),
       autoScrollForElements({ element: list }),
     )
-  }, [pane.id])
+  }, [group.id])
 
-  const activeSurface = surfaces[pane.active] ?? null
-  const activeTab = pane.tabs[pane.active]
-  // Same check as the palette's split commands: off for a sole tab and at the pane cap.
-  const canSplitRight = useLayoutStore((s) => {
-    const layout = activeSlice(s)?.history.present
-    if (!layout || !activeTab) return false
-    const target: DropTarget = { type: "edge", paneId: pane.id, edge: "right" }
-    return resolveDrop(layout, { type: "pill", ref: activeTab.ref }, target, null) !== null
-  })
+  const activeSurface = surfaces[group.active] ?? null
+  const activeTab = group.tabs[group.active]
   const closeAt = (i: number) => closeSurface(surfaces[i])
   const closeOthersAt = (i: number) =>
     closeOtherSurfaces(
-      pane.tabs[i].ref,
-      surfaces.filter((_, j) => j !== i && !pane.tabs[j].pinned),
+      group.tabs[i].ref,
+      surfaces.filter((_, j) => j !== i && !group.tabs[j].pinned),
     )
 
   return (
     <ShellCard
-      data-pane={pane.id}
+      data-group-id={group.id}
       data-target={lit ? "" : undefined}
       className={cn("h-full", lit && "ring-2 ring-inset ring-ring")}
-      onPointerDownCapture={() => useLayoutStore.getState().touchPane(pane.id)}
+      onPointerDownCapture={() => useLayoutStore.getState().focusGroup(group.id)}
       header={
         <ShellCardHeader
-          data-tabstrip={pane.id}
+          data-tabstrip={group.id}
           actions={
             <>
-              <IconButton
-                label="Split right"
-                variant="muted"
-                size="icon-xs"
-                disabled={!canSplitRight}
-                onClick={() =>
-                  activeTab && useLayoutStore.getState().split(activeTab.ref, pane.id, "right")
-                }
-              >
-                <Columns2 className="size-3.5" />
-              </IconButton>
               <DropdownMenu>
                 <Tooltip>
                   <TooltipTrigger
@@ -125,12 +107,12 @@ export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem disabled={!activeTab} onClick={() => closeAt(pane.active)}>
+                  <DropdownMenuItem disabled={!activeTab} onClick={() => closeAt(group.active)}>
                     Close
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    disabled={pane.tabs.length <= 1}
-                    onClick={() => closeOthersAt(pane.active)}
+                    disabled={group.tabs.length <= 1}
+                    onClick={() => closeOthersAt(group.active)}
                   >
                     Close others
                   </DropdownMenuItem>
@@ -143,7 +125,7 @@ export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }
             <Tabs
               value={activeTab ? refKey(activeTab.ref) : ""}
               onValueChange={(value) => {
-                const tab = pane.tabs.find((t) => refKey(t.ref) === value)
+                const tab = group.tabs.find((t) => refKey(t.ref) === value)
                 if (tab && value !== MORE_VALUE) useLayoutStore.getState().activate(tab.ref)
               }}
               className="min-w-0 gap-0"
@@ -153,23 +135,23 @@ export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }
                 variant="pill"
                 className="relative w-full min-w-0 justify-start overflow-clip"
               >
-                {pane.tabs.map((tab, i) => (
+                {group.tabs.map((tab, i) => (
                   <Pill
                     key={refKey(tab.ref)}
-                    paneId={pane.id}
+                    groupId={group.id}
                     tab={tab}
                     surface={surfaces[i]}
                     index={i}
                     hidden={!shown.has(i)}
-                    onlyTab={pane.tabs.length === 1}
+                    onlyTab={group.tabs.length === 1}
                     onClose={() => closeAt(i)}
                     onCloseOthers={() => closeOthersAt(i)}
                   />
                 ))}
                 {hiddenIndexes.length > 0 && (
                   <TabListPill
-                    paneId={pane.id}
-                    tabs={pane.tabs}
+                    groupId={group.id}
+                    tabs={group.tabs}
                     surfaces={surfaces}
                     hidden={hiddenIndexes}
                     onClose={closeAt}
@@ -178,11 +160,11 @@ export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }
               </TabsList>
             </Tabs>
             <IconButton
-              label="Add a tab to this pane"
+              label="Add a tab to this group"
               variant="muted"
               size="icon-xs"
               data-strip-aside=""
-              onClick={() => useShellStore.getState().openPaletteFor(pane.id)}
+              onClick={() => useShellStore.getState().openPaletteFor(group.id)}
             >
               <Plus className="size-3.5" />
             </IconButton>
@@ -191,13 +173,14 @@ export function Pane({ pane, projectId }: { pane: PaneModel; projectId: string }
       }
     >
       {activeSurface && (
-        <PaneBody
-          paneId={pane.id}
+        <GroupBody
+          groupId={group.id}
           surface={activeSurface}
           onClose={() => closeSurface(activeSurface)}
           allow={(source, target) => {
             const layout = activeSlice(useLayoutStore.getState())?.history.present ?? EMPTY_LAYOUT
-            return resolveDrop(layout, source, target, null) !== null
+            const { maxGroups } = useLayoutStore.getState().frame
+            return resolveDrop(layout, source, target, maxGroups) !== null
           }}
         />
       )}
@@ -218,7 +201,7 @@ export function EmptyStageHeader() {
         </TabsList>
       </Tabs>
       <IconButton
-        label="Add a tab to this pane"
+        label="Add a tab to this group"
         variant="muted"
         size="icon-xs"
         onClick={() => useShellStore.getState().setPaletteOpen(true)}

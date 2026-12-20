@@ -188,7 +188,7 @@ function ReportEditorBody({
               }
             }}
           />
-          <div className="mt-1 mb-8 text-xs text-muted-foreground">
+          <div className="mt-1 mb-8 truncate text-xs text-muted-foreground">
             {project ? project.name : "…"} · Updated {formatRelative(report.updated_at)}
           </div>
           <EditorContent editor={editor} />

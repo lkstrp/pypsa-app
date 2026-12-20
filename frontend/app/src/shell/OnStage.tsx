@@ -1,6 +1,6 @@
 /**
  * On stage: a popover, shown below md, listing every open surface under its
- * pane. A click makes its pane the target, which is how a phone switches panes.
+ * group. A click makes its group the target, which is how a phone switches groups.
  */
 import type { ReactNode } from "react"
 import { Layers, Pin, X } from "lucide-react"
@@ -9,17 +9,17 @@ import { Item } from "@/components/ui/item"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
   activeSlice,
-  focusedPane,
+  focusedGroup,
   kindOf,
   useLayoutStore,
   type TabDescriptor,
   type TabKind,
 } from "@/workspace"
-import { listPanes, type Pane, type Tab } from "@/workspace/layout/model"
+import type { Tab } from "@/workspace/layout/model"
 import { closeSurface } from "@/workspace/stage/close"
 import { resolveSurface } from "@/workspace/stage/surface"
 import { activateOnStage } from "./commands"
-import { paneBoxes, paneTitles } from "./pane-title"
+import { groupTitles } from "./group-title"
 
 function Row({
   icon,
@@ -90,11 +90,11 @@ function ResolvedRow({
   )
 }
 
-function SurfaceRow({ pane, tab }: { pane: Pane; tab: Tab }) {
+function SurfaceRow({ tab }: { tab: Tab }) {
   const surface = tab.ref
   const projectId = useLayoutStore((s) => s.activeProjectId) ?? ""
   const { desc, token } = resolveSurface(surface, projectId)
-  const select = () => activateOnStage(pane.id, surface)
+  const select = () => activateOnStage(surface)
   const close = () => closeSurface({ ref: surface, desc })
   return desc ? (
     <ResolvedRow desc={desc} tab={tab} onSelect={select} onClose={close} />
@@ -118,13 +118,10 @@ const stageEdge = {
 
 export function OnStage() {
   const layout = useLayoutStore((s) => activeSlice(s)?.history.present)
-  const targetId = useLayoutStore((s) => focusedPane(s)?.id)
-  const panes = layout ? listPanes(layout) : []
-  const boxes = layout ? paneBoxes(layout) : new Map()
-  const titles = new Map(
-    [...boxes.keys()].map((id, i) => [id, paneTitles([...boxes.values()])[i]] as const),
-  )
-  const surfaces = panes.reduce((n, p) => n + p.tabs.length, 0)
+  const targetId = useLayoutStore((s) => focusedGroup(s)?.id)
+  const groups = layout?.groups ?? []
+  const titles = groupTitles(groups.length)
+  const surfaces = groups.reduce((n, g) => n + g.tabs.length, 0)
 
   return (
     <Popover>
@@ -135,18 +132,18 @@ export function OnStage() {
         <div className="flex items-center justify-between px-3 pt-2.5 pb-1">
           <b className="font-semibold">On stage</b>
           <span className="text-xs text-muted-foreground">
-            {panes.length} {panes.length === 1 ? "pane" : "panes"} · {surfaces}{" "}
+            {groups.length} {groups.length === 1 ? "group" : "groups"} · {surfaces}{" "}
             {surfaces === 1 ? "surface" : "surfaces"}
           </span>
         </div>
-        {panes.map((pane, i) => (
-          <div key={pane.id} role="group" aria-label={`Pane ${i + 1}`} className="flex flex-col">
+        {groups.map((group, i) => (
+          <div key={group.id} role="group" aria-label={`Group ${i + 1}`} className="flex flex-col">
             <div className="px-3 pt-2 pb-0.5 text-xs text-muted-foreground">
-              {titles.get(pane.id)}
-              {pane.id === targetId && " · focused"}
+              {titles[i]}
+              {group.id === targetId && " · focused"}
             </div>
-            {pane.tabs.map((t) => (
-              <SurfaceRow key={`${t.ref.kind}.${t.ref.id}`} pane={pane} tab={t} />
+            {group.tabs.map((t) => (
+              <SurfaceRow key={`${t.ref.kind}.${t.ref.id}`} tab={t} />
             ))}
           </div>
         ))}

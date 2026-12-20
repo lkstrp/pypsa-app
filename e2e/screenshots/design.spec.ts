@@ -216,14 +216,15 @@ async function captureAll(
   page: Page,
   stem: string,
   prepare?: () => Promise<void>,
-  options: { loading?: boolean } = {},
+  options: { loading?: boolean; viewports?: typeof VIEWPORTS } = {},
 ) {
-  for (const viewport of VIEWPORTS) {
+  const { viewports = VIEWPORTS, ...settleOptions } = options
+  for (const viewport of viewports) {
     await page.setViewportSize(viewport)
     for (const colorScheme of SCHEMES) {
       await page.emulateMedia({ colorScheme })
       if (prepare) await prepare()
-      await settle(page, options)
+      await settle(page, settleOptions)
       // Finishes the colour transitions a scheme switch starts, which would otherwise show half-faded.
       await page.screenshot({
         path: path.join(OUTPUT_DIR, `${stem}-${viewport.width}-${colorScheme}.png`),
@@ -268,7 +269,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
   expect(report.status(), await report.text()).toBe(201)
   const { id: reportId } = (await report.json()) as { id: string }
 
-  // Four more reports with long names, so a pane holding six tabs overflows into "N more".
+  // Four more reports with long names, so the tab strip overflows.
   const extraNames = [
     "Hydrogen iron making siting, draft",
     "DE-GB interconnector: cost-benefit",
@@ -282,12 +283,8 @@ test("capture design reference screenshots", async ({ page, request }) => {
     expect(extra.status(), await extra.text()).toBe(201)
   }
 
-  const pane = (tabs: { kind: string; id: string }[]) => ({
-    type: "pane",
-    active: 0,
-    tabs,
-  })
   // Held until Home is captured, since the reply's layout replaces the empty stage.
+  // The agent opens one group on an empty stage, so every surface is a tab of it.
   const release = await stubAssistantReply(page, {
     projectId,
     name: "Design screenshots",
@@ -295,35 +292,18 @@ test("capture design reference screenshots", async ({ page, request }) => {
     parts: [
       {
         type: "text",
-        text: "I put the report beside the run, with the map above the network on the right.",
+        text: "I opened the report, the run, the map and the network.",
       },
       {
         type: "layout",
         layout: {
-          type: "split",
-          dir: "h",
-          children: [
-            {
-              size: 1,
-              node: pane([
-                { kind: "report", id: reportId },
-                { kind: "run", id: runId },
-              ]),
-            },
-            {
-              size: 1,
-              node: {
-                type: "split",
-                dir: "v",
-                children: [
-                  { size: 1, node: pane([{ kind: "map", id: mapId }]) },
-                  {
-                    size: 1,
-                    node: pane([{ kind: "network", id: network.path }]),
-                  },
-                ],
-              },
-            },
+          type: "pane",
+          active: 0,
+          tabs: [
+            { kind: "report", id: reportId },
+            { kind: "run", id: runId },
+            { kind: "map", id: mapId },
+            { kind: "network", id: network.path },
           ],
         },
         adds: null,
@@ -359,7 +339,8 @@ test("capture design reference screenshots", async ({ page, request }) => {
   release()
 
   await expect(page.getByText(CHANGE_LINE)).toBeVisible()
-  await expect(page.locator("[data-pane]")).toHaveCount(3)
+  await expect(page.locator("[data-group-id]")).toHaveCount(1)
+  await page.locator('[data-pill^="map:"]').click()
   await expect(page.locator('[data-map-idle="true"]')).toBeVisible({
     timeout: 60_000,
   })
@@ -378,6 +359,40 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await captureAll(page, "run")
   await page.locator(`[data-pill^="report:"]`).click()
   const stageUrl = page.url()
+
+  // Three groups, from a link, at a width that holds them. A third group needs 1440 px.
+  const hash = new URL(stageUrl).hash
+  const tokenOf = (id: string) => hash.match(new RegExp(`([a-z]+)\\.${id}`))?.[1]
+  const [reportTok, runTok, mapTok] = [reportId, runId, mapId].map(tokenOf)
+  expect(reportTok && runTok && mapTok).toBeTruthy()
+  const threeUrl = new URL(stageUrl)
+  threeUrl.hash = `#v2/${reportTok}.${reportId},${runTok}.${runId},${mapTok}.${mapId}`
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.goto("about:blank")
+  await page.goto(threeUrl.toString())
+  await expect(page.locator("[data-group-id]")).toHaveCount(3)
+  await expect(page.locator('[data-map-idle="true"]')).toBeVisible({ timeout: 60_000 })
+  await page.waitForLoadState("networkidle")
+  await captureAll(page, "groups-three", undefined, { viewports: [VIEWPORTS[1]] })
+
+  // A Compare tab of the report and another open surface.
+  await page.setViewportSize(VIEWPORTS[0])
+  await page.goto("about:blank")
+  await page.goto(stageUrl)
+  await expect(page.locator('[data-pill^="report:"]')).toBeVisible()
+  await page.getByRole("button", { name: "Type a command or search…" }).click()
+  await page
+    .locator('[data-slot="command-group"]', { hasText: "Compare with…" })
+    .getByRole("option")
+    .first()
+    .click()
+  await expect(page.locator('[data-pill^="compare:"]')).toBeVisible()
+  await page.waitForLoadState("networkidle")
+  await captureAll(page, "compare", undefined, { viewports: [VIEWPORTS[0]] })
+  await page.locator('[data-pill^="compare:"]').click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Close", exact: true }).click()
+  await expect(page.locator('[data-pill^="compare:"]')).toHaveCount(0)
+  await page.locator('[data-pill^="report:"]').click()
 
   // Overlays over the stage.
   await captureAll(page, "switcher", async () => {
@@ -436,18 +451,16 @@ test("capture design reference screenshots", async ({ page, request }) => {
     await page.keyboard.press("Escape")
   }
 
-  // One pane: close the panes beside the report's.
-  while ((await page.locator("[data-pane]").count()) > 1) {
-    await page.locator("[data-pane]").last().getByRole("button", { name: "More" }).click()
+  while ((await page.locator("[data-group-id]").count()) > 1) {
+    await page.locator("[data-group-id]").last().getByRole("button", { name: "More" }).click()
     await page.getByRole("menuitem", { name: "Close", exact: true }).click()
   }
-  await expect(page.locator("[data-pane]")).toHaveCount(1)
+  await expect(page.locator("[data-group-id]")).toHaveCount(1)
   await page.waitForLoadState("networkidle")
   await captureAll(page, "single")
 
-  // Six tabs, the tab list open.
   for (const name of extraNames) {
-    await page.getByRole("button", { name: "Add a tab to this pane" }).click()
+    await page.getByRole("button", { name: "Add a tab to this group" }).click()
     await page.getByPlaceholder("Search commands…").fill(name)
     await page.keyboard.press("Enter")
     await expect(page.getByPlaceholder("Search commands…")).toBeHidden()
@@ -463,13 +476,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
   // A run that no longer exists, opened through a layout link, beside a report whose read fails.
   const gone = randomUUID()
   const link = new URL(stageUrl)
-  const reportToken = link.hash.match(new RegExp(`([a-z]+)\\.${reportId}`))?.[1]
-  const runToken = link.hash.match(new RegExp(`([a-z]+)\\.${runId}`))?.[1]
-  expect(reportToken && runToken).toBeTruthy()
-  link.hash = link.hash
-    .replace(`${reportToken}.${reportId}~${runToken}.${runId}`, `${runToken}.${gone}`)
-    .replace(`map.${mapId}`, `${reportToken}.${reportId}`)
-  expect(link.hash).toContain(`${runToken}.${gone}`)
+  link.hash = `#v2/${runTok}.${gone},${reportTok}.${reportId}`
   const reportRead = new RegExp(`/api/v1/reports/${reportId}/?(\\?.*)?$`)
   await page.route(reportRead, (route) =>
     route.fulfill({ status: 500, json: { detail: "Internal Server Error" } }),
@@ -502,7 +509,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
       // Skeletons show at once; the shot waits for them, not for a timer.
       await expect(page.locator("[aria-busy=true] .animate-pulse").first()).toBeVisible()
       // The shot waits for a skeleton in every pane, none may be blank or half loaded.
-      const panes = page.locator("[data-pane]")
+      const panes = page.locator("[data-group-id]")
       const count = await panes.count()
       for (let i = 0; i < count; i++) {
         await expect(panes.nth(i).locator("[data-slot=skeleton]").first()).toBeVisible()

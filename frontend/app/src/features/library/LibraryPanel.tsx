@@ -327,7 +327,7 @@ function LibraryBody({
           </div>
         ))}
       </div>
-      <PanelHint>Click opens in the focused pane · drag onto any pane or gap</PanelHint>
+      <PanelHint>Click or drag to open in a group</PanelHint>
     </div>
   )
 }

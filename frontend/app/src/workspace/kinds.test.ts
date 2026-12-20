@@ -41,6 +41,8 @@ interface Sample {
   idKind: boolean
   /** One tab per project: it has no id to reject. */
   singleton?: true
+  /** The descriptor under another project, for a kind whose descriptor nests others. */
+  inProject?: (projectId: string) => TabDescriptor
 }
 
 const SAMPLES: Record<keyof typeof KINDS, Sample> = {
@@ -67,6 +69,23 @@ const SAMPLES: Record<keyof typeof KINDS, Sample> = {
     id: "rep1",
     entities: ["rep1"],
     idKind: true,
+  },
+  compare: {
+    desc: {
+      kind: "compare",
+      projectId: "p1",
+      a: { kind: "report", reportId: "rep1", projectId: "p1" },
+      b: { kind: "run", runId: "r1", projectId: "p1" },
+    },
+    id: "report:rep1|run:r1",
+    entities: [{ kind: "compare" }],
+    idKind: false,
+    inProject: (projectId) => ({
+      kind: "compare",
+      projectId,
+      a: { kind: "report", reportId: "rep1", projectId },
+      b: { kind: "run", runId: "r1", projectId },
+    }),
   },
   activity: {
     desc: { kind: "activity", projectId: "p1" },
@@ -163,10 +182,9 @@ describe.each(kinds)("kind %s", (id, kind) => {
   })
 
   it("decodes a url under project A to a descriptor owned by A", () => {
-    expect(kind.decodeId(sample.id, "A")).toEqual({
-      ...sample.desc,
-      projectId: "A",
-    })
+    expect(kind.decodeId(sample.id, "A")).toEqual(
+      sample.inProject?.("A") ?? { ...sample.desc, projectId: "A" },
+    )
     expect(resolveTab(`/projects/A/${kind.segment}/${sample.id}`)?.desc.projectId).toBe("A")
   })
 
@@ -599,5 +617,22 @@ describe("explorer contract", () => {
       expect(explorer.actions(listedRun("RUNNING"), ctx(false))).toEqual([])
       expect((explorer as ExplorerKind<unknown>).categoryActions(ctx(true))).toEqual([])
     })
+  })
+})
+
+describe("Project and Runs kinds", () => {
+  it("keep their ids and tokens under the new labels, 300 px as a group", () => {
+    const projectDesc = { kind: "library", projectId: "p1" } as const
+    const runsDesc = { kind: "activity", projectId: "p1" } as const
+    expect(renderers().find((k) => k.id === "library")).toMatchObject({
+      token: "lib",
+      groupWidth: 300,
+    })
+    expect(renderers().find((k) => k.id === "activity")).toMatchObject({
+      token: "act",
+      groupWidth: 300,
+    })
+    expect(kindOf(projectDesc).useName(projectDesc)).toBe("Project")
+    expect(kindOf(runsDesc).useName(runsDesc)).toBe("Runs")
   })
 })

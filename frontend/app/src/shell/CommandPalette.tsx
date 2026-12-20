@@ -34,6 +34,7 @@ import {
   projectCommands,
   sessionCommands,
   stageCommands,
+  compareCommands,
   type Command as CommandDef,
   type CommandCtx,
 } from "./commands"
@@ -60,13 +61,13 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
   const lists = LIBRARY_KINDS.map((kind) => kind.explorer!.useList(activeProjectId || undefined))
   // Editor predicates read live layout-store state, so it is a memo input.
   const layoutState = useLayoutStore()
-  const paneId = useShellStore((s) => s.paletteTarget) ?? undefined
+  const groupId = useShellStore((s) => s.paletteTarget) ?? undefined
   const [query, setQuery] = useState("")
 
   const canEditActiveProject = activeProjectRole !== undefined && canEdit(activeProjectRole)
   const ctx: CommandCtx = useMemo(
     () => ({
-      paneId,
+      groupId,
       networkPath,
       runsEnabled,
       canAdminister,
@@ -79,7 +80,7 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
       queryClient,
     }),
     [
-      paneId,
+      groupId,
       networkPath,
       runsEnabled,
       canAdminister,
@@ -101,6 +102,7 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
         activeProjectId
           ? [
               ...stageCommands(),
+              ...compareCommands(),
               ...LIBRARY_KINDS.flatMap((kind, i) =>
                 kindItems[i] ? entityCommands(kind, kindItems[i], activeProjectId) : [],
               ),
@@ -163,7 +165,7 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
               <Kbd>↵</Kbd> open
             </span>
             <span>
-              <Kbd>{isMac ? "⌘↵" : "Ctrl+↵"}</Kbd> open beside
+              <Kbd>{isMac ? "⌘↵" : "Ctrl+↵"}</Kbd> open in new group
             </span>
           </CommandFooter>
         )}
@@ -199,7 +201,6 @@ export function CommandPalette() {
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
 
-  // While the list is open the default target pane is lit.
   useEffect(() => (open ? beginPicking() : undefined), [open])
 
   const body = (palette: boolean) => (

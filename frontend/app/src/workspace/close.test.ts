@@ -70,6 +70,38 @@ describe("closeSurface", () => {
   })
 })
 
+describe("a compare tab", () => {
+  const COMPARE_DESC: TabDescriptor = {
+    kind: "compare",
+    projectId: "p1",
+    a: REPORT_DESC,
+    b: { kind: "run", runId: "run1", projectId: "p1" },
+  }
+
+  it("keeps a dirty mark on a half and asks before closing", () => {
+    openTab(COMPARE_DESC)
+    markDirty(REPORT_DESC)
+    expect(isDirtyKey(REPORT)).toBe(true)
+
+    closeSurface(surface(COMPARE_DESC))
+    expect(stageKeys()).toContain(refKey(refOf(COMPARE_DESC)))
+    expect(useDialogStore.getState().open).toMatchObject({
+      kind: "discard-tab",
+      mode: "close",
+      tabs: [{ key: REPORT, desc: { kind: "report", reportId: "r1" } }],
+    })
+  })
+
+  it("asks before an undo takes the compare with a dirty half off the stage", () => {
+    openTab(COMPARE_DESC)
+    markDirty(REPORT_DESC)
+    undoLayout()
+
+    expect(stageKeys()).toContain(refKey(refOf(COMPARE_DESC)))
+    expect(useDialogStore.getState().open).toMatchObject({ kind: "discard-tab", mode: "replace" })
+  })
+})
+
 describe("closeOtherSurfaces", () => {
   it("closes the others when none of them hold anything", () => {
     openTab(REPORT_DESC)

@@ -19,13 +19,13 @@ const tab = (
   byAssistant: flags.byAssistant ?? false,
 })
 
-/** Put a layout on the project's stage, the last pane being the focused one. */
-function seedLayout(layout: Layout, lastPaneId: string) {
+/** Put a layout on the project's stage with one group focused. */
+function seedLayout(layout: Layout, focusedGroupId: string) {
   resetLayoutStore()
   useLayoutStore.setState({
     activeProjectId: P,
     projects: {
-      [P]: { history: createHistory(layout), lastPaneId, viewState: {}, dirty: {}, recent: [] },
+      [P]: { history: createHistory(layout), focusedGroupId, viewState: {}, dirty: {}, recent: [] },
     },
   })
 }
@@ -34,87 +34,52 @@ afterEach(() => {
   resetLayoutStore()
 })
 
-const threePanes = (): Layout => ({
-  root: {
-    type: "split",
-    id: "s1",
-    dir: "h",
-    children: [
-      { size: 60, node: { type: "pane", id: "p1", active: 0, tabs: [tab("map", "m1")] } },
-      {
-        size: 40,
-        node: {
-          type: "split",
-          id: "s2",
-          dir: "v",
-          children: [
-            { size: 50, node: { type: "pane", id: "p2", active: 0, tabs: [tab("home", "")] } },
-            {
-              size: 50,
-              node: {
-                type: "pane",
-                id: "p3",
-                active: 1,
-                tabs: [
-                  tab("library", ""),
-                  tab("report", REPORT, { pinned: true, byAssistant: true }),
-                ],
-              },
-            },
-          ],
-        },
-      },
-    ],
-  },
+const threeGroups = (): Layout => ({
+  groups: [
+    { id: "g1", size: 50, active: 0, tabs: [tab("map", "m1")] },
+    { id: "g2", size: 30, active: 0, tabs: [tab("home", "")] },
+    {
+      id: "g3",
+      size: 20,
+      active: 1,
+      tabs: [tab("library", ""), tab("report", REPORT, { pinned: true, byAssistant: true })],
+    },
+  ],
+})
+
+const wirePane = (active: number, tabs: object[]) => ({ type: "pane", active, tabs })
+const wireTab = (kind: string, id: string, pinned = false, by_assistant = false) => ({
+  kind,
+  id,
+  pinned,
+  by_assistant,
 })
 
 describe("viewContext", () => {
-  it("sends the whole tree with positions, sizes, active index and flags", () => {
-    seedLayout(threePanes(), "p3")
+  it("sends one pane per group as an h split, with sizes, active index and flags", () => {
+    seedLayout(threeGroups(), "g3")
     expect(viewContext(P)).toEqual({
       focused: 3,
       stage: {
         type: "split",
         dir: "h",
         children: [
+          { size: 50, node: wirePane(0, [wireTab("map", "m1")]) },
+          { size: 30, node: wirePane(0, [wireTab("home", "")]) },
           {
-            size: 60,
-            node: {
-              type: "pane",
-              active: 0,
-              tabs: [{ kind: "map", id: "m1", pinned: false, by_assistant: false }],
-            },
-          },
-          {
-            size: 40,
-            node: {
-              type: "split",
-              dir: "v",
-              children: [
-                {
-                  size: 50,
-                  node: {
-                    type: "pane",
-                    active: 0,
-                    tabs: [{ kind: "home", id: "", pinned: false, by_assistant: false }],
-                  },
-                },
-                {
-                  size: 50,
-                  node: {
-                    type: "pane",
-                    active: 1,
-                    tabs: [
-                      { kind: "library", id: "", pinned: false, by_assistant: false },
-                      { kind: "report", id: REPORT, pinned: true, by_assistant: true },
-                    ],
-                  },
-                },
-              ],
-            },
+            size: 20,
+            node: wirePane(1, [wireTab("library", ""), wireTab("report", REPORT, true, true)]),
           },
         ],
       },
+    })
+  })
+
+  it("sends a single group as a bare pane", () => {
+    seedLayout({ groups: [{ id: "g1", size: 100, active: 0, tabs: [tab("map", "m1")] }] }, "g1")
+    expect(viewContext(P)).toEqual({
+      focused: 1,
+      stage: wirePane(0, [wireTab("map", "m1")]),
     })
   })
 
@@ -122,60 +87,35 @@ describe("viewContext", () => {
     expect(viewContext(P)).toEqual({ stage: null, focused: null })
   })
 
-  it("leaves out unresolvable tabs and the panes they empty, keeping the focus position", () => {
-    const layout: Layout = {
-      root: {
-        type: "split",
-        id: "s1",
-        dir: "h",
-        children: [
-          { size: 50, node: { type: "pane", id: "p1", active: 0, tabs: [tab("mystery", "x")] } },
-          {
-            size: 25,
-            node: {
-              type: "pane",
-              id: "p2",
-              active: 1,
-              tabs: [tab("map", "m1"), tab("mystery", "y")],
-            },
-          },
-          { size: 25, node: { type: "pane", id: "p3", active: 0, tabs: [tab("home", "")] } },
+  it("leaves out unresolvable tabs and the groups they empty, keeping the focus position", () => {
+    seedLayout(
+      {
+        groups: [
+          { id: "g1", size: 50, active: 0, tabs: [tab("mystery", "x")] },
+          { id: "g2", size: 25, active: 1, tabs: [tab("map", "m1"), tab("mystery", "y")] },
+          { id: "g3", size: 25, active: 0, tabs: [tab("home", "")] },
         ],
       },
-    }
-    seedLayout(layout, "p3")
+      "g3",
+    )
     const ctx = viewContext(P)
     expect(ctx.focused).toBe(2)
     expect(ctx.stage).toEqual({
       type: "split",
       dir: "h",
       children: [
-        {
-          size: 50,
-          node: {
-            type: "pane",
-            active: 0,
-            tabs: [{ kind: "map", id: "m1", pinned: false, by_assistant: false }],
-          },
-        },
-        {
-          size: 50,
-          node: {
-            type: "pane",
-            active: 0,
-            tabs: [{ kind: "home", id: "", pinned: false, by_assistant: false }],
-          },
-        },
+        { size: 50, node: wirePane(0, [wireTab("map", "m1")]) },
+        { size: 50, node: wirePane(0, [wireTab("home", "")]) },
       ],
     })
   })
 })
 
 describe("focusedReportId", () => {
-  it("is the focused pane's active report, else null", () => {
-    seedLayout(threePanes(), "p3")
+  it("is the focused group's active report, else null", () => {
+    seedLayout(threeGroups(), "g3")
     expect(focusedReportId(P)).toBe(REPORT)
-    seedLayout(threePanes(), "p1")
+    seedLayout(threeGroups(), "g1")
     expect(focusedReportId(P)).toBeNull()
   })
 })
@@ -206,8 +146,15 @@ describe("wire surfaces", () => {
 })
 
 describe("fromWireLayout", () => {
-  it("renumbers ids, maps continues per pane and drops tabs that do not decode", () => {
-    const { layout, continues } = fromWireLayout(
+  const pane = (ids: string[], active = 0) => ({
+    type: "pane" as const,
+    active,
+    tabs: ids.map((id) => ({ kind: "network", id })),
+  })
+
+  it("flattens a split into groups and drops tabs that do not decode, with the groups they empty", () => {
+    const unmapped: string[] = []
+    const layout = fromWireLayout(
       {
         type: "split",
         dir: "h",
@@ -221,7 +168,6 @@ describe("fromWireLayout", () => {
                 { kind: "mystery", id: "x" },
                 { kind: "network", id: "a b.nc" },
               ],
-              continues: { kind: "map", id: "m1" },
             },
           },
           {
@@ -231,9 +177,35 @@ describe("fromWireLayout", () => {
         ],
       },
       P,
+      (k) => unmapped.push(k),
     )
-    // The second pane empties and goes, which leaves the first pane as root.
-    expect(layout.root).toMatchObject({ type: "pane", id: "p1", active: 0 })
-    expect(continues).toEqual({ p1: fromWireSurface({ kind: "map", id: "m1" }, P) })
+    expect(layout.groups).toHaveLength(1)
+    expect(layout.groups[0]).toMatchObject({ id: "g1", active: 0, size: 100 })
+    expect(unmapped).toEqual(["mystery", "mystery"])
+  })
+
+  it("folds a nested tree to groups of one row", () => {
+    const layout = fromWireLayout(
+      {
+        type: "split",
+        dir: "h",
+        children: [
+          { size: 50, node: pane(["a"]) },
+          {
+            size: 50,
+            node: {
+              type: "split",
+              dir: "v",
+              children: [
+                { size: 50, node: pane(["b"]) },
+                { size: 50, node: pane(["c"]) },
+              ],
+            },
+          },
+        ],
+      },
+      P,
+    )
+    expect(layout.groups.map((g) => g.tabs.map((t) => t.ref.id))).toEqual([["a"], ["b", "c"]])
   })
 })

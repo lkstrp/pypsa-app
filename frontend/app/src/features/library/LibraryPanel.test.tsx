@@ -119,7 +119,13 @@ describe("LibraryPanel", () => {
     ).toBeInTheDocument()
   })
 
-  it("opens a clicked item in the default target pane", async () => {
+  it("words the footer hint for groups, not panes or gaps", async () => {
+    await renderPanel()
+    const hint = screen.getByText(/drag to open in a group/)
+    expect(hint.textContent).not.toMatch(/pane|gap|split/i)
+  })
+
+  it("opens a clicked item in the default target group", async () => {
     await renderPanel()
     await userEvent.click(screen.getByRole("button", { name: /base case/i }))
     expect(stageKeys()).toEqual(["network:n1"])
@@ -218,7 +224,7 @@ describe("the library surface", () => {
     expect(stageKeys()).toEqual(["library:"])
     const slice = useLayoutStore.getState().projects.A
     const hash = encodeLayout(slice.history.present)
-    expect(hash).toBe("#v1/lib.")
+    expect(hash).toBe("#v2/lib.")
     const decoded = decodeLayout(hash!, "A")
     expect("layout" in decoded && encodeLayout(decoded.layout)).toBe(hash)
   })

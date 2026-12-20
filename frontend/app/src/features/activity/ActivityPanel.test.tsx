@@ -115,7 +115,7 @@ describe("ActivityPanel", () => {
     render()
     await waitFor(() => expect(stub.requests.some((r) => r.path === "/api/v1/runs/")).toBe(true))
     expect(screen.queryByText("Nothing matches")).toBeNull()
-    expect(screen.queryByText(/runs? in this project/)).toBeNull()
+    expect(screen.queryByText(/runs? · click opens/)).toBeNull()
     release()
     expect(await screen.findByRole("button", { name: /done1/ })).toBeInTheDocument()
   })
@@ -126,7 +126,9 @@ describe("ActivityPanel", () => {
       meta: { ...LIST_META, total: 742, count: 1 },
     })
     render()
-    expect(await screen.findByText(/742 runs in this project/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/742 runs · click opens in the focused group/),
+    ).toBeInTheDocument()
   })
 
   it("opens the run on a click", async () => {

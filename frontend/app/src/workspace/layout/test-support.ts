@@ -1,14 +1,14 @@
 /** Test helpers: put surfaces on the stage with a given view state, and read the state back. */
 import type { TabDescriptor } from "../kinds"
 import type { TabState } from "../types"
-import { listPanes, refKey } from "./model"
+import { listTabs, refKey } from "./model"
 import { refOf, useLayoutStore } from "./store"
 
 export const resetLayoutStore = () =>
   useLayoutStore.setState(useLayoutStore.getInitialState(), true)
 
 /**
- * Reset the layout store, make the descriptors' project active and open them in one pane
+ * Reset the layout store, make the descriptors' project active and open them in one group
  * (the first is active). `state` is written to the first one's view state as given.
  */
 export function seedTabs(
@@ -25,12 +25,10 @@ export function seedTabs(
   seedState(descs[0], state)
 }
 
-/** The surface keys (`refKey`) of every tab on a project's stage, panes in layout order. */
+/** The surface keys (`refKey`) of every tab on a project's stage, groups left to right. */
 export function stageKeys(projectId = useLayoutStore.getState().activeProjectId): string[] {
   const slice = projectId ? useLayoutStore.getState().projects[projectId] : undefined
-  return slice
-    ? listPanes(slice.history.present).flatMap((p) => p.tabs.map((t) => refKey(t.ref)))
-    : []
+  return slice ? listTabs(slice.history.present).map((t) => refKey(t.ref)) : []
 }
 
 /** Write a surface's view state directly, as a stored blob would hold it. */
@@ -38,11 +36,17 @@ function seedState(desc: TabDescriptor, state: Partial<TabState>) {
   const key = refKey(refOf(desc))
   useLayoutStore.setState((s) => {
     const slice = s.projects[desc.projectId]
-    const full: TabState = { fields: state.fields ?? {}, scratch: state.scratch ?? {} }
+    const full: TabState = {
+      fields: state.fields ?? {},
+      scratch: state.scratch ?? {},
+    }
     return {
       projects: {
         ...s.projects,
-        [desc.projectId]: { ...slice, viewState: { ...slice.viewState, [key]: full } },
+        [desc.projectId]: {
+          ...slice,
+          viewState: { ...slice.viewState, [key]: full },
+        },
       },
     }
   })

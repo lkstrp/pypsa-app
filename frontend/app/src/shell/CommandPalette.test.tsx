@@ -11,7 +11,6 @@ import { useLocation } from "react-router"
 import type { MapListItem } from "@/lib/api/types"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { focusedRef, refOf, usePickingLit, useLayoutStore } from "@/workspace"
-import { listPanes } from "@/workspace/layout/model"
 import { resetLayoutStore, seedTabs, stageKeys } from "@/workspace/layout/test-support"
 import { useThemeStore } from "@/lib/theme"
 import {
@@ -138,7 +137,7 @@ describe("CommandPalette", () => {
       return el as HTMLElement
     })
     expect(footer).toHaveTextContent("↵ open")
-    expect(footer).toHaveTextContent("↵ open beside")
+    expect(footer).toHaveTextContent("↵ open in new group")
     await user.type(screen.getByPlaceholderText(/search commands/i), "zzzzqqqq")
     expect(screen.getByText("No results found.")).toBeInTheDocument()
     expect(document.querySelector("[data-slot=command-footer]")).toBeNull()
@@ -391,7 +390,7 @@ describe("Project-scoped palette", () => {
     const user = userEvent.setup()
     await user.keyboard("{Control>}k{/Control}")
     await screen.findByRole("option", { name: "alpha-1.yaml" })
-    const headings = screen.getAllByText(/^Open /).map((e) => e.textContent)
+    const headings = screen.getAllByText(/^Open [a-z]+$/).map((e) => e.textContent)
     expect(headings).toEqual(["Open report", "Open network", "Open run", "Open map", "Open chat"])
   })
 
@@ -414,13 +413,13 @@ describe("Project-scoped palette", () => {
 describe("Command bar", () => {
   const home = { kind: "home", projectId: "A" } as const
   const activity = { kind: "activity", projectId: "A" } as const
-  const panes = () => listPanes(useLayoutStore.getState().projects.A.history.present)
-  const keysIn = (i: number) => panes()[i].tabs.map((t) => `${t.ref.kind}:${t.ref.id}`)
-  /** Home in pane 1, Activity split to its right in pane 2, pane 2 the default target. */
-  const seedTwoPanes = () => {
+  const groups = () => useLayoutStore.getState().projects.A.history.present.groups
+  const keysIn = (i: number) => groups()[i].tabs.map((t) => `${t.ref.kind}:${t.ref.id}`)
+  /** Home in group 1, Activity in group 2, group 2 the default target. */
+  const seedTwoGroups = () => {
     seedTabs([home, activity])
     const store = useLayoutStore.getState()
-    store.split({ kind: "activity", id: "" }, panes()[0].id, "right")
+    store.newGroup({ kind: "activity", id: "" }, "right", null)
   }
   const openBar = async () => {
     const user = userEvent.setup()
@@ -461,10 +460,10 @@ describe("Command bar", () => {
     expect(within(groups[0]).getAllByRole("option")).toHaveLength(2)
   })
 
-  it("activates an open surface from On stage and targets its pane", async () => {
+  it("activates an open surface from On stage and targets its group", async () => {
     setupScoped()
-    seedTwoPanes()
-    useLayoutStore.getState().touchPane(panes()[1].id)
+    seedTwoGroups()
+    useLayoutStore.getState().focusGroup("g2")
     const user = await openBar()
     await screen.findByRole("option", { name: "Settings" })
     const stage = document.querySelector<HTMLElement>("[data-slot=command-group]")!
@@ -486,26 +485,26 @@ describe("Command bar", () => {
     expect(useLayoutStore.getState().frame.mobileView).toBe("editor")
   })
 
-  it("opens in the target pane on Enter", async () => {
+  it("opens in the target group on Enter", async () => {
     setupScoped()
-    seedTwoPanes()
+    seedTwoGroups()
     const user = await openBar()
     await user.type(screen.getByPlaceholderText(/search commands/i), "Alpha summary")
     await screen.findByRole("option", { name: "Alpha summary" })
     await user.keyboard("{Enter}")
     await waitFor(() => expect(stageKeys()).toContain("report:ra"))
-    expect(panes()).toHaveLength(2)
+    expect(groups()).toHaveLength(2)
     expect(keysIn(1)).toContain("report:ra")
   })
 
-  it("opens beside the target pane on Mod+Enter", async () => {
+  it("opens beside the target group on Mod+Enter", async () => {
     setupScoped()
     seedTabs([home])
     const user = await openBar()
     await user.type(screen.getByPlaceholderText(/search commands/i), "Alpha summary")
     await screen.findByRole("option", { name: "Alpha summary" })
     await user.keyboard("{Control>}{Enter}{/Control}")
-    await waitFor(() => expect(panes()).toHaveLength(2))
+    await waitFor(() => expect(groups()).toHaveLength(2))
     expect(keysIn(1)).toEqual(["report:ra"])
   })
 
@@ -517,13 +516,13 @@ describe("Command bar", () => {
     await user.keyboard("{Alt>}")
     await user.click(await screen.findByRole("option", { name: "Alpha summary" }))
     await user.keyboard("{/Alt}")
-    await waitFor(() => expect(panes()).toHaveLength(2))
+    await waitFor(() => expect(groups()).toHaveLength(2))
   })
 
-  it("lights the target pane while the bar is open", async () => {
+  it("lights the target group while the bar is open", async () => {
     seedTabs([home])
-    const paneId = panes()[0].id
-    const Probe = () => <div data-testid="lit">{String(usePickingLit(paneId))}</div>
+    const groupId = groups()[0].id
+    const Probe = () => <div data-testid="lit">{String(usePickingLit(groupId))}</div>
     setupScoped(<Probe />)
     expect(screen.getByTestId("lit")).toHaveTextContent("false")
     useShellStore.getState().setPaletteOpen(true)
@@ -532,10 +531,10 @@ describe("Command bar", () => {
     await waitFor(() => expect(screen.getByTestId("lit")).toHaveTextContent("false"))
   })
 
-  it("scopes opens to the pane whose plus opened it", async () => {
+  it("scopes opens to the group whose plus opened it", async () => {
     setupScoped()
-    seedTwoPanes()
-    useShellStore.getState().openPaletteFor(panes()[0].id)
+    seedTwoGroups()
+    useShellStore.getState().openPaletteFor(groups()[0].id)
     const user = userEvent.setup()
     await user.type(await screen.findByPlaceholderText(/search commands/i), "Alpha summary")
     await user.click(await screen.findByRole("option", { name: "Alpha summary" }))
@@ -543,7 +542,7 @@ describe("Command bar", () => {
     expect(keysIn(0)).toContain("report:ra")
   })
 
-  it("opens Library and Activity as surfaces and Home as a tab", async () => {
+  it("opens Project and Runs as surfaces and Home as a tab", async () => {
     setupScoped().route("/api/v1/reports/ra", {
       id: "ra",
       name: "Alpha summary",
@@ -555,13 +554,17 @@ describe("Command bar", () => {
       updated_at: REF.created_at,
     })
     seedTabs([{ kind: "report", reportId: "ra", projectId: "A" }])
-    for (const name of ["Library", "Activity", "Home"]) {
+    for (const [name, key] of [
+      ["Open Project", "library:"],
+      ["Open Runs", "activity:"],
+      ["Home", "home:"],
+    ]) {
       const user = await openBar()
       await user.type(screen.getByPlaceholderText(/search commands/i), name)
       await user.click(await screen.findByRole("option", { name }))
-      await waitFor(() => expect(stageKeys()).toContain(`${name.toLowerCase()}:`))
+      await waitFor(() => expect(stageKeys()).toContain(key))
     }
-    expect(panes()).toHaveLength(1)
+    expect(groups()).toHaveLength(1)
     expect(keysIn(0)).toEqual(["report:ra", "library:", "activity:", "home:"])
   })
 })

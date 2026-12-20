@@ -315,7 +315,7 @@ describe("MapInspector show-in-tables tab store patch", () => {
     seedTabs([desc])
 
     render(
-      <TabProvider paneId="g1" desc={desc}>
+      <TabProvider groupId="g1" desc={desc}>
         <ShowInTablesHarness target={{ kind: "bus", index: 0 }} />
       </TabProvider>,
     )

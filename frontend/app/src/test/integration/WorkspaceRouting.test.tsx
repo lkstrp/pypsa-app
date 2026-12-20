@@ -217,7 +217,7 @@ describe("workspace page routing", () => {
 
     await within(editorTabStrip()).findByRole("tab")
     expect(stageKeys()).toEqual([expect.stringContaining("n1")])
-    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v1\//))
+    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v2\//))
     expect(router.state.location.pathname).toBe("/projects/A")
     expect(router.state.type).toBe("REPLACE")
   })
@@ -233,7 +233,7 @@ describe("workspace page routing", () => {
 
   it("skips a layout change that encodes to the address it already has", async () => {
     const router = renderAt("/projects/A/networks/n1")
-    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v1\//))
+    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v2\//))
     const before = router.seen.length
     const { hash, key } = router.state.location
 
@@ -262,9 +262,7 @@ describe("workspace page routing", () => {
       s.setActiveProject("A")
       s.open(NET)
       s.open(SECOND)
-      const pane = (activeSlice(useLayoutStore.getState())!.history.present.root as { id: string })
-        .id
-      s.split(refOf(SECOND), pane, "right")
+      s.newGroup(refOf(SECOND), "right", null)
       return encodeLayout(activeSlice(useLayoutStore.getState())!.history.present)!
     })()
     useLayoutStore.setState(useLayoutStore.getInitialState(), true)
@@ -320,7 +318,7 @@ describe("workspace page routing", () => {
   it("leaves the stage alone and toasts on a malformed layout link", async () => {
     const router = renderAt("/projects/A/networks/n1")
     await within(editorTabStrip()).findByRole("tab")
-    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v1\//))
+    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v2\//))
     const before = stageKeys()
 
     await act(async () => {
@@ -338,16 +336,18 @@ describe("workspace page routing", () => {
   it("asks before a layout link closes a dirty tab, keeping stage and address meanwhile", async () => {
     const router = renderAt("/projects/A/networks/n1")
     await within(editorTabStrip()).findByRole("tab")
-    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v1\//))
+    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v2\//))
     act(() => markDirty(NET))
     const before = stageKeys()
     const link = encodeLayout({
-      root: {
-        type: "pane",
-        id: "p1",
-        tabs: [{ ref: refOf(SECOND), pinned: false, byAssistant: false }],
-        active: 0,
-      },
+      groups: [
+        {
+          id: "g1",
+          tabs: [{ ref: refOf(SECOND), pinned: false, byAssistant: false }],
+          active: 0,
+          size: 100,
+        },
+      ],
     })!
 
     await act(async () => {
@@ -364,7 +364,7 @@ describe("workspace page routing", () => {
     routeProject(fetchStub, { ...PROJECT, id: "B", name: "Beta", effective_role: "owner" })
     const router = renderAt("/projects/A/networks/n1")
     await within(editorTabStrip()).findByRole("tab")
-    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v1\//))
+    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v2\//))
 
     await act(async () => {
       await router.navigate("/projects/B/no-such-tab")
@@ -386,7 +386,7 @@ describe("workspace page routing", () => {
 
   it("applies an older layout hash reached by Back as a link, which undo reverses", async () => {
     const router = renderAt("/projects/A/networks/n1")
-    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v1\//))
+    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v2\//))
     const first = router.state.location.hash
 
     const second = (() => {

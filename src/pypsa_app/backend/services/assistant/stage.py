@@ -1,38 +1,35 @@
-"""The user's stage (split panes with tabs) as the model reads it."""
+"""The user's stage (a row of up to three tab groups) as the model reads it."""
 
 from __future__ import annotations
 
 import contextlib
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, cast, overload
+from typing import TYPE_CHECKING, Literal
+from urllib.parse import quote, unquote
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Report, Run
 from pypsa_app.backend.schemas.agent import (
-    MAX_STAGE_PANES,
+    FULL,
     LayoutAdd,
     LayoutChild,
-    LayoutNode,
     LayoutPane,
     LayoutPart,
     LayoutSplit,
     MessageContext,
-    StageChild,
     StageNode,
     StagePane,
     StageSurface,
     StageTab,
-    panes_of,
+    flat_groups,
 )
 from pypsa_app.backend.services.reports import document
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.services.access.policy import Access
@@ -46,97 +43,115 @@ class TurnView:
     # The rendered stage block for the instructions.
     line: str | None = None
     stage: StageNode | None = None
-    # 1-based position of the last-used pane.
-    focused_pane: int | None = None
 
 
-_WORDS = {
-    ("h", 2): ["left", "right"],
-    ("h", 3): ["left", "middle", "right"],
-    ("h", 4): ["far left", "center left", "center right", "far right"],
-    ("v", 2): ["top", "bottom"],
-    ("v", 3): ["top", "middle", "bottom"],
-    ("v", 4): ["top", "upper middle", "lower middle", "bottom"],
-}
+_WORDS = {2: ["left", "right"], 3: ["left", "middle", "right"]}
+
+# Tabs the browser relabels, by kind.
+_LABELS = {"library": "Project overview", "activity": "Runs"}
 
 
-FULL = 100
-# A child below this cannot give half of its size to a sibling.
-MIN_SPLIT_SIZE = 2
+def _key(surface: StageSurface) -> tuple[str, str]:
+    return surface.kind, surface.id
 
 
-@overload
-def _walk(
-    node: StageNode, size: int = ..., side: dict[str, str] | None = ...
-) -> list[tuple[StagePane, int, dict[str, str]]]: ...
-@overload
-def _walk(
-    node: LayoutNode, size: int = ..., side: dict[str, str] | None = ...
-) -> list[tuple[LayoutPane, int, dict[str, str]]]: ...
-def _walk(
-    node: StageNode | LayoutNode,
-    size: int = 100,
-    side: dict[str, str] | None = None,
-) -> (
-    list[tuple[StagePane, int, dict[str, str]]]
-    | list[tuple[LayoutPane, int, dict[str, str]]]
-):
-    """Each pane with its size in its parent split and its side per axis."""
-    side = side or {}
-    if node.type == "pane":
-        return cast("list[tuple[StagePane, int, dict[str, str]]]", [(node, size, side)])
-    out: list[tuple[StagePane | LayoutPane, int, dict[str, str]]] = []
-    words = _WORDS[node.dir, len(node.children)]
-    children: list[StageChild | LayoutChild] = list(node.children)
-    for word, child in zip(words, children, strict=True):
-        # The outermost split names the side on an axis.
-        out += _walk(child.node, child.size, {node.dir: word} | side)
-    return cast("list[tuple[StagePane, int, dict[str, str]]]", out)
+def _widest[P: StagePane | LayoutPane](groups: list[tuple[P, int]]) -> P | None:
+    """Return the widest group, the leftmost on a tie."""
+    best: tuple[P, int] | None = None
+    for g in groups:
+        if best is None or g[1] > best[1]:
+            best = g
+    return None if best is None else best[0]
 
 
-@overload
-def pane_positions(node: StageNode) -> list[StagePane]: ...
-@overload
-def pane_positions(node: LayoutNode) -> list[LayoutPane]: ...
-def pane_positions(node: StageNode | LayoutNode) -> list[StagePane] | list[LayoutPane]:
-    """Return the panes in reading order: depth first, children in order."""
-    return panes_of(node)
+def roles[P: StagePane | LayoutPane](
+    groups: list[tuple[P, int]], pinned: set[tuple[str, str]]
+) -> tuple[P | None, P | None]:
+    """Return the main and side group.
+
+    Main is the widest group that is not pinned (all tabs pinned), else the widest.
+    Side is the widest other group that is not pinned.
+    """
+    free = [(g, n) for g, n in groups if not all(_key(t) in pinned for t in g.tabs)]
+    main = _widest(free) or _widest(groups)
+    side = _widest([(g, n) for g, n in free if g is not main])
+    return main, side
 
 
-def placement(node: StageNode | LayoutNode) -> list[str]:
-    """One phrase per pane in reading order, such as "top right"."""
-    return [
-        " ".join(w for axis in ("v", "h") if (w := side.get(axis))) or "whole stage"
-        for _, _, side in _walk(node)
-    ]
+def compare_halves(surface: StageSurface) -> tuple[StageSurface, StageSurface] | None:
+    """Split a compare surface id into its two halves, None if it is malformed."""
+    if surface.kind != "compare":
+        return None
+    parts = surface.id.split("|")
+    if len(parts) != 2:  # noqa: PLR2004 - a compare has two sides
+        return None
+    halves = []
+    for part in parts:
+        kind, sep, ident = part.partition(":")
+        if not sep or kind == "compare":
+            return None
+        try:
+            halves.append(StageSurface(kind=kind, id=unquote(ident)))
+        except ValidationError:
+            return None
+    return halves[0], halves[1]
+
+
+def compare_of(a: StageSurface, b: StageSurface) -> StageSurface:
+    """Return the compare surface of two surfaces, ids encoded as the browser does."""
+    if "compare" in (a.kind, b.kind):
+        msg = "A compare surface cannot hold another compare."
+        raise StageError(msg)
+    if _key(a) == _key(b):
+        # The browser drops a compare whose halves are equal.
+        msg = "A compare needs two different surfaces."
+        raise StageError(msg)
+
+    def half(s: StageSurface) -> str:
+        return f"{s.kind}:{quote(s.id, safe=SAFE)}"
+
+    return StageSurface(kind="compare", id=f"{half(a)}|{half(b)}")
+
+
+# What `encodeURIComponent` leaves alone.
+SAFE = "-_.!~*'()"
 
 
 def _name(tab: StageTab, reports: dict[uuid.UUID, Report]) -> tuple[str, str] | None:
     """Return the tab's readable name and address id, None for a report to hide."""
+    if tab.kind == "compare":
+        halves = compare_halves(tab)
+        if halves is None:
+            return "Compare", tab.id
+        names = [_name(StageTab(kind=h.kind, id=h.id), reports) for h in halves]
+        if any(n is None for n in names):
+            return None
+        return f"Compare \N{MIDDLE DOT} {', '.join(n[0] for n in names if n)}", tab.id
+    if tab.kind in _LABELS:
+        return _LABELS[tab.kind], tab.id
     if tab.kind != "report":
         return tab.id.rsplit("/", 1)[-1] or tab.id or tab.kind, tab.id
     report = reports.get(uuid.UUID(tab.id))
     return (report.name, report.slug) if report is not None else None
 
 
+def _report_ids(tab: StageSurface) -> list[uuid.UUID]:
+    halves = compare_halves(tab) or (tab,)
+    return [uuid.UUID(h.id) for h in halves if h.kind == "report"]
+
+
 def describe_stage(
     db: Session, project_id: uuid.UUID, context: MessageContext
 ) -> TurnView:
-    """Return the stage block for the instructions, and the focused pane's report.
+    """Return the stage block for the instructions, and the focused group's report.
 
-    Report ids resolve against ``project_id`` in one query; a report that is not
-    in the project is left out.
+    A report that is not in ``project_id`` is left out.
     """
-    stage = context.stage
-    if stage is None:
+    if context.stage is None:
         return TurnView(line="The user's stage is empty.")
-    walked = _walk(stage)
-    wanted = {
-        uuid.UUID(t.id)
-        for pane, _, _ in walked
-        for t in pane.tabs
-        if t.kind == "report"
-    }
+    stage = context.stage
+    groups = flat_groups(stage)
+    wanted = {i for g, _ in groups for t in g.tabs for i in _report_ids(t)}
     reports = (
         {
             r.id: r
@@ -150,25 +165,34 @@ def describe_stage(
         else {}
     )
     focused = (
-        context.focused if context.focused and context.focused <= len(walked) else None
+        context.focused if context.focused and context.focused <= len(groups) else None
     )
-    count = len(walked)
-    head = f"The user's stage has {count} pane{'s' if count != 1 else ''}."
+    count = len(groups)
+    head = f"The user's stage has {count} group{'s' if count != 1 else ''}."
     if focused is not None:
-        head += f" The last-used pane is pane {focused}."
+        head += f" The last-used group is group {focused}."
     lines = [head]
     focused_report: uuid.UUID | None = None
-    phrases = placement(stage)
-    for n, ((pane, size, _), phrase) in enumerate(zip(walked, phrases, strict=True), 1):
-        last = ", last used" if n == focused else ""
-        lines.append(f"pane {n} ({phrase}, {size}%){last}:")
-        for i, tab in enumerate(pane.tabs):
+    pinned = {_key(t) for g, _ in groups for t in g.tabs if t.pinned}
+    main, side = roles(groups, pinned)
+    words = _WORDS.get(count, [])
+    for n, (group, _) in enumerate(groups, 1):
+        notes = [*words[n - 1 : n]]
+        if group is main:
+            notes.append("main")
+        elif group is side:
+            notes.append("side")
+        if n == focused:
+            notes.append("last used")
+        where = f" ({', '.join(notes)})" if notes else ""
+        lines.append(f"group {n}{where}:")
+        for i, tab in enumerate(group.tabs):
             named = _name(tab, reports)
             if named is None:
                 continue
             name, address = named
             marks = []
-            if i == pane.active:
+            if i == group.active:
                 marks.append("shown")
                 if n == focused and tab.kind == "report":
                     focused_report = uuid.UUID(tab.id)
@@ -182,44 +206,11 @@ def describe_stage(
         focused_report_id=focused_report,
         line="\n".join(lines),
         stage=stage,
-        focused_pane=focused,
     )
 
 
 class StageError(Exception):
     """A stage change the model asked for that cannot be made."""
-
-
-class PaneSpec(BaseModel):
-    """One pane of an arrangement: a pane carried over by position, or a new one."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    pane: int | None = Field(
-        default=None, ge=1, description="Keep this pane of the current stage."
-    )
-    tabs: list[str] = Field(default_factory=list, max_length=50)
-    show: str | None = None
-
-
-class SplitSpec(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    split: Literal["h", "v"]
-    children: list[PaneSpec | SplitSpec] = Field(min_length=2, max_length=4)
-    sizes: list[int] | None = None
-
-
-SplitSpec.model_rebuild()
-
-type Spec = PaneSpec | SplitSpec
-
-
-def spec_surfaces(spec: Spec) -> list[str]:
-    """Every surface string a spec names, in order."""
-    if isinstance(spec, SplitSpec):
-        return [s for child in spec.children for s in spec_surfaces(child)]
-    return [*spec.tabs, *([spec.show] if spec.show else [])]
 
 
 def _short(surface: StageSurface) -> str:
@@ -231,8 +222,38 @@ def _short(surface: StageSurface) -> str:
 
 # Kinds the client's ``descriptorOf`` maps, any other kind is dropped there.
 STAGE_SURFACE_KINDS = frozenset(
-    {"report", "run", "network", "inputs", "map", "home", "library", "activity"}
+    {
+        "report",
+        "run",
+        "network",
+        "inputs",
+        "map",
+        "home",
+        "library",
+        "activity",
+        "compare",
+    }
 )
+
+
+def _resolve_compare(
+    db: Session, access: Access, ident: str
+) -> tuple[StageSurface, str]:
+    """Check each half of a compare with the single-surface rules."""
+    halves = compare_halves(StageSurface(kind="compare", id=ident))
+    if halves is None:
+        msg = (
+            "A compare is compare:<kind>:<id>|<kind>:<id>, ids URI-encoded, "
+            "and cannot hold another compare."
+        )
+        raise UnprocessableError(msg)
+    (a, a_name), (b, b_name) = (
+        resolve_surface(db, access, f"{h.kind}:{h.id}") for h in halves
+    )
+    if _key(a) == _key(b):
+        msg = "A compare needs two different surfaces."
+        raise UnprocessableError(msg)
+    return compare_of(a, b), f"compare {a_name} and {b_name}"
 
 
 def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurface, str]:
@@ -251,6 +272,8 @@ def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurfac
         msg = f"{kind!r} is not a surface kind; use one of: {valid}"
         raise UnprocessableError(msg)
     name = None
+    if kind == "compare":
+        return _resolve_compare(db, access, ident)
     if kind == "report":
         try:
             report = db.get(Report, uuid.UUID(ident))
@@ -278,328 +301,116 @@ def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurfac
     return surface, f"{kind} {name}" if name else _short(surface)
 
 
-def _seed(node: StageNode) -> LayoutNode:
-    if isinstance(node, StagePane):
-        tabs = [StageSurface(kind=t.kind, id=t.id) for t in node.tabs]
-        active = min(node.active, len(tabs) - 1)
-        return LayoutPane(type="pane", tabs=tabs, active=active, continues=tabs[active])
-    return LayoutSplit(
-        type="split",
-        dir=node.dir,
-        children=[LayoutChild(node=_seed(c.node), size=c.size) for c in node.children],
-    )
-
-
-def _unique(tabs: list[StageSurface]) -> list[StageSurface]:
-    out: list[StageSurface] = []
-    for tab in tabs:
-        if tab not in out:
-            out.append(tab)
-    return out
-
-
-def _with_shown(
-    tabs: list[StageSurface], show: StageSurface | None, active: int
-) -> tuple[list[StageSurface], int]:
-    if show is None:
-        return tabs, min(active, len(tabs) - 1)
-    if show not in tabs:
-        tabs = [*tabs, show]
-    return tabs, tabs.index(show)
-
-
 _WHEN = "applies when the reply ends"
 
 
 class StagePlan:
-    """The layout the assistant is building over a turn, seeded from the user's.
+    """The groups the assistant is building over a turn, seeded from the user's.
 
-    Positions are 1-based in reading order of the latest layout, the one a tool
-    result shows. `adds` stays a list while the turn only opened panes, so the
-    browser can apply them without replacing the user's layout.
+    Positions are 1-based, left to right. `adds` lists what the turn opened, so
+    the browser can apply it without replacing the user's layout.
     """
 
-    def __init__(self, stage: StageNode | None, focused: int | None = None) -> None:
-        # None while the stage is empty.
-        self.root: LayoutNode | None = None if stage is None else _seed(stage)
-        panes = self.panes()
-        # Held by identity so it survives the renumbering.
-        self.focus = panes[focused - 1] if focused and focused <= len(panes) else None
-        self.adds: list[LayoutAdd] | None = []
+    def __init__(self, stage: StageNode | None) -> None:
+        seeded = [] if stage is None else flat_groups(stage)
+        self.groups: list[LayoutPane] = []
+        self.sizes: list[int] = []
+        for group, size in seeded:
+            tabs = [StageSurface(kind=t.kind, id=t.id) for t in group.tabs]
+            self.groups.append(LayoutPane(type="pane", tabs=tabs, active=group.active))
+            self.sizes.append(size)
+        self.pinned = {(t.kind, t.id) for g, _ in seeded for t in g.tabs if t.pinned}
+        self.adds: list[LayoutAdd] = []
         self.lines: list[str] = []
 
-    def panes(self) -> list[LayoutPane]:
-        return [] if self.root is None else pane_positions(self.root)
+    def main(self) -> LayoutPane | None:
+        """Return the widest group that is not pinned, the leftmost on a tie."""
+        return roles(list(zip(self.groups, self.sizes, strict=True)), self.pinned)[0]
 
-    def pane_at(self, position: int | None) -> LayoutPane:
-        """Return the pane at ``position``, else the focused one, else the first."""
-        panes = self.panes()
-        if not panes:
-            msg = "The stage is empty; there are no panes yet."
-            raise StageError(msg)
-        if position is None:
-            return next((p for p in panes if p is self.focus), panes[0])
-        if not 1 <= position <= len(panes):
-            msg = f"There is no pane {position}; the stage has {len(panes)}."
-            raise StageError(msg)
-        return panes[position - 1]
+    def side(self) -> LayoutPane | None:
+        """Return the widest other group that is not pinned, None when there is none."""
+        return roles(list(zip(self.groups, self.sizes, strict=True)), self.pinned)[1]
 
-    def pane_showing(self, surface: StageSurface) -> LayoutPane | None:
-        return next((p for p in self.panes() if surface in p.tabs), None)
+    def position(self, group: LayoutPane) -> int:
+        return next(i for i, g in enumerate(self.groups, 1) if g is group)
 
-    def position_of(self, surface: StageSurface) -> int:
-        """Return the position of the first pane holding ``surface``."""
-        pane = self.pane_showing(surface)
-        if pane is None:
-            msg = f"{surface.kind}:{surface.id} is not on the stage."
-            raise StageError(msg)
-        return self.position(pane)
-
-    def position(self, pane: LayoutPane) -> int:
-        return next(i for i, p in enumerate(self.panes(), 1) if p is pane)
-
-    def _parent(
-        self, target: LayoutNode, node: LayoutNode | None = None
-    ) -> tuple[LayoutSplit, int] | None:
-        node = node or self.root
-        if node is None or node.type == "pane":
-            return None
-        for i, child in enumerate(node.children):
-            if child.node is target:
-                return node, i
-            if found := self._parent(target, child.node):
-                return found
-        return None
-
-    def add(
+    def place(
         self,
         surface: StageSurface,
-        edge: Literal["right", "bottom"],
-        of: int | None = None,
+        slot: Literal["main", "side"] = "main",
         label: str | None = None,
     ) -> None:
-        """Open ``surface`` in a new pane beside or below the pane at ``of``."""
-        if self.root is None and of is None:
-            self._open_alone(surface, edge, label)
+        """Open ``surface`` as the front tab of the main or side group."""
+        name = label or _short(surface)
+        home = next((g for g in self.groups if surface in g.tabs), None)
+        if home is not None:
+            self._record(surface, slot, home)
+            home.active = home.tabs.index(surface)
+            self.lines.append(
+                f"Requested {name} as the front tab of group {self.position(home)}, "
+                f"{_WHEN}."
+            )
             return
-        if len(self.panes()) >= MAX_STAGE_PANES:
-            msg = (
-                f"The stage already has {MAX_STAGE_PANES} panes; "
-                "show it as a tab instead."
-            )
-            raise StageError(msg)
-        anchor = self.pane_at(of)
-        anchor_tab = anchor.tabs[anchor.active]
-        # A surface sits in one pane, so one already on the stage moves, as the
-        # browser replays it.
-        if home := self.pane_showing(surface):
-            if home is anchor and len(home.tabs) == 1:
-                msg = (
-                    f"{_short(surface)} is already alone in pane {self.position(home)}."
-                )
-                raise StageError(msg)
-            self._take_out(home, surface)
-        n = self.position(anchor)
-        assert self.root is not None  # noqa: S101 - pane_at raised on an empty stage
-        where = placement(self.root)[n - 1]
-        new = LayoutPane(type="pane", tabs=[surface], active=0)
-        axis = "h" if edge == "right" else "v"
-        found = self._parent(anchor)
-        if (
-            found
-            and found[0].dir == axis
-            and found[0].children[found[1]].size >= MIN_SPLIT_SIZE
-        ):
-            split, i = found
-            child = split.children[i]
-            half = child.size // 2
-            child.size -= half
-            split.children.insert(i + 1, LayoutChild(node=new, size=half))
-        else:
-            wrapper = LayoutSplit(
-                type="split",
-                dir=axis,
-                children=[
-                    LayoutChild(node=anchor, size=50),
-                    LayoutChild(node=new, size=50),
-                ],
-            )
-            if found:
-                found[0].children[found[1]].node = wrapper
+        if not self.groups:
+            first = LayoutPane(type="pane", tabs=[surface], active=0)
+            self.groups.append(first)
+            self.sizes.append(FULL)
+            self.adds.append(LayoutAdd(surface=surface, slot="main", anchor=None))
+            self.lines.append(f"Requested {name} on the empty stage, {_WHEN}.")
+            return
+        target, note = self.main(), ""
+        if slot == "side":
+            if (side := self.side()) is not None:
+                target = side
             else:
-                self.root = wrapper
-        if self.adds is not None:
-            self.adds.append(LayoutAdd(surface=surface, edge=edge, anchor=anchor_tab))
-        word = "beside" if edge == "right" else "below"
-        spot = "" if where == "whole stage" else f" ({where})"
+                slot, note = "main", "There is no side group. "
+        assert target is not None  # noqa: S101 - the stage has a group
+        self._record(surface, slot, target)
+        target.tabs.append(surface)
+        target.active = len(target.tabs) - 1
         self.lines.append(
-            f"Requested {label or _short(surface)} {word} pane {n}{spot}, {_WHEN}."
+            f"{note}Requested {name} as a tab of group {self.position(target)} "
+            f"({slot}), {_WHEN}."
         )
 
-    def _take_out(self, pane: LayoutPane, surface: StageSurface) -> None:
-        """Remove ``surface`` from ``pane``, dropping the pane if that empties it."""
-        i = pane.tabs.index(surface)
-        pane.tabs.pop(i)
-        if pane.tabs:
-            active = pane.active - 1 if i < pane.active else pane.active
-            pane.active = min(active, len(pane.tabs) - 1)
-            return
-        found = self._parent(pane)
-        assert found is not None  # noqa: S101 - the anchor pane is never emptied
-        split, j = found
-        gone = split.children.pop(j)
-        split.children[max(j - 1, 0)].size += gone.size
-        if len(split.children) == 1:
-            only = split.children[0].node
-            if (outer := self._parent(split)) is None:
-                self.root = only
-            else:
-                outer[0].children[outer[1]].node = only
-        if self.focus is pane:
-            self.focus = None
-
-    def show_in(
-        self, surface: StageSurface, of: int | None = None, label: str | None = None
+    def _record(
+        self, surface: StageSurface, slot: Literal["main", "side"], group: LayoutPane
     ) -> None:
-        """Bring ``surface`` to the front where it is, else as a tab at ``of``."""
-        if self.root is None and of is None:
-            self._open_alone(surface, "right", label)
-            return
-        pane = self.pane_showing(surface) or self.pane_at(of)
-        if surface not in pane.tabs:
-            pane.tabs.append(surface)
-        pane.active = pane.tabs.index(surface)
-        self.adds = None
-        self.lines.append(
-            f"Requested {label or _short(surface)} as the front tab of pane "
-            f"{self.position(pane)}, {_WHEN}."
-        )
-
-    def _open_alone(
-        self,
-        surface: StageSurface,
-        edge: Literal["right", "bottom"],
-        label: str | None,
-    ) -> None:
-        """Open ``surface`` as the only pane of the empty stage."""
-        self.root = LayoutPane(type="pane", tabs=[surface], active=0)
-        if self.adds is not None:
-            self.adds.append(LayoutAdd(surface=surface, edge=edge))
-        self.lines.append(
-            f"Requested {label or _short(surface)} on the empty stage, {_WHEN}."
-        )
-
-    def arrange(self, spec: Spec, surfaces: Mapping[str, StageSurface]) -> None:
-        """Replace the layout with ``spec``; ``surfaces`` resolves its strings.
-
-        Built on copies, so a refused spec leaves the plan as it was.
-        """
-        old = self.panes()
-        kept: dict[int, LayoutPane] = {}
-
-        def build(node: Spec) -> LayoutNode:
-            if isinstance(node, PaneSpec):
-                return self._pane(node, old, kept, surfaces)
-            if node.sizes is None:
-                each, extra = divmod(FULL, len(node.children))
-                sizes = [
-                    each + (extra if i == 0 else 0) for i in range(len(node.children))
-                ]
-            else:
-                sizes = node.sizes
-                if len(sizes) != len(node.children) or min(sizes) < 1:
-                    msg = "sizes needs one positive number per child"
-                    raise StageError(msg)
-                if sum(sizes) != FULL:
-                    msg = "sizes must add up to 100"
-                    raise StageError(msg)
-            return LayoutSplit(
-                type="split",
-                dir=node.split,
-                children=[
-                    LayoutChild(node=build(c), size=size)
-                    for c, size in zip(node.children, sizes, strict=True)
-                ],
-            )
-
-        root = build(spec)
-        placed = pane_positions(root)
-        count = len(placed)
-        if count > MAX_STAGE_PANES:
-            msg = f"A stage has at most {MAX_STAGE_PANES} panes, this has {count}."
-            raise StageError(msg)
-        for i, pane in enumerate(placed, 1):
-            for j, other in enumerate(placed[i:], i + 1):
-                if twice := next((t for t in pane.tabs if t in other.tabs), None):
-                    msg = (
-                        f"{_short(twice)} is in panes {i} and {j}; a surface sits "
-                        "in one pane, so list the other pane's tabs without it."
-                    )
-                    raise StageError(msg)
-        self.focus = kept.get(id(self.focus))
-        self.root = root
-        self.adds = None
-        self.lines.append(
-            f"Requested a stage of {count} pane{'s' if count != 1 else ''}, {_WHEN}."
-        )
-
-    @staticmethod
-    def _pane(
-        spec: PaneSpec,
-        old: list[LayoutPane],
-        kept: dict[int, LayoutPane],
-        surfaces: Mapping[str, StageSurface],
-    ) -> LayoutPane:
-        show = surfaces[spec.show] if spec.show else None
-        if spec.pane is None:
-            if not spec.tabs and show is None:
-                msg = "A new pane needs tabs or a surface to show."
-                raise StageError(msg)
-            tabs, active = _with_shown(
-                _unique([surfaces[t] for t in spec.tabs]), show, 0
-            )
-            return LayoutPane(type="pane", tabs=tabs, active=active)
-        if not 1 <= spec.pane <= len(old):
-            msg = f"There is no pane {spec.pane}; the stage has {len(old)}."
-            raise StageError(msg)
-        source = old[spec.pane - 1]
-        if id(source) in kept:
-            msg = f"Pane {spec.pane} is used twice."
-            raise StageError(msg)
-        # A new tab list starts at its first tab; the old index means nothing there.
-        if spec.tabs:
-            tabs, active = _unique([surfaces[t] for t in spec.tabs]), 0
-        else:
-            tabs, active = list(source.tabs), source.active
-        tabs, active = _with_shown(tabs, show, active)
-        pane = LayoutPane(
-            type="pane", tabs=tabs, active=active, continues=source.continues
-        )
-        kept[id(source)] = pane
-        return pane
+        shown = group.tabs[group.active]
+        self.adds.append(LayoutAdd(surface=surface, slot=slot, anchor=shown))
 
     def part(self) -> LayoutPart:
-        if self.root is None:
+        if not self.groups:
             msg = "The stage is still empty."
             raise StageError(msg)
+        root: LayoutPane | LayoutSplit = (
+            self.groups[0]
+            if len(self.groups) == 1
+            else LayoutSplit(
+                type="split",
+                dir="h",
+                children=[
+                    LayoutChild(node=g, size=n)
+                    for g, n in zip(self.groups, self.sizes, strict=True)
+                ],
+            )
+        )
         return LayoutPart(
             type="layout",
-            layout=self.root.model_copy(deep=True),
-            adds=None if self.adds is None else [a.model_copy() for a in self.adds],
+            layout=root.model_copy(deep=True),
+            adds=[a.model_copy() for a in self.adds],
             lines=list(self.lines),
         )
 
 
 __all__ = [
     "STAGE_SURFACE_KINDS",
-    "PaneSpec",
-    "SplitSpec",
     "StageError",
     "StagePlan",
     "TurnView",
+    "compare_halves",
+    "compare_of",
     "describe_stage",
-    "pane_positions",
-    "placement",
     "resolve_surface",
-    "spec_surfaces",
+    "roles",
 ]

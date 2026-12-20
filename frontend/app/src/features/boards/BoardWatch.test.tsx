@@ -79,7 +79,7 @@ function setup(pane?: string) {
       <TabWatchers />
       <Flags />
       {pane && (
-        <TabProvider paneId="g1" desc={DESC}>
+        <TabProvider groupId="g1" desc={DESC}>
           <TabPage kind={FAKE_KIND} entity="x" />
         </TabProvider>
       )}
@@ -268,7 +268,7 @@ describe("run board watcher", () => {
     const { client } = renderApp(
       <>
         <TabWatchers />
-        <TabProvider paneId="g1" desc={run}>
+        <TabProvider groupId="g1" desc={run}>
           <TabPage kind={inputsKind} entity="x" />
         </TabProvider>
       </>,

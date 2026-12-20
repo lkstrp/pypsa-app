@@ -55,13 +55,13 @@ function Row({
 
 /** The overflow pill and the tab list it opens, which lists only the tabs the strip hides. It is a strip tab for styling, picking it only opens the list. */
 export function TabListPill({
-  paneId,
+  groupId,
   tabs,
   surfaces,
   hidden,
   onClose,
 }: {
-  paneId: string
+  groupId: string
   tabs: Tab[]
   surfaces: ResolvedSurface[]
   hidden: number[]
@@ -101,7 +101,7 @@ export function TabListPill({
               className="text-left text-muted-foreground"
               onClick={() => {
                 closeAssistantSurfaces(
-                  paneId,
+                  groupId,
                   tabs.flatMap((t, i) => (t.byAssistant && !t.pinned ? [surfaces[i]] : [])),
                 )
                 setOpen(false)

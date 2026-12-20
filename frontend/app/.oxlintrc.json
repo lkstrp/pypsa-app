@@ -113,8 +113,8 @@
       }
     },
     {
-      // Phase 2 debt: the stage and pane still draw their own radius, until they compose Card surface.
-      "files": ["**/workspace/stage/Stage.tsx", "**/workspace/stage/Pane.tsx"],
+      // Phase 2 debt: the stage and group still draw their own radius, until they compose Card surface.
+      "files": ["**/workspace/stage/Stage.tsx", "**/workspace/stage/Group.tsx"],
       "rules": {
         "design/banned-classes": ["error", { "allow": ["radius-token"] }]
       }

@@ -14,7 +14,7 @@ import { unseenLabels, useUnseen } from "../attention"
 import { tabKey } from "../codec"
 import { kindOf, type TabDescriptor } from "../kinds"
 import { refKey, type Tab } from "../layout/model"
-import { useLayoutStore } from "../layout/store"
+import { activeSlice, useLayoutStore } from "../layout/store"
 import { finishRename, useRenameStore } from "../rename"
 import type { TabKind } from "../types"
 import { useEdgeDraggable } from "@/lib/use-edge-drag"
@@ -70,7 +70,7 @@ function PillName({ desc, fallback }: { desc: TabDescriptor; fallback: string })
 }
 
 export function Pill({
-  paneId,
+  groupId,
   tab,
   surface,
   index,
@@ -79,7 +79,7 @@ export function Pill({
   onClose,
   onCloseOthers,
 }: {
-  paneId: string
+  groupId: string
   tab: Tab
   surface: ResolvedSurface
   index: number
@@ -90,9 +90,12 @@ export function Pill({
   onCloseOthers: () => void
 }) {
   const key = refKey(tab.ref)
+  const atCap = useLayoutStore(
+    (s) => (activeSlice(s)?.history.present.groups.length ?? 0) >= s.frame.maxGroups,
+  )
   const { ref, dragging, closestEdge } = useEdgeDraggable<HTMLButtonElement>({
     dragData: { type: "pill", ref: tab.ref } satisfies DragSource,
-    dropData: { type: "pill", paneId, index },
+    dropData: { type: "pill", groupId, index },
     allowedEdges: ["left", "right"],
     canDrop: isDragSource,
     isSelf: (source) => refKey((source as DragSource).ref) === key,
@@ -156,6 +159,12 @@ export function Pill({
             Pin
           </ContextMenuItem>
         )}
+        <ContextMenuItem
+          onClick={() => useLayoutStore.getState().newGroup(tab.ref, "right", groupId)}
+          disabled={onlyTab || atCap}
+        >
+          Move to new group
+        </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem onClick={onClose}>Close</ContextMenuItem>
         <ContextMenuItem onClick={onCloseOthers} disabled={onlyTab}>

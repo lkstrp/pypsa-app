@@ -132,7 +132,7 @@ const scene = () => canvas.props!.groups![0].scene
 
 function Harness() {
   return (
-    <TabProvider paneId="g1" desc={DESC}>
+    <TabProvider groupId="g1" desc={DESC}>
       <NetworkPreview projectId="p1" path="n1" />
     </TabProvider>
   )

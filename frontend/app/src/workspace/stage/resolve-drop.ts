@@ -1,12 +1,9 @@
 import {
-  MAX_PANES,
-  findPane,
-  findSplit,
-  findTabPane,
-  listPanes,
+  findGroup,
+  findTabGroup,
   refKey,
-  type Edge,
   type Layout,
+  type Side,
   type SurfaceRef,
 } from "../layout/model"
 import type { TabDescriptor } from "../kinds"
@@ -21,111 +18,87 @@ export type DragSource = Record<string | symbol, unknown> &
     | { type: typeof ENTRY_DRAG; ref: SurfaceRef; desc: TabDescriptor }
   )
 
-/** Self-describing drop targets: a pill (left/right half), the strip's tail, a pane body edge or center, a gap. */
+/** Self-describing drop targets: a pill (left/right half), a group's strip tail or body, a workspace edge, the empty stage. */
 export type DropTarget = Record<string | symbol, unknown> &
   (
-    | { type: "pill"; paneId: string; index: number }
-    | { type: "tail"; paneId: string }
-    | { type: "center"; paneId: string }
-    | { type: "edge"; paneId: string; edge: Edge }
-    | { type: "gap"; splitId: string; index: number }
+    | { type: "pill"; groupId: string; index: number }
+    | { type: "tail"; groupId: string }
+    | { type: "center"; groupId: string }
+    | { type: "edge"; side: Side }
     | { type: "stage" }
   )
 
 /** The layout operation a drop stands for. */
 export type DropOp =
-  | { op: "move"; ref: SurfaceRef; paneId: string; index: number }
-  | { op: "split"; ref: SurfaceRef; paneId: string; edge: Edge }
-  | { op: "gap"; ref: SurfaceRef; splitId: string; index: number }
-  | { op: "open"; ref: SurfaceRef; paneId: string | null; index: number }
-  | { op: "openSplit"; ref: SurfaceRef; paneId: string; edge: Edge }
-  | { op: "openGap"; ref: SurfaceRef; splitId: string; index: number }
-
-/** The ops that bring a surface onto the stage, the ones `place` applies. */
-export type PlaceOp = Extract<DropOp, { op: "open" | "openSplit" | "openGap" }>
+  | { op: "move"; ref: SurfaceRef; groupId: string; index: number }
+  | { op: "newGroup"; ref: SurfaceRef; side: Side; desc?: TabDescriptor }
+  | { op: "open"; ref: SurfaceRef; groupId: string | null; index: number }
 
 /**
  * Maps a drop to a layout operation, or null when nothing would change. Pure:
  * the layout supplies positions, so the index arithmetic needs no drag library.
- * `closestEdge` is the left/right half of a pill target.
+ * `closestEdge` is the left/right half of a pill target; `max` the group cap.
  */
 export function resolveDrop(
   layout: Layout,
   source: DragSource,
   target: DropTarget,
-  closestEdge: string | null,
+  max: number,
+  closestEdge: string | null = null,
 ): DropOp | null {
   const { ref } = source
-  const from = findTabPane(layout, ref)
+  const from = findTabGroup(layout, ref)
+  const count = layout.groups.length
+  const pillIndex = (t: { index: number }) => t.index + (closestEdge === "right" ? 1 : 0)
+
   if (!from) {
-    return source.type === ENTRY_DRAG ? resolveOpen(layout, ref, target, closestEdge) : null
+    if (source.type !== ENTRY_DRAG) return null
+    if (count === 0 || target.type === "stage") return { op: "open", ref, groupId: null, index: 0 }
+    const open = (groupId: string, index?: number): DropOp | null => {
+      const g = findGroup(layout, groupId)
+      return g ? { op: "open", ref, groupId, index: index ?? g.tabs.length } : null
+    }
+    switch (target.type) {
+      case "pill":
+        return open(target.groupId, pillIndex(target))
+      case "tail":
+      case "center":
+        return open(target.groupId)
+      case "edge":
+        return count + 1 > max
+          ? null
+          : { op: "newGroup", ref, side: target.side, desc: source.desc }
+      default:
+        return null
+    }
   }
+
   const fromIndex = from.tabs.findIndex((t) => refKey(t.ref) === refKey(ref))
-  const move = (paneId: string, index: number): DropOp | null => {
-    // Same pane: the tab leaves first, so everything after it shifts left by one.
-    if (paneId === from.id) {
+  const move = (groupId: string, index: number): DropOp | null => {
+    // Same group, the tab leaves first, so everything after it shifts left by one.
+    if (groupId === from.id) {
       if (index > fromIndex) index -= 1
       if (index === fromIndex) return null
     }
-    return { op: "move", ref, paneId, index }
+    return { op: "move", ref, groupId, index }
   }
-  // A new pane replaces the source pane when the dragged tab was its only one.
-  const wouldExceedCap = () =>
-    listPanes(layout).length + 1 - (from.tabs.length === 1 ? 1 : 0) > MAX_PANES
 
   switch (target.type) {
     case "pill":
-      return move(target.paneId, target.index + (closestEdge === "right" ? 1 : 0))
+      return findGroup(layout, target.groupId) ? move(target.groupId, pillIndex(target)) : null
     case "tail":
     case "center": {
-      const pane = findPane(layout, target.paneId)
-      return pane ? move(pane.id, pane.tabs.length) : null
+      const g = findGroup(layout, target.groupId)
+      return g ? move(g.id, g.tabs.length) : null
     }
-    case "edge":
-      if (!findPane(layout, target.paneId)) return null
-      if (target.paneId === from.id && from.tabs.length === 1) return null
-      if (wouldExceedCap()) return null
-      return { op: "split", ref, paneId: target.paneId, edge: target.edge }
-    case "gap": {
-      // A sole tab beside its own pane would only rebuild that pane where it already is.
-      const kids = findSplit(layout, target.splitId)?.children ?? []
-      const besideSelf = [kids[target.index - 1], kids[target.index]].some(
-        (c) => c?.node.id === from.id,
-      )
-      if (from.tabs.length === 1 && besideSelf) return null
-      if (wouldExceedCap()) return null
-      return { op: "gap", ref, splitId: target.splitId, index: target.index }
+    case "edge": {
+      const sole = from.tabs.length === 1
+      // A sole tab already in the outermost group on that side would only rebuild it in place.
+      const outer = layout.groups[target.side === "left" ? 0 : count - 1]
+      if (sole && outer?.id === from.id) return null
+      if (count + 1 - (sole ? 1 : 0) > max) return null
+      return { op: "newGroup", ref, side: target.side }
     }
-    default:
-      return null
-  }
-}
-
-/** An entry that is not on the stage: every drop opens it, as a tab, beside a pane or in a new pane. */
-function resolveOpen(
-  layout: Layout,
-  ref: SurfaceRef,
-  target: DropTarget,
-  closestEdge: string | null,
-): DropOp | null {
-  const count = listPanes(layout).length
-  if (count === 0 || target.type === "stage") return { op: "open", ref, paneId: null, index: 0 }
-  const open = (paneId: string, index: number): DropOp | null =>
-    findPane(layout, paneId) ? { op: "open", ref, paneId, index } : null
-  const end = (paneId: string) => open(paneId, findPane(layout, paneId)?.tabs.length ?? 0)
-  switch (target.type) {
-    case "pill":
-      return open(target.paneId, target.index + (closestEdge === "right" ? 1 : 0))
-    case "tail":
-    case "center":
-      return end(target.paneId)
-    case "edge":
-      if (!findPane(layout, target.paneId)) return null
-      if (count + 1 > MAX_PANES) return end(target.paneId)
-      return { op: "openSplit", ref, paneId: target.paneId, edge: target.edge }
-    case "gap":
-      if (count + 1 > MAX_PANES || !findSplit(layout, target.splitId)) return null
-      return { op: "openGap", ref, splitId: target.splitId, index: target.index }
     default:
       return null
   }

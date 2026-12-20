@@ -75,11 +75,11 @@ def maximal_deps(**fields: object) -> TurnDeps:
             notes=["monitor mon-0 on run run-0 was cleared"],
         ),
         "view_line": (
-            "The user's stage has 2 panes. The last-used pane is pane 1.\n"
-            "pane 1 (left, 50%), last used:\n"
+            "The user's stage has 2 groups. The last-used group is group 1.\n"
+            "group 1 (left, main, last used):\n"
             '- report "Scenario notes", address report:scenario-notes (shown)\n'
             '- network "base.nc", address network:results/base.nc\n'
-            "pane 2 (right, 50%):\n"
+            "group 2 (right, side):\n"
             '- map "main", address map:main (shown, placed by the assistant)'
         ),
         "halt": None,

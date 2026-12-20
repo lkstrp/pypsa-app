@@ -11,11 +11,11 @@ export function LayersDrawer() {
   // The drawer hosts the add-layer picker while it is mounted.
   useRegisterLayersView(desc.mapId)
 
-  // Only an Escape from inside this pane closes the drawer, and it claims the key so nothing else handles it.
+  // Only an Escape from inside this pane (its compare half, else its group) closes the drawer, and it claims the key.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || picker) return
-      const pane = root.current?.closest("[data-pane]")
+      const pane = root.current?.closest("[data-compare-half], [data-group-id]")
       if (!pane || !(e.target instanceof Node) || !pane.contains(e.target)) return
       e.preventDefault()
       setDrawer(false)

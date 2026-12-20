@@ -13,7 +13,7 @@ import {
   testQueryClient,
   type FetchStub,
 } from "@/test/query-harness"
-import { TabProvider, type TabDescriptor } from "@/workspace"
+import { Stage, TabProvider, type TabDescriptor } from "@/workspace"
 import { resetLayoutStore, seedTabs, tabStateOf } from "@/workspace/layout/test-support"
 import { useMapDocStore } from "./doc"
 import { layerSpecOf } from "@/test/fixtures/map/layer-fixture"
@@ -62,12 +62,19 @@ const mapOf = (spec: Partial<MapSpec> = {}): MapResponse => ({
 const DESC: TabDescriptor = { kind: "map", projectId: "p1", mapId: "m1" }
 const stored = () => ({ state: tabStateOf(DESC) })
 
-function Harness() {
+function Harness({ real = false }: { real?: boolean }) {
+  if (real)
+    return (
+      <>
+        <button type="button">Outside the pane</button>
+        <Stage empty={null} />
+      </>
+    )
   return (
     <>
       <button type="button">Outside the pane</button>
-      <div data-pane="g1">
-        <TabProvider paneId="g1" desc={DESC}>
+      <div data-group-id="g1">
+        <TabProvider groupId="g1" desc={DESC}>
           <MapTab />
         </TabProvider>
       </div>
@@ -85,6 +92,7 @@ function setup(
     fail?: boolean
     missing?: string[] /* fixture names */
     fields?: Record<string, string>
+    real?: boolean /* render inside a real stage group card */
   } = {},
 ) {
   seedTabs([DESC], { fields: opts.fields ?? {} })
@@ -106,7 +114,7 @@ function setup(
     return { state: "ready", hash: "h", chart: fixture(name) }
   })
   const client = testQueryClient()
-  renderApp(<Harness />, { stub: http, client })
+  renderApp(<Harness real={opts.real} />, { stub: http, client })
   return client
 }
 
@@ -129,6 +137,14 @@ describe("MapTab", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Layers" }))
     expect(await screen.findByRole("region", { name: "Layers" })).toBeInTheDocument()
     expect(await screen.findByText("Wind")).toBeInTheDocument()
+    await userEvent.keyboard("{Escape}")
+    expect(screen.queryByRole("region", { name: "Layers" })).not.toBeInTheDocument()
+  })
+
+  it("closes the drawer with Escape inside a real stage group card", async () => {
+    setup({ layers: [layer("grid.cells", { name: "Wind" })] }, { real: true })
+    await userEvent.click(await screen.findByRole("button", { name: "Layers" }))
+    await screen.findByRole("region", { name: "Layers" })
     await userEvent.keyboard("{Escape}")
     expect(screen.queryByRole("region", { name: "Layers" })).not.toBeInTheDocument()
   })
@@ -371,10 +387,10 @@ describe("MapTab", () => {
     http.route("/api/v1/maps/sources", { networks: [], run_files: [], project_files: [] })
     renderApp(
       <>
-        <TabProvider paneId="g1" desc={DESC}>
+        <TabProvider groupId="g1" desc={DESC}>
           <MapTab />
         </TabProvider>
-        <TabProvider paneId="g2" desc={DESC}>
+        <TabProvider groupId="g2" desc={DESC}>
           <MapTab />
         </TabProvider>
       </>,

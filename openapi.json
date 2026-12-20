@@ -5921,7 +5921,7 @@
     ]
    },
    "LayoutAdd": {
-    "description": "A surface the turn opened in a new pane beside or below an anchor.",
+    "description": "A surface the turn opened in the main or side group.\n\nParts stored before the group model carry `edge` and no `slot`, so they\nopen in main.",
     "properties": {
      "anchor": {
       "anyOf": [
@@ -5933,12 +5933,13 @@
        }
       ]
      },
-     "edge": {
+     "slot": {
+      "default": "main",
       "enum": [
-       "right",
-       "bottom"
+       "main",
+       "side"
       ],
-      "title": "Edge",
+      "title": "Slot",
       "type": "string"
      },
      "surface": {
@@ -5946,8 +5947,7 @@
      }
     },
     "required": [
-     "surface",
-     "edge"
+     "surface"
     ],
     "title": "LayoutAdd",
     "type": "object"
@@ -5993,16 +5993,6 @@
       "title": "Active",
       "type": "integer"
      },
-     "continues": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/StageSurface"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
      "tabs": {
       "items": {
        "$ref": "#/components/schemas/StageSurface"
@@ -6026,7 +6016,7 @@
     "type": "object"
    },
    "LayoutPart": {
-    "description": "The stage the assistant wants.\n\n`adds` is set while the turn only opened panes, so the browser can apply\nthem without touching the user's layout.",
+    "description": "The stage the assistant wants.\n\n`adds` lists what the turn opened, so the browser can apply it without\nreplacing the user's layout. Stored parts of older turns may lack it.",
     "properties": {
      "adds": {
       "anyOf": [

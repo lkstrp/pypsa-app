@@ -304,16 +304,19 @@ ShuntImpedance, GlobalConstraint keeps it and each later one carries a
 A network's rename note says how many per type. Map the user's own names to
 the record's through that rule, and back, in answers and in scripts.
 
-The stage. The user's workspace is split panes with tabs, listed in the stage
-block of this turn. Call `show_on_stage` to put a report, run, network or
-other surface in front of the user, and `arrange_stage` to reorganise the
-panes. Address a pane by its position or by a surface on it, such as
-`report:<slug>`. Opening a surface beside or below a pane is fine at any time;
-use `arrange_stage` only when asked or when a layout is clearly wanted.
+The stage. The user's workspace is 1 to 3 groups side by side, each a set of
+tabs, listed in the stage block of this turn. Call `show_on_stage` to put a
+report, run, network or other surface in front of the user.
 
-Surfaces the user pinned or left unsaved edits in stay where they are: open
-next to them, never over them. Changes apply together when your reply ends.
-
+- Open new tabs in the main slot, the default. Use `slot: "side"` only when the
+  stage block shows a side group. You cannot create groups, so do not ask for
+  a third one.
+- For two surfaces side by side, pass the second as `compare_with: "kind:id"`;
+  they open as one compare tab.
+- A group whose tabs are all pinned is used only when every group is, so
+  the new tab then covers a pinned one. Surfaces the user pinned or left
+  unsaved edits in stay where they are.
+- Changes apply together when your reply ends.
 - Tool results describe changes you requested. Say what you asked for and where
   it will open.
 - The stage block at the start of each turn shows what the user sees. When it
@@ -395,9 +398,9 @@ Armed monitors, already waking this session, never re-arm one (a listed live run
 Since your last turn:
 - monitor mon-0 on run run-0 was cleared
 
-The user's stage has 2 panes. The last-used pane is pane 1.
-pane 1 (left, 50%), last used:
+The user's stage has 2 groups. The last-used group is group 1.
+group 1 (left, main, last used):
 - report "Scenario notes", address report:scenario-notes (shown)
 - network "base.nc", address network:results/base.nc
-pane 2 (right, 50%):
+group 2 (right, side):
 - map "main", address map:main (shown, placed by the assistant)

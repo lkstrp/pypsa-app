@@ -1,21 +1,33 @@
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import "../kinds"
 import type { TabDescriptor } from "../kinds"
-import { findTabPane, listPanes, refKey, reid, type SurfaceRef } from "./model"
+import { rendererOf } from "../registry"
+import { refKey, type Layout, type SurfaceRef } from "./model"
 import { DEFAULT_FRAME, parseFrame } from "./persistence"
 import {
   LAYOUT_STORAGE_KEY,
   LEGACY_STORAGE_KEY,
   canRedo,
   canUndo,
+  focusedGroup,
+  focusedRef,
+  isStageEmpty,
   parseStored,
   refOf,
   useLayoutStore,
 } from "./store"
 
 const P = "p1"
-const net = (path: string): TabDescriptor => ({ kind: "network", path, projectId: P })
-const run = (runId: string): TabDescriptor => ({ kind: "run", runId, projectId: P })
+const net = (path: string): TabDescriptor => ({
+  kind: "network",
+  path,
+  projectId: P,
+})
+const run = (runId: string): TabDescriptor => ({
+  kind: "run",
+  runId,
+  projectId: P,
+})
 const A = net("a")
 const B = net("b")
 const C = run("c")
@@ -23,8 +35,27 @@ const C = run("c")
 const s = () => useLayoutStore.getState()
 const slice = () => s().projects[P]
 const layout = () => slice().history.present
-const panes = () => listPanes(layout())
-const keys = (i: number) => panes()[i].tabs.map((t) => refKey(t.ref))
+const groups = () => layout().groups
+const keys = (i: number) => groups()[i].tabs.map((t) => refKey(t.ref))
+const steps = () => slice().history.past.length
+const focusedId = () => slice().focusedGroupId
+const groupOf = (d: TabDescriptor) =>
+  groups().find((g) => g.tabs.some((t) => refKey(t.ref) === refKey(refOf(d))))!
+
+const tab = (d: TabDescriptor, extra = {}) => ({
+  ref: refOf(d),
+  pinned: false,
+  byAssistant: false,
+  ...extra,
+})
+const groupsLayout = (...cols: TabDescriptor[][]): Layout => ({
+  groups: cols.map((c, i) => ({
+    id: `x${i}`,
+    tabs: c.map((d) => tab(d)),
+    active: 0,
+    size: Math.floor(100 / cols.length) + (i === 0 ? 100 % cols.length : 0),
+  })),
+})
 
 beforeEach(() => {
   localStorage.clear()
@@ -33,20 +64,31 @@ beforeEach(() => {
 })
 
 describe("open", () => {
-  it("opens a tab, records an undo step and targets its pane", () => {
+  it("opens a tab, records an undo step and focuses its group", () => {
     s().open(A)
     expect(keys(0)).toEqual([refKey(refOf(A))])
-    expect(slice().history.past).toHaveLength(1)
-    expect(slice().lastPaneId).toBe(panes()[0].id)
+    expect(steps()).toBe(1)
+    expect(focusedId()).toBe(groups()[0].id)
+  })
+
+  it("opens at an index as one undo step", () => {
+    s().open(A)
+    s().open(B)
+    const past = steps()
+    s().open(net("c"), { groupId: groups()[0].id, index: 0 })
+    expect(keys(0)[0]).toBe(refKey(refOf(net("c"))))
+    expect(steps()).toBe(past + 1)
+    s().undo()
+    expect(keys(0)).toEqual([refKey(refOf(A)), refKey(refOf(B))])
   })
 
   it("activates an open surface without an undo step", () => {
     s().open(A)
     s().open(B)
-    const past = slice().history.past.length
+    const past = steps()
     s().open(A)
-    expect(panes()[0].active).toBe(0)
-    expect(slice().history.past).toHaveLength(past)
+    expect(groups()[0].active).toBe(0)
+    expect(steps()).toBe(past)
   })
 
   it("seeds view-state fields, ignoring defaults", () => {
@@ -58,7 +100,36 @@ describe("open", () => {
 
   it("ignores a descriptor of another project", () => {
     s().open({ ...A, projectId: "other" })
-    expect(layout().root).toBeNull()
+    expect(layout().groups).toEqual([])
+  })
+
+  it("opens into the given group and focuses it", () => {
+    s().open(A)
+    s().newGroup(refOf(B), "right", null)
+    s().open(C, { groupId: groups()[0].id })
+    expect(keys(0)).toContain(refKey(refOf(C)))
+    expect(focusedId()).toBe(groups()[0].id)
+  })
+
+  it("opens into the focused group by default", () => {
+    s().open(A)
+    s().newGroup(refOf(B), "right", null)
+    s().focusGroup(groups()[0].id)
+    s().open(C)
+    expect(keys(0)).toContain(refKey(refOf(C)))
+    s().focusGroup(groups()[1].id)
+    s().open(run("d"))
+    expect(keys(1)).toContain(refKey(refOf(run("d"))))
+  })
+
+  it("a background open leaves focus and the shown tab alone", () => {
+    s().open(A)
+    s().newGroup(refOf(B), "right", null)
+    s().focusGroup(groups()[0].id)
+    s().open(C, { groupId: groups()[1].id, background: true })
+    expect(keys(1)).toContain(refKey(refOf(C)))
+    expect(groups()[1].tabs[groups()[1].active].ref).toEqual(refOf(B))
+    expect(focusedId()).toBe(groups()[0].id)
   })
 })
 
@@ -79,94 +150,230 @@ describe("actions", () => {
   it("closeOthers keeps the tab and activates it", () => {
     s().closeOthers(refOf(B))
     expect(keys(0)).toEqual([refKey(refOf(B))])
-    expect(panes()[0].active).toBe(0)
+    expect(groups()[0].active).toBe(0)
   })
 
   it("closeAssistantTabs keeps pinned and user tabs and undoes in one step", () => {
-    const id = panes()[0].id
+    const id = groups()[0].id
     const flag = (ref: SurfaceRef, flags: { pinned?: boolean; byAssistant?: boolean }) =>
       useLayoutStore.setState((st) => {
         const sl = st.projects[P]
         const l = sl.history.present
-        const edit = (n: typeof l.root): typeof l.root =>
-          n && n.type === "pane"
-            ? {
-                ...n,
-                tabs: n.tabs.map((t) => (refKey(t.ref) === refKey(ref) ? { ...t, ...flags } : t)),
-              }
-            : n
+        const next = {
+          groups: l.groups.map((g) => ({
+            ...g,
+            tabs: g.tabs.map((t) => (refKey(t.ref) === refKey(ref) ? { ...t, ...flags } : t)),
+          })),
+        }
         return {
           projects: {
             ...st.projects,
-            [P]: { ...sl, history: { ...sl.history, present: { ...l, root: edit(l.root) } } },
+            [P]: { ...sl, history: { ...sl.history, present: next } },
           },
         }
       })
     flag(refOf(A), { byAssistant: true })
     flag(refOf(B), { byAssistant: true, pinned: true })
-    const past = slice().history.past.length
+    const past = steps()
     s().closeAssistantTabs(id)
     expect(keys(0)).toEqual([refKey(refOf(B)), refKey(refOf(C))])
-    expect(slice().history.past).toHaveLength(past + 1)
+    expect(steps()).toBe(past + 1)
     s().undo()
     expect(keys(0)).toHaveLength(3)
   })
 
-  it("splits a tab out and remembers the new pane as the target", () => {
-    s().split(refOf(C), panes()[0].id, "right")
-    expect(panes()).toHaveLength(2)
-    expect(slice().lastPaneId).toBe(findTabPane(layout(), refOf(C))!.id)
+  it("newGroup moves a tab out and focuses the new group", () => {
+    s().newGroup(refOf(C), "right", groups()[0].id)
+    expect(groups()).toHaveLength(2)
+    expect(focusedId()).toBe(groupOf(C).id)
+    expect(groups()[1]).toBe(groupOf(C))
   })
 
-  it("moves a tab between panes", () => {
-    s().split(refOf(C), panes()[0].id, "right")
-    s().move(refOf(A), panes()[1].id, 0)
+  it("newGroup on the left puts the group first", () => {
+    s().newGroup(refOf(C), "left", groups()[0].id)
+    expect(groups()[0]).toBe(groupOf(C))
+    expect(focusedId()).toBe(groups()[0].id)
+  })
+
+  it("newGroup opens a surface that is not on the stage", () => {
+    s().newGroup(refOf(run("d")), "right", null, run("d"))
+    expect(groups()).toHaveLength(2)
+    expect(keys(1)).toEqual([refKey(refOf(run("d")))])
+    expect(focusedId()).toBe(groups()[1].id)
+  })
+
+  it("newGroup at the cap is a no-op", () => {
+    s().newGroup(refOf(C), "right", null)
+    s().newGroup(refOf(B), "right", null)
+    expect(groups()).toHaveLength(3)
+    const before = layout()
+    const past = steps()
+    s().newGroup(refOf(run("d")), "right", null, run("d"))
+    expect(layout()).toBe(before)
+    expect(steps()).toBe(past)
+  })
+
+  it("newGroup respects the narrow cap", () => {
+    s().setMaxGroups(2)
+    s().newGroup(refOf(C), "right", null)
+    s().newGroup(refOf(B), "right", null)
+    expect(groups()).toHaveLength(2)
+  })
+
+  it("the focus follows move", () => {
+    s().newGroup(refOf(C), "right", groups()[0].id)
+    s().focusGroup(groups()[0].id)
+    s().move(refOf(A), groups()[1].id, 0)
     expect(keys(1)[0]).toBe(refKey(refOf(A)))
-    expect(slice().lastPaneId).toBe(panes()[1].id)
+    expect(focusedId()).toBe(groups()[1].id)
   })
 
-  it("touchPane sets the default target and ignores unknown panes", () => {
-    s().split(refOf(C), panes()[0].id, "right")
-    const first = panes()[0].id
-    s().touchPane(first)
-    expect(slice().lastPaneId).toBe(first)
-    s().touchPane("nope")
-    expect(slice().lastPaneId).toBe(first)
+  it.each([1, 2])("the focus follows a move that empties its source group (to g%i)", (to) => {
+    s().newGroup(refOf(B), "right", null)
+    s().newGroup(refOf(C), "right", null)
+    expect(groups().map((g) => g.tabs.length)).toEqual([1, 1, 1])
+    s().move(refOf(A), groups()[to].id, 0)
+    expect(groups()).toHaveLength(2)
+    expect(focusedId()).toBe(groupOf(A).id)
+  })
+
+  it("focusGroup sets the target and ignores unknown groups", () => {
+    s().newGroup(refOf(C), "right", groups()[0].id)
+    const first = groups()[0].id
+    s().focusGroup(first)
+    expect(focusedId()).toBe(first)
+    s().focusGroup("nope")
+    expect(focusedId()).toBe(first)
+  })
+
+  it("closing the last tab of a newGroup leaves one group, focused", () => {
+    s().newGroup(refOf(C), "right", groups()[0].id)
+    s().close(refOf(C))
+    expect(groups()).toHaveLength(1)
+    expect(focusedId()).toBe(groups()[0].id)
+    expect(focusedGroup(s())).toBe(groups()[0])
+  })
+
+  it("closing a group keeps the focus on the group that held it", () => {
+    s().newGroup(refOf(C), "right", groups()[0].id)
+    s().newGroup(refOf(B), "right", null)
+    s().focusGroup(groupOf(C).id)
+    s().close(refOf(A))
+    s().close(refOf(B))
+    expect(focusedGroup(s())).toBe(groupOf(C))
   })
 
   it("activate is not an undo step", () => {
-    const past = slice().history.past.length
+    const past = steps()
     s().activate(refOf(A))
-    expect(panes()[0].active).toBe(0)
-    expect(slice().history.past).toHaveLength(past)
+    expect(groups()[0].active).toBe(0)
+    expect(steps()).toBe(past)
   })
 
   it("pins a tab", () => {
     s().pin(refOf(A), true)
-    expect(panes()[0].tabs[0].pinned).toBe(true)
+    expect(groups()[0].tabs[0].pinned).toBe(true)
   })
 
-  it("moves to a new pane at a gap and resizes", () => {
-    s().split(refOf(C), panes()[0].id, "right")
-    const root = layout().root!
-    if (root.type !== "split") throw new Error("expected a split")
-    s().resize(root.id, [30, 70])
-    const next = layout().root!
-    if (next.type !== "split") throw new Error("expected a split")
-    expect(next.children.map((c) => c.size)).toEqual([30, 70])
-    s().insertAtGap(refOf(A), root.id, 1)
-    expect(panes()).toHaveLength(3)
+  it("resizes the groups", () => {
+    s().newGroup(refOf(C), "right", groups()[0].id)
+    s().resize([30, 70])
+    expect(groups().map((g) => g.size)).toEqual([30, 70])
   })
 
-  it("undoes and redoes, keeping the target pane valid", () => {
-    s().split(refOf(C), panes()[0].id, "right")
-    const split = slice().lastPaneId
+  it("undo restores a closed group, redo closes it again", () => {
+    s().newGroup(refOf(C), "right", groups()[0].id)
+    s().close(refOf(C))
+    expect(groups()).toHaveLength(1)
     s().undo()
-    expect(panes()).toHaveLength(1)
-    expect(slice().lastPaneId).toBe(panes()[0].id)
+    expect(groups()).toHaveLength(2)
+    expect(keys(1)).toEqual([refKey(refOf(C))])
+    expect(focusedGroup(s())).toBeDefined()
     s().redo()
-    expect(panes()).toHaveLength(2)
-    expect(split).toBeTruthy()
+    expect(groups()).toHaveLength(1)
+    expect(focusedGroup(s())).toBe(groups()[0])
+  })
+})
+
+describe("newGroup sizing", () => {
+  const net_ = () => rendererOf("network")!
+  afterEach(() => {
+    delete net_().groupWidth
+  })
+
+  beforeEach(() => {
+    s().open(A)
+    s().open(B)
+  })
+
+  it("sizes the group from the kind's groupWidth and the stage width", () => {
+    net_().groupWidth = 300
+    s().setStageWidth(1200)
+    s().newGroup(refOf(B), "right", null)
+    expect(groups().map((g) => g.size)).toEqual([75, 25])
+  })
+
+  it("clamps to 15 and 50 percent", () => {
+    net_().groupWidth = 100
+    s().setStageWidth(1200)
+    s().newGroup(refOf(B), "right", null)
+    expect(groupOf(B).size).toBe(15)
+    s().undo()
+    net_().groupWidth = 1000
+    s().newGroup(refOf(B), "right", null)
+    expect(groupOf(B).size).toBe(50)
+  })
+
+  it("uses the model default without a stage width", () => {
+    net_().groupWidth = 300
+    s().newGroup(refOf(B), "right", null)
+    expect(groups().map((g) => g.size)).toEqual([50, 50])
+  })
+
+  it("uses the model default without a groupWidth", () => {
+    s().setStageWidth(1200)
+    s().newGroup(refOf(B), "right", null)
+    expect(groups().map((g) => g.size)).toEqual([50, 50])
+  })
+})
+
+describe("maxGroups", () => {
+  beforeEach(() => {
+    s().open(A)
+    s().newGroup(refOf(B), "right", null)
+    s().newGroup(refOf(C), "right", null)
+  })
+
+  it("setMaxGroups(2) folds three groups to two without an undo step", () => {
+    const past = steps()
+    s().setMaxGroups(2)
+    expect(groups()).toHaveLength(2)
+    expect(keys(1)).toEqual([refKey(refOf(B)), refKey(refOf(C))])
+    expect(steps()).toBe(past)
+    expect(s().frame.maxGroups).toBe(2)
+    expect(focusedGroup(s())).toBeDefined()
+  })
+
+  it("undo past the fold stays within the cap", () => {
+    // An undo step taken while three groups stand, so the undo lands on a three-group layout.
+    s().pin(refOf(A), true)
+    s().setMaxGroups(2)
+    s().undo()
+    expect(groups()).toHaveLength(2)
+  })
+
+  it("folds a project's layout when it becomes active", () => {
+    s().setActiveProject("p2")
+    s().setMaxGroups(2)
+    s().setActiveProject(P)
+    expect(groups()).toHaveLength(2)
+  })
+
+  it("is not persisted, nor is the stage width", () => {
+    s().setMaxGroups(2)
+    s().setStageWidth(900)
+    const stored = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+    expect(stored.frame).toEqual({ sizes: {}, chatHidden: false })
   })
 })
 
@@ -174,25 +381,18 @@ describe("no-op commits", () => {
   beforeEach(() => {
     s().open(A)
     s().open(B)
-    s().split(refOf(B), panes()[0].id, "right")
+    s().newGroup(refOf(B), "right", null)
   })
-
-  const steps = () => slice().history.past.length
 
   it("skips a move that changes nothing", () => {
     const before = steps()
-    s().move(refOf(B), panes()[1].id, 0)
+    s().move(refOf(B), groups()[1].id, 0)
     expect(steps()).toBe(before)
   })
 
   it("skips a resize to the current sizes", () => {
-    const root = layout().root!
-    if (root.type !== "split") throw new Error("expected a split")
     const before = steps()
-    s().resize(
-      root.id,
-      root.children.map((c) => c.size),
-    )
+    s().resize(groups().map((g) => g.size))
     expect(steps()).toBe(before)
   })
 
@@ -206,77 +406,101 @@ describe("no-op commits", () => {
 describe("applyLink", () => {
   it("replaces the layout and lets undo restore the previous one", () => {
     s().open(A)
-    const prev = layout()
     s().open(B)
-    s().applyLink({ root: null })
-    expect(layout().root).toBeNull()
+    expect(s().applyLink(groupsLayout([C]))).toBe(true)
+    expect(keys(0)).toEqual([refKey(refOf(C))])
     s().undo()
-    expect(layout().root).not.toBeNull()
-    expect(prev.root).not.toBeNull()
+    expect(keys(0)).toEqual([refKey(refOf(A)), refKey(refOf(B))])
   })
 
-  it("treats a link that differs only in node ids as a no-op", () => {
+  it("treats a link that differs only in group ids as a no-op", () => {
     s().open(A)
-    s().open(B)
-    s().split(refOf(B), panes()[0].id, "right")
-    s().close(refOf(A))
+    s().newGroup(refOf(B), "right", null)
     const before = layout()
-    // A reload decodes the link with fresh ids; the stored layout kept the ones operations gave it.
-    expect(reid(before)).not.toEqual(before)
-    const past = slice().history.past.length
-
-    expect(s().applyLink(reid(before))).toBe(true)
+    const past = steps()
+    const link = {
+      groups: before.groups.map((g, i) => ({ ...g, id: `z${i}` })),
+    }
+    expect(s().applyLink(link)).toBe(true)
     expect(layout()).toBe(before)
-    expect(slice().history.past).toHaveLength(past)
+    expect(steps()).toBe(past)
   })
 
   it("keeps a pinned tab pinned when its own link is read back, as on reload", () => {
     s().open(A)
     s().pin(refOf(A), true)
     const before = layout()
-    const past = slice().history.past.length
+    const past = steps()
     // The codec never carries flags, so the decoded tab comes back unpinned.
-    const decoded = reid({
-      root: { ...panes()[0], tabs: [{ ref: refOf(A), pinned: false, byAssistant: false }] },
-    })
-
+    const decoded = groupsLayout([A])
     expect(s().applyLink(decoded)).toBe(true)
     expect(layout()).toBe(before)
-    expect(slice().history.past).toHaveLength(past)
+    expect(steps()).toBe(past)
   })
 
-  it("refuses more than four panes", () => {
+  it("folds a link of three groups to the current cap", () => {
+    s().setMaxGroups(2)
     s().open(A)
-    const before = layout()
-    const pane = (id: string, k: SurfaceRef) => ({
-      type: "pane" as const,
-      id,
-      tabs: [{ ref: k, pinned: false, byAssistant: false }],
-      active: 0,
-    })
-    const five = {
-      root: {
-        type: "split" as const,
-        id: "s",
-        dir: "h" as const,
-        children: ["1", "2", "3", "4", "5"].map((i) => ({
-          node: pane(i, { kind: "network", id: i }),
-          size: 20,
-        })),
-      },
-    }
-    s().applyLink(five)
-    expect(layout()).toBe(before)
+    expect(s().applyLink(groupsLayout([A], [B], [C]))).toBe(true)
+    expect(groups()).toHaveLength(2)
+    expect(keys(1)).toEqual([refKey(refOf(B)), refKey(refOf(C))])
+  })
+})
+
+describe("applyAssistant", () => {
+  it("applies one undo step and focuses the group it placed into", () => {
+    s().open(A)
+    const past = steps()
+    s().applyAssistant(groupsLayout([A], [B]), "g2")
+    expect(groups()).toHaveLength(2)
+    expect(steps()).toBe(past + 1)
+    expect(focusedId()).toBe("g2")
+    s().undo()
+    expect(groups()).toHaveLength(1)
+  })
+
+  it("keeps the focus on its tab's group when no group is named", () => {
+    s().open(A)
+    s().applyAssistant(groupsLayout([B], [A]))
+    expect(focusedGroup(s())).toBe(groupOf(A))
+  })
+
+  it("folds to the current cap and keeps flags of tabs already on the stage", () => {
+    s().setMaxGroups(2)
+    s().open(A)
+    s().pin(refOf(A), true)
+    s().applyAssistant(groupsLayout([A], [B], [C]))
+    expect(groups()).toHaveLength(2)
+    expect(groupOf(A).tabs[0].pinned).toBe(true)
+  })
+})
+
+describe("selectors", () => {
+  it("focusedGroup and focusedRef follow the focused group's shown tab", () => {
+    expect(focusedGroup(s())).toBeUndefined()
+    expect(focusedRef(s())).toBeUndefined()
+    s().open(A)
+    s().newGroup(refOf(B), "right", null)
+    s().focusGroup(groups()[0].id)
+    expect(focusedRef(s())).toEqual(refOf(A))
+    s().focusGroup(groups()[1].id)
+    expect(focusedRef(s())).toEqual(refOf(B))
+  })
+
+  it("isStageEmpty is true until a tab opens", () => {
+    expect(isStageEmpty(s())).toBe(true)
+    s().open(A)
+    expect(isStageEmpty(s())).toBe(false)
   })
 })
 
 describe("view state", () => {
-  it("survives a move and a split", () => {
+  it("survives a move and a new group", () => {
     s().open(A, { fields: { section: "map" } })
     s().open(B)
     s().setScratch(refOf(A), "results" as never, { x: 1 })
-    s().split(refOf(A), panes()[0].id, "right")
-    s().move(refOf(A), panes()[0].id, 0)
+    s().newGroup(refOf(A), "right", groups()[0].id)
+    s().move(refOf(A), groups()[0].id, 0)
     const state = slice().viewState[refKey(refOf(A))]
     expect(state.fields.section).toBe("map")
     expect(state.scratch).toBeDefined()
@@ -310,8 +534,8 @@ describe("projects", () => {
   it("keeps projects apart", () => {
     s().open(A)
     s().setActiveProject("p2")
-    expect(s().projects.p2.history.present.root).toBeNull()
-    expect(slice().history.present.root).not.toBeNull()
+    expect(s().projects.p2.history.present.groups).toEqual([])
+    expect(layout().groups).toHaveLength(1)
   })
 })
 
@@ -322,21 +546,53 @@ describe("persistence", () => {
     s().open(A, { fields: { section: "map" } })
     s().pin(refOf(A), true)
     const { projects } = stored()
-    expect(projects.p1.layout.root.tabs[0].pinned).toBe(true)
+    expect(projects.p1.layout.groups[0].tabs[0].pinned).toBe(true)
     expect(projects.p1.viewState[refKey(refOf(A))].fields.section).toBe("map")
     expect(projects.p1.history).toBeUndefined()
+    expect(projects.p1.focusedGroupId).toBeUndefined()
   })
 
   it("round trips through parseStored", () => {
     s().open(A, { fields: { section: "map" } })
-    s().split(refOf(B), "p1", "right")
-    s().open(B)
+    s().newGroup(refOf(B), "right", null)
     s().pin(refOf(A), true)
     const raw = JSON.parse(JSON.stringify(stored()))
     const parsed = parseStored(raw)
     expect(parsed.projects.p1.history.present).toEqual(layout())
     expect(parsed.projects.p1.history.past).toEqual([])
     expect(parsed.projects.p1.viewState).toEqual(slice().viewState)
+    expect(parsed.projects.p1.focusedGroupId).toBe("g1")
+  })
+
+  it("hydrates a stored legacy tree as groups", () => {
+    const pane = (id: string, d: TabDescriptor) => ({
+      type: "pane",
+      id,
+      tabs: [{ ref: refOf(d) }],
+      active: 0,
+    })
+    const parsed = parseStored({
+      projects: {
+        p1: {
+          layout: {
+            root: {
+              type: "split",
+              id: "s1",
+              dir: "h",
+              children: [
+                { node: pane("a", A), size: 30 },
+                { node: pane("b", B), size: 70 },
+              ],
+            },
+          },
+        },
+      },
+    })
+    const { groups: gs } = parsed.projects.p1.history.present
+    expect(gs.map((g) => [g.id, g.size, g.tabs[0].ref.id])).toEqual([
+      ["g1", 30, refOf(A).id],
+      ["g2", 70, refOf(B).id],
+    ])
   })
 
   it("drops view state of surfaces that are not open", () => {
@@ -347,13 +603,21 @@ describe("persistence", () => {
 
   it("keeps the frame's sizes and no chat flag", () => {
     s().setSizes("stage", { a: 1 })
-    expect(stored().frame).toEqual({ sizes: { stage: { a: 1 } }, chatHidden: false })
-    expect(parseStored(stored()).frame).toMatchObject({ sizes: { stage: { a: 1 } } })
+    expect(stored().frame).toEqual({
+      sizes: { stage: { a: 1 } },
+      chatHidden: false,
+    })
+    expect(parseStored(stored()).frame).toMatchObject({
+      sizes: { stage: { a: 1 } },
+    })
   })
 
   it("ignores a stored frame.chat from an old layout", () => {
-    const parsed = parseStored({ projects: {}, frame: { chat: false, sizes: { x: 1 } } })
-    expect(parsed.frame).toEqual({ sizes: { x: 1 }, chatHidden: false, mobileView: "editor" })
+    const parsed = parseStored({
+      projects: {},
+      frame: { chat: false, sizes: { x: 1 } },
+    })
+    expect(parsed.frame).toEqual({ ...DEFAULT_FRAME, sizes: { x: 1 } })
   })
 
   it("rejects malformed stored layouts", () => {
@@ -363,8 +627,20 @@ describe("persistence", () => {
         p2: 7,
       },
     })
-    expect(parsed.projects.p1.history.present.root).toBeNull()
-    expect(parsed.projects.p2.history.present.root).toBeNull()
+    expect(parsed.projects.p1.history.present.groups).toEqual([])
+    expect(parsed.projects.p2.history.present.groups).toEqual([])
+  })
+
+  it("folds a stored layout above the cap to three groups", () => {
+    const g = (d: TabDescriptor) => ({
+      tabs: [{ ref: refOf(d) }],
+      active: 0,
+      size: 25,
+    })
+    const parsed = parseStored({
+      projects: { p1: { layout: { groups: [g(A), g(B), g(C), g(net("d"))] } } },
+    })
+    expect(parsed.projects.p1.history.present.groups).toHaveLength(3)
   })
 
   it("deletes the old two-group key on load without migrating it", async () => {
@@ -438,93 +714,18 @@ describe("frame", () => {
     s().toggleChat()
     s().setSizes("shell", [25, 75])
     const written = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!)
-    expect(written.state.frame).toEqual({ sizes: { shell: [25, 75] }, chatHidden: false })
+    expect(written.state.frame).toEqual({
+      sizes: { shell: [25, 75] },
+      chatHidden: false,
+    })
   })
 
   it("drops junk when parsing a stored frame", () => {
     expect(parseFrame("junk")).toEqual({ sizes: {}, chatHidden: false })
-    expect(parseFrame({ chat: 0, sizes: null })).toEqual({ sizes: {}, chatHidden: false })
-  })
-})
-
-describe("open target", () => {
-  it("defaults to the pane last interacted with", () => {
-    s().open(A)
-    s().split(refOf(B), "p1", "right")
-    expect(panes()).toHaveLength(2)
-    s().touchPane(panes()[1].id)
-    s().open(C)
-    expect(keys(1)).toContain(refKey(refOf(C)))
-    s().touchPane(panes()[0].id)
-    s().open(run("d"))
-    expect(keys(0)).toContain(refKey(refOf(run("d"))))
-  })
-})
-
-describe("place", () => {
-  const ref = (d: TabDescriptor) => refOf(d)
-  it("an open-split drop is one undo step", () => {
-    s().open(A)
-    s().open(B)
-    const past = slice().history.past.length
-    s().place(C, {
-      op: "openSplit",
-      ref: ref(C),
-      paneId: panes()[0].id,
-      edge: "right",
+    expect(parseFrame({ chat: 0, sizes: null })).toEqual({
+      sizes: {},
+      chatHidden: false,
     })
-    expect(panes()).toHaveLength(2)
-    expect(keys(1)).toEqual([refKey(ref(C))])
-    expect(slice().history.past).toHaveLength(past + 1)
-    s().undo()
-    expect(panes()).toHaveLength(1)
-    expect(keys(0)).toEqual([refKey(ref(A)), refKey(ref(B))])
-  })
-  it("an open drop inserts at the index", () => {
-    s().open(A)
-    s().open(B)
-    s().place(C, { op: "open", ref: ref(C), paneId: panes()[0].id, index: 1 })
-    expect(keys(0)).toEqual([refKey(ref(A)), refKey(ref(C)), refKey(ref(B))])
-  })
-  it("opens the first tab on an empty stage", () => {
-    s().place(A, { op: "open", ref: ref(A), paneId: null, index: 0 })
-    expect(keys(0)).toEqual([refKey(ref(A))])
-  })
-  it("an open-gap drop adds a pane at the gap", () => {
-    s().open(A)
-    s().openBeside(B)
-    const split = (layout().root as { id: string }).id
-    s().place(C, { op: "openGap", ref: ref(C), splitId: split, index: 1 })
-    expect(panes().map((p) => p.tabs[0].ref.id)).toEqual([ref(A).id, ref(C).id, ref(B).id])
-  })
-})
-
-describe("openBeside", () => {
-  it("opens an empty stage", () => {
-    s().openBeside(A)
-    expect(keys(0)).toEqual([refKey(refOf(A))])
-  })
-  it("creates a pane to the right of the target", () => {
-    s().open(A)
-    s().openBeside(B)
-    expect(panes()).toHaveLength(2)
-    expect(keys(0)).toEqual([refKey(refOf(A))])
-    expect(keys(1)).toEqual([refKey(refOf(B))])
-  })
-  it("activates a surface that is already open", () => {
-    s().open(A)
-    s().open(B)
-    s().openBeside(A)
-    expect(panes()).toHaveLength(1)
-    expect(panes()[0].active).toBe(0)
-  })
-  it("opens a tab in the target pane at four panes", () => {
-    for (const p of ["1", "2", "3", "4"]) s().openBeside(net(p))
-    expect(panes()).toHaveLength(4)
-    s().openBeside(net("5"))
-    expect(panes()).toHaveLength(4)
-    expect(panes().flatMap((p) => p.tabs)).toHaveLength(5)
-    expect(keys(3)).toContain(refKey(refOf(net("5"))))
   })
 })
 

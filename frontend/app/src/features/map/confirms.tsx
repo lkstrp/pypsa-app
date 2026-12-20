@@ -3,7 +3,7 @@ import { useDeleteMap } from "@/lib/api/queries"
 import type { DialogRequest } from "@/lib/stores/dialogs"
 import { discardDraft } from "./doc"
 import { useLayoutStore } from "@/workspace"
-import { listPanes } from "@/workspace/layout/model"
+import { listTabs } from "@/workspace/layout/model"
 
 type DeleteRequest = Extract<DialogRequest, { kind: "delete-map" }>
 
@@ -29,9 +29,8 @@ export function DeleteMapConfirm({
           const store = useLayoutStore.getState()
           const slice = store.activeProjectId ? store.projects[store.activeProjectId] : undefined
           if (!slice) return
-          for (const pane of listPanes(slice.history.present))
-            for (const tab of pane.tabs)
-              if (tab.ref.kind === "map" && tab.ref.id === request.id) store.close(tab.ref)
+          for (const tab of listTabs(slice.history.present))
+            if (tab.ref.kind === "map" && tab.ref.id === request.id) store.close(tab.ref)
         })
       }
       onOpenChange={onOpenChange}
