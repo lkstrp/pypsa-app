@@ -1,7 +1,6 @@
 /**
- * On stage: a popover with a mini map of the layout and every open surface
- * listed under its pane. A click activates the surface and makes its pane the
- * target, which is how a small screen, showing one pane, switches panes.
+ * On stage: a popover, shown below md, listing every open surface under its
+ * pane. A click makes its pane the target, which is how a phone switches panes.
  */
 import type { ReactNode } from "react"
 import { Layers, Pin, X } from "lucide-react"
@@ -20,7 +19,6 @@ import { listPanes, type Pane, type Tab } from "@/workspace/layout/model"
 import { closeSurface } from "@/workspace/stage/close"
 import { resolveSurface } from "@/workspace/stage/surface"
 import { activateOnStage } from "./commands"
-import { LayoutMiniMap } from "./LayoutMiniMap"
 import { paneBoxes, paneTitles } from "./pane-title"
 
 function Row({
@@ -141,7 +139,6 @@ export function OnStage() {
             {surfaces === 1 ? "surface" : "surfaces"}
           </span>
         </div>
-        {layout && <LayoutMiniMap layout={layout} targetId={targetId} />}
         {panes.map((pane, i) => (
           <div key={pane.id} role="group" aria-label={`Pane ${i + 1}`} className="flex flex-col">
             <div className="px-3 pt-2 pb-0.5 text-xs text-muted-foreground">

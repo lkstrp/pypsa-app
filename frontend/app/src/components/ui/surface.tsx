@@ -7,13 +7,15 @@ import { cn } from "@/lib/utils"
 const surfaceVariants = cva("", {
   variants: {
     variant: {
-      round: "rounded-lg transition-shadow data-ringed:ring-2 data-ringed:ring-primary",
+      round: "rounded-lg transition-shadow data-ringed:ring-2 data-ringed:ring-ring",
       edges: "border-y border-transparent data-overflow:border-border",
       thumb: "rounded-sm border object-cover",
       drop: "rounded-sm border-2 border-dashed bg-popover",
       capture: "rounded-sm shadow-capture-dim",
       reference: "rounded-sm bg-muted hover:bg-accent",
       tray: "rounded-md bg-surface-low dark:data-[tone=ground]:bg-card",
+      chip: "rounded-full border border-border bg-card hover:not-aria-pressed:bg-accent aria-pressed:border-ring aria-pressed:bg-accent aria-pressed:text-accent-foreground",
+      row: "rounded-md hover:bg-accent",
       tile: "rounded-sm border border-transparent hover:not-aria-pressed:bg-list-item-hover aria-pressed:border-ring aria-pressed:bg-accent aria-pressed:text-accent-foreground",
     },
   },

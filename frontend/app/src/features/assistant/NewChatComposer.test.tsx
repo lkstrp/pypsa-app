@@ -2,7 +2,7 @@
  * The no-session composer creates the session on the first send and hands the
  * project id back to the parent.
  */
-import { act, screen, waitFor } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useEffect, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -424,10 +424,24 @@ describe("NewChatComposer hero", () => {
   it("shows the heading, a focused composer and the topic tiles", async () => {
     await renderComposer({ hero: true, onStarted: vi.fn() })
 
-    expect(screen.getByRole("heading", { name: "Where would you like to start?" })).toBeTruthy()
-    expect(screen.getByPlaceholderText(/ask/i)).toHaveFocus()
+    expect(screen.getByRole("heading", { name: "What do you want to model?" })).toBeTruthy()
+    expect(screen.getByPlaceholderText(/describe a question/i)).toHaveFocus()
     expect(await screen.findByRole("button", { name: "Alpha topic" })).toBeTruthy()
     expect(screen.queryByText("What should we look at?")).toBeNull()
+  })
+
+  it("shows one chip per topic and the footer under them", async () => {
+    const many = Array.from({ length: 14 }, (_, n) => ({
+      id: `t${n}`,
+      title: `Topic ${n}`,
+      question: `Question ${n}?`,
+    }))
+    http.route("/api/v1/agent/topics", many)
+    await renderComposer({ hero: true, footer: <p>the footer</p> })
+
+    const group = await screen.findByRole("group", { name: "Study topics" })
+    await waitFor(() => expect(within(group).getAllByRole("button")).toHaveLength(14))
+    expect(screen.getByText("the footer")).toBeTruthy()
   })
 
   it("holds a picked tile, focuses the composer and sends the topic with no text", async () => {
@@ -437,10 +451,10 @@ describe("NewChatComposer hero", () => {
     const send = screen.getByRole("button", { name: "Send" })
     expect(send).toBeDisabled()
     const alpha = await screen.findByRole("button", { name: "Alpha topic" })
-    screen.getByPlaceholderText(/ask/i).blur()
+    screen.getByPlaceholderText(/describe a question/i).blur()
     await userEvent.click(alpha)
     expect(alpha).toHaveAttribute("aria-pressed", "true")
-    expect(screen.getByPlaceholderText(/ask/i)).toHaveFocus()
+    expect(screen.getByPlaceholderText(/describe a question/i)).toHaveFocus()
     expect(send).toBeEnabled()
     await userEvent.click(send)
 
@@ -457,7 +471,7 @@ describe("NewChatComposer hero", () => {
     await userEvent.click(alpha)
     await userEvent.click(alpha)
     expect(alpha).toHaveAttribute("aria-pressed", "false")
-    await userEvent.type(screen.getByPlaceholderText(/ask/i), "Hello")
+    await userEvent.type(screen.getByPlaceholderText(/describe a question/i), "Hello")
     await userEvent.click(screen.getByRole("button", { name: "Send" }))
 
     await waitFor(() => expect(onStarted).toHaveBeenCalledWith(NEW_PROJECT))

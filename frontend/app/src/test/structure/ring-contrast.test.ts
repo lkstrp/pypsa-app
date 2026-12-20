@@ -47,11 +47,6 @@ function contrast(x: Rgb, y: Rgb): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-/** `fg` at `alpha` over `bg`, blended in linear light (how the issue's 1.66:1 was measured). */
-function composite(fg: Rgb, bg: Rgb, alpha: number): Rgb {
-  return fg.map((c, i) => alpha * c + (1 - alpha) * bg[i]) as Rgb
-}
-
 function block(scheme: keyof typeof SCHEMES): string {
   const m = SCHEMES[scheme].exec(CSS)
   if (!m) throw new Error(`${scheme} block missing from tokens.css`)
@@ -69,12 +64,9 @@ describe("focus ring contrast", () => {
     expect(ratio).toBeGreaterThanOrEqual(3)
   })
 
-  it("reproduces the measured light ratios: 1.66 at /50, 4.94 opaque", () => {
-    const css = block(":root")
-    const ring = oklchToLinear(token(css, "ring"))
-    const bg = oklchToLinear(token(css, "background"))
-    expect(contrast(composite(ring, bg, 0.5), bg)).toBeCloseTo(1.66, 1)
-    expect(contrast(ring, bg)).toBeCloseTo(4.94, 1)
+  it.each(Object.keys(SCHEMES))("%s --ground differs from --accent", (scheme) => {
+    const css = block(scheme as keyof typeof SCHEMES)
+    expect(token(css, "ground")).not.toBe(token(css, "accent"))
   })
 })
 

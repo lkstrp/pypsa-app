@@ -22,6 +22,7 @@ from pypsa_app.backend.models import User, UserRole
 from pypsa_app.backend.settings import SESSION_COOKIE_NAME
 from tests.support.fakes.redis import FakeRedis
 from tests.support.settings import settings_override
+from tests.support.users import seed_user
 
 
 def _store_over(fake: Any) -> SessionStore:
@@ -51,15 +52,6 @@ def migrated_db(tmp_path) -> None:
         mode="server", infra={"database_url": f"sqlite:///{tmp_path}/test.db"}
     )
     run_migrations()
-
-
-def _make_user(username: str, role: UserRole) -> "UUID":  # noqa: F821
-    with new_session() as s:
-        user = User(username=username, role=role)
-        s.add(user)
-        s.commit()
-        s.refresh(user)
-        return user.id
 
 
 # --- SessionStore.touch half-life rule --------------------------------------
@@ -149,7 +141,7 @@ def test_delete_session_prunes_the_user_index(redis_client) -> None:
 
 
 def test_authenticated_request_slides_expiry(migrated_db, fake_session_store) -> None:
-    uid = _make_user("alice", UserRole.MEMBER)
+    uid = seed_user(username="alice", role=UserRole.MEMBER)
     session_id = fake_session_store.create_session(uid)
     fake_session_store.set_ttl(session_id, 10)  # well under the half-life
 
@@ -164,7 +156,7 @@ def test_authenticated_request_slides_expiry(migrated_db, fake_session_store) ->
 def test_authenticated_request_does_not_slide_a_fresh_session(
     migrated_db, fake_session_store
 ) -> None:
-    uid = _make_user("alice", UserRole.MEMBER)
+    uid = seed_user(username="alice", role=UserRole.MEMBER)
     session_id = fake_session_store.create_session(uid)  # starts at full TTL
 
     with new_session() as db:
@@ -176,7 +168,7 @@ def test_authenticated_request_does_not_slide_a_fresh_session(
 def test_role_change_is_visible_on_the_next_request(
     migrated_db, fake_session_store
 ) -> None:
-    uid = _make_user("bob", UserRole.MEMBER)
+    uid = seed_user(username="bob", role=UserRole.MEMBER)
     session_id = fake_session_store.create_session(uid)
 
     with new_session() as db:
@@ -214,7 +206,7 @@ def test_unknown_session_id_is_signed_out(migrated_db, fake_session_store) -> No
 def test_auth_off_resolves_the_system_user_whatever_the_id(tmp_path) -> None:
     settings_override(mode="local", app={"data_dir": str(tmp_path)})
     run_migrations()
-    system = _make_user("system", UserRole.ADMIN)
+    system = seed_user(username="system", role=UserRole.ADMIN)
     with new_session() as db:
         for session_id in (None, "junk"):
             resolved = authenticate.resolve_current_user(db, session_id)
@@ -228,7 +220,7 @@ def test_dependency_caches_the_id_and_rereads_the_row(
     """The middleware resolves first and closes its db; the route dep resolves
     again with its own. The route must get a live row from its own session, not
     the detached one the middleware left behind."""
-    uid = _make_user("carol", UserRole.MEMBER)
+    uid = seed_user(username="carol", role=UserRole.MEMBER)
     session_id = fake_session_store.create_session(uid)
     seen: list[User | None] = []
     states: list[object] = []

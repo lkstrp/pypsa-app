@@ -11,7 +11,7 @@ export function LayersDrawer() {
   // The drawer hosts the add-layer picker while it is mounted.
   useRegisterLayersView(desc.mapId)
 
-  // Only an Escape from inside this pane closes the drawer, and it claims the key so a flyout stays open.
+  // Only an Escape from inside this pane closes the drawer, and it claims the key so nothing else handles it.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || picker) return

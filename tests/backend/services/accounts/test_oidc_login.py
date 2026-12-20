@@ -3,7 +3,6 @@
 import json
 from collections.abc import Iterator
 from typing import Any
-from uuid import UUID
 
 import httpx
 import pytest
@@ -18,7 +17,7 @@ from pypsa_app.backend.auth.oidc import OIDCError
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ErrorCode
 from pypsa_app.backend.migrations import run_migrations
-from pypsa_app.backend.models import FederatedIdentity, User, UserStatus
+from pypsa_app.backend.models import UserStatus
 from pypsa_app.backend.services.accounts import oidc_login
 from pypsa_app.backend.services.accounts.auth import (
     AccountDisabledError,
@@ -40,6 +39,7 @@ from tests.support.oidc import mock_jwks as _mock_jwks
 from tests.support.oidc import mock_token as _mock_token
 from tests.support.oidc import sign as _sign
 from tests.support.settings import settings_override
+from tests.support.users import add_user
 
 SUBJECT = "user-123"
 EMAIL = "user@example.com"
@@ -65,22 +65,6 @@ def db(tmp_path) -> Iterator[Session]:
     run_migrations()
     with new_session() as session:
         yield session
-
-
-def _seed_user(
-    db: Session,
-    *,
-    email: str | None = EMAIL,
-    status: UserStatus = UserStatus.ACTIVE,
-    subject: str | None = None,
-) -> UUID:
-    user = User(username="alice", email=email, password_hash=None, status=status)
-    db.add(user)
-    db.flush()
-    if subject is not None:
-        db.add(FederatedIdentity(user_id=user.id, issuer=ISSUER, subject=subject))
-    db.commit()
-    return user.id
 
 
 def _begin(next_path: str = "/projects") -> str:
@@ -134,7 +118,7 @@ def test_complete_login_returns_the_linked_user_and_next_path(
     db: Session, fake_session_store: FakeSessionStore, rsa_key: Any
 ) -> None:
     _mock_discovery()
-    user_id = _seed_user(db, subject=SUBJECT)
+    user_id = add_user(db, username="alice", email=EMAIL, identity=(ISSUER, SUBJECT)).id
     state = _begin("/projects")
     _arm_idp(fake_session_store, state, rsa_key)
 
@@ -169,12 +153,24 @@ def test_complete_login_refuses_with_a_coded_error_and_opens_no_session(
     if setup == "jit_off":
         settings_override(auth={"oidc_jit_enabled": False})
     elif setup == "conflict":
-        _seed_user(db)
+        add_user(db, username="alice", email=EMAIL).id
         claims["sub"] = "someone-else"
     elif setup == "pending":
-        _seed_user(db, subject=SUBJECT, status=UserStatus.PENDING)
+        add_user(
+            db,
+            username="alice",
+            email=EMAIL,
+            identity=(ISSUER, SUBJECT),
+            status=UserStatus.PENDING,
+        ).id
     else:
-        _seed_user(db, subject=SUBJECT, status=UserStatus.DISABLED)
+        add_user(
+            db,
+            username="alice",
+            email=EMAIL,
+            identity=(ISSUER, SUBJECT),
+            status=UserStatus.DISABLED,
+        ).id
     state = _begin()
     _arm_idp(fake_session_store, state, rsa_key, **claims)
 

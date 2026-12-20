@@ -1,4 +1,4 @@
-/** Journey 3: the Library flyout and its target light, an entry dragged onto a pane edge, a run opened beside from the command bar, On stage, resize, link reopen in a second browser, undo, and legacy link normalising. */
+/** Journey 3: the Library tab opened from the palette, an entry dragged onto a pane edge, a run opened beside from the command bar, resize, link reopen in a second browser, undo, and legacy link normalising. */
 import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 
@@ -52,42 +52,37 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
     (response) => response.url().includes("maplibre-gl-worker") && response.ok(),
   )
 
-  // An empty stage shows Home. Opening the network from the Library flyout fills it.
+  // An empty stage shows Home. The palette's Library command opens the Library as a tab.
   await expect(page.locator("[data-empty-stage]")).toBeVisible()
-  await page
-    .getByRole("navigation", { name: "Rail" })
-    .getByRole("button", { name: "Library" })
-    .click()
-  const flyout = page.getByRole("complementary", { name: "Library flyout" })
-  await expect(flyout).toBeVisible()
-  // Pills carry the kind id, not the URL token.
-  await flyout.getByRole("button", { name: network.name }).click()
+  await page.getByRole("button", { name: "Type a command or search…" }).click()
+  await page.getByPlaceholder("Search commands…").fill("Library")
+  await page.getByRole("option", { name: "Library" }).click()
+  const library = page.locator('[data-pill^="library:"]')
+  await expect(library).toBeVisible()
+  // Pills carry the kind id, not the URL token. A click opens the row in the focused pane.
+  await page.getByRole("button", { name: network.name }).click()
   await expect(page.locator('[data-pill^="network:"]')).toBeVisible()
   await expect(page.locator("[data-pane]")).toHaveCount(1)
-  // While the flyout is open the pane that would take the next surface is lit.
-  await expect(page.locator("[data-pane][data-target]")).toBeVisible()
   await expect.poll(() => hashOf(page)).toMatch(/^#v1\//)
 
-  // Drag the map row from the flyout onto the right edge of the pane body: the flyout
-  // collapses to a strip for the drag and the pane splits on drop.
+  // Back on the Library tab, drag the map row onto the right edge of the pane body: the pane splits on drop.
   // pragmatic-drag-and-drop needs real pointer input, so the drag is stepped by hand.
-  const row = flyout.getByRole("button", { name: mapName })
+  await library.click()
+  const row = page.getByRole("button", { name: mapName })
   const body = page.locator("[data-pane-drop]")
   const from = (await row.boundingBox())!
   const to = (await body.boundingBox())!
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
   await page.mouse.down()
   await page.mouse.move(from.x + from.width / 2 + 20, from.y + from.height / 2, { steps: 5 })
-  await expect(flyout).toHaveAttribute("data-collapsed", "true")
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 })
   await page.mouse.move(to.x + to.width * 0.95, to.y + to.height / 2, { steps: 10 })
   await expect(page.locator('[data-drop-region="right"]')).toBeVisible()
   await page.mouse.up()
 
   await expect(page.locator("[data-pane]")).toHaveCount(2)
-  await expect.poll(async () => (await panes(page)).map((p) => p.length)).toEqual([1, 1])
+  await expect.poll(async () => (await panes(page)).map((p) => p.length)).toEqual([2, 1])
   await expect.poll(() => hashOf(page)).toMatch(/^#v1\/h\(/)
-  await expect(flyout).toBeHidden()
   await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
   expect((await workerScript).headers()["content-type"]).toContain("text/javascript")
 
@@ -99,11 +94,6 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
   await expect(page.locator('[data-pill^="run:"]')).toBeVisible()
   await expect(page.locator("[data-pane]")).toHaveCount(3)
 
-  // On stage lists the three open surfaces. A row's close button shows only on hover or focus.
-  await page.getByRole("button", { name: "On stage" }).click()
-  const onStage = page.getByRole("dialog").or(page.locator('[data-slot="popover-content"]'))
-  await expect(onStage.getByRole("button", { name: /^Close /, includeHidden: true })).toHaveCount(3)
-  await page.keyboard.press("Escape")
   const split = hashOf(page)
 
   // Resize: the address holds still while the handle is held, and follows once released.
@@ -123,7 +113,9 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
 
   // The same address in a second browser (no storage carried over) shows the same panes and tabs.
   const state = await page.context().storageState()
-  const second = await browser.newContext({ storageState: { cookies: state.cookies, origins: [] } })
+  const second = await browser.newContext({
+    storageState: { cookies: state.cookies, origins: [] },
+  })
   try {
     const other = await second.newPage()
     await other.goto(page.url())
@@ -134,7 +126,7 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
   }
 
   // Cmd+Z returns the layout from before the resize. No text field has focus.
-  // A click on the stage's corner would land on the sidebar rail, which overlaps it.
+  // A click on the stage's corner would land on a surface.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.keyboard.press("ControlOrMeta+z")
   await expect.poll(() => hashOf(page)).toBe(split)

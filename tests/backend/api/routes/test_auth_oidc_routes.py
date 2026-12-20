@@ -50,6 +50,7 @@ from tests.support.oidc import mock_jwks as _mock_jwks
 from tests.support.oidc import mock_token as _mock_token
 from tests.support.oidc import sign as _sign
 from tests.support.settings import merged, settings_override
+from tests.support.users import seed_user
 
 DEFAULT_SUBJECT = "user-123"
 DEFAULT_EMAIL = "user@example.com"
@@ -97,32 +98,6 @@ def build_app(
         return app
 
     return _make
-
-
-def _seed_user(
-    username: str,
-    *,
-    email: str | None,
-    role: UserRole = UserRole.MEMBER,
-    status: UserStatus = UserStatus.ACTIVE,
-    subject: str | None = None,
-) -> UUID:
-    """A user, optionally pre-linked to `subject` at ISSUER via a FederatedIdentity."""
-    with new_session() as s:
-        user = User(
-            username=username,
-            email=email,
-            password_hash=None,
-            role=role,
-            status=status,
-        )
-        s.add(user)
-        s.flush()
-        if subject is not None:
-            s.add(FederatedIdentity(user_id=user.id, issuer=ISSUER, subject=subject))
-        s.commit()
-        s.refresh(user)
-        return user.id
 
 
 def _user_count() -> int:
@@ -231,7 +206,7 @@ def test_full_callback_signs_in_returning_user(
     _mock_discovery()
     _mock_jwks(jwks)
     app = build_app()
-    _seed_user("alice", email=DEFAULT_EMAIL, subject=DEFAULT_SUBJECT)
+    seed_user(username="alice", email=DEFAULT_EMAIL, identity=(ISSUER, DEFAULT_SUBJECT))
 
     client = TestClient(app)
     state = _login_and_get_state(client)
@@ -257,11 +232,11 @@ def test_callback_for_a_disabled_user_redirects_with_account_disabled(
     _mock_discovery()
     _mock_jwks(jwks)
     app = build_app()
-    _seed_user(
-        "alice",
+    seed_user(
+        username="alice",
         email=DEFAULT_EMAIL,
         status=UserStatus.DISABLED,
-        subject=DEFAULT_SUBJECT,
+        identity=(ISSUER, DEFAULT_SUBJECT),
     )
 
     client = TestClient(app)
@@ -351,7 +326,7 @@ def test_email_conflict_redirects_error_email_conflict_and_creates_no_user(
     _mock_discovery()
     _mock_jwks(jwks)
     app = build_app()
-    _seed_user("taken", email=DEFAULT_EMAIL, role=UserRole.MEMBER)
+    seed_user(username="taken", email=DEFAULT_EMAIL, role=UserRole.MEMBER)
     before = _user_count()
 
     client = TestClient(app)
@@ -401,7 +376,7 @@ def test_linked_identity_with_unverified_email_still_signs_in(
     _mock_discovery()
     _mock_jwks(jwks)
     app = build_app()
-    _seed_user("alice", email=DEFAULT_EMAIL, subject=DEFAULT_SUBJECT)
+    seed_user(username="alice", email=DEFAULT_EMAIL, identity=(ISSUER, DEFAULT_SUBJECT))
 
     client = TestClient(app)
     state = _login_and_get_state(client)
@@ -423,7 +398,7 @@ def test_jit_provisioning_lowercases_the_idp_email(
     _mock_discovery()
     _mock_jwks(jwks)
     app = build_app()
-    _seed_user("taken", email=DEFAULT_EMAIL, role=UserRole.MEMBER)
+    seed_user(username="taken", email=DEFAULT_EMAIL, role=UserRole.MEMBER)
 
     client = TestClient(app)
     state = _login_and_get_state(client)
@@ -449,7 +424,7 @@ def test_jit_provisioning_conflicts_with_a_mixed_case_stored_email(
     _mock_discovery()
     _mock_jwks(jwks)
     app = build_app()
-    _seed_user("taken", email=DEFAULT_EMAIL.upper(), role=UserRole.MEMBER)
+    seed_user(username="taken", email=DEFAULT_EMAIL.upper(), role=UserRole.MEMBER)
 
     client = TestClient(app)
     state = _login_and_get_state(client)
@@ -553,8 +528,11 @@ def test_absolute_next_url_is_ignored(
     _mock_discovery()
     _mock_jwks(jwks)
     app = build_app()
-    _seed_user(
-        "alice", email=DEFAULT_EMAIL, role=UserRole.MEMBER, subject=DEFAULT_SUBJECT
+    seed_user(
+        username="alice",
+        email=DEFAULT_EMAIL,
+        role=UserRole.MEMBER,
+        identity=(ISSUER, DEFAULT_SUBJECT),
     )
 
     client = TestClient(app)
@@ -575,11 +553,11 @@ def test_identity_keyed_on_issuer_subject_survives_changed_email(
     _mock_discovery()
     _mock_jwks(jwks)
     app = build_app()
-    user_id = _seed_user(
-        "alice",
+    user_id = seed_user(
+        username="alice",
         email="original@example.com",
         role=UserRole.MEMBER,
-        subject=DEFAULT_SUBJECT,
+        identity=(ISSUER, DEFAULT_SUBJECT),
     )
 
     client = TestClient(app)

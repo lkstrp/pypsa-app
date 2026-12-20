@@ -1,8 +1,8 @@
 import type { ReactNode } from "react"
 import { Separator } from "@/components/ui/separator"
 
-/** The muted hint under a flyout's list, set off by a separator. */
-export function FlyoutHint({ children }: { children: ReactNode }) {
+/** The muted hint under a panel's list, set off by a separator. */
+export function PanelHint({ children }: { children: ReactNode }) {
   return (
     <>
       <Separator />

@@ -54,18 +54,10 @@
 /* Sets --tw-shadow so a focus or invalid ring composes with it, not replaces it. */
 @utility shadow-composer {
   --tw-shadow:
-    0 8px 26px rgb(0 0 0 / 0.12), 0 0 0 1px color-mix(in oklab, var(--primary) 35%, transparent);
+    0 8px 26px rgb(0 0 0 / 0.12), 0 0 0 3px color-mix(in oklab, var(--primary) 7%, transparent);
   box-shadow:
     var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow),
     var(--tw-ring-shadow), var(--tw-shadow);
-}
-@utility shadow-tab-active {
-  box-shadow: inset 0 1px 0 0 var(--primary);
-}
-@utility shadow-tab-unseen {
-  box-shadow:
-    inset 0 1px 0 0 var(--warning),
-    inset 0 0 12px 0 color-mix(in oklab, var(--warning) 30%, transparent);
 }
 
 /* Viewport- and percentage-based sizes with no home on the spacing scale, kept
@@ -871,19 +863,13 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   scrollbar-color: var(--border) transparent;
 }
 
-/* The On stage mini map's pane boxes, the target pane tinted and outlined. */
-[data-mini-pane] {
-  border-radius: 5px;
-  background: color-mix(in oklch, var(--foreground) 12%, transparent);
-}
-[data-mini-pane][data-target] {
-  background: color-mix(in oklch, var(--primary) 22%, transparent);
-  outline: 1.5px solid var(--primary);
-}
-
 /* The About section: a 150px label column, rows 30px apart. */
 [data-slot="settings-about"] {
   display: grid;
   grid-template-columns: 150px 1fr;
   row-gap: 10px;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--foreground) 14%, transparent);
 }

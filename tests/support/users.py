@@ -8,8 +8,10 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from pypsa_app.backend.api.deps import get_current_user_optional
+from pypsa_app.backend.auth.password import hash_password
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
+    FederatedIdentity,
     Project,
     ProjectMember,
     ProjectRole,
@@ -24,21 +26,60 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 
+GOOD_PASSWORD = "correct-horse"
+
+
 def add_user(
     db: Session,
     *,
+    username: str | None = None,
     role: UserRole = UserRole.MEMBER,
     status: UserStatus = UserStatus.ACTIVE,
     email: str | None = None,
+    password: str | None = None,
+    identity: tuple[str, str] | None = None,
 ) -> User:
-    """A committed user with a unique username, active by default."""
+    """A committed user with a unique username, active by default.
+
+    ``password`` is hashed when given. ``identity`` is an ``(issuer, subject)`` pair.
+    """
     user = User(
-        username=f"u-{uuid.uuid4().hex[:8]}", role=role, status=status, email=email
+        username=username or f"u-{uuid.uuid4().hex[:8]}",
+        role=role,
+        status=status,
+        email=email,
+        password_hash=hash_password(password) if password is not None else None,
     )
     db.add(user)
+    if identity is not None:
+        db.flush()
+        issuer, subject = identity
+        db.add(FederatedIdentity(user_id=user.id, issuer=issuer, subject=subject))
     db.commit()
     db.refresh(user)
     return user
+
+
+def seed_user(
+    *,
+    username: str | None = None,
+    role: UserRole = UserRole.MEMBER,
+    status: UserStatus = UserStatus.ACTIVE,
+    email: str | None = None,
+    password: str | None = None,
+    identity: tuple[str, str] | None = None,
+) -> uuid.UUID:
+    """``add_user`` in its own session, for tests that hold none; returns the id."""
+    with new_session() as session:
+        return add_user(
+            session,
+            username=username,
+            role=role,
+            status=status,
+            email=email,
+            password=password,
+            identity=identity,
+        ).id
 
 
 def authenticate_as(app: FastAPI, user: User) -> None:

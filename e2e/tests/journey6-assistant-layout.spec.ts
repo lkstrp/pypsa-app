@@ -80,12 +80,10 @@ test("a turn rearranges the stage, undo restores it, a reload applies nothing", 
 
   await page.goto(`/projects/${projectId}`)
   await expect(page.locator("[data-empty-stage]")).toBeVisible()
-  await page
-    .getByRole("navigation", { name: "Rail" })
-    .getByRole("button", { name: "Library" })
-    .click()
-  const flyout = page.getByRole("complementary", { name: "Library flyout" })
-  await flyout.getByRole("button", { name: mapName }).click()
+  await page.getByRole("button", { name: "Type a command or search…" }).click()
+  await page.getByPlaceholder("Search commands…").fill("Library")
+  await page.getByRole("option", { name: "Library" }).click()
+  await page.getByRole("button", { name: mapName }).click()
   await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
   await expect(page.locator("[data-pane]")).toHaveCount(1)
   await page.keyboard.press("Escape")

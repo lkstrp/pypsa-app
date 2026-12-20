@@ -139,11 +139,11 @@ To send traces to a receiver that requires a bearer token (the console's
 
 #### Feedback
 
-**Send feedback** on the rail (and in the account menu on small screens) relays a report (kind, comment, optional contact, up to three
+**Send feedback** in the account menu relays a report (kind, comment, optional contact, up to three
 screenshots) through the app to the console route named by `PYPSA_APP_INFRA_FEEDBACK_SINK`. Nothing leaves the
 machine until the user presses Send. Local mode defaults `PYPSA_APP_INFRA_FEEDBACK_SINK` to the public feedback
 endpoint at `https://feedback.pypsa.org/api/feedback`. Server mode has no default and sends nothing until an
-operator sets it. An empty value turns feedback off in either mode and hides the rail item.
+operator sets it. An empty value turns feedback off in either mode and hides the menu item.
 
 The assistant can also draft a report as a card in the thread, and the report goes out only when the user clicks Send.
 

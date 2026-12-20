@@ -1,7 +1,5 @@
 """Agent session and message persistence."""
 
-import uuid
-
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.models import (
@@ -11,20 +9,8 @@ from pypsa_app.backend.models import (
     ProjectMember,
     ProjectRole,
     User,
-    UserRole,
-    UserStatus,
 )
-
-
-def add_user(
-    db: Session,
-    role: UserRole = UserRole.MEMBER,
-    status: UserStatus = UserStatus.ACTIVE,
-) -> User:
-    user = User(username=f"u-{uuid.uuid4().hex[:8]}", role=role, status=status)
-    db.add(user)
-    db.commit()
-    return user
+from tests.support.users import add_user
 
 
 def add_project(db: Session, owner: User) -> Project:

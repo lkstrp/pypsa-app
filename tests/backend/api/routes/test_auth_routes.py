@@ -8,7 +8,6 @@ fake_session_store standing in for Redis.
 import threading
 import time
 from collections.abc import Callable
-from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
@@ -23,22 +22,21 @@ from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.admin import router as admin_router
 from pypsa_app.backend.api.routes.auth import router as auth_router
 from pypsa_app.backend.api.routes.version import router as version_router
-from pypsa_app.backend.auth.password import hash_password
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.filehost.listener import configured_origin
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.migrations import run_migrations
-from pypsa_app.backend.models import FederatedIdentity, User, UserRole, UserStatus
+from pypsa_app.backend.models import User, UserRole, UserStatus
 from pypsa_app.backend.schemas.auth import SetupRequest
 from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.accounts import auth as auth_service
 from pypsa_app.backend.settings import API_V1_PREFIX, SESSION_COOKIE_NAME, Settings
 from tests.support.mail import FakeSmtp
 from tests.support.settings import merged, settings_override
+from tests.support.users import GOOD_PASSWORD, seed_user
 from tests.support.worker import IdleWorker
 
-GOOD_PASSWORD = "correct-horse"
 # oidc_only needs a complete OIDC configuration to parse.
 _OIDC = {
     "auth": {
@@ -83,28 +81,6 @@ def build_app(
     return _make
 
 
-def _seed_user(
-    username: str,
-    *,
-    password: str | None = GOOD_PASSWORD,
-    role: UserRole = UserRole.MEMBER,
-    status: UserStatus = UserStatus.ACTIVE,
-    email: str | None = None,
-) -> UUID:
-    with new_session() as s:
-        user = User(
-            username=username,
-            email=email,
-            password_hash=hash_password(password) if password else None,
-            role=role,
-            status=status,
-        )
-        s.add(user)
-        s.commit()
-        s.refresh(user)
-        return user.id
-
-
 # --- setup ------------------------------------------------------------------
 
 
@@ -134,7 +110,7 @@ def test_setup_conflicts_once_a_user_exists(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app()
-    _seed_user("someone")
+    seed_user(username="someone", password=GOOD_PASSWORD)
 
     res = TestClient(app).post(
         "/auth/setup",
@@ -160,7 +136,7 @@ def test_setup_conflicts_for_a_signed_in_caller(
 ) -> None:
     """The login rate limit reads the optional user before setup takes the lock."""
     app = build_app()
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
     client = TestClient(app)
 
     login = client.post(
@@ -176,7 +152,7 @@ def test_closed_setup_does_not_wait_on_a_writer(
 ) -> None:
     """A closed setup answers 409 without queueing behind SQLite's write lock."""
     app = build_app()
-    _seed_user("someone")
+    seed_user(username="someone", password=GOOD_PASSWORD)
     holder = new_session()
     try:
         if holder.get_bind().dialect.name != "sqlite":
@@ -199,7 +175,7 @@ def test_setup_ignores_the_passwordless_system_user(
 ) -> None:
     """A DB that once ran local mode must still reach first-run setup."""
     app = build_app()
-    _seed_user("system", password=None, role=UserRole.ADMIN)
+    seed_user(username="system", password=None, role=UserRole.ADMIN)
 
     with TestClient(app) as client:
         version = client.get("/version/")
@@ -218,22 +194,16 @@ def test_setup_ignores_the_passwordless_system_user(
     assert res.json()["role"] == "admin"
 
 
-def _link_identity(user_id: UUID, subject: str) -> None:
-    with new_session() as s:
-        s.add(
-            FederatedIdentity(
-                user_id=user_id, issuer="https://idp.example.com", subject=subject
-            )
-        )
-        s.commit()
-
-
 def test_setup_conflicts_once_a_federated_admin_exists(
     build_app: Callable[..., FastAPI],
 ) -> None:
     """An admin who signs in through the identity provider closes setup."""
     app = build_app()
-    _link_identity(_seed_user("oidc-admin", password=None, role=UserRole.ADMIN), "a")
+    seed_user(
+        username="oidc-admin",
+        role=UserRole.ADMIN,
+        identity=("https://idp.example.com", "a"),
+    )
 
     with TestClient(app) as client:
         version = client.get("/version/")
@@ -256,8 +226,10 @@ def test_setup_stays_open_with_only_pending_federated_members(
 ) -> None:
     """Pending OIDC members need a first admin to approve them."""
     app = build_app()
-    _link_identity(
-        _seed_user("oidc-member", password=None, status=UserStatus.PENDING), "m"
+    seed_user(
+        username="oidc-member",
+        status=UserStatus.PENDING,
+        identity=("https://idp.example.com", "m"),
     )
 
     res = TestClient(app).post(
@@ -440,7 +412,7 @@ def test_login_tier_429s_before_password_verification(
     app.state.rate_limiter = build_rate_limiter(
         settings_module.settings.infra, storage=MemoryStorage()
     )
-    _seed_user("victim")
+    seed_user(username="victim", password=GOOD_PASSWORD)
 
     client = TestClient(app)
     body = {"identifier": "victim", "password": "wrong-password"}
@@ -455,7 +427,7 @@ def test_register_duplicate_username_is_409(
     app = build_app(
         auth={"registration_enabled": True, "registration_verify_email": False}
     )
-    _seed_user("taken", email="taken@example.com")
+    seed_user(username="taken", email="taken@example.com", password=GOOD_PASSWORD)
 
     res = TestClient(app).post(
         "/auth/register",
@@ -490,7 +462,7 @@ def test_register_mixed_case_email_collides_with_a_lowercase_user(
     app = build_app(
         auth={"registration_enabled": True, "registration_verify_email": False}
     )
-    _seed_user("taken", email="dup@example.com")
+    seed_user(username="taken", email="dup@example.com", password=GOOD_PASSWORD)
 
     res = TestClient(app).post(
         "/auth/register",
@@ -524,7 +496,7 @@ def test_register_duplicate_email_is_409(build_app: Callable[..., FastAPI]) -> N
     app = build_app(
         auth={"registration_enabled": True, "registration_verify_email": False}
     )
-    _seed_user("taken", email="dup@example.com")
+    seed_user(username="taken", email="dup@example.com", password=GOOD_PASSWORD)
 
     res = TestClient(app).post(
         "/auth/register",
@@ -550,8 +522,15 @@ def test_register_notifies_admins_with_string_emails(
             "smtp_host": "smtp.example.com",
         }
     )
-    _seed_user("boss", role=UserRole.ADMIN, email="boss@example.com")
-    _seed_user("mute-admin", role=UserRole.ADMIN, email=None)
+    seed_user(
+        username="boss",
+        role=UserRole.ADMIN,
+        email="boss@example.com",
+        password=GOOD_PASSWORD,
+    )
+    seed_user(
+        username="mute-admin", role=UserRole.ADMIN, email=None, password=GOOD_PASSWORD
+    )
 
     res = TestClient(app).post(
         "/auth/register",
@@ -643,7 +622,7 @@ def test_register_existing_email_gets_the_same_body_and_a_notice(
     build_app: Callable[..., FastAPI], smtp: FakeSmtp
 ) -> None:
     client = TestClient(_verifying_app(build_app))
-    _seed_user("owner", email="n@example.com")
+    seed_user(username="owner", email="n@example.com", password=GOOD_PASSWORD)
 
     res = client.post("/auth/register", json=_SIGNUP)
 
@@ -659,7 +638,7 @@ def test_register_with_verification_taken_username_is_409(
     build_app: Callable[..., FastAPI], smtp: FakeSmtp
 ) -> None:
     client = TestClient(_verifying_app(build_app))
-    _seed_user("newbie", email="other@example.com")
+    seed_user(username="newbie", email="other@example.com", password=GOOD_PASSWORD)
 
     assert client.post("/auth/register", json=_SIGNUP).status_code == 409
 
@@ -679,7 +658,12 @@ def test_verify_creates_the_user(
     client = TestClient(
         _verifying_app(build_app, auth={"registration_approval": approval})
     )
-    _seed_user("boss", role=UserRole.ADMIN, email="boss@example.com")
+    seed_user(
+        username="boss",
+        role=UserRole.ADMIN,
+        email="boss@example.com",
+        password=GOOD_PASSWORD,
+    )
     client.post("/auth/register", json=_SIGNUP)
     token = smtp.deliver_token()
     smtp.sent.clear()
@@ -747,7 +731,7 @@ def test_verify_conflict_is_409(
 ) -> None:
     client = TestClient(_verifying_app(build_app))
     client.post("/auth/register", json=_SIGNUP)
-    _seed_user("newbie", email="else@example.com")
+    seed_user(username="newbie", email="else@example.com", password=GOOD_PASSWORD)
 
     res = client.post(
         "/auth/verify", json={"token": smtp.deliver_token(), "password": GOOD_PASSWORD}
@@ -829,7 +813,7 @@ def test_verification_routes_are_rate_limited(
 
 def test_login_by_username(build_app: Callable[..., FastAPI]) -> None:
     app = build_app()
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     res = TestClient(app).post(
         "/auth/login", json={"identifier": "alice", "password": GOOD_PASSWORD}
@@ -845,7 +829,7 @@ def test_login_sets_a_session_cookie_without_max_age(
 ) -> None:
     """No Max-Age/Expires: it is a session cookie, Redis TTL is the authority."""
     app = build_app()
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     res = TestClient(app).post(
         "/auth/login", json={"identifier": "alice", "password": GOOD_PASSWORD}
@@ -860,7 +844,7 @@ def test_login_sets_a_session_cookie_without_max_age(
 
 def test_login_by_mixed_case_email(build_app: Callable[..., FastAPI]) -> None:
     app = build_app()
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     res = TestClient(app).post(
         "/auth/login",
@@ -873,7 +857,7 @@ def test_login_by_mixed_case_email(build_app: Callable[..., FastAPI]) -> None:
 
 def test_login_by_email(build_app: Callable[..., FastAPI]) -> None:
     app = build_app()
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     res = TestClient(app).post(
         "/auth/login",
@@ -888,7 +872,7 @@ def test_wrong_password_and_missing_user_are_identical_401(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app()
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
     client = TestClient(app)
 
     wrong_pw = client.post(
@@ -908,7 +892,12 @@ def test_pending_user_with_correct_creds_is_403_pending(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app()
-    _seed_user("waiter", status=UserStatus.PENDING, email="w@example.com")
+    seed_user(
+        username="waiter",
+        status=UserStatus.PENDING,
+        email="w@example.com",
+        password=GOOD_PASSWORD,
+    )
 
     res = TestClient(app).post(
         "/auth/login", json={"identifier": "waiter", "password": GOOD_PASSWORD}
@@ -926,7 +915,12 @@ def test_pending_user_with_wrong_creds_is_401(
 ) -> None:
     """Wrong credentials never reveal that the account is merely pending."""
     app = build_app()
-    _seed_user("waiter", status=UserStatus.PENDING, email="w@example.com")
+    seed_user(
+        username="waiter",
+        status=UserStatus.PENDING,
+        email="w@example.com",
+        password=GOOD_PASSWORD,
+    )
 
     res = TestClient(app).post(
         "/auth/login", json={"identifier": "waiter", "password": "nope"}
@@ -939,7 +933,12 @@ def test_disabled_user_with_correct_creds_is_403_disabled(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app()
-    _seed_user("outcast", status=UserStatus.DISABLED, email="o@example.com")
+    seed_user(
+        username="outcast",
+        status=UserStatus.DISABLED,
+        email="o@example.com",
+        password=GOOD_PASSWORD,
+    )
 
     res = TestClient(app).post(
         "/auth/login", json={"identifier": "outcast", "password": GOOD_PASSWORD}
@@ -957,7 +956,12 @@ def test_disabled_user_with_wrong_creds_is_401(
 ) -> None:
     """Wrong credentials never reveal that the account is disabled."""
     app = build_app()
-    _seed_user("outcast", status=UserStatus.DISABLED, email="o@example.com")
+    seed_user(
+        username="outcast",
+        status=UserStatus.DISABLED,
+        email="o@example.com",
+        password=GOOD_PASSWORD,
+    )
 
     res = TestClient(app).post(
         "/auth/login", json={"identifier": "outcast", "password": "nope"}
@@ -971,7 +975,7 @@ def test_disabled_user_with_wrong_creds_is_401(
 
 def test_logout_clears_the_session(build_app: Callable[..., FastAPI]) -> None:
     app = build_app()
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     with TestClient(app) as client:
         client.post(
@@ -1016,7 +1020,9 @@ def test_me_for_a_session_whose_user_was_disabled_since_is_403(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app()
-    user_id = _seed_user("alice", email="alice@example.com")
+    user_id = seed_user(
+        username="alice", email="alice@example.com", password=GOOD_PASSWORD
+    )
 
     with TestClient(app) as client:
         client.post(
@@ -1070,7 +1076,7 @@ def test_a_bearer_header_does_not_displace_the_session_cookie(
 
 def test_password_change_happy_path(build_app: Callable[..., FastAPI]) -> None:
     app = build_app()
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
     new_password = "brand-new-secret"
 
     with TestClient(app) as client:
@@ -1100,7 +1106,9 @@ def test_password_change_keeps_current_session_revokes_others(
 ) -> None:
     """The caller's own session survives; every other session for them stops."""
     app = build_app()
-    user_id = _seed_user("alice", email="alice@example.com")
+    user_id = seed_user(
+        username="alice", email="alice@example.com", password=GOOD_PASSWORD
+    )
     other_session = fake_session_store.create_session(user_id)
 
     with TestClient(app) as client:
@@ -1129,7 +1137,7 @@ def test_password_change_wrong_current_is_403(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app()
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     with TestClient(app) as client:
         client.post(
@@ -1147,7 +1155,7 @@ def test_password_change_too_short_new_is_422(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app()
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     with TestClient(app) as client:
         client.post(
@@ -1218,7 +1226,7 @@ def test_version_setup_not_required_once_a_user_exists(
     build_app: Callable[..., FastAPI],
 ) -> None:
     app = build_app(mode="server")
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     res = TestClient(app).get("/version/")
 
@@ -1403,7 +1411,7 @@ def test_register_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> Non
 
 def test_login_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> None:
     app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     res = TestClient(app).post(
         "/auth/login", json={"identifier": "alice", "password": GOOD_PASSWORD}
@@ -1418,7 +1426,7 @@ def test_password_change_403s_under_oidc_only(
     """Password login enabled at login time, then turned off before the change."""
     app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
     settings_override(auth={"oidc_only": False})
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     with TestClient(app) as client:
         client.post(
@@ -1460,7 +1468,7 @@ def test_logout_and_me_untouched_under_oidc_only(
     """Logout and /me stay reachable even though password login is off."""
     app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
     settings_override(auth={"oidc_only": False})
-    _seed_user("alice", email="alice@example.com")
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     with TestClient(app) as client:
         login = client.post(
@@ -1482,7 +1490,12 @@ def test_admin_bot_management_route_is_gone(
     """Machine auth is gone, so no admin routes for it exist to reach."""
     app = build_app()
     app.include_router(admin_router, prefix="/admin")
-    admin_id = _seed_user("admin", role=UserRole.ADMIN, email="admin@example.com")
+    admin_id = seed_user(
+        username="admin",
+        role=UserRole.ADMIN,
+        email="admin@example.com",
+        password=GOOD_PASSWORD,
+    )
     session_id = fake_session_store.create_session(admin_id)
 
     res = TestClient(app, cookies={SESSION_COOKIE_NAME: session_id}).get(

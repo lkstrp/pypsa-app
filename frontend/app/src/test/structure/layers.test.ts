@@ -153,6 +153,7 @@ const ALLOWED_THROW_OPT_OUT = [
   // Decorative observers: a failed read there must not take the page down.
   "features/assistant/MonitorCard.tsx", // run status on a monitor card
   "shell/ProjectSwitcher.tsx", // the project name on the trigger
+  "shell/use-balance-cue.ts", // the top bar balance cue, hidden when the wallet read fails
   "workspace/references/cards.tsx", // source-run and network cards inside a reference
   "features/networks/BoardWatch.tsx", // attention watcher, renders nothing
   "features/inputs/BoardWatch.tsx", // attention watcher, renders nothing

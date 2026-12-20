@@ -29,9 +29,7 @@ test("logging in from the landing page lands on the projects list or the new-pro
   // /projects/new while the user has no projects.
   await expect(page).toHaveURL(/\/projects(\/new)?$/)
   if (page.url().endsWith("/projects/new")) {
-    await expect(
-      page.getByRole("heading", { name: "Where would you like to start?" }),
-    ).toBeVisible()
+    await expect(page.getByRole("heading", { name: "What do you want to model?" })).toBeVisible()
   } else {
     await expect(page.getByRole("link", { name: "PyPSA - all projects" })).toBeVisible()
   }

@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
 import { useGroupRef } from "react-resizable-panels"
-import { Card } from "@/components/ui/card"
+import { ShellCard, ShellCardBody } from "@/components/ui/shell-card"
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
@@ -150,18 +150,17 @@ export function Stage({
   return (
     <div ref={stageRef} data-stage className="relative h-full min-h-0 min-w-0">
       {isEmpty || !root ? (
-        <Card
-          variant="surface"
+        <ShellCard
+          header={<EmptyStageHeader />}
           data-empty-stage
           data-target={picking ? "" : undefined}
-          className={cn("h-full gap-0 py-0", picking && "ring-2 ring-inset ring-primary/50")}
+          className={cn("h-full", picking && "ring-2 ring-inset ring-ring")}
         >
-          <EmptyStageHeader />
-          <div className="min-h-0 flex-1">
+          <ShellCardBody>
             {/* Home suspends, so it sits below the panels to keep them mounted. */}
             <Suspense fallback={<Spinner />}>{empty}</Suspense>
-          </div>
-        </Card>
+          </ShellCardBody>
+        </ShellCard>
       ) : (
         <NodeView node={root} projectId={projectId} />
       )}
