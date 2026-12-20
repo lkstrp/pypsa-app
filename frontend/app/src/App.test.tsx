@@ -827,6 +827,17 @@ describe("AppRoutes new project", () => {
       h.route("/api/v1/projects/p9/contents", EMPTY_CONTENTS)
     })
 
+  it("keeps the composer when the recent-projects list fails", async () => {
+    newProject()
+    http.route("/api/v1/projects/", { detail: "boom" }, 500)
+    expect(await screen.findByPlaceholderText(/describe a question/i)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(http.requests.some((r) => r.path.startsWith("/api/v1/projects"))).toBe(true),
+    )
+    await new Promise((r) => setTimeout(r, 1500))
+    expect(screen.queryByPlaceholderText(/describe a question/i)).toBeInTheDocument()
+  })
+
   it("opens the blank state without creating anything", async () => {
     newProject()
 
