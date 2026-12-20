@@ -340,6 +340,18 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await page.waitForLoadState("networkidle")
   await captureAll(page, "new-project")
 
+  // An empty project has nothing to stage, so the chat fills the page.
+  const emptyProject = await request.post("/api/v1/projects/", {
+    data: { name: `Design chat only ${suffix}` },
+  })
+  expect(emptyProject.status(), await emptyProject.text()).toBe(201)
+  const { id: emptyProjectId } = (await emptyProject.json()) as { id: string }
+  await page.goto(`/projects/${emptyProjectId}`)
+  await expect(page.getByPlaceholder("Describe a question or a scenario…")).toBeVisible()
+  await expect(page.locator("[data-empty-stage]")).toHaveCount(0)
+  await page.waitForLoadState("networkidle")
+  await captureAll(page, "chat-only")
+
   await page.goto(`/projects/${projectId}`)
   await expect(page.locator("[data-empty-stage]")).toBeVisible()
   await page.waitForLoadState("networkidle")
@@ -353,6 +365,12 @@ test("capture design reference screenshots", async ({ page, request }) => {
   })
   await page.waitForLoadState("networkidle")
   await captureAll(page, "layout")
+
+  await page.keyboard.press("ControlOrMeta+J")
+  await expect(page.getByRole("separator", { name: "Show chat" })).toBeVisible()
+  await captureAll(page, "chat-hidden")
+  await page.keyboard.press("ControlOrMeta+J")
+  await expect(page.getByRole("separator", { name: "Resize chat" })).toBeVisible()
 
   await page.locator(`[data-pill="run:${runId}"]`).click()
   // The Overview loads behind a spinner that networkidle alone does not wait out.

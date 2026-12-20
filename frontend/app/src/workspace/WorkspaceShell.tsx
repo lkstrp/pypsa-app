@@ -1,6 +1,5 @@
 /**
- * The one tabbed surface of the app, mounted under a project. The stage of
- * panes on the left, the assistant column on the right.
+ * The one tabbed surface of the app, mounted under a project.
  */
 import { useLayoutEffect, useState, type ReactNode } from "react"
 import { useParams } from "react-router"
@@ -9,6 +8,7 @@ import { useLayoutStore } from "./layout/store"
 import { PaneSkeleton } from "./stage/PaneSkeleton"
 import { Stage } from "./stage"
 import { UrlSync } from "./UrlSync"
+import { useChatKeys } from "./use-chat-keys"
 import { WorkspaceFrame } from "./WorkspaceFrame"
 import { WorkspaceTitle } from "./WorkspaceTitle"
 import { NotFound } from "@/components/NotFound"
@@ -25,6 +25,7 @@ function Workspace({ assistant, home, projectId }: Slots & { projectId: string |
   // The stage reports when its panels have measured, which lets UrlSync write.
   const [settled, setSettled] = useState(0)
   const mode = useChatOnlyState(projectId)
+  useChatKeys()
   const chatOnly = mode === "chat-only"
   useLayoutEffect(() => {
     useLayoutStore.getState().setChatOnly(chatOnly)

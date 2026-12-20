@@ -89,11 +89,14 @@ interface LayoutStore {
   markDirty: (projectId: string, ref: M.SurfaceRef) => void
   clearDirty: (projectId: string, ref: M.SurfaceRef) => void
 
-  /** Panel sizes and the mobile view. Only sizes persist. */
+  /** Panel sizes, chatHidden and the mobile view, of which only sizes and chatHidden persist. */
   frame: FrameState
   /** Flip the mobile view between stage and assistant. The desktop column is always there. */
   toggleChat: () => void
   showChat: () => void
+  /** Collapse or restore the desktop chat column. */
+  setChatHidden: (v: boolean) => void
+  toggleChatHidden: () => void
   /** Bring the editor back over the full-frame chat below md. */
   showEditor: () => void
   setSizes: (surface: string, layout: unknown) => void
@@ -167,7 +170,10 @@ export const descOf = (ref: M.SurfaceRef, projectId: string): TabDescriptor | nu
 
 const setPaneOf = (layout: M.Layout, ref: M.SurfaceRef) => M.findTabPane(layout, ref)?.id
 
-type Stored = { projects: Record<string, StoredProject>; frame: Pick<FrameState, "sizes"> }
+type Stored = {
+  projects: Record<string, StoredProject>
+  frame: Pick<FrameState, "sizes" | "chatHidden">
+}
 
 const persistOptions = persisted<LayoutStore, Stored>(
   LAYOUT_STORAGE_KEY,
@@ -192,7 +198,7 @@ const persistOptions = persisted<LayoutStore, Stored>(
         return [id, { layout, viewState, recent: p.recent }]
       }),
     ),
-    frame: { sizes: s.frame.sizes },
+    frame: { sizes: s.frame.sizes, chatHidden: s.frame.chatHidden },
   }),
 )
 
@@ -464,7 +470,12 @@ export const useLayoutStore = create<LayoutStore>()(
         set((s) => ({
           frame: { ...s.frame, mobileView: s.frame.mobileView === "chat" ? "editor" : "chat" },
         })),
-      showChat: () => set((s) => ({ frame: { ...s.frame, mobileView: "chat" } })),
+      showChat: () =>
+        set((s) => ({ frame: { ...s.frame, mobileView: "chat", chatHidden: false } })),
+      setChatHidden: (v) =>
+        set((s) => (s.frame.chatHidden === v ? s : { frame: { ...s.frame, chatHidden: v } })),
+      toggleChatHidden: () =>
+        set((s) => ({ frame: { ...s.frame, chatHidden: !s.frame.chatHidden } })),
       showEditor,
       setSizes: (surface, layout) =>
         set((s) => ({ frame: { ...s.frame, sizes: { ...s.frame.sizes, [surface]: layout } } })),

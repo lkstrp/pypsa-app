@@ -20,6 +20,7 @@ function ResizablePanel({ ...props }: ResizablePrimitive.PanelProps) {
 function ResizableHandle({
   withHandle,
   className,
+  children,
   ...props
 }: ResizablePrimitive.SeparatorProps & {
   withHandle?: boolean
@@ -33,6 +34,7 @@ function ResizableHandle({
       )}
       {...props}
     >
+      {children}
       {withHandle && (
         <div className="z-10 flex h-4 w-3 items-center justify-center rounded-sm border bg-chrome-border">
           <GripVertical className="size-2.5" />

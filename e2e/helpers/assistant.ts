@@ -95,9 +95,12 @@ async function routeSession(page: Page, r: Routing): Promise<{ sessionId: string
       },
     })
   })
-  await page.route(/\/api\/v1\/agent\/sessions\/(\?.*)?$/, (route) =>
-    route.fulfill({ json: r.listed ? [session] : [] }),
-  )
+  // A list narrowed to another project gets nothing, so that project opens no stubbed session.
+  await page.route(/\/api\/v1\/agent\/sessions\/(\?.*)?$/, (route) => {
+    const filter = new URL(route.request().url()).searchParams.get("filter_q")
+    const mine = !filter || filter.includes(r.projectId)
+    return route.fulfill({ json: r.listed && mine ? [session] : [] })
+  })
   await page.route(new RegExp(`/api/v1/agent/sessions/${sessionId}$`), (route) =>
     route.fulfill({
       json: {

@@ -114,16 +114,19 @@ function parseViewState(raw: unknown, projectId: string): Record<string, TabStat
 export interface FrameState {
   /** Per resizable surface id, its react-resizable-panels layout. Opaque here. */
   sizes: Record<string, unknown>
+  /** Whether the desktop chat column is collapsed to nothing. Persisted. */
+  chatHidden: boolean
   mobileView: "editor" | "chat"
 }
 
-export const DEFAULT_FRAME: FrameState = { sizes: {}, mobileView: "editor" }
+export const DEFAULT_FRAME: FrameState = { sizes: {}, chatHidden: false, mobileView: "editor" }
 
 /** The persisted half of a frame. Fields failing their type check fall back to the default. */
-export function parseFrame(raw: unknown): Pick<FrameState, "sizes"> {
+export function parseFrame(raw: unknown): Pick<FrameState, "sizes" | "chatHidden"> {
   const p = isRecord(raw) ? raw : {}
   return {
     sizes: isRecord(p.sizes) ? p.sizes : {},
+    chatHidden: p.chatHidden === true,
   }
 }
 
@@ -149,7 +152,7 @@ export function parseStoredProject(raw: unknown, projectId: string): StoredProje
 
 export function parseStoredWorkspace(raw: unknown): {
   projects: Record<string, StoredProject>
-  frame: Pick<FrameState, "sizes">
+  frame: Pick<FrameState, "sizes" | "chatHidden">
 } {
   const source = isRecord(raw) && isRecord(raw.projects) ? raw.projects : {}
   const projects: Record<string, StoredProject> = {}

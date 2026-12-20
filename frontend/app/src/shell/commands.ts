@@ -23,6 +23,7 @@ import {
 } from "lucide-react"
 import type { QueryClient } from "@tanstack/react-query"
 import type { ComponentType } from "react"
+import { KEYS } from "@/lib/keys"
 import { createProjectReport } from "@/lib/api/queries"
 import { openHome } from "@/features/home"
 import { openSettings, showDialog } from "@/lib/stores/dialogs"
@@ -34,6 +35,7 @@ import {
   openTab,
   setFocusedFields,
   showChat,
+  toggleChatHidden,
   useLayoutStore,
   type TabDescriptor,
   type TabKind,
@@ -57,6 +59,8 @@ export interface CommandCtx {
   localFiles?: boolean
   /** False, or no active project, opens Import network without a project so the dialog creates one. */
   canEditActiveProject?: boolean
+  /** Below `md`, where the frame shows chat and editor one at a time and ignores `chatHidden`. */
+  isMobile?: boolean
   /** Pane the palette was opened for (a pane's plus); opens go there instead of the default pane. */
   paneId?: string
   /** Open commands go beside the target pane instead of into it (Mod+Enter, Alt+click). */
@@ -254,6 +258,15 @@ export const commands: Command[] = [
     icon: Table,
     enabled: (c) => !!c.networkPath,
     run: () => setFocusedFields({ section: "tables" }),
+  },
+  {
+    id: "chat.toggle",
+    label: "Toggle chat",
+    group: "View",
+    icon: MessageSquare,
+    shortcut: KEYS.chat,
+    enabled: (c) => inWorkspace(c) && !c.isMobile && !useLayoutStore.getState().chatOnly,
+    run: () => toggleChatHidden(),
   },
   {
     id: "editor.close",

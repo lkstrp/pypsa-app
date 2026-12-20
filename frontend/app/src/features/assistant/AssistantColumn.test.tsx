@@ -324,6 +324,16 @@ describe("AssistantColumn", () => {
     await waitFor(() => expect(lastSessionFilter()).toEqual(projectFacet(ALPHA)))
   })
 
+  it("constrains the header to the centred column width only in chat-only", async () => {
+    routes()
+    renderUi(<AssistantColumn />)
+    const header = await screen.findByTestId("assistant-header")
+    expect(header).not.toHaveClass("max-w-3xl")
+    act(() => useLayoutStore.getState().setChatOnly(true))
+    expect(screen.getByTestId("assistant-header")).toHaveClass("mx-auto", "max-w-3xl")
+    act(() => useLayoutStore.getState().setChatOnly(false))
+  })
+
   it("offers history and a new chat in the header without a project, and New conversation clears the composer", async () => {
     routes()
     renderUi(<AssistantColumn />)
@@ -1084,6 +1094,62 @@ describe("AssistantColumn header", () => {
     expect(status()).toHaveAttribute("aria-live", "polite")
   })
 
+  it("shows the active session's name in the header and renames it from its menu", async () => {
+    routes({ sessions: TWO })
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+    const header = await screen.findByTestId("assistant-header")
+
+    const trigger = await within(header).findByRole("button", { name: "Grid capacity" })
+    await userEvent.click(trigger)
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Rename" }))
+    const input = await screen.findByRole("textbox", { name: "Session name" })
+    // The menu stays mounted during rename so its focus restore cannot blur the input.
+    expect(trigger).toBeInTheDocument()
+    await userEvent.clear(input)
+    await userEvent.type(input, "Renamed title{Enter}")
+
+    await waitFor(() =>
+      expect(
+        http.requests.find((r) => r.method === "PATCH" && r.path === "/api/v1/agent/sessions/s1")
+          ?.body,
+      ).toEqual({ name: "Renamed title" }),
+    )
+  })
+
+  it("opens the shared delete confirm from the title menu", async () => {
+    routes({ sessions: TWO })
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+    const header = await screen.findByTestId("assistant-header")
+
+    await userEvent.click(await within(header).findByRole("button", { name: "Grid capacity" }))
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Delete" }))
+
+    expect(await screen.findByText("Delete chat?")).toBeInTheDocument()
+  })
+
+  it("gives a viewer a plain title with no menu", async () => {
+    routes({ sessions: TWO })
+    http.route(`/api/v1/projects/${ALPHA}`, project(ALPHA, "Alpha", "viewer"))
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+    const header = await screen.findByTestId("assistant-header")
+
+    expect(await within(header).findByText("Grid capacity")).toBeInTheDocument()
+    expect(within(header).queryByRole("button", { name: "Grid capacity" })).not.toBeInTheDocument()
+  })
+
+  it("orders History before New conversation", async () => {
+    routes({ sessions: TWO })
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+    const header = await screen.findByTestId("assistant-header")
+    await within(header).findByText("Grid capacity")
+
+    const names = within(header)
+      .getAllByRole("button")
+      .map((b) => b.getAttribute("aria-label"))
+    expect(names.indexOf("History")).toBeGreaterThanOrEqual(0)
+    expect(names.indexOf("History")).toBeLessThan(names.indexOf("New conversation"))
+  })
+
   it("opens the empty composer from the New conversation button", async () => {
     routes({ sessions: TWO })
     renderUi(<AssistantColumn projectId={ALPHA} />)
@@ -1177,5 +1243,112 @@ describe("AssistantColumn header", () => {
 
     expect(await screen.findByText("What should we look at?")).toBeInTheDocument()
     await expectActive(null)
+  })
+})
+
+describe("hidden chat status pill", () => {
+  const streaming = () => {
+    const s1 = session("s1", "Grid capacity", ALPHA)
+    routes({ sessions: [s1] })
+    http.route(
+      viewPath("s1"),
+      view(s1, {
+        messages: [
+          userMessage("go", { id: "u1" }),
+          assistantMessage({ id: "m2", status: "streaming" }),
+        ],
+      }),
+      200,
+    )
+    ScriptedEventSource.script = [
+      { event: "part", message_id: "m2", index: 0, part: toolCall("t1", "run_python") },
+    ]
+  }
+  const hide = (chatHidden: boolean) =>
+    useLayoutStore.setState({ frame: { ...DEFAULT_FRAME, chatHidden } })
+
+  it("shows what the agent is doing, stops it, and leaves when the chat shows again", async () => {
+    streaming()
+    hide(true)
+    http.route("/api/v1/agent/sessions/s1/cancel", { cancelled: true })
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+
+    const pill = await screen.findByText("Agent is running code")
+    expect(pill.closest('[role="status"]')!.parentElement).toBe(document.body)
+    await userEvent.click(
+      within(pill.closest("[role=status]") as HTMLElement).getByRole("button", { name: "Stop" }),
+    )
+    await waitFor(() =>
+      expect(
+        http.requests.some(
+          (r) => r.method === "POST" && r.path === "/api/v1/agent/sessions/s1/cancel",
+        ),
+      ).toBe(true),
+    )
+
+    act(() => hide(false))
+    await waitFor(() => expect(screen.queryByText("Agent is running code")).toBeNull())
+  })
+
+  it("shows no pill while the chat shows", async () => {
+    streaming()
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+    await waitFor(() =>
+      expect(screen.getByTestId("assistant-status")).toHaveTextContent("running code"),
+    )
+    expect(screen.queryByText("Agent is running code")).toBeNull()
+  })
+
+  it("offers no Stop while the agent only watches a run", async () => {
+    const s1 = session("s1", "Grid capacity", ALPHA)
+    routes({ sessions: [s1] })
+    http.route(
+      viewPath("s1"),
+      view(s1, {
+        monitors: [
+          {
+            id: "mon-1",
+            kind: "run",
+            subject_id: "run-1",
+            name: "cfg.yaml",
+            state: "armed",
+            started_at: "2025-01-01T00:00:00Z",
+            run_status: "RUNNING",
+          },
+        ],
+      }),
+      200,
+    )
+    hide(true)
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+
+    const pill = await screen.findByText("Agent is watching the run")
+    expect(
+      within(pill.closest("[role=status]") as HTMLElement).queryByRole("button", { name: "Stop" }),
+    ).toBeNull()
+  })
+
+  it("shows no pill while the agent is idle", async () => {
+    routes({ sessions: [session("s1", "Grid capacity", ALPHA)] })
+    hide(true)
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+    await waitFor(() => expect(screen.getByTestId("assistant-status")).toHaveTextContent("ready"))
+    expect(screen.queryByText(/^Agent is/)).toBeNull()
+  })
+
+  it("shows no pill on mobile", async () => {
+    streaming()
+    hide(true)
+    const width = window.innerWidth
+    window.innerWidth = 500
+    try {
+      renderUi(<AssistantColumn projectId={ALPHA} />)
+      await waitFor(() =>
+        expect(screen.getByTestId("assistant-status")).toHaveTextContent("running code"),
+      )
+      expect(screen.queryByText("Agent is running code")).toBeNull()
+    } finally {
+      window.innerWidth = width
+    }
   })
 })

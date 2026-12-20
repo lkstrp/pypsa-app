@@ -18,6 +18,11 @@ export function showChat(): void {
   useLayoutStore.getState().showChat()
 }
 
+/** Collapse or restore the desktop chat column, the non-hook counterpart of the key. */
+export function toggleChatHidden(): void {
+  useLayoutStore.getState().toggleChatHidden()
+}
+
 /** Swap the mobile view, the non-hook counterpart of the header toggle. */
 export function toggleChat(): void {
   useLayoutStore.getState().toggleChat()

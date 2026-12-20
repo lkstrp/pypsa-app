@@ -51,6 +51,7 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
   const { data: projects } = useProjects()
   const activeProjectId = useProjectId()
   const inWorkspace = activeProjectId !== undefined
+  const isMobile = useIsMobile()
   const activeProjectRole = projects?.data?.find((p) => p.id === activeProjectId)?.effective_role
   // Same params as the library, so this shares its cache entry rather than adding one.
   const { data: contents } = useProjectContents(activeProjectId || undefined)
@@ -70,6 +71,7 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
       runsEnabled,
       canAdminister,
       inWorkspace,
+      isMobile,
       localFiles,
       canEditActiveProject,
       navigate,
@@ -82,6 +84,7 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
       runsEnabled,
       canAdminister,
       inWorkspace,
+      isMobile,
       localFiles,
       canEditActiveProject,
       navigate,

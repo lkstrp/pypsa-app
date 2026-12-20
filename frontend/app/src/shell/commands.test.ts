@@ -5,6 +5,7 @@
  * shows the user an action the server will refuse.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { KEYS } from "@/lib/keys"
 import { stubFetch, testQueryClient, type FetchStub } from "@/test/query-harness"
 import { DEFAULT_FRAME, focusedPane, useLayoutStore } from "@/workspace"
 import { resetLayoutStore, stageKeys } from "@/workspace/layout/test-support"
@@ -130,14 +131,13 @@ describe("groupedCommands", () => {
     expect(commands.find((c) => c.id === "panel.runs")).toBeUndefined()
   })
 
-  it("lists no chat toggle, in a workspace with or without tabs", () => {
+  it("lists no panel.chat toggle, in a workspace with or without tabs", () => {
     useLayoutStore.getState().setActiveProject("p1")
     expect(ids(groupedCommands(FULL))).not.toContain("panel.chat")
 
     useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: "p1" })
     const all = ids(groupedCommands(FULL))
     expect(all).not.toContain("panel.chat")
-    expect(commands.some((c) => c.label === "Toggle chat")).toBe(false)
   })
 
   it("appends dynamic commands into their group", () => {
@@ -359,6 +359,31 @@ describe("dynamic command builders", () => {
     cmd.run({ ...FULL, navigate: (to) => routes.push(to) })
     expect(openKeys()).toEqual(["run:r1"])
     expect(routes).toEqual([])
+  })
+})
+
+describe("chat.toggle", () => {
+  afterEach(() => useLayoutStore.setState({ frame: { ...DEFAULT_FRAME }, chatOnly: false }))
+  const cmd = () => commands.find((c) => c.id === "chat.toggle")!
+
+  it("lists its shortcut in View", () => {
+    expect(cmd().label).toBe("Toggle chat")
+    expect(cmd().group).toBe("View")
+    expect(cmd().shortcut).toBe(KEYS.chat)
+  })
+
+  it("runs the toggle in the workspace and is disabled in chat-only or outside it", () => {
+    expect(cmd().enabled!(FULL)).toBe(true)
+    cmd().run(FULL)
+    expect(useLayoutStore.getState().frame.chatHidden).toBe(true)
+    expect(cmd().enabled!({ ...FULL, inWorkspace: false })).toBe(false)
+    useLayoutStore.setState({ chatOnly: true })
+    expect(cmd().enabled!(FULL)).toBe(false)
+  })
+
+  // Below md the frame ignores chatHidden, so a toggle there would only flip the saved desktop state.
+  it("is disabled on a phone", () => {
+    expect(cmd().enabled!({ ...FULL, isMobile: true })).toBe(false)
   })
 })
 
