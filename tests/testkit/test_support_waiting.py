@@ -23,7 +23,6 @@ async def test_async_wait_for_yields_to_other_tasks_while_waiting() -> None:
     flag: list[bool] = []
 
     async def setter() -> None:
-        await asyncio.sleep(0.02)
         flag.append(True)
 
     task = asyncio.create_task(setter())

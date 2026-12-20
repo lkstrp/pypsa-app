@@ -27,9 +27,6 @@ from pypsa_app.backend.models import (
     MonitorState,
     Run,
     RunStatus,
-    User,
-    UserRole,
-    UserStatus,
     utcnow,
 )
 from pypsa_app.backend.services.assistant import monitors as monitors_module
@@ -41,22 +38,11 @@ from pypsa_app.worker import tick
 from tests.support.agent import capture_opened_turns
 from tests.support.jobs import drain_jobs
 from tests.support.settings import settings_override
-from tests.support.users import add_project
+from tests.support.users import add_project, add_user
 from tests.support.worker import IdleWorker
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
-
-
-def add_user(db: Session) -> User:
-    user = User(
-        username=f"u-{uuid.uuid4().hex[:8]}",
-        role=UserRole.MEMBER,
-        status=UserStatus.ACTIVE,
-    )
-    db.add(user)
-    db.commit()
-    return user
 
 
 async def _ticks(

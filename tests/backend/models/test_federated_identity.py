@@ -7,20 +7,13 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import FederatedIdentity, User, UserRole, UserStatus
-
-
-def _seed_user(db: Session, username: str) -> User:
-    user = User(username=username, role=UserRole.MEMBER, status=UserStatus.ACTIVE)
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    return user
+from pypsa_app.backend.models import FederatedIdentity, User
+from tests.support.users import add_user
 
 
 def test_duplicate_issuer_subject_raises_integrity_error(db: Session) -> None:
-    user_a = _seed_user(db, "alice")
-    user_b = _seed_user(db, "bob")
+    user_a = add_user(db, username="alice")
+    user_b = add_user(db, username="bob")
 
     db.add(
         FederatedIdentity(
@@ -43,7 +36,7 @@ def test_duplicate_issuer_subject_raises_integrity_error(db: Session) -> None:
 
 
 def test_same_subject_different_issuer_is_allowed(db: Session) -> None:
-    user = _seed_user(db, "carol")
+    user = add_user(db, username="carol")
 
     db.add(
         FederatedIdentity(
@@ -64,7 +57,7 @@ def test_same_subject_different_issuer_is_allowed(db: Session) -> None:
 
 def test_user_delete_cascades_the_identity_row(db: Session) -> None:
     """No relationship carries this, it exercises the schema's ON DELETE CASCADE."""
-    user = _seed_user(db, "dave")
+    user = add_user(db, username="dave")
     identity = FederatedIdentity(
         user_id=user.id,
         issuer="https://idp.example.org",

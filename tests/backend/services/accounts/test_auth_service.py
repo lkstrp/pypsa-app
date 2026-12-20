@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.auth.password import hash_password, verify_password
+from pypsa_app.backend.auth.password import verify_password
 from pypsa_app.backend.errors import (
     ConflictError,
     ErrorCode,
@@ -38,30 +38,7 @@ from pypsa_app.backend.schemas.auth import LoginRequest, RegisterRequest, SetupR
 from pypsa_app.backend.services.accounts import auth as auth_service
 from tests.support.mail import FakeSmtp, outbox
 from tests.support.settings import settings_override
-
-GOOD_PASSWORD = "correct-horse"
-
-
-def _seed_user(
-    db: Session,
-    username: str,
-    *,
-    password: str | None = GOOD_PASSWORD,
-    role: UserRole = UserRole.MEMBER,
-    status: UserStatus = UserStatus.ACTIVE,
-    email: str | None = None,
-) -> User:
-    user = User(
-        username=username,
-        email=email,
-        password_hash=hash_password(password) if password else None,
-        role=role,
-        status=status,
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    return user
+from tests.support.users import GOOD_PASSWORD, add_user
 
 
 def _owned_project(db: Session, user: User) -> Project | None:
@@ -176,7 +153,13 @@ def test_register_enabled_creates_a_pending_user_when_approval_is_on(
 
 def test_register_creates_an_active_user_when_approval_is_off(db: Session) -> None:
     _direct(approval=False)
-    _seed_user(db, "admin", role=UserRole.ADMIN, email="admin@example.com")
+    add_user(
+        db,
+        username="admin",
+        role=UserRole.ADMIN,
+        email="admin@example.com",
+        password=GOOD_PASSWORD,
+    )
 
     result = auth_service.register(
         db,
@@ -194,7 +177,7 @@ def test_register_duplicate_username_is_409(db: Session) -> None:
         mode="server",
         auth={"registration_enabled": True, "registration_verify_email": False},
     )
-    _seed_user(db, "taken", email="taken@example.com")
+    add_user(db, username="taken", email="taken@example.com", password=GOOD_PASSWORD)
 
     with pytest.raises(ConflictError) as exc_info:
         auth_service.register(
@@ -212,7 +195,7 @@ def test_register_duplicate_email_is_409(db: Session) -> None:
         mode="server",
         auth={"registration_enabled": True, "registration_verify_email": False},
     )
-    _seed_user(db, "taken", email="dup@example.com")
+    add_user(db, username="taken", email="dup@example.com", password=GOOD_PASSWORD)
 
     with pytest.raises(ConflictError) as exc_info:
         auth_service.register(
@@ -238,8 +221,20 @@ def _assert_admin_notices(db: Session, user_id: uuid.UUID, *admins: str) -> None
 
 def test_a_direct_pending_signup_writes_one_notice_per_admin(db: Session) -> None:
     _direct(approval=True)
-    _seed_user(db, "a1", role=UserRole.ADMIN, email="a1@example.com")
-    _seed_user(db, "a2", role=UserRole.ADMIN, email="a2@example.com")
+    add_user(
+        db,
+        username="a1",
+        role=UserRole.ADMIN,
+        email="a1@example.com",
+        password=GOOD_PASSWORD,
+    )
+    add_user(
+        db,
+        username="a2",
+        role=UserRole.ADMIN,
+        email="a2@example.com",
+        password=GOOD_PASSWORD,
+    )
 
     result = auth_service.register(
         db,
@@ -269,7 +264,7 @@ def test_register_mixed_case_email_collides_with_lowercase_user(db: Session) -> 
         mode="server",
         auth={"registration_enabled": True, "registration_verify_email": False},
     )
-    _seed_user(db, "taken", email="bob@x.org")
+    add_user(db, username="taken", email="bob@x.org", password=GOOD_PASSWORD)
 
     with pytest.raises(ConflictError):
         auth_service.register(
@@ -384,7 +379,7 @@ def test_register_with_verification_but_no_smtp_is_refused(db: Session) -> None:
 
 def test_register_with_verification_taken_username_is_409(db: Session) -> None:
     _verifying()
-    _seed_user(db, "newbie", email="other@example.com")
+    add_user(db, username="newbie", email="other@example.com", password=GOOD_PASSWORD)
 
     with pytest.raises(ConflictError) as exc_info:
         _signup(db)
@@ -398,7 +393,7 @@ def test_register_with_verification_existing_email_gets_notice_and_no_row(
     db: Session,
 ) -> None:
     _verifying()
-    _seed_user(db, "bob", email="n@example.com")
+    add_user(db, username="bob", email="n@example.com", password=GOOD_PASSWORD)
 
     outcome = _signup(db)
 
@@ -414,7 +409,7 @@ def test_register_with_verification_mixed_case_email_matches_existing_user(
     db: Session,
 ) -> None:
     _verifying()
-    _seed_user(db, "bob", email="bob@x.org")
+    add_user(db, username="bob", email="bob@x.org", password=GOOD_PASSWORD)
 
     outcome = auth_service.register(
         db,
@@ -430,7 +425,7 @@ def test_register_with_verification_matches_a_mixed_case_stored_email(
     db: Session,
 ) -> None:
     _verifying()
-    _seed_user(db, "alice", email="Alice@example.com")
+    add_user(db, username="alice", email="Alice@example.com", password=GOOD_PASSWORD)
 
     outcome = _signup(db, username="other", email="Alice@example.com")
 
@@ -447,7 +442,7 @@ def test_confirm_refuses_a_signup_whose_email_is_stored_mixed_case(
     _verifying()
     _signup(db, email="alice@example.com")
     token = smtp.deliver_token()
-    _seed_user(db, "alice", email="Alice@example.com")
+    add_user(db, username="alice", email="Alice@example.com", password=GOOD_PASSWORD)
 
     with pytest.raises(auth_service.SignupConflictError):
         auth_service.confirm_signup(db, token, GOOD_PASSWORD)
@@ -521,7 +516,13 @@ def test_confirm_creates_a_pending_user_and_queues_the_admin_notice(
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying(approval=True)
-    _seed_user(db, "admin", role=UserRole.ADMIN, email="admin@example.com")
+    add_user(
+        db,
+        username="admin",
+        role=UserRole.ADMIN,
+        email="admin@example.com",
+        password=GOOD_PASSWORD,
+    )
     _signup(db)
     token = smtp.deliver_token()
     db.execute(delete(Email))
@@ -541,7 +542,13 @@ def test_confirm_creates_an_active_user_without_an_admin_notice_when_approval_is
     db: Session, smtp: FakeSmtp
 ) -> None:
     _verifying(approval=False)
-    _seed_user(db, "admin", role=UserRole.ADMIN, email="admin@example.com")
+    add_user(
+        db,
+        username="admin",
+        role=UserRole.ADMIN,
+        email="admin@example.com",
+        password=GOOD_PASSWORD,
+    )
     _signup(db)
     token = smtp.deliver_token()
 
@@ -559,9 +566,11 @@ def test_confirm_loses_to_a_user_created_in_the_meantime(
     _signup(db)
     token = smtp.deliver_token()
     if taken == "username":
-        _seed_user(db, "newbie", email="else@example.com")
+        add_user(
+            db, username="newbie", email="else@example.com", password=GOOD_PASSWORD
+        )
     else:
-        _seed_user(db, "someone", email="n@example.com")
+        add_user(db, username="someone", email="n@example.com", password=GOOD_PASSWORD)
 
     with pytest.raises(auth_service.SignupConflictError) as exc_info:
         auth_service.confirm_signup(db, token, GOOD_PASSWORD)
@@ -654,7 +663,7 @@ def test_resend_for_an_unknown_email_writes_nothing(db: Session) -> None:
 
 
 def test_login_by_username(db: Session) -> None:
-    _seed_user(db, "alice", email="alice@example.com")
+    add_user(db, username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     user = auth_service.login(
         db, LoginRequest(identifier="alice", password=GOOD_PASSWORD)
@@ -665,7 +674,7 @@ def test_login_by_username(db: Session) -> None:
 
 
 def test_login_by_email(db: Session) -> None:
-    _seed_user(db, "alice", email="alice@example.com")
+    add_user(db, username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     user = auth_service.login(
         db, LoginRequest(identifier="alice@example.com", password=GOOD_PASSWORD)
@@ -676,7 +685,7 @@ def test_login_by_email(db: Session) -> None:
 
 
 def test_login_by_email_matches_a_mixed_case_stored_email(db: Session) -> None:
-    _seed_user(db, "alice", email="Alice@example.com")
+    add_user(db, username="alice", email="Alice@example.com", password=GOOD_PASSWORD)
 
     user = auth_service.login(
         db, LoginRequest(identifier="Alice@example.com", password=GOOD_PASSWORD)
@@ -686,7 +695,7 @@ def test_login_by_email_matches_a_mixed_case_stored_email(db: Session) -> None:
 
 
 def test_login_unknown_and_wrong_password_are_identical(db: Session) -> None:
-    _seed_user(db, "alice", email="alice@example.com")
+    add_user(db, username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
     with pytest.raises(UnauthenticatedError) as wrong_exc:
         auth_service.login(db, LoginRequest(identifier="alice", password="nope"))
@@ -698,7 +707,13 @@ def test_login_unknown_and_wrong_password_are_identical(db: Session) -> None:
 
 
 def test_login_pending_with_correct_password_is_403_pending(db: Session) -> None:
-    _seed_user(db, "waiter", status=UserStatus.PENDING, email="w@example.com")
+    add_user(
+        db,
+        username="waiter",
+        status=UserStatus.PENDING,
+        email="w@example.com",
+        password=GOOD_PASSWORD,
+    )
 
     with pytest.raises(auth_service.AccountPendingError) as exc_info:
         auth_service.login(
@@ -710,7 +725,13 @@ def test_login_pending_with_correct_password_is_403_pending(db: Session) -> None
 
 
 def test_login_pending_with_wrong_password_is_401(db: Session) -> None:
-    _seed_user(db, "waiter", status=UserStatus.PENDING, email="w@example.com")
+    add_user(
+        db,
+        username="waiter",
+        status=UserStatus.PENDING,
+        email="w@example.com",
+        password=GOOD_PASSWORD,
+    )
 
     with pytest.raises(UnauthenticatedError) as exc_info:
         auth_service.login(db, LoginRequest(identifier="waiter", password="nope"))
@@ -719,7 +740,13 @@ def test_login_pending_with_wrong_password_is_401(db: Session) -> None:
 
 
 def test_login_disabled_with_correct_password_is_403_disabled(db: Session) -> None:
-    _seed_user(db, "outcast", status=UserStatus.DISABLED, email="o@example.com")
+    add_user(
+        db,
+        username="outcast",
+        status=UserStatus.DISABLED,
+        email="o@example.com",
+        password=GOOD_PASSWORD,
+    )
 
     with pytest.raises(auth_service.AccountDisabledError) as exc_info:
         auth_service.login(
@@ -731,7 +758,13 @@ def test_login_disabled_with_correct_password_is_403_disabled(db: Session) -> No
 
 
 def test_login_disabled_with_wrong_password_is_401(db: Session) -> None:
-    _seed_user(db, "outcast", status=UserStatus.DISABLED, email="o@example.com")
+    add_user(
+        db,
+        username="outcast",
+        status=UserStatus.DISABLED,
+        email="o@example.com",
+        password=GOOD_PASSWORD,
+    )
 
     with pytest.raises(UnauthenticatedError) as exc_info:
         auth_service.login(db, LoginRequest(identifier="outcast", password="nope"))
@@ -745,7 +778,9 @@ def test_login_disabled_with_wrong_password_is_401(db: Session) -> None:
 def test_change_password_wrong_current_raises_403_and_keeps_hash(
     db: Session,
 ) -> None:
-    user = _seed_user(db, "alice", email="alice@example.com")
+    user = add_user(
+        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
+    )
     old_hash = user.password_hash
 
     with pytest.raises(ForbiddenError) as exc_info:
@@ -760,7 +795,9 @@ def test_change_password_wrong_current_raises_403_and_keeps_hash(
 def test_change_password_revokes_every_session_except_kept(
     db: Session, fake_session_store
 ) -> None:
-    user = _seed_user(db, "alice", email="alice@example.com")
+    user = add_user(
+        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
+    )
     other_session = fake_session_store.create_session(user.id)
     kept_session = fake_session_store.create_session(user.id)
 
@@ -779,7 +816,9 @@ def test_change_password_revokes_every_session_except_kept(
 def test_change_password_commits_despite_a_transient_store_error(
     db: Session, fake_session_store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    user = _seed_user(db, "alice", email="alice@example.com")
+    user = add_user(
+        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
+    )
 
     def _raise(*args: object, **kwargs: object) -> int:
         raise OSError

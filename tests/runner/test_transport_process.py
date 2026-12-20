@@ -1,7 +1,7 @@
 """`ProcessTransport` cases a fake cannot mirror: real processes, modes and pid files.
 
 The file operations it shares with `FakeTransport` run over both in
-`tests/support/fakes/test_transport.py`.
+`tests/testkit/test_fake_transport.py`.
 """
 
 from __future__ import annotations

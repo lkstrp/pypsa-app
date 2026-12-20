@@ -15,9 +15,8 @@ from tests.backend.api.routes.agent.helpers import (
     _add_project,
     _caller,
     _create_session,
-    add_user,
 )
-from tests.support.users import authenticate_as
+from tests.support.users import add_user, authenticate_as
 
 BUNDLE = {"changes": [{"key": "a"}]}
 

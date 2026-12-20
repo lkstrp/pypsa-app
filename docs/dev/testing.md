@@ -3,6 +3,17 @@
 `make check` runs the backend and frontend unit suites. This page covers what needs a docker
 daemon, a KVM host or the compose stack. Markers and their defaults are in `pyproject.toml`.
 
+## Writing tests
+
+- Each behaviour is tested once, at the cheapest level that observes it.
+- Route tests own HTTP concerns (status, auth, cookies, rate limits, response shape), and service
+  and unit tests own logic.
+- Tests that differ only in literals are parametrized.
+- Setup uses the support builders: `tests/support/users.py` (`add_user`, `seed_user`,
+  `add_project`, `add_member`) for users and projects, and the session helpers in `tests/support`.
+- A status-only or existence-only test is redundant when another test already covers its path.
+- There is no line-count or file-size rule.
+
 ## Real backends
 
 Tests that touch the database run on both dialects (`[sqlite]` and `[postgres]`), and the tests
@@ -150,3 +161,26 @@ Budgets are never lowered, with one exception (#1560): the first datarecord pin 
 cold-open time re-records `open.first_views.small` and `open.first_views.scale` downwards on the
 Apple M1 Pro, under the usual `max(0.02, 3 x p95)` rule in `budgets.py`, because those budgets
 include datarecord's owner-map fold on the first attribute read, about 0.3 s on a cold small open.
+
+## Redundancy
+
+`tools/coverage_redundancy.py` nominates tests whose branch coverage other tests already provide, and
+diffs two coverage runs. It is not part of the default pytest run and has no CI job.
+
+```sh
+uv run python -m tools.coverage_redundancy collect --label api -- tests/backend/api
+uv run python -m tools.coverage_redundancy analyze
+uv run python -m tools.coverage_redundancy compare OLD/.coverage NEW/.coverage
+```
+
+`collect` runs one pytest slice with per-test coverage contexts into `--out` (default
+`.pytest_cache/d/redundancy`), under `--label` (default `all`) and `--workers` (default `auto`).
+Everything after `--` goes to pytest. Run the suite as several slices, each under 10 minutes, with a
+distinct label per slice. `analyze` combines every slice in `--out` and writes `baseline.{json,md}`
+and `candidates.{json,md}`. `compare` prints the lines and arcs the old data measured and the new
+one does not, and exits 1 on any loss. Run `analyze` on both outputs first to get their `.coverage`.
+
+Only a test's `run` phase counts, and collection-time lines count as covered by everyone.
+Skipped, xfailed and failed tests are never nominated. Nominations are independent: deleting one
+candidate can un-nominate its twin. Coverage from child processes goes unrecorded, so tests whose
+work runs in a subprocess can be over-nominated.

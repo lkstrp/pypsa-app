@@ -1,7 +1,5 @@
 """Helpers shared by the agent route tests."""
 
-import uuid
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -10,23 +8,10 @@ from pypsa_app.backend.models import (
     ProjectMember,
     ProjectRole,
     User,
-    UserRole,
-    UserStatus,
 )
 from pypsa_app.backend.settings import API_V1_PREFIX
 
 AGENT_PREFIX = f"{API_V1_PREFIX}/agent"
-
-
-def add_user(
-    db: Session,
-    role: UserRole = UserRole.MEMBER,
-    status: UserStatus = UserStatus.ACTIVE,
-) -> User:
-    user = User(username=f"u-{uuid.uuid4().hex[:8]}", role=role, status=status)
-    db.add(user)
-    db.commit()
-    return user
 
 
 def _create_session(agent_client, project_id: str) -> str:
