@@ -150,6 +150,8 @@ export interface TabKind<
   key(desc: D): string
   /** The URL after the segment. */
   encodeId(desc: D): string
+  /** Preferred px width when the surface opens as its own group. */
+  groupWidth?: number
   decodeId(raw: string, projectId: string): D | null
   fields: readonly FieldDef[]
   /** Each section owns its fields. */

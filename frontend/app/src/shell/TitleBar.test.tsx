@@ -4,7 +4,7 @@ import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useDialogStore } from "@/lib/stores/dialogs"
-import { listPanes, refKey } from "@/workspace/layout/model"
+import { listTabs, refKey } from "@/workspace/layout/model"
 import { refOf, useLayoutStore } from "@/workspace"
 import { resetLayoutStore } from "@/workspace/layout/test-support"
 import { LIST_META, PROJECT, renderApp, routeProject, stubFetch } from "@/test/query-harness"
@@ -18,7 +18,7 @@ const P = PROJECT.id
 const home = { kind: "home", projectId: P } as const
 const library = { kind: "library", projectId: P } as const
 
-const panes = () => listPanes(useLayoutStore.getState().projects[P].history.present).length
+const groups = () => useLayoutStore.getState().projects[P].history.present.groups.length
 
 function renderBar(route: string, commandBar?: ReactNode) {
   const stub = stubFetch()
@@ -63,22 +63,20 @@ describe("TitleBar on a project page", () => {
     expect(screen.getByRole("button", { name: "Redo" })).toBeDisabled()
   })
 
-  it("undoes a split and redoes it", async () => {
+  it("undoes a new group and redoes it", async () => {
     const store = useLayoutStore.getState()
     store.open(home)
     store.open(library)
-    const root = useLayoutStore.getState().projects[P].history.present.root
-    if (root?.type !== "pane") throw new Error("expected one pane")
-    store.split(refOf(library), root.id, "right")
+    store.newGroup(refOf(library), "right", null)
     renderBar(`/projects/${P}`)
-    expect(panes()).toBe(2)
+    expect(groups()).toBe(2)
 
     await userEvent.click(await screen.findByRole("button", { name: "Undo" }))
-    expect(panes()).toBe(1)
+    expect(groups()).toBe(1)
     expect(screen.getByRole("button", { name: "Redo" })).toBeEnabled()
 
     await userEvent.click(screen.getByRole("button", { name: "Redo" }))
-    expect(panes()).toBe(2)
+    expect(groups()).toBe(2)
   })
 
   it("asks before Undo closes a surface with unsaved edits", async () => {
@@ -90,8 +88,8 @@ describe("TitleBar on a project page", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Undo" }))
     expect(useDialogStore.getState().open).toMatchObject({ kind: "discard-tab", mode: "replace" })
-    const keys = listPanes(useLayoutStore.getState().projects[P].history.present).flatMap((p) =>
-      p.tabs.map((t) => refKey(t.ref)),
+    const keys = listTabs(useLayoutStore.getState().projects[P].history.present).map((t) =>
+      refKey(t.ref),
     )
     expect(keys).toContain(refKey(refOf(library)))
     useDialogStore.setState({ open: null })

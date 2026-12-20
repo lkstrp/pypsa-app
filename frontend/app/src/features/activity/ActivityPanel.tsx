@@ -168,8 +168,8 @@ function ActivityBody({
         })}
       </div>
       <PanelHint>
-        {data.meta.total} {data.meta.total === 1 ? "run" : "runs"} in this project · click opens the
-        run in the focused pane
+        {data.meta.total} {data.meta.total === 1 ? "run" : "runs"} · click opens in the focused
+        group
       </PanelHint>
     </div>
   )

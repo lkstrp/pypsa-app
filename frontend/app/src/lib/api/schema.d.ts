@@ -4638,15 +4638,15 @@ export interface components {
         } | null;
         /**
          * LayoutAdd
-         * @description A surface the turn opened in a new pane beside or below an anchor.
+         * @description A surface the turn opened in the main or side group.
          */
         LayoutAdd: {
             anchor?: components["schemas"]["StageSurface"] | null;
             /**
-             * Edge
+             * Slot
              * @enum {string}
              */
-            edge: "right" | "bottom";
+            slot: "main" | "side";
             surface: components["schemas"]["StageSurface"];
         };
         /** LayoutChild */
@@ -4660,7 +4660,6 @@ export interface components {
         LayoutPane: {
             /** Active */
             active: number;
-            continues?: components["schemas"]["StageSurface"] | null;
             /** Tabs */
             tabs: components["schemas"]["StageSurface"][];
             /**
@@ -4673,12 +4672,12 @@ export interface components {
          * LayoutPart
          * @description The stage the assistant wants.
          *
-         *     `adds` is set while the turn only opened panes, so the browser can apply
-         *     them without touching the user's layout.
+         *     `adds` lists what the turn opened, so the browser can apply it without
+         *     replacing the user's layout.
          */
         LayoutPart: {
             /** Adds */
-            adds?: components["schemas"]["LayoutAdd"][] | null;
+            adds: components["schemas"]["LayoutAdd"][];
             /** Layout */
             layout: components["schemas"]["LayoutPane"] | components["schemas"]["LayoutSplit"];
             /** Lines */
@@ -7039,8 +7038,7 @@ export interface components {
         };
         /** StageChild */
         StageChild: {
-            /** Node */
-            node: components["schemas"]["StagePane"] | components["schemas"]["StageSplit"];
+            node: components["schemas"]["StagePane"];
             /** Size */
             size: number;
         };
@@ -7056,15 +7054,18 @@ export interface components {
              */
             type: "pane";
         };
-        /** StageSplit */
+        /**
+         * StageSplit
+         * @description The row of groups, one pane each.
+         */
         StageSplit: {
             /** Children */
             children: components["schemas"]["StageChild"][];
             /**
              * Dir
-             * @enum {string}
+             * @constant
              */
-            dir: "h" | "v";
+            dir: "h";
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}

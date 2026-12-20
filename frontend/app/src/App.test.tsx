@@ -503,7 +503,7 @@ describe("AppRoutes bare project route", () => {
       h.route("/api/v1/projects/p1/contents", POPULATED_CONTENTS)
     })
 
-    // The Library's contents are the load signal; the stage shows only Home, never an overview.
+    // The Project overview's contents are the load signal, the stage shows only Home.
     await screen.findAllByRole("button", { name: "Import network" })
     const frame = within(screen.getByRole("main"))
     expect(frame.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()

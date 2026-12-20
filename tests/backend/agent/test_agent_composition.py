@@ -466,7 +466,6 @@ async def test_registered_tool_names_are_pinned(
         "ask",
         # stage
         "show_on_stage",
-        "arrange_stage",
         # feedback
         "draft_feedback",
         # spawn edges
@@ -869,7 +868,7 @@ async def test_instructions_with_exec_config_keep_exec_lines(tmp_path: Path) -> 
     assert "promote" not in text
 
 
-STAGE_TOOLS = {"show_on_stage", "arrange_stage"}
+STAGE_TOOLS = {"show_on_stage"}
 
 
 async def test_the_stage_tools_show_with_a_view_even_on_an_empty_stage() -> None:

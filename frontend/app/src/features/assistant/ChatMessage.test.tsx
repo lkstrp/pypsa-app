@@ -91,7 +91,7 @@ describe("ChatMessage parts", () => {
         {
           type: "layout",
           layout: { type: "pane", tabs: [], active: 0 },
-          adds: null,
+          adds: [],
           lines: ["Opened the run beside the map", "Moved the report below"],
         } as MessagePart,
       ]),

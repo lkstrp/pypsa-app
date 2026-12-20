@@ -54,7 +54,7 @@ const entryOf = () => ({ state: tabStateOf(DESC) })
 /** Reads the live tab entry from the store, so a section write re-renders the page. */
 function Harness() {
   return (
-    <TabProvider paneId="g1" desc={DESC}>
+    <TabProvider groupId="g1" desc={DESC}>
       <QueryBoundary>
         <NetworkTab />
       </QueryBoundary>

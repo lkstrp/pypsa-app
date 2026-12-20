@@ -11,11 +11,11 @@ export interface ShellState {
   recentProjects: string[]
   /** Command palette open flag. Never persisted. */
   paletteOpen: boolean
-  /** Pane the open palette opens surfaces into. Set by a pane's plus, cleared when the palette closes. Never persisted. */
+  /** Group the open palette opens surfaces into. Set by a group's plus, cleared when the palette closes. Never persisted. */
   paletteTarget: string | null
   setPaletteOpen: (open: boolean) => void
-  /** Open the palette scoped to a pane. */
-  openPaletteFor: (paneId: string) => void
+  /** Open the palette scoped to a group. */
+  openPaletteFor: (groupId: string) => void
   /** Put a project at the head of recents, deduped and capped. */
   visitProject: (projectId: string) => void
 }
@@ -43,7 +43,7 @@ export const useShellStore = create<ShellState>()(
 
       setPaletteOpen: (open) =>
         set(open ? { paletteOpen: true } : { paletteOpen: false, paletteTarget: null }),
-      openPaletteFor: (paneId) => set({ paletteOpen: true, paletteTarget: paneId }),
+      openPaletteFor: (groupId) => set({ paletteOpen: true, paletteTarget: groupId }),
 
       visitProject: (projectId) =>
         set((s) =>

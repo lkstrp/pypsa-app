@@ -6,10 +6,10 @@
 import type { LayoutPart } from "@/lib/api/types"
 import { isRecord } from "@/lib/persisted"
 import { readJson, writeJson } from "@/lib/storage"
-import { replayAdds, reconcile, type Adds } from "../layout/assistant"
-import { listPanes, refKey, type Layout, type SurfaceRef } from "../layout/model"
-import { useLayoutStore } from "../layout/store"
-import { fromWireLayout, fromWireSurface } from "./wire"
+import { applyAdds, type Adds } from "../layout/assistant"
+import { listTabs, refKey, type Layout, type SurfaceRef } from "../layout/model"
+import { shownRefs, useLayoutStore } from "../layout/store"
+import { fromWireSurface } from "./wire"
 
 /** Session id to the keys of the parts handled there; `[]` means seen with none. */
 export const LAYOUT_APPLIED_KEY = "pypsa-assistant-layout"
@@ -53,12 +53,7 @@ function animated(change: () => void) {
   else change()
 }
 
-function addsOf(
-  part: LayoutPart,
-  projectId: string,
-  onUnmappable?: (kind: string) => void,
-): Adds | null {
-  if (!part.adds) return null
+function addsOf(part: LayoutPart, projectId: string, onUnmappable?: (kind: string) => void): Adds {
   return part.adds.flatMap((a) => {
     const surface = fromWireSurface(a.surface, projectId)
     if (!surface) {
@@ -66,7 +61,7 @@ function addsOf(
       return []
     }
     const anchor = a.anchor ? fromWireSurface(a.anchor, projectId) : null
-    return [{ surface, edge: a.edge, anchor }]
+    return [{ surface, slot: a.slot, anchor }]
   })
 }
 
@@ -84,29 +79,21 @@ function compute(
   projectId: string,
   entry: Entry,
   onUnmappable?: (kind: string) => void,
-): { layout: Layout } | "inactive" {
+): { layout: Layout; focusGroupId: string | null } | "inactive" {
   const state = useLayoutStore.getState()
   const slice = state.projects[projectId]
   if (state.activeProjectId !== projectId || !slice) return "inactive"
   const present = slice.history.present
+  // A compare is dirty when either half is.
   const guard = {
-    isDirty: (ref: SurfaceRef) => !!slice.dirty[refKey(ref)],
-    lastPaneId: slice.lastPaneId,
+    isDirty: (ref: SurfaceRef) => shownRefs(ref, projectId).some((r) => !!slice.dirty[refKey(r)]),
   }
-  const adds = addsOf(entry.part, projectId, onUnmappable)
-  return adds
-    ? replayAdds(present, adds, guard)
-    : reconcile(present, fromWireLayout(entry.part.layout, projectId, onUnmappable), guard)
+  return applyAdds(present, addsOf(entry.part, projectId, onUnmappable), guard)
 }
 
-/** Every surface the part names that maps to one: its adds, or else the tabs of its layout. */
+/** Every surface the part's adds name that maps to one. */
 function namedSurfaces(part: LayoutPart, projectId: string): SurfaceRef[] {
-  if (part.adds) {
-    return part.adds.flatMap((a) => fromWireSurface(a.surface, projectId) ?? [])
-  }
-  return listPanes(fromWireLayout(part.layout, projectId).layout).flatMap((p) =>
-    p.tabs.map((t) => t.ref),
-  )
+  return addsOf(part, projectId).map((a) => a.surface)
 }
 
 /** Schedules the entry's write, or says the project is not on screen. */
@@ -136,12 +123,10 @@ function commit(projectId: string, entry: Entry) {
     deferred.set(projectId, entry)
     return
   }
-  useLayoutStore.getState().applyAssistant(now.layout)
+  useLayoutStore.getState().applyAssistant(now.layout, now.focusGroupId ?? undefined)
   if (unmappable.size) warnDropped(entry.key, `unmappable-surface:${[...unmappable].join(",")}`)
   const slice = useLayoutStore.getState().projects[projectId]
-  const onStage = new Set(
-    slice ? listPanes(slice.history.present).flatMap((p) => p.tabs.map((t) => refKey(t.ref))) : [],
-  )
+  const onStage = new Set(slice ? listTabs(slice.history.present).map((t) => refKey(t.ref)) : [])
   if (namedSurfaces(entry.part, projectId).some((r) => !onStage.has(refKey(r))))
     warnDropped(entry.key, "not-placed")
   record(entry.sessionId, entry.key)

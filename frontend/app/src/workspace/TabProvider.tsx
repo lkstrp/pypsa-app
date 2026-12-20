@@ -13,11 +13,11 @@ const NO_STATE: TabState = { fields: {}, scratch: {} }
  * state lives in the layout store, keyed by surface, so it survives a move.
  */
 export function TabProvider({
-  paneId,
+  groupId,
   desc,
   children,
 }: {
-  paneId: string
+  groupId: string
   desc: TabDescriptor
   children: ReactNode
 }) {
@@ -35,13 +35,13 @@ export function TabProvider({
   )
   const value = useMemo<TabContextValue>(
     () => ({
-      paneId,
+      groupId,
       // The entry key stays the attention key (`tabKey`), not the layout's surface key.
       entry: { key: tabKey(desc), desc, state: state ?? NO_STATE },
       setFields,
       setScratch,
     }),
-    [paneId, desc, state, setFields, setScratch],
+    [groupId, desc, state, setFields, setScratch],
   )
   return <TabContext.Provider value={value}>{children}</TabContext.Provider>
 }

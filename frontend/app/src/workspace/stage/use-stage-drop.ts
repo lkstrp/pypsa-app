@@ -1,4 +1,4 @@
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import {
   monitorForElements,
   type ElementDropTargetEventBasePayload,
@@ -31,6 +31,7 @@ function stageDropOp(
     layout,
     source.data,
     target.data as DropTarget,
+    useLayoutStore.getState().frame.maxGroups,
     extractClosestEdge(target.data),
   )
 }
@@ -46,12 +47,27 @@ export function useStageDropMonitor() {
           if (!op) return
           const store = useLayoutStore.getState()
           const { data } = event.source
-          if (op.op === "move") store.move(op.ref, op.paneId, op.index)
-          else if (op.op === "split") store.split(op.ref, op.paneId, op.edge)
-          else if (op.op === "gap") store.insertAtGap(op.ref, op.splitId, op.index)
-          else if (isDragSource(data) && data.type === ENTRY_DRAG) store.place(data.desc, op)
+          if (op.op === "move") store.move(op.ref, op.groupId, op.index)
+          else if (op.op === "newGroup") store.newGroup(op.ref, op.side, null, op.desc)
+          else if (isDragSource(data) && data.type === ENTRY_DRAG)
+            store.open(data.desc, { groupId: op.groupId ?? undefined, index: op.index })
         },
       }),
     [],
   )
+}
+
+/** The surface being dragged, or null outside a drag. */
+export function useDragSource(): DragSource | null {
+  const [source, setSource] = useState<DragSource | null>(null)
+  useEffect(
+    () =>
+      monitorForElements({
+        canMonitor: ({ source }) => isDragSource(source.data),
+        onDragStart: ({ source }) => isDragSource(source.data) && setSource(source.data),
+        onDrop: () => setSource(null),
+      }),
+    [],
+  )
+  return source
 }

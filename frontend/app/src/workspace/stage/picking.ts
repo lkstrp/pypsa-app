@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react"
-import { focusedPane, useLayoutStore } from "../layout/store"
+import { focusedGroup, useLayoutStore } from "../layout/store"
 
 let count = 0
 const listeners = new Set<() => void>()
@@ -9,7 +9,7 @@ const subscribe = (l: () => void) => {
   return () => void listeners.delete(l)
 }
 
-/** Start picking a surface, lighting the default target pane until the returned idempotent release runs. */
+/** Start picking a surface, lighting the default target group until the returned idempotent release runs. */
 export function beginPicking(): () => void {
   let released = false
   count += 1
@@ -22,7 +22,7 @@ export function beginPicking(): () => void {
   }
 }
 
-/** Whether any picker is active, for the empty stage that has no pane to target. */
+/** Whether any picker is active, for the empty stage that has no group to target. */
 export function usePicking(): boolean {
   return useSyncExternalStore(
     subscribe,
@@ -31,9 +31,9 @@ export function usePicking(): boolean {
   )
 }
 
-/** Whether a picker is active and this pane is the default target. */
-export function usePickingLit(paneId: string): boolean {
+/** Whether a picker is active and this group is the default target. */
+export function usePickingLit(groupId: string): boolean {
   const picking = usePicking()
-  const isTarget = useLayoutStore((s) => focusedPane(s)?.id === paneId)
+  const isTarget = useLayoutStore((s) => focusedGroup(s)?.id === groupId)
   return picking && isTarget
 }

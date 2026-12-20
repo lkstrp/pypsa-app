@@ -59,7 +59,7 @@ const entryOf = () => ({ state: tabStateOf(DESC) })
 
 function Harness() {
   return (
-    <TabProvider paneId="g1" desc={DESC}>
+    <TabProvider groupId="g1" desc={DESC}>
       <TablesView projectId="p1" path={NETWORK_ID} />
     </TabProvider>
   )

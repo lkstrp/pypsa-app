@@ -29,7 +29,7 @@ Three tiers, each built only from the one before:
   in weight and tone, never in size alone. `font-mono text-xs` for paths, ids, logs (`features/runs/detail/LogPanel.tsx`).
 - Spacing: Tailwind 4px grid only. No arbitrary `[Npx]` sizes; `h-[22px]` is `h-6`, `[35px]` is `h-9`.
   Page content `gap-8` (`features/projects/ProjectsListPage.tsx`), sections `gap-8`, inside a
-  block `gap-2` to `gap-4`, toolbars `px-3 py-1.5` (`workspace/Toolbar.tsx`).
+  block `gap-2` to `gap-4`, toolbars `px-3 py-1` (`workspace/Toolbar.tsx`).
 - Radius: tokens in `src/tokens.css`: `--radius-control` 8px (button, input), `--radius-surface` 14px
   (the card, popover), `--radius-dialog` 16px (settings dialog, composer), `--radius` 10px (base of the `rounded-*` scale). The
   default Card is `rounded-2xl` (24px); `pop` cards take `--radius-surface`. Pill tabs are 9px. Badge and
@@ -47,14 +47,14 @@ Three tiers, each built only from the one before:
     widget frame, timeline sticky headers.
   - `z-sticky`: sticky headers, the map control stack.
   - `z-pinned`: a pinned cell that must beat a sticky header (the table corner).
-  - `z-overlay`: a cover over a pane or region: split-drop highlight, tab-strip drop indicator, report table
+  - `z-overlay`: a cover over a group or region: edge-drop highlight, tab-strip drop indicator, report table
     of contents.
   - `z-50`: portalled `ui/` surfaces, the ceiling. It has no name and nothing outside `ui/` reaches it; stock
     `ui/` internals at z-10 and z-20 are accepted as shipped.
 
-  A component using more than one named level puts `isolate` on its root, and the pane wrapper is isolated,
+  A component using more than one named level puts `isolate` on its root, and the group body wrapper is isolated,
   so a level only competes with its siblings (`features/networks/tables/TablesView.tsx`,
-  `workspace/stage/PaneBody.tsx`).
+  `workspace/stage/GroupBody.tsx`).
 
 - Palette: semantic tokens only, no primitive layer (`:root` and `.dark` in `src/tokens.css`). Values follow the
   shell prototype; the shipped values in `src/tokens.css` win over any hex quoted here. See §2 Surfaces for the roles.
@@ -108,8 +108,9 @@ above its body. There is no second card surface. A card never holds another card
     In local mode there is no user: the trigger is a `CircleUser` icon, and the menu drops the user header and Sign out.
   - Below `md`: no menu button (the logo goes to all projects, the command bar to Home), and the chat and the active tab swap, one at a time. `OnStage`
     (the list of open surfaces, `shell/OnStage.tsx`) and `ChatToggle` (the stage and assistant toggle) show only there.
-  - Workspace card (`workspace/stage/Pane.tsx`): a `ShellCard`, with the transparent gaps between cards as the resize handles, `--stage-gap` (8px) wide, lit with a primary line on hover and drag (`workspace/stage/Stage.tsx`). Its header row is the soft-pill tab strip (below) and four slots: the tab strip, then the "Add a tab to this pane" plus, split right and the more menu. Tabs that do not fit collapse into an "N more" pill that opens the tab list.
-  - A pane is never empty: closing its last tab removes it, and a project with no tab shows the empty stage (`data-empty-stage`, home) in a card with a header holding an active Home pill and the + button. A fresh project with no networks, runs or reports and no tab shows no stage at all: the assistant column alone, until a tab opens (`workspace/chat-only.ts`). A tab whose surface is gone shows the missing state ("This <noun> no longer exists", Close tab); a failed read shows the error state ("Could not load this <noun>", Retry, Details) (`workspace/stage/PaneState.tsx`). Both keep the layout.
+  - Workspace card, a group (`workspace/stage/Group.tsx`): a `ShellCard`; the stage is a flat row of 1 to 3 groups (2 below 1440px), with the transparent gaps between cards as the resize handles, `--stage-gap` (8px) wide, lit with a primary line on hover and drag (`workspace/stage/Stage.tsx`). Its header row is the soft-pill tab strip (below) and three slots: the tab strip, then the "Add a tab to this group" plus and the more menu. Tabs that do not fit collapse into an "N more" pill that opens the tab list. A new group comes from dragging a tab to the workspace's left or right edge, the tab menu's "Move to new group" or ⌘\; at the cap, an edge drop is refused. The Project and Runs panels open as 300px groups.
+  - Side by side inside one tab exists only as the Compare tab (`features/compare/`): two surfaces at a fixed 50/50, under a slim header that names each half with its kind icon. Each half keeps its own top bar, and the bars share the 32px height (`SectionBar` `h-8`, `Toolbar` `min-h-8` with `py-1`, so its 24px controls fill it exactly) so the rules meet the divider at one height.
+  - A group is never empty: closing its last tab removes it, and a project with no tab shows the empty stage (`data-empty-stage`, home) in a card with a header holding an active Home pill and the + button. A fresh project with no networks, runs or reports and no tab shows no stage at all: the assistant column alone, until a tab opens (`workspace/chat-only.ts`). A tab whose surface is gone shows the missing state ("This <noun> no longer exists", Close tab); a failed read shows the error state ("Could not load this <noun>", Retry, Details) (`workspace/stage/PaneState.tsx`). Both keep the layout.
   - The `wide:` breakpoint (`--breakpoint-wide`, 1600px) carries the 1920 values, such as the home column cap and the palette height; everything below it uses the 1280 values.
   - Pages render in `Outlet` and own their scroll (`h-full overflow-y-auto`). `body` never scrolls.
 - Card header row: every card has one header row (`ShellCardHeader`, 42px) that holds one of three things: tabs
@@ -132,17 +133,17 @@ above its body. There is no second card surface. A card never holds another card
   selection are neutral (`--ring`, `::selection` in `src/index.css`). Status colours are muted, and state is
   never colour alone (§8).
 - Tab pane: `flex h-full flex-col` > `SectionBar` (`workspace/SectionBar.tsx`, `h-8`, `text-panel`, scrolls sideways with a trailing fade, rendered only when a kind has more than one section) >
-  the active section's `Toolbar` (`workspace/Toolbar.tsx`, left and right clusters, `px-3 py-1.5`) > body,
+  the active section's `Toolbar` (`workspace/Toolbar.tsx`, left and right clusters, `px-3 py-1`, `min-h-8`) > body,
   assembled by `workspace/TabPage.tsx` from the kind's descriptor. A section has its own toolbar, body and
   the `section` URL field; anything that switches rendering inside a section is a toolbar control
   (`features/runs/detail/ConfigTab.tsx`), never a second bar; one item's detail is a sheet addressed in
-  the URL (`features/runs/detail/JobSheet.tsx`); the tab strip names the entity, so no pane repeats it.
+  the URL (`features/runs/detail/JobSheet.tsx`); the tab strip names the entity, so no group repeats it.
 - Settings is a dialog, not a page: a section list
   in a 14rem column (`grid-cols-settings`) beside a scrolling pane (`features/settings/SettingsDialog.tsx`,
   panes in `panes.tsx`).
 - Containers: white space groups, surfaces emphasize. A view is one `ShellCard` (a workspace holds one to three side by side); inside it a
   `Card` only around a table or a floating panel. No card inside a card, no bordered section wrappers.
-- Metadata: one `·`-separated `text-xs text-muted-foreground` line (`features/runs/detail/RunMetaLine.tsx`).
+- Metadata: one `·`-separated `text-xs text-muted-foreground` line (`features/runs/detail/RunMetaLine.tsx`); it never wraps, it truncates with an ellipsis and the full text is its title on hover.
 - Metric blocks (reports, run overview): label `text-xs text-muted-foreground`, hero number
   `text-2xl font-semibold tabular-nums`, one context or delta line, one metadata line, left-aligned. No
   sparkline without an axis.

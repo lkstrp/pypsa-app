@@ -18,6 +18,6 @@ describe("showInTables", () => {
       component: "Bus",
       row: "A",
     })
-    expect(slice.history.present.root).toMatchObject({ tabs: [{ ref: refOf(desc) }] })
+    expect(slice.history.present.groups).toMatchObject([{ tabs: [{ ref: refOf(desc) }] }])
   })
 })

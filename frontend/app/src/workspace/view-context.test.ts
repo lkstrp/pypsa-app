@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
 import type { TabDescriptor } from "./kinds"
-import { listPanes } from "./layout/model"
 import { descOf, refOf, useLayoutStore } from "./layout/store"
 import { resetLayoutStore, seedTabs } from "./layout/test-support"
 import { focusedReportId } from "./assistant-layout/wire"
@@ -19,7 +18,7 @@ describe("viewContext", () => {
     expect(viewContext(P)).toEqual({ stage: null, focused: null })
   })
 
-  it("sends one pane for tabs sharing a pane, focused at position 1", () => {
+  it("sends one pane for tabs sharing a group, focused at position 1", () => {
     seedTabs([net, rep2, run])
     const ctx = viewContext(P)
     expect(ctx.focused).toBe(1)
@@ -50,18 +49,18 @@ describe("viewContext tab cap", () => {
     return out
   }
 
-  it("sends at most 50 tabs, keeping each pane's shown tab and a correct active index", () => {
+  it("sends at most 50 tabs, keeping each group's shown tab and a correct active index", () => {
     const left = many(40, "l")
     const right = many(30, "r")
     seedTabs(left)
     const store = useLayoutStore.getState()
     store.open(left[35])
-    store.split(refOf(left[35]), listPanes(store.projects[P].history.present)[0].id, "right")
+    store.newGroup(refOf(left[35]), "right", store.projects[P].history.present.groups[0].id)
     for (const d of right) useLayoutStore.getState().open(d)
     const panes = panesOf(viewContext(P))
     expect(panes).toHaveLength(2)
     expect(panes.reduce((n, p) => n + p.tabs.length, 0)).toBeLessThanOrEqual(50)
-    const live = listPanes(useLayoutStore.getState().projects[P].history.present)
+    const live = useLayoutStore.getState().projects[P].history.present.groups
     panes.forEach((p, i) => {
       expect(p.tabs.length).toBeGreaterThan(0)
       const shown = live[i].tabs[live[i].active].ref
@@ -73,12 +72,24 @@ describe("viewContext tab cap", () => {
   })
 })
 
+describe("viewContext groups", () => {
+  it("sends an h split of one pane per group and the focused position", () => {
+    seedTabs([net, rep1])
+    const store = useLayoutStore.getState()
+    store.newGroup(refOf(rep1), "right", store.projects[P].history.present.groups[0].id)
+    const ctx = viewContext(P)
+    expect(ctx.focused).toBe(2)
+    expect(ctx.stage).toMatchObject({ type: "split", dir: "h" })
+    expect(ctx.stage?.type === "split" && ctx.stage.children.map((c) => c.size)).toEqual([50, 50])
+  })
+})
+
 describe("report order helpers", () => {
   it("lists report tabs in layout order and the focused report separately", () => {
     seedTabs([net, rep2, run])
     const store = useLayoutStore.getState()
     store.open(rep1)
-    store.split(refOf(rep1), listPanes(store.projects[P].history.present)[0].id, "right")
+    store.newGroup(refOf(rep1), "right", store.projects[P].history.present.groups[0].id)
     expect(openReportIds(P)).toEqual(["r2", "r1"])
     expect(focusedReportId(P)).toBe("r1")
   })

@@ -2,7 +2,7 @@ import { Component, Suspense, useEffect, useMemo, useRef, type ReactNode } from 
 import { retain } from "./attention"
 import { kindOf, type TabDescriptor } from "./kinds"
 import { tabKey } from "./codec"
-import { listPanes } from "./layout/model"
+import { listTabs } from "./layout/model"
 import { descOf, useLayoutStore } from "./layout/store"
 
 /** Contains a failing watcher so it cannot take the frame down. */
@@ -18,7 +18,7 @@ class WatchBoundary extends Component<{ children: ReactNode }, { failed: boolean
 
 /**
  * One kind-declared `Watch` per distinct open tab of the active project, whichever
- * pane shows it. Mounted outside the editor `Activity`, so watchers keep
+ * group shows it. Mounted outside the editor `Activity`, so watchers keep
  * running while the chat fills the frame.
  */
 export function TabWatchers() {
@@ -28,12 +28,10 @@ export function TabWatchers() {
   const everyKey = useMemo(
     () =>
       Object.entries(projects).flatMap(([id, p]) =>
-        listPanes(p.history.present).flatMap((pane) =>
-          pane.tabs.flatMap((t) => {
-            const desc = descOf(t.ref, id)
-            return desc ? [tabKey(desc)] : []
-          }),
-        ),
+        listTabs(p.history.present).flatMap((t) => {
+          const desc = descOf(t.ref, id)
+          return desc ? [tabKey(desc)] : []
+        }),
       ),
     [projects],
   )
@@ -44,13 +42,12 @@ export function TabWatchers() {
     const byKey = new Map<string, TabDescriptor>()
     const slice = activeProjectId ? projects[activeProjectId] : undefined
     if (slice && activeProjectId)
-      for (const pane of listPanes(slice.history.present))
-        for (const t of pane.tabs) {
-          const desc = descOf(t.ref, activeProjectId)
-          if (!desc) continue
-          const key = tabKey(desc)
-          if (!byKey.has(key)) byKey.set(key, previous.current.get(key) ?? desc)
-        }
+      for (const t of listTabs(slice.history.present)) {
+        const desc = descOf(t.ref, activeProjectId)
+        if (!desc) continue
+        const key = tabKey(desc)
+        if (!byKey.has(key)) byKey.set(key, previous.current.get(key) ?? desc)
+      }
     previous.current = byKey
     return byKey
   }, [projects, activeProjectId])

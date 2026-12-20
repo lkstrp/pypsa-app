@@ -11,7 +11,7 @@ export type ProjectSurfacePanel = ComponentType<{
 }>
 
 /**
- * A kind for a surface there is one of per project (Home, Activity, Library):
+ * A kind for a surface there is one of per project (Home, Runs, Project):
  * the project is its whole identity, so its URL id is empty. `load` imports the
  * panel lazily, which this kind renders for the tab's project.
  */
@@ -20,6 +20,7 @@ export function projectSurfaceKind<const K extends string>(
   label: string,
   Icon: ComponentType<{ className?: string }>,
   load: () => Promise<ProjectSurfacePanel>,
+  opts: { groupWidth?: number } = {},
 ) {
   type D = ProjectSurfaceDescriptor<K>
   // The workspace loads with the panel: the kind registry this kind feeds must not import it.
@@ -52,5 +53,6 @@ export function projectSurfaceKind<const K extends string>(
     useName: () => label,
     useOwner: (desc) => ({ projectId: desc.projectId }),
     references: false,
+    groupWidth: opts.groupWidth,
   } as const satisfies TabKind<D, D>
 }

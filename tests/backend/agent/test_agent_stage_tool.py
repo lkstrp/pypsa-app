@@ -3,22 +3,23 @@
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
 from pypsa_app.backend.agent import effects
 from pypsa_app.backend.agent.events import ref_parts
-from pypsa_app.backend.agent.stage_tools import arrange_stage, show_on_stage, toolset
+from pypsa_app.backend.agent.stage_tools import show_on_stage, toolset
 from pypsa_app.backend.schemas.agent import (
     LayoutAdd,
+    LayoutPane,
     LayoutPart,
+    StageChild,
     StagePane,
     StageSplit,
     StageSurface,
     StageTab,
 )
-from pypsa_app.backend.services.assistant.stage import PaneSpec, SplitSpec
 from pypsa_app.backend.services.reports import document
 from tests.support.agent import deps_for, run_context
 from tests.support.agent_monitors import add_run
@@ -51,22 +52,22 @@ def _pane(*tabs: tuple[str, str], active: int = 0) -> StagePane:
     )
 
 
-def _two_panes() -> StageSplit:
-    return StageSplit.model_validate(
-        {
-            "type": "split",
-            "dir": "h",
-            "children": [
-                {"node": _pane(("library", "library"), ("home", "home")), "size": 50},
-                {"node": _pane(("run", RUN_A)), "size": 50},
-            ],
-        }
+def _row(*groups: tuple[StagePane, int]) -> StageSplit:
+    return StageSplit(
+        type="split",
+        dir="h",
+        children=[StageChild(node=g, size=size) for g, size in groups],
+    )
+
+
+def _two_groups() -> StageSplit:
+    return _row(
+        (_pane(("map", "m1"), ("home", "home")), 60), (_pane(("run", RUN_A)), 40)
     )
 
 
 def _ctx(db: Session, user: User, project: Project, **fields: object):
-    fields.setdefault("stage", _two_panes())
-    fields.setdefault("focused_pane", 1)
+    fields.setdefault("stage", _two_groups())
     return run_context(deps_for(db, user=user, project_row=project, **fields))
 
 
@@ -75,7 +76,18 @@ def _parts(tool: str, result: dict) -> list[LayoutPart]:
     return [p.part for p in got]  # type: ignore[misc]
 
 
-async def test_beside_emits_a_layout_part_with_an_add_anchor_and_line(
+def _groups(part: LayoutPart) -> list[LayoutPane]:
+    layout = part.layout
+    if layout.type == "pane":
+        return [layout]
+    return [cast("LayoutPane", c.node) for c in layout.children]
+
+
+def test_arrange_stage_is_gone_from_the_toolset() -> None:
+    assert set(toolset.tools) == {"show_on_stage"}
+
+
+async def test_main_goes_to_the_widest_group_as_the_active_tab(
     engine_db: Session, project: tuple[User, Project]
 ) -> None:
     user, proj = project
@@ -86,110 +98,155 @@ async def test_beside_emits_a_layout_part_with_an_add_anchor_and_line(
     )
 
     (part,) = _parts("show_on_stage", result)
-    assert isinstance(part, LayoutPart)
+    shown = StageSurface(kind="report", id=str(report.id))
     assert part.adds == [
         LayoutAdd(
-            surface=StageSurface(kind="report", id=str(report.id)),
-            edge="right",
-            anchor=StageSurface(kind="library", id="library"),
+            surface=shown,
+            slot="main",
+            anchor=StageSurface(kind="map", id="m1"),
         )
     ]
+    left, right = _groups(part)
+    assert [t.kind for t in left.tabs] == ["map", "home", "report"]
+    assert left.tabs[left.active] == shown
+    assert [t.kind for t in right.tabs] == ["run"]
     assert part.lines == [
-        "Requested report Q3 beside pane 1 (left), applies when the reply ends."
-    ]
-    assert part.layout.type == "split"
-    assert len(part.layout.children) == 3
-
-
-async def test_a_second_call_in_the_turn_carries_both_changes(
-    engine_db: Session, project: tuple[User, Project]
-) -> None:
-    user, proj = project
-    ctx = _ctx(engine_db, user, proj)
-
-    await show_on_stage(ctx, surface="map:europe")
-    result = await show_on_stage(ctx, surface="map:asia", place="below", of=3)
-
-    (part,) = _parts("show_on_stage", result)
-    assert [(a.surface.id, a.edge) for a in part.adds or []] == [
-        ("europe", "right"),
-        ("asia", "bottom"),
-    ]
-    assert len(part.lines) == 2
-    assert part.lines[1].startswith("Requested map asia below pane ")
-    assert part.lines[1].endswith(", applies when the reply ends.")
-    assert len(part.layout.children) == 3
-    nested = part.layout.children[2].node
-    assert nested.type == "split"
-    assert nested.dir == "v"
-
-
-@pytest.mark.parametrize("place", ["beside", "below", "tab"])
-async def test_an_empty_stage_opens_the_surface_as_its_only_pane(
-    engine_db: Session, project: tuple[User, Project], place: str
-) -> None:
-    user, proj = project
-    ctx = _ctx(engine_db, user, proj, stage=None, focused_pane=None)
-
-    result = await show_on_stage(ctx, surface="map:europe", place=place)
-
-    (part,) = _parts("show_on_stage", result)
-    europe = StageSurface(kind="map", id="europe")
-    assert part.layout.model_dump() == {
-        "type": "pane",
-        "tabs": [europe.model_dump()],
-        "active": 0,
-        "continues": None,
-    }
-    assert [(a.surface, a.anchor) for a in part.adds or []] == [(europe, None)]
-    assert part.lines == [
-        "Requested map europe on the empty stage, applies when the reply ends."
+        "Requested report Q3 as a tab of group 1 (main), applies when the reply ends."
     ]
 
 
-async def test_an_empty_stage_has_no_pane_to_address(
+async def test_main_skips_a_pinned_group(
     engine_db: Session, project: tuple[User, Project]
 ) -> None:
     user, proj = project
-    ctx = _ctx(engine_db, user, proj, stage=None, focused_pane=None)
+    pinned = StagePane(
+        type="pane", tabs=[StageTab(kind="library", id="", pinned=True)], active=0
+    )
+    stage = _row((pinned, 70), (_pane(("run", RUN_A)), 30))
 
-    result = await show_on_stage(ctx, surface="map:europe", of=1)
-
-    assert "empty" in result["error"]
-
-
-async def test_a_tab_call_after_a_beside_drops_the_adds(
-    engine_db: Session, project: tuple[User, Project]
-) -> None:
-    user, proj = project
-    ctx = _ctx(engine_db, user, proj)
-
-    await show_on_stage(ctx, surface="map:europe")
-    result = await show_on_stage(ctx, surface="map:asia", place="tab", of=2)
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj, stage=stage), surface="map:europe"
+    )
 
     (part,) = _parts("show_on_stage", result)
-    assert part.adds is None
-    assert len(part.lines) == 2
-    pane = part.layout.children[1].node
-    assert pane.type == "pane"
-    assert ([t.id for t in pane.tabs], pane.active) == (["europe", "asia"], 1)
+    assert [t.kind for t in _groups(part)[0].tabs] == ["library"]
+    assert [t.kind for t in _groups(part)[1].tabs] == ["run", "map"]
 
 
-async def test_a_tab_for_a_surface_on_the_stage_focuses_it_where_it_is(
+async def test_main_goes_to_the_leftmost_of_equal_groups(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    stage = _row((_pane(("home", "home")), 50), (_pane(("run", RUN_A)), 50))
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj, stage=stage), surface="map:europe"
+    )
+
+    (part,) = _parts("show_on_stage", result)
+    assert [t.kind for t in _groups(part)[0].tabs] == ["home", "map"]
+
+
+async def test_side_goes_to_the_second_group(
     engine_db: Session, project: tuple[User, Project]
 ) -> None:
     user, proj = project
 
     result = await show_on_stage(
-        _ctx(engine_db, user, proj), surface="home:home", place="tab", of=2
+        _ctx(engine_db, user, proj), surface="map:europe", slot="side"
     )
 
     (part,) = _parts("show_on_stage", result)
-    first = part.layout.children[0].node
-    assert first.type == "pane"
-    assert (first.active, len(first.tabs)) == (1, 2)
+    assert part.adds == [
+        LayoutAdd(
+            surface=StageSurface(kind="map", id="europe"),
+            slot="side",
+            anchor=StageSurface(kind="run", id=RUN_A),
+        )
+    ]
+    left, right = _groups(part)
+    assert len(left.tabs) == 2
+    assert [t.id for t in right.tabs] == [RUN_A, "europe"]
     assert part.lines == [
-        "Requested home home as the front tab of pane 1, applies when the reply ends."
+        "Requested map europe as a tab of group 2 (side), applies when the reply ends."
+    ]
+
+
+async def test_side_with_one_group_falls_back_to_main_and_says_so(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    stage = _pane(("home", "home"))
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj, stage=stage), surface="map:europe", slot="side"
+    )
+
+    (part,) = _parts("show_on_stage", result)
+    assert len(_groups(part)) == 1
+    assert part.adds is not None
+    assert part.adds[0].slot == "main"
+    assert part.lines == [
+        (
+            "There is no side group. Requested map europe as a tab of group 1 "
+            "(main), applies when the reply ends."
+        )
+    ]
+
+
+async def test_a_two_group_stage_stays_at_two_whatever_the_calls(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    ctx = _ctx(engine_db, user, proj)
+
+    await show_on_stage(ctx, surface="map:a")
+    await show_on_stage(ctx, surface="map:b", slot="side")
+    result = await show_on_stage(ctx, surface="map:c", slot="side")
+
+    (part,) = _parts("show_on_stage", result)
+    assert len(_groups(part)) == 2
+    assert part.adds is not None
+    assert len(part.adds) == 3
+
+
+async def test_an_empty_stage_creates_exactly_one_group(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    ctx = _ctx(engine_db, user, proj, stage=None)
+
+    await show_on_stage(ctx, surface="map:a")
+    result = await show_on_stage(ctx, surface="map:b", slot="side")
+
+    (part,) = _parts("show_on_stage", result)
+    assert part.layout.type == "pane"
+    assert [t.id for t in part.layout.tabs] == ["a", "b"]
+    assert part.adds is not None
+    assert part.adds[0] == LayoutAdd(
+        surface=StageSurface(kind="map", id="a"), slot="main", anchor=None
+    )
+    assert part.lines[0] == (
+        "Requested map a on the empty stage, applies when the reply ends."
+    )
+
+
+async def test_a_surface_on_the_stage_activates_in_place(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj), surface="home:home", slot="side"
+    )
+
+    (part,) = _parts("show_on_stage", result)
+    left, right = _groups(part)
+    assert [t.kind for t in left.tabs] == ["map", "home"]
+    assert left.active == 1
+    assert [t.kind for t in right.tabs] == ["run"]
+    assert part.lines == [
+        "Requested home home as the front tab of group 1, applies when the reply ends."
     ]
 
 
@@ -197,67 +254,83 @@ async def test_a_kind_without_an_id_is_addressed_by_its_kind(
     engine_db: Session, project: tuple[User, Project]
 ) -> None:
     user, proj = project
-    stage = StageSplit.model_validate(
-        {
-            "type": "split",
-            "dir": "h",
-            "children": [
-                {"node": _pane(("library", "")), "size": 50},
-                {"node": _pane(("home", "")), "size": 50},
-            ],
-        }
-    )
-    ctx = _ctx(engine_db, user, proj, stage=stage)
+    stage = _row((_pane(("library", "")), 50), (_pane(("home", "")), 50))
 
-    result = await show_on_stage(ctx, surface="library:", place="tab", of="home:")
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj, stage=stage), surface="library:"
+    )
 
     (part,) = _parts("show_on_stage", result)
     assert part.lines == [
-        "Requested library as the front tab of pane 1, applies when the reply ends."
+        "Requested library as the front tab of group 1, applies when the reply ends."
     ]
 
 
-async def test_arrange_keeps_a_pane_by_position_and_names_what_it_continues(
+async def test_compare_with_places_one_compare_surface(
     engine_db: Session, project: tuple[User, Project]
 ) -> None:
     user, proj = project
+    report = document.create_report(engine_db, editor_access(proj, user), "Q3", "")
 
-    result = await arrange_stage(
+    result = await show_on_stage(
         _ctx(engine_db, user, proj),
-        layout=SplitSpec(
-            split="v",
-            children=[PaneSpec(pane=2), PaneSpec(tabs=["map:europe"])],
-            sizes=[70, 30],
-        ),
+        surface=f"report:{report.slug}",
+        compare_with="map:europe%20x",
     )
 
-    (part,) = _parts("arrange_stage", result)
-    assert part.adds is None
-    assert part.lines == ["Requested a stage of 2 panes, applies when the reply ends."]
-    assert part.layout.type == "split"
-    assert part.layout.dir == "v"
-    kept, fresh = part.layout.children
-    assert (kept.size, fresh.size) == (70, 30)
-    assert kept.node.type == "pane"
-    assert kept.node.tabs == [StageSurface(kind="run", id=RUN_A)]
-    assert kept.node.continues == StageSurface(kind="run", id=RUN_A)
-    assert fresh.node.continues is None
+    (part,) = _parts("show_on_stage", result)
+    assert part.adds is not None
+    (add,) = part.adds
+    assert add.surface == StageSurface(
+        kind="compare", id=f"report:{report.id}|map:europe%2520x"
+    )
+    assert [t.kind for t in _groups(part)[0].tabs] == ["map", "home", "compare"]
 
 
-async def test_a_kept_pane_with_new_tabs_shows_the_first(
+async def test_a_compare_of_a_foreign_run_errors(
     engine_db: Session, project: tuple[User, Project]
 ) -> None:
     user, proj = project
-    stage = _pane(("map", "a"), ("map", "b"), ("map", "c"), active=2)
-    ctx = _ctx(engine_db, user, proj, stage=stage)
+    other = add_project(engine_db, add_user(engine_db), name="other")
+    add_run(engine_db, project=other, run_id=uuid.UUID(RUN_B))
 
-    result = await arrange_stage(
-        ctx, layout=PaneSpec(pane=1, tabs=["map:x", "map:y", "map:z"])
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj), surface="map:a", compare_with=f"run:{RUN_B}"
     )
 
-    (part,) = _parts("arrange_stage", result)
-    assert part.layout.type == "pane"
-    assert part.layout.active == 0
+    assert result["error"] == f"No run {RUN_B!r} in this project."
+    assert _parts("show_on_stage", result) == []
+
+
+async def test_a_compare_of_two_spellings_of_one_report_errors(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    report = document.create_report(engine_db, editor_access(proj, user), "Q3", "")
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj),
+        surface=f"report:{report.slug}",
+        compare_with=f"report:{report.id}",
+    )
+
+    assert result["error"] == "A compare needs two different surfaces."
+    assert _parts("show_on_stage", result) == []
+
+
+async def test_comparing_a_compare_errors(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj),
+        surface="compare:map:a|map:b",
+        compare_with="map:c",
+    )
+
+    assert "compare" in result["error"]
+    assert _parts("show_on_stage", result) == []
 
 
 async def test_an_unknown_slug_errors_and_emits_no_part(
@@ -282,64 +355,3 @@ async def test_a_run_outside_the_project_errors(
 
     assert result["error"] == f"No run {RUN_B!r} in this project."
     assert _parts("show_on_stage", result) == []
-
-
-async def test_an_unknown_pane_errors_and_emits_no_part(
-    engine_db: Session, project: tuple[User, Project]
-) -> None:
-    user, proj = project
-
-    result = await show_on_stage(
-        _ctx(engine_db, user, proj), surface="map:europe", of=5
-    )
-
-    assert result["error"] == "There is no pane 5; the stage has 2."
-    assert _parts("show_on_stage", result) == []
-
-
-async def test_a_fifth_pane_errors_and_emits_no_part(
-    engine_db: Session, project: tuple[User, Project]
-) -> None:
-    user, proj = project
-    ctx = _ctx(engine_db, user, proj)
-    await show_on_stage(ctx, surface="map:a")
-    await show_on_stage(ctx, surface="map:b")
-
-    result = await show_on_stage(ctx, surface="map:c", place="below")
-
-    assert "4 panes" in result["error"]
-    assert _parts("show_on_stage", result) == []
-
-
-async def test_arranging_more_than_four_panes_errors_and_keeps_the_plan(
-    engine_db: Session, project: tuple[User, Project]
-) -> None:
-    user, proj = project
-    ctx = _ctx(engine_db, user, proj)
-    row = SplitSpec(
-        split="h",
-        children=[PaneSpec(tabs=["map:a"]), PaneSpec(tabs=["map:b"])],
-    )
-
-    result = await arrange_stage(
-        ctx,
-        layout=SplitSpec(split="v", children=[row, row, PaneSpec(tabs=["map:c"])]),
-    )
-
-    assert "at most 4 panes" in result["error"]
-    assert _parts("arrange_stage", result) == []
-    assert ctx.deps.stage_plan is not None
-    assert ctx.deps.stage_plan.lines == []
-
-
-async def test_arranging_an_unknown_pane_errors(
-    engine_db: Session, project: tuple[User, Project]
-) -> None:
-    user, proj = project
-
-    result = await arrange_stage(
-        _ctx(engine_db, user, proj),
-        layout=SplitSpec(split="h", children=[PaneSpec(pane=1), PaneSpec(pane=3)]),
-    )
-
-    assert result["error"] == "There is no pane 3; the stage has 2."

@@ -103,11 +103,15 @@ const failCreate = () => http.route(SESSIONS_PATH, { detail: "boom" }, 500)
 const routeCreate = () => http.route(SESSIONS_PATH, sessionView(), 200)
 const failPost = () => http.route("/api/v1/agent/sessions/s9/messages", { detail: "boom" }, 500)
 
-/** Seeds two panes: a report focused on the right, a network open on the left. */
+/** Seeds two groups: a report focused on the right, a network open on the left. */
 function seedTwoGroups() {
   seedTabs([{ kind: "network", path: "a.nc", projectId: PROJECT }])
   const store = useLayoutStore.getState()
-  store.split({ kind: "report", id: REPORT_ID }, "p1", "right")
+  store.newGroup({ kind: "report", id: REPORT_ID }, "right", null, {
+    kind: "report",
+    reportId: REPORT_ID,
+    projectId: PROJECT,
+  })
 }
 
 beforeEach(() => {

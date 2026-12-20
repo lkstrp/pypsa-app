@@ -1,7 +1,7 @@
 /**
- * Journey 6: a settled assistant turn carrying a layout part puts the network beside the open
- * map, marks the placed tab, lists the change in the reply, undoes in one step, and a reload
- * with the same stream applies nothing again.
+ * Journey 6: a settled assistant turn carrying a layout part adds the network as a tab of the
+ * group that holds the open map (no new group), marks the placed tab, lists the change in the
+ * reply, undoes in one step, and a reload with the same stream applies nothing again.
  *
  * The stack has no LLM key, so the assistant data is stubbed at the network layer. The session
  * view is a snapshot without the reply, and the stream settles it afterwards: a session this
@@ -13,11 +13,11 @@ import { expect, test, type Page } from "@playwright/test"
 import { importFixtureNetwork } from "../helpers/api"
 import { stubAssistantReply } from "../helpers/assistant"
 
-const CHANGE_LINE = "Opened the network beside the map"
+const CHANGE_LINE = "Opened the network next to the map"
 
 /** The ordered pills of every pane, by `kind:id`, as the stage renders them. */
 async function panes(page: Page): Promise<string[][]> {
-  return page.locator("[data-pane]").evaluateAll((els) =>
+  return page.locator("[data-group-id]").evaluateAll((els) =>
     els.map((el) =>
       Array.from(el.querySelectorAll("[data-pill]"))
         .filter((pill) => pill.getAttribute("aria-hidden") !== "true")
@@ -53,26 +53,16 @@ test("a turn rearranges the stage, undo restores it, a reload applies nothing", 
     parts: [
       {
         type: "layout",
+        // The network joins the map's group as a tab.
         layout: {
-          type: "split",
-          dir: "h",
-          children: [
-            {
-              size: 1,
-              node: { type: "pane", active: 0, tabs: [{ kind: "network", id: network.path }] },
-            },
-            {
-              size: 1,
-              node: {
-                type: "pane",
-                active: 0,
-                tabs: [{ kind: "map", id: mapId }],
-                continues: { kind: "map", id: mapId },
-              },
-            },
+          type: "pane",
+          active: 1,
+          tabs: [
+            { kind: "map", id: mapId },
+            { kind: "network", id: network.path },
           ],
         },
-        adds: null,
+        adds: [{ surface: { kind: "network", id: network.path }, slot: "main", anchor: null }],
         lines: [CHANGE_LINE],
       },
     ],
@@ -81,18 +71,17 @@ test("a turn rearranges the stage, undo restores it, a reload applies nothing", 
   await page.goto(`/projects/${projectId}`)
   await expect(page.locator("[data-empty-stage]")).toBeVisible()
   await page.getByRole("button", { name: "Type a command or search…" }).click()
-  await page.getByPlaceholder("Search commands…").fill("Library")
-  await page.getByRole("option", { name: "Library" }).click()
+  await page.getByPlaceholder("Search commands…").fill("Open Project")
+  await page.getByRole("option", { name: "Open Project" }).click()
   await page.getByRole("button", { name: mapName }).click()
   await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
-  await expect(page.locator("[data-pane]")).toHaveCount(1)
+  await expect(page.locator("[data-group-id]")).toHaveCount(1)
   await page.keyboard.press("Escape")
   const before = await panes(page)
   release()
 
-  // The turn settles, so the network sits beside the map, its tab marked, the change in the reply.
   await expect(page.getByText(CHANGE_LINE)).toBeVisible()
-  await expect(page.locator("[data-pane]")).toHaveCount(2)
+  await expect(page.locator("[data-group-id]")).toHaveCount(1)
   const placed = page.locator('[data-pill^="network:"]')
   await expect(placed.getByRole("img", { name: "Placed by the assistant" })).toBeVisible()
   await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
@@ -100,13 +89,13 @@ test("a turn rearranges the stage, undo restores it, a reload applies nothing", 
   // One Cmd+Z undoes the whole rearrangement. No text field has focus.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.keyboard.press("ControlOrMeta+z")
-  await expect(page.locator("[data-pane]")).toHaveCount(1)
+  await expect(page.locator("[data-group-id]")).toHaveCount(1)
   expect(await panes(page)).toEqual(before)
 
   // The same stream after a reload, where the record knows the part, so the stage stays as it was.
   await page.reload()
   await expect(page.getByText(CHANGE_LINE)).toBeVisible()
   await page.waitForTimeout(1000)
-  await expect(page.locator("[data-pane]")).toHaveCount(1)
+  await expect(page.locator("[data-group-id]")).toHaveCount(1)
   await expect(page.locator('[data-pill^="network:"]')).toHaveCount(0)
 })

@@ -227,7 +227,7 @@ test("thread-parts", async ({ page }) => {
   const layout = {
     type: "layout",
     layout: { type: "pane", active: 0, tabs: [] },
-    adds: null,
+    adds: [],
     lines: ["Opened the report and the map", "Closed the network"],
   }
   const asked = [question("p1", "mode", "Which mode?", ["Dispatch", "Capacity"])]

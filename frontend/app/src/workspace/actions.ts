@@ -1,14 +1,15 @@
 import type { FieldPatch } from "./codec"
 import type { TabDescriptor } from "./kinds"
-import { useLayoutStore } from "./layout/store"
+import { activeSlice, focusedGroup, refOf, useLayoutStore } from "./layout/store"
+import { findTabGroup } from "./layout/model"
 
 /**
- * Open (or activate) a surface on the stage, in the pane last interacted with
- * unless `paneId` says otherwise.
+ * Open (or activate) a surface on the stage, in the group last interacted with
+ * unless `groupId` says otherwise.
  */
 export function openTab(
   desc: TabDescriptor,
-  opts?: { paneId?: string; background?: boolean; fields?: FieldPatch },
+  opts?: { groupId?: string; background?: boolean; fields?: FieldPatch },
 ): void {
   useLayoutStore.getState().open(desc, opts)
 }
@@ -26,4 +27,49 @@ export function toggleChatHidden(): void {
 /** Swap the mobile view, the non-hook counterpart of the header toggle. */
 export function toggleChat(): void {
   useLayoutStore.getState().toggleChat()
+}
+
+/**
+ * Open a surface in a new group to the right of `of` (the focused group by default). When no
+ * new group comes out of it (at the cap, or the surface is the target's only tab), it opens in
+ * the target group instead.
+ */
+export function openInNewGroup(desc: TabDescriptor, of?: string): void {
+  const s = useLayoutStore.getState()
+  const before = activeSlice(s)?.history.present
+  s.newGroup(refOf(desc), "right", of ?? focusedGroup(s)?.id ?? null, desc)
+  const after = activeSlice(useLayoutStore.getState())?.history.present
+  if (after === before) openTab(desc, { groupId: of })
+}
+
+/** Whether another group fits and the focused group has an active tab: the gate of Mod+\ and the command. */
+export function canNewGroup(): boolean {
+  const s = useLayoutStore.getState()
+  const layout = activeSlice(s)?.history.present
+  const group = focusedGroup(s)
+  return !!layout && !!group?.tabs.length && layout.groups.length < s.frame.maxGroups
+}
+
+/**
+ * Mod+\ and the editor command: the focused group's tab moves into a new group on its right.
+ * A group with one tab opens the Project overview on the left instead, or shows it where it is.
+ */
+export function newGroupFromFocused(): void {
+  if (!canNewGroup()) return
+  const s = useLayoutStore.getState()
+  const layout = activeSlice(s)!.history.present
+  const group = focusedGroup(s)!
+  const projectId = s.activeProjectId!
+  const tab = group.tabs[group.active]
+  if (group.tabs.length > 1) {
+    s.newGroup(tab.ref, "right", group.id)
+    return
+  }
+  const desc: TabDescriptor = { kind: "library", projectId }
+  const ref = refOf(desc)
+  if (findTabGroup(layout, ref)) {
+    s.activate(ref)
+    const at = findTabGroup(activeSlice(useLayoutStore.getState())!.history.present, ref)
+    if (at) s.focusGroup(at.id)
+  } else s.newGroup(ref, "left", null, desc)
 }

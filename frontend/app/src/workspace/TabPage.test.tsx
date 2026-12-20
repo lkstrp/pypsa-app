@@ -54,7 +54,7 @@ describe("TabPage", () => {
   it("puts the dot on an inactive flagged section only", async () => {
     markUnseen(entry.key, "two")
     const { unmount } = render(
-      <TabProvider paneId="g1" desc={entry.desc}>
+      <TabProvider groupId="g1" desc={entry.desc}>
         <TabPage kind={ONE_KIND} entity="e1" />
       </TabProvider>,
     )
@@ -68,7 +68,7 @@ describe("TabPage", () => {
   it("shows no dot on a flagged section that is on screen", async () => {
     markUnseen(entry.key, "one")
     const { unmount } = render(
-      <TabProvider paneId="g1" desc={entry.desc}>
+      <TabProvider groupId="g1" desc={entry.desc}>
         <TabPage kind={ONE_KIND} entity="e1" />
       </TabProvider>,
     )
@@ -82,7 +82,7 @@ describe("TabPage", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {})
     expect(() =>
       render(
-        <TabProvider paneId="g1" desc={entry.desc}>
+        <TabProvider groupId="g1" desc={entry.desc}>
           <TabPage kind={NESTING_KIND} entity="e1" />
         </TabProvider>,
       ),
@@ -93,7 +93,7 @@ describe("TabPage", () => {
   it("falls back to the default section for a stale stored value", async () => {
     seedTabs([entry.desc], { fields: { section: "gone" } as never })
     render(
-      <TabProvider paneId="g1" desc={entry.desc}>
+      <TabProvider groupId="g1" desc={entry.desc}>
         <TabPage kind={MARKER_KIND} entity="e1" />
       </TabProvider>,
     )

@@ -74,7 +74,7 @@ function Harness() {
     />
   )
   return (
-    <TabProvider paneId="p1" desc={desc}>
+    <TabProvider groupId="g1" desc={desc}>
       <QueryBoundary notFound={placeholder}>
         <QueryBoundary notFound={placeholder}>
           <ReportTab />

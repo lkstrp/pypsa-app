@@ -7,7 +7,7 @@ import { activeSlice, useLayoutStore } from "@/workspace/layout/store"
 import { beginPicking } from "@/workspace/stage/picking"
 import { useRenameStore } from "@/workspace/rename"
 import { resetLayoutStore } from "@/workspace/layout/test-support"
-import type { Layout, Pane, SurfaceRef, Tab } from "@/workspace/layout/model"
+import type { Group, SurfaceRef, Tab } from "@/workspace/layout/model"
 import type { StripMetrics } from "@/workspace/stage/use-strip-metrics"
 import { Stage } from "@/workspace/stage/Stage"
 import { layoutCallbacks, resetController } from "@/workspace/assistant-layout/controller"
@@ -44,6 +44,7 @@ const monitors = vi.hoisted(() => ({
   configs: [] as {
     canMonitor?: (a: never) => boolean
     onDrop?: (a: never) => void
+    onDragStart?: (a: never) => void
   }[],
   targets: [] as { element: Element; canDrop?: (a: never) => boolean }[],
 }))
@@ -70,29 +71,25 @@ const tab = (ref: SurfaceRef, flags: Partial<Tab> = {}): Tab => ({
   byAssistant: false,
   ...flags,
 })
-const pane = (id: string, tabs: Tab[], active = 0): Pane => ({
-  type: "pane",
+const group = (id: string, tabs: Tab[], active = 0): Group => ({
   id,
   tabs,
   active,
+  size: 100,
 })
 
-function stage(layout: Layout) {
+function stage(groups: Group[]) {
   resetLayoutStore()
   useLayoutStore.getState().setActiveProject("A")
-  expect(useLayoutStore.getState().applyLink(layout)).toBe(true)
+  const size = Math.floor(100 / groups.length)
+  const sized = groups.map((g, i) => ({
+    ...g,
+    size: i === 0 ? 100 - size * (groups.length - 1) : size,
+  }))
+  expect(useLayoutStore.getState().applyLink({ groups: sized })).toBe(true)
 }
-const two = (left: Pane, right: Pane): Layout => ({
-  root: {
-    type: "split",
-    id: "s1",
-    dir: "h",
-    children: [
-      { node: left, size: 60 },
-      { node: right, size: 40 },
-    ],
-  },
-})
+const two = (left: Group, right: Group): Group[] => [left, right]
+const cards = () => [...document.querySelectorAll("[data-group-id]")]
 const present = () => activeSlice(useLayoutStore.getState())!.history.present
 
 let http: FetchStub
@@ -119,13 +116,13 @@ beforeEach(() => {
 
 describe("pills", () => {
   it("renders one per tab, marks the active one, shows the pin glyph and the assistant dot", async () => {
-    stage({
-      root: pane(
-        "p1",
+    stage([
+      group(
+        "g1",
         [tab(report("r1"), { pinned: true }), tab(report("r2"), { byAssistant: true })],
         1,
       ),
-    })
+    ])
     renderStage()
     const tabs = await screen.findAllByRole("tab")
     expect(tabs).toHaveLength(2)
@@ -136,43 +133,90 @@ describe("pills", () => {
   })
 
   it("mounts only the active surface", async () => {
-    stage({
-      root: pane("p1", [tab(report("r1")), tab({ kind: "map", id: "m1" })], 0),
-    })
+    stage([group("g1", [tab(report("r1")), tab({ kind: "map", id: "m1" })], 0)])
     renderStage()
     expect(await screen.findByText("report pane")).toBeTruthy()
     expect(screen.queryByText("map pane")).toBeNull()
   })
 
   it("the context menu pins, closes and closes others", async () => {
-    stage({
-      root: pane("p1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))]),
-    })
+    stage([group("g1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))])])
     renderStage()
     const user = userEvent.setup()
     const pill = (await screen.findAllByRole("tab"))[1]
     fireEvent.contextMenu(pill)
     await user.click(await screen.findByRole("menuitem", { name: "Pin" }))
-    expect(present().root).toMatchObject({ tabs: [{}, { pinned: true }, {}] })
+    expect(present().groups[0]).toMatchObject({ tabs: [{}, { pinned: true }, {}] })
 
     fireEvent.contextMenu(screen.getAllByRole("tab")[1])
     await user.click(await screen.findByRole("menuitem", { name: "Unpin" }))
-    expect(present().root).toMatchObject({ tabs: [{}, { pinned: false }, {}] })
+    expect(present().groups[0]).toMatchObject({ tabs: [{}, { pinned: false }, {}] })
 
     fireEvent.contextMenu(screen.getAllByRole("tab")[1])
     await user.click(await screen.findByRole("menuitem", { name: "Close others" }))
-    expect(present().root).toMatchObject({ tabs: [{ ref: report("r2") }] })
+    expect(present().groups[0]).toMatchObject({ tabs: [{ ref: report("r2") }] })
+  })
+})
+
+describe("the Project tab", () => {
+  it("is offered Pin in its pill menu like any tab", async () => {
+    stage([group("g1", [tab({ kind: "library", id: "" })])])
+    renderStage()
+    const user = userEvent.setup()
+    fireEvent.contextMenu(await screen.findByRole("tab", { name: /Project/ }))
+    await user.click(await screen.findByRole("menuitem", { name: "Pin" }))
+    expect(present().groups[0].tabs[0].pinned).toBe(true)
+  })
+})
+
+describe("move to new group", () => {
+  it("moves the tab into a group on the right of its own", async () => {
+    stage([group("g1", [tab(report("r1")), tab(report("r2"))])])
+    renderStage()
+    const user = userEvent.setup()
+    fireEvent.contextMenu((await screen.findAllByRole("tab"))[0])
+    await user.click(await screen.findByRole("menuitem", { name: "Move to new group" }))
+    expect(present().groups.map((g) => g.tabs.map((t) => t.ref))).toEqual([
+      [report("r2")],
+      [report("r1")],
+    ])
+  })
+
+  const disabled = async () =>
+    expect(await screen.findByRole("menuitem", { name: "Move to new group" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    )
+
+  it("is disabled for a sole tab", async () => {
+    stage([group("g1", [tab(report("r1"))])])
+    renderStage()
+    fireEvent.contextMenu((await screen.findAllByRole("tab"))[0])
+    await disabled()
+  })
+
+  it("is disabled at the cap", async () => {
+    stage(
+      two(
+        group("g1", [tab(report("r1")), tab(report("r2"))]),
+        group("g2", [tab(report("r3")), tab(report("r4"))]),
+      ),
+    )
+    useLayoutStore.setState((s) => ({ frame: { ...s.frame, maxGroups: 2 } }))
+    renderStage()
+    fireEvent.contextMenu((await screen.findAllByRole("tab"))[0])
+    await disabled()
   })
 })
 
 const pills = () => screen.getAllByRole("tab").filter((el) => el.hasAttribute("data-pill"))
 const six = () =>
-  stage({
-    root: pane(
-      "p1",
+  stage([
+    group(
+      "g1",
       ["r1", "r2", "r3", "r4", "r5", "r6"].map((id) => tab(report(id))),
     ),
-  })
+  ])
 
 describe("overflow pill", () => {
   it("shows three pills and a '3 more' pill once there are more than four tabs", async () => {
@@ -183,13 +227,13 @@ describe("overflow pill", () => {
   })
 
   it("gives an active tab beyond the cut the last slot", async () => {
-    stage({
-      root: pane(
-        "p1",
+    stage([
+      group(
+        "g1",
         ["r1", "r2", "r3", "r4", "r5", "r6"].map((id) => tab(report(id))),
         5,
       ),
-    })
+    ])
     renderStage()
     await screen.findByRole("tab", { name: /3 more/ })
     const shown = pills().filter((p) => p.getAttribute("aria-hidden") !== "true")
@@ -202,9 +246,9 @@ describe("overflow pill", () => {
     renderStage()
     const user = userEvent.setup()
     await user.click(await screen.findByRole("tab", { name: /3 more/ }))
-    expect((present().root as Pane).active).toBe(0)
+    expect(present().groups[0].active).toBe(0)
     await user.click(await screen.findByRole("button", { name: "Report r5" }))
-    expect((present().root as Pane).active).toBe(4)
+    expect(present().groups[0].active).toBe(4)
   })
 
   it("lists only the tabs the strip hides", async () => {
@@ -223,12 +267,12 @@ describe("overflow pill", () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole("tab", { name: /3 more/ }))
     await user.click((await screen.findAllByRole("button", { name: "Close tab" }))[0])
-    expect((present().root as Pane).tabs).toHaveLength(5)
+    expect(present().groups[0].tabs).toHaveLength(5)
   })
 
   it("the footer closes the tabs the assistant placed", async () => {
-    stage({
-      root: pane("p1", [
+    stage([
+      group("g1", [
         tab(report("r1")),
         tab(report("r2"), { byAssistant: true }),
         tab(report("r3"), { byAssistant: true, pinned: true }),
@@ -236,7 +280,7 @@ describe("overflow pill", () => {
         tab(report("r5")),
         tab(report("r6")),
       ]),
-    })
+    ])
     renderStage()
     const user = userEvent.setup()
     await user.click(await screen.findByRole("tab", { name: /3 more/ }))
@@ -245,7 +289,7 @@ describe("overflow pill", () => {
         name: "Close the 2 the assistant placed",
       }),
     )
-    expect((present().root as Pane).tabs.map((t) => t.ref)).toEqual([
+    expect(present().groups[0].tabs.map((t) => t.ref)).toEqual([
       report("r1"),
       report("r3"),
       report("r5"),
@@ -254,7 +298,7 @@ describe("overflow pill", () => {
   })
 
   it("shows no overflow pill when everything fits", async () => {
-    stage({ root: pane("p1", [tab(report("r1")), tab(report("r2"))]) })
+    stage([group("g1", [tab(report("r1")), tab(report("r2"))])])
     metrics.value = {
       width: 400,
       pillWidths: [100, 100],
@@ -267,9 +311,7 @@ describe("overflow pill", () => {
   })
 
   it("moves between pills with the arrow keys", async () => {
-    stage({
-      root: pane("p1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))]),
-    })
+    stage([group("g1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))])])
     renderStage()
     const user = userEvent.setup()
     const first = (await screen.findAllByRole("tab"))[0]
@@ -279,91 +321,48 @@ describe("overflow pill", () => {
   })
 })
 
-describe("split and more", () => {
-  it("disables split on a one-tab pane", async () => {
-    stage({ root: pane("p1", [tab(report("r1"))]) })
-    renderStage()
-    expect(await screen.findByRole("button", { name: "Split right" })).toBeDisabled()
-  })
-
-  it("disables split when the stage already holds four panes", async () => {
-    stage({
-      root: {
-        type: "split",
-        id: "s1",
-        dir: "h",
-        children: [
-          { node: pane("p1", [tab(report("r1")), tab(report("r5"))]), size: 25 },
-          ...["r2", "r3", "r4"].map((id, i) => ({
-            node: pane(`p${i + 2}`, [tab(report(id))]),
-            size: 25,
-          })),
-        ],
-      },
-    })
-    renderStage()
-    await screen.findAllByRole("tab")
-    const strip = document.querySelector("[data-pane]:has([data-tabstrip=p1])") as HTMLElement
-    expect(within(strip).getByRole("button", { name: "Split right" })).toBeDisabled()
-  })
-
-  it("splits the active tab of a two-tab pane into a pane on the right", async () => {
-    stage({ root: pane("p1", [tab(report("r1")), tab(report("r2"))], 1) })
-    renderStage()
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole("button", { name: "Split right" }))
-    expect(present().root).toMatchObject({
-      type: "split",
-      children: [
-        { node: { tabs: [{ ref: report("r1") }] } },
-        { node: { tabs: [{ ref: report("r2") }] } },
-      ],
-    })
-  })
-
+describe("more menu", () => {
   it("the more menu closes the other tabs", async () => {
-    stage({
-      root: pane("p1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))], 1),
-    })
+    stage([group("g1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))], 1)])
     renderStage()
     const user = userEvent.setup()
     await user.click(await screen.findByRole("button", { name: "More" }))
     await user.click(await screen.findByRole("menuitem", { name: "Close others" }))
-    expect(present().root).toMatchObject({ tabs: [{ ref: report("r2") }] })
+    expect(present().groups[0]).toMatchObject({ tabs: [{ ref: report("r2") }] })
   })
 })
 
-describe("plus and pane interaction", () => {
-  it("scopes the command palette to its pane", async () => {
-    stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
+describe("plus and group interaction", () => {
+  it("scopes the command palette to its group", async () => {
+    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
     renderStage()
     const user = userEvent.setup()
     const plus = await screen.findAllByRole("button", {
-      name: "Add a tab to this pane",
+      name: "Add a tab to this group",
     })
     await user.click(plus[1])
     expect(useShellStore.getState().paletteOpen).toBe(true)
-    expect(useShellStore.getState().paletteTarget).toBe("p2")
+    expect(useShellStore.getState().paletteTarget).toBe("g2")
   })
 
-  it("a press inside a pane makes it the default target", async () => {
-    stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
+  it("a press inside a group makes it the default target", async () => {
+    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
     renderStage()
     const body = (await screen.findAllByRole("tab"))[1]
     fireEvent.pointerDown(body)
-    expect(activeSlice(useLayoutStore.getState())!.lastPaneId).toBe("p2")
+    expect(activeSlice(useLayoutStore.getState())!.focusedGroupId).toBe("g2")
   })
 })
 
 describe("placeholder", () => {
   it("renders an unresolvable surface as a placeholder tab and body", async () => {
-    stage({ root: pane("p1", [tab({ kind: "nope", id: "x1" })]) })
+    stage([group("g1", [tab({ kind: "nope", id: "x1" })])])
     renderStage()
     const pill = await screen.findByRole("tab")
     expect(pill).toHaveTextContent("nope.x1")
     expect(screen.getByText(/no longer exists/)).toBeTruthy()
     await userEvent.setup().click(screen.getByRole("button", { name: "Close tab" }))
-    expect((present().root as Pane).tabs).toHaveLength(0)
+    expect(present().groups).toHaveLength(0)
   })
 })
 
@@ -376,60 +375,82 @@ describe("small screen", () => {
     })
   afterEach(() => setWidth(1024))
 
-  it("shows only the target pane and follows an activation in another pane", async () => {
+  it("shows only the target group and follows an activation in another group", async () => {
     setWidth(500)
-    stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
+    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
     renderStage()
     await screen.findAllByRole("tab")
-    expect(document.querySelectorAll("[data-pane]")).toHaveLength(1)
-    expect(document.querySelector("[data-pane=p1]")).not.toBeNull()
-    expect(document.querySelector("[data-gap]")).toBeNull()
+    expect(cards()).toHaveLength(1)
+    expect(document.querySelector("[data-group-id=g1]")).not.toBeNull()
     act(() => useLayoutStore.getState().activate(report("r2")))
     await screen.findByRole("tab", { name: /Report r2/ })
-    expect(document.querySelectorAll("[data-pane]")).toHaveLength(1)
-    expect(document.querySelector("[data-pane=p2]")).not.toBeNull()
+    expect(cards()).toHaveLength(1)
+    expect(document.querySelector("[data-group-id=g2]")).not.toBeNull()
   })
 
-  it("shows every pane on a wide screen", async () => {
-    stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
+  it("shows every group on a wide screen", async () => {
+    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
     renderStage()
     await screen.findAllByRole("tab")
-    expect(document.querySelectorAll("[data-pane]")).toHaveLength(2)
-    expect(document.querySelectorAll("[data-gap]")).toHaveLength(1)
+    expect(cards()).toHaveLength(2)
   })
 })
 
 describe("resize", () => {
   it("dispatches rounded sizes at drag end", async () => {
-    stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
+    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
     renderStage()
     await screen.findAllByRole("tab")
-    const group = groups.props.at(-1)!
-    act(() => group.onLayoutChanged?.({ p1: 33.4, p2: 66.6 }, { isUserInteraction: true }))
-    expect(present().root).toMatchObject({
-      children: [{ size: 33 }, { size: 67 }],
-    })
+    const row = groups.props.at(-1)!
+    act(() => row.onLayoutChanged?.({ g1: 33.4, g2: 66.6 }, { isUserInteraction: true }))
+    expect(present().groups.map((g) => g.size)).toEqual([33, 67])
   })
 
   it("ignores programmatic echoes", async () => {
-    stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
+    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
     renderStage()
     await screen.findAllByRole("tab")
     act(() =>
-      groups.props.at(-1)!.onLayoutChanged?.({ p1: 10, p2: 90 }, { isUserInteraction: false }),
+      groups.props.at(-1)!.onLayoutChanged?.({ g1: 10, g2: 90 }, { isUserInteraction: false }),
     )
-    expect(present().root).toMatchObject({
-      children: [{ size: 60 }, { size: 40 }],
-    })
+    expect(present().groups.map((g) => g.size)).toEqual([50, 50])
+  })
+
+  it("renders two groups as two cards with a handle between", async () => {
+    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
+    renderStage()
+    await screen.findAllByRole("tab")
+    expect([...cards()].map((e) => e.getAttribute("data-group-id"))).toEqual(["g1", "g2"])
+    expect(screen.getAllByRole("separator")).toHaveLength(1)
+  })
+
+  it("feeds the row width to the store", async () => {
+    const observed: ((e: unknown[]) => void)[] = []
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: (e: unknown[]) => void) {
+          observed.push(cb)
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    stage([group("g1", [tab(report("r1"))])])
+    renderStage()
+    await screen.findAllByRole("tab")
+    act(() => observed.forEach((cb) => cb([{ contentRect: { width: 1234.4 } }])))
+    expect(useLayoutStore.getState().frame.stageWidth).toBe(1234)
+    vi.unstubAllGlobals()
   })
 })
 
 /** Drop a library entry on `target` as the stage's monitor would see it. */
-function dropEntry(id: string, target: Record<string, unknown>) {
-  const config = monitors.configs[monitors.configs.length - 1]
+function dropEntry(id: string, target: Record<string, unknown>, type = "entry") {
+  const config = monitors.configs.findLast((c) => c.canMonitor && c.onDrop && !c.onDragStart)!
   const source = {
     data: {
-      type: "entry",
+      type,
       ref: report(id),
       desc: { kind: "report", reportId: id, projectId: "A" },
     },
@@ -444,46 +465,101 @@ function dropEntry(id: string, target: Record<string, unknown>) {
 }
 
 describe("library entry drops", () => {
-  it("an entry on an edge splits in one undo step", async () => {
-    stage({ root: pane("p1", [tab(report("r1"))]) })
+  it("an entry on the right workspace edge creates a group in one undo step", async () => {
+    stage([group("g1", [tab(report("r1"))])])
     renderStage()
     await screen.findAllByRole("tab")
-    dropEntry("r2", { type: "edge", paneId: "p1", edge: "right" })
-    expect(document.querySelectorAll("[data-pane]")).toHaveLength(2)
+    dropEntry("r2", { type: "edge", side: "right" })
+    expect(cards()).toHaveLength(2)
+    expect(present().groups[1].tabs[0].ref).toEqual(report("r2"))
     act(() => useLayoutStore.getState().undo())
-    expect(document.querySelectorAll("[data-pane]")).toHaveLength(1)
+    expect(cards()).toHaveLength(1)
   })
 
-  it("an entry at the pane cap opens as a tab", async () => {
-    stage({
-      root: {
-        type: "split",
-        id: "s1",
-        dir: "h",
-        children: ["r1", "r2", "r3", "r4"].map((id, i) => ({
-          node: pane(`p${i + 1}`, [tab(report(id))]),
-          size: 25,
-        })),
-      },
-    })
+  it("an entry dropped on a pill opens at that index in one undo step", async () => {
+    stage([group("g1", [tab(report("r1")), tab(report("r2"))])])
     renderStage()
     await screen.findAllByRole("tab")
-    dropEntry("r5", { type: "edge", paneId: "p2", edge: "left" })
-    expect(document.querySelectorAll("[data-pane]")).toHaveLength(4)
-    expect(document.querySelectorAll("[data-tabstrip=p2] [data-pill]")).toHaveLength(2)
+    dropEntry("r5", { type: "pill", groupId: "g1", index: 0 })
+    expect(present().groups[0].tabs.map((t) => t.ref.id)).toEqual(["r5", "r1", "r2"])
+    act(() => useLayoutStore.getState().undo())
+    expect(present().groups[0].tabs.map((t) => t.ref.id)).toEqual(["r1", "r2"])
+  })
+
+  it("an entry edge drop at the cap is refused", async () => {
+    stage(["r1", "r2", "r3"].map((id, i) => group(`g${i + 1}`, [tab(report(id))])))
+    renderStage()
+    await screen.findAllByRole("tab")
+    dropEntry("r5", { type: "edge", side: "left" })
+    expect(cards()).toHaveLength(3)
+    expect(present().groups.flatMap((g) => g.tabs)).toHaveLength(3)
+  })
+
+  it("an entry dropped on another group's tail opens there", async () => {
+    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
+    renderStage()
+    await screen.findAllByRole("tab")
+    dropEntry("r5", { type: "tail", groupId: "g2" })
+    expect(present().groups[1].tabs.map((t) => t.ref.id)).toEqual(["r2", "r5"])
+  })
+
+  it("a pill dropped on another group's tail moves the tab", async () => {
+    stage(
+      two(group("g1", [tab(report("r1")), tab(report("r2"))]), group("g2", [tab(report("r3"))])),
+    )
+    renderStage()
+    await screen.findAllByRole("tab")
+    dropEntry("r1", { type: "tail", groupId: "g2" }, "pill")
+    expect(present().groups.map((g) => g.tabs.map((t) => t.ref.id))).toEqual([["r2"], ["r3", "r1"]])
+  })
+
+  it("moving a group's last tab away removes its card", async () => {
+    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
+    renderStage()
+    await screen.findAllByRole("tab")
+    dropEntry("r1", { type: "tail", groupId: "g2" }, "pill")
+    expect(cards()).toHaveLength(1)
+  })
+
+  it("edge zones show only while dragging and only below the cap", async () => {
+    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
+    renderStage()
+    await screen.findAllByRole("tab")
+    expect(document.querySelector("[data-workspace-edge]")).toBeNull()
+    const config = monitors.configs[monitors.configs.length - 1]
+    const source = { data: { type: "pill", ref: report("r1") } }
+    const start = monitors.configs.filter((c) => c.onDragStart)
+    expect(start.length).toBeGreaterThan(0)
+    act(() => start.forEach((c) => c.onDragStart?.({ source } as never)))
+    expect(document.querySelectorAll("[data-workspace-edge]")).toHaveLength(1)
+    expect(document.querySelector("[data-workspace-edge=left]")).toBeNull()
+    expect(document.querySelector("[data-workspace-edge=right]")).not.toBeNull()
+    // Below the tab strips, so a drop on the first pill reorders instead of splitting.
+    expect(document.querySelector("[data-workspace-edge=right]")!.className).toMatch(
+      /\btop-10\.5\b/,
+    )
+    act(() => config.onDrop?.({ source, location: { current: { dropTargets: [] } } } as never))
+    act(() =>
+      monitors.configs.forEach((c) =>
+        c.onDrop?.({ source, location: { current: { dropTargets: [] } } } as never),
+      ),
+    )
+    expect(document.querySelector("[data-workspace-edge]")).toBeNull()
   })
 
   it("an entry already on the stage moves like a pill", async () => {
-    stage(two(pane("p1", [tab(report("r1")), tab(report("r2"))]), pane("p2", [tab(report("r3"))])))
+    stage(
+      two(group("g1", [tab(report("r1")), tab(report("r2"))]), group("g2", [tab(report("r3"))])),
+    )
     renderStage()
     await screen.findAllByRole("tab")
-    dropEntry("r1", { type: "center", paneId: "p2" })
-    expect(document.querySelectorAll("[data-tabstrip=p2] [data-pill]")).toHaveLength(2)
-    expect(document.querySelectorAll("[data-tabstrip=p1] [data-pill]")).toHaveLength(1)
+    dropEntry("r1", { type: "center", groupId: "g2" })
+    expect(document.querySelectorAll("[data-tabstrip=g2] [data-pill]")).toHaveLength(2)
+    expect(document.querySelectorAll("[data-tabstrip=g1] [data-pill]")).toHaveLength(1)
   })
 
   it("a pill takes an entry, so it lands beside that pill", async () => {
-    stage({ root: pane("p1", [tab(report("r1")), tab(report("r2"))]) })
+    stage([group("g1", [tab(report("r1")), tab(report("r2"))])])
     renderStage()
     await screen.findAllByRole("tab")
     const pill = document.querySelector('[data-pill="report:r2"]')!
@@ -510,16 +586,16 @@ describe("library entry drops", () => {
 describe("pane states", () => {
   it("a deleted report shows the missing state and Close tab closes the tab", async () => {
     http.route("/api/v1/reports/r1", { detail: "Report not found" }, 404)
-    stage({ root: pane("p1", [tab(report("r1")), tab(report("r2"))]) })
+    stage([group("g1", [tab(report("r1")), tab(report("r2"))])])
     renderStage()
     expect(await screen.findByText("This report no longer exists")).toBeInTheDocument()
     await userEvent.setup().click(screen.getByRole("button", { name: "Close tab" }))
-    expect((present().root as Pane).tabs).toHaveLength(1)
+    expect(present().groups[0].tabs).toHaveLength(1)
   })
 
   it("a server error shows the error state, Details expands and Retry recovers", async () => {
     http.route("/api/v1/reports/r1", { detail: "Database exploded" }, 500)
-    stage({ root: pane("p1", [tab(report("r1"))]) })
+    stage([group("g1", [tab(report("r1"))])])
     renderStage()
     expect(await screen.findByText("Could not load this report")).toBeInTheDocument()
     const user = userEvent.setup()
@@ -530,15 +606,15 @@ describe("pane states", () => {
     expect(await screen.findByText("report pane")).toBeInTheDocument()
   })
 
-  it("closing the last tab shows the empty stage and no pane", async () => {
-    stage({ root: pane("p1", [tab(report("r1"))]) })
+  it("closing the last tab shows the empty stage and no group", async () => {
+    stage([group("g1", [tab(report("r1"))])])
     renderApp(<Stage empty={<p>home here</p>} />, { stub: http })
     const user = userEvent.setup()
     ;(await screen.findByRole("tab")).focus()
     await user.keyboard("{Delete}")
     expect(await screen.findByText("home here")).toBeInTheDocument()
     expect(document.querySelector("[data-empty-stage]")).toBeInTheDocument()
-    expect(document.querySelectorAll("[data-pane]")).toHaveLength(0)
+    expect(cards()).toHaveLength(0)
   })
 
   it("Delete inside the tab rename input edits the name and keeps the tab", async () => {
@@ -553,14 +629,14 @@ describe("pane states", () => {
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
     })
-    stage({ root: pane("p1", [tab({ kind: "map", id: "m1" }), tab(report("r1"))]) })
+    stage([group("g1", [tab({ kind: "map", id: "m1" }), tab(report("r1"))])])
     renderStage()
     expect(await screen.findByText("Plan")).toBeInTheDocument()
     act(() => useRenameStore.getState().startRename({ kind: "map", key: "m1", where: "tab" }))
     const input = await screen.findByRole("textbox", { name: "Rename tab" })
     input.focus()
     await userEvent.setup().keyboard("{Delete}")
-    expect((present().root as Pane).tabs).toHaveLength(2)
+    expect(present().groups[0].tabs).toHaveLength(2)
   })
 })
 
@@ -570,7 +646,7 @@ describe("empty stage", () => {
     useLayoutStore.getState().setActiveProject("A")
     renderApp(<Stage empty={<p>home here</p>} />, { stub: http })
     expect(screen.getByText("home here").closest("[data-empty-stage]")).toBeInTheDocument()
-    expect(document.querySelectorAll("[data-pane]")).toHaveLength(0)
+    expect(cards()).toHaveLength(0)
     dropEntry("r1", { type: "stage" })
     expect(await screen.findAllByRole("tab")).toHaveLength(1)
     expect(screen.queryByText("home here")).not.toBeInTheDocument()
@@ -581,7 +657,7 @@ describe("empty stage", () => {
     useLayoutStore.getState().setActiveProject("A")
     renderApp(<Stage empty={<p>home here</p>} />, { stub: http })
     expect(screen.getByRole("tab", { name: "Home" })).toHaveAttribute("aria-selected", "true")
-    await userEvent.setup().click(screen.getByRole("button", { name: "Add a tab to this pane" }))
+    await userEvent.setup().click(screen.getByRole("button", { name: "Add a tab to this group" }))
     expect(useShellStore.getState().paletteOpen).toBe(true)
     expect(useShellStore.getState().paletteTarget).toBeNull()
   })
@@ -603,14 +679,14 @@ describe("empty stage", () => {
 })
 
 describe("picking light", () => {
-  it("lights only the target pane while picking and none after release", async () => {
-    stage(two(pane("p1", [tab(report("r1"))]), pane("p2", [tab(report("r2"))])))
-    useLayoutStore.getState().touchPane("p2")
+  it("lights only the target group while picking and none after release", async () => {
+    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
+    useLayoutStore.getState().focusGroup("g2")
     renderStage()
     await screen.findAllByRole("tab")
     const lit = () =>
-      [...document.querySelectorAll("[data-pane][data-target]")].map((e) =>
-        e.getAttribute("data-pane"),
+      [...document.querySelectorAll("[data-group-id][data-target]")].map((e) =>
+        e.getAttribute("data-group-id"),
       )
     expect(lit()).toEqual([])
     let release = () => {}
@@ -619,9 +695,9 @@ describe("picking light", () => {
       release = beginPicking()
       releaseSecond = beginPicking()
     })
-    expect(lit()).toEqual(["p2"])
+    expect(lit()).toEqual(["g2"])
     act(() => release())
-    expect(lit()).toEqual(["p2"])
+    expect(lit()).toEqual(["g2"])
     act(() => releaseSecond())
     expect(lit()).toEqual([])
   })
@@ -629,15 +705,15 @@ describe("picking light", () => {
 
 describe("an assistant layout", () => {
   const tabNames = () => {
-    const root = present()?.root
-    return root?.type === "pane" ? root.tabs.map((t) => t.ref.id) : []
+    const groups = present().groups
+    return groups.length === 1 ? groups[0].tabs.map((t) => t.ref.id) : []
   }
 
   beforeEach(() => {
     resetController()
     localStorage.clear()
     localStorage.setItem("pypsa-assistant-layout", JSON.stringify({ s1: [] }))
-    stage({ root: pane("p1", [tab(report("r1"))]) })
+    stage([group("g1", [tab(report("r1"))])])
   })
 
   it("is in place after a turn, with no New layout ready prompt", async () => {
@@ -651,9 +727,8 @@ describe("an assistant layout", () => {
             type: "pane",
             active: 0,
             tabs: [{ kind: "report", id: "r2" }],
-            continues: { kind: "report", id: "r1" },
           },
-          adds: null,
+          adds: [{ surface: { kind: "report", id: "r2" }, slot: "main", anchor: null }],
           lines: ["Swapped the report"],
         },
         "k1:0",

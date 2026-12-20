@@ -1,14 +1,17 @@
-/** Journey 3: the Library tab opened from the palette, an entry dragged onto a pane edge, a run opened beside from the command bar, resize, link reopen in a second browser, undo, and legacy link normalising. */
+/** Journey 3: Project from the palette, an edge drop opening a group, a run in a new group, resize, link reopen, undo, legacy link. */
 import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 
 import { cloneFixtureWorkflow, importFixtureNetwork } from "../helpers/api"
 
+// Three groups need a viewport of 1440 px or more, the default 1280 caps the stage at two.
+test.use({ viewport: { width: 1600, height: 900 } })
+
 const hashOf = (page: Page) => new URL(page.url()).hash
 
-/** The ordered pills of every pane, by `kind:id`, as the stage renders them. */
+/** The ordered pills of every group, by `kind:id`. */
 async function panes(page: Page): Promise<string[][]> {
-  return page.locator("[data-pane]").evaluateAll((els) =>
+  return page.locator("[data-group-id]").evaluateAll((els) =>
     els.map((el) =>
       Array.from(el.querySelectorAll("[data-pill]"))
         .filter((pill) => pill.getAttribute("aria-hidden") !== "true")
@@ -17,7 +20,11 @@ async function panes(page: Page): Promise<string[][]> {
   )
 }
 
-test("panes: split, resize, share, undo and an old link", async ({ page, browser, request }) => {
+test("groups: edge drop, resize, share, undo and an old link", async ({
+  page,
+  browser,
+  request,
+}) => {
   const suffix = randomUUID().slice(0, 8)
   const projectName = `e2e-workspace-${suffix}`
   const networkStem = `e2e-network-${suffix}`
@@ -52,58 +59,58 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
     (response) => response.url().includes("maplibre-gl-worker") && response.ok(),
   )
 
-  // An empty stage shows Home. The palette's Library command opens the Library as a tab.
   await expect(page.locator("[data-empty-stage]")).toBeVisible()
   await page.getByRole("button", { name: "Type a command or search…" }).click()
-  await page.getByPlaceholder("Search commands…").fill("Library")
-  await page.getByRole("option", { name: "Library" }).click()
+  await page.getByPlaceholder("Search commands…").fill("Open Project")
+  await page.getByRole("option", { name: "Open Project" }).click()
   const library = page.locator('[data-pill^="library:"]')
   await expect(library).toBeVisible()
-  // Pills carry the kind id, not the URL token. A click opens the row in the focused pane.
+  // Pills carry the kind id, not the URL token.
   await page.getByRole("button", { name: network.name }).click()
   await expect(page.locator('[data-pill^="network:"]')).toBeVisible()
-  await expect(page.locator("[data-pane]")).toHaveCount(1)
-  await expect.poll(() => hashOf(page)).toMatch(/^#v1\//)
+  await expect(page.locator("[data-group-id]")).toHaveCount(1)
+  await expect.poll(() => hashOf(page)).toMatch(/^#v2\//)
 
-  // Back on the Library tab, drag the map row onto the right edge of the pane body: the pane splits on drop.
+  // Drag the map row onto the right edge.
   // pragmatic-drag-and-drop needs real pointer input, so the drag is stepped by hand.
   await library.click()
   const row = page.getByRole("button", { name: mapName })
-  const body = page.locator("[data-pane-drop]")
+  const stage = (await page.locator("[data-stage]").boundingBox())!
   const from = (await row.boundingBox())!
-  const to = (await body.boundingBox())!
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
   await page.mouse.down()
   await page.mouse.move(from.x + from.width / 2 + 20, from.y + from.height / 2, { steps: 5 })
-  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 })
-  await page.mouse.move(to.x + to.width * 0.95, to.y + to.height / 2, { steps: 10 })
-  await expect(page.locator('[data-drop-region="right"]')).toBeVisible()
+  await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height / 2, { steps: 10 })
+  await page.mouse.move(stage.x + stage.width - 12, stage.y + stage.height / 2, { steps: 10 })
+  await expect(page.locator('[data-workspace-edge="right"]')).toBeVisible()
   await page.mouse.up()
 
-  await expect(page.locator("[data-pane]")).toHaveCount(2)
+  await expect(page.locator("[data-group-id]")).toHaveCount(2)
   await expect.poll(async () => (await panes(page)).map((p) => p.length)).toEqual([2, 1])
-  await expect.poll(() => hashOf(page)).toMatch(/^#v1\/h\(/)
+  await expect.poll(() => hashOf(page)).toMatch(/^#v2\/[^,]+,/)
   await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
   expect((await workerScript).headers()["content-type"]).toContain("text/javascript")
 
-  // The command bar opens the run beside the target pane with Mod+Enter.
   await page.getByRole("button", { name: "Type a command or search…" }).click()
   await page.getByPlaceholder("Search commands…").fill("config.yaml")
   await expect(page.getByRole("option", { name: /config\.yaml/ })).toBeVisible()
   await page.keyboard.press("ControlOrMeta+Enter")
   await expect(page.locator('[data-pill^="run:"]')).toBeVisible()
-  await expect(page.locator("[data-pane]")).toHaveCount(3)
+  await expect(page.locator("[data-group-id]")).toHaveCount(3)
 
   const split = hashOf(page)
 
   // Resize: the address holds still while the handle is held, and follows once released.
-  const handle = page.locator("[data-gap]").first()
+  const handle = page
+    .locator("[data-group-id]")
+    .first()
+    .locator('xpath=ancestor::*[@data-panel][1]/following-sibling::*[@role="separator"][1]')
   const bar = (await handle.boundingBox())!
   const x = bar.x + bar.width / 2
   const y = bar.y + bar.height / 2
   await page.mouse.move(x, y)
   await page.mouse.down()
-  await page.mouse.move(x + 120, y, { steps: 10 })
+  await page.mouse.move(x - 120, y, { steps: 10 })
   await page.waitForTimeout(300)
   expect(hashOf(page)).toBe(split)
   await page.mouse.up()
@@ -111,7 +118,7 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
   const resized = hashOf(page)
   const layout = await panes(page)
 
-  // The same address in a second browser (no storage carried over) shows the same panes and tabs.
+  // A second browser with no storage.
   const state = await page.context().storageState()
   const second = await browser.newContext({
     storageState: { cookies: state.cookies, origins: [] },
@@ -134,7 +141,7 @@ test("panes: split, resize, share, undo and an old link", async ({ page, browser
 
   // An old single-entity link opens that surface and normalises to the layout form.
   await page.goto(`/projects/${projectId}/networks/${network.path}`)
-  await expect.poll(() => hashOf(page)).toMatch(/^#v1\//)
+  await expect.poll(() => hashOf(page)).toMatch(/^#v2\//)
   await expect(page.locator('[data-pill^="network:"]')).toBeVisible()
-  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}#v1/`))
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}#v2/`))
 })

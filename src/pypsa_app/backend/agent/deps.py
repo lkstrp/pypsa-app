@@ -69,8 +69,6 @@ class TurnDeps:
     # The rendered stage block, per turn.
     view_line: str | None = None
     stage: StageNode | None = None
-    # 1-based position of the pane the user used last.
-    focused_pane: int | None = None
     # The layout the stage tools build over the turn, made on their first call.
     stage_plan: StagePlan | None = None
     run_reads: set[str] = field(default_factory=set)

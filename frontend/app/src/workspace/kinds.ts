@@ -1,4 +1,5 @@
 import { ACTIVITY_KIND, type ActivityDescriptor } from "@/features/activity/kind"
+import { COMPARE_KIND, type CompareDescriptor } from "@/features/compare/kind"
 import { HOME_KIND, type HomeDescriptor } from "@/features/home/kind"
 import { INPUTS_KIND, type InputsDescriptor } from "@/features/inputs/kind"
 import { LIBRARY_KIND, type LibraryDescriptor } from "@/features/library/kind"
@@ -10,9 +11,10 @@ import { registerRenderer, rendererOf, type Renderer } from "./registry"
 import type { FieldCodec } from "./field-codecs"
 import type { FieldDef, TabKind } from "./types"
 
-/** The eight built-ins with their precise types, for static access (`KINDS.run.Icon`). Runtime lookups go through the registry. */
+/** The nine built-ins with their precise types, for static access (`KINDS.run.Icon`). Runtime lookups go through the registry. */
 export const KINDS = {
   activity: { ...ACTIVITY_KIND, token: "act" },
+  compare: { ...COMPARE_KIND, token: "cmp" },
   home: { ...HOME_KIND, token: "home" },
   inputs: { ...INPUTS_KIND, token: "inputs" },
   library: { ...LIBRARY_KIND, token: "lib" },
@@ -25,7 +27,8 @@ export const KINDS = {
 for (const renderer of Object.values(KINDS)) registerRenderer(renderer as unknown as Renderer)
 
 /** Named from the descriptor types, not derived from `KINDS`, which would be circular. */
-export type TabDescriptor =
+/** Every kind but compare, which holds two of these (so a compare cannot nest). */
+export type SingleDescriptor =
   | ActivityDescriptor
   | HomeDescriptor
   | InputsDescriptor
@@ -34,6 +37,8 @@ export type TabDescriptor =
   | NetworkDescriptor
   | ReportDescriptor
   | RunDescriptor
+
+export type TabDescriptor = SingleDescriptor | CompareDescriptor
 
 export type TabKindId = TabDescriptor["kind"]
 

@@ -8,7 +8,8 @@ import userEvent from "@testing-library/user-event"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { renderApp, stubFetch } from "@/test/query-harness"
 import { DEFAULT_FRAME } from "./layout/persistence"
-import { useLayoutStore } from "./layout/store"
+import { activeSlice, useLayoutStore } from "./layout/store"
+import { Stage } from "./stage/Stage"
 import { useChatKeys } from "./use-chat-keys"
 import { WorkspaceFrame } from "./WorkspaceFrame"
 
@@ -131,5 +132,41 @@ describe("WorkspaceFrame over the real panel group", () => {
     )
     expect(screen.queryByText(/could not be displayed/i)).not.toBeInTheDocument()
     expect(useLayoutStore.getState().frame.chatHidden).toBe(true)
+  })
+})
+
+describe("Stage over the real panel group", () => {
+  it("lays two groups out at their stored sizes and a closed group's size goes to its neighbour", async () => {
+    const store = useLayoutStore.getState()
+    store.setActiveProject("A")
+    store.applyLink({
+      groups: [
+        {
+          id: "g1",
+          size: 70,
+          active: 0,
+          tabs: [{ ref: { kind: "nope", id: "a" }, pinned: false, byAssistant: false }],
+        },
+        {
+          id: "g2",
+          size: 30,
+          active: 0,
+          tabs: [{ ref: { kind: "nope", id: "b" }, pinned: false, byAssistant: false }],
+        },
+      ],
+    })
+    renderApp(<Stage empty={null} />, { route: "/projects/A", stub: stubFetch() })
+    await screen.findAllByRole("tab")
+    const card = (id: string) => document.querySelector(`[data-group-id="${id}"]`)
+    expect(card("g1")).not.toBeNull()
+    expect(card("g2")).not.toBeNull()
+    expect(document.getElementById("g1")?.style.flexGrow).toBe("70")
+    expect(screen.queryByText(/could not be displayed/i)).not.toBeInTheDocument()
+
+    act(() => useLayoutStore.getState().close({ kind: "nope", id: "b" }))
+    await waitFor(() => expect(card("g2")).toBeNull())
+    expect(card("g1")).not.toBeNull()
+    // A lone group renders without a panel, so the hand-off shows in its stored size.
+    expect(activeSlice(useLayoutStore.getState())?.history.present.groups[0]?.size).toBe(100)
   })
 })

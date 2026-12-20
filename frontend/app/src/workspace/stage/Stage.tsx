@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState, type ReactNode, type Ref } from "react"
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react"
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
 import { useGroupRef } from "react-resizable-panels"
 import { ShellCard, ShellCardBody } from "@/components/ui/shell-card"
@@ -6,98 +6,116 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
-import { findPane } from "../layout/model"
-import type { Node, Split } from "../layout/model"
-import { activeSlice, focusedPane, isStageEmpty, useLayoutStore } from "../layout/store"
+import { findGroup } from "../layout/model"
+import type { Group as GroupModel, Side } from "../layout/model"
+import { activeSlice, focusedGroup, isStageEmpty, useLayoutStore } from "../layout/store"
+import { Surface } from "@/components/ui/surface"
 import { roundedSizes } from "./fit"
-import { EmptyStageHeader, Pane } from "./Pane"
+import { EmptyStageHeader, Group } from "./Group"
 import { usePicking } from "./picking"
-import { isDragSource, useStageDropMonitor } from "./use-stage-drop"
+import { resolveDrop, type DropTarget } from "./resolve-drop"
+import { isDragSource, useDragSource, useStageDropMonitor } from "./use-stage-drop"
 
-/** A gap between siblings: the resize handle, and a drop target that inserts a new pane there. */
-function GapHandle({ splitId, index }: { splitId: string; index: number }) {
+/** The narrowest a group may be dragged to. */
+const MIN_GROUP_PX = 240
+
+/**
+ * The strip along a workspace edge that a dragged surface drops on to open a new group there.
+ * It starts below the tab strips (`ShellCardHeader` is `h-10.5`), so it never covers a pill.
+ */
+function EdgeDropZone({ side }: { side: Side }) {
   const ref = useRef<HTMLDivElement>(null)
   const [over, setOver] = useState(false)
   useEffect(() => {
     const el = ref.current
     if (!el) return
+    const target: DropTarget = { type: "edge", side }
     return dropTargetForElements({
       element: el,
       canDrop: ({ source }) => isDragSource(source.data),
-      getData: () => ({ type: "gap", splitId, index }),
+      getData: () => target,
       onDragEnter: () => setOver(true),
       onDragLeave: () => setOver(false),
       onDrop: () => setOver(false),
     })
-  }, [splitId, index])
+  }, [side])
   return (
-    <ResizableHandle
-      elementRef={ref as Ref<HTMLDivElement | null>}
-      data-gap={`${splitId}:${index}`}
+    <Surface
+      variant="drop"
+      ref={ref}
+      data-workspace-edge={side}
       className={cn(
-        "w-(--stage-gap) bg-transparent hover:bg-transparent after:left-1/2 after:w-0.5 after:rounded-full hover:after:bg-primary data-[separator=active]:after:bg-primary aria-[orientation=horizontal]:h-(--stage-gap) aria-[orientation=horizontal]:after:h-0.5",
-        over && "after:bg-primary",
+        "absolute top-10.5 bottom-0 z-overlay w-12 border-primary/40 transition-colors",
+        side === "left" ? "left-0" : "right-0",
+        over ? "bg-primary/20" : "bg-primary/5",
       )}
     />
   )
 }
 
-interface ViewProps {
-  projectId: string
+/** The edges a drag in flight may open a group at: none outside a drag, none past the cap. */
+function EdgeZones() {
+  const source = useDragSource()
+  const layout = useLayoutStore((s) => activeSlice(s)?.history.present)
+  const max = useLayoutStore((s) => s.frame.maxGroups)
+  if (!source || !layout) return null
+  return (["left", "right"] as const).map((side) =>
+    resolveDrop(layout, source, { type: "edge", side }, max) ? (
+      <EdgeDropZone key={side} side={side} />
+    ) : null,
+  )
 }
 
-function SplitView({ split, ...view }: { split: Split } & ViewProps) {
+/** One card per group in a horizontal resizable row; a release writes the whole-percent sizes. */
+function GroupRow({ groups, projectId }: { groups: GroupModel[]; projectId: string }) {
   const groupRef = useGroupRef()
-  const ids = split.children.map((c) => c.node.id)
-  const sizes = split.children.map((c) => c.size)
+  const ids = groups.map((g) => g.id)
+  const sizes = groups.map((g) => g.size)
 
-  // Sizes from the store (undo, a link, the assistant) reach the library without remounting the panes.
   const sizesKey = sizes.join(",")
   useEffect(() => {
-    const group = groupRef.current
-    if (!group) return
-    const current = group.getLayout()
+    const row = groupRef.current
+    if (!row) return
+    const current = row.getLayout()
     if (ids.some((id, i) => Math.round(current[id] ?? -1) !== sizes[i])) {
-      group.setLayout(Object.fromEntries(ids.map((id, i) => [id, sizes[i]])))
+      row.setLayout(Object.fromEntries(ids.map((id, i) => [id, sizes[i]])))
     }
-    // ids are covered by the group's key, sizes by sizesKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sizesKey, groupRef])
 
   return (
     <ResizablePanelGroup
-      // Keyed by the split and its children: a changed child list starts from the stored sizes.
-      key={`${split.id}:${ids.join(",")}`}
+      // Keyed by the ids, so a changed group count starts from the stored sizes.
+      key={ids.join(",")}
       groupRef={groupRef}
-      orientation={split.dir === "h" ? "horizontal" : "vertical"}
+      orientation="horizontal"
       defaultLayout={Object.fromEntries(ids.map((id, i) => [id, sizes[i]]))}
       onLayoutChanged={(layout, meta) => {
         // Fires at drag end, never during a drag. Echoes of what the store just set are not user changes.
         if (meta?.isUserInteraction === false) return
         const next = roundedSizes(layout, ids)
-        if (next) useLayoutStore.getState().resize(split.id, next)
+        if (next) useLayoutStore.getState().resize(next)
       }}
     >
-      {split.children.flatMap((child, i) => [
-        ...(i > 0 ? [<GapHandle key={`gap-${child.node.id}`} splitId={split.id} index={i} />] : []),
-        <ResizablePanel key={child.node.id} id={child.node.id} minSize="12%">
-          <NodeView node={child.node} {...view} />
+      {groups.flatMap((group, i) => [
+        ...(i > 0
+          ? [
+              <ResizableHandle
+                key={`handle-${group.id}`}
+                className="w-(--stage-gap) bg-transparent hover:bg-transparent after:left-1/2 after:w-0.5 after:rounded-full hover:after:bg-primary data-[separator=active]:after:bg-primary"
+              />,
+            ]
+          : []),
+        <ResizablePanel key={group.id} id={group.id} minSize={`${MIN_GROUP_PX}px`}>
+          <Group group={group} projectId={projectId} />
         </ResizablePanel>,
       ])}
     </ResizablePanelGroup>
   )
 }
 
-function NodeView({ node, ...view }: { node: Node } & ViewProps) {
-  return node.type === "pane" ? (
-    <Pane pane={node} projectId={view.projectId} />
-  ) : (
-    <SplitView split={node} {...view} />
-  )
-}
-
 /**
- * The layout tree as nested resizable panes. Reads the active project's layout
+ * The groups as one resizable row of cards. Reads the active project's layout
  * from the layout store. A drag end dispatches `resize` with whole-percent sizes.
  *
  * `onSettled` fires two animation frames after the layout last changed, once the panel groups have measured.
@@ -115,7 +133,7 @@ export function Stage({
   const layout = useLayoutStore((s) => activeSlice(s)?.history.present)
   const isEmpty = useLayoutStore(isStageEmpty)
   const isMobile = useIsMobile()
-  const targetPaneId = useLayoutStore((s) => focusedPane(s)?.id)
+  const targetGroupId = useLayoutStore((s) => focusedGroup(s)?.id)
   const picking = usePicking()
   const stageRef = useRef<HTMLDivElement>(null)
   const settled = useRef(onSettled)
@@ -143,13 +161,25 @@ export function Stage({
     }
   }, [layout])
 
+  useEffect(() => {
+    const el = stageRef.current
+    if (!el) return
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) useLayoutStore.getState().setStageWidth(Math.round(entry.contentRect.width))
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [projectId])
+
   if (!projectId) return null
-  // A small screen shows only the default target pane.
-  const root =
-    layout && ((isMobile && targetPaneId && findPane(layout, targetPaneId)) || layout.root)
+  const groups = layout
+    ? isMobile && targetGroupId && findGroup(layout, targetGroupId)
+      ? [findGroup(layout, targetGroupId)!]
+      : layout.groups
+    : []
   return (
     <div ref={stageRef} data-stage className="relative h-full min-h-0 min-w-0">
-      {isEmpty || !root ? (
+      {isEmpty || groups.length === 0 ? (
         <ShellCard
           header={<EmptyStageHeader />}
           data-empty-stage
@@ -162,7 +192,14 @@ export function Stage({
           </ShellCardBody>
         </ShellCard>
       ) : (
-        <NodeView node={root} projectId={projectId} />
+        <>
+          {groups.length === 1 ? (
+            <Group group={groups[0]} projectId={projectId} />
+          ) : (
+            <GroupRow groups={groups} projectId={projectId} />
+          )}
+          <EdgeZones />
+        </>
       )}
     </div>
   )

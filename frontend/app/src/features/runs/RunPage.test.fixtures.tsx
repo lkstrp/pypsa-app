@@ -106,7 +106,7 @@ function Host() {
   const desc = useOpenDescriptors()[0]
   if (!desc) return null
   return (
-    <TabProvider paneId="p1" desc={desc}>
+    <TabProvider groupId="g1" desc={desc}>
       <QueryBoundary
         notFound={
           <PaneState

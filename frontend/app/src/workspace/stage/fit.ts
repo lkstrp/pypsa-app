@@ -1,5 +1,3 @@
-import type { Edge } from "../layout/model"
-
 /**
  * How many leading pills fit in a strip. When all fit, all show; otherwise the
  * "N more" chip takes its width first. `gap` is the strip's flex gap, one between
@@ -24,7 +22,7 @@ export function fitCount(
   return Math.max(1, n)
 }
 
-/** Tab slots a pane header offers, three plus the overflow pill once there are more than four. */
+/** Tab slots a group header offers, three plus the overflow pill once there are more than four. */
 export function slotCount(count: number): number {
   return count <= 4 ? count : 3
 }
@@ -40,25 +38,6 @@ export function visibleIndexes(count: number, fit: number, active: number): Set<
     shown.add(active)
   }
   return shown
-}
-
-/** Share of the body, per side, that counts as that edge. */
-const EDGE_BAND = 0.22
-
-export type Region = Edge | "center"
-
-/** Which part of the body the pointer is over: the nearest edge inside the band, else the center. */
-export function regionAt(x: number, y: number, rect: DOMRect): Region {
-  const fx = (x - rect.left) / rect.width
-  const fy = (y - rect.top) / rect.height
-  const near: [Region, number][] = [
-    ["left", fx],
-    ["right", 1 - fx],
-    ["top", fy],
-    ["bottom", 1 - fy],
-  ]
-  const [region, distance] = near.reduce((a, b) => (b[1] < a[1] ? b : a))
-  return distance < EDGE_BAND ? region : "center"
 }
 
 /**

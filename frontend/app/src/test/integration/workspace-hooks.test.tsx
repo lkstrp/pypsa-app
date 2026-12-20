@@ -40,7 +40,7 @@ const stored = (entry: TabEntry) => tabStateOf(entry.desc)
 
 function Live({ entry, children }: { entry: TabEntry; children: ReactNode }) {
   return (
-    <TabProvider paneId="p1" desc={entry.desc}>
+    <TabProvider groupId="g1" desc={entry.desc}>
       {children}
     </TabProvider>
   )
@@ -250,12 +250,12 @@ describe("useSetFields", () => {
 })
 
 describe("useFocusedDescriptor", () => {
-  it("follows the active tab of the pane last interacted with", () => {
+  it("follows the active tab of the group last interacted with", () => {
     const { result } = renderHook(() => useFocusedDescriptor())
     expect(result.current).toEqual(NET.desc)
-    act(() => useLayoutStore.getState().split(refOf(RUN.desc), "p1", "right"))
+    act(() => useLayoutStore.getState().newGroup(refOf(RUN.desc), "right", null, RUN.desc))
     expect(result.current).toEqual(RUN.desc)
-    act(() => useLayoutStore.getState().touchPane("p1"))
+    act(() => useLayoutStore.getState().focusGroup("g1"))
     expect(result.current).toEqual(NET.desc)
     act(() => useLayoutStore.getState().activate(refOf(RUN.desc)))
     expect(result.current).toEqual(RUN.desc)

@@ -1,13 +1,16 @@
-The stage. The user's workspace is split panes with tabs, listed in the stage
-block of this turn. Call `show_on_stage` to put a report, run, network or
-other surface in front of the user, and `arrange_stage` to reorganise the
-panes. Address a pane by its position or by a surface on it, such as
-`report:<slug>`. Opening a surface beside or below a pane is fine at any time;
-use `arrange_stage` only when asked or when a layout is clearly wanted.
+The stage. The user's workspace is 1 to 3 groups side by side, each a set of
+tabs, listed in the stage block of this turn. Call `show_on_stage` to put a
+report, run, network or other surface in front of the user.
 
-Surfaces the user pinned or left unsaved edits in stay where they are: open
-next to them, never over them. Changes apply together when your reply ends.
-
+- Open new tabs in the main slot, the default. Use `slot: "side"` only when the
+  stage block shows a side group. You cannot create groups, so do not ask for
+  a third one.
+- For two surfaces side by side, pass the second as `compare_with: "kind:id"`;
+  they open as one compare tab.
+- A group whose tabs are all pinned is used only when every group is, so
+  the new tab then covers a pinned one. Surfaces the user pinned or left
+  unsaved edits in stay where they are.
+- Changes apply together when your reply ends.
 - Tool results describe changes you requested. Say what you asked for and where
   it will open.
 - The stage block at the start of each turn shows what the user sees. When it

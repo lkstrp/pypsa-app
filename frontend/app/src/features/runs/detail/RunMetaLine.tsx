@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import type { MouseEvent, ReactNode } from "react"
 import { Calendar, FileText, GitBranch, MessageSquare, Server } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { DateTime } from "@/components/date-time"
@@ -35,11 +35,13 @@ export function RunMetaLine({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+    // Only inline content gets text-overflow, so the items are inline boxes, not flex children.
+    <div
+      className="truncate text-xs text-muted-foreground [&>*+*]:ml-1.5 [&>*]:align-middle"
+      onMouseEnter={fullTextTitle}
+    >
       {run.cancelled_for_budget && (
-        <span className="shrink-0 whitespace-nowrap text-destructive">
-          Cancelled: budget exhausted
-        </span>
+        <span className="whitespace-nowrap text-destructive">Cancelled: budget exhausted</span>
       )}
       {typeof run.exit_code === "number" && run.exit_code !== 0 && (
         <Badge variant="destructive" className="shrink-0 whitespace-nowrap">
@@ -72,7 +74,7 @@ export function RunMetaLine({
           no telemetry
         </Badge>
       )}
-      <span className="truncate">{run.workflow}</span>
+      <span>{run.workflow}</span>
       <Dotted>
         <GitBranch className="size-3.5" />
         {run.git_sha?.slice(0, 8) ?? "default"}
@@ -110,7 +112,7 @@ export function RunMetaLine({
         <button
           type="button"
           onClick={openDispatchingChat}
-          className="flex shrink-0 items-center gap-1 hover:text-foreground"
+          className="inline-flex items-center gap-1 hover:text-foreground"
         >
           <MessageSquare className="size-3.5" />
           Dispatched from chat
@@ -120,10 +122,19 @@ export function RunMetaLine({
   )
 }
 
+/** Sets the full line as the hover title. */
+function fullTextTitle(e: MouseEvent<HTMLDivElement>) {
+  const el = e.currentTarget
+  el.title = [...el.children]
+    .map((c) => c.textContent?.replace(/^·/, "").trim())
+    .filter(Boolean)
+    .join(" · ")
+}
+
 /** One metadata item with its leading separator, kept together so a wrap never strands a `·`. */
 function Dotted({ children }: { children: ReactNode }) {
   return (
-    <span className="flex items-center gap-1 whitespace-nowrap">
+    <span className="inline-flex items-center gap-1 whitespace-nowrap">
       <span className="mr-0.5">·</span>
       {children}
     </span>

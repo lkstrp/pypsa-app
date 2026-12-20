@@ -1,8 +1,9 @@
-"""The stage tree as turn context: pane order, placement and the rendered block."""
+"""The stage as turn context: group flattening, roles and the rendered block."""
 
 from __future__ import annotations
 
 import json
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,14 +12,16 @@ from pydantic import ValidationError
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Report
-from pypsa_app.backend.schemas.agent import MessageContext
+from pypsa_app.backend.schemas.agent import MessageContext, StageSurface, flat_groups
 from pypsa_app.backend.services.assistant.stage import (
     STAGE_SURFACE_KINDS,
+    StageError,
+    compare_of,
     describe_stage,
-    pane_positions,
-    placement,
     resolve_surface,
+    roles,
 )
+from pypsa_app.backend.services.reports import document
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
@@ -52,35 +55,42 @@ def _report(db: Session, project, name: str, slug: str) -> Report:
     return report
 
 
-def test_panes_read_depth_first_and_get_a_phrase_each() -> None:
-    stage = _context(
+@pytest.mark.parametrize(
+    "stage",
+    [
+        _split("v", (_pane(_tab("map", "m")), 50), (_pane(_tab("home", "h")), 50)),
         _split(
             "h",
             (_pane(_tab("map", "m")), 50),
             (
                 _split(
-                    "v",
-                    (_pane(_tab("home", "h")), 60),
-                    (_pane(_tab("library", "l")), 40),
+                    "v", (_pane(_tab("home", "h")), 60), (_pane(_tab("map", "l")), 40)
                 ),
                 50,
             ),
+        ),
+        _split("h", *[(_pane(_tab("map", str(i))), 25) for i in range(4)]),
+    ],
+    ids=["vertical split", "nested split", "four groups"],
+)
+def test_a_stage_other_than_a_row_of_up_to_three_groups_is_refused(stage: dict) -> None:
+    with pytest.raises(ValidationError):
+        _context(stage)
+
+
+def test_a_repeated_surface_stays_in_its_first_group() -> None:
+    stage = _context(
+        _split(
+            "h",
+            (_pane(_tab("map", "a")), 50),
+            (_pane(_tab("map", "a"), _tab("map", "b"), active=0), 50),
         )
     ).stage
 
-    panes = pane_positions(stage)
-
-    assert [p.tabs[0].kind for p in panes] == ["map", "home", "library"]
-    assert placement(stage) == ["left", "top right", "bottom right"]
+    assert [[t.id for t in g.tabs] for g, _ in flat_groups(stage)] == [["a"], ["b"]]
 
 
-def test_a_lone_pane_is_the_whole_stage() -> None:
-    stage = _context(_pane(_tab("home", "x"))).stage
-
-    assert placement(stage) == ["whole stage"]
-
-
-def test_the_block_lists_every_pane_and_every_kind(db: Session) -> None:
+def test_the_block_lists_every_group_and_every_kind(db: Session) -> None:
     project = add_project(db, add_user(db))
     report = _report(db, project, "Costs", "costs")
     context = _context(
@@ -95,36 +105,30 @@ def test_the_block_lists_every_pane_and_every_kind(db: Session) -> None:
                 30,
             ),
             (
-                _split(
-                    "v",
-                    (_pane(_tab("map", "main"), _tab("library", "all")), 50),
-                    (
-                        _pane(
-                            _tab("activity", "feed", by_assistant=True),
-                            _tab("home", "start"),
-                            _tab("brand-new", "z9"),
-                        ),
-                        50,
-                    ),
+                _pane(
+                    _tab("map", "main"),
+                    _tab("library", "all"),
+                    _tab("activity", "feed", by_assistant=True),
+                    _tab("home", "start"),
+                    _tab("brand-new", "z9"),
                 ),
                 70,
             ),
         ),
-        focused=3,
+        focused=2,
     )
 
     view = describe_stage(db, project.id, context)
 
     expected = [
-        "The user's stage has 3 panes. The last-used pane is pane 3.",
-        "pane 1 (left, 30%):",
+        "The user's stage has 2 groups. The last-used group is group 2.",
+        "group 1 (left, side):",
         '- report "Costs", address report:costs (pinned)',
         '- network "base.nc", address network:results/base.nc (shown)',
-        "pane 2 (top right, 50%):",
+        "group 2 (right, main, last used):",
         '- map "main", address map:main (shown)',
-        '- library "all", address library:all',
-        "pane 3 (bottom right, 50%), last used:",
-        '- activity "feed", address activity:feed (shown, placed by the assistant)',
+        '- library "Project overview", address library:all',
+        '- activity "Runs", address activity:feed (placed by the assistant)',
         '- home "start", address home:start',
         '- brand-new "z9", address brand-new:z9',
     ]
@@ -138,7 +142,7 @@ def test_a_kind_without_an_id_is_named_by_its_kind(db: Session) -> None:
 
     view = describe_stage(db, project.id, context)
 
-    assert '- library "library", address library: (shown)' in view.line
+    assert '- library "Project overview", address library: (shown)' in view.line
 
 
 def test_a_report_of_another_project_is_left_out(db: Session) -> None:
@@ -157,7 +161,7 @@ def test_a_report_of_another_project_is_left_out(db: Session) -> None:
     assert view.focused_report_id is None
 
 
-def test_the_focused_report_follows_the_focused_panes_shown_tab(db: Session) -> None:
+def test_the_focused_report_follows_the_focused_groups_shown_tab(db: Session) -> None:
     project = add_project(db, add_user(db))
     a = _report(db, project, "A", "a")
     b = _report(db, project, "B", "b")
@@ -173,7 +177,6 @@ def test_the_focused_report_follows_the_focused_panes_shown_tab(db: Session) -> 
     )
     second = describe_stage(db, project.id, _context(stage, focused=2))
     assert second.focused_report_id == b.id
-    assert second.focused_pane == 2
     assert describe_stage(db, project.id, _context(stage)).focused_report_id is None
 
 
@@ -190,24 +193,11 @@ def test_a_focused_tab_ref_is_rejected() -> None:
         _context(None, focused={"kind": "map", "id": "m"})
 
 
-def test_five_panes_are_rejected() -> None:
-    five = _split(
-        "h",
-        *[(_pane(_tab("map", str(i))), 20) for i in range(4)],
-    )
-    five["children"][3]["node"] = _split(
-        "v", (_pane(_tab("map", "a")), 50), (_pane(_tab("map", "b")), 50)
-    )
-
-    with pytest.raises(ValidationError, match="panes"):
-        _context(five)
-
-
 def test_fifty_one_tabs_are_rejected() -> None:
     stage = _split(
         "h",
         (_pane(*[_tab("map", str(i)) for i in range(26)]), 50),
-        (_pane(*[_tab("map", str(i)) for i in range(25)]), 50),
+        (_pane(*[_tab("map", f"b{i}") for i in range(25)]), 50),
     )
 
     with pytest.raises(ValidationError, match="tabs"):
@@ -232,3 +222,71 @@ def test_an_unknown_surface_kind_is_refused_with_the_valid_kinds(db: Session) ->
         resolve_surface(db, access, "chart:x")
 
     assert all(kind in str(e.value) for kind in STAGE_SURFACE_KINDS)
+
+
+def test_a_compare_tab_is_named_after_its_halves(db: Session) -> None:
+    project = add_project(db, add_user(db))
+    a = _report(db, project, "A", "a")
+    compare = f"report:{a.id}|network:results%2Fbase.nc"
+
+    view = describe_stage(
+        db, project.id, _context(_pane(_tab("compare", compare)), focused=1)
+    )
+
+    assert (
+        f'- compare "Compare \u00b7 A, base.nc", address compare:{compare} (shown)'
+        in view.line
+    )
+
+
+def test_a_compare_resolves_each_half_and_refuses_a_nested_compare(db: Session) -> None:
+    access = editor_access(add_project(db, add_user(db)))
+
+    surface, _ = resolve_surface(db, access, "compare:map:a|home:h%20x")
+
+    assert surface.id == "map:a|home:h%20x"
+    with pytest.raises(UnprocessableError, match="compare"):
+        resolve_surface(db, access, "compare:map:a|compare:map:b|map:c")
+    with pytest.raises(UnprocessableError, match="No run"):
+        resolve_surface(db, access, f"compare:map:a|run:{uuid.uuid4()}")
+
+
+def test_a_compare_half_names_a_report_by_slug(db: Session) -> None:
+    access = editor_access(add_project(db, add_user(db)))
+    report = document.create_report(db, access, "Q3", "")
+
+    surface, _ = resolve_surface(db, access, f"compare:report:{report.slug}|map:a")
+
+    assert surface.id == f"report:{report.id}|map:a"
+    with pytest.raises(UnprocessableError, match="cannot hold another compare"):
+        resolve_surface(db, access, "compare:map:a|compare:map:b")
+
+
+def test_a_compare_of_a_surface_with_itself_is_refused(db: Session) -> None:
+    access = editor_access(add_project(db, add_user(db)))
+    report = document.create_report(db, access, "Q3", "")
+
+    with pytest.raises(UnprocessableError, match="two different"):
+        resolve_surface(db, access, f"compare:report:{report.id}|report:{report.id}")
+    with pytest.raises(StageError, match="two different"):
+        compare_of(StageSurface(kind="map", id="a"), StageSurface(kind="map", id="a"))
+
+
+def test_main_is_the_widest_unpinned_group_and_side_the_next() -> None:
+    stage = _context(
+        _split(
+            "h",
+            (_pane(_tab("library", "", pinned=True)), 40),
+            (_pane(_tab("map", "a")), 30),
+            (_pane(_tab("map", "b")), 30),
+        )
+    ).stage
+    groups = [
+        (g, c.size)
+        for (g, _), c in zip(flat_groups(stage), stage.children, strict=True)
+    ]
+
+    main, side = roles(groups, {("library", "")})
+
+    assert main is groups[1][0]
+    assert side is groups[2][0]

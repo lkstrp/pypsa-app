@@ -1,4 +1,4 @@
-/** On stage: every open surface listed under its pane. */
+/** On stage: every open surface listed under its group. */
 import { screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -6,7 +6,7 @@ import { focusedRef, refOf, useLayoutStore } from "@/workspace"
 import { refKey } from "@/workspace/layout/model"
 import { seedTabs, stageKeys } from "@/workspace/layout/test-support"
 import { renderApp, stubFetch } from "@/test/query-harness"
-import { paneTitle, paneTitles } from "./pane-title"
+import { groupTitles } from "./group-title"
 import { OnStage } from "./OnStage"
 
 const P = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
@@ -14,13 +14,10 @@ const home = { kind: "home", projectId: P } as const
 const library = { kind: "library", projectId: P } as const
 const activity = { kind: "activity", projectId: P } as const
 
-/** Home and Library in pane 1, Activity split to the right in pane 2. */
-function seedTwoPanes() {
+/** Home and Project in group 1, Runs in group 2. */
+function seedTwoGroups() {
   seedTabs([home, library, activity])
-  const store = useLayoutStore.getState()
-  const pane = store.projects[P].history.present.root
-  if (pane?.type !== "pane") throw new Error("expected one pane")
-  store.split(refOf(activity), pane.id, "right")
+  useLayoutStore.getState().newGroup(refOf(activity), "right", null)
 }
 
 const openPopover = async () => {
@@ -29,84 +26,58 @@ const openPopover = async () => {
   return screen.findByRole("dialog")
 }
 
-beforeEach(() => seedTwoPanes())
+beforeEach(() => seedTwoGroups())
 
 describe("OnStage", () => {
-  it("lists the surfaces under their pane", async () => {
+  it("lists the surfaces under their group", async () => {
     const popover = await openPopover()
 
-    const pane1 = within(popover).getByRole("group", { name: "Pane 1" })
-    expect(within(pane1).getByRole("button", { name: "Home" })).toBeInTheDocument()
-    expect(within(pane1).getByRole("button", { name: "Library" })).toBeInTheDocument()
-    const pane2 = within(popover).getByRole("group", { name: "Pane 2" })
-    expect(within(pane2).getByRole("button", { name: "Activity" })).toBeInTheDocument()
+    const group1 = within(popover).getByRole("group", { name: "Group 1" })
+    expect(within(group1).getByRole("button", { name: "Home" })).toBeInTheDocument()
+    expect(within(group1).getByRole("button", { name: "Project" })).toBeInTheDocument()
+    const group2 = within(popover).getByRole("group", { name: "Group 2" })
+    expect(within(group2).getByRole("button", { name: "Runs" })).toBeInTheDocument()
   })
 
-  it("counts panes and surfaces and names each pane by its position", async () => {
+  it("counts groups and surfaces and names each group by its position", async () => {
     const popover = await openPopover()
-    expect(within(popover).getByText("2 panes · 3 surfaces")).toBeInTheDocument()
+    expect(within(popover).getByText("2 groups · 3 surfaces")).toBeInTheDocument()
     expect(
-      within(within(popover).getByRole("group", { name: "Pane 1" })).getByText(/^Left/),
+      within(within(popover).getByRole("group", { name: "Group 1" })).getByText(/^Left/),
     ).toBeInTheDocument()
     expect(
-      within(within(popover).getByRole("group", { name: "Pane 2" })).getByText(/^Right/),
+      within(within(popover).getByRole("group", { name: "Group 2" })).getByText(/^Right/),
     ).toBeInTheDocument()
   })
 
-  it("activates a clicked surface and makes its pane the target", async () => {
+  it("activates a clicked surface and makes its group the target", async () => {
     const popover = await openPopover()
-    await userEvent.click(within(popover).getByRole("button", { name: "Activity" }))
+    await userEvent.click(within(popover).getByRole("button", { name: "Runs" }))
     expect(focusedRef(useLayoutStore.getState())).toEqual(refOf(activity))
 
-    await userEvent.click(within(popover).getByRole("button", { name: "Library" }))
+    await userEvent.click(within(popover).getByRole("button", { name: "Project" }))
     expect(focusedRef(useLayoutStore.getState())).toEqual(refOf(library))
   })
 
   it("brings the stage back over the mobile chat when a surface is picked", async () => {
     useLayoutStore.setState((s) => ({ frame: { ...s.frame, mobileView: "chat" } }))
     const popover = await openPopover()
-    await userEvent.click(within(popover).getByRole("button", { name: "Activity" }))
+    await userEvent.click(within(popover).getByRole("button", { name: "Runs" }))
     expect(useLayoutStore.getState().frame.mobileView).toBe("editor")
   })
 
   it("closes a surface from its row", async () => {
     const popover = await openPopover()
-    await userEvent.click(within(popover).getByRole("button", { name: "Close Library" }))
+    await userEvent.click(within(popover).getByRole("button", { name: "Close Project" }))
     expect(stageKeys(P)).not.toContain(refKey(refOf(library)))
     expect(stageKeys(P)).toHaveLength(2)
   })
 })
 
-describe("paneTitle", () => {
-  it("names the panes of the shell-layout arrangement", () => {
-    const boxes = [
-      { x: 0, y: 0, w: 58, h: 62 },
-      { x: 0, y: 62, w: 58, h: 38 },
-      { x: 58, y: 0, w: 42, h: 100 },
-    ]
-    expect(boxes.map((b) => paneTitle(b, boxes))).toEqual(["Top left", "Bottom left", "Right"])
-  })
-
-  it("names a lone pane Stage and a side-by-side pair Left and Right", () => {
-    const lone = { x: 0, y: 0, w: 100, h: 100 }
-    expect(paneTitle(lone, [lone])).toBe("Stage")
-    const pair = [
-      { x: 0, y: 0, w: 50, h: 100 },
-      { x: 50, y: 0, w: 50, h: 100 },
-    ]
-    expect(pair.map((b) => paneTitle(b, pair))).toEqual(["Left", "Right"])
-  })
-
-  it("numbers panes that share a position name so titles are unique", () => {
-    const split = [
-      { x: 0, y: 0, w: 30, h: 100 },
-      { x: 30, y: 0, w: 70, h: 50 },
-      { x: 30, y: 50, w: 70, h: 50 },
-    ]
-    const names = paneTitles(split)
-    expect(new Set(names).size).toBe(names.length)
-    const cols = [0, 25, 50, 75].map((x) => ({ x, y: 0, w: 25, h: 100 }))
-    const colNames = paneTitles(cols)
-    expect(new Set(colNames).size).toBe(4)
+describe("groupTitles", () => {
+  it("names a lone group Stage, a pair Left and Right, three Left, Middle and Right", () => {
+    expect(groupTitles(1)).toEqual(["Stage"])
+    expect(groupTitles(2)).toEqual(["Left", "Right"])
+    expect(groupTitles(3)).toEqual(["Left", "Middle", "Right"])
   })
 })

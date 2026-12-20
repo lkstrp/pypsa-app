@@ -15,8 +15,9 @@ import { renderAppHook, stubFetch, testQueryClient, type FetchStub } from "@/tes
 import { ScriptedEventSource } from "@/test/scripted-event-source"
 import { FLUSH_MS } from "@/lib/api/queries/agent"
 import { createHistory } from "../layout/history"
-import { listPanes, refKey, type Layout } from "../layout/model"
-import { useLayoutStore } from "../layout/store"
+import { refKey, type Layout } from "../layout/model"
+import type { TabDescriptor } from "../kinds"
+import { refOf, useLayoutStore } from "../layout/store"
 import { resetLayoutStore } from "../layout/test-support"
 import { LAYOUT_APPLIED_KEY, layoutCallbacks, resetController, watchSession } from "./controller"
 
@@ -30,21 +31,24 @@ const tab = (id: string, flags: { pinned?: boolean; byAssistant?: boolean } = {}
   byAssistant: flags.byAssistant ?? false,
 })
 
-/** The wire pane showing `shows`, carried on from the present pane that shows `from`. */
-const wirePane = (shows: string[], from?: string): LayoutNode => ({
+/** The wire pane showing `shows`. */
+const wirePane = (shows: string[]): LayoutNode => ({
   type: "pane",
   active: 0,
   tabs: shows.map((id) => ({ kind: "network", id })),
-  continues: from ? { kind: "network", id: from } : null,
 })
+/** A part whose turn opened each tab of the pane in main. */
 const part = (layout: LayoutNode, extra: Partial<LayoutPart> = {}): LayoutPart => ({
   type: "layout",
   layout,
-  adds: null,
+  adds:
+    layout.type === "pane"
+      ? layout.tabs.map((surface) => ({ surface, slot: "main" as const, anchor: null }))
+      : [],
   lines: ["Changed the stage"],
   ...extra,
 })
-const replace = (to: string, from = "a") => part(wirePane([to], from))
+const replace = (to: string) => part(wirePane([to]))
 
 const row = (id: string, parts: LayoutPart[], status = "complete"): AgentMessageResponse =>
   ({
@@ -78,7 +82,7 @@ function seedStage(layout: Layout, dirty: Record<string, true> = {}) {
     projects: {
       [PROJECT]: {
         history: createHistory(layout),
-        lastPaneId: "p1",
+        focusedGroupId: "g1",
         viewState: {},
         dirty,
         recent: [],
@@ -86,13 +90,13 @@ function seedStage(layout: Layout, dirty: Record<string, true> = {}) {
     },
   })
 }
-const onePane = (tabs = [tab("a")]): Layout => ({
-  root: { type: "pane", id: "p1", active: 0, tabs },
+const oneGroup = (tabs = [tab("a")]): Layout => ({
+  groups: [{ id: "g1", size: 100, active: 0, tabs }],
 })
 
 const slice = () => useLayoutStore.getState().projects[PROJECT]
 const shown = () =>
-  listPanes(slice().history.present).map((p) => p.tabs.map((t) => refKey(t.ref)).join(","))
+  slice().history.present.groups.map((g) => g.tabs.map((t) => refKey(t.ref)).join(","))
 const undoSteps = () => slice().history.past.length
 
 let http: FetchStub
@@ -141,7 +145,7 @@ beforeEach(() => {
   ScriptedEventSource.reset()
   vi.stubGlobal("EventSource", ScriptedEventSource)
   client = testQueryClient()
-  seedStage(onePane())
+  seedStage(oneGroup())
   // A session this browser already watched, so the open seeds nothing.
   localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: [] }))
 })
@@ -222,19 +226,45 @@ describe("a turn's layout part", () => {
     expect(shown()).toEqual(["network:a"])
   })
 
-  it("applies at once right after a pane interaction", async () => {
+  it("applies at once right after a group interaction", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     act(() => useLayoutStore.getState().activate({ kind: "network", id: "a" }))
     await settle("m1", [replace("b")])
     expect(shown()[0]).toContain("network:b")
   })
 
-  it("keeps a dirty surface the layout would drop in a pane", async () => {
-    seedStage(onePane([tab("a")]), { "network:a": true })
+  it("keeps a dirty assistant tab the tab cap would close", async () => {
+    const placed = ["a", "c", "d", "e", "f"].map((id) => tab(id, { byAssistant: true }))
+    seedStage({ groups: [{ id: "g1", size: 100, active: 4, tabs: placed }] }, { "network:a": true })
     await mounted(view([row("m1", [], "streaming")]))
-    await settle("m1", [part(wirePane(["b"]))])
-    expect(shown().join(",")).toContain("network:a")
-    expect(shown().join(",")).toContain("network:b")
+    const adds = [{ surface: { kind: "network", id: "b" }, slot: "main" as const, anchor: null }]
+    await settle("m1", [part(wirePane(["a"]), { adds })])
+    // The oldest assistant tab is dirty, so the cap closes the next one instead.
+    expect(shown()).toEqual(["network:a,network:d,network:e,network:f,network:b"])
+  })
+
+  it("keeps an assistant compare whose half is dirty from the tab cap", async () => {
+    const half: TabDescriptor = { kind: "network", path: "a", projectId: PROJECT }
+    const compare = refOf({
+      kind: "compare",
+      projectId: PROJECT,
+      a: half,
+      b: { kind: "network", path: "z", projectId: PROJECT },
+    })
+    const placed = [
+      { ref: compare, pinned: false, byAssistant: true },
+      ...["c", "d", "e", "f"].map((id) => tab(id, { byAssistant: true })),
+    ]
+    seedStage(
+      { groups: [{ id: "g1", size: 100, active: 4, tabs: placed }] },
+      { [refKey(refOf(half))]: true },
+    )
+    await mounted(view([row("m1", [], "streaming")]))
+    const adds = [{ surface: { kind: "network", id: "b" }, slot: "main" as const, anchor: null }]
+    await settle("m1", [part(wirePane(["b"]), { adds })])
+    expect(slice().history.present.groups[0].tabs.map((t) => refKey(t.ref))).toContain(
+      refKey(compare),
+    )
   })
 
   it("restores the previous layout with one undo", async () => {
@@ -244,20 +274,20 @@ describe("a turn's layout part", () => {
     expect(shown()).toEqual(["network:a"])
   })
 
-  it("keeps a pinned tab where it is and opens the replacement beside it", async () => {
-    seedStage(onePane([tab("a", { pinned: true })]))
+  it("keeps a pinned tab where it is and opens the replacement in the same group", async () => {
+    seedStage(oneGroup([tab("a", { pinned: true })]))
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
-    expect(shown()).toEqual(["network:a", "network:b"])
-    expect(listPanes(slice().history.present)[0].tabs[0].pinned).toBe(true)
+    expect(shown()).toEqual(["network:a,network:b"])
+    expect(slice().history.present.groups[0].tabs[0].pinned).toBe(true)
   })
 
   it("closes the oldest assistant tab past the cap", async () => {
     const flagged = (id: string) => tab(id, { byAssistant: true })
-    seedStage(onePane([tab("a"), flagged("e1"), flagged("e2"), flagged("e3"), flagged("e4")]))
+    seedStage(oneGroup([tab("a"), flagged("e1"), flagged("e2"), flagged("e3"), flagged("e4")]))
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
-    expect(shown()).toEqual(["network:b,network:a,network:e2,network:e3,network:e4"])
+    expect(shown()).toEqual(["network:a,network:e2,network:e3,network:e4,network:b"])
   })
 
   it("keeps a change made while the view transition was pending", async () => {
@@ -276,25 +306,34 @@ describe("a turn's layout part", () => {
     }
   })
 
-  it("adds beside through the recorded adds", async () => {
+  it("opens a recorded side add in main when there is one group", async () => {
     await mounted(view([row("m1", [], "streaming")]))
-    const adds = [
-      {
-        surface: { kind: "network", id: "b" },
-        edge: "right" as const,
-        anchor: null,
-      },
-    ]
+    const adds = [{ surface: { kind: "network", id: "b" }, slot: "side" as const, anchor: null }]
     await settle("m1", [part(wirePane(["a"]), { adds })])
-    expect(shown()).toEqual(["network:a", "network:b"])
+    expect(shown()).toEqual(["network:a,network:b"])
   })
 
-  it("opens a background tab beside the shown surface instead of bringing it forward", async () => {
-    seedStage(onePane([tab("a"), tab("b")]))
+  it("opens a recorded side add in the second group and focuses it", async () => {
+    seedStage({
+      groups: [
+        { id: "g1", size: 60, active: 0, tabs: [tab("a")] },
+        { id: "g2", size: 40, active: 0, tabs: [tab("c")] },
+      ],
+    })
     await mounted(view([row("m1", [], "streaming")]))
-    const adds = [{ surface: { kind: "network", id: "b" }, edge: "right" as const, anchor: null }]
+    const adds = [{ surface: { kind: "network", id: "b" }, slot: "side" as const, anchor: null }]
+    await settle("m1", [part(wirePane(["a"]), { adds })])
+    expect(shown()).toEqual(["network:a", "network:c,network:b"])
+    expect(slice().focusedGroupId).toBe("g2")
+  })
+
+  it("activates a surface already on the stage in place", async () => {
+    seedStage(oneGroup([tab("a"), tab("b")]))
+    await mounted(view([row("m1", [], "streaming")]))
+    const adds = [{ surface: { kind: "network", id: "b" }, slot: "main" as const, anchor: null }]
     await settle("m1", [part(wirePane(["a", "b"]), { adds })])
-    expect(shown()).toEqual(["network:a", "network:b"])
+    expect(shown()).toEqual(["network:a,network:b"])
+    expect(slice().history.present.groups[0].active).toBe(1)
   })
 })
 
@@ -310,12 +349,12 @@ describe("reconnect bookkeeping", () => {
 
   it("does not let replayed frames of older messages undo the snapshot's newest layout", async () => {
     localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: ["m0:0"] }))
-    await mounted(view([row("m1", [replace("b")]), row("m2", [replace("c", "b")])], "100-0"))
+    await mounted(view([row("m1", [replace("b")]), row("m2", [replace("c")])], "100-0"))
     expect(shown()[0]).toContain("network:c")
     expect(recorded()[SESSION]).toContain("m2:0")
     act(() => {
       source().emit({ event: "message", message: row("m1", [replace("b")]) }, "50-0")
-      source().emit({ event: "message", message: row("m2", [replace("c", "b")]) }, "60-0")
+      source().emit({ event: "message", message: row("m2", [replace("c")]) }, "60-0")
     })
     await flush()
     expect(shown()[0]).toContain("network:c")
@@ -333,14 +372,14 @@ describe("reconnect bookkeeping", () => {
   it("leaves the stage alone when the snapshot's newest layout is of a failed turn", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
-    await settle("m2", [replace("c", "b")], "error")
+    await settle("m2", [replace("c")], "error")
     expect(recorded()[SESSION]).toContain("m2:0")
     act(() => useLayoutStore.getState().open({ kind: "network", path: "u", projectId: PROJECT }))
     const before = shown()
     const steps = undoSteps()
     http.route(
       VIEW_PATH,
-      view([row("m1", [replace("b")]), row("m2", [replace("c", "b")], "error")], "100-0"),
+      view([row("m1", [replace("b")]), row("m2", [replace("c")], "error")], "100-0"),
     )
     act(() => {
       source().drop()
@@ -355,7 +394,7 @@ describe("reconnect bookkeeping", () => {
 
   it("seeds without applying for a session first seen after a turn failed", async () => {
     localStorage.clear()
-    await mounted(view([row("m1", [replace("b")]), row("m2", [replace("c", "b")], "error")]))
+    await mounted(view([row("m1", [replace("b")]), row("m2", [replace("c")], "error")]))
     expect(shown()).toEqual(["network:a"])
     expect(undoSteps()).toBe(0)
     expect(recorded()[SESSION]).toContain("m2:0")
@@ -413,13 +452,13 @@ describe("dropped layouts", () => {
   it("warns with the kind of an add it cannot map, once per layout", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     const adds = [
-      { surface: { kind: "bogus", id: "x" }, edge: "right" as const, anchor: null },
-      { surface: { kind: "bogus", id: "y" }, edge: "right" as const, anchor: null },
-      { surface: { kind: "weird", id: "z" }, edge: "right" as const, anchor: null },
-      { surface: { kind: "network", id: "b" }, edge: "right" as const, anchor: null },
+      { surface: { kind: "bogus", id: "x" }, slot: "main" as const, anchor: null },
+      { surface: { kind: "bogus", id: "y" }, slot: "main" as const, anchor: null },
+      { surface: { kind: "weird", id: "z" }, slot: "main" as const, anchor: null },
+      { surface: { kind: "network", id: "b" }, slot: "main" as const, anchor: null },
     ]
     await settle("m1", [part(wirePane(["a", "b"]), { adds })])
-    expect(shown()).toEqual(["network:a", "network:b"])
+    expect(shown()).toEqual(["network:a,network:b"])
     expect(warnings()).toEqual([
       "Assistant layout m1:0 was not applied: unmappable-surface:bogus,weird",
     ])
@@ -434,7 +473,6 @@ describe("dropped layouts", () => {
         { kind: "network", id: "b" },
         { kind: "bogus", id: "x" },
       ],
-      continues: { kind: "network", id: "a" },
     }
     await settle("m1", [part(layout)])
     expect(warnings()).toEqual(["Assistant layout m1:0 was not applied: unmappable-surface:bogus"])
@@ -446,7 +484,7 @@ describe("dropped layouts", () => {
     try {
       await mounted(view([row("m1", [], "streaming")]))
       await settle("m1", [replace("b")])
-      await settle("m2", [replace("c", "b")])
+      await settle("m2", [replace("c")])
       act(() => pendingChanges.forEach((run) => run()))
       expect(warnings()).toEqual(["Assistant layout m1:0 was not applied: replaced-pending"])
     } finally {
@@ -458,7 +496,7 @@ describe("dropped layouts", () => {
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
     await settle("m1", [replace("b")])
-    await settle("m2", [replace("c", "b")], "error")
+    await settle("m2", [replace("c")], "error")
     act(() => {
       source().emit({ event: "message", message: { ...row("m1", [replace("b")]), active: false } })
       source().emit({ event: "message", message: row("m3", [replace("b")]) })

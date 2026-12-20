@@ -30,7 +30,7 @@ export default function MapTab() {
   const { spec, editable, update } = useMapDoc(mapId)
   const { openPicker, sheet, drawer, legend, setSheet, setDrawer, setLegend } = useMapUi(mapId)
   const hasLayersView = useHasLayersView(mapId)
-  const { paneId: groupId } = useTabEntry()
+  const { groupId } = useTabEntry()
   useRegisterTabHost(mapId, groupId)
   const hostsPicker = useIsPickerHost(mapId, groupId)
   const addButton = useRef<HTMLButtonElement>(null)
