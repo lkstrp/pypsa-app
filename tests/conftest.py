@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 from limits.aio.storage import memory as limits_memory
 
+from tests.support.fakes.fakellm import reset_gates
 from tests.support.feedback_sink import stub_sink  # noqa: F401
 from tests.support.guest_image import default_guest_image, is_path_like
 from tests.support.shard import pytest_collection_modifyitems  # noqa: F401
@@ -153,6 +154,13 @@ def _no_otel_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     exporter through ``telemetry.configure(exporter=...)`` instead."""
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _fakellm_gates() -> Iterator[None]:
+    """Free any fake-LLM reply a test left held on a gate, and forget its name."""
+    yield
+    reset_gates()
 
 
 @pytest.fixture(autouse=True)

@@ -27,6 +27,7 @@ from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.worker.jobs.turn import run_turn
 from tests.support.agent import enqueue_turn, session_frames
 from tests.support.agent_monitors import add_session
+from tests.support.fakes.fakellm import open_gate, release_gate
 from tests.support.fakes.fakellm_endpoint import make_fakellm_ready
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
@@ -229,11 +230,13 @@ async def test_cancel_stops_a_streaming_turn_and_keeps_its_parts(
 async def test_a_stopping_worker_lets_a_short_turn_finish_within_the_grace(
     ready: Session, log: MemorySessionLog
 ) -> None:
-    reply = _enqueue(ready, "!hold 1")
+    gate = open_gate()
+    reply = _enqueue(ready, f"!hold gate:{gate}")
 
     async with _worker(log) as worker:
         await _streaming_text(log, reply)
         worker.request_stop()
+        release_gate(gate)
         row = await _settled(reply.id)
 
     assert row.status == MessageStatus.COMPLETE
@@ -411,13 +414,15 @@ async def test_a_reclaimed_streaming_row_is_interrupted_without_rerunning(
 async def test_a_turn_whose_row_was_settled_elsewhere_stops_without_a_final_write(
     ready: Session, log: MemorySessionLog
 ) -> None:
-    reply = _enqueue(ready, "!hold 1")
+    gate = open_gate()
+    reply = _enqueue(ready, f"!hold gate:{gate}")
 
     async with _worker(log) as worker:
         await _streaming_text(log, reply)
         with new_session() as db:
             assert settle_message(db, reply.id, MessageStatus.CANCELLED)
             db.commit()
+        release_gate(gate)
         await async_wait_for(
             lambda: True if worker.held["turn"] == 0 else None,
             timeout=WAIT,

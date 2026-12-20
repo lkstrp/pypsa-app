@@ -42,7 +42,7 @@ from tests.support import backends, s3
 from tests.support.agent import EXEC_CONFIG, deps_for, local_exec
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.fakes.envs import FakeEnvs
-from tests.support.fakes.fakellm import _Handler
+from tests.support.fakes.fakellm import _Handler, reset_gates
 from tests.support.fakes.fakellm_endpoint import FakeEndpoint
 from tests.support.fakes.redis import FakeRedis
 from tests.support.fakes.session_store import FakeSessionStore
@@ -372,6 +372,8 @@ def fakellm_endpoint() -> Iterator[FakeEndpoint]:
     try:
         yield endpoint
     finally:
+        # A handler held on a gate would block `server_close`, which joins it.
+        reset_gates()
         server.shutdown()
         server.server_close()
         thread.join()
