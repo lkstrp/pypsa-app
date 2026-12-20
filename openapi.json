@@ -9977,21 +9977,6 @@
       "description": "Compute backend that executes this run. Required when more than one backend is active.",
       "title": "Backend Id"
      },
-     "callback_url": {
-      "anyOf": [
-       {
-        "format": "uri",
-        "maxLength": 2083,
-        "minLength": 1,
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "description": "Webhook POSTed when the run settles, as a Standard Webhooks style `run.settled` event with `webhook-id` and `webhook-timestamp` headers. Delivery is at-least-once and retried for about 19 hours, so deduplicate on `webhook-id`; a 410 stops retries. Host must match the allowed callback domains setting.",
-      "title": "Callback Url"
-     },
      "configfile": {
       "anyOf": [
        {
@@ -10630,17 +10615,6 @@
      },
      "backend": {
       "$ref": "#/components/schemas/BackendPublicResponse"
-     },
-     "callback_url": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Callback Url"
      },
      "cancelled_for_budget": {
       "default": false,
@@ -14925,7 +14899,7 @@
   },
   "/api/v1/admin/runs/{run_id}": {
    "delete": {
-    "description": "Delete any run (admin only), recording an active run's completion callback.",
+    "description": "Delete any run (admin only), settling an active one CANCELLED first.",
     "operationId": "delete_run_admin_api_v1_admin_runs__run_id__delete",
     "parameters": [
      {
@@ -20199,7 +20173,7 @@
   },
   "/api/v1/runs/{run_id}": {
    "delete": {
-    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA run settled here records its completion callback (status ``CANCELLED``) in the\noutbox, so the row may already be gone when the listener receives it. A 503\nleaves the row in place when the backend could not remove the job, so the\ndelete can be retried.",
+    "description": "Delete a run: settle it CANCELLED if still active, then remove the row.\n\nA 503 leaves the row in place when the backend could not remove the job, so the\ndelete can be retried.",
     "operationId": "delete_run_api_v1_runs__run_id__delete",
     "parameters": [
      {

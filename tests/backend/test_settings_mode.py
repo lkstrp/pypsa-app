@@ -48,7 +48,6 @@ EXPECTED_SERVER_ONLY = {
     "runs.local_enabled",
     "runs.exec_host_url",
     "runs.exec_host_secret",
-    "runs.callback_url_allowed_domains",
     "store.bucket_endpoint",
     "store.bucket_name",
     "store.bucket_access_key_id",

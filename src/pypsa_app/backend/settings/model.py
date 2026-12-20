@@ -363,18 +363,6 @@ class Settings(BaseSettings):
         return self.auth.smtp_host is not None
 
     @property
-    def resolved_callback_domains(self) -> list[str]:
-        """The callback domains as a list, entries stripped and lowercased.
-
-        Hostnames are case-insensitive and the URL parser lowercases the
-        request host, so a capitalised entry must still match.
-        """
-        raw = self.runs.callback_url_allowed_domains
-        if not raw:
-            return []
-        return [d.strip().lower() for d in raw.split(",") if d.strip()]
-
-    @property
     def store_bucket_enabled(self) -> bool:
         """The bucket exists exactly in server mode, which requires it."""
         return not self.is_local

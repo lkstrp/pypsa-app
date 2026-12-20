@@ -62,7 +62,6 @@ RENAMED_ENV: Mapping[str, str] = MappingProxyType(
         "PIXI_PATH": "runs.pixi_path",
         "RUN_MAX_QUEUE_AGE": "runs.max_queue_age",
         "RUN_MAX_DURATION": "runs.max_duration",
-        "CALLBACK_URL_ALLOWED_DOMAINS": "runs.callback_url_allowed_domains",
         "STORE_BUCKET_ENDPOINT": "store.bucket_endpoint",
         "STORE_BUCKET_NAME": "store.bucket_name",
         "STORE_BUCKET_ACCESS_KEY_ID": "store.bucket_access_key_id",

@@ -39,7 +39,6 @@ LEASE: dict[JobKind, timedelta] = {
     "archive_log": timedelta(seconds=60),
     "meter": timedelta(seconds=60),
     "email": timedelta(seconds=60),
-    "callback": timedelta(seconds=30),
 }
 """How long a claim or renewal holds a job; a lapsed lease is what marks it stale."""
 BACKOFF_BASE = timedelta(seconds=30)
@@ -47,11 +46,8 @@ BACKOFF_CAP = timedelta(minutes=10)
 BACKOFF: dict[JobKind, tuple[timedelta, timedelta]] = {
     **dict.fromkeys(LEASE, (BACKOFF_BASE, BACKOFF_CAP)),
     "email": (timedelta(seconds=30), timedelta(hours=5)),
-    "callback": (timedelta(seconds=30), timedelta(hours=5)),
 }
 """Per kind, the wait after the first failed claim and its cap, doubling between."""
-CALLBACK_RETRIES = 12
-"""Retries after a callback's first POST, 13 POSTs in all, about 19 h at its backoff."""
 BACKOFF_JITTER = 0.1
 JOB_RETENTION = timedelta(days=1)
 RUN_ATTEMPTS_CAP = 5

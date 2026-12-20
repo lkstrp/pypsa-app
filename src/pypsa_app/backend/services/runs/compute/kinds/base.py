@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.models import ComputeBackendRow, Meter, Run, RunJobCauseClass
     from pypsa_app.backend.services.runs.compute import ComputeBackend
-    from pypsa_app.backend.services.runs.status import Transitioned
 
 
 class BackendSpec(Protocol):
@@ -98,9 +97,9 @@ class BackendKind(ABC):
         """Prune the kind's remote cache: (objects removed, error). No-op."""
         return 0, None
 
-    def on_orphan(self, db: Session, run: Run) -> Transitioned | None:
-        """Settle a run left on an inactive row of this kind. No-op."""
-        return None
+    def on_orphan(self, db: Session, run: Run) -> bool:
+        """Settle a run left on an inactive row, True when it won. No-op."""
+        return False
 
     def builtin_spec(self) -> BackendSpec | None:
         """Return the sentinel spec of a non-file kind, None when off."""

@@ -25,7 +25,6 @@ from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
-    CallbackOutbox,
     ComputeBackendRow,
     Instance,
     Run,
@@ -35,7 +34,6 @@ from pypsa_app.backend.services.runs import reconcile
 from pypsa_app.backend.services.runs.backend_sync import LOCAL_BACKEND_NAME
 from pypsa_app.backend.services.runs.exec_host import ExecHostMismatchError
 from pypsa_app.backend.services.runs.status import REASON_NO_WORKER, REASON_TIMED_OUT
-from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.jobs import assert_one_archive_log
 from tests.support.settings import settings_override
@@ -47,8 +45,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from sqlalchemy.orm import Session
-
-_HOOK = "http://listener.invalid/hook"
 
 
 @pytest.fixture
@@ -107,7 +103,6 @@ def _run(
         project_id=project.id,
         workflow="pypsa-eur",
         status=status,
-        callback_url=_HOOK,
     )
     db.add(run)
     db.flush()
@@ -137,14 +132,10 @@ def _worker(db: Session, *, kinds: str = ",run,") -> None:
     db.commit()
 
 
-def _written(db: Session) -> dict[uuid.UUID, int]:
-    """Outbox rows per run, every one paired with an open ``callback`` job."""
+def _failed(db: Session) -> set[uuid.UUID]:
+    """The ids of the runs settled FAILED."""
     db.expire_all()
-    rows: dict[uuid.UUID, int] = {}
-    for run_id in db.scalars(select(CallbackOutbox.run_id).distinct()):
-        rows[run_id] = len(outbox_for(db, run_id))
-        assert len(open_callback_jobs(db, run_id)) == rows[run_id]
-    return rows
+    return set(db.scalars(select(Run.id).where(Run.status == RunStatus.FAILED)))
 
 
 def _status(db: Session, run_id: uuid.UUID) -> RunStatus:
@@ -163,7 +154,7 @@ async def test_an_unclaimed_queued_run_past_the_cap_fails_without_a_worker(
 
     assert await reconcile.sweep_stuck_runs() == 1
 
-    assert _written(engine_db) == {run_id: 1}
+    assert _failed(engine_db) == {run_id}
     assert stopped == []
     engine_db.expire_all()
     row = engine_db.get(Run, run_id)
@@ -285,7 +276,7 @@ async def test_a_running_run_past_the_cap_fails_and_its_job_is_stopped(
 
     assert await reconcile.sweep_stuck_runs() == 1
 
-    assert _written(engine_db) == {run_id: 1}
+    assert _failed(engine_db) == {run_id}
     assert stopped == [run_id]
     engine_db.expire_all()
     row = engine_db.get(Run, run_id)
@@ -325,7 +316,7 @@ async def test_a_stop_failure_for_one_run_does_not_drop_the_others(
 
     assert await reconcile.sweep_stuck_runs() == 2
 
-    assert _written(engine_db) == {id_a: 1, id_b: 1}
+    assert _failed(engine_db) == {id_a, id_b}
     assert set(stopped) == {id_a, id_b}
     failures = [r for r in caplog.records if r.levelname == "WARNING" and r.exc_info]
     assert [str(id_a) in r.getMessage() for r in failures] == [True]
@@ -350,7 +341,7 @@ async def test_a_run_deleted_mid_sweep_is_skipped_and_the_others_still_settle(
 
     assert await reconcile.sweep_stuck_runs() == 1
 
-    assert _written(engine_db) == {survivor: 1}
+    assert _failed(engine_db) == {survivor}
     assert stopped == [survivor]
     engine_db.expire_all()
     row = engine_db.get(Run, survivor)
@@ -364,7 +355,6 @@ async def test_a_settled_run_is_not_swept_twice(engine_db: Session) -> None:
 
     assert await reconcile.sweep_stuck_runs() == 1
     assert await reconcile.sweep_stuck_runs() == 0
-    assert sum(_written(engine_db).values()) == 1
 
 
 @pytest.mark.usefixtures("_caps")
@@ -378,7 +368,7 @@ async def test_one_sweep_settles_aged_queued_and_over_long_running_runs_together
 
     assert await reconcile.sweep_stuck_runs() == 4
 
-    assert _written(engine_db) == dict.fromkeys(queued + running, 1)
+    assert _failed(engine_db) == {*queued, *running}
     assert set(stopped) == set(running)
     assert len(stopped) == len(running)
     engine_db.expire_all()
@@ -566,7 +556,7 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
     assert run.status is RunStatus.FAILED
     assert "PYPSA_APP_RUNS_LOCAL_ENABLED" in run.status_reason
     assert engine_db.get(ComputeBackendRow, local.id).is_active is False
-    assert _written(engine_db) == {run_id: 1}
+    assert _failed(engine_db) == {run_id}
 
 
 def test_lifespan_server_boot_with_an_explicit_missing_backends_file_refuses_to_boot(

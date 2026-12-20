@@ -36,7 +36,6 @@ from pypsa_app.backend.services.runs.backends import (
     get_user_backends,
     select_backend,
 )
-from pypsa_app.backend.services.runs.callback import check_callback_domain
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.services.runs.config_snapshot import capture_config_snapshot
 from pypsa_app.backend.workdir.paths import WorkflowNotReadyError, has_workflow
@@ -59,7 +58,6 @@ class RunCreateParams:
     workflow: str
     configfile: str | None = None
     snakemake_args: list[str] | None = None
-    callback_url: str | None = None
     agent_session_id: uuid.UUID | None = None
     # A pre-minted id, for a caller that writes files keyed by it before dispatch.
     run_id: uuid.UUID | None = None
@@ -152,7 +150,6 @@ def _insert_run(
         configfile=params.configfile,
         snakemake_args=params.snakemake_args,
         keep=keep,
-        callback_url=params.callback_url,
         config_snapshot=config_snapshot,
         status=RunStatus.QUEUED,
         study_id=params.study_run.study_id if params.study_run else None,
@@ -199,7 +196,6 @@ async def dispatch_run(
         parse_client_args(params.snakemake_args)
     except SnakemakeArgsError as e:
         raise UnprocessableError(str(e)) from e
-    check_callback_domain(params.callback_url)
     # The layout and config snapshot below read the workdir, which may be cold.
     await ensure_workdir(project)
     # Read before the row exists, so a malformed file refuses the create.

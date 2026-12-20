@@ -100,7 +100,6 @@ def test_every_field_resolves_to_a_control() -> None:
     assert control("infra.telemetry_salt")[0] == "secret"
     assert control("app.cors_origins")[0] == "list"
     assert control("runs.worker_kinds")[0] == "list"
-    assert control("runs.callback_url_allowed_domains")[0] == "list"
     assert control("agent.model_tiers")[0] == "json"
     assert control("store.exclude_patterns")[0] == "json"
     assert control("auth.oidc_only")[0] == "boolean"

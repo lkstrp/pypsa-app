@@ -28,7 +28,6 @@ from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs.run import _finalize, _launch
 from pypsa_app.worker.timing import REAL
 from runner._models import JobStatusResponse
-from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
@@ -57,15 +56,13 @@ from tests.worker.jobs.run.helpers import (
 # --- pre-terminal and mid-flight cancellation --------------------------------
 
 
-async def test_row_already_cancelled_before_launch_returns_without_callback(
+async def test_row_already_cancelled_before_launch_returns_without_a_job(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
-    run = _queued_run(
-        db, project, backend_row, callback_url="http://listener.invalid/hook"
-    )
+    run = _queued_run(db, project, backend_row)
     run.status = RunStatus.CANCELLED
     run.status_reason = "already settled"
     db.commit()
@@ -74,7 +71,6 @@ async def test_row_already_cancelled_before_launch_returns_without_callback(
 
     await _execute(run)
 
-    assert outbox_for(db, run.id) == []
     assert fake.created == []
     assert fake.cancelled == []
     db.expire_all()
@@ -89,9 +85,7 @@ async def test_row_cancelled_by_route_mid_monitor_does_not_double_fire(
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
-    run = _queued_run(
-        db, project, backend_row, callback_url="http://listener.invalid/hook"
-    )
+    run = _queued_run(db, project, backend_row)
     fake = _RouteCancelsAfterFirstTick(
         [
             JobStatusResponse(job_id="x", state="running"),
@@ -105,7 +99,6 @@ async def test_row_cancelled_by_route_mid_monitor_does_not_double_fire(
 
     await _execute(run)
 
-    assert outbox_for(db, run.id) == []
     assert fake.cancelled == [str(run.id)]
     db.expire_all()
     row = db.get(Run, run.id)
@@ -121,9 +114,7 @@ async def test_cancel_racing_a_monitor_failed_leaves_the_row_cancelled(
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
-    run = _queued_run(
-        db, project, backend_row, callback_url="http://listener.invalid/hook"
-    )
+    run = _queued_run(db, project, backend_row)
     fake = _CancelsThenReports(
         [
             JobStatusResponse(job_id="x", state="running"),
@@ -135,11 +126,6 @@ async def test_cancel_racing_a_monitor_failed_leaves_the_row_cancelled(
 
     await _execute(run)  # would raise WorkflowFailedError had the flow ended FAILED
 
-    # The cancel service wrote the one row, the worker settling after it adds none.
-    assert [r.payload["data"]["status"] for r in outbox_for(db, run.id)] == [
-        "CANCELLED"
-    ]
-    assert len(open_callback_jobs(db, run.id)) == 1
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.CANCELLED
@@ -191,9 +177,7 @@ async def test_duration_timeout_by_another_writer_stops_the_job_and_keeps_its_re
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
-    run = _queued_run(
-        db, project, backend_row, callback_url="http://listener.invalid/hook"
-    )
+    run = _queued_run(db, project, backend_row)
 
     class _TimesOut(FakeComputeBackend):
         done = False
@@ -223,7 +207,6 @@ async def test_duration_timeout_by_another_writer_stops_the_job_and_keeps_its_re
         await _execute(run)
 
     assert fake.cancelled == [str(run.id)]
-    assert outbox_for(db, run.id) == []
     assert fake.proposals
     db.expire_all()
     row = db.get(Run, run.id)
@@ -301,9 +284,7 @@ async def test_row_settled_while_create_is_in_flight_cancels_the_created_job(
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
-    run = _queued_run(
-        db, project, backend_row, callback_url="http://listener.invalid/hook"
-    )
+    run = _queued_run(db, project, backend_row)
     fake = _SettlesDuringCreate(
         [JobStatusResponse(job_id="x", state="running")], run.id
     )
@@ -314,7 +295,6 @@ async def test_row_settled_while_create_is_in_flight_cancels_the_created_job(
     assert len(fake.created) == 1
     # Repeat cancels are idempotent by design, so only the job matters.
     assert set(fake.cancelled) == {str(run.id)}
-    assert outbox_for(db, run.id) == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED
 
@@ -336,15 +316,13 @@ def test_stop_requested_reads_failing_count_as_not_requested(
     )
 
 
-async def test_fresh_terminal_fires_the_callback_exactly_once_after_the_pull(
+async def test_fresh_terminal_settles_only_after_the_pull(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
-    run = _queued_run(
-        db, project, backend_row, callback_url="http://listener.invalid/hook"
-    )
+    run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
         shares_storage=False,
@@ -355,19 +333,13 @@ async def test_fresh_terminal_fires_the_callback_exactly_once_after_the_pull(
 
     def _on_proposal() -> None:
         order.append("proposal")
-        assert outbox_for(db, run.id) == []  # the callback has not gone out yet
         _row_at_proposal(run.id, seen)
 
     fake.on_proposal = _on_proposal
 
     await _execute(run)
 
-    assert [
-        (r.payload["data"]["run_id"], r.payload["data"]["status"])
-        for r in outbox_for(db, run.id)
-    ] == [(str(run.id), RunStatus.COMPLETED.value)]
     assert order == ["proposal"]
-    assert len(outbox_for(db, run.id)) == 1
     assert seen[0]["status"] is RunStatus.RUNNING
     assert seen[0]["completed_at"] is None
     assert seen[0]["job_open"] is True
@@ -428,15 +400,13 @@ async def test_finalize_reconciles_the_outputs_while_running_and_before_the_term
     assert db.get(Run, run.id).status is RunStatus.COMPLETED
 
 
-async def test_failed_run_is_still_running_during_the_pull_and_calls_back_after(
+async def test_failed_run_is_still_running_during_the_pull_and_settles_after(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
-    run = _queued_run(
-        db, project, backend_row, callback_url="http://listener.invalid/hook"
-    )
+    run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [
             JobStatusResponse(job_id="x", state="running"),
@@ -450,7 +420,6 @@ async def test_failed_run_is_still_running_during_the_pull_and_calls_back_after(
 
     def _on_proposal() -> None:
         order.append("proposal")
-        assert outbox_for(db, run.id) == []  # the callback has not gone out yet
         _row_at_proposal(run.id, seen)
 
     fake.on_proposal = _on_proposal
@@ -459,10 +428,6 @@ async def test_failed_run_is_still_running_during_the_pull_and_calls_back_after(
         await _execute(run)
 
     assert order == ["proposal"]
-    assert len(outbox_for(db, run.id)) == 1
-    assert [r.payload["data"]["status"] for r in outbox_for(db, run.id)] == [
-        RunStatus.FAILED.value
-    ]
     assert seen[0]["status"] is RunStatus.RUNNING
     assert seen[0]["completed_at"] is None
     assert seen[0]["job_open"] is True
@@ -478,9 +443,7 @@ async def test_instant_exit_at_launch_completes_with_started_at_backfilled(
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
-    run = _queued_run(
-        db, project, backend_row, callback_url="http://listener.invalid/hook"
-    )
+    run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
     )
@@ -488,9 +451,6 @@ async def test_instant_exit_at_launch_completes_with_started_at_backfilled(
 
     await _execute(run)
 
-    assert [r.payload["data"]["status"] for r in outbox_for(db, run.id)] == [
-        RunStatus.COMPLETED.value
-    ]
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.COMPLETED
@@ -533,9 +493,7 @@ async def test_adoption_of_an_exited_job_pulls_while_running_then_settles_once(
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
-    run = _running_run(
-        db, project, backend_row, callback_url="http://listener.invalid/hook"
-    )
+    run = _running_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
         shares_storage=False,
@@ -546,14 +504,12 @@ async def test_adoption_of_an_exited_job_pulls_while_running_then_settles_once(
 
     def _on_proposal() -> None:
         order.append("proposal")
-        assert outbox_for(db, run.id) == []  # the callback has not gone out yet
         _row_at_proposal(run.id, seen)
 
     fake.on_proposal = _on_proposal
     await _adopt(run)
 
     assert order == ["proposal"]
-    assert len(outbox_for(db, run.id)) == 1
     assert seen[0]["status"] is RunStatus.RUNNING
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.COMPLETED
@@ -565,9 +521,7 @@ async def test_row_cancelled_by_route_mid_monitor_still_pulls_and_keeps_cancelle
     project = _project(db)
     _make_clone_dir(project)
     backend_row = _backend(db)
-    run = _queued_run(
-        db, project, backend_row, callback_url="http://listener.invalid/hook"
-    )
+    run = _queued_run(db, project, backend_row)
     fake = _RouteCancelsAfterFirstTick(
         [
             JobStatusResponse(job_id="x", state="running"),
@@ -581,6 +535,5 @@ async def test_row_cancelled_by_route_mid_monitor_still_pulls_and_keeps_cancelle
     await _execute(run)
 
     assert len(fake.proposals) == 1
-    assert outbox_for(db, run.id) == []
     db.expire_all()
     assert db.get(Run, run.id).status is RunStatus.CANCELLED

@@ -1,7 +1,7 @@
 """HTTP-seam tests for the admin run endpoints, listing everything and deleting past
 project membership.
 
-Runs are seeded terminal except in the callback test, the one that reaches
+Runs are seeded terminal except in the active-run test, the one that reaches
 ``delete_run``'s settle-CANCELLED branch (covered in depth in test_runs_control.py).
 """
 
@@ -26,7 +26,6 @@ from pypsa_app.backend.models import (
     RunStatus,
 )
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
-from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.users import (
     add_member,
@@ -184,26 +183,19 @@ def test_admin_delete_removes_the_row_even_when_delete_job_raises(
         assert fresh.get(Run, run_id) is None
 
 
-def test_admin_delete_of_an_active_run_records_the_owners_callback_once(
+def test_admin_delete_of_an_active_run_removes_it(
     app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     install_fake_backend(FakeComputeBackend())
     run = add_run(db, add_project(db, add_user(db)), RunStatus.RUNNING)
-    run.callback_url = "https://example.invalid/hook"
     db.commit()
     run_id = run.id
 
     res = TestClient(app).delete(f"/admin/runs/{run_id}")
 
     assert res.status_code == 200
-    rows = outbox_for(db, run_id)
-    assert [(row.url, row.payload["data"]) for row in rows] == [
-        (
-            "https://example.invalid/hook",
-            {"run_id": str(run_id), "status": "CANCELLED"},
-        )
-    ]
-    assert len(open_callback_jobs(db, run_id)) == 1
+    with new_session() as fresh:
+        assert fresh.get(Run, run_id) is None
 
 
 def test_admin_delete_unknown_run_is_404(app: FastAPI) -> None:

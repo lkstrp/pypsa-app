@@ -36,7 +36,7 @@ class Timing:
     turn_stop_grace: float = 16.0
     # A cancelled task's INTERRUPTED write is shielded for this long.
     task_cancel_wait: float = 3.0
-    # A child whose job finished gets this long to exit while it sends its callback.
+    # A child whose job finished gets this long to exit.
     done_grace: float = 30.0
     monitor_interval: float = 2.0
     # A poll per tick would write a ledger row a tick.

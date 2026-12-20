@@ -515,21 +515,13 @@ def test_fail_frees_the_claim_and_holds_the_job_back_by_its_backoff(engine_db) -
 
 
 def test_fail_wait_replaces_the_backoff(engine_db) -> None:
-    _enqueue(engine_db, "callback")
-    claimed = _claim(engine_db, kinds=("callback",))
+    _enqueue(engine_db, "email")
+    claimed = _claim(engine_db, kinds=("email",))
 
     assert queue.fail(engine_db, claimed.id, WORKER, wait=timedelta(seconds=120))
 
     row = _row(engine_db, claimed.id)
     assert 115 < _in(engine_db, row.run_after) <= 121
-
-
-def test_callback_backoff_caps_at_five_hours() -> None:
-    cap = timedelta(hours=5).total_seconds()
-    assert queue.backoff("callback", 1).total_seconds() < 34
-    assert queue.backoff("callback", 40).total_seconds() <= cap * 1.1
-    assert queue.backoff("callback", 40).total_seconds() >= cap * 0.9
-    assert queue.CALLBACK_RETRIES == 12
 
 
 def test_fail_by_another_instance_changes_nothing(engine_db) -> None:

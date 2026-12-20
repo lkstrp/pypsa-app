@@ -471,19 +471,6 @@ def test_worker_kinds_reject_the_retired_cell_run_kind() -> None:
         Settings(runs={"worker_kinds": "run,cell_run,io"})
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        (" example.com , hooks.myorg.dev ,,", ["example.com", "hooks.myorg.dev"]),
-        ("", []),
-        ("Example.com, HOOKS.MyOrg.dev", ["example.com", "hooks.myorg.dev"]),
-    ],
-)
-def test_resolved_callback_domains(raw: str, expected: list[str]) -> None:
-    s = Settings(**_auth_kwargs(runs={"callback_url_allowed_domains": raw}))
-    assert s.resolved_callback_domains == expected
-
-
 def test_telemetry_level_defaults_to_off_and_needs_no_salt() -> None:
     assert Settings().infra.telemetry_level == "off"
 

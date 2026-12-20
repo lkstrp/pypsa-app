@@ -47,7 +47,7 @@ def _settled(db: Session) -> Run:
     db.commit()
     from pypsa_app.backend.services.runs.status import transition
 
-    assert transition(db, run.id, RunStatus.COMPLETED) is not None
+    assert transition(db, run.id, RunStatus.COMPLETED) is True
     db.commit()
     return run
 

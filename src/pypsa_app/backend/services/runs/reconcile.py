@@ -85,7 +85,7 @@ def _sweep_stuck(db: Session) -> _Swept:
         won = transition(
             db, run_id, RunStatus.FAILED, reason=reason, only_from=only_from
         )
-        if won is None:
+        if not won:
             continue
         out.settled += 1
         if stop:
@@ -109,7 +109,7 @@ async def sweep_stuck_runs() -> int:
     Queue age applies only while no instance serving runs is live, and to rows whose
     open job is unclaimed or holds a lapsed lease. A timed-out run's job is stopped
     after the commit, best-effort and isolated per run. Returns how many runs it
-    settled, their callbacks are in the outbox.
+    settled.
     """
     swept = await asyncio.to_thread(_sweep_locked)
     if swept is None:

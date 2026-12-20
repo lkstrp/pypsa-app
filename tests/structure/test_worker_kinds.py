@@ -104,7 +104,6 @@ def test_build_worker_serves_the_task_and_io_capacity_kinds() -> None:
         "stop",
         "meter",
         "email",
-        "callback",
         "archive_log",
     }
     assert worker.capped == {"task", "io"}

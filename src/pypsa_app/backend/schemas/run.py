@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from pypsa_app.backend.models import (
     ProjectRole,
@@ -43,16 +43,6 @@ class RunCreate(BaseModel):
         description=(
             "Compute backend that executes this run. "
             "Required when more than one backend is active."
-        ),
-    )
-    callback_url: HttpUrl | None = Field(
-        default=None,
-        description=(
-            "Webhook POSTed when the run settles, as a Standard Webhooks style "
-            "`run.settled` event with `webhook-id` and `webhook-timestamp` headers. "
-            "Delivery is at-least-once and retried for about 19 hours, so "
-            "deduplicate on `webhook-id`; a 410 stops retries. "
-            "Host must match the allowed callback domains setting."
         ),
     )
 
@@ -224,7 +214,6 @@ class RunResponse(RunSummary):
     core_seconds: float | None = None
     snakemake_args: list[str] | None = None
     keep: list[str] = []
-    callback_url: str | None = None
     # The workflow-level failure message, null unless the run's `error` event fired.
     error: str | None = None
     # The run's earliest failed job, null for a run with no FAILED job row.

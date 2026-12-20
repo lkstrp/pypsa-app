@@ -28,7 +28,6 @@ from pypsa_app.backend.models import (
     Run,
     RunJob,
     RunJobStatus,
-    RunStatus,
     SourceOrigin,
     Study,
     StudyRun,
@@ -38,7 +37,6 @@ from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.projects import delete
 from pypsa_app.backend.services.projects.project import create_project
 from pypsa_app.backend.workdir.paths import project_dir
-from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.settings import settings_override
 from tests.support.users import add_user, editor_access
 
@@ -172,36 +170,3 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
         assert job is not None
         assert job.done_at is not None
     assert not root.exists()
-
-
-async def test_delete_records_one_callback_per_active_run(
-    db: Session, tmp_path: Path
-) -> None:
-    settings_override(mode="server", app={"projects_root": str(tmp_path / "p")})
-    owner = add_user(db)
-    project = create_project(db, owner, "doomed")
-    runs = {
-        status: Run(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            workflow="wf",
-            status=status,
-            callback_url=f"https://example.invalid/{status.value}",
-        )
-        for status in (RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.COMPLETED)
-    }
-    db.add_all(runs.values())
-    db.commit()
-    ids = {status: run.id for status, run in runs.items()}
-
-    await delete.delete_project(db, editor_access(project, owner, ProjectRole.OWNER))
-
-    rows = [row for run_id in ids.values() for row in outbox_for(db, run_id)]
-    assert sorted(row.payload["data"]["run_id"] for row in rows) == sorted(
-        str(ids[status]) for status in (RunStatus.QUEUED, RunStatus.RUNNING)
-    )
-    assert {row.payload["data"]["status"] for row in rows} == {"CANCELLED"}
-    for status, run_id in ids.items():
-        expected = 0 if status is RunStatus.COMPLETED else 1
-        assert len(outbox_for(db, run_id)) == expected
-        assert len(open_callback_jobs(db, run_id)) == expected

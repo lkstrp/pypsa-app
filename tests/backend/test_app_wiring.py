@@ -410,7 +410,6 @@ def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
             "stop",
             "meter",
             "email",
-            "callback",
             "archive_log",
         }
         checks = client.get("/health").json()["checks"]

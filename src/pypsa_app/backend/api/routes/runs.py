@@ -81,7 +81,6 @@ async def create_run(
         workflow=workflow,
         configfile=body.configfile,
         snakemake_args=body.snakemake_args,
-        callback_url=str(body.callback_url) if body.callback_url else None,
     )
     run = await dispatch_run(db, access=access, backend=backend, params=params)
 
@@ -247,9 +246,7 @@ async def delete_run(
 ) -> MessageResponse:
     """Delete a run: settle it CANCELLED if still active, then remove the row.
 
-    A run settled here records its completion callback (status ``CANCELLED``) in the
-    outbox, so the row may already be gone when the listener receives it. A 503
-    leaves the row in place when the backend could not remove the job, so the
+    A 503 leaves the row in place when the backend could not remove the job, so the
     delete can be retried.
     """
     run = auth.model

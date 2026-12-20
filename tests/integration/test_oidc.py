@@ -102,11 +102,11 @@ def _complete_oidc_login(base_url: str) -> httpx.Response:
         authorization_url, state = _start_login(browser)
         dex_redirect = _submit_dex_login(browser, authorization_url)
         assert dex_redirect.status_code == 303, dex_redirect.text
-        callback_url = dex_redirect.headers["location"]
-        assert _CALLBACK in callback_url, callback_url
-        assert f"state={state}" in callback_url, callback_url
+        redirect_to = dex_redirect.headers["location"]
+        assert _CALLBACK in redirect_to, redirect_to
+        assert f"state={state}" in redirect_to, redirect_to
 
-        return browser.get(callback_url, follow_redirects=False)
+        return browser.get(redirect_to, follow_redirects=False)
 
 
 def _find_oidc_user(api: httpx.Client) -> dict[str, Any]:

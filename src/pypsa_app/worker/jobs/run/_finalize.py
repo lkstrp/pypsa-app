@@ -111,10 +111,10 @@ async def _deliver_proposal(
 async def finalize(
     spec: RunSpec, backend: ComputeBackend, outcome: _Outcome, timing: Timing
 ) -> RunStatus | None:
-    """Settle the run's outputs, then write the terminal and its callback.
+    """Settle the run's outputs, then write the terminal.
 
-    The one terminal writer of the run body, through a guarded `transition` so only the
-    winner records a callback. Returns the row's settled status, None if it vanished.
+    The one terminal writer of the run body, through a guarded `transition` so only one
+    writer wins. Returns the row's settled status, None if it vanished.
 
     Whenever `outcome.settle_outputs` is set the run stays RUNNING while its outputs
     settle. A store-mode run delivers its site's proposal, any other converts the

@@ -1,4 +1,4 @@
-"""Run routes: creation, backend allowlist, callbacks, layout and snakemake args."""
+"""Run routes: creation, backend allowlist, layout and snakemake args."""
 
 import shutil
 import uuid
@@ -318,59 +318,6 @@ def test_create_is_refused_while_an_earlier_run_is_unpublished(
     assert res.json()["code"] == "publish_pending"
     assert res.json()["run_id"] == str(pending.id)
     assert db.scalar(select(Run).where(Run.id != pending.id)) is None
-
-
-def test_create_with_a_callback_host_outside_the_allowed_domains_is_422(
-    app: FastAPI, db: Session, tmp_path: Path
-) -> None:
-    settings_override(
-        mode="server", runs={"callback_url_allowed_domains": "example.com"}
-    )
-    owner = admin_user(db)
-    project = add_pinned_project(db, owner, str(tmp_path / "no-such-origin"))
-    add_local_backend(app, db)
-
-    res = TestClient(app).post(
-        "/runs/",
-        headers=JSON,
-        json={"project_id": str(project.id), "callback_url": "https://evil.test/x"},
-    )
-
-    assert res.status_code == 422
-    assert res.json()["detail"] == (
-        "callback_url host 'evil.test' is not in the allowed domains"
-    )
-    assert db.scalar(select(Run)) is None
-
-
-def test_create_with_a_callback_while_callbacks_are_disabled_is_422(
-    app: FastAPI, db: Session, tmp_path: Path
-) -> None:
-    settings_override(mode="server", runs={"callback_url_allowed_domains": ""})
-    owner = admin_user(db)
-    project = add_pinned_project(db, owner, str(tmp_path / "no-such-origin"))
-    add_local_backend(app, db)
-
-    res = TestClient(app).post(
-        "/runs/",
-        headers=JSON,
-        json={"project_id": str(project.id), "callback_url": "https://example.com/x"},
-    )
-
-    assert res.status_code == 422
-    assert res.json()["detail"] == "Callbacks are not enabled on this server"
-
-
-def test_the_run_detail_redacts_the_callback_url(app: FastAPI, db: Session) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    run.callback_url = "https://hooks.example.com/secret/token?k=v"
-    db.commit()
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    assert res.status_code == 200
-    assert res.json()["callback_url"] == "https://hooks.example.com/***"
 
 
 def _layout_project(

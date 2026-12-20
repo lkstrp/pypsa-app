@@ -130,11 +130,11 @@ def cancel_run(db: Session, access: Access, run: Run) -> CancelOutcome | None:
         db.commit()
         return CancelOutcome(settled=False)
     won = transition(db, run.id, RunStatus.CANCELLED)
-    if won is not None:
+    if won:
         # ``wake`` reuses an open stop job, so a repeated cancel adds none.
         queue.enqueue(db, "stop", run.id, group_key=f"run:{run.id}", wake=True)
     db.commit()
-    if won is None:
+    if not won:
         return None
     return CancelOutcome(settled=True)
 
@@ -170,7 +170,6 @@ def _settle_for_delete(db: Session, run: Run) -> _Target | None:
     and workdir.
 
     The token goes first, so a row kept for a retried delete grants no store writes.
-    The CANCELLED callback is in the outbox once this commits.
     """
     if run.status not in TERMINAL_STATUSES:
         transition(db, run.id, RunStatus.CANCELLED)
@@ -207,8 +206,8 @@ async def _delete_run(db: Session, run: Run, *, force: bool) -> MessageResponse:
     """Settle the run, remove its job, logs and row.
 
     When the backend cannot remove the job, the row and logs stay so a second delete
-    retries the stop. ``force`` removes the row regardless. The CANCELLED callback is
-    already in the outbox either way.
+    retries the stop. ``force`` removes the row regardless. The run is settled
+    CANCELLED either way.
     """
     target = await run_in_threadpool(_settle_for_delete, db, run)
     run_id = run.id

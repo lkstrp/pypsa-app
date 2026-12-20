@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.models import ComputeBackendRow, Run
     from pypsa_app.backend.services.runs.compute import ComputeBackend
-    from pypsa_app.backend.services.runs.status import Transitioned
 
 # Reserved for the in-process local sentinel backend. A file entry can never
 # claim it.
@@ -52,7 +51,7 @@ class LocalKind(BackendKind):
 
         return LocalBackendSpec() if settings.local_backend_enabled else None
 
-    def on_orphan(self, db: Session, run: Run) -> Transitioned | None:
+    def on_orphan(self, db: Session, run: Run) -> bool:
         from pypsa_app.backend.models import RunStatus  # noqa: PLC0415 cycle
         from pypsa_app.backend.services.runs.status import (  # noqa: PLC0415 cycle
             REASON_LOCAL_BACKEND_OFF,

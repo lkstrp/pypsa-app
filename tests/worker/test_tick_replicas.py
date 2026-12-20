@@ -1,7 +1,7 @@
 """Two api instances tick one database: no duplicate side effects.
 
 Two simulated instances (``as_instance``) run full tick passes concurrently over
-one DB, sqlite and postgres alike. Job control, the callback outbox and the
+one DB, sqlite and postgres alike. Job control and the
 delivery jobs are real rows, so each test counts the side effects the passes
 would have fired.
 """
@@ -46,14 +46,11 @@ from pypsa_app.backend.services.runs.status import REASON_TIMED_OUT
 from pypsa_app.worker import tick
 from tests.support.agent import evaluate_monitors
 from tests.support.agent_monitors import add_run, add_session, arm_run
-from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
-
-_HOOK = "http://listener.invalid/hook"
 
 
 class _Recorder:
@@ -117,7 +114,7 @@ def _running(db: Session, project: Any, *, age: dict[str, int], **extra: Any) ->
     return run
 
 
-def test_the_sweep_fires_each_callback_once_and_each_session_gets_one_delivery(
+def test_the_sweep_stops_each_run_once_and_each_session_gets_one_delivery(
     engine_db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings_override(mode="server", runs={"max_duration": 60})
@@ -130,7 +127,6 @@ def test_the_sweep_fires_each_callback_once_and_each_session_gets_one_delivery(
             engine_db,
             project,
             age={"created_at": 3600, "started_at": 3600},
-            callback_url=_HOOK,
         )
         for _ in range(2)
     ]
@@ -179,10 +175,6 @@ def test_the_sweep_fires_each_callback_once_and_each_session_gets_one_delivery(
     healths = asyncio.run(_two_rounds(rec, (instance_a, instance_b)))
 
     assert [h.total_failures for h in healths] == [0, 0]
-    engine_db.expire_all()
-    for run_id in timed_out_ids:
-        assert len(outbox_for(engine_db, run_id)) == 1
-        assert len(open_callback_jobs(engine_db, run_id)) == 1
     assert Counter(rec.stopped) == dict.fromkeys(timed_out_ids, 1)
     engine_db.expire_all()
     for run_id in timed_out_ids:
@@ -275,12 +267,7 @@ def test_a_held_reconcile_lock_makes_the_sweep_a_no_op(
     rec = _Recorder(monkeypatch)
     user = add_user(engine_db)
     project = add_project(engine_db, user)
-    run = _running(
-        engine_db,
-        project,
-        age={"started_at": 3600},
-        callback_url=_HOOK,
-    )
+    run = _running(engine_db, project, age={"started_at": 3600})
     run_id = run.id
 
     async def _sweeps() -> tuple[int, int]:
@@ -296,7 +283,6 @@ def test_a_held_reconcile_lock_makes_the_sweep_a_no_op(
     assert rec.stopped == [run_id]
     engine_db.expire_all()
     assert engine_db.get(Run, run_id).status == RunStatus.FAILED
-    assert len(outbox_for(engine_db, run_id)) == 1
 
 
 def test_a_held_monitors_lock_makes_the_evaluate_pass_a_no_op(

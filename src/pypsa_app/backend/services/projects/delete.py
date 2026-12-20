@@ -65,7 +65,7 @@ def drop_project(db: Session, project: Project) -> None:
 
 
 async def delete_project(db: Session, access: Access) -> MessageResponse:
-    """Delete a project and everything attached to it, recording each run's callback."""
+    """Delete a project and everything attached to it, settling its active runs."""
     require(access, ProjectRole.OWNER)
     project = access.project
     registered = project.path is not None

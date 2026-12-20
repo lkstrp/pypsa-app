@@ -39,7 +39,6 @@ from pypsa_app.backend.services.runs.compute.resolve import (
 )
 from pypsa_app.backend.services.runs.status import REASON_LOCAL_BACKEND_OFF
 from pypsa_app.backend.settings import settings
-from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
 
@@ -373,7 +372,6 @@ def test_fail_orphaned_runs_fails_only_active_runs_on_an_inactive_local_row(
     retired = add_backend(db, LOCAL_BACKEND_NAME, is_active=False)
     live = add_backend(db, "local-live")
     orphan = _local_run(db, retired, RunStatus.RUNNING)
-    orphan.callback_url = "https://example.invalid/hook"
     silent = _local_run(db, retired, RunStatus.QUEUED)
     db.commit()
     finished = _local_run(db, retired, RunStatus.COMPLETED)
@@ -386,12 +384,7 @@ def test_fail_orphaned_runs_fails_only_active_runs_on_an_inactive_local_row(
     assert orphan.status_reason == REASON_LOCAL_BACKEND_OFF
     assert finished.status is RunStatus.COMPLETED
     assert elsewhere.status is RunStatus.QUEUED
-    # One callback per failed run with a URL, none for the rest.
-    rows = outbox_for(db, orphan.id)
-    assert [row.payload["data"]["status"] for row in rows] == ["FAILED"]
-    assert len(open_callback_jobs(db, orphan.id)) == 1
-    assert outbox_for(db, silent.id) == []
-    assert outbox_for(db, finished.id) == []
+    assert silent.status is RunStatus.FAILED
 
 
 def test_a_run_on_local_is_refused_and_the_default_is_the_file_backend_with_local_off(

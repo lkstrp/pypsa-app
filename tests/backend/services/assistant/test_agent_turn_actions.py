@@ -31,7 +31,6 @@ from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.reports import document
 from pypsa_app.backend.services.study.submit import Submitted
 from tests.support.agent_monitors import add_run, add_session
-from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user, editor_access
 
@@ -164,8 +163,6 @@ async def test_cancel_settles_an_unheld_run_and_leaves_the_stop_to_the_job(
     engine_db: Session, turn: _Turn
 ) -> None:
     run = _own_run(engine_db, turn)
-    run.callback_url = "https://example.invalid/hook"
-    engine_db.commit()
 
     result = await turn_actions.cancel_session_run_action(
         engine_db, turn.access, turn.session, run.id
@@ -173,10 +170,6 @@ async def test_cancel_settles_an_unheld_run_and_leaves_the_stop_to_the_job(
 
     assert (result.cancelled, result.cancelling) == (True, False)
     assert result.status == RunStatus.CANCELLED
-    assert [row.payload["data"] for row in outbox_for(engine_db, run.id)] == [
-        {"run_id": str(run.id), "status": "CANCELLED"}
-    ]
-    assert len(open_callback_jobs(engine_db, run.id)) == 1
     assert queue.open_job(engine_db, "stop", run.id) is not None
 
 
@@ -184,7 +177,6 @@ async def test_cancel_only_flags_a_run_a_worker_holds(
     engine_db: Session, turn: _Turn
 ) -> None:
     run = _own_run(engine_db, turn, RunStatus.RUNNING)
-    run.callback_url = "https://example.invalid/hook"
     job = queue.enqueue(
         engine_db, "run", run.id, group_key=f"project:{turn.project.id}"
     )
@@ -200,7 +192,6 @@ async def test_cancel_only_flags_a_run_a_worker_holds(
 
     assert (result.cancelled, result.cancelling) == (True, True)
     assert result.status == RunStatus.RUNNING
-    assert outbox_for(engine_db, run.id) == []
 
 
 async def test_cancel_of_a_settled_run_reports_not_cancelled(
@@ -213,7 +204,6 @@ async def test_cancel_of_a_settled_run_reports_not_cancelled(
     )
 
     assert (result.cancelled, result.cancelling) == (False, False)
-    assert outbox_for(engine_db, run.id) == []
 
 
 async def test_cancel_refuses_a_run_the_session_did_not_dispatch(

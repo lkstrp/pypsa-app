@@ -64,7 +64,6 @@ from pypsa_app.backend.services.access.policy import (
 from pypsa_app.backend.services.metering import Cost, run_core_seconds, run_cost
 from pypsa_app.backend.services.monitor_subjects import armed_subject_ids
 from pypsa_app.backend.services.runs import record
-from pypsa_app.backend.services.runs.callback import redacted_callback_url
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
 from pypsa_app.backend.settings import settings
 
@@ -183,7 +182,6 @@ def run_response(
         core_seconds=run_core_seconds(db, run.id),
         snakemake_args=run.snakemake_args,
         keep=run.keep or [],
-        callback_url=redacted_callback_url(run.callback_url),
         error=run.error,
         failed_job=(
             RunJobFailure.model_validate(failed_job) if failed_job is not None else None

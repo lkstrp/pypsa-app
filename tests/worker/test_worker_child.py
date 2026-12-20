@@ -30,7 +30,6 @@ from pypsa_app.worker.jobs import _stopping
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs import settle as settle_job
 from runner._models import JobStatusResponse
-from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import mark_checkout
 from tests.support.study import study_of
@@ -129,7 +128,7 @@ def test_a_failed_run_still_exits_zero(
 def test_a_run_past_the_attempts_cap_is_settled_crashed(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = _run(db, RunStatus.RUNNING, callback_url="http://listener.invalid/hook")
+    run = _run(db, RunStatus.RUNNING)
     _set_attempts(db, "run", run.id, RUN_ATTEMPTS_CAP + 1)
     fake = install_fake_backend(_fake_exited())
 
@@ -140,8 +139,6 @@ def test_a_run_past_the_attempts_cap_is_settled_crashed(
     assert row.status_reason == REASON_WORKER_LOST
     assert fake.created == []
     assert queue.open_job(db, "run", run.id) is None
-    assert [r.payload["data"]["status"] for r in outbox_for(db, run.id)] == ["CRASHED"]
-    assert len(open_callback_jobs(db, run.id)) == 1
 
 
 def test_a_run_at_the_attempts_cap_still_runs(
@@ -222,23 +219,10 @@ def test_sigterm_outside_the_committed_region_stops_the_run(
     assert queue.open_job(db, "run", run.id) is not None
 
 
-def test_a_terminal_run_commits_its_callback_row_and_job_with_the_status(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    run = _run(db, RunStatus.RUNNING, callback_url="http://listener.invalid/hook")
-    install_fake_backend(_fake_exited())
-
-    assert child.main(["run", str(run.id)]) == 0
-
-    assert _settled(db, run).status is RunStatus.COMPLETED
-    assert len(outbox_for(db, run.id)) == 1
-    assert len(open_callback_jobs(db, run.id)) == 1
-
-
 def test_sigterm_after_the_terminal_write_does_not_cancel_the_backend_stop(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = _run(db, RunStatus.RUNNING, callback_url="http://listener.invalid/hook")
+    run = _run(db, RunStatus.RUNNING)
 
     class _YieldingStop(FakeComputeBackend):
         async def stop(self) -> None:
@@ -252,8 +236,6 @@ def test_sigterm_after_the_terminal_write_does_not_cancel_the_backend_stop(
     assert child.main(["run", str(run.id)]) == 0
 
     assert _settled(db, run).status is RunStatus.COMPLETED
-    assert len(outbox_for(db, run.id)) == 1
-    assert len(open_callback_jobs(db, run.id)) == 1
 
 
 def test_sigterm_during_the_backend_stop_on_a_skip_path_exits_one(

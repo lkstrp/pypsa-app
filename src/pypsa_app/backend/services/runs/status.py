@@ -1,7 +1,7 @@
 """Run status writes: the guarded ``transition`` and backend status application.
 
 ``transition`` is the one writer of an existing row's status, a guarded conditional
-UPDATE so one writer wins and one callback is recorded. A terminal status also closes
+UPDATE so exactly one writer wins. A terminal status also closes
 the run's open ``jobs`` row and queues a ``settle`` job for a bundle run, unless the
 caller defers it to the job that later brings the run's files to the hub.
 ``apply_backend_status`` copies the backend's git fields and moves QUEUED to RUNNING
@@ -10,20 +10,19 @@ through it, and never writes a terminal.
 
 import uuid
 from datetime import timedelta
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, func, update
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus, utcnow
-from pypsa_app.backend.services.runs.callback import record_callback
 from runner import JobStatusResponse
 
 if TYPE_CHECKING:
     from sqlalchemy.sql.elements import ColumnElement
 
-# Statuses where a run is finished: polling and callbacks stop, resumes fire.
+# Statuses where a run is finished: polling stops, resumes fire.
 TERMINAL_STATUSES = frozenset(
     {
         RunStatus.COMPLETED,
@@ -60,12 +59,6 @@ REASON_LOCAL_BACKEND_OFF = (
 # --- backend status application ---------------------------------------------
 
 
-class Transitioned(NamedTuple):
-    """The guard matched, so this writer won."""
-
-    callback_id: uuid.UUID | None  # None when the run has no callback_url
-
-
 def transition(  # noqa: PLR0913 every terminal writer shares this one guarded write
     db: Session,
     run_id: uuid.UUID,
@@ -76,21 +69,20 @@ def transition(  # noqa: PLR0913 every terminal writer shares this one guarded w
     only_from: RunStatus | None = None,
     backfill_started: bool = False,
     settle: bool = True,
-) -> Transitioned | None:
+) -> bool:
     """Move a run to RUNNING or a terminal status, if the guard still holds.
 
     The guard depends on the target: RUNNING only from QUEUED, a terminal only
     from a non-terminal status. ``only_from`` narrows it further to one source
-    status. None when the guard did not match. Never commits. Reason and exit
-    code are written as given, None included. Refreshes the caller's ``Run``
-    either way.
+    status. True when the guard matched, so this writer won. Never commits.
+    Reason and exit code are written as given, None included. Refreshes the
+    caller's ``Run`` either way.
 
     ``started_at`` is stamped when moving to RUNNING. A terminal write leaves
     it alone unless ``backfill_started`` is set, which only a backend report
     does: the job genuinely ran, even if no RUNNING tick saw it.
 
-    A won terminal with a ``callback_url`` writes its outbox row in the same
-    transaction, and queues a study run's ``settle`` job unless ``settle`` is False,
+    A won terminal queues a study run's ``settle`` job unless ``settle`` is False,
     which leaves it to the caller's own job. It also queues the run's ``archive_log``
     job, held back by ``ARCHIVE_LOG_DELAY``, unless one is already open.
 
@@ -121,18 +113,17 @@ def transition(  # noqa: PLR0913 every terminal writer shares this one guarded w
         update(Run)
         .where(Run.id == run_id, guard)
         .values(**values)
-        .returning(Run.callback_url, Run.study_id)
+        .returning(Run.study_id)
         .execution_options(synchronize_session=False)
     ).first()
     instance = db.identity_map.get(db.identity_key(Run, run_id))
     if instance is not None:
         db.refresh(instance)
     if row is None:
-        return None
-    callback_id = None
+        return False
     if to in TERMINAL_STATUSES:
         queue.mark_done(db, "run", run_id)
-        if settle and row[1] is not None:
+        if settle and row[0] is not None:
             queue.enqueue(db, "settle", run_id, group_key=f"run:{run_id}")
         if queue.open_job(db, "archive_log", run_id) is None:
             queue.enqueue(
@@ -142,9 +133,7 @@ def transition(  # noqa: PLR0913 every terminal writer shares this one guarded w
                 group_key=f"run:{run_id}",
                 delay=ARCHIVE_LOG_DELAY,
             )
-        if row[0]:
-            callback_id = record_callback(db, run_id, to, row[0], now)
-    return Transitioned(callback_id)
+    return True
 
 
 def apply_backend_status(db: Session, run: Run, status: JobStatusResponse) -> None:
@@ -178,7 +167,6 @@ __all__ = [
     "REASON_WORKDIR_UNAVAILABLE",
     "REASON_WORKER_LOST",
     "TERMINAL_STATUSES",
-    "Transitioned",
     "apply_backend_status",
     "transition",
 ]

@@ -26,7 +26,6 @@ from pypsa_app.backend.services.runs.status import (
 )
 from pypsa_app.worker.jobs import run as run_job
 from runner._models import JobStatusResponse
-from tests.support.callbacks import outbox_for
 from tests.support.events import (
     TS,
     job_finished,
@@ -218,28 +217,6 @@ async def test_adoption_whose_status_poll_raises_settles_failed_and_cancels_the_
     assert row.status_reason == REASON_ADOPTION_FAILED
     assert row.completed_at is not None
     assert fake.cancelled == [str(run.id)]
-
-
-async def test_adoption_writes_the_callback_exactly_once(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
-    run = _running_run(
-        db, project, backend_row, callback_url="http://listener.invalid/hook"
-    )
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
-    )
-    install_fake_backend(fake)
-
-    await _adopt(run)
-
-    assert [
-        (r.payload["data"]["run_id"], r.payload["data"]["status"])
-        for r in outbox_for(db, run.id)
-    ] == [(str(run.id), RunStatus.COMPLETED.value)]
 
 
 async def test_adoption_of_a_cancelled_local_run_in_server_mode_stops_the_job_once(

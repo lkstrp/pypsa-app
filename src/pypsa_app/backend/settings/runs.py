@@ -1,4 +1,4 @@
-"""Runs: sync, limits, callbacks, backends, execution and workers."""
+"""Runs: sync, limits, backends, execution and workers."""
 
 from typing import Literal, Self
 
@@ -11,7 +11,7 @@ from pypsa_app.backend.settings.common import (
 
 
 class RunsSettings(BaseModel):
-    """Runs: sync, limits, callbacks, backends, execution and workers."""
+    """Runs: sync, limits, backends, execution and workers."""
 
     model_config = ConfigDict(frozen=True, extra="ignore")
 
@@ -20,8 +20,8 @@ class RunsSettings(BaseModel):
         description=(
             "Comma-separated capacities this worker claims, a subset of "
             "'run', 'task', 'turn' and 'io'. A worker claiming 'run' or "
-            "'task' must also claim 'io', the lane backend stops and run "
-            "callbacks ride on."
+            "'task' must also claim 'io', the lane backend stops and account "
+            "emails ride on."
         ),
         json_schema_extra={
             "control": "list",
@@ -79,8 +79,8 @@ class RunsSettings(BaseModel):
         default=8,
         ge=0,
         description=(
-            "How many short outbound I/O jobs (backend stops and run "
-            "callbacks) one worker executes at once. They are sized apart "
+            "How many short outbound I/O jobs (backend stops and account "
+            "emails) one worker executes at once. They are sized apart "
             "from tasks so a stop never waits behind a clone. Must be above 0 "
             "on a worker that claims 'run' or 'task'."
         ),
@@ -166,22 +166,6 @@ class RunsSettings(BaseModel):
             "`log_segment_seconds` elapses"
         ),
         json_schema_extra={"scope": "both", "editable": "live", "category": "Runs"},
-    )
-
-    callback_url_allowed_domains: str = Field(
-        default="",
-        description=(
-            "Comma-separated list of allowed domains for run callback URLs "
-            "(e.g. hooks.myorg.dev,example.com). "
-            "Callbacks are rejected unless the host matches. "
-            "Empty disables callbacks entirely."
-        ),
-        json_schema_extra={
-            "control": "list",
-            "scope": "server",
-            "editable": "live",
-            "category": "Runs",
-        },
     )
 
     token_grace: int = Field(

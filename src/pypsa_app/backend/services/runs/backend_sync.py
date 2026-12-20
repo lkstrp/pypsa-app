@@ -109,8 +109,8 @@ def fail_orphaned_runs(db: Session) -> OrphanedRuns:
             )
             continue
         run = db.get(Run, run_id)
-        won = kind.on_orphan(db, run) if run is not None else None
-        if won is None:
+        won = run is not None and kind.on_orphan(db, run)
+        if not won:
             continue
         outcome.stop_ids.append(run_id)
     db.commit()

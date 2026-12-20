@@ -85,11 +85,11 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
-| `PYPSA_APP_RUNS_WORKER_KINDS` | Comma-separated capacities this worker claims, a subset of 'run', 'task', 'turn' and 'io'. A worker claiming 'run' or 'task' must also claim 'io', the lane backend stops and run callbacks ride on. | `run,task,turn,io` | both | restart |
+| `PYPSA_APP_RUNS_WORKER_KINDS` | Comma-separated capacities this worker claims, a subset of 'run', 'task', 'turn' and 'io'. A worker claiming 'run' or 'task' must also claim 'io', the lane backend stops and account emails ride on. | `run,task,turn,io` | both | restart |
 | `PYPSA_APP_RUNS_WORKER_RUNS` | How many workflow runs one worker executes at once. Every run, local or HPC, only launches and polls a compute backend job, so a server worker can afford more than one. 0 never claims runs. | `2` | both | restart |
 | `PYPSA_APP_RUNS_WORKER_TASKS` | How many short tasks (workflow clones, network reconciles) one worker executes at once. 0 never claims tasks. | `2` | both | restart |
 | `PYPSA_APP_RUNS_WORKER_TURNS` | How many agent turns one worker executes at once. Turns run in the worker process and mostly wait on the model. 0 never claims turns. | `4` | both | restart |
-| `PYPSA_APP_RUNS_WORKER_IO` | How many short outbound I/O jobs (backend stops and run callbacks) one worker executes at once. They are sized apart from tasks so a stop never waits behind a clone. Must be above 0 on a worker that claims 'run' or 'task'. | `8` | both | restart |
+| `PYPSA_APP_RUNS_WORKER_IO` | How many short outbound I/O jobs (backend stops and account emails) one worker executes at once. They are sized apart from tasks so a stop never waits behind a clone. Must be above 0 on a worker that claims 'run' or 'task'. | `8` | both | restart |
 
 ## Runs
 
@@ -119,7 +119,6 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 | `PYPSA_APP_RUNS_LOG_ARCHIVE_WINDOW` | Seconds after a run settles that the log archive job keeps retrying an unavailable backend console. Past it the job archives the log it holds locally as partial, or marks the log lost | `86400` | both | live |
 | `PYPSA_APP_RUNS_LOG_SEGMENT_SECONDS` | Seconds between live console segments uploaded to the bucket while a run is live, once any output is pending | `30` | both | live |
 | `PYPSA_APP_RUNS_LOG_SEGMENT_BYTES` | Pending console bytes that cut a live segment before `log_segment_seconds` elapses | `1048576` | both | live |
-| `PYPSA_APP_RUNS_CALLBACK_URL_ALLOWED_DOMAINS` | Comma-separated list of allowed domains for run callback URLs (e.g. hooks.myorg.dev,example.com). Callbacks are rejected unless the host matches. Empty disables callbacks entirely. | `` | server | live |
 | `PYPSA_APP_RUNS_TOKEN_GRACE` | Seconds a run bearer token stays valid after its run finishes. | `3600` | server | live |
 | `PYPSA_APP_RUNS_BACKENDS_FILE` | Path to a YAML file declaring compute backends. Defaults to backends.yaml under data_dir. | - | both | live |
 

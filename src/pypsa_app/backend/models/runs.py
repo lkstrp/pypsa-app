@@ -30,7 +30,6 @@ from sqlalchemy.sql import exists, func, true
 
 from pypsa_app.backend.models.base import Base, str_enum, utcnow
 from pypsa_app.backend.models.infra import Job
-from pypsa_app.backend.models.outbox import DeliveryState
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models.accounts import User
@@ -241,7 +240,7 @@ class Run(Base):
 
     __tablename__ = "runs"
 
-    # The app's own identity for the run, used in URLs and callback payloads.
+    # The app's own identity for the run, used in URLs.
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     backend_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("compute_backends.id", ondelete="SET NULL"),
@@ -296,7 +295,6 @@ class Run(Base):
         ),
     )
 
-    callback_url: Mapped[str | None] = mapped_column(String(512))
     # sha256 hex of the run's store bearer token, never the token itself.
     store_token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
     # Digest of the console log stored as a blob, null until it is uploaded.
@@ -345,22 +343,3 @@ class Run(Base):
         passive_deletes=True,
         order_by="RunLogSegment.seq",
     )
-
-
-class CallbackOutbox(DeliveryState, Base):
-    """One run-settle webhook to deliver, written with the settle and sent by a job.
-
-    ``id`` is also the ``webhook-id`` header. ``run_id`` carries no foreign key so
-    the row outlives the run until retention prunes it.
-    """
-
-    __tablename__ = "callbacks"
-
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    run_id: Mapped[uuid.UUID] = mapped_column(nullable=False, index=True)
-    url: Mapped[str] = mapped_column(String(512), nullable=False)
-    payload: Mapped[Any] = mapped_column(JSON, nullable=False)
-    attempts: Mapped[int] = mapped_column(
-        Integer, default=0, server_default="0", nullable=False
-    )
-    last_status: Mapped[int | None] = mapped_column(Integer)

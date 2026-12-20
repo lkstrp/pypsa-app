@@ -49,7 +49,7 @@ _gate = _StopGate()
 
 @contextmanager
 def stop_deferred() -> Generator[None]:
-    """Hold off ``WorkerStopping`` across a write that must reach its callback.
+    """Hold off ``WorkerStopping`` across a write that must land.
 
     A stop arriving inside is dropped.
     """

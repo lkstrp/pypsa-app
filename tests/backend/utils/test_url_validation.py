@@ -1,7 +1,7 @@
-"""The SSRF guard behind callback URLs.
+"""The SSRF guard behind network ingest URLs.
 
 validate_external_url is the only thing standing between a caller-supplied
-callback URL and a request into the internal network. Resolution is faked at
+ingest URL and a request into the internal network. Resolution is faked at
 socket.getaddrinfo so no test touches DNS.
 """
 
@@ -31,13 +31,13 @@ def test_internal_addresses_are_refused(
     resolve_to(monkeypatch, address)
 
     with pytest.raises(ValueError, match="internal or reserved"):
-        validate_external_url("https://evil.example.com/callback")
+        validate_external_url("https://evil.example.com/network.nc")
 
 
 def test_a_public_address_passes(monkeypatch: pytest.MonkeyPatch) -> None:
     resolve_to(monkeypatch, "93.184.216.34")
 
-    validate_external_url("https://example.com/callback")
+    validate_external_url("https://example.com/network.nc")
 
 
 def test_one_internal_record_among_public_ones_refuses(
@@ -54,7 +54,7 @@ def test_one_internal_record_among_public_ones_refuses(
     monkeypatch.setattr(validation_module.socket, "getaddrinfo", fake_getaddrinfo)
 
     with pytest.raises(ValueError, match="internal or reserved"):
-        validate_external_url("https://evil.example.com/callback")
+        validate_external_url("https://evil.example.com/network.nc")
 
 
 def test_a_url_without_a_hostname_is_refused() -> None:

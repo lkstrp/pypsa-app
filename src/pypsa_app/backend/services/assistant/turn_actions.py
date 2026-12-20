@@ -262,8 +262,8 @@ async def cancel_session_run_action(
     """Cancel a run this session dispatched, a 403 for any other run.
 
     A run a worker holds only gets the cancel flag and answers ``cancelling``.
-    A cancel that settles the row records the callback in the outbox, the ``stop`` job
-    it enqueued stops the backend job.
+    A cancel that settles the row enqueues a ``stop`` job, which stops the backend
+    job.
     """
     require(access, ProjectRole.EDITOR)
     run = get_project_run(db, access.project, run_id)

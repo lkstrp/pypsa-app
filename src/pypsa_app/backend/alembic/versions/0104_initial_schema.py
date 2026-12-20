@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0103
+Revision ID: 0104
 Revises:
-Create Date: 2026-12-19 17:12:39.376338
+Create Date: 2026-12-20 13:37:26.604253
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0103"
+revision: str = "0104"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -36,30 +36,6 @@ def upgrade() -> None:
         sa.Column("probe_checked_at", sa.TIMESTAMP(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_table(
-        "callbacks",
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("run_id", sa.Uuid(), nullable=False),
-        sa.Column("url", sa.String(length=512), nullable=False),
-        sa.Column("payload", sa.JSON(), nullable=False),
-        sa.Column("attempts", sa.Integer(), server_default="0", nullable=False),
-        sa.Column("last_status", sa.Integer(), nullable=True),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
-        sa.Column("sent_at", sa.TIMESTAMP(), nullable=True),
-        sa.Column("failed_at", sa.TIMESTAMP(), nullable=True),
-        sa.Column("last_error", sa.Text(), nullable=True),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    with op.batch_alter_table("callbacks", schema=None) as batch_op:
-        batch_op.create_index(
-            batch_op.f("ix_callbacks_run_id"), ["run_id"], unique=False
-        )
-
     op.create_table(
         "compute_backends",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -877,7 +853,6 @@ def upgrade() -> None:
         sa.Column("snakemake_args", sa.JSON(), nullable=True),
         sa.Column("keep", sa.JSON(), nullable=True),
         sa.Column("config_snapshot", sa.Text(), nullable=True),
-        sa.Column("callback_url", sa.String(length=512), nullable=True),
         sa.Column("store_token_hash", sa.String(length=64), nullable=True),
         sa.Column("log_hash", sa.String(length=64), nullable=True),
         sa.Column("git_sha", sa.String(length=40), nullable=True),

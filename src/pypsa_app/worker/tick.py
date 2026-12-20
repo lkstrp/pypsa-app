@@ -130,7 +130,7 @@ async def _reap_phase(phases: TickPhases) -> Exception | None:
 
 
 async def _reconcile_phase(phases: TickPhases) -> Exception | None:
-    """Phase 1: sweep stuck runs, their callbacks go out through the outbox."""
+    """Phase 1: sweep stuck runs."""
     try:
         await phases.sweep_stuck_runs()
     except Exception as exc:  # noqa: BLE001 fault isolation, result read by the caller

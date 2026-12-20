@@ -28,7 +28,6 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.runs import control, tokens
 from pypsa_app.backend.services.runs.compute import resolve
 from pypsa_app.worker.jobs import CARRIER
-from tests.support.callbacks import open_callback_jobs, outbox_for
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.jobs import assert_no_archive_log, assert_one_archive_log
 from tests.support.settings import settings_override
@@ -108,13 +107,11 @@ async def test_cancel_running_settles_the_row_and_stops_the_job_only(
     assert settings_module.settings.is_local is True
     fake = install_fake_backend(FakeComputeBackend())
     run = _local_run(db)
-    run.callback_url = "https://example.invalid/hook"
     db.commit()
 
     outcome = control.cancel_run(db, editor_access(run.project), run)
 
     assert outcome is not None
-    assert len(outbox_for(db, run.id)) == 1
     row = _load(run.id)
     assert row.status == RunStatus.CANCELLED
     assert row.status_reason is None
@@ -261,7 +258,6 @@ async def test_delete_run_keeps_the_row_when_the_backend_delete_fails(
 ) -> None:
     fake = install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
     run = _local_run(db)
-    run.callback_url = "https://example.invalid/hook"
     db.commit()
     run_id = run.id
 
@@ -269,19 +265,12 @@ async def test_delete_run_keeps_the_row_when_the_backend_delete_fails(
         await control.delete_run(db, editor_access(run.project), run)
 
     assert _load(run_id).status == RunStatus.CANCELLED
-    rows = outbox_for(db, run_id)
-    assert [row.payload["data"] for row in rows] == [
-        {"run_id": str(run_id), "status": "CANCELLED"}
-    ]
-    assert len(open_callback_jobs(db, run_id)) == 1
 
     fake.error = None
     await control.delete_run(db, editor_access(run.project), run)
 
     assert fake.deleted == [str(run_id)]
     assert db.get(Run, run_id) is None
-    # The retried delete settles nothing again.
-    assert len(outbox_for(db, run_id)) == 1
 
 
 async def test_delete_run_counts_a_job_already_gone_as_removed(
@@ -335,26 +324,6 @@ async def test_release_run_settles_an_active_run_and_leaves_the_row(
     assert row.status == RunStatus.CANCELLED
 
 
-async def test_delete_run_records_the_cancelled_callback_of_an_active_run(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    install_fake_backend(FakeComputeBackend())
-    run = _local_run(db)
-    run.callback_url = "https://example.invalid/hook"
-    db.commit()
-    run_id = run.id
-
-    await control.delete_run(db, editor_access(run.project), run)
-
-    # The row outlives the deleted run.
-    assert db.get(Run, run_id) is None
-    rows = outbox_for(db, run_id)
-    assert [row.payload["data"] for row in rows] == [
-        {"run_id": str(run_id), "status": "CANCELLED"}
-    ]
-    assert len(open_callback_jobs(db, run_id)) == 1
-
-
 async def test_release_run_leaves_a_terminal_run_as_it_was(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -388,40 +357,6 @@ async def test_release_run_loses_to_a_terminal_write_from_another_session(
     row = _load(run.id)
     assert row.status == RunStatus.FAILED
     assert row.status_reason == "boom"
-
-
-async def test_delete_of_a_terminal_run_records_no_callback(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    install_fake_backend(FakeComputeBackend())
-    run = _local_run(db, RunStatus.COMPLETED)
-    run.callback_url = "https://example.invalid/hook"
-    assert queue.mark_done(db, "run", run.id)
-    db.commit()
-    run_id = run.id
-
-    await control.delete_run(db, editor_access(run.project), run)
-
-    assert outbox_for(db, run_id) == []
-
-
-async def test_delete_that_loses_the_settle_race_records_no_callback(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    install_fake_backend(FakeComputeBackend())
-    run = _local_run(db)
-    run.callback_url = "https://example.invalid/hook"
-    db.commit()
-    run_id = run.id
-    with new_session() as other:
-        row = other.get(Run, run.id)
-        assert row is not None
-        row.status = RunStatus.FAILED
-        other.commit()
-
-    await control.delete_run(db, editor_access(run.project), run)
-
-    assert outbox_for(db, run_id) == []
 
 
 async def test_stop_job_asks_the_backend_in_server_mode(
@@ -475,7 +410,6 @@ def test_cancel_of_an_unclaimed_queued_run_settles_it_and_enqueues_the_stop(
 ) -> None:
     install_fake_backend(FakeComputeBackend())
     run = _local_run(db, RunStatus.QUEUED)
-    run.callback_url = "https://example.invalid/hook"
     db.commit()
 
     response = control.cancel_and_follow_up(db, editor_access(run.project), run)
@@ -485,8 +419,6 @@ def test_cancel_of_an_unclaimed_queued_run_settles_it_and_enqueues_the_stop(
     assert queue.open_job(db, "run", run.id) is None
     _assert_one_open_stop(run.id)
     assert_one_archive_log(run.id)
-    assert len(outbox_for(db, run.id)) == 1
-    assert len(open_callback_jobs(db, run.id)) == 1
 
 
 def test_cancel_of_a_held_run_only_flags_the_job(
@@ -494,14 +426,12 @@ def test_cancel_of_a_held_run_only_flags_the_job(
 ) -> None:
     fake = install_fake_backend(FakeComputeBackend())
     run = _local_run(db)
-    run.callback_url = "https://example.invalid/hook"
     db.commit()
     _hold(db, run)
 
     response = control.cancel_and_follow_up(db, editor_access(run.project), run)
 
     assert response.message == "Run cancellation requested"
-    assert outbox_for(db, run.id) == []
     assert fake.cancelled == []
     assert _load(run.id).status == RunStatus.RUNNING
     job = queue.open_job(db, "run", run.id)

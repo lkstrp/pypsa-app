@@ -54,7 +54,7 @@ def cancel_for_budget(db: Session, user_id: uuid.UUID) -> list[Settled]:
         if target.held:
             continue
         won = transition(db, run_id, RunStatus.CANCELLED, reason=REASON_BUDGET)
-        if won is not None:
+        if won:
             settled.append(Settled(run_id))
     db.commit()
     return settled
