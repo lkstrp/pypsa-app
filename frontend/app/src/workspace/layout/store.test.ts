@@ -347,13 +347,13 @@ describe("persistence", () => {
 
   it("keeps the frame's sizes and no chat flag", () => {
     s().setSizes("stage", { a: 1 })
-    expect(stored().frame).toEqual({ sizes: { stage: { a: 1 } } })
+    expect(stored().frame).toEqual({ sizes: { stage: { a: 1 } }, chatHidden: false })
     expect(parseStored(stored()).frame).toMatchObject({ sizes: { stage: { a: 1 } } })
   })
 
   it("ignores a stored frame.chat from an old layout", () => {
     const parsed = parseStored({ projects: {}, frame: { chat: false, sizes: { x: 1 } } })
-    expect(parsed.frame).toEqual({ sizes: { x: 1 }, mobileView: "editor" })
+    expect(parsed.frame).toEqual({ sizes: { x: 1 }, chatHidden: false, mobileView: "editor" })
   })
 
   it("rejects malformed stored layouts", () => {
@@ -400,6 +400,33 @@ describe("frame", () => {
     })
   })
 
+  describe("chat hidden", () => {
+    it("toggles and sets", () => {
+      s().toggleChatHidden()
+      expect(frame().chatHidden).toBe(true)
+      s().setChatHidden(false)
+      expect(frame().chatHidden).toBe(false)
+    })
+
+    it("showChat clears it", () => {
+      s().setChatHidden(true)
+      s().showChat()
+      expect(frame().chatHidden).toBe(false)
+    })
+
+    it("round trips through parseStored", () => {
+      s().setChatHidden(true)
+      expect(
+        parseStored(JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state).frame.chatHidden,
+      ).toBe(true)
+    })
+
+    it("parses a non-boolean as false", () => {
+      expect(parseFrame({ chatHidden: "yes" }).chatHidden).toBe(false)
+      expect(DEFAULT_FRAME.chatHidden).toBe(false)
+    })
+  })
+
   it("keeps sizes per surface", () => {
     s().setSizes("shell", [20, 80])
     s().setSizes("editor", [50, 50])
@@ -411,12 +438,12 @@ describe("frame", () => {
     s().toggleChat()
     s().setSizes("shell", [25, 75])
     const written = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!)
-    expect(written.state.frame).toEqual({ sizes: { shell: [25, 75] } })
+    expect(written.state.frame).toEqual({ sizes: { shell: [25, 75] }, chatHidden: false })
   })
 
   it("drops junk when parsing a stored frame", () => {
-    expect(parseFrame("junk")).toEqual({ sizes: {} })
-    expect(parseFrame({ chat: 0, sizes: null })).toEqual({ sizes: {} })
+    expect(parseFrame("junk")).toEqual({ sizes: {}, chatHidden: false })
+    expect(parseFrame({ chat: 0, sizes: null })).toEqual({ sizes: {}, chatHidden: false })
   })
 })
 

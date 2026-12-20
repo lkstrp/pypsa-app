@@ -1,12 +1,6 @@
 /** The chat-history popover, hand-rolled because the Autocomplete's key handling would swallow a row's overflow menu and rename input. */
 import { type KeyboardEvent, type ReactElement, useMemo, useState } from "react"
-import { Check, Ellipsis, MessageSquare, Pencil, Plus, Search, Trash2 } from "lucide-react"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { Check, Ellipsis, MessageSquare, Plus, Search } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import { RenameInput } from "@/components/rename-input"
 import { Input } from "@/components/ui/input"
@@ -16,7 +10,7 @@ import { Separator } from "@/components/ui/separator"
 import { useUpdateAgentSession } from "@/lib/api/queries"
 import { dayGroupLabel } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { showDialog } from "@/lib/stores/dialogs"
+import { SessionMenu } from "./SessionMenu"
 
 export interface ChatHistorySession {
   id: string
@@ -239,37 +233,19 @@ function HistoryRow({
             renaming && "hidden",
           )}
         >
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <IconButton
-                  label={`Actions for ${session.name}`}
-                  onClick={(e) => e.stopPropagation()}
-                />
-              }
-            >
-              <Ellipsis className="size-4" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
-              <DropdownMenuItem onClick={() => setRenaming(true)}>
-                <Pencil className="size-4" />
-                Rename
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => {
-                  showDialog({
-                    kind: "delete-session",
-                    id: session.id,
-                    label: session.name,
-                  })
-                  onClosePopover()
-                }}
+          <SessionMenu
+            session={session}
+            onRename={() => setRenaming(true)}
+            onDeleted={onClosePopover}
+            trigger={
+              <IconButton
+                label={`Actions for ${session.name}`}
+                onClick={(e) => e.stopPropagation()}
               >
-                <Trash2 className="size-4" />
-                Delete
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <Ellipsis className="size-4" />
+              </IconButton>
+            }
+          />
         </span>
       )}
     </Item>

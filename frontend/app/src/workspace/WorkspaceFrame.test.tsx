@@ -61,56 +61,93 @@ vi.mock("@/lib/hooks/use-mobile", async () => {
 const setMobile = (v: boolean) => act(() => mobileFlag.set(v))
 
 let onLayoutChanged: ((l: Record<string, number>) => void) | undefined
+let collapsed = false
+const panelApi = {
+  collapse: vi.fn(() => {
+    collapsed = true
+  }),
+  isCollapsed: () => collapsed,
+}
+const groupApi = { setLayout: vi.fn(), getLayout: () => ({ assistant: 28, "editor-area": 72 }) }
 
-vi.mock("@/components/ui/resizable", () => ({
-  ResizablePanelGroup: ({
-    defaultLayout,
-    onLayoutChanged: onChanged,
-    children,
-  }: {
-    defaultLayout?: unknown
-    onLayoutChanged?: (l: Record<string, number>) => void
-    children?: React.ReactNode
-  }) => {
-    onLayoutChanged = onChanged
-    return (
-      <div data-testid="panel-group" data-default-layout={JSON.stringify(defaultLayout)}>
+vi.mock("@/components/ui/resizable", async () => {
+  const { useEffect } = await import("react")
+  return {
+    ResizablePanelGroup: ({
+      defaultLayout,
+      onLayoutChanged: onChanged,
+      groupRef,
+      children,
+    }: {
+      defaultLayout?: unknown
+      onLayoutChanged?: (l: Record<string, number>) => void
+      groupRef?: { current: unknown }
+      children?: React.ReactNode
+    }) => {
+      onLayoutChanged = onChanged
+      if (groupRef) groupRef.current = groupApi
+      return (
+        <div data-testid="panel-group" data-default-layout={JSON.stringify(defaultLayout)}>
+          {children}
+        </div>
+      )
+    },
+    ResizablePanel: ({
+      id,
+      defaultSize,
+      minSize,
+      maxSize,
+      panelRef,
+      inert,
+      children,
+    }: {
+      id?: string
+      defaultSize?: string
+      minSize?: string
+      maxSize?: string
+      panelRef?: { current: unknown }
+      inert?: boolean
+      children?: React.ReactNode
+    }) => {
+      useEffect(() => {
+        if (id === "assistant" && panelRef) panelRef.current = panelApi
+      }, [id, panelRef])
+      return (
+        <div
+          data-testid={id}
+          data-default-size={defaultSize}
+          data-min-size={minSize}
+          data-max-size={maxSize}
+          inert={inert}
+        >
+          {children}
+        </div>
+      )
+    },
+    ResizableHandle: ({
+      withHandle,
+      "aria-label": label,
+      children,
+    }: {
+      withHandle?: boolean
+      "aria-label"?: string
+      children?: React.ReactNode
+    }) => (
+      <div data-testid="resize-handle" data-with-handle={String(!!withHandle)} aria-label={label}>
         {children}
       </div>
-    )
-  },
-  ResizablePanel: ({
-    id,
-    defaultSize,
-    minSize,
-    maxSize,
-    children,
-  }: {
-    id?: string
-    defaultSize?: string
-    minSize?: string
-    maxSize?: string
-    children?: React.ReactNode
-  }) => (
-    <div
-      data-testid={id}
-      data-default-size={defaultSize}
-      data-min-size={minSize}
-      data-max-size={maxSize}
-    >
-      {children}
-    </div>
-  ),
-  ResizableHandle: ({ withHandle }: { withHandle?: boolean }) => (
-    <div data-testid="resize-handle" data-with-handle={String(!!withHandle)} />
-  ),
-}))
+    ),
+  }
+})
 
 let fetchStub: FetchStub
 
 beforeEach(() => {
   mobileFlag.set(false)
   onLayoutChanged = undefined
+  collapsed = false
+  panelApi.collapse.mockClear()
+  groupApi.setLayout.mockClear()
   fetchStub = stubFetch()
   routeProject(fetchStub, { ...PROJECT, id: "A", name: "Alpha", effective_role: "owner" })
   fetchStub.route("/api/v1/projects/", { data: [], meta: { ...LIST_META, limit: 100 } })
@@ -288,13 +325,122 @@ describe("WorkspaceFrame on desktop", () => {
     renderFrame()
     await screen.findByTestId("chat-pane")
 
-    const split = { "editor-area": 72, assistant: 28 }
+    const split = { assistant: 28, "editor-area": 72 }
     act(() => onLayoutChanged?.(split))
     expect(useLayoutStore.getState().frame.sizes["workspace-split"]).toEqual(split)
 
     act(() => onLayoutChanged?.({ "editor-area": 100 }))
     act(() => onLayoutChanged?.({ assistant: 100 }))
     expect(useLayoutStore.getState().frame.sizes["workspace-split"]).toEqual(split)
+  })
+
+  it("puts the column before the stage", async () => {
+    renderFrame()
+    await screen.findByTestId("chat-pane")
+
+    const order = screen
+      .getByTestId("assistant")
+      .compareDocumentPosition(screen.getByTestId("editor-area"))
+    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(
+      screen
+        .getByTestId("resize-handle")
+        .compareDocumentPosition(screen.getByTestId("editor-area")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      screen.getByTestId("assistant").compareDocumentPosition(screen.getByTestId("resize-handle")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
+  it("a layout change to assistant 0 sets chatHidden and keeps the saved split", async () => {
+    const split = { assistant: 28, "editor-area": 72 }
+    setFrame({ sizes: { "workspace-split": split } })
+    renderFrame()
+    await screen.findByTestId("chat-pane")
+
+    act(() => onLayoutChanged?.({ assistant: 0, "editor-area": 100 }))
+
+    expect(useLayoutStore.getState().frame.chatHidden).toBe(true)
+    expect(useLayoutStore.getState().frame.sizes["workspace-split"]).toEqual(split)
+
+    act(() => onLayoutChanged?.({ assistant: 30, "editor-area": 70 }))
+    expect(useLayoutStore.getState().frame.chatHidden).toBe(false)
+  })
+
+  it("collapses the column from the store and restores the saved split when cleared", async () => {
+    const split = { assistant: 33, "editor-area": 67 }
+    setFrame({ sizes: { "workspace-split": split } })
+    renderFrame()
+    await screen.findByTestId("chat-pane")
+
+    act(() => useLayoutStore.getState().setChatHidden(true))
+    expect(panelApi.collapse).toHaveBeenCalledTimes(1)
+    // Collapsing leaves the Activity visible, so the live stream keeps running behind the pill.
+    expect(chat()).toBeVisible()
+
+    act(() => useLayoutStore.getState().setChatHidden(false))
+    expect(groupApi.setLayout).toHaveBeenCalledWith(split)
+  })
+
+  // A 0px column must leave the tab order and the accessibility tree.
+  it("makes the collapsed column inert", async () => {
+    renderFrame()
+    await screen.findByTestId("chat-pane")
+    expect(screen.getByTestId("assistant")).not.toHaveAttribute("inert")
+
+    act(() => useLayoutStore.getState().setChatHidden(true))
+    expect(screen.getByTestId("assistant")).toHaveAttribute("inert")
+
+    act(() => useLayoutStore.getState().setChatHidden(false))
+    expect(screen.getByTestId("assistant")).not.toHaveAttribute("inert")
+  })
+
+  it("starts collapsed when chatHidden is persisted", async () => {
+    setFrame({ chatHidden: true })
+    renderFrame()
+    await screen.findByTestId("chat-pane")
+
+    expect(JSON.parse(screen.getByTestId("panel-group").dataset.defaultLayout ?? "null")).toEqual({
+      assistant: 0,
+      "editor-area": 100,
+    })
+  })
+
+  it("labels the handle Show chat while hidden and Resize chat while showing", async () => {
+    renderFrame()
+    await screen.findByTestId("chat-pane")
+    expect(screen.getByTestId("resize-handle")).toHaveAttribute("aria-label", "Resize chat")
+
+    act(() => useLayoutStore.getState().setChatHidden(true))
+    expect(screen.getByTestId("resize-handle")).toHaveAttribute("aria-label", "Show chat")
+    // --border is nearly the ground, so the grip uses the stronger --input hairline.
+    const grip = screen.getByTestId("chat-grip")
+    expect(grip).toHaveClass("h-12", "w-1.5", "rounded-sm", "bg-input")
+    expect(grip).not.toHaveClass("bg-border")
+  })
+
+  it("shows no grip while the chat shows", async () => {
+    renderFrame()
+    await screen.findByTestId("chat-pane")
+    expect(screen.queryByTestId("chat-grip")).not.toBeInTheDocument()
+  })
+
+  it("ignores chatHidden in chat-only mode", async () => {
+    setFrame({ chatHidden: true })
+    renderApp(
+      <WorkspaceFrame assistant={<ChatStub />} chatOnly>
+        <Stage empty={HOME} />
+      </WorkspaceFrame>,
+      { route: "/projects/A", stub: fetchStub },
+    )
+    await screen.findByTestId("chat-pane")
+
+    expect(panelApi.collapse).not.toHaveBeenCalled()
+    expect(screen.queryByTestId("resize-handle")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("editor-area")).not.toBeInTheDocument()
+    expect(screen.getByTestId("assistant")).toHaveAttribute("data-default-size", "100%")
   })
 
   it("keeps the column mounted across the breakpoint flipping to mobile and back", async () => {

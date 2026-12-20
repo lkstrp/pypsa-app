@@ -1,4 +1,5 @@
 import { Link } from "react-router"
+import { QueryBoundary } from "@/components/QueryBoundary"
 import { Surface } from "@/components/ui/surface"
 import { formatRelativeShort } from "@/lib/format"
 import { ROLE_LABEL } from "@/lib/roles"
@@ -6,8 +7,19 @@ import { useRecentProjects } from "./recent-projects"
 
 const SHOWN = 3
 
-/** The start screen's recent projects: a few rows and a link to the whole list. */
+/**
+ * The start screen's recent projects: a few rows and a link to the whole list.
+ * Its own boundary keeps a failed project-list read in the footer, so the composer stays usable.
+ */
 export function StartRecents() {
+  return (
+    <QueryBoundary>
+      <RecentRows />
+    </QueryBoundary>
+  )
+}
+
+function RecentRows() {
   const { projects } = useRecentProjects()
   if (projects.length === 0) return null
   return (

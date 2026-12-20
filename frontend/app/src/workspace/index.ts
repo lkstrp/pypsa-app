@@ -27,7 +27,7 @@ export { markUnseen, observe, show, unseenLabels, useUnseen, useUnseenMap } from
 export { openReportIds, viewContext } from "./view-context"
 export { layoutCallbacks, watchSession } from "./assistant-layout/controller"
 export { focusedReportId } from "./assistant-layout/wire"
-export { openTab, showChat } from "./actions"
+export { openTab, showChat, toggleChatHidden } from "./actions"
 export { DEFAULT_FRAME } from "./layout/persistence"
 export type { TabEntry, TabState } from "./types"
 export {

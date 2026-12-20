@@ -93,8 +93,8 @@ above its body. There is no second card surface. A card never holds another card
 
 ### Shell
 
-- Shell: the title bar over a row of the assistant column and the workspace (or a page), all on the ground.
-  The assistant column paints nothing and inherits it. There is no rail, no Library or Activity flyout and no
+- Shell: the title bar over a row of the assistant column on the left and the workspace (or a page), all on the ground.
+  The assistant column paints nothing and inherits it. On `md` and up it can be hidden (⌘J or dragging it shut) and a grip on the workspace card's left edge reopens it. There is no rail, no Library or Activity flyout and no
   layout mini-map. Library and Runs stay reachable through the project's own surface and the command palette.
   - Top bar (`shell/TitleBar.tsx`): 44px and borderless. Left: the logo, a `Button variant="dock"` linking to all projects
     (its tooltip shows the app and PyPSA versions), and the project switcher on a project. Centre: the command

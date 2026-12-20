@@ -66,11 +66,11 @@ function ConversationContent({
   footer,
   narrow = false,
 }: ConversationProps & { footer?: ReactNode; narrow?: boolean }) {
-  // A short log sits at the bottom of the column, next to the composer.
+  // A short log starts at the top of the column.
   return (
     <StickToBottom.Content
       data-slot="ai-conversation-content"
-      className={cn("flex min-h-full flex-col justify-end", narrow && "mx-auto w-full max-w-3xl")}
+      className={cn("flex min-h-full flex-col", narrow && "mx-auto w-full max-w-3xl")}
     >
       <div role="log" className={cn("flex flex-col gap-4 px-3.5 pt-2 pb-1.5", className)}>
         {children}
