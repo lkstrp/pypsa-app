@@ -56,7 +56,15 @@ def test_the_hot_path_runs_off_rows_with_http_forbidden(
     assert version["agent"] == "ready"
     assert version["agent_models"] == ["m1", "m2"]
     assert version["node_models"] == dict.fromkeys(
-        ("bundle_review", "chat", "diagnosis"), "m1"
+        (
+            "bundle_review",
+            "chat",
+            "diagnosis",
+            "study_bundle",
+            "study_results",
+            "study_scope",
+        ),
+        "m1",
     )
 
     created = client.post(

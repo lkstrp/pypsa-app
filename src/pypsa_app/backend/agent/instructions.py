@@ -1,10 +1,10 @@
 """The assistant's instruction composers, ordered by `primary.SHARED_INSTRUCTIONS`."""
 
+import json
 from pathlib import Path
 
 from pydantic_ai import RunContext
 
-from pypsa_app.backend.agent import study_tools
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.turn import BackendInfo
@@ -65,16 +65,21 @@ def project_instructions(ctx: RunContext[TurnDeps]) -> str:
     return text
 
 
-def study_instructions(ctx: RunContext[TurnDeps]) -> str | None:
-    """Return the study stage line, then the specs, while the study tools are on."""
+def received_instructions(ctx: RunContext[TurnDeps]) -> str | None:
+    """Return what the step received when it was entered, None when nothing came.
+
+    A null field is left out: the handover's model dump carries every default.
+    """
     deps = ctx.deps
-    if not study_tools.available(deps) or deps.project.stage is None:
+    parts: list[str] = []
+    received = {k: v for k, v in (deps.received or {}).items() if v is not None}
+    if received:
+        parts.append(json.dumps(received, indent=2))
+    if deps.received_note:
+        parts.append(deps.received_note)
+    if not parts:
         return None
-    text = TREE.render("study-stage", stage=deps.project.stage)
-    if deps.project.specs_block is not None:
-        specs = TREE.render("study-specs", specs=deps.project.specs_block)
-        text = f"{text}\n\n{specs}"
-    return text
+    return TREE.render("received", received="\n\n".join(parts))
 
 
 def backends_instructions(ctx: RunContext[TurnDeps]) -> str | None:
@@ -91,15 +96,6 @@ def model_context_instructions(ctx: RunContext[TurnDeps]) -> str | None:
         return None
     fragments = [text.strip() for text in knowledge.context()]
     return "\n\n".join(fragments) if fragments else None
-
-
-def skill_instructions(ctx: RunContext[TurnDeps]) -> str:
-    """Return the body of every loaded skill, in tree order."""
-    return "\n\n".join(
-        skill.body.rstrip("\n")
-        for skill in TREE.skills
-        if skill.name in ctx.deps.skills
-    )
 
 
 def monitor_instructions(ctx: RunContext[TurnDeps]) -> str | None:
@@ -119,13 +115,6 @@ def monitor_instructions(ctx: RunContext[TurnDeps]) -> str | None:
         lines.append(TREE.render("since-last-turn"))
         lines += [f"- {note}" for note in monitors.notes]
     return "\n".join(lines) or None
-
-
-def halt_instructions(ctx: RunContext[TurnDeps]) -> str | None:
-    """Return the halt notice, once a tool has halted the turn."""
-    if ctx.deps.halt is None:
-        return None
-    return TREE.render("halt", reason=ctx.deps.halt)
 
 
 def view_instructions(ctx: RunContext[TurnDeps]) -> str | None:

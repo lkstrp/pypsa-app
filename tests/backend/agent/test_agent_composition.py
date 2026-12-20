@@ -17,24 +17,21 @@ from pypsa_app.backend.agent import (
     policy_tools,
     reports_tools,
     runs_tools,
-    skills_tools,
     stage_tools,
-    study_tools,
+    study_bundle_tools,
+    study_close_tools,
+    study_specs_tools,
 )
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.instructions import (
     backends_instructions,
-    halt_instructions,
     monitor_instructions,
     project_instructions,
-    skill_instructions,
-    study_instructions,
 )
 from pypsa_app.backend.agent.knowledge_tools import card_index
 from pypsa_app.backend.agent.primary import FAMILIES
 from pypsa_app.backend.agent.tree import TREE
-from pypsa_app.backend.schemas.agent import LOAD_TOOL_NAME, StagePane, StageTab
-from pypsa_app.backend.schemas.exec import ExecConfig
+from pypsa_app.backend.schemas.agent import StagePane, StageTab
 from pypsa_app.backend.schemas.turn import (
     ArmedMonitor,
     BackendInfo,
@@ -55,8 +52,8 @@ from tests.support.agent import (
     instructions_text,
     local_exec,
     make_turn,
+    node_prose,
     run_context,
-    study_sections,
     tool_description,
     tool_names,
 )
@@ -80,6 +77,7 @@ CHARTS_TEXT = Template(TREE.family("charts")).substitute(
 )
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 
+STUDY_NODES = ("study_scope", "study_bundle", "study_results")
 STUDY_TOOLS = {
     "settle_spec",
     "drop_spec",
@@ -111,15 +109,14 @@ def project() -> ProjectDirInfo:
         project_id=PROJECT_ID,
         workflow_url="http://repo",
         workdir=f"/nonexistent/projects/{PROJECT_ID}",
-        stage="post-oracle",
     )
 
 
-def _full_request(skills: list[str] | None = None) -> TurnInput:
+def _full_request(node_id: str = "chat") -> TurnInput:
     """A local-mode turn with project, exec and knowledge active, widest toolset."""
     return make_turn(
         prompt="hello",
-        skills=skills or [],
+        node_id=node_id,
         local_mode=True,
         feedback_enabled=True,
         model=ModelConfig(
@@ -132,7 +129,6 @@ def _full_request(skills: list[str] | None = None) -> TurnInput:
             project_id=PROJECT_ID,
             workflow_url="http://repo",
             workdir=f"/nonexistent/projects/{PROJECT_ID}",
-            stage="post-oracle",
         ),
         knowledge=fixture_knowledge(),
         policy=fixture_policy(),
@@ -141,7 +137,8 @@ def _full_request(skills: list[str] | None = None) -> TurnInput:
 
 
 async def _registered_tool_names(
-    monkeypatch: pytest.MonkeyPatch, skills: list[str] | None = None
+    monkeypatch: pytest.MonkeyPatch,
+    node_id: str = "chat",
 ) -> set[str]:
     captured: list[AgentInfo] = []
 
@@ -150,7 +147,7 @@ async def _registered_tool_names(
         yield "ok"
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(_full_request(skills))
+    await collect_events(_full_request(node_id))
 
     assert captured, "the model was never called"
     return {
@@ -159,22 +156,6 @@ async def _registered_tool_names(
 
 
 # --- instructions composition ------------------------------------------------
-
-
-def test_skills_instructions_carry_the_text_and_the_catalog() -> None:
-    text = skills_tools.instructions(run_context(bare_deps()))
-
-    assert text.startswith(f"{TREE.family('skills')}\n\n{TREE.render('skill-catalog')}")
-    assert f"- study: {TREE.skill('study').description}" in text
-
-
-def test_skill_instructions_carry_only_loaded_bodies() -> None:
-    deps = bare_deps()
-    assert skill_instructions(run_context(deps)) == ""
-    deps.skills.add("study")
-    assert skill_instructions(run_context(deps)) == TREE.skill("study").body.rstrip(
-        "\n"
-    )
 
 
 _FAMILY_FILES = {
@@ -187,7 +168,9 @@ _FAMILY_FILES = {
     "policy": policy_tools,
     "backends": backends_tools,
     "stage": stage_tools,
-    "study": study_tools,
+    "study_specs": study_specs_tools,
+    "study_bundle": study_bundle_tools,
+    "study_close": study_close_tools,
     "feedback": feedback_tools,
 }
 
@@ -199,7 +182,6 @@ def _on_deps(family: str, project: ProjectDirInfo) -> TurnDeps:
         exec=local_exec() if family == "exec" else None,
         knowledge=fixture_knowledge() if family == "knowledge" else None,
         policy=fixture_policy() if family == "policy" else None,
-        skills={"study"} if family == "study" else set(),
         local_mode=family == "backends",
         stage=_ONE_PANE if family == "stage" else None,
         feedback_enabled=family == "feedback",
@@ -232,7 +214,13 @@ def test_stage_instructions_say_to_trust_the_stage_block(
 
 
 @pytest.mark.parametrize(
-    "family", ["knowledge", "policy", "study", "backends", "stage"]
+    "family",
+    [
+        "knowledge",
+        "policy",
+        "backends",
+        "stage",
+    ],
 )
 def test_family_instructions_are_none_while_the_gate_is_shut(
     family: str, project: ProjectDirInfo
@@ -287,13 +275,11 @@ async def test_feedback_on_carries_the_family_text(project: ProjectDirInfo) -> N
 async def test_a_real_turn_orders_the_parts_stable_first(
     project: ProjectDirInfo,
 ) -> None:
-    project = project.model_copy(update={"specs_block": "SPECS-BLOCK"})
     deps = bare_deps(
         project=project,
         exec=local_exec(),
         knowledge=fixture_knowledge(),
         policy=fixture_policy(),
-        skills={"study"},
         local_mode=True,
         backends=[_LOCAL, _ZECM],
         monitors=MonitorContext(
@@ -309,7 +295,6 @@ async def test_a_real_turn_orders_the_parts_stable_first(
             notes=["note-1"],
         ),
     )
-    deps.halt = "HALT-REASON"
 
     text = await instructions_text(deps)
 
@@ -323,23 +308,15 @@ async def test_a_real_turn_orders_the_parts_stable_first(
         TREE.family("knowledge"),
         TREE.family("policy"),
         TREE.family("backends"),
-        TREE.family("study"),
-        TREE.render("bundle-review"),
-        TREE.family("skills"),
         TREE.family_off("feedback"),
         card_index(fixture_knowledge()),
-        TREE.skill("study").body.strip(),
         "This session works in",
-        TREE.render("study-stage", stage="post-oracle"),
-        "SPECS-BLOCK",
         "- local (local, default)",
         TREE.render("armed-monitors"),
         TREE.render("since-last-turn"),
-        TREE.render("halt", reason="HALT-REASON"),
     ]
     positions = [text.index(part) for part in parts]
     assert positions == sorted(positions)
-    assert text.endswith(TREE.render("halt", reason="HALT-REASON"))
     # one blank line between consecutive parts
     for earlier, later in [
         (chat_prose(), TREE.family("exec")),
@@ -347,7 +324,6 @@ async def test_a_real_turn_orders_the_parts_stable_first(
         (CHARTS_TEXT, TREE.family("networks")),
         (TREE.family_off("feedback"), card_index(fixture_knowledge())),
         (card_index(fixture_knowledge()), MODEL_CONTEXT),
-        (MODEL_CONTEXT, TREE.skill("study").body.strip()),
     ]:
         assert f"{earlier}\n\n{later}" in text
 
@@ -358,7 +334,6 @@ async def test_the_rendered_text_has_no_double_blank_line(
     on = bare_deps(
         project=project,
         exec=local_exec(),
-        skills={"study"},
         backends=[_LOCAL, _ZECM],
     )
     off = bare_deps(project=project)
@@ -399,50 +374,45 @@ def test_system_no_longer_steers_analysis_tools() -> None:
     assert "call `statistics`" not in chat_prose()
     assert "network_metadata" not in chat_prose()
     assert "run_python" not in chat_prose()
-    assert not backticked_tool_mentions(chat_prose()) - {"ask", "load_skill", "study"}
+    assert not backticked_tool_mentions(chat_prose()) - {"ask", "study_scope"}
 
 
 # --- tool visibility ----------------------------------------------------------
 
 
-async def test_study_tools_hidden_until_the_study_skill_is_loaded(
+async def test_study_tools_are_on_the_study_nodes_only(
     project: ProjectDirInfo,
 ) -> None:
-    plain_deps = bare_deps(project=project)
-    study_deps = bare_deps(
-        project=project,
-        skills={"study"},
-    )
+    deps = bare_deps(project=project)
 
-    bare_names = await tool_names(plain_deps)
-    study_names = await tool_names(study_deps)
-
-    assert bare_names & STUDY_TOOLS == set()
-    assert STUDY_TOOLS <= study_names
+    assert await tool_names(deps) & STUDY_TOOLS == set()
+    scope = await tool_names(deps, "study_scope")
+    assert scope >= {"settle_spec", "drop_spec", "check_study"}
+    assert not scope & {"write_bundle", "submit_bundle", "close_study"}
+    for node_id in ("study_bundle", "study_results"):
+        assert STUDY_TOOLS <= await tool_names(deps, node_id)
 
 
-async def test_always_on_toolsets_visible_with_and_without_the_study_skill(
+async def test_always_on_toolsets_are_visible_on_chat(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    bare_names = await _registered_tool_names(monkeypatch)
-    study_names = await _registered_tool_names(monkeypatch, ["study"])
-
-    assert ALWAYS_ON_TOOLS <= bare_names
-    assert ALWAYS_ON_TOOLS <= study_names
+    assert ALWAYS_ON_TOOLS <= await _registered_tool_names(monkeypatch)
 
 
 async def test_no_registered_tool_is_named_baseline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    study_names = await _registered_tool_names(monkeypatch, ["study"])
+    names = await _registered_tool_names(monkeypatch)
+    for node_id in STUDY_NODES:
+        names |= await _registered_tool_names(monkeypatch, node_id)
 
-    assert not {n for n in study_names if "baseline" in n}
+    assert not {n for n in names if "baseline" in n}
 
 
 async def test_registered_tool_names_are_pinned(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    names = await _registered_tool_names(monkeypatch, ["study"])
+    names = await _registered_tool_names(monkeypatch)
 
     assert names == {
         # exec
@@ -492,24 +462,18 @@ async def test_registered_tool_names_are_pinned(
         "query_policy",
         # backends
         "add_backend",
-        # study
+        # ask
         "ask",
-        "check_study",
-        "close_study",
-        "drop_spec",
-        "settle_spec",
-        "submit_bundle",
-        "write_bundle",
         # stage
         "show_on_stage",
         "arrange_stage",
-        # skills
-        LOAD_TOOL_NAME,
         # feedback
         "draft_feedback",
         # spawn edges
         "diagnosis",
         "bundle_review",
+        # next edges
+        "study_scope",
     }
     assert not names & {"statistics", "query_network", "list_workflow_configs"}
 
@@ -713,17 +677,6 @@ def test_monitor_instructions_list_the_armed_monitors_and_the_notes() -> None:
     )
 
 
-def test_halt_instructions_render_the_halt_line_with_the_reason() -> None:
-    deps = bare_deps()
-    assert halt_instructions(run_context(deps)) is None
-    deps.halt = "monitor mon-1 armed on run a.yaml"
-
-    text = halt_instructions(run_context(deps))
-
-    assert text == TREE.render("halt", reason=deps.halt)
-    assert "monitor mon-1 armed on run a.yaml" in text
-
-
 # --- drift lints --------------------------------------------------------------
 
 
@@ -732,144 +685,85 @@ async def test_every_tool_mention_is_a_registered_tool_name(
 ) -> None:
     """A backticked tool name drifting from the family modules breaks this test."""
     mentioned = backticked_tool_mentions(chat_prose())
+    for node_id in STUDY_NODES:
+        mentioned |= backticked_tool_mentions(node_prose(node_id))
     for text in (*TREE.families.values(), *TREE.family_offs.values()):
         mentioned |= backticked_tool_mentions(text)
-    for skill in TREE.skills:
-        mentioned |= backticked_tool_mentions(skill.body)
     for fragment in TREE.fragments.values():
         mentioned |= backticked_tool_mentions(fragment)
 
     assert mentioned, "expected at least one backticked tool mention"
-    registered = await _registered_tool_names(monkeypatch, ["study"])
-    skill_names = {skill.name for skill in TREE.skills}
-    assert mentioned - skill_names <= registered, mentioned - skill_names - registered
+    registered = await _registered_tool_names(monkeypatch)
+    for node_id in STUDY_NODES:
+        registered |= await _registered_tool_names(monkeypatch, node_id)
+    assert mentioned <= registered, mentioned - registered
 
 
-# --- stage-gated tools and the stage line ---------------------------------------
-
-STAGES = ("scoping", "pre-bundle", "post-oracle")
+# --- study nodes: their tools, specs text and prose -----------------------------
 
 
-def _stage_deps(
-    project: ProjectDirInfo,
-    exec_config: ExecConfig | None,
-    *,
-    stage: str | None,
-    study: bool = True,
-) -> TurnDeps:
-    return bare_deps(
-        project=project.model_copy(update={"stage": stage}),
-        exec=local_exec(exec_config) if exec_config is not None else None,
-        skills={"study"} if study else set(),
-    )
+def _study_deps(project: ProjectDirInfo, node_id: str) -> TurnDeps:
+    return bare_deps(project=project, exec=local_exec(EXEC_CONFIG), node_id=node_id)
 
 
-@pytest.mark.parametrize("stage", STAGES)
-async def test_submit_bundle_shows_from_pre_bundle_on(
-    stage: str,
-    project: ProjectDirInfo,
-) -> None:
-    names = await tool_names(_stage_deps(project, EXEC_CONFIG, stage=stage))
+async def test_study_results_offers_submit_and_close(project: ProjectDirInfo) -> None:
+    deps = _study_deps(project, "study_results")
 
-    assert ("submit_bundle" in names) is (stage != "scoping")
+    names = await tool_names(deps, "study_results")
+
+    assert {"submit_bundle", "close_study", "create_chart"} <= names
 
 
-@pytest.mark.parametrize("stage", STAGES)
-async def test_results_tools_wait_for_post_oracle_under_the_study(
-    stage: str,
+async def test_chat_offers_no_submit_or_close(project: ProjectDirInfo) -> None:
+    deps = _study_deps(project, "chat")
+
+    assert not await tool_names(deps) & {"submit_bundle", "close_study"}
+
+
+def test_study_specs_instructions_carry_the_specs_block(
     project: ProjectDirInfo,
 ) -> None:
-    names = await tool_names(_stage_deps(project, EXEC_CONFIG, stage=stage))
-
-    shown = stage == "post-oracle"
-    assert ("close_study" in names) is shown
-    assert "create_chart" in names
-
-
-@pytest.mark.parametrize("stage", STAGES)
-async def test_results_tools_show_without_the_study_at_any_stage(
-    stage: str,
-    project: ProjectDirInfo,
-) -> None:
-    deps = _stage_deps(project, EXEC_CONFIG, stage=stage, study=False)
-
-    names = await tool_names(deps)
-
-    assert "close_study" not in names
-
-
-async def test_close_study_shows_at_post_oracle_without_exec(
-    project: ProjectDirInfo,
-) -> None:
-    deps = _stage_deps(project, None, stage="post-oracle")
-    assert "close_study" in await tool_names(deps)
-    pre = _stage_deps(project, None, stage="pre-bundle")
-    assert "close_study" not in await tool_names(pre)
-
-
-def test_study_instructions_render_the_stage_and_the_specs(
-    project: ProjectDirInfo,
-) -> None:
-    deps = _stage_deps(project, EXEC_CONFIG, stage="pre-bundle")
+    deps = _study_deps(project, "study_scope")
     deps.project.specs_block = "SPECS-BLOCK"
 
-    text = study_instructions(run_context(deps))
+    text = study_specs_tools.instructions(run_context(deps))
 
     assert text == (
-        f"{TREE.render('study-stage', stage='pre-bundle')}\n\n"
+        f"{TREE.family('study_specs')}\n\n"
         f"{TREE.render('study-specs', specs='SPECS-BLOCK')}"
     )
 
 
-def test_study_instructions_without_specs_are_the_stage_line(
+def test_study_specs_instructions_without_a_block_are_the_family_text(
     project: ProjectDirInfo,
 ) -> None:
-    deps = _stage_deps(project, EXEC_CONFIG, stage="pre-bundle")
+    deps = _study_deps(project, "study_scope")
 
-    text = study_instructions(run_context(deps))
+    assert study_specs_tools.instructions(run_context(deps)) == TREE.family(
+        "study_specs"
+    )
 
-    assert text == TREE.render("study-stage", stage="pre-bundle")
 
-
-def test_study_instructions_are_none_without_study_or_stage(
+@pytest.mark.parametrize("node_id", STUDY_NODES)
+async def test_each_study_nodes_prose_names_only_tools_it_offers(
+    node_id: str,
     project: ProjectDirInfo,
 ) -> None:
-    no_study = _stage_deps(project, EXEC_CONFIG, stage="scoping", study=False)
-    no_stage = _stage_deps(project, EXEC_CONFIG, stage=None)
-
-    for deps in (no_study, no_stage):
-        assert study_instructions(run_context(deps)) is None
-
-
-@pytest.mark.parametrize(
-    ("heading", "stage"),
-    [
-        ("## Scoping", "scoping"),
-        ("## Pre-bundle", "pre-bundle"),
-        ("## Post-oracle", "post-oracle"),
-    ],
-)
-async def test_each_study_section_names_only_tools_callable_at_its_stage(
-    heading: str,
-    stage: str,
-    project: ProjectDirInfo,
-) -> None:
-    """The callable set is whatever the gates show at that stage, never a list."""
-    section = study_sections(TREE.skill("study").body)[heading]
-    deps = _stage_deps(project, EXEC_CONFIG, stage=stage)
+    """The callable set is whatever the node's tools show, never a list."""
+    deps = _study_deps(project, node_id)
     deps.knowledge = fixture_knowledge()
     deps.policy = fixture_policy()
-    skill_names = {skill.name for skill in TREE.skills}
-
-    mentioned = backticked_tool_mentions(section) - skill_names
+    mentioned = backticked_tool_mentions(node_prose(node_id))
 
     assert mentioned
-    assert mentioned <= await tool_names(deps), mentioned - await tool_names(deps)
+    offered = await tool_names(deps, node_id)
+    assert mentioned <= offered, mentioned - offered
 
 
 # --- family gates --------------------------------------------------------------
 
 EXEC_FREE_TOOLS = {
+    "study_scope",
     "run_config",
     "get_run_status",
     "cancel_run",
@@ -886,7 +780,6 @@ EXEC_FREE_TOOLS = {
     "read_chart",
     "list_networks",
     "describe_network",
-    LOAD_TOOL_NAME,
     "ask",
 }
 KNOWLEDGE_TOOLS = {
@@ -919,28 +812,9 @@ async def test_an_exec_on_turn_offers_the_diagnosis_tool() -> None:
     assert "diagnosis" not in await tool_description(deps, "run_shell")
 
 
-async def test_bundle_review_is_offered_only_with_exec_and_the_study_skill() -> None:
-    both = bare_deps(exec=local_exec(), skills={"study"})
-    no_skill = bare_deps(exec=local_exec())
-    no_exec = bare_deps(skills={"study"})
-
-    assert "bundle_review" in await tool_names(both)
-    assert "bundle_review" not in await tool_names(no_skill)
-    assert "bundle_review" not in await tool_names(no_exec)
-
-
-async def test_a_halted_turn_offers_no_tool() -> None:
-    deps = bare_deps(
-        exec=local_exec(),
-        knowledge=fixture_knowledge(),
-        policy=fixture_policy(),
-        local_mode=True,
-        skills={"study"},
-    )
-    assert await tool_names(deps)
-    deps.halt = "x"
-
-    assert await tool_names(deps) == set()
+async def test_bundle_review_is_offered_with_exec_alone() -> None:
+    assert "bundle_review" in await tool_names(bare_deps(exec=local_exec()))
+    assert "bundle_review" not in await tool_names(bare_deps())
 
 
 async def test_knowledge_tools_hide_without_a_handle_and_show_with_one() -> None:

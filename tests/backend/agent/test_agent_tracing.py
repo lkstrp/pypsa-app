@@ -231,13 +231,13 @@ PROMPT_MARK = "PROMPT-MARK-7f3a"
 ARG_MARK = "ARG-MARK-91bc"
 REPLY_MARK = "REPLY-MARK-c04d"
 ERROR_MARK = "ERROR-MARK-5e21"
-TOOL = "load_skill"
+TOOL = "describe_network"
 
 
 def _tool_then_reply(messages: list, info: AgentInfo) -> ModelResponse:
     if len(messages) == 1:
-        # An unknown skill name makes the tool answer with a retry that quotes it.
-        call = ToolCallPart(TOOL, {"skill": ARG_MARK}, tool_call_id="c1")
+        # A path the tool cannot open makes it answer with a retry that quotes it.
+        call = ToolCallPart(TOOL, {"path": ARG_MARK}, tool_call_id="c1")
         return ModelResponse(parts=[call])
     return ModelResponse(parts=[TextPart(REPLY_MARK)])
 
@@ -246,7 +246,7 @@ async def _tool_then_reply_stream(messages: list, info: AgentInfo):
     if len(messages) == 1:
         yield {
             0: DeltaToolCall(
-                name=TOOL, json_args=json.dumps({"skill": ARG_MARK}), tool_call_id="c1"
+                name=TOOL, json_args=json.dumps({"path": ARG_MARK}), tool_call_id="c1"
             )
         }
     else:

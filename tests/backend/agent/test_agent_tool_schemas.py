@@ -52,8 +52,8 @@ def _toolsets() -> list[FunctionToolset]:
 def test_the_scan_finds_the_study_and_node_toolsets() -> None:
     ids = {toolset.id for toolset in _toolsets()}
 
-    assert {"study", "exec", "diagnosis", "bundle_review"} <= ids
-    assert len(ids) > len({"study", "exec", "diagnosis", "bundle_review"})
+    assert {"study_specs", "exec", "diagnosis", "bundle_review"} <= ids
+    assert len(ids) > len({"study_specs", "exec", "diagnosis", "bundle_review"})
 
 
 @pytest.mark.parametrize("toolset", _toolsets(), ids=lambda t: str(t.id))
@@ -67,7 +67,7 @@ def test_every_tool_parameter_names_its_type(toolset: FunctionToolset) -> None:
     assert untyped == []
 
 
-async def test_a_study_turn_sends_only_typed_tool_schemas(
+async def test_a_study_node_sends_only_typed_tool_schemas(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     infos: list[AgentInfo] = []
@@ -77,7 +77,7 @@ async def test_a_study_turn_sends_only_typed_tool_schemas(
         yield "ok"
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(exec_turn(skills=["study"]))
+    await collect_events(exec_turn(node_id="study_bundle"))
 
     tools = [*infos[0].function_tools, *infos[0].output_tools]
     assert {"settle_spec", "write_bundle", "ask"} <= {t.name for t in tools}

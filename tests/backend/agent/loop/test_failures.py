@@ -15,9 +15,9 @@ from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.turn_sink import (
     Failed,
     History,
+    TextDelta,
 )
 from tests.backend.agent.loop.helpers import (
-    MONITOR_ID,
     _created,
     _exec_request,
     _request,
@@ -142,37 +142,27 @@ async def test_unreachable_endpoint_becomes_error_event() -> None:
     assert events[-1].failure.message == GENERIC_FAILURE
 
 
-async def test_run_config_monitor_halts_and_hides_every_tool(
+async def test_run_config_monitor_halts_the_turn_without_another_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A run_config dispatch that comes back with a monitor_id halts, the
-    model's next request carries no tools at all and the halt notice, so it
-    gets exactly one more request to report and end the turn."""
+    """A run_config dispatch that comes back with a monitor_id halts: the runner
+    makes no further request and ends the turn on its own notice."""
     stub_service(monkeypatch, turn_actions, "start_session_run", returns=_created())
-    received_messages: list[list] = []
     received_info: list[AgentInfo] = []
 
     async def stream_model(messages, info: AgentInfo):
-        received_messages.append(list(messages))
         received_info.append(info)
-        if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
-            yield {0: DeltaToolCall(name="run_config", json_args=args)}
-        else:
-            yield "Dispatched, I'll let you know."
+        args = json.dumps({"configfile": "config.yaml"})
+        yield {0: DeltaToolCall(name="run_config", json_args=args)}
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
     events = await collect_events(_exec_request())
 
-    assert len(received_info) == 2
-    assert len(received_info[0].function_tools) > 0
-    assert received_info[1].function_tools == []
-    instructions = received_messages[1][-1].instructions or ""
-    assert (
-        f"Tools are off for the rest of this turn: monitor {MONITOR_ID} armed on run "
-        "config.yaml. Tell the user what is running and end your reply."
-    ) in instructions
+    assert len(received_info) == 1
     assert len(tool_calls(events)) == 1
+    assert "Waiting on run config.yaml." in "".join(
+        e.delta for e in events if isinstance(e, TextDelta)
+    )
     assert isinstance(events[-1], History)
 
 

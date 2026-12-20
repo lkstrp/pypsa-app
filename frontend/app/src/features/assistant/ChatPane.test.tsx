@@ -62,6 +62,16 @@ describe("ChatPane", () => {
     await waitFor(() => expect(screen.queryByText("cfg.yaml")).toBeNull())
   })
 
+  it("fetches the study panel only when the view says the session is in a study", async () => {
+    http.route("/api/v1/agent/sessions/s1/study", { study: null })
+    setup({ view: { study: false } })
+
+    await screen.findByPlaceholderText(/ask/i)
+    await settled()
+
+    expect(http.requests.some((r) => r.path.endsWith("/sessions/s1/study"))).toBe(false)
+  })
+
   it("shows the study review and monitor cards at the end of the conversation's scroller", async () => {
     http.route("/api/v1/agent/sessions/s1/study", {
       study: {
@@ -80,7 +90,7 @@ describe("ChatPane", () => {
       },
     })
     setup({
-      view: { skills: ["study"], monitors: [runMonitor()] },
+      view: { study: true, monitors: [runMonitor()] },
       runs: [{ ...RUN, id: "run-1", status: "RUNNING", configfile: "cfg.yaml" }],
     })
 

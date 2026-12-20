@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, assert_never
 
 from sqlalchemy import select
@@ -39,15 +39,17 @@ from pypsa_app.backend.schemas.session_events import (
     ToolResultFrame,
     WireFrame,
 )
+from pypsa_app.backend.services.assistant.announce import announce_messages
+from pypsa_app.backend.services.assistant.graph import in_study, step_in_study
 from pypsa_app.backend.services.assistant.monitors import monitors_frame
 from pypsa_app.backend.services.assistant.session_log import SessionLog, publish
 from pypsa_app.backend.services.assistant.session_view import (
     message_frame,
     session_frame,
 )
-from pypsa_app.backend.services.assistant.skills import record_loads
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.assistant.titles import apply_title
+from pypsa_app.backend.services.assistant.turn_open import queue_handover
 from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.workdir.git import (
     anchor_ref,
@@ -59,7 +61,7 @@ from pypsa_app.backend.workdir.paths import has_workflow
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from sqlalchemy.orm import Session
 
@@ -312,6 +314,7 @@ class _Landed:
     session: bool = False
     project_name: str | None = None
     monitors: bool = False
+    queued: list[uuid.UUID] = field(default_factory=list)
 
 
 class TurnSink:
@@ -328,12 +331,14 @@ class TurnSink:
         message_id: uuid.UUID,
         *,
         parts: Sequence[MessagePart],
+        handover_line: Callable[[str], str],
         window: float = 0.075,
     ) -> None:
         self._log = log
         self._session_id = session_id
         self._message_id = message_id
         self._window = window
+        self._handover_line = handover_line
         self._parts: list[MessagePart] = list(parts)
         self._entries: list[_Entry] = []
         self._flushed = 0
@@ -474,7 +479,9 @@ class TurnSink:
             self.gone.set()
             return False
         self._flushed = taken
-        await publish(self._log, self._session_id, after)
+        frames, queued = after
+        await publish(self._log, self._session_id, frames)
+        await announce_messages(self._log, queued)
         return True
 
     def _commit(
@@ -483,8 +490,10 @@ class TurnSink:
         batch: list[_Entry],
         outcome: Outcome | None,
         last_id: str | None,
-    ) -> list[WireFrame] | None:
+    ) -> tuple[list[WireFrame], list[uuid.UUID]] | None:
         """Return the locked transaction of one flush, then the frames it made true.
+
+        Also the rows a handover queued, for the caller to announce.
 
         None when the row is gone or settled elsewhere.
         """
@@ -512,10 +521,13 @@ class TurnSink:
                     queue.mark_done(db, "turn", self._message_id)
                     db.commit()
                     return None
-                if status is MessageStatus.COMPLETE and record_loads(
-                    db, row.session_id, _dump(parts)["parts"], row.created_at
-                ):
-                    landed.session = True
+                if status is MessageStatus.COMPLETE:
+                    landed.session = landed.session or in_study(
+                        db, row.session_id
+                    ) != step_in_study(db, row.session_id, row.step_id)
+                    landed.queued = queue_handover(
+                        db, row.session, row, line=self._handover_line
+                    )
                 queue.mark_done(db, "turn", row.id)
             db.commit()
 
@@ -523,7 +535,7 @@ class TurnSink:
             session = row.session
             if landed.session:
                 db.refresh(session)
-                frames.append(session_frame(session))
+                frames.append(session_frame(db, session))
             if landed.project_name is not None:
                 frames.append(
                     ProjectFrame(
@@ -535,7 +547,7 @@ class TurnSink:
             if outcome is not None:
                 db.refresh(row)
                 frames.append(message_frame(db, row))
-            return frames
+            return frames, landed.queued
 
     @staticmethod
     def _apply(

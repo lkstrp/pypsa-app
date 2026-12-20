@@ -20,6 +20,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.directive import network_ref
 from pypsa_app.backend.schemas.study import Finding, Verdict
+from pypsa_app.backend.services.assistant.graph import current_node
 from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.failures import failed_jobs_block, failure_line
@@ -94,11 +95,15 @@ def _log_tail(run: Run) -> str:
     return _truncate_tail(text) or _LOGS_UNAVAILABLE
 
 
-def _records_block(run: Run, records: list[dict[str, Any]]) -> list[str]:
+def _records_block(
+    run: Run, records: list[dict[str, Any]], node_id: str | None
+) -> list[str]:
     """Return the verify records, one line each.
 
     The last line is the close pointer when the solved record is ready and otherwise
-    why the result cannot close.
+    why the result cannot close. Only study_bundle and study_results get the
+    pointer: a session already on study_results is not told to take it, and any
+    other node has neither edge.
     """
     lines = ["Verify records:"]
     for r in records:
@@ -108,7 +113,11 @@ def _records_block(run: Run, records: list[dict[str, Any]]) -> list[str]:
     if solved is None:
         return lines
     if solved["state"] == "ready":
-        lines += ["", f"Call close_study({run.id})"]
+        close = f"close_study({run.id})"
+        if node_id == "study_results":
+            lines += ["", f"Call {close}"]
+        elif node_id == "study_bundle":
+            lines += ["", f"Take study_results with run {run.id}, then call {close}"]
     elif solved["state"] == "failed":
         lines += [
             "",
@@ -124,7 +133,10 @@ def _records_block(run: Run, records: list[dict[str, Any]]) -> list[str]:
 
 
 def _run_fired_text(
-    db: Session, run: Run, records: list[dict[str, Any]] | None = None
+    db: Session,
+    run: Run,
+    records: list[dict[str, Any]] | None = None,
+    node_id: str | None = None,
 ) -> str:
     """Return the status line, imported networks, and any bundle verdict.
 
@@ -169,7 +181,7 @@ def _run_fired_text(
             f"Call get_run_status({run.id}) for each failed job's details.",
         ]
     if records:
-        lines += ["", *_records_block(run, records)]
+        lines += ["", *_records_block(run, records, node_id)]
     return "\n".join(lines)
 
 
@@ -237,7 +249,9 @@ def _run_outcome_text(db: Session, monitor: AgentMonitor) -> str:
     run = db.get(Run, monitor.subject_id)
     if run is None:
         return f"Run {monitor.name} ({monitor.subject_id}) is no longer available."
-    text = _run_fired_text(db, run, outcome.get("records"))
+    records = outcome.get("records")
+    node_id = current_node(db, monitor.session_id) if records else None
+    text = _run_fired_text(db, run, records, node_id)
     if outcome.get("corrected"):
         text = (
             f"The bundle verdict of run {run.id} changed since its last wake, "

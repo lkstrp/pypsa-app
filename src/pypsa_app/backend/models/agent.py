@@ -96,7 +96,6 @@ class AgentSession(Base):
         JSON, nullable=False, default=dict
     )
     # Reassign, never mutate in place: a plain JSON column does not track mutation.
-    skills: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     # The context graph's session document, null until creation. Reassign, never mutate.
     graph_state: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
 

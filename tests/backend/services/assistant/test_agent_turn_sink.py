@@ -24,7 +24,6 @@ from pypsa_app.backend.models import (
     TitleSource,
 )
 from pypsa_app.backend.schemas.agent import (
-    LOAD_TOOL_NAME,
     AgentMessageParts,
     ChangeCardPart,
     ChartPart,
@@ -53,6 +52,7 @@ from pypsa_app.backend.services.assistant.announce import (
     announce_messages,
     announce_turn_opened,
 )
+from pypsa_app.backend.services.assistant.graph import chat_engine
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.assistant.turn_sink import (
@@ -73,7 +73,7 @@ from pypsa_app.backend.services.metering.llm import (
     UsageContext,
     usage_context,
 )
-from tests.support.agent import session_frames
+from tests.support.agent import handover_line, session_frames
 from tests.support.agent_monitors import add_run, add_session, arm_run
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
@@ -186,7 +186,14 @@ def log() -> MemorySessionLog:
 
 @pytest.fixture
 def sink(turn: _Turn, log: MemorySessionLog) -> TurnSink:
-    return TurnSink(log, turn.session.id, turn.id, parts=(), window=WINDOW)
+    return TurnSink(
+        log,
+        turn.session.id,
+        turn.id,
+        parts=(),
+        handover_line=handover_line,
+        window=WINDOW,
+    )
 
 
 async def _wire(log: MemorySessionLog, turn: _Turn) -> list[WireFrame]:
@@ -380,7 +387,14 @@ async def test_the_seed_parts_sit_before_the_turns_own(
     row = turn.row(engine_db)
     row.parts = AgentMessageParts(parts=seed).model_dump(mode="json")
     engine_db.commit()
-    sink = TurnSink(log, turn.session.id, turn.id, parts=seed, window=WINDOW)
+    sink = TurnSink(
+        log,
+        turn.session.id,
+        turn.id,
+        parts=seed,
+        handover_line=handover_line,
+        window=WINDOW,
+    )
 
     sink.put(_call())
     sink.put(TextDelta("x"))
@@ -481,41 +495,6 @@ async def test_finish_maps_the_outcome_to_the_terminal_status(
     assert last.message.status == status
     assert last.message.completed_at is not None
     assert last.message.failure is None
-
-
-@pytest.mark.parametrize(
-    ("outcome", "recorded"),
-    [("complete", ["study"]), ("error", [])],
-    ids=["complete", "error"],
-)
-async def test_only_a_complete_turn_records_its_skill_load(
-    turn: _Turn,
-    sink: TurnSink,
-    log: MemorySessionLog,
-    engine_db: Session,
-    outcome: Any,
-    recorded: list[str],
-) -> None:
-    sink.put(
-        NewPart(
-            ToolCallPart(
-                type="tool-call",
-                id="l1",
-                name=LOAD_TOOL_NAME,
-                args={"skill": "study"},
-            )
-        )
-    )
-    sink.put(TextDelta("ok"))
-
-    await sink.finish(outcome)
-
-    engine_db.expire_all()
-    session = engine_db.get(AgentSession, turn.session.id)
-    assert session is not None
-    assert session.skills == recorded
-    sessions = [f for f in await _wire(log, turn) if isinstance(f, SessionFrame)]
-    assert [f.skills for f in sessions] == [recorded] if recorded else sessions == []
 
 
 async def test_the_settled_frame_is_last_and_carries_the_change_card(
@@ -737,7 +716,14 @@ async def test_a_flush_folds_only_the_entries_it_took(
             return await super().append(session_id, frames)
 
     log = _PutsDuringAppend()
-    sink = TurnSink(log, turn.session.id, turn.id, parts=(), window=WINDOW)
+    sink = TurnSink(
+        log,
+        turn.session.id,
+        turn.id,
+        parts=(),
+        handover_line=handover_line,
+        window=WINDOW,
+    )
     sink.put(_call())
     sink.put(TitleProposed("T", None))
     await _settle_window(sink)
@@ -751,6 +737,123 @@ async def test_a_flush_folds_only_the_entries_it_took(
         ["tool-call", "text"],
     )
     await sink.aclose()
+
+
+async def test_a_turn_that_moved_queues_the_new_steps_turn(
+    turn: _Turn, sink: TurnSink, log: MemorySessionLog, engine_db: Session
+) -> None:
+    chat_engine(engine_db).open(str(turn.session.id)).take_next(
+        "s1", "study_scope", {}, None
+    )
+    engine_db.commit()
+
+    assert await sink.finish("complete") is True
+
+    engine_db.expire_all()
+    rows = engine_db.scalars(
+        select(AgentMessage)
+        .where(AgentMessage.session_id == turn.session.id, AgentMessage.step_id == "s2")
+        .order_by(AgentMessage.created_at, AgentMessage.role)
+    ).all()
+    by_role = {r.role: r for r in rows}
+    assert set(by_role) == {"event", "assistant"}
+    assert by_role["event"].parts["parts"] == [
+        {"type": "text", "text": "Handed over from chat."}
+    ]
+    reply = by_role["assistant"]
+    assert reply.status is MessageStatus.QUEUED
+    assert reply.prompt_id == by_role["event"].id
+    job = engine_db.query(Job).filter_by(kind="turn", ref_id=reply.id).one()
+    assert job.done_at is None
+    announced = [
+        f.id for f in await session_frames(log, turn.session.id) if f.event == "message"
+    ]
+    assert len(announced) >= 3
+
+
+def _move_turn(engine_db: Session, turn: _Turn, hops: list[str]) -> None:
+    """Hand the session over along `hops` and put the turn on the last step but one."""
+    document = chat_engine(engine_db).open(str(turn.session.id))
+    step_id = "s1"
+    steps = [step_id]
+    for target in hops:
+        step_id = document.take_next(step_id, target, {}, None)
+        steps.append(step_id)
+    turn.row(engine_db).step_id = steps[-2]
+    engine_db.commit()
+
+
+async def _queued_turns(engine_db: Session) -> int:
+    engine_db.expire_all()
+    return engine_db.query(Job).filter_by(kind="turn", done_at=None).count()
+
+
+async def test_one_handover_turn_may_hand_over_again(
+    turn: _Turn, sink: TurnSink, engine_db: Session
+) -> None:
+    _move_turn(engine_db, turn, ["study_scope", "chat"])
+
+    await sink.finish("complete")
+
+    assert await _queued_turns(engine_db) == 1
+
+
+async def test_a_chain_of_handover_turns_stops_queueing_without_user_input(
+    turn: _Turn, sink: TurnSink, engine_db: Session
+) -> None:
+    _move_turn(engine_db, turn, ["study_scope", "chat", "study_scope"])
+
+    await sink.finish("complete")
+
+    assert await _queued_turns(engine_db) == 0
+
+
+async def test_the_handover_note_is_the_event_text(
+    turn: _Turn, sink: TurnSink, engine_db: Session
+) -> None:
+    chat_engine(engine_db).open(str(turn.session.id)).take_next(
+        "s1", "study_scope", {}, "carry on with the north sea"
+    )
+    engine_db.commit()
+
+    await sink.finish("complete")
+
+    engine_db.expire_all()
+    event_row = engine_db.scalars(
+        select(AgentMessage).where(
+            AgentMessage.session_id == turn.session.id, AgentMessage.role == "event"
+        )
+    ).one()
+    assert event_row.parts["parts"][0]["text"] == "carry on with the north sea"
+
+
+async def test_a_turn_that_did_not_move_queues_nothing(
+    turn: _Turn, sink: TurnSink, engine_db: Session
+) -> None:
+    await sink.finish("complete")
+
+    engine_db.expire_all()
+    assert engine_db.query(Job).filter_by(kind="turn").count() == 1
+    assert (
+        engine_db.query(AgentMessage)
+        .filter(AgentMessage.session_id == turn.session.id)
+        .count()
+        == 2
+    )
+
+
+async def test_a_turn_that_moved_and_failed_queues_nothing(
+    turn: _Turn, sink: TurnSink, engine_db: Session
+) -> None:
+    chat_engine(engine_db).open(str(turn.session.id)).take_next(
+        "s1", "study_scope", {}, None
+    )
+    engine_db.commit()
+
+    await sink.finish("error")
+
+    engine_db.expire_all()
+    assert engine_db.query(Job).filter_by(kind="turn").count() == 1
 
 
 def test_interrupt_turn_keeps_the_parts_and_closes_the_job(

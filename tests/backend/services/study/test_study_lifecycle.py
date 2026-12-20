@@ -1,17 +1,15 @@
-"""The study row's lifecycle: opened by the skill load, closed on a result run."""
+"""The study row's lifecycle: opened on the first write, closed on a result run."""
 
 from __future__ import annotations
 
 import uuid
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 
 from pypsa_app.backend.models import AgentSession, Study, StudyRun, utcnow
-from pypsa_app.backend.services.assistant.skills import record_loads
 from pypsa_app.backend.services.study.lifecycle import (
-    latest_study_of,
     mark_closed,
     open_study,
     open_study_of,
@@ -38,17 +36,6 @@ def _count(db: Session, session: AgentSession) -> int:
     )
 
 
-def _load_study_parts() -> list[dict[str, Any]]:
-    return [
-        {
-            "type": "tool-call",
-            "name": "load_skill",
-            "args": {"skill": "study"},
-            "summary": "{}",
-        }
-    ]
-
-
 def test_open_study_creates_the_row_once_and_returns_it_after(db: Session) -> None:
     session = _session(db)
 
@@ -69,7 +56,6 @@ def test_no_study_reads_as_none(db: Session) -> None:
     session = _session(db)
 
     assert open_study_of(db, session.id) is None
-    assert latest_study_of(db, session.id) is None
 
 
 def test_a_closed_study_is_history_and_a_new_open_row_follows(db: Session) -> None:
@@ -82,7 +68,6 @@ def test_a_closed_study_is_history_and_a_new_open_row_follows(db: Session) -> No
     assert old.closed_at is not None
     assert old.result_run_id == run_id
     assert open_study_of(db, session.id) is None
-    assert latest_study_of(db, session.id) is old
 
     fresh = open_study(db, session)
     fresh.created_at = old.created_at + timedelta(seconds=1)
@@ -91,7 +76,6 @@ def test_a_closed_study_is_history_and_a_new_open_row_follows(db: Session) -> No
     assert fresh.id != old.id
     assert _count(db, session) == 2
     assert open_study_of(db, session.id) is fresh
-    assert latest_study_of(db, session.id) is fresh
 
 
 def test_studies_of_other_sessions_stay_apart(db: Session) -> None:
@@ -116,75 +100,3 @@ def test_prior_run_ids_follow_submission_order(db: Session) -> None:
 
     assert prior_run_ids(db, study.id) == [run.id for run in reversed(runs)]
     assert prior_run_ids(db, uuid.uuid4()) == []
-
-
-def test_loading_the_study_skill_opens_a_row_in_the_same_transaction(
-    db: Session,
-) -> None:
-    session = _session(db)
-
-    record_loads(db, session.id, _load_study_parts(), utcnow() - timedelta(seconds=5))
-
-    assert db.get(AgentSession, session.id).skills == ["study"]
-    study = open_study_of(db, session.id)
-    assert study is not None
-    # Nothing committed yet: a rollback takes the skill and the row together.
-    db.rollback()
-    assert db.get(AgentSession, session.id).skills == []
-    assert _count(db, session) == 0
-
-
-def test_loading_a_skill_outside_the_catalog_opens_no_study_row(db: Session) -> None:
-    session = _session(db)
-    parts = [{**_load_study_parts()[0], "args": {"skill": "other"}}]
-
-    assert record_loads(db, session.id, parts, utcnow() - timedelta(seconds=5)) is False
-
-    assert db.get(AgentSession, session.id).skills == []
-    assert open_study_of(db, session.id) is None
-    assert _count(db, session) == 0
-
-
-def test_loading_the_skill_twice_keeps_one_open_study(db: Session) -> None:
-    session = _session(db)
-    started = utcnow() - timedelta(seconds=5)
-
-    record_loads(db, session.id, _load_study_parts(), started)
-    db.commit()
-    record_loads(db, session.id, _load_study_parts(), started)
-    db.commit()
-
-    assert _count(db, session) == 1
-
-
-def test_a_close_at_or_after_the_turn_start_leaves_the_skill_and_row_alone(
-    db: Session,
-) -> None:
-    session = _session(db)
-    study = open_study(db, session)
-    db.commit()
-    started = utcnow()
-    mark_closed(db, study, uuid.uuid4())
-    db.commit()
-
-    record_loads(db, session.id, _load_study_parts(), started)
-    db.commit()
-
-    assert db.get(AgentSession, session.id).skills == []
-    assert _count(db, session) == 1
-    assert open_study_of(db, session.id) is None
-
-
-def test_a_load_after_an_earlier_close_starts_a_fresh_study(db: Session) -> None:
-    session = _session(db)
-    old = open_study(db, session)
-    mark_closed(db, old, uuid.uuid4())
-    db.commit()
-
-    record_loads(db, session.id, _load_study_parts(), utcnow() + timedelta(seconds=5))
-    db.commit()
-
-    fresh = open_study_of(db, session.id)
-    assert fresh is not None
-    assert fresh.id != old.id
-    assert db.get(AgentSession, session.id).skills == ["study"]

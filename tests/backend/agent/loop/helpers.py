@@ -39,7 +39,6 @@ CHAT = ModelConfig(
 def _request(
     prompt: str = "list my networks",
     history: list | None = None,
-    skills: list[str] | None = None,
     monitors: MonitorContext | None = None,
 ) -> TurnInput:
     return make_turn(
@@ -48,21 +47,21 @@ def _request(
         project_id=PROJECT_ID,
         prompt=prompt,
         history=history or [],
-        skills=skills or [],
         monitors=monitors or MonitorContext(),
         model=CHAT,
     )
 
 
 def _exec_request(
-    project: ProjectDirInfo | None = None, skills: list[str] | None = None
+    project: ProjectDirInfo | None = None,
+    node_id: str = "chat",
 ) -> TurnInput:
     fields = {"project": project} if project else {}
     return exec_turn(
         session_id=SESSION_ID,
         user_id=USER_ID,
         project_id=PROJECT_ID,
-        skills=skills or [],
+        node_id=node_id,
         model=CHAT,
         **fields,
     )

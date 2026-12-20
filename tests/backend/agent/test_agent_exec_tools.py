@@ -145,7 +145,7 @@ async def test_exec_tools_refuse_and_halt_when_the_clone_is_armed(
         ),
     ):
         await exec_tools.run_shell(run_context(deps), "ls")
-    assert deps.halt == "monitor mon-1 armed on the workflow clone"
+    assert deps.halt == "the workflow clone"
 
 
 async def test_exec_tools_refuse_without_halting_on_an_unrelated_task_monitor(

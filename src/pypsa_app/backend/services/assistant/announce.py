@@ -42,7 +42,7 @@ def _read_message(message_id: uuid.UUID) -> tuple[uuid.UUID, MessageFrame] | Non
 def _read_session(session_id: uuid.UUID) -> SessionFrame | None:
     with new_session() as db:
         session = db.get(AgentSession, session_id)
-        return None if session is None else session_frame(session)
+        return None if session is None else session_frame(db, session)
 
 
 def _read_monitors(session_id: uuid.UUID) -> MonitorsFrame:

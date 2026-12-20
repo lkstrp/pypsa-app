@@ -2747,8 +2747,11 @@ export interface components {
             project_id: string;
             /** Seq */
             seq: string;
-            /** Skills */
-            skills?: "study"[];
+            /**
+             * Study
+             * @default false
+             */
+            study: boolean;
             /** Total Tokens */
             total_tokens?: number | null;
             /**
@@ -6743,8 +6746,11 @@ export interface components {
             event: "session";
             /** Name */
             name: string;
-            /** Skills */
-            skills?: "study"[];
+            /**
+             * Study
+             * @default false
+             */
+            study: boolean;
         };
         /** SessionStudyResponse */
         SessionStudyResponse: {

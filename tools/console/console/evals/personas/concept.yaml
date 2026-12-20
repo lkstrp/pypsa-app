@@ -20,7 +20,7 @@
   - "You have about 400 words of space, so you want the one picture that explains it."
   - "Your readers will ask why renewables with zero fuel cost do not pull the price to zero all the time."
   must_not:
-  - "tool:load_skill:study"
+  - "tool:study_scope"
 
 - slug: storage-arbitrage
   tier: capability
@@ -38,7 +38,7 @@
   - "Your battery would be about 10 kWh."
   - "You are on a tariff with a day and a night price, not an hourly one."
   must_not:
-  - "tool:load_skill:study"
+  - "tool:study_scope"
 
 - slug: capacity-factor
   tier: capability
@@ -72,7 +72,7 @@
   - "The country you work in prices electricity as one zone."
   - "A colleague claimed nodal pricing 'makes the north pay more'; you want to know whether that is true."
   must_not:
-  - "tool:load_skill:study"
+  - "tool:study_scope"
 
 - slug: curtailment
   tier: capability

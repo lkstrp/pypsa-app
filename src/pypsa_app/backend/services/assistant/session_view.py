@@ -16,7 +16,7 @@ from pypsa_app.backend.schemas.agent import (
 )
 from pypsa_app.backend.schemas.cost import CostBlock
 from pypsa_app.backend.schemas.session_events import MessageFrame, SessionFrame
-from pypsa_app.backend.services.assistant.graph import main_step_ids
+from pypsa_app.backend.services.assistant.graph import in_study, main_step_ids
 from pypsa_app.backend.services.assistant.monitors import active_monitors
 from pypsa_app.backend.services.assistant.node_models import node_models, summaries
 from pypsa_app.backend.services.assistant.versions import (
@@ -68,7 +68,7 @@ def _view_fields(db: Session, session: AgentSession) -> dict[str, Any]:
         "parent_message_id": session.parent_message_id,
         "name": session.name,
         "node_models": node_models(db, session.model_overrides),
-        "skills": session.skills,
+        "study": in_study(db, session.id),
         "created_at": session.created_at,
         "updated_at": session.updated_at,
         "monitors": active_monitors(db, [session.id]).get(session.id, []),
@@ -124,6 +124,6 @@ def message_frame(db: Session, row: AgentMessage) -> MessageFrame:
     return MessageFrame(message=response)
 
 
-def session_frame(session: AgentSession) -> SessionFrame:
+def session_frame(db: Session, session: AgentSession) -> SessionFrame:
     """Return the session's own fields as a ``session`` frame."""
-    return SessionFrame.model_validate(session, from_attributes=True)
+    return SessionFrame(name=session.name, study=in_study(db, session.id))

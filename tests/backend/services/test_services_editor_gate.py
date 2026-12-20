@@ -63,7 +63,6 @@ from pypsa_app.backend.services.assistant import files as agent_files
 from pypsa_app.backend.services.assistant import fork as agent_fork
 from pypsa_app.backend.services.assistant.backends import add_backend
 from pypsa_app.backend.services.assistant.session import create_session
-from pypsa_app.backend.services.assistant.skills import close_study_for_run
 from pypsa_app.backend.services.boards import service as boards_service
 from pypsa_app.backend.services.maps import document as map_service
 from pypsa_app.backend.services.metering import run_cost
@@ -76,6 +75,7 @@ from pypsa_app.backend.services.runs import control, dispatch
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams
 from pypsa_app.backend.services.runs.queries import load_run, run_response, run_summary
 from pypsa_app.backend.services.study import edit as study_edit
+from pypsa_app.backend.services.study.close import close_study_for_run
 from pypsa_app.backend.services.study.review import fold_for_review
 from pypsa_app.backend.services.study.submit import submit_bundle
 from pypsa_app.backend.workdir.paths import ensure_app_dir, project_dir
@@ -332,7 +332,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda s, a: versions.set_active_version(s.db, a, s.session, _id(), 1),
         EDITOR,
     ),
-    "skills.close_study_for_run": (
+    "close.close_study_for_run": (
         lambda s, a: close_study_for_run(s.db, a, s.session, _id()),
         EDITOR,
     ),

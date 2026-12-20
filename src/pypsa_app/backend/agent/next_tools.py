@@ -1,0 +1,86 @@
+"""Next tools: each `Next` edge of an interactive node is one tool that takes it."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from pydantic_ai import ModelRetry, RunContext
+from pydantic_ai.tools import Tool
+from pydantic_ai.toolsets import FunctionToolset
+
+from contextgraph import Refused
+from pypsa_app.backend.agent import calls
+from pypsa_app.backend.agent.deps import TurnDeps
+from pypsa_app.backend.agent.spawn import NodeBuildError, edge_args_schema
+from pypsa_app.backend.services.assistant import side_branch
+from pypsa_app.backend.services.assistant.graph import chat_engine
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
+    from contextgraph import Graph
+
+MAX_RETRIES = 5
+
+
+def next_tools(graph: Graph, node_id: str) -> FunctionToolset[TurnDeps]:
+    """Return the toolset holding one tool per `Next` edge of `node_id`.
+
+    A tool is named by its target and described by the target's `description`.
+    Taking it closes the step and ends the turn. A refusal is a retry prompt,
+    and pydantic-ai counts a tool's retries until it succeeds, so the cap is
+    raised to let the model be refused more than once in a turn.
+    """
+    toolset: FunctionToolset[TurnDeps] = FunctionToolset(
+        id=f"next:{node_id}", max_retries=MAX_RETRIES
+    )
+    for edge in graph.next_edges(node_id):
+        target = graph.node(edge.target)
+        if not target.description.strip():
+            msg = f"next target '{target.id}' has no description"
+            raise NodeBuildError(node_id, msg)
+        if target.id in toolset.tools:
+            msg = f"two next edges to '{target.id}'"
+            raise NodeBuildError(node_id, msg)
+        toolset.add_tool(_tool(graph, node_id, target.id))
+    return toolset
+
+
+def _tool(graph: Graph, node_id: str, target: str) -> Tool[TurnDeps]:
+    node = graph.node(target)
+
+    async def call(ctx: RunContext[TurnDeps], **kwargs: Any) -> dict[str, str]:
+        deps = ctx.deps
+        note = kwargs.pop("note", None)
+
+        def take(db: Session) -> str | None:
+            session = chat_engine(db, graph).open(str(deps.session_id))
+            try:
+                session.take_next(deps.step_id, target, kwargs, note)
+            except Refused as e:
+                return str(e)
+            return None
+
+        try:
+            refusal = await calls.call(
+                deps,
+                lambda db, _access: side_branch.write_transaction(db, take),
+                action=f"next_{target}",
+                write=True,
+            )
+        except calls.CallError as e:
+            raise ModelRetry(str(e)) from e
+        if refusal is not None:
+            raise ModelRetry(refusal)
+        deps.moved = target
+        return {"handed_over_to": target}
+
+    tool = Tool[TurnDeps].from_schema(
+        call,
+        name=target,
+        description=node.description.strip(),
+        json_schema=edge_args_schema(node_id, target, node.accepts),
+        takes_ctx=True,
+    )
+    tool.metadata = {"touches": [], "part": None}
+    return tool

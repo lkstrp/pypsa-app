@@ -13,8 +13,10 @@ from collections.abc import Callable
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from contextgraph import Via
 from pypsa_app.backend.errors import ConflictError, UnprocessableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
@@ -27,20 +29,28 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.agent import TurnStartedResponse
 from pypsa_app.backend.services.access.policy import require
-from pypsa_app.backend.services.assistant.graph import current_step
+from pypsa_app.backend.services.assistant.graph import (
+    MAIN,
+    STUDY_ENTRY,
+    chat_engine,
+    current_step,
+)
 from pypsa_app.backend.services.assistant.titles import derive_title
 from pypsa_app.backend.services.assistant.versions import last_prompt, last_reply
 from pypsa_app.backend.services.llm import agent_capability
 from pypsa_app.backend.services.study.asks import answer_parts, open_batch
-from pypsa_app.backend.services.study.lifecycle import open_study_of
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from contextgraph import Session as Document
     from pypsa_app.backend.models import AgentSession
     from pypsa_app.backend.schemas.agent import MessageContext
     from pypsa_app.backend.schemas.questions import QuestionAnswer
     from pypsa_app.backend.services.access.policy import Access
+
+# Handover turns that may follow one another before the user writes again.
+MAX_HANDOVER_TURNS = 2
 
 
 def _require_ready(db: Session) -> None:
@@ -91,6 +101,66 @@ def open_spec(
     _flush_pending(db, session)
 
 
+def _handover_turns(
+    db: Session, session_id: uuid.UUID, document: Document, step_id: str
+) -> int:
+    """Count the handover steps up to ``step_id`` on main with no user message."""
+    steps = document.branch(MAIN).step_ids
+    if step_id not in steps:
+        return 0
+    chain = steps[: steps.index(step_id) + 1]
+    written = set(
+        db.scalars(
+            select(AgentMessage.step_id).where(
+                AgentMessage.session_id == session_id,
+                AgentMessage.step_id.in_(chain),
+                AgentMessage.role == "user",
+            )
+        )
+    )
+    turns = 0
+    for held in reversed(chain):
+        if document.step(held).received.via is not Via.NEXT or held in written:
+            break
+        turns += 1
+    return turns
+
+
+def queue_handover(
+    db: Session,
+    session: AgentSession,
+    row: AgentMessage,
+    *,
+    line: Callable[[str], str],
+) -> list[uuid.UUID]:
+    """Queue the turn that opens the step ``row``'s turn moved the session to.
+
+    Does nothing when the session is still on ``row``'s step, or when
+    `MAX_HANDOVER_TURNS` handover turns already ran since the user last wrote.
+    Otherwise queues an event row on the new step, carrying the handover note or
+    ``line(source)``, and a reply to it. Flushes only, the caller commits. Returns
+    the event and reply ids.
+    """
+    step_id = current_step(db, session.id)
+    if step_id == row.step_id:
+        return []
+    document = chat_engine(db).open(str(session.id))
+    if _handover_turns(db, session.id, document, row.step_id) >= MAX_HANDOVER_TURNS:
+        return []
+    note = document.step(step_id).received.note
+    source = document.step(row.step_id).node_id
+    text = note or line(source)
+    event_row = AgentMessage(
+        session_id=session.id,
+        step_id=step_id,
+        role="event",
+        parts={"version": 1, "parts": [{"type": "text", "text": text}]},
+    )
+    reply_id = uuid.uuid4()
+    open_spec(db, session, event_row, message_id=reply_id)
+    return [event_row.id, reply_id]
+
+
 def _flush_pending(db: Session, session: AgentSession) -> None:
     """Flush the pending rows.
 
@@ -112,8 +182,9 @@ def _is_topic_opening(db: Session, session: AgentSession) -> bool:
     """
     if session.messages:
         return False
-    study = open_study_of(db, session.id)
-    return study is not None and "topic_card" in study.specs
+    engine_session = chat_engine(db).open(str(session.id))
+    step = engine_session.step(engine_session.holder())
+    return step.node_id == STUDY_ENTRY and bool(step.received.fields.get("topic"))
 
 
 def open_interactive_turn(
@@ -178,6 +249,9 @@ def open_regenerate_turn(
     prompt_row = last_prompt(session)
     if prompt_row is None:
         msg = "Only the last reply can be regenerated or switched"
+        raise ConflictError(msg)
+    if prompt_row.step_id != current_step(db, session.id):
+        msg = "the session has moved on from this message's step"
         raise ConflictError(msg)
 
     # Flushed alone so the old row is inactive before the new one inserts.
@@ -292,6 +366,7 @@ __all__ = [
     "open_interactive_turn",
     "open_regenerate_turn",
     "open_spec",
+    "queue_handover",
     "start_interactive_turn",
     "start_regenerate_turn",
     "start_turn",

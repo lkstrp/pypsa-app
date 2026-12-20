@@ -1,7 +1,7 @@
 """`build_turn_input`: the turn's input assembled from its message row.
 
-Covers the model and role blocks, the project, exec, backend and
-knowledge fields, and the skills a session carries.
+Covers the model and role blocks, the project, exec, backend
+and knowledge fields.
 """
 
 import sys
@@ -18,7 +18,6 @@ from pypsa_app.backend.models import (
     AgentModel,
     AgentSession,
     ComputeBackendRow,
-    MessageStatus,
     MonitorKind,
     Project,
     ProjectMember,
@@ -27,12 +26,13 @@ from pypsa_app.backend.models import (
     utcnow,
 )
 from pypsa_app.backend.services import runtime_settings
+from pypsa_app.backend.services.assistant.graph import STUDY_ENTRY, start_document
 from pypsa_app.backend.services.assistant.monitors import arm_monitor
 from pypsa_app.backend.services.assistant.turn_input import (
     TurnInput,
     build_turn_input,
 )
-from pypsa_app.backend.services.assistant.turn_open import open_spec
+from pypsa_app.backend.services.study.topics import topic_tiles
 from pypsa_app.backend.settings import API_V1_PREFIX
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workflows.selection import default_workflow_url
@@ -168,7 +168,6 @@ def test_build_turn_input_project_maps_fields(db: Session) -> None:
         "model_id": "pypsa-eur",
         "workdir": str(project_dir(session.project)),
         "networks": [],
-        "stage": "scoping",
         "specs_block": None,
     }
 
@@ -204,7 +203,7 @@ def test_build_turn_input_specs_block_follows_the_bound_model_mid_clone(
     assert "[config: " in turn.project.specs_block
 
 
-def test_build_turn_input_carries_the_stage_and_specs_block_of_the_open_study(
+def test_build_turn_input_carries_the_specs_block_of_the_open_study(
     db: Session,
 ) -> None:
     _ready_model(db)
@@ -214,12 +213,31 @@ def test_build_turn_input_carries_the_stage_and_specs_block_of_the_open_study(
 
     turn = _build(db, message)
 
-    assert turn.project.stage == "pre-bundle"
     block = turn.project.specs_block
     assert block is not None
     assert "question (" in block
     assert "Settled:\nquestion: What is the cheapest way" in block
     assert "foresight: overnight -- single-year is the default" in block
+
+
+def test_build_turn_input_lists_the_keys_on_a_study_step_before_the_row_opens(
+    db: Session,
+) -> None:
+    """A study's first turn runs before any write opens its row."""
+    _ready_model(db)
+    message = seed_turn(db, workflow_url="https://github.com/PyPSA/pypsa-eur")
+    message.session.graph_state = None
+    db.flush()
+    topic = topic_tiles()[0].id
+    start_document(db, message.session_id, STUDY_ENTRY, {"topic": topic})
+    db.commit()
+
+    turn = _build(db, message)
+
+    block = turn.project.specs_block
+    assert block is not None
+    assert "question (" in block
+    assert block.endswith("Settled: nothing yet")
 
 
 def test_build_turn_input_has_no_specs_block_once_the_study_is_closed(
@@ -234,7 +252,6 @@ def test_build_turn_input_has_no_specs_block_once_the_study_is_closed(
 
     turn = _build(db, message)
 
-    assert turn.project.stage == "scoping"
     assert turn.project.specs_block is None
 
 
@@ -465,7 +482,6 @@ def test_build_turn_input_passes_the_session_project(db: Session) -> None:
         "model_id": "pypsa-eur",
         "workdir": str(project_dir(project)),
         "networks": [],
-        "stage": "scoping",
         "specs_block": None,
     }
 
@@ -474,43 +490,3 @@ def test_build_turn_input_carries_the_timeout(db: Session) -> None:
     settings_override(mode="server", agent={"turn_timeout": 123})
     _ready_model(db)
     assert _build(db, seed_turn(db)).timeout == 123.0
-
-
-def test_build_turn_input_carries_the_session_skills(db: Session) -> None:
-    settings_override(mode="local")
-    _ready_model(db)
-    message = seed_turn(db, skills=["study"])
-
-    assert _build(db, message).skills == ("study",)
-
-
-def test_open_spec_leaves_the_session_skills_for_the_input(db: Session) -> None:
-    _ready_model(db)
-    _, session, msg = seed_streaming_message(db)
-    msg.status = MessageStatus.COMPLETE
-    session.skills = ["study"]
-    db.commit()
-    message_id = uuid.uuid4()
-
-    open_spec(
-        db,
-        session,
-        AgentMessage(
-            session_id=session.id,
-            role="user",
-            parts={},
-            status=MessageStatus.COMPLETE,
-        ),
-        message_id=message_id,
-    )
-    db.commit()
-
-    opened = db.get(AgentMessage, message_id)
-    assert opened is not None
-    assert _build(db, opened).skills == ("study",)
-
-
-def test_build_turn_input_defaults_to_no_skills(db: Session) -> None:
-    settings_override(mode="local")
-    _ready_model(db)
-    assert _build(db, seed_turn(db)).skills == ()

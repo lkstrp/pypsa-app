@@ -5,6 +5,8 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from pydantic import JsonValue
+
 from knowledge import Knowledge, Policy
 from pypsa_app.backend.agent.events import (
     MAX_CONCURRENT_SPAWNS,
@@ -44,10 +46,10 @@ class TurnDeps:
     message_id: uuid.UUID
     # The graph step the turn runs on, a side branch runs on its own.
     step_id: str
+    node_id: str
     project: ProjectDirInfo
     model: ModelConfig
     exec: Exec | None = None
-    skills: set[str] = field(default_factory=set)
     knowledge: Knowledge | None = None
     policy: Policy | None = None
     # The rendered card index, built on the turn's first request; "" when empty.
@@ -57,6 +59,11 @@ class TurnDeps:
     local_mode: bool = False
     feedback_enabled: bool = False
     halt: str | None = None
+    # The node a Next tool took the session to this turn, which ends the turn.
+    moved: str | None = None
+    # What the step received when it was entered, rendered into its instructions.
+    received: dict[str, JsonValue] = field(default_factory=dict)
+    received_note: str | None = None
     # The report open in the focused tab of the current message, if any.
     focused_report_id: uuid.UUID | None = None
     # The rendered stage block, per turn.

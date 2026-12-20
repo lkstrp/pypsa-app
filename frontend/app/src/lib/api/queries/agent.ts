@@ -88,7 +88,7 @@ export function effectKeys(touched: readonly Resource[], ctx: ToolEffectContext)
   return out
 }
 
-/** The session's open study with its bundle review. Gated off until the study skill is loaded. */
+/** The session's open study with its bundle review. Gated off outside a study node. */
 export function useSessionStudy(sessionId: string | undefined, enabled: boolean) {
   return useQuery({
     queryKey: agentKeys.study(sessionId),

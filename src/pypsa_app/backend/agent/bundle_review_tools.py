@@ -8,7 +8,7 @@ from pydantic_ai import RunContext
 from pydantic_ai.toolsets import FunctionToolset
 
 from contextgraph import Fields
-from pypsa_app.backend.agent import calls, effects, exec_tools, family, study_tools
+from pypsa_app.backend.agent import calls, effects, exec_tools, family
 from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.graph._reports import BundleReviewReport
@@ -28,11 +28,7 @@ toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="bundle_review")
 report_touches = frozenset({"study"})
 
 
-def available(deps: TurnDeps) -> bool:
-    """Offer the review while code execution and the study skill are both on."""
-    return exec_tools.available(deps) and study_tools.available(deps)
-
-
+available = exec_tools.available
 instructions = family.instructions(toolset, available)
 
 

@@ -60,7 +60,7 @@ async def test_ask_ends_the_turn_with_one_ask_part(
         yield {0: DeltaToolCall(name="ask", json_args=_args(keys[1], "other"))}
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request(skills=["study"]))
+    events = await collect_events(_exec_request(node_id="study_scope"))
 
     assert requests == 1
     asks = [e.part for e in of(events, NewPart) if isinstance(e.part, AskPart)]
@@ -86,7 +86,7 @@ async def test_duplicate_key_retries_with_the_reason(
             yield "unreachable"
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request(skills=["study"]))
+    events = await collect_events(_exec_request(node_id="study_scope"))
 
     assert "duplicate" in retries[0]
     assert len([e for e in of(events, NewPart) if isinstance(e.part, AskPart)]) == 1
@@ -116,7 +116,7 @@ async def test_batch_outside_the_limits_retries_with_the_reason(
             yield "unreachable"
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request(skills=["study"]))
+    events = await collect_events(_exec_request(node_id="study_scope"))
 
     assert reason in retries[0]
     assert len([e for e in of(events, NewPart) if isinstance(e.part, AskPart)]) == 1
@@ -137,7 +137,7 @@ async def test_without_study_ask_is_offered(
     assert "ask" in _output_names(infos[0])
 
 
-async def test_without_study_a_spec_key_question_has_no_position(
+async def test_a_node_without_the_specs_family_numbers_no_question(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     keys = _profile_keys()
@@ -152,27 +152,6 @@ async def test_without_study_a_spec_key_question_has_no_position(
     assert [(q.position, q.total) for q in part.questions] == [(None, None)] * 2
 
 
-async def test_after_a_halt_ask_is_not_offered(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stub_service(monkeypatch, turn_actions, "start_session_run", returns=_created("c"))
-    infos: list[AgentInfo] = []
-
-    async def stream_model(messages, info: AgentInfo):
-        infos.append(info)
-        if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
-            yield {0: DeltaToolCall(name="run_config", json_args=args)}
-        else:
-            yield "Dispatched."
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(_exec_request(skills=["study"]))
-
-    assert "ask" in _output_names(infos[0])
-    assert "ask" not in _output_names(infos[1])
-
-
 async def test_history_replays_without_a_dangling_tool_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -180,7 +159,7 @@ async def test_history_replays_without_a_dangling_tool_call(
         yield {0: DeltaToolCall(name="ask", json_args=_args("x"))}
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=first))
-    events = await collect_events(_exec_request(skills=["study"]))
+    events = await collect_events(_exec_request(node_id="study_scope"))
     recorded = of(events, History)[0].messages
     kinds = [p["part_kind"] for m in recorded for p in m["parts"]]
     assert "tool-call" in kinds
@@ -194,7 +173,7 @@ async def test_history_replays_without_a_dangling_tool_call(
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=second))
     turn = dataclasses.replace(
-        _exec_request(skills=["study"]),
+        _exec_request(node_id="study_scope"),
         prompt="my answer",
         history=[RecordedEntry(messages=recorded)],
     )
@@ -207,10 +186,12 @@ async def test_history_replays_without_a_dangling_tool_call(
     assert called == returned
 
 
-async def test_ask_in_the_response_of_a_halt_places_no_batch(
+async def test_ask_in_the_response_of_a_halt_still_places_its_batch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    stub_service(monkeypatch, turn_actions, "start_session_run", returns=_created("c"))
+    started = stub_service(
+        monkeypatch, turn_actions, "start_session_run", returns=_created("c")
+    )
 
     async def stream_model(messages, info: AgentInfo):
         if len(messages) == 1:
@@ -223,6 +204,7 @@ async def test_ask_in_the_response_of_a_halt_places_no_batch(
             yield "Dispatched."
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request(skills=["study"]))
+    events = await collect_events(_exec_request(node_id="study_results"))
 
-    assert not [e for e in of(events, NewPart) if isinstance(e.part, AskPart)]
+    assert started.calls
+    assert [e for e in of(events, NewPart) if isinstance(e.part, AskPart)]

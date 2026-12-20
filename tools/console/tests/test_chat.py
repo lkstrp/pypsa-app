@@ -39,7 +39,7 @@ def _persona(**overrides: Any) -> Persona:
         "situation": "You write explainers.",
         "opener": "Why does gas set the price?",
         "goal": "Understand the merit order.",
-        "must_not": ["tool:load_skill:study", "a study is proposed"],
+        "must_not": ["tool:study_scope", "a study is proposed"],
     }
     defaults.update(overrides)
     return Persona.model_validate(defaults)
@@ -288,17 +288,17 @@ async def test_metrics_count_tools_figures_and_must_not_rule_hits() -> None:
         session_id,
         [
             FakeTurn(
-                text="Loading the study skill.",
-                tool_calls=["load_skill", "plot_network"],
-                tool_summaries={"load_skill": '{"name": "study"}'},
+                text="Moving into the study.",
+                tool_calls=["study_scope", "plot_network"],
+                tool_summaries={"study_scope": '{"handed_over_to": "study_scope"}'},
                 charts=[chart_ref_part("f1")],
             ),
         ],
     )
     interview = _interview(_persona(), fake, ["go", "DONE"], _config())
     outcome = await interview.run()
-    # The fake stores empty args; stamp the study load the way the app would.
-    interview.turns[0].tool_calls[0].args = {"name": "study"}
+    # The fake stores empty args; stamp the handover the way the app would.
+    interview.turns[0].tool_calls[0].args = {"topic": "heat-pumps"}
 
     metrics = compute_metrics(
         interview.persona,
@@ -311,11 +311,11 @@ async def test_metrics_count_tools_figures_and_must_not_rule_hits() -> None:
         ),
     )
 
-    assert metrics.tool_calls == {"load_skill": 1, "plot_network": 1}
+    assert metrics.tool_calls == {"study_scope": 1, "plot_network": 1}
     assert metrics.calls_by_agent == {"bob": 2}
     assert metrics.charts == 1
     assert metrics.report_charts == 1
-    assert metrics.must_not_hits == ["tool:load_skill:study"]
+    assert metrics.must_not_hits == ["tool:study_scope"]
     assert metrics.done is True
     assert metrics.max_turns_hit is False
 

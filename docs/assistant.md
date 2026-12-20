@@ -18,10 +18,11 @@ condition holds, so the list a session sees depends on the mode and the project.
 | `knowledge` | list topics, read a topic card or how the model answers it, find the model's solved runs, read a quantity, data quality, a method or a carrier, list carriers, list the registry's models | the knowledge base is present |
 | `policy` | policy coverage and policy queries | the knowledge base is present |
 | `backends` | register a cluster from an ssh alias | local mode |
-| `study` | settle or drop a spec, write, check and submit a bundle, close the study | the study skill is loaded |
-| `skills` | load a skill by name | always |
+| `study_specs` | settle or drop a spec, check the study | the node is `study_scope`, `study_bundle` or `study_results` |
+| `study_bundle` | write and submit a bundle | the node is `study_bundle` or `study_results` |
+| `study_close` | close the study | the node is `study_results` |
 | `diagnosis` | `diagnosis` | execution is active |
-| `bundle_review` | `bundle_review` | execution is active and the study skill is loaded |
+| `bundle_review` | `bundle_review` | execution is active |
 
 `diagnosis` hands a failed run to a specialist, which diagnoses it and applies a config fix
 checked by a dry run; it is available while execution is active.

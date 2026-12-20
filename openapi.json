@@ -1201,13 +1201,10 @@
       "title": "Seq",
       "type": "string"
      },
-     "skills": {
-      "items": {
-       "const": "study",
-       "type": "string"
-      },
-      "title": "Skills",
-      "type": "array"
+     "study": {
+      "default": false,
+      "title": "Study",
+      "type": "boolean"
      },
      "total_tokens": {
       "anyOf": [
@@ -11459,13 +11456,10 @@
       "title": "Name",
       "type": "string"
      },
-     "skills": {
-      "items": {
-       "const": "study",
-       "type": "string"
-      },
-      "title": "Skills",
-      "type": "array"
+     "study": {
+      "default": false,
+      "title": "Study",
+      "type": "boolean"
      }
     },
     "required": [

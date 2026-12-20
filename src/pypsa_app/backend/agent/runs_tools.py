@@ -115,7 +115,7 @@ async def get_run_status_impl(
         if monitor is None:
             body["hint"] = f"call monitor({server_run_id}) to be woken when it settles"
         elif server_run_id in deps.run_reads:
-            halt_turn(deps, f"monitor {monitor.id} armed on run {monitor.name}")
+            halt_turn(deps, f"run {monitor.name}")
         else:
             deps.run_reads.add(server_run_id)
             body["hint"] = (
@@ -224,7 +224,7 @@ async def run_config(
         return await calls.error_result(ctx.deps, e)
     await ctx.deps.events.put(MonitorsChanged())
     body = created.model_dump(mode="json")
-    halt_turn(ctx.deps, f"monitor {body['monitor_id']} armed on run {body['name']}")
+    halt_turn(ctx.deps, f"run {body['name']}")
     return body
 
 
@@ -258,7 +258,10 @@ async def monitor(
         return await calls.error_result(ctx.deps, e)
     await ctx.deps.events.put(MonitorsChanged())
     body = armed.model_dump(mode="json")
-    halt_turn(ctx.deps, f"monitor {body['id']} armed on {body['kind']} {body['name']}")
+    halt_turn(
+        ctx.deps,
+        f"run {body['name']}" if body["kind"] == "run" else f"the {body['name']}",
+    )
     return body
 
 

@@ -84,26 +84,11 @@ def strip_instructions(messages: list[ModelMessage]) -> list[ModelMessage]:
     ]
 
 
-def _loaded_skills(turn: TurnInput) -> set[str]:
-    """Return the turn's skills the tree still carries, warning on each dropped one."""
-    skills = set()
-    for name in turn.skills:
-        if name in TREE.skill_names:
-            skills.add(name)
-            continue
-        logger.warning(
-            "Unknown skill, dropped",
-            extra={"session_id": str(turn.session_id), "skill": name},
-        )
-    return skills
-
-
 def turn_deps(
     turn: TurnInput,
     exec: CallSurface | None,  # noqa: A002 the runner kwarg, a call surface
 ) -> TurnDeps:
     """Return the `TurnDeps` a turn runs with."""
-    skills = _loaded_skills(turn)
     surface = exec.for_turn() if exec is not None else None
     return TurnDeps(
         user_id=turn.user_id,
@@ -111,6 +96,9 @@ def turn_deps(
         session_id=turn.session_id,
         message_id=turn.message_id,
         step_id=turn.step_id,
+        node_id=turn.node_id,
+        received=dict(turn.received),
+        received_note=turn.received_note,
         project=turn.project,
         model=turn.model,
         exec=(
@@ -118,7 +106,6 @@ def turn_deps(
             if turn.exec is not None and surface is not None
             else None
         ),
-        skills=skills,
         knowledge=turn.knowledge,
         policy=turn.policy,
         monitors=turn.monitors,

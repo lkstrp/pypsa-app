@@ -139,7 +139,7 @@ async def test_run_config_dispatches_and_returns_reference(
         "name": "run-x",
         "monitor_id": str(MONITOR_ID),
     }
-    assert deps.halt == f"monitor {MONITOR_ID} armed on run run-x"
+    assert deps.halt == "run run-x"
 
 
 async def test_run_config_surfaces_an_unexpected_exception(
@@ -325,7 +325,7 @@ async def test_get_run_status_monitored_and_running_halts(
     await runs_tools.get_run_status(run_context(deps), run_id)
     await runs_tools.get_run_status(run_context(deps), run_id)
 
-    assert deps.halt == "monitor mon-1 armed on run config.yaml"
+    assert deps.halt == "run config.yaml"
 
 
 async def test_get_run_status_first_watched_read_is_free_then_halts(
@@ -344,7 +344,7 @@ async def test_get_run_status_first_watched_read_is_free_then_halts(
 
     await runs_tools.get_run_status(run_context(deps), run_id)
 
-    assert deps.halt == "monitor mon-0 armed on run config-0.yaml"
+    assert deps.halt == "run config-0.yaml"
 
 
 async def test_get_run_status_each_watched_run_gets_one_free_read(
@@ -409,7 +409,7 @@ async def test_get_run_status_noncanonical_id_still_matches_the_monitor(
     await runs_tools.get_run_status(run_context(deps), noncanonical)
     await runs_tools.get_run_status(run_context(deps), noncanonical)
 
-    assert deps.halt == "monitor mon-1 armed on run config.yaml"
+    assert deps.halt == "run config.yaml"
 
 
 async def test_get_run_status_unmonitored_and_running_hints_without_halting(
@@ -510,7 +510,7 @@ async def test_monitor_arms_the_subject_with_its_timeout_and_halts(
 
     assert arm.kwargs == {"subject_id": subject, "timeout": 600}
     assert result["id"] == str(MONITOR_ID)
-    assert deps.halt == f"monitor {MONITOR_ID} armed on run config.yaml"
+    assert deps.halt == "run config.yaml"
 
 
 async def test_monitor_omits_timeout_by_default(
@@ -527,6 +527,22 @@ async def test_monitor_omits_timeout_by_default(
     await runs_tools.monitor(run_context(deps), str(subject))
 
     assert arm.kwargs == {"subject_id": subject, "timeout": None}
+
+
+async def test_monitor_on_the_workflow_clone_halts_naming_the_clone(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subject = uuid.uuid4()
+    stub_service(
+        monkeypatch,
+        turn_actions,
+        "arm_session_monitor",
+        returns=_monitor("clone", "workflow clone", subject),
+    )
+
+    await runs_tools.monitor(run_context(deps), str(subject))
+
+    assert deps.halt == "the workflow clone"
 
 
 async def test_monitor_surfaces_error(
@@ -589,16 +605,7 @@ async def test_clone_dispatch_arms_the_checkout_gate_same_turn(
     result = await workflow_not_ready(deps)
 
     assert "error" in result
-    assert deps.halt == f"monitor {MONITOR_ID} armed on the workflow clone"
-
-
-async def test_clone_workflow_pending_hides_every_tool(deps: TurnDeps) -> None:
-    """After a halt on the pending clone the next model request carries no tools."""
-    deps.halt = f"monitor {MONITOR_ID} armed on the workflow clone"
-
-    names = await tool_names(deps)
-
-    assert names == set()
+    assert deps.halt == "the workflow clone"
 
 
 async def test_clone_workflow_repeat_reports_ready(
@@ -646,7 +653,7 @@ async def test_clone_workflow_already_in_progress_halts_on_the_armed_monitor(
 
     assert "error" in result
     assert result.get("status") != "ready"
-    assert deps.halt == "monitor mon-1 armed on the workflow clone"
+    assert deps.halt == "the workflow clone"
 
 
 async def test_clone_workflow_already_in_progress_then_landed_says_retry(

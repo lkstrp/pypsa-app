@@ -1,7 +1,7 @@
 """Agent chat schemas. Message parts are a discriminated union like report blocks."""
 
 from datetime import datetime
-from typing import Annotated, Any, Literal, Self, cast, get_args, overload
+from typing import Annotated, Any, Literal, Self, cast, overload
 from uuid import UUID
 
 from pydantic import (
@@ -13,7 +13,6 @@ from pydantic import (
     PositiveInt,
     SerializationInfo,
     SerializerFunctionWrapHandler,
-    field_validator,
     model_serializer,
     model_validator,
 )
@@ -29,13 +28,6 @@ from pypsa_app.backend.schemas.directive import definition_payload
 from pypsa_app.backend.schemas.feedback import COMMENT_MAX, FeedbackAssistantContext
 from pypsa_app.backend.schemas.questions import AnswerPart, AskPart, QuestionAnswer
 from pypsa_app.backend.schemas.study import BundleReview, Stage
-
-# The model-facing skill loader's tool name. A skill cannot be named this.
-LOAD_TOOL_NAME = "load_skill"
-# One literal per skill, so OpenAPI carries it as an enum.
-SkillName = Literal["study"]
-STUDY_SKILL: SkillName = "study"
-SKILL_NAMES: frozenset[str] = frozenset(get_args(SkillName))
 
 
 class TextPart(BaseModel):
@@ -319,15 +311,8 @@ class SessionFields(BaseModel):
     """What a session says about itself, the body of a ``session`` frame."""
 
     name: str
-    skills: list[SkillName] = Field(default_factory=list)
-
-    @field_validator("skills", mode="before")
-    @classmethod
-    def _drop_unknown_skills(cls, names: Any) -> Any:
-        # A stored name the tree no longer carries is dropped, as the agent loop does.
-        if not isinstance(names, list):
-            return names
-        return [name for name in names if name in SKILL_NAMES]
+    # Whether the session's current step is a study node.
+    study: bool = False
 
 
 class AgentSessionSummary(BaseModel):

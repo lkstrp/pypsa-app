@@ -20,15 +20,12 @@ from pypsa_app.backend.models import (
     Project,
     ProjectMember,
     ProjectRole,
-    Run,
     TitleSource,
     User,
 )
 from pypsa_app.backend.services.assistant import titles
-from pypsa_app.backend.services.assistant.skills import close_study
 from pypsa_app.backend.services.assistant.titles import apply_generated_title
 from pypsa_app.backend.services.assistant.turn_open import open_interactive_turn
-from pypsa_app.backend.services.study.lifecycle import open_study
 from tests.support.agent import (
     open_interactive,
     seed_first_exchange_session,
@@ -80,7 +77,6 @@ def test_open_interactive_turn_while_a_message_is_open_raises_and_adds_no_rows(
 
     assert len(db.scalars(select(AgentMessage)).all()) == 1
     db.refresh(session)
-    assert not session.skills
 
 
 # --- uq_agent_messages_streaming: the model-level index directly -----------
@@ -375,29 +371,6 @@ def _settle_rows(db: Session) -> None:
     for message in db.scalars(select(AgentMessage)):
         message.status = "complete"
     db.commit()
-
-
-def test_close_study_drops_the_study_skill(db: Session) -> None:
-    session = _session(db, _user(db), skills=["study"])
-    study = open_study(db, session)
-    run = Run(
-        id=uuid.uuid4(),
-        project_id=session.project_id,
-        workflow="wf",
-        study_id=study.id,
-        agent_session_id=session.id,
-    )
-    db.add(run)
-    db.commit()
-
-    close_study(db, run)
-    db.commit()
-    db.refresh(session)
-    db.refresh(study)
-
-    assert study.closed_at is not None
-    assert study.result_run_id == run.id
-    assert session.skills == []
 
 
 def test_a_first_message_titles_the_session(db: Session) -> None:

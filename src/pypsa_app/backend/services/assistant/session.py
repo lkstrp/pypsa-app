@@ -30,19 +30,20 @@ from pypsa_app.backend.models import (
     TitleSource,
 )
 from pypsa_app.backend.schemas.agent import (
-    STUDY_SKILL,
     AgentCancelResponse,
     AgentSessionAdminResponse,
     AgentSessionListResponse,
 )
-from pypsa_app.backend.schemas.study import SpecsEntry
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.access.resolve import resolve_access
-from pypsa_app.backend.services.assistant.graph import chat_graph, start_document
+from pypsa_app.backend.services.assistant.graph import (
+    STUDY_ENTRY,
+    chat_graph,
+    start_document,
+)
 from pypsa_app.backend.services.assistant.node_models import summaries
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.llm import allowed_models
-from pypsa_app.backend.services.study.lifecycle import open_study
 from pypsa_app.backend.services.study.topics import topic_tiles
 from pypsa_app.backend.workdir.paths import create_session_dir
 
@@ -219,15 +220,10 @@ def create_session(
     )
     db.add(session)
     db.flush()
-    start_document(db, session.id)
-    if tile is not None:
-        session.skills = [STUDY_SKILL]
-        study = open_study(db, session)
-        pick = SpecsEntry(
-            value=tile.id,
-            why=f"The user picked the {tile.title} topic on the new-chat screen.",
-        )
-        study.specs = {"topic_card": pick.model_dump(mode="json")}
+    if tile is None:
+        start_document(db, session.id)
+    else:
+        start_document(db, session.id, STUDY_ENTRY, {"topic": tile.id})
     db.commit()
     db.refresh(session)
     create_session_dir(project, session.id)

@@ -35,6 +35,7 @@ from pypsa_app.backend.schemas.study import (
     Verdict,
     VersionAnchor,
 )
+from pypsa_app.backend.services.study.facts import study_facts
 from pypsa_app.backend.workdir.paths import study_run_configfile
 from tests.support.users import add_user
 
@@ -329,3 +330,13 @@ def make_bundle(
 def fail_codes(verdict: Verdict) -> list[str]:
     """The codes of a verdict's fail-level findings."""
     return [f.code for f in verdict.findings if f.level == "fail"]
+
+
+def stage_of(db: Session, session: AgentSession) -> str:
+    """The stage the graph's `Next` conditions see, read through `study_facts`."""
+    facts = study_facts(db)
+    if facts(str(session.id), "run_settled"):
+        return "post-oracle"
+    if facts(str(session.id), "specs_ready"):
+        return "pre-bundle"
+    return "scoping"

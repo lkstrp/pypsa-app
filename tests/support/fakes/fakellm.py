@@ -91,7 +91,8 @@ def parse_directive(text: str) -> ToolCall | None:
     lines) -> `run_python`. `!dryrun <configfile> [<extra arg> ...]` ->
     `dry_run`. `!workflow <url>` -> `clone_workflow`.
     `!run <configfile> [<backend>]` -> `run_config`, `backend` left out when
-    not given. `!skill <name>` -> `load_skill`. `!settle <key>` (a mapping of
+    not given. `!next <target>` (the handover as a JSON mapping on the following
+    lines, if any) -> the `<target>` Next tool. `!settle <key>` (a mapping of
     `value` and `why` on the following lines) -> `settle_spec`. `!drop <key>`
     -> `drop_spec`. `!bundle` (the bundle on the following lines) ->
     `write_bundle` with `{"bundle": <parsed>}`. `!check` -> `check_study`.
@@ -133,9 +134,13 @@ def parse_directive(text: str) -> ToolCall | None:
         url = first_line.removeprefix("!workflow ")
         return ToolCall(name="clone_workflow", arguments={"url": url})
 
-    if first_line.startswith("!skill "):
-        skill = first_line.removeprefix("!skill ").strip()
-        return ToolCall(name="load_skill", arguments={"skill": skill})
+    if first_line.startswith("!next "):
+        target = first_line.removeprefix("!next ").strip()
+        payload = "\n".join(
+            line for line in rest.split("\n") if not line.startswith("!hold")
+        )
+        handover = _parse_payload(payload) if payload.strip() else {}
+        return ToolCall(name=target, arguments=handover)
 
     if first_line.startswith("!settle "):
         key = first_line.removeprefix("!settle ").strip()

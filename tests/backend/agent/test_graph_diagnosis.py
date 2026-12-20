@@ -40,6 +40,7 @@ from tests.support.agent import (
     EXEC_CONFIG,
     bare_deps,
     call_delta,
+    handover_line,
     local_exec,
     make_turn,
     returned,
@@ -342,7 +343,11 @@ async def test_the_child_call_is_nested_stored_and_hidden_from_the_view(
     world.db.get(AgentMessage, world.turn.message_id).status = MessageStatus.STREAMING
     world.db.commit()
     sink = TurnSink(
-        MemorySessionLog(), world.session_id, world.turn.message_id, parts=()
+        MemorySessionLog(),
+        world.session_id,
+        world.turn.message_id,
+        parts=(),
+        handover_line=handover_line,
     )
     events = await world.run()
     for event in events:

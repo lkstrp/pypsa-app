@@ -28,6 +28,7 @@ from pypsa_app.backend.agent import model as model_module
 from pypsa_app.backend.agent.deps import Exec, TurnDeps
 from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.agent.runner import ModelRunner, runners, turn_events
+from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
@@ -90,6 +91,11 @@ if TYPE_CHECKING:
 PROBE_MODEL = ModelConfig(model="test", base_url="http://llm")
 
 
+def handover_line(source: str) -> str:
+    """The handover line a sink writes, as the worker renders it."""
+    return TREE.render("handover", source=source)
+
+
 def make_turn(**fields: Any) -> TurnInput:
     """A `TurnInput` over made-up ids and a chat role, ``fields`` overriding any."""
     project_id = fields.pop("project_id", uuid.uuid4())
@@ -98,11 +104,12 @@ def make_turn(**fields: Any) -> TurnInput:
         "message_id": uuid.uuid4(),
         "step_id": "s1",
         "node_id": "chat",
+        "received": {},
+        "received_note": None,
         "user_id": uuid.uuid4(),
         "project_id": project_id,
         "prompt": "hi",
         "history": [],
-        "skills": (),
         "monitors": MonitorContext(),
         "model": PROBE_MODEL,
         "exec": None,
@@ -118,7 +125,6 @@ def make_turn(**fields: Any) -> TurnInput:
         "view": TurnView(),
     }
     merged = defaults | fields
-    merged["skills"] = tuple(merged["skills"])
     merged["parts"] = tuple(merged["parts"])
     return TurnInput(**merged)
 
@@ -209,7 +215,6 @@ def exec_turn(**fields: Any) -> TurnInput:
             project_id=str(project_id),
             workflow_url="http://repo",
             workdir=f"/nonexistent/projects/{project_id}",
-            stage="pre-bundle",
         ),
     }
     return make_turn(**(defaults | fields))
@@ -240,6 +245,7 @@ def bare_deps(**fields: Any) -> TurnDeps:
         session_id=uuid.uuid4(),
         message_id=uuid.uuid4(),
         step_id=fields.pop("step_id", "s1"),
+        node_id=fields.pop("node_id", "chat"),
         **fields,
     )
 
@@ -267,6 +273,7 @@ def deps_for(
         session_id=session.id,
         message_id=uuid.uuid4(),
         step_id=fields.pop("step_id", "s1"),
+        node_id=fields.pop("node_id", "chat"),
         **fields,
     )
 
@@ -288,28 +295,31 @@ def _through_the_seam(deps: TurnDeps, model: Model) -> Model:
         return model_module.build_model(deps.model)
 
 
-def chat_agent() -> Agent[TurnDeps, Any]:
-    """The `chat` node's agent, as boot built it."""
-    runner = runners()[NodeKind.INTERACTIVE]
-    assert isinstance(runner, ModelRunner)
-    return runner.agents[CHAT]
-
-
 def node_agent(node_id: str) -> Agent[TurnDeps, Any]:
-    """The agent boot built for the node `node_id`."""
+    """The agent boot built for the node `node_id`, interactive or autonomous."""
     runner = runners()[NodeKind.AUTONOMOUS]
     assert isinstance(runner, ModelRunner)
     return runner.agents[node_id]
 
 
-def chat_prose() -> str:
-    """The chat node's prose."""
-    prose = chat_graph().prose(CHAT)
+def chat_agent() -> Agent[TurnDeps, Any]:
+    """The `chat` node's agent, as boot built it."""
+    return node_agent(CHAT)
+
+
+def node_prose(node_id: str) -> str:
+    """The prose of the node `node_id`."""
+    prose = chat_graph().prose(node_id)
     assert prose
     return prose.strip()
 
 
-async def _seen_tools(deps: TurnDeps) -> list[Any]:
+def chat_prose() -> str:
+    """The chat node's prose."""
+    return node_prose(CHAT)
+
+
+async def _seen_tools(deps: TurnDeps, node_id: str = CHAT) -> list[Any]:
     """The function and output tools the model was offered on a one-request text turn.
 
     `TestModel` cannot answer in text once the agent has an output tool, so a
@@ -322,13 +332,13 @@ async def _seen_tools(deps: TurnDeps) -> list[Any]:
         return ModelResponse(parts=[TextPart("ok")])
 
     built = _through_the_seam(deps, FunctionModel(reply))
-    await chat_agent().run("hi", deps=deps, model=built)
+    await node_agent(node_id).run("hi", deps=deps, model=built)
     return seen
 
 
-async def tool_names(deps: TurnDeps) -> set[str]:
-    """The names of the tools the model saw for this turn's dependencies."""
-    return {t.name for t in await _seen_tools(deps)}
+async def tool_names(deps: TurnDeps, node_id: str = CHAT) -> set[str]:
+    """The names of the tools the model saw on `node_id` for these dependencies."""
+    return {t.name for t in await _seen_tools(deps, node_id)}
 
 
 async def tool_description(deps: TurnDeps, name: str) -> str:
@@ -337,8 +347,8 @@ async def tool_description(deps: TurnDeps, name: str) -> str:
     return tool.description or ""
 
 
-async def instructions_text(deps: TurnDeps) -> str:
-    """The system message the model saw for this turn's dependencies."""
+async def instructions_text(deps: TurnDeps, node_id: str = CHAT) -> str:
+    """The system message the model saw on `node_id` for these dependencies."""
     seen: list[str] = []
 
     def capture(messages: list[Any], info: AgentInfo) -> ModelResponse:
@@ -348,7 +358,7 @@ async def instructions_text(deps: TurnDeps) -> str:
         return ModelResponse(parts=[TextPart("ok")])
 
     built = _through_the_seam(deps, FunctionModel(capture))
-    await chat_agent().run("hi", deps=deps, model=built)
+    await node_agent(node_id).run("hi", deps=deps, model=built)
     return seen[-1]
 
 
@@ -413,16 +423,11 @@ def enqueue_turn(
     return reply
 
 
-def turn_input_for(
-    db: Session, session: AgentSession, *, skills: list[str] | None = None
-) -> TurnInput:
-    """The input of a fresh turn in ``session``, whose skills ``skills`` sets.
+def turn_input_for(db: Session, session: AgentSession) -> TurnInput:
+    """The input of a fresh turn in ``session``.
 
     The turn's reply is settled ERROR, so a test can build several in one session.
     """
-    if skills is not None:
-        session.skills = skills
-        db.commit()
     message = queue_turn(db, session, status=MessageStatus.ERROR)
     return build_turn_input(db, message, networks_payload(db, session.project))
 
@@ -444,7 +449,7 @@ def seed_turn(
 ) -> AgentMessage:
     """A queued turn in a fresh session: the user, the project (the user owns
     it) and the session are created unless given. ``session_fields`` set the
-    session's own columns (``model``, ``skills``)."""
+    session's own columns (``model``)."""
     user = user or add_user(db)
     if project is None:
         project = Project(name="p", workflow_url=workflow_url, model_id=model_id)
@@ -499,7 +504,6 @@ class OpenedTurn:
     message_id: uuid.UUID
     prompt: str
     history: list[dict[str, Any]]
-    skills: tuple[str, ...]
     monitors: dict[str, Any]
 
 
@@ -518,7 +522,6 @@ def opened_turn(db: Session, message_id: uuid.UUID) -> OpenedTurn:
         history=build_history(
             MessageThreads(db).rows(str(session.id), message.step_id)
         ),
-        skills=tuple(session.skills),
         monitors=monitor_context(db, session, delivered_message_id=message.prompt_id),
     )
     db.commit()
@@ -583,22 +586,6 @@ class OpenedTurns(Sequence[OpenedTurn]):
 def capture_opened_turns(monkeypatch: pytest.MonkeyPatch) -> OpenedTurns:
     """The turns opened from here on, to read their hand-over fields. No turn runs."""
     return OpenedTurns()
-
-
-STUDY_HEADINGS = ("## Scoping", "## Pre-bundle", "## Post-oracle")
-
-
-def study_sections(body: str) -> dict[str, str]:
-    """Split the study body on its `## ` headings; "" holds the preamble."""
-    sections: dict[str, list[str]] = {"": []}
-    current = ""
-    for line in body.split("\n"):
-        if line.startswith("## "):
-            current = line
-            sections[current] = []
-        else:
-            sections[current].append(line)
-    return {k: "\n".join(v) for k, v in sections.items()}
 
 
 async def evaluate_monitors(log: SessionLog) -> None:
