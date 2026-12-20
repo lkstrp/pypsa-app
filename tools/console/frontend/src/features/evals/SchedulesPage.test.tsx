@@ -126,7 +126,7 @@ describe("SchedulesPage", () => {
   it("shows the k from settings as the trial count of a schedule without its own", async () => {
     http.route("/api/schedules", [{ ...SCHEDULE, trials: null }])
     http.route("/api/batches", [])
-    http.route("/api/settings", { k: 7 })
+    http.route("/api/settings", { k: 7, idle_hours: 24 })
     renderPage()
     const row = await screen.findByTestId("schedule-3")
     expect(await within(row).findByText("7")).toBeInTheDocument()

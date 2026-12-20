@@ -248,6 +248,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Review */
+        get: operations["get_review_api_review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/label": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Label */
+        put: operations["put_label_api_sessions__session_id__label_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/failure-modes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Failure Modes */
+        get: operations["get_failure_modes_api_failure_modes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/persona-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Persona Draft */
+        get: operations["get_persona_draft_api_sessions__session_id__persona_draft_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/feedback": {
         parameters: {
             query?: never;
@@ -370,15 +438,100 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/sessions/{session_id}/turns": {
+    "/api/sessions/{session_id}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Get Turns */
-        get: operations["get_turns_api_sessions__session_id__turns_get"];
+        /** Get Session Detail */
+        get: operations["get_session_detail_api_sessions__session_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/conversation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Conversation */
+        get: operations["get_conversation_api_sessions__session_id__conversation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Session Artifacts */
+        get: operations["get_session_artifacts_api_sessions__session_id__artifacts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Session Runs */
+        get: operations["get_session_runs_api_sessions__session_id__runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/toolsets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Session Toolsets */
+        get: operations["get_session_toolsets_api_sessions__session_id__toolsets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tool-definitions/{digest}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tool Definitions */
+        get: operations["get_tool_definitions_api_tool_definitions__digest__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -464,91 +617,6 @@ export interface paths {
         };
         /** Get Prompt Diff */
         get: operations["get_prompt_diff_api_prompt_diff_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sessions/{session_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Session Detail */
-        get: operations["get_session_detail_api_sessions__session_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sessions/{session_id}/messages": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Session Messages */
-        get: operations["get_session_messages_api_sessions__session_id__messages_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sessions/{session_id}/artifacts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Session Artifacts */
-        get: operations["get_session_artifacts_api_sessions__session_id__artifacts_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sessions/{session_id}/runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Session Runs */
-        get: operations["get_session_runs_api_sessions__session_id__runs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/sessions/{session_id}/figures": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Get Session Figures */
-        get: operations["get_session_figures_api_sessions__session_id__figures_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -667,6 +735,27 @@ export interface components {
                 number
             ] | null;
         };
+        /** AnswerRecord */
+        AnswerRecord: {
+            /** Key */
+            key: string;
+            /** Values */
+            values: string[];
+            /** Other */
+            other?: string | null;
+        };
+        /** AnswerView */
+        AnswerView: {
+            /** Values */
+            values: string[];
+            /** Other Text */
+            other_text?: string | null;
+            /**
+             * Unanswered
+             * @default false
+             */
+            unanswered: boolean;
+        };
         /** ApiFailure */
         ApiFailure: {
             /** At */
@@ -682,13 +771,46 @@ export interface components {
         };
         /**
          * ArtifactsView
-         * @description The session's study specs and bundle, plus its snapshot at each stage.
+         * @description The session's latest bundle, as YAML; None before any `write_bundle` call.
          */
         ArtifactsView: {
-            /** Artifacts */
-            artifacts: components["schemas"]["SessionArtifact"][];
-            /** Snapshots */
-            snapshots: components["schemas"]["StudySnapshot"][];
+            /** Bundle */
+            bundle: string | null;
+        };
+        /** AskCard */
+        AskCard: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "ask_card";
+            /** Call Id */
+            call_id: string;
+            /** Questions */
+            questions: components["schemas"]["AskQuestionView"][];
+        };
+        /** AskOptionView */
+        AskOptionView: {
+            /** Value */
+            value: string;
+            /** Label */
+            label: string;
+            /** Detail */
+            detail?: string | null;
+        };
+        /** AskQuestionView */
+        AskQuestionView: {
+            /** Id */
+            id: string;
+            /** Key */
+            key: string;
+            /** Prompt */
+            prompt: string;
+            /** Options */
+            options: components["schemas"]["AskOptionView"][];
+            /** Default */
+            default?: string | null;
+            answer?: components["schemas"]["AnswerView"] | null;
         };
         /**
          * AssistantContext
@@ -702,6 +824,16 @@ export interface components {
             message_id: string;
             /** Tool Calls */
             tool_calls?: components["schemas"]["AssistantToolCall"][];
+        };
+        /** AssistantText */
+        AssistantText: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "assistant_text";
+            /** Text */
+            text: string | null;
         };
         /**
          * AssistantToolCall
@@ -1058,6 +1190,24 @@ export interface components {
             /** Now Failing */
             now_failing: number;
         };
+        /** ChartCard */
+        ChartCard: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "chart_card";
+            /** Title */
+            title: string;
+            /** Form */
+            form: string;
+            /** Columns */
+            columns: string[];
+            /** Rows */
+            rows: unknown[][];
+            /** Total */
+            total: number;
+        };
         /**
          * ClientEnvironment
          * @description What the app's client saw when the report was sent.
@@ -1132,6 +1282,48 @@ export interface components {
             /** Untrusted Senders Week */
             untrusted_senders_week: number;
         };
+        /** Conversation */
+        Conversation: {
+            /** Session Id */
+            session_id: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "content" | "metadata";
+            /** Turns */
+            turns: components["schemas"]["ConversationTurn"][];
+        };
+        /** ConversationTurn */
+        ConversationTurn: {
+            /** Index */
+            index: number;
+            /** Trace Id */
+            trace_id: string;
+            /** Message Id */
+            message_id: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Model Calls */
+            model_calls: number;
+            /** Tool Calls */
+            tool_calls: number;
+            /** Tool Errors */
+            tool_errors: number;
+            /** Failed */
+            failed: boolean;
+            /** Prompt Kind */
+            prompt_kind: ("user" | "answers" | "event") | null;
+            /** Model */
+            model: string | null;
+            /** Items */
+            items: (components["schemas"]["UserText"] | components["schemas"]["AssistantText"] | components["schemas"]["ToolCall"] | components["schemas"]["ToolGroup"] | components["schemas"]["AskCard"] | components["schemas"]["Event"] | components["schemas"]["ChartCard"] | components["schemas"]["ReportRef"] | components["schemas"]["RunRef"] | components["schemas"]["TurnFailure"])[];
+        };
         /**
          * CostParts
          * @description An interview's cost by source; None where the source had no price.
@@ -1147,6 +1339,29 @@ export interface components {
             core_hours?: number | null;
             /** Unpriced */
             unpriced?: string[];
+        };
+        /** EvalVerdict */
+        EvalVerdict: {
+            /** Batch */
+            batch: string;
+            /** Interview */
+            interview: string;
+            /** Case */
+            case: string;
+            /** Passed */
+            passed: boolean | null;
+            /** Expectations */
+            expectations?: components["schemas"]["ExpectationResult"][];
+        };
+        /** Event */
+        Event: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "event";
+            /** Text */
+            text: string | null;
         };
         /**
          * Expect
@@ -1408,6 +1623,33 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * Label
+         * @description A reviewer's verdict on one session.
+         */
+        Label: {
+            /** Outcome */
+            outcome: string;
+            /** Outcome Confirmed */
+            outcome_confirmed: boolean;
+            /** Failure Modes */
+            failure_modes: string[];
+            /** Note */
+            note: string;
+            /** Labelled At */
+            labelled_at: string;
+        };
+        /** LabelIn */
+        LabelIn: {
+            /** Outcome */
+            outcome: string;
+            /** Outcome Confirmed */
+            outcome_confirmed: boolean;
+            /** Failure Modes */
+            failure_modes: string[];
+            /** Note */
+            note: string;
+        };
+        /**
          * LastAA
          * @description The newest finished A/A batch's split, shown beside the gate.
          */
@@ -1496,6 +1738,16 @@ export interface components {
             /** Instructions */
             instructions?: string | null;
         };
+        /** Outcome */
+        Outcome: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "finished" | "abandoned" | "errored" | "active" | "eval";
+            /** Label */
+            label: string;
+        };
         /** Overview */
         Overview: {
             /** Tiers */
@@ -1505,7 +1757,7 @@ export interface components {
             /** New Reports */
             new_reports: number;
             /** Unlabelled Reviews */
-            unlabelled_reviews: number | null;
+            unlabelled_reviews: number;
             /** Sources */
             sources: components["schemas"]["SourceHealth"][];
         };
@@ -1567,6 +1819,64 @@ export interface components {
             tools: string[];
             /** Text */
             text: string;
+        };
+        /** ReportRef */
+        ReportRef: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "report_ref";
+            /** Report Id */
+            report_id: string;
+            /** Name */
+            name?: string | null;
+        };
+        /** ReviewItem */
+        ReviewItem: {
+            row: components["schemas"]["SessionRow"];
+            /**
+             * Picked By
+             * @enum {string}
+             */
+            picked_by: "random" | "signal";
+            /** Labelled */
+            labelled: boolean;
+        };
+        /** ReviewQueue */
+        ReviewQueue: {
+            /** Week */
+            week: string;
+            /** Total */
+            total: number;
+            /** Labelled */
+            labelled: number;
+            /** Items */
+            items: components["schemas"]["ReviewItem"][];
+        };
+        /** RunRef */
+        RunRef: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "run_ref";
+            /** Run Id */
+            run_id: string;
+            /** Name */
+            name?: string | null;
+        };
+        /**
+         * RunRefView
+         * @description One run the session kicked off, from the conversation's run references.
+         */
+        RunRefView: {
+            /** Run Id */
+            run_id: string;
+            /** Name */
+            name: string | null;
+            /** Turn Index */
+            turn_index: number;
         };
         /** Schedule */
         Schedule: {
@@ -1670,101 +1980,118 @@ export interface components {
             seen: boolean;
         };
         /**
-         * SessionArtifact
-         * @description One of the session's named artifacts (`specs.yaml`, `bundle.yaml`).
+         * SessionDetail
+         * @description A session's row, record and review state, plus whether the composer may act.
          */
-        SessionArtifact: {
-            /** Name */
-            name: string;
-            /** Content */
-            content: string | null;
+        SessionDetail: {
+            row: components["schemas"]["SessionRow"];
+            record: components["schemas"]["SessionRecord"];
+            /** Can Act */
+            can_act: boolean;
+            /** In Queue */
+            in_queue: boolean;
+            label: components["schemas"]["Label"] | null;
         };
-        /**
-         * SessionFigure
-         * @description One chart a turn placed, as referenced from its message part.
-         */
-        SessionFigure: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "chart" | "chart-ref";
-            /** Title */
-            title: string;
+        /** SessionRecord */
+        SessionRecord: {
+            /** Session Id */
+            session_id: string;
+            /** Name */
+            name: string | null;
             /** Source */
             source: string;
-            /** Message Id */
-            message_id: string;
+            /** User Hash */
+            user_hash: string | null;
+            /** Project Hash */
+            project_hash: string | null;
+            /** Model */
+            model: string | null;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "content" | "metadata";
+            /** Stage */
+            stage: ("scoping" | "bundle" | "run" | "results") | null;
+            /** Turns */
+            turns: number;
+            /** Model Calls */
+            model_calls: number;
+            /** Tool Calls */
+            tool_calls: number;
+            /** Tool Errors */
+            tool_errors: number;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Cache Read Tokens */
+            cache_read_tokens: number;
+            /** Cache Write Tokens */
+            cache_write_tokens: number;
+            /** Cache Hit Rate */
+            cache_hit_rate: number | null;
+            /** Cost Eur */
+            cost_eur: number | null;
+            /** Duration S */
+            duration_s: number;
+            /**
+             * First Activity
+             * Format: date-time
+             */
+            first_activity: string;
+            /**
+             * Last Activity
+             * Format: date-time
+             */
+            last_activity: string;
+            /** Tile */
+            tile: string | null;
+            /** Answers */
+            answers: components["schemas"]["AnswerRecord"][];
+            /** Regenerates */
+            regenerates: number;
+            /** Reports */
+            reports: string[];
+            /** Runs */
+            runs: string[];
+            /** Signals */
+            signals: components["schemas"]["Signal"][];
+            /** Ending */
+            ending: ("report" | "run" | "errored") | null;
+            eval: components["schemas"]["EvalVerdict"] | null;
         };
         /**
          * SessionRow
-         * @description One row of the merged session list: app, span and eval-batch fields.
+         * @description One row of the session list, from the session's stored record.
          */
         SessionRow: {
             /** Id */
             id: string;
             /** Name */
             name: string | null;
-            /** Models */
-            models: string | null;
-            /** Project Id */
-            project_id: string | null;
-            /** Created At */
-            created_at: string | null;
-            /** Updated At */
-            updated_at: string | null;
-            /** Known To App */
-            known_to_app: boolean;
-            /** Owner Hash */
-            owner_hash?: string | null;
-            /** Project Hash */
-            project_hash?: string | null;
+            /** Source */
+            source: string;
+            /** User Hash */
+            user_hash: string | null;
+            /** Stage */
+            stage: ("scoping" | "bundle" | "run" | "results") | null;
+            outcome: components["schemas"]["Outcome"];
+            /** Signals */
+            signals: components["schemas"]["Signal"][];
             /** Turns */
             turns: number;
-            /** Input Tokens */
-            input_tokens: number;
-            /** Output Tokens */
-            output_tokens: number;
             /**
-             * Cache Read Tokens
-             * @default 0
+             * Last Activity
+             * Format: date-time
              */
-            cache_read_tokens: number;
-            /** Cache Hit Rate */
-            cache_hit_rate?: number | null;
-            /** Cost Eur */
-            cost_eur?: number | null;
-            /** Cost Per Turn */
-            cost_per_turn?: number | null;
-            /** Last Span At */
-            last_span_at: string | null;
-            /** Last Activity */
-            last_activity: string | null;
+            last_activity: string;
             /** Batch */
             batch: string | null;
             /** Interview */
             interview: string | null;
-            /** Status */
-            status: string | null;
-            /**
-             * Eval
-             * @default false
-             */
+            /** Eval */
             eval: boolean;
-        };
-        /**
-         * SessionRun
-         * @description One run a turn kicked off, as referenced from its message part.
-         */
-        SessionRun: {
-            /** Run Id */
-            run_id: string;
-            /** Name */
-            name: string;
-            /** Message Id */
-            message_id: string;
-            /** Status */
-            status: string | null;
         };
         /** Settings */
         Settings: {
@@ -1774,6 +2101,11 @@ export interface components {
             threshold?: number | null;
             /** Retention Days */
             retention_days?: number | null;
+            /**
+             * Idle Hours
+             * @default 24
+             */
+            idle_hours: number;
             /** Prices */
             prices?: {
                 [key: string]: components["schemas"]["ModelPrice"] | null;
@@ -1792,6 +2124,11 @@ export interface components {
             threshold?: number | null;
             /** Retention Days */
             retention_days?: number | null;
+            /**
+             * Idle Hours
+             * @default 24
+             */
+            idle_hours: number;
             /** Prices */
             prices?: {
                 [key: string]: components["schemas"]["ModelPrice"] | null;
@@ -1801,6 +2138,16 @@ export interface components {
                 [key: string]: string[];
             };
             last_aa?: components["schemas"]["LastAA"] | null;
+        };
+        /** Signal */
+        Signal: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "rephrase" | "regenerate" | "cancel" | "tool_error" | "report";
+            /** Count */
+            count: number;
         };
         /**
          * SimReplyRequest
@@ -1936,23 +2283,6 @@ export interface components {
             turns: number;
             cache: components["schemas"]["CacheStats"];
         };
-        /**
-         * StudySnapshot
-         * @description The session's `StudyView` at one stage, boiled down to what a reader needs.
-         */
-        StudySnapshot: {
-            /** Stage */
-            stage: string;
-            /** Review Findings */
-            review_findings?: string[];
-            /** Dry Run Ok */
-            dry_run_ok?: boolean | null;
-            /**
-             * Review Current
-             * @default false
-             */
-            review_current: boolean;
-        };
         /** TierDelta */
         TierDelta: {
             /** Tier */
@@ -2024,6 +2354,78 @@ export interface components {
              * @default 0
              */
             cache_write: number;
+        };
+        /** ToolCall */
+        ToolCall: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "tool_call";
+            /** Call Id */
+            call_id: string;
+            /** Span Id */
+            span_id: string | null;
+            /** Name */
+            name: string;
+            /** Arguments */
+            arguments?: unknown;
+            /** Result */
+            result?: unknown;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Failed
+             * @default false
+             */
+            failed: boolean;
+            /**
+             * Retry
+             * @default false
+             */
+            retry: boolean;
+            /** Children */
+            children?: (components["schemas"]["UserText"] | components["schemas"]["AssistantText"] | components["schemas"]["ToolCall"] | components["schemas"]["ToolGroup"] | components["schemas"]["AskCard"] | components["schemas"]["Event"] | components["schemas"]["ChartCard"] | components["schemas"]["ReportRef"] | components["schemas"]["RunRef"] | components["schemas"]["TurnFailure"])[];
+        };
+        /** ToolGroup */
+        ToolGroup: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "tool_group";
+            /** Name */
+            name: string;
+            /** Count */
+            count: number;
+            /** Total Ms */
+            total_ms: number;
+            /** Errors */
+            errors: number;
+            /** Calls */
+            calls: components["schemas"]["ToolCall"][];
+        };
+        /**
+         * ToolsetUse
+         * @description The tool-definitions set one model call carried, and whether it changed.
+         *
+         *     `previous_hash` is the set of the same agent's call before, None on its first.
+         */
+        ToolsetUse: {
+            /** Span Id */
+            span_id: string;
+            /** Turn Index */
+            turn_index: number;
+            /** Agent */
+            agent: string | null;
+            /** Hash */
+            hash: string | null;
+            /** Previous Hash */
+            previous_hash: string | null;
+            /** Changed */
+            changed: boolean;
         };
         /** TriageIn */
         TriageIn: {
@@ -2131,57 +2533,30 @@ export interface components {
             /** Cost Eur */
             cost_eur: number | null;
         };
-        /**
-         * Turn
-         * @description One assistant turn: the app's message row joined to its trace's `turn` span.
-         */
-        Turn: {
-            /** Session Id */
-            session_id: string;
-            /** Message Id */
-            message_id: string;
+        /** TurnFailure */
+        TurnFailure: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "turn_failure";
             /**
              * Kind
              * @enum {string}
              */
-            kind: "user" | "resume" | "unknown";
-            /** User Text */
-            user_text: string | null;
-            /** Assistant Text */
-            assistant_text: string | null;
-            /** Status */
-            status: string | null;
-            /** Created At */
-            created_at: string | null;
-            /** Trace Id */
-            trace_id: string | null;
-            /** Started At */
-            started_at: string | null;
-            /** Wall Ms */
-            wall_ms: number | null;
-            usage: components["schemas"]["TurnUsage"];
-            /** Tool Calls */
-            tool_calls: number;
-            /** Tool Names */
-            tool_names: string[];
-            /** Bundle Submitted */
-            bundle_submitted: boolean;
-            /** Error */
-            error: boolean;
+            kind: "budget" | "error";
+            /** Message */
+            message: string | null;
         };
-        /**
-         * TurnUsage
-         * @description Token usage summed across every `chat` span of a turn's trace.
-         */
-        TurnUsage: {
-            /** Input Tokens */
-            input_tokens: number;
-            /** Output Tokens */
-            output_tokens: number;
-            /** Cache Read Tokens */
-            cache_read_tokens: number;
-            /** Cache Write Tokens */
-            cache_write_tokens: number;
+        /** UserText */
+        UserText: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "user_text";
+            /** Text */
+            text: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2755,6 +3130,112 @@ export interface operations {
             };
         };
     };
+    get_review_api_review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewQueue"];
+                };
+            };
+        };
+    };
+    put_label_api_sessions__session_id__label_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabelIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Label"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_failure_modes_api_failure_modes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
+                };
+            };
+        };
+    };
+    get_persona_draft_api_sessions__session_id__persona_draft_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/yaml": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_feedback_api_feedback_post: {
         parameters: {
             query?: never;
@@ -3030,8 +3511,11 @@ export interface operations {
     get_sessions_api_sessions_get: {
         parameters: {
             query?: {
+                source?: string | null;
+                outcome?: string | null;
+                stage?: string | null;
+                signal?: string | null;
                 batch?: string | null;
-                status?: string | null;
             };
             header?: never;
             path?: never;
@@ -3092,7 +3576,7 @@ export interface operations {
             };
         };
     };
-    get_turns_api_sessions__session_id__turns_get: {
+    get_session_detail_api_sessions__session_id__get: {
         parameters: {
             query?: never;
             header?: never;
@@ -3109,7 +3593,164 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Turn"][];
+                    "application/json": components["schemas"]["SessionDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_conversation_api_sessions__session_id__conversation_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_artifacts_api_sessions__session_id__artifacts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactsView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_runs_api_sessions__session_id__runs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunRefView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_toolsets_api_sessions__session_id__toolsets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolsetUse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tool_definitions_api_tool_definitions__digest__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                digest: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
                 };
             };
             /** @description Validation Error */
@@ -3268,163 +3909,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PromptDiff"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_session_detail_api_sessions__session_id__get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionRow"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_session_messages_api_sessions__session_id__messages_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_session_artifacts_api_sessions__session_id__artifacts_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ArtifactsView"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_session_runs_api_sessions__session_id__runs_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionRun"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_session_figures_api_sessions__session_id__figures_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionFigure"][];
                 };
             };
             /** @description Validation Error */

@@ -1,0 +1,524 @@
+"""Generate the console's span fixtures from the app's own telemetry.
+
+Run as ``uv run python -m tests.support.console_spans``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import itertools
+import json
+import sys
+import uuid
+from dataclasses import asdict, replace
+from datetime import UTC, datetime
+from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+from unittest import mock
+
+from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.id_generator import IdGenerator
+from pydantic import TypeAdapter
+from pydantic_ai import Agent, ModelRetry, RunContext
+from pydantic_ai.exceptions import UsageLimitExceeded
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelResponse,
+    TextPart,
+    ToolCallPart,
+)
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.usage import UsageLimits
+
+from pypsa_app.backend.agent import ask_tools, calls, telemetry
+from pypsa_app.backend.schemas.charts import (
+    ChartDefinition,
+    ChartLint,
+    ChartRenderResponse,
+    Encoding,
+    TableData,
+)
+from pypsa_app.backend.schemas.directive import chart_directive, definition_payload
+from pypsa_app.backend.services.assistant import graph
+from pypsa_app.backend.services.assistant.results import AgentReportSaved
+from pypsa_app.backend.services.assistant.versions import render_answers
+from pypsa_app.backend.services.charts.sample import row_sample
+from pypsa_app.backend.services.study import asks
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+ROOT = Path(__file__).resolve().parents[2]
+CONSOLE = ROOT / "tools" / "console"
+FIXTURES = CONSOLE / "tests" / "fixtures"
+
+SESSION_ID = "5e5510a0-0000-4000-8000-000000000001"
+REPORT_SESSION_ID = "5e5510a0-0000-4000-8000-000000000002"
+METADATA_SESSION_ID = "5e5510a0-0000-4000-8000-000000000003"
+USER_ID = uuid.UUID("00000000-0000-4000-8000-0000000000a1")
+PROJECT_ID = uuid.UUID("00000000-0000-4000-8000-0000000000b1")
+SERVICE_NAME = "dev"
+INSTANCE_ID = "00000000-0000-4000-8000-0000000000c1"
+TOOL_CALL_LIMIT = 3
+REPORT_ID = uuid.UUID("c0de0000-0000-4000-8000-000000000001")
+INSTRUCTIONS = "You are the PyPSA assistant. Be terse."
+CHART_DEFINITION = {
+    "source": "statistics",
+    "form": "bar",
+    "query": {"metric": "optimal_capacity"},
+    "networks": ["networks/de-2030.nc"],
+}
+
+# (turn name -> fixed message id)
+MESSAGE_IDS = {
+    name: f"3e550000-0000-4000-8000-{index:012d}"
+    for index, name in enumerate(
+        [
+            "ask",
+            "answers",
+            "settle",
+            "event",
+            "chart",
+            "delegate",
+            "submit",
+            "budget",
+            "report",
+        ],
+        start=1,
+    )
+}
+
+# pydantic-ai stamps these with time-based uuids, counters keep reruns stable.
+_RANDOM_ID_ATTRS = ("gen_ai.agent.call.id", "gen_ai.conversation.id")
+
+Steps = list[list[Any]]
+
+
+class _CountingIds(IdGenerator):
+    """Sequential trace and span ids, shared by both levels and stable across runs."""
+
+    def __init__(self, start: int = 1) -> None:
+        self._traces = itertools.count(start)
+        self._spans = itertools.count(start)
+
+    def generate_span_id(self) -> int:
+        return next(self._spans)
+
+    def generate_trace_id(self) -> int:
+        return next(self._traces) << 64
+
+
+def _call(name: str, args: dict[str, Any], call_id: str) -> ToolCallPart:
+    return ToolCallPart(tool_name=name, args=args, tool_call_id=call_id)
+
+
+def _scripted(steps: Steps) -> FunctionModel:
+    """A model that answers its n-th request with the n-th list of parts."""
+    index = itertools.count()
+
+    def fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=steps[next(index)])
+
+    return FunctionModel(fn, model_name="scripted")
+
+
+def _questions() -> list[dict[str, Any]]:
+    return [
+        {
+            "kind": "choice",
+            "key": "scope",
+            "question": "Which region should the study cover?",
+            "options": [
+                {"value": "de", "label": "Germany", "default": True},
+                {"value": "eu", "label": "Europe", "detail": "Slower to solve"},
+            ],
+        },
+        {
+            "kind": "choice",
+            "key": "resolution",
+            "question": "Which time resolution?",
+            "options": [
+                {"value": "1h", "label": "Hourly"},
+                {"value": "3h", "label": "3-hourly", "default": True},
+            ],
+            "multiple": True,
+        },
+    ]
+
+
+def _report_saved(name: str) -> dict[str, Any]:
+    """What `create_report` and `save_report` return in the app."""
+    return AgentReportSaved(
+        report_id=REPORT_ID,
+        slug=name.lower(),
+        name=name,
+        updated_at=datetime(2026, 12, 18, tzinfo=UTC),
+    ).model_dump(mode="json")
+
+
+def _chart_result(chart_id: str | None, definition: dict[str, Any]) -> dict[str, Any]:
+    """What `charts_tools.create_chart` returns, built from the app's own models."""
+    chart: ChartDefinition = TypeAdapter(ChartDefinition).validate_python(definition)
+    rows: list[list[str | float | None]] = [[f"gen{i}", 100.0 + i] for i in range(12)]
+    rendered = ChartRenderResponse(
+        definition=chart,
+        data=TableData(
+            columns=["carrier", "value"], rows=rows, encoding=Encoding(x="carrier")
+        ),
+        unit="MW",
+        networks=[],
+        directive=chart_directive(chart),
+        title="Generation capacity",
+        lint=ChartLint(
+            x="carrier",
+            series=None,
+            series_count=0,
+            points=len(rows),
+            unit="MW",
+            notes=[],
+            facet=None,
+            panels=1,
+        ),
+    )
+    shown = rendered.model_dump(mode="json", include={"directive", "title", "lint"})
+    shown["lint"]["sample"] = row_sample(rendered.data)
+    return {
+        **shown,
+        "chart_id": chart_id,
+        "definition": definition_payload(chart),
+        "project_id": str(PROJECT_ID),
+    }
+
+
+def _build_agent(state: dict[str, Any]) -> Agent[Any, Any]:
+    """The assistant agent: the app's tool names and result shapes, stub bodies."""
+    agent: Agent[Any, Any] = Agent(
+        FunctionModel(lambda m, i: ModelResponse(parts=[]), model_name="unused"),
+        name="agent",
+        instructions=INSTRUCTIONS,
+        output_type=[str, ask_tools.ASK_OUTPUT],
+    )
+
+    @agent.tool_plain
+    def settle_spec(key: str, value: str) -> dict[str, Any]:
+        """Settle one spec key."""
+        if key == "carriers":
+            return {"error": "carriers: unknown carrier 'fusion'"}
+        return {"key": key, "value": value, "settled": True}
+
+    @agent.tool_plain
+    def write_bundle(name: str) -> dict[str, Any]:
+        """Write the study bundle."""
+        if not state.get("bundle_retried"):
+            state["bundle_retried"] = True
+            msg = "bundle is missing the solver options"
+            raise ModelRetry(msg)
+        return {"written": True, "name": name}
+
+    @agent.tool_plain
+    def submit_bundle() -> dict[str, Any]:
+        """Submit the written bundle as a run."""
+        return {"run_id": "7a110000-0000-4000-8000-000000000001", "name": "de-2030"}
+
+    @agent.tool
+    def create_chart(
+        ctx: RunContext[Any], definition: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Draw a chart."""
+        return _chart_result(ctx.tool_call_id, definition)
+
+    @agent.tool_plain
+    def create_report(name: str) -> dict[str, Any]:
+        """Create an empty report."""
+        return _report_saved(name)
+
+    @agent.tool_plain
+    def save_report(markdown: str, report: str) -> dict[str, Any]:
+        """Save a report's markdown."""
+        return _report_saved(report)
+
+    @agent.tool_plain
+    async def delegate(target: str, task: str) -> str:
+        """Hand a task to a sub-agent."""
+        sub = Agent(
+            _scripted([[TextPart("Capacity looks plausible; **no** red flags.")]]),
+            name=target,
+        )
+        with telemetry.role_span(f"node:{target}"):
+            result = await sub.run(task)
+        return result.output
+
+    return agent
+
+
+async def _no_profile(*_args: Any, **_kwargs: Any) -> None:
+    return None
+
+
+class _Session:
+    """One scripted session: its turns share the agent and the message history."""
+
+    def __init__(self, session_id: str) -> None:
+        self.session_id = session_id
+        self.agent = _build_agent({})
+        self.deps = SimpleNamespace(halt=None, skills=(), node_id=graph.CHAT)
+        self.history: list[ModelMessage] = []
+
+    async def turn(
+        self,
+        name: str,
+        prompt: str,
+        steps: Steps,
+        *,
+        kind: str = "user",
+        answers: list[dict[str, Any]] | None = None,
+        own_words: str = "",
+        limits: UsageLimits | None = None,
+    ) -> Any:
+        with telemetry.turn_span(
+            self.session_id,
+            MESSAGE_IDS[name],
+            USER_ID,
+            PROJECT_ID,
+            prompt_kind=kind,
+            answers=answers or [],
+            own_words=own_words,
+        ) as span:
+            # Driven like `ModelRunner.run`: the budget stop is caught inside the
+            # run, so only the turn span carries it.
+            async with self.agent.iter(
+                prompt,
+                deps=self.deps,
+                model=_scripted(steps),
+                message_history=self.history,
+                usage_limits=limits,
+            ) as run:
+                try:
+                    async for _node in run:
+                        pass
+                except UsageLimitExceeded:
+                    limit = limits.tool_calls_limit if limits else None
+                    telemetry.record_budget_stop(
+                        span, f"Tool-call budget of {limit} exhausted for this turn"
+                    )
+                    return None
+        result = run.result
+        assert result is not None
+        self.history = result.all_messages()
+        return result
+
+
+async def _run_session(session_id: str = SESSION_ID) -> None:
+    """Run the scripted session under the already configured telemetry."""
+    turn = _Session(session_id).turn
+    result = await turn(
+        "ask",
+        "Set up a Germany 2030 study.",
+        [
+            [
+                TextPart("Two quick questions before I settle the spec."),
+                _call("ask", {"questions": _questions()}, "call_ask"),
+            ]
+        ],
+    )
+    asked = result.output.questions
+    answer_parts = [
+        {
+            "question_id": asked[0].id,
+            "key": "scope",
+            "values": ["de"],
+            "other": False,
+        },
+        {
+            "question_id": asked[1].id,
+            "key": "resolution",
+            "values": ["1h", "every 2 hours"],
+            "other": True,
+        },
+    ]
+    own_words = "Use the 2013 weather year."
+    await turn(
+        "answers",
+        render_answers(answer_parts, own_words),
+        [[TextPart("Thanks. Scope is **Germany**, resolution every 2 hours.")]],
+        kind="answers",
+        answers=answer_parts,
+        own_words=own_words,
+    )
+    keys = ["scope", "resolution", "carriers", "year", "solver"]
+    await turn(
+        "settle",
+        "Settle the whole spec now.",
+        [
+            [
+                _call("settle_spec", {"key": key, "value": "x"}, f"call_settle_{key}")
+                for key in keys
+            ],
+            [TextPart("Settled four keys; `carriers` was rejected.")],
+        ],
+    )
+    await turn(
+        "event",
+        "Monitor fired: clone of the workflow finished.",
+        [[TextPart("The workflow clone is ready.")]],
+        kind="event",
+    )
+    await turn(
+        "chart",
+        "Plot the installed capacity.",
+        [
+            [_call("create_chart", {"definition": CHART_DEFINITION}, "call_chart")],
+            [TextPart("Coal and gas lead the installed capacity.")],
+        ],
+    )
+    await turn(
+        "delegate",
+        "Have the analyst sanity-check the capacities.",
+        [
+            [
+                _call(
+                    "delegate",
+                    {"target": "analyst", "task": "Check the capacities."},
+                    "call_delegate",
+                )
+            ],
+            [TextPart("The analyst found nothing wrong.")],
+        ],
+    )
+    await turn(
+        "submit",
+        "Write the bundle and submit it.",
+        [
+            [_call("write_bundle", {"name": "de-2030"}, "call_write_1")],
+            [_call("write_bundle", {"name": "de-2030"}, "call_write_2")],
+            [_call("submit_bundle", {}, "call_submit")],
+            [TextPart("Submitted run `de-2030`.")],
+        ],
+    )
+    await turn(
+        "budget",
+        "Re-check every spec key once more.",
+        [
+            [_call("settle_spec", {"key": "a", "value": "x"}, "call_b1")],
+            [_call("settle_spec", {"key": "b", "value": "x"}, "call_b2")],
+            [_call("settle_spec", {"key": "c", "value": "x"}, "call_b3")],
+            [_call("settle_spec", {"key": "d", "value": "x"}, "call_b4")],
+            [TextPart("unreachable")],
+        ],
+        limits=UsageLimits(tool_calls_limit=TOOL_CALL_LIMIT),
+    )
+
+
+async def _run_report_session() -> None:
+    """A second session that saves a report, the ending the main one never reaches."""
+    await _Session(REPORT_SESSION_ID).turn(
+        "report",
+        "Write up the installed capacity in a report.",
+        [
+            [_call("create_report", {"name": "Capacity"}, "call_create_report")],
+            [
+                _call(
+                    "save_report",
+                    {"markdown": "# Capacity\n\n- coal\n- gas", "report": "Capacity"},
+                    "call_save_report",
+                )
+            ],
+            [TextPart("The capacity report is saved.")],
+        ],
+    )
+
+
+def _fake_hash(value: uuid.UUID) -> str:
+    return hashlib.sha256(str(value).encode()).hexdigest()[:32]
+
+
+def _ids() -> Any:
+    counter = itertools.count(1)
+    return lambda: uuid.UUID(int=next(counter), version=4)
+
+
+def _collect(
+    level: telemetry.Level,
+    session: Callable[[], Awaitable[None]] = _run_session,
+    first_id: int = 1,
+) -> list[dict[str, Any]]:
+    """Run `session` at `level`, returning the spans as ingested rows.
+
+    `first_id` starts the trace, span and stable ids, so sessions that share a
+    store never collide.
+    """
+    sys.path.insert(0, str(CONSOLE))
+    from console.ingest.otlp import decode_traces
+
+    exporter = InMemorySpanExporter()
+    telemetry.reset()
+    env = {"OTEL_SERVICE_NAME": SERVICE_NAME}
+    with (
+        mock.patch.dict("os.environ", env),
+        mock.patch.object(
+            telemetry,
+            "TracerProvider",
+            partial(TracerProvider, id_generator=_CountingIds(first_id)),
+        ),
+        mock.patch.object(telemetry, "hash_id", _fake_hash),
+        mock.patch.object(calls, "call", _no_profile),
+        mock.patch.object(asks, "uuid4", _ids()),
+    ):
+        provider = telemetry.configure(exporter=exporter, level=level)
+        assert provider is not None
+        try:
+            asyncio.run(session())
+            provider.force_flush()
+        finally:
+            telemetry.reset()
+    spans = exporter.get_finished_spans()
+    records = decode_traces(encode_spans(spans).SerializeToString())
+    turns = {
+        r.trace_id: r.attributes for r in records if r.name == telemetry.TURN_SPAN_NAME
+    }
+    rows = []
+    stable: dict[str, str] = {}
+    for record in sorted(records, key=lambda r: (r.start_ns, r.span_id)):
+        owner = turns[record.trace_id]
+        for key in _RANDOM_ID_ATTRS:
+            if key in record.attributes:
+                value = record.attributes[key]
+                stable.setdefault(
+                    value, str(uuid.UUID(int=len(stable) + first_id, version=4))
+                )
+                record.attributes[key] = stable[value]
+        rows.append(
+            asdict(
+                replace(
+                    record,
+                    resource={**record.resource, "service.instance.id": INSTANCE_ID},
+                    session_id=owner[telemetry.ATTR_SESSION_ID],
+                    message_id=owner[telemetry.ATTR_MESSAGE_ID],
+                )
+            )
+        )
+    return rows
+
+
+def main() -> None:
+    FIXTURES.mkdir(parents=True, exist_ok=True)
+    for name, rows in (
+        ("session_content", _collect("content")),
+        (
+            "session_metadata",
+            _collect("metadata", partial(_run_session, METADATA_SESSION_ID), 500),
+        ),
+        ("session_report", _collect("content", _run_report_session, 1000)),
+    ):
+        path = FIXTURES / f"{name}.json"
+        path.write_text(json.dumps(rows, indent=1, sort_keys=True) + "\n")
+        print(f"{path.relative_to(ROOT)}: {len(rows)} spans")
+
+
+if __name__ == "__main__":
+    main()

@@ -9,9 +9,10 @@ every row still unattributed for that trace).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -47,6 +48,18 @@ class SpanRecord:
 TURN_SPAN_NAME = "turn"
 ATTR_SESSION_ID = "pypsa_app.session_id"
 ATTR_MESSAGE_ID = "pypsa_app.message_id"
+TOOL_DEFINITIONS_ATTR = "gen_ai.tool.definitions"
+TOOL_DEFINITIONS_HASH_ATTR = "pypsa_console.tool_definitions_hash"
+REQUEST_PARAMETERS_ATTR = "model_request_parameters"
+_REQUEST_TOOL_KEYS = ("function_tools", "output_tools")
+_HASH_REF = "$tool_definitions_hash"
+_MODEL_ATTR = "gen_ai.request.model"
+# Matches the `spans_session_model` expression index (migration 6) word for word,
+# so the planner reads the models off the index without parsing any span's JSON.
+SESSION_MODELS_SQL = (
+    "SELECT DISTINCT json_extract(attributes, '$.\"gen_ai.request.model\"') AS model "
+    "FROM spans WHERE session_id IS NOT NULL"
+)
 
 _COLUMNS = (
     "span_id, trace_id, parent_span_id, name, kind, status_code, status_message, "
@@ -99,6 +112,57 @@ def _row_to_record(row: sqlite3.Row) -> SpanRecord:
         session_id=row["session_id"],
         message_id=row["message_id"],
     )
+
+
+def _store_definitions(conn: sqlite3.Connection, text: str, now_ns: int) -> str:
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    conn.execute(
+        "INSERT OR IGNORE INTO tool_definitions (hash, definitions, first_seen_ns) "
+        "VALUES (?, ?, ?)",
+        (digest, text, now_ns),
+    )
+    return digest
+
+
+def _request_parameters(attributes: dict[str, Any]) -> dict[str, Any] | None:
+    """Return `model_request_parameters` as a dict, None when absent or not one."""
+    value = attributes.get(REQUEST_PARAMETERS_ATTR)
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def dedupe_tool_definitions(
+    conn: sqlite3.Connection, attributes: dict[str, Any], now_ns: int
+) -> dict[str, Any]:
+    """Swap each copy of the tool set for its sha256 hash, storing it once.
+
+    pydantic-ai sends the set as `gen_ai.tool.definitions` and again as the
+    tool lists inside `model_request_parameters`; each list keeps its place there
+    as a `{"$tool_definitions_hash": ...}` reference.
+    """
+    rest = dict(attributes)
+    if TOOL_DEFINITIONS_ATTR in rest:
+        value = rest.pop(TOOL_DEFINITIONS_ATTR)
+        text = value if isinstance(value, str) else json.dumps(value)
+        rest[TOOL_DEFINITIONS_HASH_ATTR] = _store_definitions(conn, text, now_ns)
+    parameters = _request_parameters(rest)
+    if parameters is None:
+        return rest
+    changed = False
+    for key in _REQUEST_TOOL_KEYS:
+        tools = parameters.get(key)
+        if isinstance(tools, list) and tools:
+            text = json.dumps(tools, separators=(",", ":"))
+            parameters[key] = {_HASH_REF: _store_definitions(conn, text, now_ns)}
+            changed = True
+    if changed:
+        rest[REQUEST_PARAMETERS_ATTR] = json.dumps(parameters, separators=(",", ":"))
+    return rest
 
 
 class SpanStore:
@@ -154,6 +218,7 @@ class SpanStore:
         new_span_ids: set[str] = set()
         received_ns = time.time_ns()
         for span in spans:
+            attributes = dedupe_tool_definitions(conn, span.attributes, received_ns)
             cursor = conn.execute(
                 _INSERT_SQL,
                 (
@@ -166,7 +231,7 @@ class SpanStore:
                     span.status_message,
                     span.start_ns,
                     span.end_ns,
-                    json.dumps(span.attributes),
+                    json.dumps(attributes),
                     json.dumps(span.resource),
                     span.scope,
                     received_ns,
@@ -233,6 +298,63 @@ class SpanStore:
             ).fetchall()
         return [_row_to_record(row) for row in rows]
 
+    def spans_for_session(self, session_id: str) -> list[SpanRecord]:
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_COLUMNS} FROM spans "  # noqa: S608
+                "WHERE session_id = ? ORDER BY start_ns",
+                (session_id,),
+            ).fetchall()
+        return [_row_to_record(row) for row in rows]
+
+    def session_signature(self, session_id: str) -> tuple[int, int]:
+        """Return the session's span count and latest end, to spot a change."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*), COALESCE(MAX(end_ns), 0) FROM spans "
+                "WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return (row[0], row[1])
+
+    def tool_definitions(self, hash: str) -> list[dict[str, Any]] | None:  # noqa: A002
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT definitions FROM tool_definitions WHERE hash = ?", (hash,)
+            ).fetchone()
+        return None if row is None else json.loads(row["definitions"])
+
+    def with_tool_definitions(self, span: SpanRecord) -> SpanRecord:
+        """`span` with each tool definitions hash swapped back for the definitions."""
+        attributes = dict(span.attributes)
+        changed = False
+        digest = attributes.pop(TOOL_DEFINITIONS_HASH_ATTR, None)
+        if digest is not None:
+            attributes[TOOL_DEFINITIONS_ATTR] = self._stored_definitions(digest)
+            changed = True
+        parameters = _request_parameters(attributes)
+        if parameters is not None:
+            refs = {
+                key: ref[_HASH_REF]
+                for key in _REQUEST_TOOL_KEYS
+                if isinstance(ref := parameters.get(key), dict) and _HASH_REF in ref
+            }
+            for key, ref in refs.items():
+                parameters[key] = self._stored_definitions(ref)
+            if refs:
+                attributes[REQUEST_PARAMETERS_ATTR] = json.dumps(
+                    parameters, separators=(",", ":")
+                )
+                changed = True
+        return replace(span, attributes=attributes) if changed else span
+
+    def _stored_definitions(self, digest: str) -> list[dict[str, Any]]:
+        definitions = self.tool_definitions(digest)
+        if definitions is None:
+            msg = f"no tool definitions stored for hash {digest}"
+            raise LookupError(msg)
+        return definitions
+
     def span(self, span_id: str) -> SpanRecord | None:
         with self._lock:
             row = self._conn.execute(_SELECT_BY_SPAN_SQL, (span_id,)).fetchone()
@@ -257,6 +379,12 @@ class SpanStore:
                 "SELECT DISTINCT session_id FROM spans WHERE session_id IS NOT NULL"
             ).fetchall()
         return [row["session_id"] for row in rows]
+
+    def session_models(self) -> tuple[str, ...]:
+        """Every model a stored session's spans request, sorted."""
+        with self._lock:
+            rows = self._conn.execute(SESSION_MODELS_SQL).fetchall()
+        return tuple(sorted(row["model"] for row in rows if row["model"]))
 
     def has_session(self, session_id: str) -> bool:
         """Return True when any span of `session_id` is stored."""

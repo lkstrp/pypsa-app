@@ -163,16 +163,7 @@ export function OverviewPage() {
           )}
         </Section>
         <Section title="Sessions to review">
-          {data.unlabelled_reviews === null ? (
-            <p className="text-sm text-muted-foreground">
-              The review queue arrives with Sessions.{" "}
-              <Link to="/sessions" className="underline underline-offset-2">
-                Open Sessions
-              </Link>
-            </p>
-          ) : (
-            <p className="text-sm">{data.unlabelled_reviews}</p>
-          )}
+          <p className="text-sm">{data.unlabelled_reviews}</p>
         </Section>
         <Section title="New reports">
           <Link to="/inbox" className="text-sm underline underline-offset-2">

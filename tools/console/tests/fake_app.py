@@ -420,7 +420,8 @@ class FakeApp:
             if method == "POST":
                 return self._create_session(request)
             if method == "GET":
-                return self._list_sessions()
+                # The console no longer lists the app's sessions, so fail loudly.
+                return httpx.Response(500, json={"detail": "session list unused"})
         if method == "POST" and (match := _MESSAGES.match(path)):
             return self._post_message(UUID(match.group("sid")), request)
         if method == "POST" and (match := _FORK.match(path)):
@@ -638,14 +639,6 @@ class FakeApp:
                 "message_id": None,
             },
         )
-
-    def _list_sessions(self) -> httpx.Response:
-        keys = ("id", "name", "project_id", "node_models", "updated_at")
-        rows = [
-            {key: record[key] for key in keys}
-            for record in self.session_records.values()
-        ]
-        return httpx.Response(200, json=rows)
 
     def add_foreign_session(
         self, name: str = "someone else's", project_id: UUID | None = None

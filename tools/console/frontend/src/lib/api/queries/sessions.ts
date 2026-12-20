@@ -7,15 +7,11 @@ import { useNavigate } from "react-router"
 import { api, unwrap, type NewSessionRequest } from "@/lib/api/client"
 import { keys, type SessionFilters } from "./keys"
 
+/** The session list, filtered server-side by the record's source, outcome, stage, signal and batch. */
 export function useSessions(filters: SessionFilters = {}) {
   return useQuery({
     queryKey: keys.sessions(filters),
-    queryFn: async () =>
-      unwrap(
-        await api.GET("/api/sessions", {
-          params: { query: { batch: filters.batch, status: filters.status } },
-        }),
-      ),
+    queryFn: async () => unwrap(await api.GET("/api/sessions", { params: { query: filters } })),
   })
 }
 

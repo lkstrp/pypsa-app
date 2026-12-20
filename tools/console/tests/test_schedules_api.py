@@ -22,6 +22,8 @@ from console.evals.report import BatchManifest
 from console.store.batches import BatchStore
 from console.store.db import open_db
 from console.store.schedules import ScheduleStore, Settings
+from console.store.sessions import SessionStore
+from console.store.spans import SpanStore
 from tests.helpers.batch_fakes import FakeStarter, VersionClient, settle
 
 if TYPE_CHECKING:
@@ -32,9 +34,14 @@ BODY: dict[str, Any] = {"name": "mine", "schedule": "0 4 * * *", "tier": "regres
 
 class Harness:
     def __init__(
-        self, http: httpx.AsyncClient, starter: FakeStarter, config: ConsoleConfig
+        self,
+        http: httpx.AsyncClient,
+        starter: FakeStarter,
+        config: ConsoleConfig,
+        sessions: SessionStore,
     ) -> None:
         self.http = http
+        self.sessions = sessions
         self.starter = starter
         self.config = config
 
@@ -45,19 +52,22 @@ async def h(tmp_path: Path) -> AsyncIterator[Harness]:
     db = open_db(Path(":memory:"))
     batches = BatchStore(db)
     schedules = ScheduleStore(db)
+    sessions = SessionStore(db)
     starter = FakeStarter()
     client = VersionClient({"version": "1.0+gabc", "node_models": {"chat": "m"}})
     app = create_app(
         config,
+        store=SpanStore(db),
         batches=batches,
         schedules=schedules,
+        sessions=sessions,
         client=client,
         starter=starter,
     )
     worker = asyncio.create_task(app.state.runner.work_forever())
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://t") as http:
-        yield Harness(http, starter, config)
+        yield Harness(http, starter, config, sessions)
     worker.cancel()
     await asyncio.gather(worker, return_exceptions=True)
     db.close()
@@ -179,6 +189,22 @@ async def test_settings_round_trip(h: Harness) -> None:
     assert put.json()["k"] == 3
     assert put.json()["retention_days"] == 30
     assert put.json()["prices"] == {"sim-m": rate, "judge-m": rate}
+
+
+async def test_a_settings_write_marks_every_session_record_stale(h: Harness) -> None:
+    h.sessions.put_record("s1", "{}")
+    assert h.sessions.record("s1") == ("{}", False)
+    put = await h.http.put("/api/settings", json={"prices": {}})
+    assert put.status_code == 200
+    assert h.sessions.record("s1") == ("{}", True)
+
+
+async def test_idle_hours_round_trips_through_settings(h: Harness) -> None:
+    assert (await h.http.get("/api/settings")).json()["idle_hours"] == 24
+    put = await h.http.put("/api/settings", json={"idle_hours": 6, "prices": {}})
+    assert put.status_code == 200
+    assert put.json()["idle_hours"] == 6
+    assert (await h.http.get("/api/settings")).json()["idle_hours"] == 6
 
 
 async def test_retention_defaults_to_keeping_everything_and_rejects_zero(

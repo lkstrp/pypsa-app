@@ -1,95 +1,49 @@
-/**
- * The session page's Runs & figures tab, showing the turns' run refs as a
- * status table (a run's message link selects that turn, back on the page's
- * shared `selectedTurn` state) and the charts they placed as a title-and-source grid.
- */
-import { Badge } from "@/components/ui/badge"
+/** The session page's Runs tab, a table of the runs the session's turns started. */
 import { ErrorState } from "@/components/states"
-import type { SessionFigure, SessionRun } from "@/lib/api/client"
-import { useFigures, useRuns } from "@/lib/api/queries"
+import { useRuns } from "@/lib/api/queries"
 
 interface RunsTabProps {
   sessionId: string
-  onSelectTurn: (messageId: string) => void
-}
-
-/** One vocabulary for run state, mirroring the app frontend's `RUN_STATUS_LABEL`. */
-const RUN_STATUS_LABEL: Record<string, string> = {
-  QUEUED: "Queued",
-  RUNNING: "Running",
-  COMPLETED: "Completed",
-  FAILED: "Failed",
-  CANCELLED: "Cancelled",
-  CRASHED: "Error",
-}
-
-/** `status` is null when the app's run detail was unavailable. */
-function runStatusLabel(status: string | null): string {
-  if (status === null) return "Unknown"
-  return RUN_STATUS_LABEL[status] ?? status
-}
-
-function FigureTile({ figure }: { figure: SessionFigure }) {
-  return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-border p-2">
-      <span className="text-sm font-medium">{figure.title}</span>
-      <span className="font-mono text-xs text-muted-foreground">
-        {figure.kind}: {figure.source}
-      </span>
-    </div>
-  )
+  onSelectTurn: (index: number) => void
 }
 
 export function RunsTab({ sessionId, onSelectTurn }: RunsTabProps) {
-  const { data: runs, error: runsError, refetch: refetchRuns } = useRuns(sessionId)
-  const { data: figures, error: figuresError, refetch: refetchFigures } = useFigures(sessionId)
+  const { data: runs, error, refetch } = useRuns(sessionId)
 
-  if (runsError && !runs) return <ErrorState error={runsError} refetch={refetchRuns} />
+  if (error && !runs) return <ErrorState error={error} refetch={refetch} />
+  if (!runs) return <p className="p-4 text-sm text-muted-foreground">Loading runs…</p>
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto p-4">
-      {!runs || runs.length === 0 ? (
+      {runs.length === 0 ? (
         <p className="text-sm text-muted-foreground">No runs yet.</p>
       ) : (
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border text-left text-xs text-muted-foreground">
               <th className="pb-2 font-medium">Name</th>
-              <th className="pb-2 font-medium">Status</th>
+              <th className="pb-2 font-medium">Run</th>
               <th className="pb-2 font-medium">Turn</th>
             </tr>
           </thead>
           <tbody>
-            {runs.map((run: SessionRun) => (
+            {runs.map((run) => (
               <tr key={run.run_id} className="border-b border-border">
-                <td className="py-1.5">{run.name}</td>
-                <td className="py-1.5">
-                  <Badge variant="outline">{runStatusLabel(run.status)}</Badge>
-                </td>
+                <td className="py-1.5">{run.name ?? run.run_id}</td>
+                <td className="py-1.5 font-mono text-xs text-muted-foreground">{run.run_id}</td>
                 <td className="py-1.5">
                   <button
                     type="button"
-                    onClick={() => onSelectTurn(run.message_id)}
+                    onClick={() => onSelectTurn(run.turn_index)}
                     className="text-sm underline underline-offset-2 hover:text-foreground"
                   >
-                    view turn
+                    view turn {run.turn_index + 1}
                   </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-      )}
-      {figuresError && !figures ? (
-        <ErrorState error={figuresError} refetch={refetchFigures} />
-      ) : !figures || figures.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No charts yet.</p>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {figures.map((figure, i) => (
-            <FigureTile key={`${figure.message_id}-${figure.kind}-${figure.source}-${i}`} figure={figure} />
-          ))}
-        </div>
       )}
     </div>
   )

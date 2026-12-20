@@ -1,80 +1,77 @@
-/**
- * The Sessions page, the console's session list, filterable by batch and
- * status through URL search params, with the Start session entry point.
- */
+/** The Sessions page, the session list with each session's record, filtered through the URL. */
 import { useMemo, useState } from "react"
 import { Plus } from "lucide-react"
-import { useNavigate, useSearchParams } from "react-router"
+import { useSearchParams } from "react-router"
 import { Header } from "@/components/shell/Header"
 import { PageHeader } from "@/components/shell/PageHeader"
 import { ErrorState, LoadingState } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import type { SessionRow } from "@/lib/api/client"
 import { useSessions } from "@/lib/api/queries"
 import { NewSessionDialog } from "./NewSessionDialog"
+import { SessionTable } from "./SessionTable"
 
 const ALL = "__all__"
-const OWNER_PREFIX_LENGTH = 8
 
-/** "1500" -> "1.5k", "2500000" -> "2.5M". Below 1000 renders as-is. */
-function compact(n: number): string {
-  const abs = Math.abs(n)
-  const trim = (s: string) => s.replace(/\.0$/, "")
-  if (abs >= 1_000_000) return `${trim((n / 1_000_000).toFixed(1))}M`
-  if (abs >= 1_000) return `${trim((n / 1_000).toFixed(1))}k`
-  return String(n)
+type FilterKey = "source" | "outcome" | "stage" | "signal"
+
+const OUTCOMES = ["finished", "abandoned", "errored", "active", "eval"]
+const STAGES = ["scoping", "bundle", "run", "results"]
+const SIGNALS = ["rephrase", "regenerate", "cancel", "tool_error", "report"]
+
+/** Distinct, sorted sources across an unfiltered row set, so choosing one filter never shrinks the source list. */
+function sourcesOf(rows: { source: string }[] | undefined): string[] {
+  return Array.from(new Set((rows ?? []).map((row) => row.source))).sort()
 }
 
-const RELATIVE_UNITS: [label: string, seconds: number][] = [
-  ["y", 365 * 24 * 3600],
-  ["mo", 30 * 24 * 3600],
-  ["d", 24 * 3600],
-  ["h", 3600],
-  ["m", 60],
-]
-
-/** "3d ago", "just now" under a minute. A missing or unparsable timestamp is "–". */
-function relative(iso: string | null): string {
-  if (!iso) return "–"
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return "–"
-  const seconds = (Date.now() - date.getTime()) / 1000
-  if (seconds < 45) return "just now"
-  for (const [label, size] of RELATIVE_UNITS) {
-    if (seconds >= size) return `${Math.floor(seconds / size)}${label} ago`
-  }
-  return "just now"
-}
-
-/** Distinct, sorted non-null values of one field across an unfiltered row set. */
-function distinctValues(rows: SessionRow[] | undefined, field: "batch" | "status"): string[] {
-  const values = new Set<string>()
-  for (const row of rows ?? []) {
-    const value = row[field]
-    if (value) values.add(value)
-  }
-  return Array.from(values).sort()
+function FilterSelect({
+  label,
+  allLabel,
+  value,
+  options,
+  onChange,
+}: {
+  label: string
+  allLabel: string
+  value: string | undefined
+  options: string[]
+  onChange: (value: string) => void
+}) {
+  const items = [{ value: ALL, label: allLabel }, ...options.map((o) => ({ value: o, label: o }))]
+  // A param the list does not offer (a stale link) still shows as the selection.
+  if (value && !options.includes(value)) items.push({ value, label: value })
+  return (
+    <Select value={value ?? ALL} onValueChange={(v) => v && onChange(v)} items={items}>
+      <SelectTrigger aria-label={label} size="sm">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {items.map((item) => (
+          <SelectItem key={item.value} value={item.value}>
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
 }
 
 export function SessionsPage() {
-  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const [newSessionOpen, setNewSessionOpen] = useState(false)
 
+  const source = searchParams.get("source") ?? undefined
+  const outcome = searchParams.get("outcome") ?? undefined
+  const stage = searchParams.get("stage") ?? undefined
+  const signal = searchParams.get("signal") ?? undefined
   const batch = searchParams.get("batch") ?? undefined
-  const status = searchParams.get("status") ?? undefined
 
-  // The unfiltered list backs the filter Selects' option lists, so choosing one
-  // filter never shrinks what the other offers.
   const { data: allSessions } = useSessions()
-  const { data: sessions, isPending, isError, error, refetch } = useSessions({ batch, status })
+  const { data: sessions, isPending, isError, error, refetch } = useSessions({ source, outcome, stage, signal, batch })
+  const sourceOptions = useMemo(() => sourcesOf(allSessions), [allSessions])
 
-  const batchOptions = useMemo(() => distinctValues(allSessions, "batch"), [allSessions])
-  const statusOptions = useMemo(() => distinctValues(allSessions, "status"), [allSessions])
-
-  const setFilter = (key: "batch" | "status", value: string) => {
+  const setFilter = (key: FilterKey, value: string) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev)
       if (value === ALL) next.delete(key)
@@ -83,46 +80,25 @@ export function SessionsPage() {
     })
   }
 
-  const batchItems = [{ value: ALL, label: "All batches" }, ...batchOptions.map((b) => ({ value: b, label: b }))]
-  const statusItems = [
-    { value: ALL, label: "All statuses" },
-    ...statusOptions.map((s) => ({ value: s, label: s })),
-  ]
-
   return (
     <div className="flex h-full flex-col">
       <Header />
       <PageHeader title="Sessions">
         <Button size="sm" onClick={() => setNewSessionOpen(true)}>
           <Plus className="size-4" />
-          Start session
+          New session
         </Button>
       </PageHeader>
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <Select value={batch ?? ALL} onValueChange={(v) => v && setFilter("batch", v)} items={batchItems}>
-          <SelectTrigger aria-label="Batch" size="sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {batchItems.map((item) => (
-              <SelectItem key={item.value} value={item.value} className={item.value === ALL ? "" : "font-mono"}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={status ?? ALL} onValueChange={(v) => v && setFilter("status", v)} items={statusItems}>
-          <SelectTrigger aria-label="Status" size="sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {statusItems.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+        <FilterSelect label="Source" allLabel="All sources" value={source} options={sourceOptions} onChange={(v) => setFilter("source", v)} />
+        <FilterSelect label="Outcome" allLabel="All outcomes" value={outcome} options={OUTCOMES} onChange={(v) => setFilter("outcome", v)} />
+        <FilterSelect label="Stage" allLabel="All stages" value={stage} options={STAGES} onChange={(v) => setFilter("stage", v)} />
+        <FilterSelect label="Signal" allLabel="All signals" value={signal} options={SIGNALS} onChange={(v) => setFilter("signal", v)} />
+        {batch && (
+          <Badge variant="outline" className="font-mono">
+            batch {batch}
+          </Badge>
+        )}
         <Badge variant="outline" className="ml-auto">
           {sessions?.length ?? 0} session{sessions?.length === 1 ? "" : "s"}
         </Badge>
@@ -133,48 +109,11 @@ export function SessionsPage() {
         ) : isPending ? (
           <LoadingState label="Loading sessions…" />
         ) : sessions && sessions.length > 0 ? (
-          <table className="w-full text-sm whitespace-nowrap">
-            <thead className="sticky top-0 bg-canvas text-xs text-muted-foreground">
-              <tr className="border-b border-border">
-                <th className="px-3 py-2 text-left font-medium">Session</th>
-                <th className="px-3 py-2 text-left font-medium">Status</th>
-                <th className="px-3 py-2 text-left font-medium">Owner</th>
-                <th className="px-3 py-2 text-left font-medium">Model</th>
-                <th className="px-3 py-2 text-right font-medium">Turns</th>
-                <th className="px-3 py-2 text-right font-medium">Tokens in/out</th>
-                <th className="px-3 py-2 text-left font-medium">Last activity</th>
-                <th className="px-3 py-2 text-left font-medium">Batch</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((session) => (
-                <tr
-                  key={session.id}
-                  className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/50"
-                  onClick={() => navigate(`/sessions/${encodeURIComponent(session.id)}`)}
-                >
-                  <td className="px-3 py-2">
-                    {session.name ?? <span className="font-mono text-xs">{session.id}</span>}
-                  </td>
-                  <td className="px-3 py-2">
-                    {session.status ?? <span className="text-muted-foreground">ad hoc</span>}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-xs" title={session.owner_hash ?? undefined}>
-                    {session.owner_hash ? session.owner_hash.slice(0, OWNER_PREFIX_LENGTH) : "–"}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-xs">{session.models ?? "–"}</td>
-                  <td className="px-3 py-2 text-right">{session.turns}</td>
-                  <td className="px-3 py-2 text-right font-mono text-xs">
-                    {compact(session.input_tokens)}/{compact(session.output_tokens)}
-                  </td>
-                  <td className="px-3 py-2 text-muted-foreground">{relative(session.last_activity)}</td>
-                  <td className="px-3 py-2 font-mono text-xs">{session.batch ?? "–"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <SessionTable rows={sessions} />
         ) : (
-          <p className="p-4 text-sm text-muted-foreground">No sessions yet.</p>
+          <p className="p-4 text-sm text-muted-foreground">
+            {source || outcome || stage || signal || batch ? "No sessions match these filters." : "No sessions yet."}
+          </p>
         )}
       </div>
       <NewSessionDialog open={newSessionOpen} onOpenChange={setNewSessionOpen} />

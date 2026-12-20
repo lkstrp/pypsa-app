@@ -23,6 +23,7 @@ from console.api.live import SpanBroker
 from console.api.overview_routes import router as overview_router
 from console.api.results_cache import ResultsCache
 from console.api.results_routes import router as results_router
+from console.api.review_routes import router as review_router
 from console.api.runner import BatchRunner, Starter, SubprocessStarter
 from console.api.schedule_routes import router as schedule_router
 from console.api.sweep import sweep_forever
@@ -34,6 +35,7 @@ from console.store.batches import BatchStore
 from console.store.db import open_db
 from console.store.feedback import FeedbackStore
 from console.store.schedules import ScheduleStore
+from console.store.sessions import SessionStore
 from console.store.spans import SpanStore
 
 if TYPE_CHECKING:
@@ -101,6 +103,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
     batches: BatchStore | None = None,
     schedules: ScheduleStore | None = None,
     feedback: FeedbackStore | None = None,
+    sessions: SessionStore | None = None,
     starter: Starter | None = None,
     db: Database | None = None,
 ) -> FastAPI:
@@ -118,7 +121,10 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
     owns_batches = batches is None
     owns_schedules = schedules is None
     owns_feedback = feedback is None
-    needs_db = owns_store or owns_batches or owns_schedules or owns_feedback
+    owns_sessions = sessions is None
+    needs_db = (
+        owns_store or owns_batches or owns_schedules or owns_feedback or owns_sessions
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:  # noqa: PLR0912
@@ -135,6 +141,10 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
                 app.state.schedules = ScheduleStore(shared)
             if owns_feedback:
                 app.state.feedback = FeedbackStore(shared, config.data_dir / "feedback")
+            if owns_sessions:
+                app.state.sessions = SessionStore(shared)
+        # A deploy may change how records derive, so each start recomputes them.
+        app.state.sessions.mark_all_stale()
         if owns_client:
             app.state.client = AppClient(config)
         if not hasattr(app.state, "runner"):
@@ -148,6 +158,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
                 app.state.schedules,
                 app.state.client,
                 config,
+                app.state.sessions,
             )
         )
         worker = asyncio.create_task(runner.work_forever())
@@ -171,6 +182,8 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
     app.state.broker = SpanBroker()
     app.state.feedback_limiter = RateLimiter()
     _seed_owned_state(app, store, client, sim, batches, schedules, feedback)
+    if sessions is not None:
+        app.state.sessions = sessions
     if batches is not None and schedules is not None and client is not None:
         app.state.runner = _make_runner(app, config, starter)
     app.state.results = ResultsCache()
@@ -179,6 +192,7 @@ def create_app(  # noqa: PLR0913, PLR0915 - one route per resource
     app.include_router(results_router)
     app.include_router(case_router)
     app.include_router(overview_router)
+    app.include_router(review_router)
     app.include_router(feedback_router)
     app.include_router(inbox_router)
     app.include_router(receiver_router)

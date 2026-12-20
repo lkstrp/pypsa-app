@@ -125,8 +125,8 @@ nothing whatever the endpoint says.
 | Level | Sends |
 | --- | --- |
 | `off` | Nothing. |
-| `metadata` | Span names, timings, token counts, tool names, the keyed user and project hashes (`pypsa_app.user_hash`, `pypsa_app.project_hash`) and exception types only. No prompts, tool arguments, tool results, message content or exception messages. |
-| `content` | Everything in `metadata`, plus prompts, tool arguments and results, message content and full exception text. |
+| `metadata` | Span names, timings, token counts, tool names, the keyed user and project hashes (`pypsa_app.user_hash`, `pypsa_app.project_hash`), exception types and a budget stop's status message (`UsageLimitExceeded: <budget>`, the assistant's own text) only. No prompts, tool arguments, tool results, message content or exception messages. |
+| `content` | Everything in `metadata`, plus prompts, tool arguments and results, message content and full exception text. The `turn` span also carries how the turn was prompted (`pypsa_app.prompt_kind`: `user`, `answers` or `event`), the answers JSON of an answers turn (`pypsa_app.answers`) and the user's own words typed beside the answers (`pypsa_app.own_words`). |
 
 The user and project hashes are keyed with `PYPSA_APP_INFRA_TELEMETRY_SALT`, which is required for `metadata` and
 `content`; use a distinct secret value per instance. The raw ids are never exported.

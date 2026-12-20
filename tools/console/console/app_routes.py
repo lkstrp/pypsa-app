@@ -12,7 +12,6 @@ ROUTES: dict[str, tuple[str, str]] = {
     "project_delete": ("DELETE", f"{_API}/projects/{{project_id}}"),
     "workflow_get": ("GET", f"{_API}/projects/{{project_id}}/workflow"),
     "workflow_set": ("POST", f"{_API}/projects/{{project_id}}/workflow"),
-    "sessions_list": ("GET", f"{_SESSIONS}/"),
     "session_create": ("POST", f"{_SESSIONS}/"),
     "session_fork": ("POST", f"{_SESSIONS}/{{session_id}}/fork"),
     "session_message": ("POST", f"{_SESSIONS}/{{session_id}}/messages"),

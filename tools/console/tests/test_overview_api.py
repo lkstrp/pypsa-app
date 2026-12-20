@@ -50,7 +50,7 @@ async def test_an_empty_store_gives_an_empty_overview(console_app: Client) -> No
         "tiers": [],
         "active": [],
         "new_reports": 0,
-        "unlabelled_reviews": None,
+        "unlabelled_reviews": 0,
         "sources": [],
     }
 
@@ -78,5 +78,5 @@ async def test_the_overview_shows_each_tier_its_queue_reports_and_sources(
     assert [b["batch"] for b in body["active"]] == [scenario.queued]
     assert body["active"][0]["progress"]["recorded"] == 0
     assert body["new_reports"] == 1
-    assert body["unlabelled_reviews"] is None
+    assert body["unlabelled_reviews"] == 0
     assert [s["source"] for s in body["sources"]] == ["alpha", "zeta"]

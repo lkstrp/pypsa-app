@@ -186,22 +186,6 @@ async def test_non_2xx_response_raises_app_error_with_status() -> None:
     assert exc_info.value.status == 404
 
 
-async def test_list_sessions_lists_every_created_session() -> None:
-    fake = FakeApp()
-    async with AppClient(_config(), transport=fake.transport) as client:
-        project_id = uuid4()
-        first = UUID((await client.create_session(project_id, "first"))["id"])
-        second = UUID((await client.create_session(project_id, "second"))["id"])
-
-        rows = await client.list_sessions()
-
-    by_id = {row["id"]: row for row in rows}
-    assert set(by_id) == {str(first), str(second)}
-    assert by_id[str(first)]["name"] == "first"
-    assert by_id[str(first)]["project_id"] == str(project_id)
-    assert "updated_at" in by_id[str(first)]
-
-
 async def test_messages_is_public_and_lists_stored_rows() -> None:
     fake = FakeApp()
     async with AppClient(_config(), transport=fake.transport) as client:
@@ -758,11 +742,11 @@ async def test_first_request_is_preceded_by_setup_then_login() -> None:
     fake.require_auth = True
     fake.setup_done = True
     async with AppClient(_auth_config(), transport=fake.transport) as client:
-        assert await client.list_sessions() == []
+        assert await client.list_projects() == []
     assert fake.calls == [
         ("POST", "/api/v1/auth/setup"),
         ("POST", "/api/v1/auth/login"),
-        ("GET", "/api/v1/agent/sessions/"),
+        ("GET", "/api/v1/projects/"),
     ]
 
 
@@ -770,10 +754,10 @@ async def test_an_expired_session_logs_in_once_and_retries() -> None:
     fake = FakeApp()
     fake.require_auth = True
     async with AppClient(_auth_config(), transport=fake.transport) as client:
-        await client.create_session(uuid4(), "s")
+        await client.create_project("s")
         before = _logins(fake)
         fake.expire_session()
-        rows = await client.list_sessions()
+        rows = await client.list_projects()
     assert len(rows) == 1
     assert _logins(fake) == before + 1
 
@@ -789,10 +773,10 @@ async def test_concurrent_401s_make_exactly_one_login() -> None:
 
     transport = httpx.MockTransport(slow_handler)
     async with AppClient(_auth_config(), transport=transport) as client:
-        await client.create_session(uuid4(), "s")
+        await client.create_project("s")
         before = _logins(fake)
         fake.expire_session()
-        results = await asyncio.gather(*(client.list_sessions() for _ in range(5)))
+        results = await asyncio.gather(*(client.list_projects() for _ in range(5)))
     assert all(len(rows) == 1 for rows in results)
     assert _logins(fake) == before + 1
 
@@ -811,7 +795,7 @@ async def test_a_persistent_401_raises_after_one_relogin() -> None:
     fake._login = login_then_expire
     async with AppClient(_auth_config(), transport=fake.transport) as client:
         with pytest.raises(AppError) as excinfo:
-            await client.list_sessions()
+            await client.list_projects()
     assert excinfo.value.status == 401
     # The lazy first login, then exactly one re-login.
     assert _logins(fake) == 2
@@ -830,17 +814,6 @@ async def test_stream_session_relogs_in_and_yields_frames() -> None:
             event, _ = await anext(frames)
     assert event
     assert _logins(fake) == before + 1
-
-
-async def test_admin_sessions_relogs_in_on_401_instead_of_reading_no_admin() -> None:
-    fake = FakeApp()
-    fake.require_auth = True
-    async with AppClient(_auth_config(), transport=fake.transport) as client:
-        await client.create_session(uuid4(), "s")
-        fake.expire_session()
-        rows = await client.admin_sessions()
-    assert rows is not None
-    assert len(rows) == 1
 
 
 async def test_has_admin_logs_in_on_a_cold_client_and_follows_the_account() -> None:
@@ -913,12 +886,12 @@ async def test_has_admin_raises_on_a_wrong_password_instead_of_reading_no_admin(
 
 
 @pytest.mark.parametrize("status", [403, 404])
-async def test_admin_sessions_is_none_on_403_and_404(status: int) -> None:
+async def test_has_admin_is_false_on_403_and_404(status: int) -> None:
     fake = FakeApp()
     fake.require_auth = True
     fake.admin_status_override = status
     async with AppClient(_auth_config(), transport=fake.transport) as client:
-        assert await client.admin_sessions() is None
+        assert await client.has_admin() is False
 
 
 async def test_auth_off_makes_no_login_and_401_raises_without_relogin() -> None:
@@ -926,9 +899,9 @@ async def test_auth_off_makes_no_login_and_401_raises_without_relogin() -> None:
     fake.require_auth = True
     async with AppClient(_config(), transport=fake.transport) as client:
         with pytest.raises(AppError) as excinfo:
-            await client.list_sessions()
+            await client.list_projects()
     assert excinfo.value.status == 401
-    assert fake.calls == [("GET", "/api/v1/agent/sessions/")]
+    assert fake.calls == [("GET", "/api/v1/projects/")]
 
 
 async def test_version_is_public_and_never_logs_in() -> None:
@@ -1070,8 +1043,6 @@ _DRIVERS: dict[str, _Driver] = {
     "live_message_id": _on_session(lambda c, s: c.live_message_id(s)),
     "wait_for_turn": _drive_wait_for_turn,
     "send": _on_session(lambda c, s: c.send(s, "hi")),
-    "list_sessions": _on_nothing(lambda c, _: c.list_sessions()),
-    "admin_sessions": _on_nothing(lambda c, _: c.admin_sessions()),
     "has_admin": _on_nothing(lambda c, _: c.has_admin()),
     "delete_project": _on_project(lambda c, p: c.delete_project(p)),
     "admin_delete_session": _on_session(lambda c, s: c.admin_delete_session(s)),

@@ -1,9 +1,4 @@
-/**
- * The Session page, with header chrome, the turn timeline and the tab strip
- * (Trace | Prompt | Chat | Artifacts | Runs & figures). Owns which turn and
- * which span are selected - both are plain state here, not query-cache
- * derived, since they're view selection rather than server data.
- */
+/** The Session page, owning the selected turn and span as plain view state. */
 import { useState } from "react"
 import { Link, useLocation } from "react-router"
 import { Badge } from "@/components/ui/badge"
@@ -11,12 +6,15 @@ import { Header } from "@/components/shell/Header"
 import { ErrorState, NotFound } from "@/components/states"
 import { useSegmentParam } from "@/lib/segment"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { useArtifacts, useSession, useTurns, type SessionOpener } from "@/lib/api/queries"
+import { ApiError } from "@/lib/api/client"
+import { useConversation, useSessionDetail, type SessionOpener } from "@/lib/api/queries"
 import { cn } from "@/lib/utils"
 import { ArtifactsTab } from "./ArtifactsTab"
-import { ChatTab } from "./ChatTab"
+import { OutcomeChip } from "@/components/OutcomeChip"
 import { Composer } from "./Composer"
+import { ConversationTab } from "./ConversationTab"
 import { PromptTab } from "./PromptTab"
+import { RecordPanel } from "./RecordPanel"
 import { RunsTab } from "./RunsTab"
 import { Timeline } from "./Timeline"
 import { TraceTab } from "./TraceTab"
@@ -53,33 +51,33 @@ function SessionView({ id }: { id: string }) {
   const location = useLocation()
   const opener = (location.state as { opener?: SessionOpener } | null)?.opener
 
-  const { data: session, error: sessionError, refetch: refetchSession } = useSession(id)
-  const { data: turns, error: turnsError, refetch: refetchTurns } = useTurns(id)
-  const { data: artifacts } = useArtifacts(id)
+  const { data: detail, error: detailError, refetch: refetchDetail } = useSessionDetail(id)
+  const { data: conversation, error: conversationError, refetch: refetchConversation } = useConversation(id)
   const liveStatus = useLiveSpans(id)
+  // A session the viewer just created has no spans, so its conversation is a 404
+  // until the opener lands; the composer still has to mount to send it.
+  const awaitingFirstTurn = conversationError instanceof ApiError && conversationError.status === 404 && !!detail?.can_act
 
-  const [selectedTurnId, setSelectedTurnId] = useState<string | undefined>(undefined)
+  const turns = conversation?.turns
+  const [selectedIndex, setSelectedIndex] = useState<number | undefined>(undefined)
   const [selectedSpanId, setSelectedSpanId] = useState<string | undefined>(undefined)
-  const [tab, setTab] = useState("trace")
+  const [scrollRequest, setScrollRequest] = useState<{ index: number; nonce: number } | undefined>(undefined)
+  const [tab, setTab] = useState("conversation")
 
-  const selectedTurn =
-    (selectedTurnId && turns?.find((turn) => turn.message_id === selectedTurnId)) || turns?.at(-1)
+  const selectedTurn = (selectedIndex !== undefined && turns?.find((turn) => turn.index === selectedIndex)) || turns?.at(-1)
+  const selectedMessageId = selectedTurn?.message_id ?? undefined
 
-  // Clamps the span selection to the effective turn: a click already resets it
-  // via `selectTurn`, but the fallback-to-last-turn default also moves when a
-  // live update appends a new turn. Adjusting state during render (React's
-  // documented pattern, already used for `useLiveSpans`' own subscription
-  // reset) catches that case too - otherwise the detail pane could keep
-  // showing a span from a turn no longer visible.
-  const [spanResetKey, setSpanResetKey] = useState(selectedTurn?.message_id)
-  if (selectedTurn?.message_id !== spanResetKey) {
-    setSpanResetKey(selectedTurn?.message_id)
+  // A live update can move the default turn, so reset the span selection during render.
+  const [spanResetKey, setSpanResetKey] = useState(selectedMessageId)
+  if (selectedMessageId !== spanResetKey) {
+    setSpanResetKey(selectedMessageId)
     setSelectedSpanId(undefined)
   }
 
-  const selectTurn = (messageId: string) => {
-    setSelectedTurnId(messageId)
+  const selectTurn = (index: number) => {
+    setSelectedIndex(index)
     setSelectedSpanId(undefined)
+    setScrollRequest((prev) => ({ index, nonce: (prev?.nonce ?? 0) + 1 }))
   }
 
   return (
@@ -91,63 +89,71 @@ function SessionView({ id }: { id: string }) {
               Sessions
             </Link>
             <span className="text-muted-foreground">›</span>
-            <span className="min-w-0 truncate font-mono">{session?.name ?? id}</span>
+            <span className="min-w-0 truncate font-mono">{detail?.row.name ?? id}</span>
           </>
         }
       >
         <LiveChip status={liveStatus} />
-        {session?.models && (
-          <Badge variant="outline" className="font-mono">
-            {session.models}
-          </Badge>
+        {detail && (
+          <>
+            <Badge variant="secondary">{detail.row.source}</Badge>
+            <OutcomeChip outcome={detail.row.outcome} />
+            {detail.record.model && (
+              <Badge variant="outline" className="font-mono">
+                {detail.record.model}
+              </Badge>
+            )}
+            {detail.row.batch && <Badge variant="secondary">{detail.row.batch}</Badge>}
+          </>
         )}
-        {session?.batch && <Badge variant="secondary">{session.batch}</Badge>}
       </Header>
-      {sessionError && !session ? (
-        <ErrorState error={sessionError} refetch={refetchSession} />
-      ) : turnsError && !turns ? (
-        <ErrorState error={turnsError} refetch={refetchTurns} />
+      {detailError && !detail ? (
+        <ErrorState error={detailError} refetch={refetchDetail} />
+      ) : conversationError && !conversation && !awaitingFirstTurn ? (
+        <ErrorState error={conversationError} refetch={refetchConversation} />
       ) : (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden md:flex-row">
-        <Timeline
-          turns={turns ?? []}
-          selectedMessageId={selectedTurn?.message_id}
-          onSelect={selectTurn}
-          snapshots={artifacts?.snapshots}
-        />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <Tabs value={tab} onValueChange={(v) => v && setTab(v)} className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <TabsList variant="line" className="w-full shrink-0 justify-start overflow-x-auto rounded-none border-b border-border px-2">
-              <TabsTrigger value="trace">Trace</TabsTrigger>
-              <TabsTrigger value="prompt">Prompt</TabsTrigger>
-              <TabsTrigger value="chat">Chat</TabsTrigger>
-              <TabsTrigger value="artifacts">Artifacts</TabsTrigger>
-              <TabsTrigger value="runs">Runs & figures</TabsTrigger>
-            </TabsList>
-            <TabsContent value="trace" className="min-h-0 flex-1">
-              <TraceTab
-                sessionId={id}
-                messageId={selectedTurn?.message_id}
-                selectedSpanId={selectedSpanId}
-                onSelectSpan={setSelectedSpanId}
-              />
-            </TabsContent>
-            <TabsContent value="prompt" className="min-h-0 flex-1">
-              <PromptTab sessionId={id} messageId={selectedTurn?.message_id} />
-            </TabsContent>
-            <TabsContent value="chat" className="min-h-0 flex-1">
-              <ChatTab sessionId={id} />
-            </TabsContent>
-            <TabsContent value="artifacts" className="min-h-0 flex-1">
-              <ArtifactsTab sessionId={id} />
-            </TabsContent>
-            <TabsContent value="runs" className="min-h-0 flex-1">
-              <RunsTab sessionId={id} onSelectTurn={selectTurn} />
-            </TabsContent>
-          </Tabs>
-          <Composer sessionId={id} opener={opener} selectedTurn={selectedTurn} />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden md:flex-row">
+          <Timeline turns={turns ?? []} selectedIndex={selectedTurn?.index} onSelect={selectTurn} />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <Tabs value={tab} onValueChange={(v) => v && setTab(v)} className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <TabsList variant="line" className="w-full shrink-0 justify-start overflow-x-auto rounded-none border-b border-border px-2">
+                <TabsTrigger value="conversation">Conversation</TabsTrigger>
+                <TabsTrigger value="trace">Trace</TabsTrigger>
+                <TabsTrigger value="prompt">Prompt</TabsTrigger>
+                <TabsTrigger value="artifacts">Artifacts</TabsTrigger>
+                <TabsTrigger value="runs">Runs</TabsTrigger>
+              </TabsList>
+              <TabsContent value="conversation" className="min-h-0 flex-1">
+                {conversation ? (
+                  <ConversationTab conversation={conversation} scrollRequest={scrollRequest} />
+                ) : awaitingFirstTurn ? (
+                  <p className="p-4 text-sm text-muted-foreground">No turns yet.</p>
+                ) : (
+                  <p className="p-4 text-sm text-muted-foreground">Loading conversation…</p>
+                )}
+              </TabsContent>
+              <TabsContent value="trace" className="min-h-0 flex-1">
+                <TraceTab
+                  sessionId={id}
+                  messageId={selectedMessageId}
+                  selectedSpanId={selectedSpanId}
+                  onSelectSpan={setSelectedSpanId}
+                />
+              </TabsContent>
+              <TabsContent value="prompt" className="min-h-0 flex-1">
+                <PromptTab sessionId={id} messageId={selectedMessageId} turnIndex={selectedTurn?.index} />
+              </TabsContent>
+              <TabsContent value="artifacts" className="min-h-0 flex-1">
+                <ArtifactsTab sessionId={id} />
+              </TabsContent>
+              <TabsContent value="runs" className="min-h-0 flex-1">
+                <RunsTab sessionId={id} onSelectTurn={selectTurn} />
+              </TabsContent>
+            </Tabs>
+            {detail?.can_act && <Composer sessionId={id} opener={opener} selectedTurn={selectedTurn} />}
+          </div>
+          {detail && <RecordPanel detail={detail} />}
         </div>
-      </div>
       )}
     </div>
   )

@@ -1,7 +1,4 @@
-/**
- * The chat bubble list, shared by the session page's Chat tab and the inbox's
- * inline snapshot.
- */
+/** The chat bubble list for a feedback snapshot of a session without spans. */
 import { Badge } from "@/components/ui/badge"
 import type { AgentMessage, MessagePart } from "@/lib/api/queries"
 import { cn } from "@/lib/utils"

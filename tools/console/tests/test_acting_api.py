@@ -154,13 +154,9 @@ async def test_create_session_forwards_fields_and_returns_merged_row(
     assert response.status_code == httpx.codes.CREATED
     body = response.json()
     assert body["name"] == "acting session"
-    assert body["models"] == "chat=claude"
-    assert body["project_id"] == str(project_id)
-    assert body["known_to_app"] is True
     assert body["turns"] == 0
-    assert body["input_tokens"] == 0
-    assert body["output_tokens"] == 0
-    assert body["last_span_at"] is None
+    assert body["outcome"]["kind"] == "active"
+    assert body["eval"] is False
     assert UUID(body["id"])
 
 

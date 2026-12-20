@@ -1,14 +1,15 @@
-"""The console API routes: sessions, turns, spans, prompts, the app proxy and acting."""
+"""The console API routes: sessions, spans, prompts, the app proxy and acting."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import httpx
-import yaml
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic_ai.exceptions import AgentRunError
 
@@ -19,9 +20,11 @@ from console.api.acting import (
     persona_instructions,
     personas,
 )
+from console.api.conversation import build_conversation
+from console.api.conversation_schemas import Conversation  # noqa: TC001
 from console.api.live import live_stream_response, sse_response
 from console.api.prompt import NoModelRequest, prompt_diff, prompt_document
-from console.api.proxy import session_figures, session_runs
+from console.api.review import ensure_week
 from console.api.schemas import (
     ArtifactsView,
     ComposeRequest,
@@ -30,25 +33,27 @@ from console.api.schemas import (
     Persona,
     PromptDiff,
     PromptDocument,
-    SessionArtifact,
-    SessionFigure,
+    RunRefView,
+    SessionDetail,
     SessionRow,
-    SessionRun,
     SimReplyRequest,
     SpanDetail,
     SpanNode,
-    Turn,
+    ToolsetUse,
 )
+from console.api.session_record import Outcome, empty_record
 from console.api.sessions import (
-    get_session,
-    list_sessions,
-    models_text,
-    parse_app_datetime,
+    artifacts_view,
+    conversation_of,
+    fresh_record,
+    idle_window,
+    list_rows,
+    run_views,
+    session_row,
+    toolsets,
 )
-from console.api.turns import build_tree, build_turns, span_detail
-from console.client import AppClient, AppError, TokenTotals
-from console.evals.outcome import StudySnapshot
-from console.evals.results import cache_stats
+from console.api.turns import build_tree, span_detail
+from console.client import AppClient, AppError
 from console.evals.sim import SimUser
 
 if TYPE_CHECKING:
@@ -66,26 +71,7 @@ _NO_MODEL_REQUEST_DETAIL = "turn has no model request yet"
 _REF_PART_COUNT = 2
 _APP_UNREACHABLE_STATUS = 502
 _APP_UNREACHABLE_DETAIL = "app unreachable"
-_SNAPSHOT_STAGES = ("scoping", "pre-bundle", "post-oracle")
 _SIM_NOT_CONFIGURED_DETAIL = "sim not configured: set CONSOLE_SIM_API_KEY"
-
-
-async def _app_messages(
-    client: AppClient, session_id: str
-) -> list[dict[str, Any]] | None:
-    """Return the app's messages for `session_id`, or `None` when it is unreachable.
-
-    An unreachable or erroring app degrades the turn list to span-only rows
-    rather than failing the request.
-    """
-    try:
-        return await client.messages(UUID(session_id))
-    except (httpx.HTTPError, AppError, ValueError):
-        logger.warning(
-            "could not list app messages, degrading to span-derived turns",
-            exc_info=True,
-        )
-        return None
 
 
 def _parse_ref(ref: str) -> tuple[str, str]:
@@ -113,7 +99,7 @@ def _get_prompt_document(
     if not spans:
         raise HTTPException(status_code=_NOT_FOUND, detail="unknown turn")
     try:
-        return prompt_document(session_id, message_id, spans)
+        return prompt_document(session_id, message_id, spans, store.tool_definitions)
     except NoModelRequest as exc:
         raise HTTPException(
             status_code=_CONFLICT, detail=_NO_MODEL_REQUEST_DETAIL
@@ -150,52 +136,53 @@ def _get_prompt_diff(store: SpanStore, a: str, b: str) -> PromptDiff:
     return prompt_diff(doc_a, doc_b)
 
 
-async def _ledger_cost(client: AppClient, session_id: str) -> float | None:
-    """Return the app's ledger cost of the session.
+def _parse_created(value: str | None) -> datetime | None:
+    """Parse an app timestamp, reading offset-less strings as UTC."""
+    if value is None:
+        return None
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
-    None for a non-UUID id, a session the app does not know (404) or an app
-    without a cost block. Any other failure is logged and leaves cost None.
-    """
+
+async def _app_view(client: AppClient, session_id: str) -> dict[str, Any] | None:
+    """Return the app's view of the session, None when the console cannot read it."""
     try:
         parsed = UUID(session_id)
     except ValueError:
         return None
     try:
-        cost = await client.session_cost(parsed)
-    except AppError as exc:
-        if exc.status != _NOT_FOUND:
-            logger.warning("could not read the app's session cost", exc_info=True)
+        return await client.session_view(parsed)
+    except AppError as error:
+        if error.status not in {403, 404}:
+            logger.warning(
+                "session view failed with status %s for session %s",
+                error.status,
+                session_id,
+            )
         return None
     except httpx.HTTPError:
-        logger.warning("could not read the app's session cost", exc_info=True)
+        logger.warning(
+            "could not reach the app for session %s", session_id, exc_info=True
+        )
         return None
-    return None if cost is None else cost.eur
 
 
 def _new_session_row(app_row: dict[str, Any]) -> SessionRow:
-    """Return the merged `SessionRow` for a session the console just had the app create.
-
-    `known_to_app` is always True and every span-derived field is zero/None -
-    nothing has traced through the receiver for a session that was only just
-    created.
-    """
-    updated_at = parse_app_datetime(app_row.get("updated_at"))
+    """Return the row of a session the app just created for the console."""
+    created = _parse_created(app_row.get("created_at"))
     return SessionRow(
         id=str(app_row["id"]),
         name=app_row.get("name"),
-        models=models_text(app_row),
-        project_id=app_row.get("project_id"),
-        created_at=parse_app_datetime(app_row.get("created_at")),
-        updated_at=updated_at,
-        known_to_app=True,
+        source="console",
+        user_hash=None,
+        stage=None,
+        outcome=Outcome(kind="active", label="active"),
+        signals=[],
         turns=0,
-        input_tokens=0,
-        output_tokens=0,
-        last_span_at=None,
-        last_activity=updated_at,
+        last_activity=created or datetime.now(UTC),
         batch=None,
         interview=None,
-        status=None,
+        eval=False,
     )
 
 
@@ -310,98 +297,7 @@ def _add_acting_routes(router: APIRouter, config: ConsoleConfig) -> None:
 
 
 def _add_proxy_routes(router: APIRouter) -> None:
-    """Register the routes that proxy reads from the app.
-
-    They cover session detail and its sub-resources, projects, models.
-    """
-
-    @router.get("/api/sessions/{session_id}")
-    async def get_session_detail(session_id: str, request: Request) -> SessionRow:
-        row = await get_session(
-            request.app.state.store,
-            request.app.state.client,
-            request.app.state.batches,
-            session_id,
-        )
-        if row is None:
-            raise HTTPException(status_code=_NOT_FOUND, detail="unknown session")
-        cost = await _ledger_cost(request.app.state.client, session_id)
-        if cost is None:
-            return row
-        stats = cache_stats(TokenTotals(), row.turns, cost)
-        return row.model_copy(
-            update={"cost_eur": cost, "cost_per_turn": stats.cost_per_turn}
-        )
-
-    @router.get("/api/sessions/{session_id}/messages")
-    async def get_session_messages(
-        session_id: UUID, request: Request
-    ) -> list[dict[str, Any]]:
-        async with _proxy_errors():
-            try:
-                rows: list[dict[str, Any]] = await request.app.state.client.messages(
-                    session_id
-                )
-            except AppError as exc:
-                # Another user's session: the app has no messages for this
-                # account, so they come only from spans.
-                if exc.status == _NOT_FOUND:
-                    return []
-                raise
-            return rows
-
-    @router.get("/api/sessions/{session_id}/artifacts")
-    async def get_session_artifacts(
-        session_id: UUID, request: Request
-    ) -> ArtifactsView:
-        client: AppClient = request.app.state.client
-        async with _proxy_errors():
-            study = await client.study(session_id)
-        content = {"specs.yaml": None, "bundle.yaml": None}
-        if study is not None:
-            content = {
-                "specs.yaml": study.get("specs"),
-                "bundle.yaml": study.get("bundle"),
-            }
-        return ArtifactsView(
-            artifacts=[
-                SessionArtifact(
-                    name=name,
-                    content=None
-                    if value is None
-                    else yaml.safe_dump(value, sort_keys=False),
-                )
-                for name, value in content.items()
-            ],
-            snapshots=[StudySnapshot.from_study(study, s) for s in _SNAPSHOT_STAGES],
-        )
-
-    @router.get("/api/sessions/{session_id}/runs")
-    async def get_session_runs(session_id: UUID, request: Request) -> list[SessionRun]:
-        client: AppClient = request.app.state.client
-        async with _proxy_errors():
-            messages = await client.messages(session_id)
-        runs = session_runs(messages)
-        for run in runs:
-            try:
-                detail = await client.run(run.run_id)
-            except (AppError, httpx.HTTPError):
-                logger.warning(
-                    "could not fetch run detail, leaving status unset",
-                    extra={"run_id": run.run_id},
-                    exc_info=True,
-                )
-                continue
-            run.status = str(detail["status"])
-        return runs
-
-    @router.get("/api/sessions/{session_id}/figures")
-    async def get_session_figures(
-        session_id: UUID, request: Request
-    ) -> list[SessionFigure]:
-        async with _proxy_errors():
-            messages = await request.app.state.client.messages(session_id)
-        return session_figures(messages)
+    """Register the routes that proxy reads from the app: projects and models."""
 
     @router.get("/api/projects")
     async def get_projects(request: Request) -> list[dict[str, Any]]:
@@ -426,26 +322,93 @@ def build_router(config: ConsoleConfig) -> APIRouter:
 
     @router.get("/api/sessions")
     async def get_sessions(
-        request: Request, batch: str | None = None, status: str | None = None
+        request: Request,
+        source: str | None = None,
+        outcome: str | None = None,
+        stage: str | None = None,
+        signal: str | None = None,
+        batch: str | None = None,
     ) -> list[SessionRow]:
-        return await list_sessions(
-            request.app.state.store,
-            request.app.state.client,
-            request.app.state.batches,
+        return await asyncio.to_thread(
+            list_rows,
+            request.app.state,
+            source=source,
+            outcome=outcome,
+            stage=stage,
+            signal=signal,
             batch=batch,
-            status=status,
         )
 
-    @router.get("/api/sessions/{session_id}/turns")
-    async def get_turns(session_id: str, request: Request) -> list[Turn]:
-        store: SpanStore = request.app.state.store
-        turn_spans = store.turn_spans(session_id)
-        messages = await _app_messages(request.app.state.client, session_id)
-        return build_turns(
-            messages,
-            turn_spans,
-            lambda message_id: store.spans_for_message(session_id, message_id),
+    @router.get("/api/sessions/{session_id}")
+    async def get_session_detail(session_id: str, request: Request) -> SessionDetail:
+        state = request.app.state
+        record = await asyncio.to_thread(fresh_record, state, session_id)
+        view = await _app_view(state.client, session_id)
+        if record is None:
+            # A session the app just created has no spans yet but can take its opener.
+            if view is None:
+                raise HTTPException(status_code=_NOT_FOUND, detail="unknown session")
+            created = _parse_created(view.get("created_at")) or datetime.now(UTC)
+            record = empty_record(session_id, view.get("name"), created)
+        row = session_row(record, datetime.now(UTC), idle_window(state))
+        label = state.sessions.label(session_id)
+        week = await asyncio.to_thread(ensure_week, state, datetime.now(UTC))
+        picked = {sid for sid, _ in state.sessions.sample(week)}
+        return SessionDetail(
+            row=row,
+            record=record,
+            can_act=view is not None,
+            in_queue=session_id in picked,
+            label=label,
         )
+
+    @router.get("/api/sessions/{session_id}/conversation")
+    async def get_conversation(session_id: str, request: Request) -> Conversation:
+        conversation = await asyncio.to_thread(
+            conversation_of, request.app.state, session_id
+        )
+        if conversation is None:
+            raise HTTPException(status_code=_NOT_FOUND, detail="unknown session")
+        return conversation
+
+    @router.get("/api/sessions/{session_id}/artifacts")
+    async def get_session_artifacts(session_id: str, request: Request) -> ArtifactsView:
+        conversation = await asyncio.to_thread(
+            conversation_of, request.app.state, session_id
+        )
+        return (
+            ArtifactsView(bundle=None)
+            if conversation is None
+            else artifacts_view(conversation)
+        )
+
+    @router.get("/api/sessions/{session_id}/runs")
+    async def get_session_runs(session_id: str, request: Request) -> list[RunRefView]:
+        conversation = await asyncio.to_thread(
+            conversation_of, request.app.state, session_id
+        )
+        return [] if conversation is None else run_views(conversation)
+
+    @router.get("/api/sessions/{session_id}/toolsets")
+    async def get_session_toolsets(
+        session_id: str, request: Request
+    ) -> list[ToolsetUse]:
+        store: SpanStore = request.app.state.store
+
+        def build() -> list[ToolsetUse]:
+            spans = store.spans_for_session(session_id)
+            return toolsets(build_conversation(session_id, spans), spans)
+
+        return await asyncio.to_thread(build)
+
+    @router.get("/api/tool-definitions/{digest}")
+    async def get_tool_definitions(
+        digest: str, request: Request
+    ) -> list[dict[str, Any]]:
+        definitions = request.app.state.store.tool_definitions(digest)
+        if definitions is None:
+            raise HTTPException(status_code=_NOT_FOUND, detail="unknown tool set")
+        return definitions
 
     @router.get("/api/sessions/{session_id}/turns/{message_id}/spans")
     async def get_turn_spans(
@@ -467,7 +430,7 @@ def build_router(config: ConsoleConfig) -> APIRouter:
         span = store.span(span_id)
         if span is None:
             raise HTTPException(status_code=_NOT_FOUND, detail="span not found")
-        return span_detail(span)
+        return span_detail(store.with_tool_definitions(span))
 
     @router.get("/api/sessions/{session_id}/turns/{message_id}/prompt")
     async def get_turn_prompt(

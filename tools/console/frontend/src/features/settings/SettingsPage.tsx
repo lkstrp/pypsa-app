@@ -30,7 +30,7 @@ const PRICE_FIELDS = [
 
 type Rates = Record<(typeof PRICE_FIELDS)[number][0], string>
 
-const ROLE_LABELS: Record<string, string> = { sim: "Sim", judge: "Judge" }
+const ROLE_LABELS: Record<string, string> = { sim: "Sim", judge: "Judge", session: "Sessions" }
 
 function roleLabel(roles: string[] | undefined): string {
   const names = (roles ?? []).map((role) => ROLE_LABELS[role] ?? role)
@@ -80,6 +80,7 @@ function SettingsForm({ settings, save }: { settings: SettingsData; save: Return
   const [k, setK] = useState(settings.k?.toString() ?? "")
   const [threshold, setThreshold] = useState(settings.threshold?.toString() ?? "")
   const [retention, setRetention] = useState(settings.retention_days?.toString() ?? "")
+  const [idle, setIdle] = useState(settings.idle_hours.toString())
   const [cells, setCells] = useState<Record<string, Rates>>(() =>
     Object.fromEntries(
       Object.entries(settings.prices ?? {}).map(([model, price]) => [
@@ -95,15 +96,18 @@ function SettingsForm({ settings, save }: { settings: SettingsData; save: Return
 
   const parsed = Object.fromEntries(Object.entries(cells).map(([model, rates]) => [model, parseRates(rates)]))
   const incomplete = Object.values(parsed).some((price) => price === undefined)
+  const idleHours = numberOrNull(idle, Number)
+  const idleInvalid = idleHours === null || !Number.isInteger(idleHours) || idleHours < 1
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
     setAttempted(true)
-    if (incomplete) return
+    if (incomplete || idleHours === null || idleInvalid) return
     save.mutate({
       k: numberOrNull(k, (s) => Number.parseInt(s, 10)),
       threshold: numberOrNull(threshold, Number.parseFloat),
       retention_days: numberOrNull(retention, (s) => Number.parseInt(s, 10)),
+      idle_hours: idleHours,
       prices: parsed as Record<string, ModelPrice | null>,
     })
   }
@@ -113,6 +117,11 @@ function SettingsForm({ settings, save }: { settings: SettingsData; save: Return
       {attempted && incomplete && (
         <p role="alert" className="text-sm text-destructive">
           Fill in every price of a row, or leave the whole row empty.
+        </p>
+      )}
+      {attempted && idleInvalid && (
+        <p role="alert" className="text-sm text-destructive">
+          Idle hours must be a whole number of at least 1.
         </p>
       )}
       {save.isError && (
@@ -147,7 +156,7 @@ function SettingsForm({ settings, save }: { settings: SettingsData; save: Return
       </Panel>
       <Panel
         title="Prices"
-        description="EUR per million tokens, for each model the sim and the judge run on."
+        description="EUR per million tokens, for each model the sim, the judge and the stored sessions run on."
         className="overflow-x-auto"
       >
         <table className="w-max text-sm">
@@ -200,6 +209,20 @@ function SettingsForm({ settings, save }: { settings: SettingsData; save: Return
             className="w-24"
             value={retention}
             onChange={(e) => setRetention(e.target.value)}
+          />
+        </Field>
+      </Panel>
+      <Panel title="Sessions" description="Hours without activity after which an unfinished session counts as abandoned.">
+        <Field id="settings-idle" label="Idle hours">
+          <Input
+            id="settings-idle"
+            aria-label="Idle hours"
+            aria-invalid={attempted && idleInvalid}
+            type="number"
+            min={1}
+            className="w-24"
+            value={idle}
+            onChange={(e) => setIdle(e.target.value)}
           />
         </Field>
       </Panel>

@@ -15,14 +15,16 @@ from typing import TYPE_CHECKING, Any
 
 from console.api.schemas import PromptDiff, PromptDocument
 from console.api.turns import span_detail
+from console.store.spans import TOOL_DEFINITIONS_HASH_ATTR
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from console.store.spans import SpanRecord
 
 _OPERATION_ATTR = "gen_ai.operation.name"
 _CHAT_OPERATION = "chat"
 _INSTRUCTIONS_ATTR = "gen_ai.system_instructions"
-_TOOLS_ATTR = "gen_ai.tool.definitions"
 
 
 class NoModelRequest(Exception):  # noqa: N818 - name fixed by the task's contract
@@ -63,14 +65,24 @@ def _first_chat_span(spans: list[SpanRecord]) -> SpanRecord:
 
 
 def prompt_document(
-    session_id: str, message_id: str, spans: list[SpanRecord]
+    session_id: str,
+    message_id: str,
+    spans: list[SpanRecord],
+    definitions: Callable[[str], list[dict[str, Any]] | None],
 ) -> PromptDocument:
     """Return the turn's prompt document, from its trace's first model request span."""
     chat_span = _first_chat_span(spans)
     detail = span_detail(chat_span)
 
     instructions_parts = detail.attributes.get(_INSTRUCTIONS_ATTR) or []
-    tools = detail.attributes.get(_TOOLS_ATTR) or []
+    tools_hash = chat_span.attributes.get(TOOL_DEFINITIONS_HASH_ATTR)
+    tools: list[dict[str, Any]] = []
+    if tools_hash is not None:
+        stored = definitions(tools_hash)
+        if stored is None:
+            msg = f"no tool definitions stored for hash {tools_hash}"
+            raise LookupError(msg)
+        tools = stored
     instructions = _instructions_text(instructions_parts)
     tool_names = [str(tool.get("name", "")) for tool in tools]
 

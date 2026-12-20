@@ -194,7 +194,13 @@ class ModelRunner(StepRunner):
         """Run one turn, yielding sink signals."""
         telemetry.configure()
         with telemetry.turn_span(
-            str(turn.session_id), str(turn.message_id), turn.user_id, turn.project_id
+            str(turn.session_id),
+            str(turn.message_id),
+            turn.user_id,
+            turn.project_id,
+            prompt_kind=turn.prompt_kind,
+            answers=turn.answers,
+            own_words=turn.own_words,
         ) as span:
             try:
                 built = model.build_model(turn.model)
@@ -221,6 +227,7 @@ class ModelRunner(StepRunner):
                         raise _StreamClosed from None
                     except UsageLimitExceeded as exc:
                         budget_message = _budget_message(exc)
+                        telemetry.record_budget_stop(span, budget_message)
                         logger.warning(
                             "Turn hit a request budget",
                             extra={

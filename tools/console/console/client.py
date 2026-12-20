@@ -189,7 +189,6 @@ def _detail_of(response: httpx.Response) -> str:
     return response.text
 
 
-_ADMIN_PAGE_SIZE = 500
 _NO_ADMIN_STATUSES = frozenset({403, 404})
 
 
@@ -637,41 +636,6 @@ class AppClient:
         """Post one message, poll its turn to the end, then fold the stored row."""
         message_id = await self.post_message(session_id, content, answers)
         return await self.wait_for_turn(session_id, message_id)
-
-    async def list_sessions(self) -> list[dict[str, Any]]:
-        response = await self._request("sessions_list")
-        _raise_for_status(response)
-        rows: list[dict[str, Any]] = response.json()
-        return rows
-
-    async def admin_sessions(
-        self, page_size: int = _ADMIN_PAGE_SIZE
-    ) -> list[dict[str, Any]] | None:
-        """Every user's sessions, or `None` when the account has no admin rights.
-
-        Pages the admin sessions listing until `meta.total` rows are in. A 403
-        or 404 (an older app without the route) means no admin rights. A 401
-        means not logged in: the request logs in again, and a 401 that
-        survives it raises like any other error. The raw `user_id` is dropped
-        here, so the console never holds it.
-        """
-        rows: list[dict[str, Any]] = []
-        while True:
-            response = await self._request(
-                "admin_sessions",
-                params={"offset": len(rows), "limit": page_size},
-            )
-            if response.status_code in _NO_ADMIN_STATUSES:
-                return None
-            _raise_for_status(response)
-            body = response.json()
-            page: list[dict[str, Any]] = body["data"]
-            rows.extend(
-                {key: value for key, value in row.items() if key != "user_id"}
-                for row in page
-            )
-            if not page or len(rows) >= body["meta"]["total"]:
-                return rows
 
     async def has_admin(self) -> bool:
         """Whether the account may use the admin routes, probed with one row.

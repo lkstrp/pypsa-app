@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,12 +13,17 @@ from pydantic import SecretStr
 
 from console.ingest.otlp import OtlpDecodeError, decode_traces
 from console.store.db import open_db
-from console.store.spans import SpanStore
+from console.store.spans import (
+    TOOL_DEFINITIONS_ATTR,
+    TOOL_DEFINITIONS_HASH_ATTR,
+    SpanStore,
+)
 from tests.helpers.otlp import turn_payload, turn_payload_split
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
+    from console.store.sessions import SessionStore
     from tests.fake_app import FakeApp
 
 _PROTOBUF = "application/x-protobuf"
@@ -262,3 +269,95 @@ async def test_token_set_with_right_header_stores_rows(
 
     assert response.status_code == httpx.codes.OK
     assert app.state.store.spans_for_message("s1", "m1")
+
+
+def _tool_rows(store: SpanStore) -> list[str]:
+    return [
+        row["hash"] for row in store._conn.execute("SELECT hash FROM tool_definitions")
+    ]
+
+
+async def test_same_tool_set_is_stored_once_and_spans_carry_the_hash(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    app, http_client, _fake = console_app
+
+    await _post(http_client, await turn_payload("s1", "m1"))
+    await _post(http_client, await turn_payload("s2", "m2"))
+
+    store: SpanStore = app.state.store
+    with_hash = [
+        span
+        for span in store.spans_for_session("s1") + store.spans_for_session("s2")
+        if TOOL_DEFINITIONS_HASH_ATTR in span.attributes
+    ]
+    assert with_hash
+    hashes = sorted({span.attributes[TOOL_DEFINITIONS_HASH_ATTR] for span in with_hash})
+    assert len(hashes) == 1
+    assert all(TOOL_DEFINITIONS_ATTR not in span.attributes for span in with_hash)
+    # The other row is the request parameters' copy of the tool list.
+    assert len(_tool_rows(store)) == 2
+    definitions = store.tool_definitions(hashes[0])
+    assert definitions is not None
+    assert definitions[0]["name"] == "add"
+    assert store.tool_definitions("missing") is None
+    orphan = replace(with_hash[0], attributes={TOOL_DEFINITIONS_HASH_ATTR: "missing"})
+    with pytest.raises(LookupError, match="missing"):
+        store.with_tool_definitions(orphan)
+
+
+async def test_request_parameters_keep_their_tool_lists_as_hashes(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    # pydantic-ai repeats the tool set under `model_request_parameters`.
+    app, http_client, _fake = console_app
+    payload = await turn_payload("s1", "m1")
+    sent = next(r for r in decode_traces(payload) if r.name.startswith("chat "))
+    original = sent.attributes["model_request_parameters"]
+    assert json.loads(original)["function_tools"]
+
+    await _post(http_client, payload)
+    await _post(http_client, await turn_payload("s2", "m2"))
+
+    store: SpanStore = app.state.store
+    chats = [
+        s
+        for s in store.spans_for_session("s1") + store.spans_for_session("s2")
+        if s.name.startswith("chat ")
+    ]
+    stored = [json.loads(c.attributes["model_request_parameters"]) for c in chats]
+    refs = {json.dumps(p["function_tools"]) for p in stored}
+    assert len(refs) == 1
+    assert "parameters_json_schema" not in refs.pop()
+    restored = store.with_tool_definitions(
+        next(c for c in chats if c.span_id == sent.span_id)
+    )
+    assert json.loads(restored.attributes["model_request_parameters"]) == json.loads(
+        original
+    )
+
+
+async def test_a_changed_tool_set_adds_a_second_row(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    app, http_client, _fake = console_app
+
+    await _post(http_client, await turn_payload("s1", "m1"))
+    await _post(http_client, await turn_payload("s2", "m2", tool_name="subtract"))
+
+    # Each set is stored twice: as tool definitions and as the request's list.
+    assert len(_tool_rows(app.state.store)) == 4
+
+
+async def test_a_span_post_marks_an_existing_record_stale_and_creates_none(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
+) -> None:
+    app, http_client, _fake = console_app
+    sessions: SessionStore = app.state.sessions
+    sessions.put_record("s1", "{}")
+
+    await _post(http_client, await turn_payload("s1", "m1"))
+    await _post(http_client, await turn_payload("s2", "m2"))
+
+    assert sessions.record("s1") == ("{}", True)
+    assert sessions.record("s2") is None

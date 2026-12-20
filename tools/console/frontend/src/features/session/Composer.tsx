@@ -14,8 +14,7 @@ import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import type { Turn } from "@/lib/api/client"
-import { keys, usePersonas, useTurns, type SessionOpener } from "@/lib/api/queries"
+import { keys, useConversation, usePersonas, type ConversationTurn, type SessionOpener } from "@/lib/api/queries"
 import { readSse } from "@/lib/sse"
 
 /** The router-state opener shape that seeds a session's first turn. */
@@ -26,7 +25,7 @@ interface ComposerProps {
   opener?: Opener
   /** The Timeline's current selection (falls back to the last turn when
    * nothing is selected, same as `SessionPage`'s own `selectedTurn`). */
-  selectedTurn?: Turn
+  selectedTurn?: ConversationTurn
 }
 
 interface SimFrame {
@@ -47,10 +46,9 @@ interface StreamFailure {
   restore: boolean
 }
 
-/** "turn 3 · 100 in · 50 out · 1.2s". Missing wall time renders as "–". */
-function usageSummary(turnNumber: number, turn: Turn): string {
-  const wall = turn.wall_ms === null ? "–" : `${(turn.wall_ms / 1000).toFixed(1)}s`
-  return `turn ${turnNumber} · ${turn.usage.input_tokens} in · ${turn.usage.output_tokens} out · ${wall}`
+/** "turn 3 · 2 model · 4 tool · 1.2s". */
+function usageSummary(turn: ConversationTurn): string {
+  return `turn ${turn.index + 1} · ${turn.model_calls} model · ${turn.tool_calls} tool · ${(turn.duration_ms / 1000).toFixed(1)}s`
 }
 
 async function postJson(path: string, body: unknown): Promise<Response> {
@@ -80,7 +78,7 @@ export function Composer({ sessionId, opener, selectedTurn }: ComposerProps) {
   const navigate = useNavigate()
   const location = useLocation()
   const queryClient = useQueryClient()
-  const { data: turns } = useTurns(sessionId)
+  const { data: conversation } = useConversation(sessionId)
   const { data: personas } = usePersonas()
   // The personas query's fallback body (an unrouted request answers `{}`)
   // isn't a `Persona[]`. Guard rather than trust the type past the network.
@@ -102,17 +100,11 @@ export function Composer({ sessionId, opener, selectedTurn }: ComposerProps) {
   }
 
   const invalidateOnMessage = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: keys.turns(sessionId) })
-    queryClient.invalidateQueries({ queryKey: keys.messages(sessionId) })
+    queryClient.invalidateQueries({ queryKey: keys.conversation(sessionId) })
   }, [queryClient, sessionId])
 
   const invalidateOnEnd = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: keys.turns(sessionId) })
-    queryClient.invalidateQueries({ queryKey: keys.messages(sessionId) })
     queryClient.invalidateQueries({ queryKey: keys.session(sessionId) })
-    queryClient.invalidateQueries({ queryKey: keys.artifacts(sessionId) })
-    queryClient.invalidateQueries({ queryKey: keys.runs(sessionId) })
-    queryClient.invalidateQueries({ queryKey: keys.figures(sessionId) })
   }, [queryClient, sessionId])
 
   // `setPendingAction` runs synchronously, before the `await` inside, so the
@@ -201,9 +193,8 @@ export function Composer({ sessionId, opener, selectedTurn }: ComposerProps) {
 
   // Falls back to the last turn when nothing is selected, matching
   // `SessionPage`'s own default-selection behavior.
-  const activeTurn = selectedTurn ?? turns?.at(-1)
-  const activeIndex = turns && activeTurn ? turns.findIndex((t) => t.message_id === activeTurn.message_id) : -1
-  const summary = activeTurn && activeIndex >= 0 ? usageSummary(activeIndex + 1, activeTurn) : undefined
+  const activeTurn = selectedTurn ?? conversation?.turns.at(-1)
+  const summary = activeTurn ? usageSummary(activeTurn) : undefined
   const personaItems = personaList.map((p) => ({ value: p.key, label: p.label }))
   const showingSimText = streaming && simText !== null
 

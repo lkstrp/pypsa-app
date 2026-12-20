@@ -5,8 +5,11 @@
  */
 
 export interface SessionFilters {
+  source?: string
+  outcome?: string
+  stage?: string
+  signal?: string
   batch?: string
-  status?: string
 }
 
 export interface InboxFilters {
@@ -18,16 +21,20 @@ export interface InboxFilters {
 
 export const keys = {
   sessions: (filters: SessionFilters = {}) => ["sessions", filters],
+  reviewQueue: () => ["review"],
   session: (id: string) => ["session", id],
+  conversation: (id: string) => ["session", id, "conversation"],
+  /** The prefix of every per-turn read (spans, prompt), so one call refreshes them all. */
   turns: (id: string) => ["session", id, "turns"],
   spans: (id: string, messageId: string) => ["session", id, "turns", messageId, "spans"],
   span: (spanId: string) => ["span", spanId],
   prompt: (id: string, messageId: string) => ["session", id, "turns", messageId, "prompt"],
   promptDiff: (a: string, b: string) => ["prompt-diff", a, b],
-  messages: (id: string) => ["session", id, "messages"],
   artifacts: (id: string) => ["session", id, "artifacts"],
   runs: (id: string) => ["session", id, "runs"],
-  figures: (id: string) => ["session", id, "figures"],
+  toolsets: (id: string) => ["session", id, "toolsets"],
+  toolDefinitions: (hash: string) => ["tool-definitions", hash],
+  failureModes: () => ["failure-modes"],
   projects: () => ["projects"],
   models: () => ["models"],
   personas: () => ["personas"],

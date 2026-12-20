@@ -15,8 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useSessions, useTurns } from "@/lib/api/queries"
-import type { Turn } from "@/lib/api/client"
+import { useConversation, useSessions, type ConversationTurn } from "@/lib/api/queries"
 
 interface DiffPickerProps {
   open: boolean
@@ -26,9 +25,10 @@ interface DiffPickerProps {
   onPick: (ref: string) => void
 }
 
-function turnLabel(turn: Turn, index: number): string {
-  const preview = turn.user_text?.split("\n", 1)[0]?.trim()
-  return preview ? `#${index + 1} ${preview}` : `#${index + 1}`
+function turnLabel(turn: ConversationTurn): string {
+  const text = turn.items.find((item) => item.type === "user_text" || item.type === "event")
+  const preview = text && "text" in text ? text.text?.split("\n", 1)[0]?.trim() : undefined
+  return preview ? `#${turn.index + 1} ${preview}` : `#${turn.index + 1}`
 }
 
 /** Deferred to a mounted child so the sessions/turns queries fire only while open. */
@@ -56,7 +56,7 @@ function DiffPickerForm({
   const { data: sessions } = useSessions()
   const [sessionId, setSessionId] = useState(currentSessionId)
   const [messageId, setMessageId] = useState<string | null>(null)
-  const { data: turns } = useTurns(sessionId)
+  const { data: conversation } = useConversation(sessionId)
 
   const others = (sessions ?? []).filter((s) => s.id !== currentSessionId)
   const current = (sessions ?? []).find((s) => s.id === currentSessionId)
@@ -65,7 +65,9 @@ function DiffPickerForm({
     ...others,
   ].map((s) => ({ value: s.id, label: s.name ?? s.id }))
 
-  const turnItems = (turns ?? []).map((turn, i) => ({ value: turn.message_id, label: turnLabel(turn, i) }))
+  const turnItems = (conversation?.turns ?? []).flatMap((turn) =>
+    turn.message_id ? [{ value: turn.message_id, label: turnLabel(turn) }] : [],
+  )
 
   return (
     <>

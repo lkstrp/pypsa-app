@@ -219,3 +219,138 @@ def test_a_batch_manifests_model_becomes_a_chat_entry(
     manifests = {batch: json.loads(manifest) for batch, manifest in rows}
     assert manifests["b1"] == {"batch": "b1", "assistant_models": {"chat": "gpt-old"}}
     assert "assistant_models" not in manifests["b2"]
+
+
+_SCHEMA_4_TABLES = {"tool_definitions", "session_records", "labels", "review_samples"}
+
+
+def _tables(conn: sqlite3.Connection) -> set[str]:
+    return {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+
+
+def test_migrating_an_empty_file_reaches_the_latest_version(
+    conn: sqlite3.Connection,
+) -> None:
+    migrate(conn)
+
+    assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone() == (
+        len(MIGRATIONS),
+    )
+    assert _SCHEMA_4_TABLES <= _tables(conn)
+
+
+def test_a_version_3_file_gains_the_four_tables_and_keeps_its_spans(
+    conn: sqlite3.Connection,
+) -> None:
+    for version, script in MIGRATIONS[:3]:
+        for statement in _statements(script):
+            conn.execute(statement)
+    conn.execute(
+        "CREATE TABLE schema_migrations "
+        "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+    )
+    conn.executemany(
+        "INSERT INTO schema_migrations VALUES (?, 'then')",
+        [(version,) for version, _ in MIGRATIONS[:3]],
+    )
+    conn.execute(
+        "INSERT INTO spans (span_id, trace_id, name, kind, status_code, start_ns, "
+        "end_ns, attributes, resource, received_ns) "
+        "VALUES ('sp', 't', 'n', 1, 0, 1, 2, '{}', '{}', 3)"
+    )
+    conn.commit()
+    assert not _SCHEMA_4_TABLES & _tables(conn)
+
+    migrate(conn)
+
+    assert _SCHEMA_4_TABLES <= _tables(conn)
+    assert conn.execute("SELECT span_id FROM spans").fetchall() == [("sp",)]
+
+
+def test_migration_5_moves_inline_tool_definitions_to_their_table(
+    conn: sqlite3.Connection,
+) -> None:
+    import console.store.migrations as m
+
+    original = m.MIGRATIONS
+    m.MIGRATIONS = [x for x in MIGRATIONS if x[0] <= 4]
+    try:
+        migrate(conn)
+    finally:
+        m.MIGRATIONS = original
+    definitions = json.dumps([{"name": "add"}])
+    conn.execute(
+        "INSERT INTO spans (span_id, trace_id, name, kind, status_code, start_ns, "
+        "end_ns, attributes, resource, received_ns) "
+        "VALUES ('s1', 't1', 'chat', 1, 0, 1, 2, ?, '{}', 3)",
+        (json.dumps({"gen_ai.tool.definitions": definitions, "keep": 1}),),
+    )
+    conn.commit()
+
+    migrate(conn)
+
+    [(raw,)] = conn.execute("SELECT attributes FROM spans").fetchall()
+    attributes = json.loads(raw)
+    assert "gen_ai.tool.definitions" not in attributes
+    assert attributes["keep"] == 1
+    digest = attributes["pypsa_console.tool_definitions_hash"]
+    assert conn.execute(
+        "SELECT definitions FROM tool_definitions WHERE hash = ?", (digest,)
+    ).fetchall() == [(definitions,)]
+
+
+def test_migration_7_marks_weeks_sampled_before_it(conn: sqlite3.Connection) -> None:
+    import console.store.migrations as m
+
+    original = m.MIGRATIONS
+    m.MIGRATIONS = [x for x in MIGRATIONS if x[0] <= 6]
+    try:
+        migrate(conn)
+    finally:
+        m.MIGRATIONS = original
+    conn.execute(
+        "INSERT INTO review_samples VALUES ('2026-W01', 's1', 'random'), "
+        "('2026-W01', 's2', 'signal')"
+    )
+    conn.commit()
+
+    migrate(conn)
+
+    assert conn.execute("SELECT week FROM review_weeks").fetchall() == [("2026-W01",)]
+
+
+def test_migration_8_moves_the_request_parameters_tool_lists(
+    conn: sqlite3.Connection,
+) -> None:
+    # Stores past migration 5 kept the copy inside `model_request_parameters`.
+    import console.store.migrations as m
+
+    original = m.MIGRATIONS
+    m.MIGRATIONS = [x for x in MIGRATIONS if x[0] <= 7]
+    try:
+        migrate(conn)
+    finally:
+        m.MIGRATIONS = original
+    tools = [{"name": "add"}]
+    parameters = {"function_tools": tools, "output_tools": [], "thinking": None}
+    conn.execute(
+        "INSERT INTO spans (span_id, trace_id, name, kind, status_code, start_ns, "
+        "end_ns, attributes, resource, received_ns) "
+        "VALUES ('s1', 't1', 'chat', 1, 0, 1, 2, ?, '{}', 3)",
+        (json.dumps({"model_request_parameters": json.dumps(parameters)}),),
+    )
+    conn.commit()
+
+    migrate(conn)
+
+    [(raw,)] = conn.execute("SELECT attributes FROM spans").fetchall()
+    stored = json.loads(json.loads(raw)["model_request_parameters"])
+    assert stored["output_tools"] == []
+    assert stored["thinking"] is None
+    digest = stored["function_tools"]["$tool_definitions_hash"]
+    assert conn.execute(
+        "SELECT definitions FROM tool_definitions WHERE hash = ?", (digest,)
+    ).fetchall() == [(json.dumps(tools, separators=(",", ":")),)]

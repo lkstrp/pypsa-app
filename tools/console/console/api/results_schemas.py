@@ -96,5 +96,5 @@ class Overview(BaseModel):
     tiers: list[TierLatest]
     active: list[BatchSummary]
     new_reports: int
-    unlabelled_reviews: int | None
+    unlabelled_reviews: int
     sources: list[SourceHealth]

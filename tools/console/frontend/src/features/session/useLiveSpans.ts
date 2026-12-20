@@ -1,11 +1,4 @@
-/**
- * Live span updates for one session, over `GET /api/sessions/{id}/live`.
- * Owns the `EventSource`'s lifecycle and returns only a status for the
- * header's live chip. The interesting side effect is invalidating the cache
- * whenever a turn finishes tracing, so the timeline and trace tab pick it up
- * through their normal queries rather than this hook threading data through
- * props.
- */
+/** Live span updates for one session over `GET /api/sessions/{id}/live`, invalidating the cache when a turn finishes tracing. */
 import { useEffect, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { keys } from "@/lib/api/queries/keys"
@@ -37,10 +30,7 @@ export function useLiveSpans(sessionId: string): LiveStatus {
     const handleSpan = (event: MessageEvent<string>) => {
       const span = JSON.parse(event.data) as { name: string }
       if (span.name !== TURN_SPAN_NAME) return
-      // `keys.turns(id)` is a prefix of every `keys.spans(id, messageId)` key
-      // (both nest under `["session", id, "turns"]`), so this one call also
-      // invalidates every turn's already-fetched span tree.
-      queryClient.invalidateQueries({ queryKey: keys.turns(sessionId) })
+      // Every per-session query nests under `keys.session(id)`.
       queryClient.invalidateQueries({ queryKey: keys.session(sessionId) })
     }
 

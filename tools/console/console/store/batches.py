@@ -482,6 +482,16 @@ class BatchStore:
             ).fetchone()
         return None if raw is None else _to_record(raw)
 
+    def trial_for_session(self, session_id: str) -> TrialRecord | None:
+        """Return the newest trial row whose interview ran `session_id`."""
+        with self._lock:
+            raw = self._conn.execute(
+                f"{_ROW_SQL} WHERE i.session_id = ? "
+                "ORDER BY t.recorded_at DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        return None if raw is None else _to_record(raw)
+
     def membership(self) -> dict[str, Membership]:
         """Each recorded session's batch, interview and status."""
         with self._lock:

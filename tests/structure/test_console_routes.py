@@ -45,3 +45,7 @@ def test_route_formats_the_template():
 def test_unknown_route_raises():
     with pytest.raises(KeyError):
         routes.route("nope")
+
+
+def test_the_console_no_longer_lists_the_apps_sessions():
+    assert "sessions_list" not in routes.ROUTES

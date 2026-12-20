@@ -19,6 +19,8 @@ from console.evals.fidelity import MODES
 from console.store.batches import BatchStore
 from console.store.db import open_db
 from console.store.feedback import FeedbackStore
+from console.store.schedules import ScheduleStore
+from console.store.sessions import SessionStore
 from console.store.spans import SpanStore
 from tests.fake_app import FakeApp
 
@@ -98,12 +100,19 @@ async def console_app(
     store = SpanStore(db)
     batches = BatchStore(db)
     feedback = FeedbackStore(db, tmp_path / "feedback")
+    sessions = SessionStore(db)
     fake = FakeApp()
     async with AppClient(config, transport=fake.transport) as client:
         app = create_app(
-            config, store=store, client=client, batches=batches, feedback=feedback
+            config,
+            store=store,
+            client=client,
+            batches=batches,
+            feedback=feedback,
+            sessions=sessions,
         )
         app.state.db = db
+        app.state.schedules = ScheduleStore(db)
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://test"

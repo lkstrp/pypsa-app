@@ -8,70 +8,43 @@ from uuid import UUID  # noqa: TC003 - pydantic needs it for the field below
 
 from pydantic import BaseModel, Field
 
-from console.evals.outcome import StudySnapshot  # noqa: TC001 - pydantic needs it
+from console.api.session_record import (  # noqa: TC001 - pydantic needs them
+    Outcome,
+    SessionRecord,
+    Signal,
+    Stage,
+)
 from console.evals.report import BatchManifest
 from console.store.batches import BatchRecord, BatchState  # noqa: TC001 - pydantic
+from console.store.sessions import Label  # noqa: TC001 - pydantic needs it
 
 
 class SessionRow(BaseModel):
-    """One row of the merged session list: app, span and eval-batch fields."""
+    """One row of the session list, from the session's stored record."""
 
     id: str
     name: str | None
-    # The session's node -> model map as `pins.models_label` text.
-    models: str | None
-    project_id: str | None
-    created_at: datetime | None
-    updated_at: datetime | None
-    known_to_app: bool
-    # Hashed owner and project from the latest turn span, None without one.
-    owner_hash: str | None = None
-    project_hash: str | None = None
+    source: str
+    user_hash: str | None
+    stage: Stage | None
+    outcome: Outcome
+    signals: list[Signal]
     turns: int
-    input_tokens: int
-    output_tokens: int
-    # Over the turn spans' chat children; the rate is None without input tokens.
-    cache_read_tokens: int = 0
-    cache_hit_rate: float | None = None
-    # The app's ledger cost, filled by the single-session route only.
-    cost_eur: float | None = None
-    cost_per_turn: float | None = None
-    last_span_at: datetime | None
-    last_activity: datetime | None
+    last_activity: datetime
     batch: str | None
     interview: str | None
-    status: str | None
     # True when an eval interview owns the session, so real-user views skip it.
-    eval: bool = False
+    eval: bool
 
 
-class TurnUsage(BaseModel):
-    """Token usage summed across every `chat` span of a turn's trace."""
+class SessionDetail(BaseModel):
+    """A session's row, record and review state, plus whether the composer may act."""
 
-    input_tokens: int
-    output_tokens: int
-    cache_read_tokens: int
-    cache_write_tokens: int
-
-
-class Turn(BaseModel):
-    """One assistant turn: the app's message row joined to its trace's `turn` span."""
-
-    session_id: str
-    message_id: str
-    kind: Literal["user", "resume", "unknown"]
-    user_text: str | None
-    assistant_text: str | None
-    status: str | None
-    created_at: datetime | None
-    trace_id: str | None
-    started_at: datetime | None
-    wall_ms: int | None
-    usage: TurnUsage
-    tool_calls: int
-    tool_names: list[str]
-    bundle_submitted: bool
-    error: bool
+    row: SessionRow
+    record: SessionRecord
+    can_act: bool
+    in_queue: bool
+    label: Label | None
 
 
 class SpanNode(BaseModel):
@@ -114,38 +87,32 @@ class PromptDiff(BaseModel):
     diff: str
 
 
-class SessionRun(BaseModel):
-    """One run a turn kicked off, as referenced from its message part."""
+class ArtifactsView(BaseModel):
+    """The session's latest bundle, as YAML; None before any `write_bundle` call."""
+
+    bundle: str | None
+
+
+class RunRefView(BaseModel):
+    """One run the session kicked off, from the conversation's run references."""
 
     run_id: str
-    name: str
-    message_id: str
-    status: str | None  # None when the app's run detail was unavailable
+    name: str | None
+    turn_index: int
 
 
-class SessionFigure(BaseModel):
-    """One chart a turn placed, as referenced from its message part."""
+class ToolsetUse(BaseModel):
+    """The tool-definitions set one model call carried, and whether it changed.
 
-    kind: Literal["chart", "chart-ref"]  # inline definition or board figure
-    title: str
-    # A chart's source discriminator, or a chart-ref's board path
-    # `<scope_kind>/<scope_id>/<entry_id>`.
-    source: str
-    message_id: str
+    `previous_hash` is the set of the same agent's call before, None on its first.
+    """
 
-
-class SessionArtifact(BaseModel):
-    """One of the session's named artifacts (`specs.yaml`, `bundle.yaml`)."""
-
-    name: str
-    content: str | None
-
-
-class ArtifactsView(BaseModel):
-    """The session's study specs and bundle, plus its snapshot at each stage."""
-
-    artifacts: list[SessionArtifact]  # specs.yaml, bundle.yaml in order
-    snapshots: list[StudySnapshot]  # scoping, pre-bundle, post-oracle in order
+    span_id: str
+    turn_index: int
+    agent: str | None
+    hash: str | None
+    previous_hash: str | None
+    changed: bool
 
 
 class ModelsResponse(BaseModel):

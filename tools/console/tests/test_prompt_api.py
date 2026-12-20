@@ -6,7 +6,10 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import httpx
+import pytest
 
+from console.api.prompt import prompt_document
+from console.store.spans import SpanRecord
 from tests.helpers.otlp import turn_payload, turn_payload_split
 
 if TYPE_CHECKING:
@@ -167,3 +170,29 @@ async def test_malformed_ref_422s(
         },
     )
     assert too_many_parts.status_code == httpx.codes.UNPROCESSABLE_ENTITY
+
+
+def test_a_hash_without_its_definitions_row_fails_loudly() -> None:
+    # Ingest writes the row and the hash in one transaction, so a gap is a bug.
+    span = SpanRecord(
+        "a1",
+        "t1",
+        None,
+        "chat m",
+        1,
+        0,
+        None,
+        1,
+        2,
+        {
+            "gen_ai.operation.name": "chat",
+            "pypsa_console.tool_definitions_hash": "abc",
+        },
+        {},
+        None,
+        "s1",
+        "m1",
+    )
+
+    with pytest.raises(LookupError, match="abc"):
+        prompt_document("s1", "m1", [span], lambda _digest: None)

@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { Moon, Sun } from "lucide-react"
 import { Link, NavLink, useLocation } from "react-router"
 import { Button } from "@/components/ui/button"
+import { useReviewQueue } from "@/lib/api/queries"
 
 const STORAGE_KEY = "console-theme"
 
@@ -62,6 +63,20 @@ const linkClass = ({ isActive }: { isActive: boolean }) =>
     ? "shrink-0 rounded-md bg-accent px-2 py-1 font-medium text-foreground"
     : "shrink-0 rounded-md px-2 py-1 text-muted-foreground hover:text-foreground"
 
+function SessionsTabs() {
+  const { data } = useReviewQueue()
+  return (
+    <nav aria-label="Sessions" className="flex items-center gap-1 border-t border-border px-3 py-1 text-sm">
+      <NavLink to="/sessions" end className={linkClass}>
+        All sessions
+      </NavLink>
+      <NavLink to="/sessions/review" className={linkClass}>
+        {data ? `Review queue · ${data.labelled} of ${data.total}` : "Review queue"}
+      </NavLink>
+    </nav>
+  )
+}
+
 interface HeaderProps {
   breadcrumb?: ReactNode
   children?: ReactNode
@@ -70,6 +85,7 @@ interface HeaderProps {
 export function Header({ breadcrumb, children }: HeaderProps) {
   const { theme, toggle } = useTheme()
   const { pathname } = useLocation()
+  const inSessions = pathname === "/sessions" || pathname === "/sessions/review"
   const inEvals = pathname === "/evals" || pathname.startsWith("/evals/")
 
   return (
@@ -117,6 +133,7 @@ export function Header({ breadcrumb, children }: HeaderProps) {
           ))}
         </nav>
       )}
+      {inSessions && <SessionsTabs />}
       {breadcrumb && (
         <div className="flex min-w-0 items-center gap-2 truncate border-t border-border px-3 py-1 text-sm font-medium">
           {breadcrumb}

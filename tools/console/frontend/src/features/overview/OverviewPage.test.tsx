@@ -84,7 +84,7 @@ const EMPTY: Overview = {
   tiers: [],
   active: [],
   new_reports: 0,
-  unlabelled_reviews: null,
+  unlabelled_reviews: 0,
   sources: [],
 };
 
@@ -238,7 +238,7 @@ describe("OverviewPage", () => {
     expect(within(row).queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
-  it("shows the review placeholder, new reports and receiver health", async () => {
+  it("shows new reports and receiver health", async () => {
     const old = new Date(Date.now() - 30 * 3600_000).toISOString();
     const fresh = new Date(Date.now() - 5 * 60_000).toISOString();
     http.route("/api/overview", {
@@ -250,12 +250,7 @@ describe("OverviewPage", () => {
       ],
     });
     renderPage();
-    expect(await screen.findByText(/arrives with sessions/i)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Sessions" })).toHaveAttribute(
-      "href",
-      "/sessions",
-    );
-    expect(screen.getByRole("link", { name: /3 new reports/i })).toHaveAttribute("href", "/inbox");
+    expect(await screen.findByRole("link", { name: /3 new reports/i })).toHaveAttribute("href", "/inbox");
     const alpha = screen.getByTestId("source-alpha");
     expect(within(alpha).getByText("5 min ago")).toBeInTheDocument();
     expect(within(alpha).queryByText("silent")).not.toBeInTheDocument();
@@ -263,10 +258,9 @@ describe("OverviewPage", () => {
     expect(within(beta).getByText("silent")).toBeInTheDocument();
   });
 
-  it("shows the unlabelled review count when present", async () => {
+  it("shows the unlabelled review count", async () => {
     http.route("/api/overview", { ...EMPTY, unlabelled_reviews: 7 });
     renderPage();
     expect(await screen.findByText("7")).toBeInTheDocument();
-    expect(screen.queryByText(/arrives with sessions/i)).not.toBeInTheDocument();
   });
 });

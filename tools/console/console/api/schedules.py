@@ -34,12 +34,15 @@ class SettingsOut(Settings):
     last_aa: LastAA | None = None
 
 
-def price_roles(config: ConsoleConfig) -> dict[str, list[str]]:
-    """Each priced model with the roles (sim, judge) it fills."""
+def price_roles(
+    config: ConsoleConfig, session_models: tuple[str, ...]
+) -> dict[str, list[str]]:
+    """Each priced model with the roles (sim, judge, session) it fills."""
     roles: dict[str, list[str]] = {}
     for role, model in (
         ("sim", config.sim_model),
         ("judge", config.judge_model or config.sim_model),
+        *(("session", model) for model in session_models),
     ):
         roles.setdefault(model, []).append(role)
     return roles

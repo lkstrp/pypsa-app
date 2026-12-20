@@ -14,6 +14,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
 from console.ingest.otlp import OtlpDecodeError, decode_traces
 
 if TYPE_CHECKING:
+    from console.store.sessions import SessionStore
     from console.store.spans import SpanRecord, SpanStore
 
 _PROTOBUF_CONTENT_TYPE = "application/x-protobuf"
@@ -58,10 +59,16 @@ def _decode_or_error(body: bytes) -> list[SpanRecord] | Response:
 
 
 async def _ingest_and_publish(
-    store: SpanStore, broker: SpanPublisher, spans: list[SpanRecord]
+    store: SpanStore,
+    sessions: SessionStore,
+    broker: SpanPublisher,
+    spans: list[SpanRecord],
 ) -> None:
-    """Ingest `spans` off the event loop, then publish whatever it attributed."""
+    """Ingest `spans` off the event loop, mark their sessions stale, then publish."""
     attributed = await asyncio.to_thread(store.ingest, spans)
+    await asyncio.to_thread(
+        sessions.mark_stale, {row.session_id for row in attributed if row.session_id}
+    )
     broker.publish(attributed)
 
 
@@ -76,7 +83,10 @@ async def receive_traces(request: Request) -> Response:
         return decoded
 
     await _ingest_and_publish(
-        request.app.state.store, request.app.state.broker, decoded
+        request.app.state.store,
+        request.app.state.sessions,
+        request.app.state.broker,
+        decoded,
     )
     return Response(
         content=ExportTraceServiceResponse().SerializeToString(),

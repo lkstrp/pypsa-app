@@ -72,7 +72,9 @@ assistant model prices and the backend core-hour rate in the app's billing setti
 (`PYPSA_APP_BILLING_*`). You set the sim and judge token rates on the console's Settings page
 (`/settings`): one row per configured sim and judge model (one row when they are the same model),
 four rates each, in EUR per million tokens. The batch records what was charged on its
-manifest, so there is no what-if override.
+manifest, so there is no what-if override. The same page has a row for each model the stored
+sessions' spans request: a session record's cost prices its spans' tokens at those rates, and
+stays empty while any of its models has none.
 
 - `CONSOLE_CORE_HOUR_EUR` is gone: compute cost is the app's ledger amount, priced by the
   backend's core-hour rate in the app's billing settings.
@@ -145,10 +147,10 @@ same value twice: through the standard OTLP header and through `PYPSA_APP_INFRA_
 (see the app-side settings below). Without a token the receiver accepts any POST.
 
 **App account.** Set `CONSOLE_APP_USER`, `CONSOLE_APP_EMAIL` and `CONSOLE_APP_PASSWORD` to an
-admin service account. The session list then merges the app's admin list (every user's sessions)
-with span-derived rows, so a real user's session shows with its hashed owner and project while its
-messages stay only in spans. Without admin rights the console falls back to the account's own
-sessions.
+admin service account. The console reads each session's app view through it (its name, and whether
+the console can post into it) and uses it for the sweep. The session list itself comes from spans
+alone, so a real user's session shows with its hashed owner while its messages stay only in spans.
+Without admin rights the console can only act on the account's own sessions.
 
 **Retention and the deletion sweep.** A sweep runs at startup and every `CONSOLE_SWEEP_INTERVAL_S`
 and reads the retention days from the Settings page each pass (empty keeps everything). After the retention days set in Settings, the sweep deletes spans and, when the app account has admin rights, the eval sessions and projects on the app (without them it logs a warning and deletes nothing there); batch, trial and outcome rows are never swept.
@@ -197,21 +199,26 @@ All routes sit under the console's own base URL:
 
 - `POST /v1/traces` - the OTLP/HTTP trace export endpoint apps send spans to.
 - `GET /healthz` - liveness.
-- `GET /api/sessions` - the merged session list (`?batch=`, `?status=` filters).
+- `GET /api/sessions` - the span-derived session list, one row per session record (`?source=`,
+  `?outcome=`, `?stage=`, `?signal=`, `?batch=` filters).
 - `POST /api/sessions` - create a session in the app.
-- `GET /api/sessions/{session_id}` - one session's detail.
-- `GET /api/sessions/{session_id}/messages` - its messages.
+- `GET /api/sessions/{session_id}` - one session's detail: its row, record, label and whether it is
+  in this week's review queue.
+- `GET /api/sessions/{session_id}/conversation` - the conversation rebuilt from its spans.
+- `GET /api/sessions/{session_id}/toolsets` - each model call's tool-definitions hash and whether it changed.
+- `GET /api/tool-definitions/{digest}` - the tool definitions stored under one hash.
 - `GET /api/sessions/{session_id}/artifacts` - its artifacts.
 - `GET /api/sessions/{session_id}/runs` - its runs.
-- `GET /api/sessions/{session_id}/figures` - its figures.
 - `POST /api/sessions/{session_id}/compose` - post a user message.
 - `POST /api/sessions/{session_id}/sim-reply` - let the sim draft and post the next user line.
-- `GET /api/sessions/{session_id}/turns` - a session's turns.
 - `GET /api/sessions/{session_id}/turns/{message_id}/spans` - a turn's span tree.
 - `GET /api/sessions/{session_id}/turns/{message_id}/prompt` - a turn's `PromptDocument`.
 - `GET /api/sessions/{session_id}/live` - an SSE stream of a session's spans as they arrive.
 - `GET /api/spans/{span_id}` - one span's detail.
 - `GET /api/prompt-diff?a=&b=` - the diff between two `<session_id>/<message_id>` refs' prompts.
+- `GET /api/review` - this week's review queue, drawn on first read.
+- `PUT /api/sessions/{session_id}/label` - label a session; `GET /api/failure-modes` - the failure modes labels used so far.
+- `GET /api/sessions/{session_id}/persona-draft` - a persona YAML draft from the session, to seed an eval case.
 - `GET /api/projects`, `GET /api/models`, `GET /api/personas` - the app's projects and models, and the packaged personas.
 - `GET /api/schedules`, `POST /api/schedules`, `PUT /api/schedules/{schedule_id}`, `DELETE /api/schedules/{schedule_id}`, `POST /api/schedules/{schedule_id}/run` - schedules.
 - `GET /api/batches`, `GET /api/batches/{batch}/branches`, `GET /api/batches/{batch}/digest`
@@ -411,15 +418,18 @@ its own root.
 
 - **Overview** (`/`) - the home page: a tile per tier, the running batch, reviews, reports and
   receiver health.
-- **Sessions** (`/sessions`) - the merged session list (`GET /api/sessions`), with a batch filter and a
-  "Start session" dialog. The dialog picks a project and model, then an opener: type text
+- **Sessions** (`/sessions`) - the session list (`GET /api/sessions`), with source, outcome, stage,
+  signal and batch filters and a "Start session" dialog. The dialog picks a project and model, then an opener: type text
   directly, or pick a packaged persona whose `opener` line seeds the conversation.
 - **Session** (`/sessions/{id}`) - the header (live chip, model, batch), the turn timeline down
-  the left rail, and a tab strip: **Trace** (the turn's span tree and one span's full detail -
-  system instructions, tool definitions, messages), **Prompt** (the reconstructed first model
-  request, diffable against another turn's), **Chat** (the conversation as the app's own
-  frontend would render it), **Artifacts** (specs/bundle content plus the three
-  referee stage verdicts), and **Runs & figures** (anything a turn kicked off). The live chip
+  the left rail, a tab strip and the record panel on the right. The tabs: **Conversation** (the
+  conversation rebuilt from spans: text, tool calls with nested subagents, ask, chart, report and
+  run cards), **Trace** (the turn's span tree and one span's full detail - system instructions,
+  tool definitions, messages), **Prompt** (the reconstructed first model request, diffable against
+  another turn's, and the tool set each model call saw), **Artifacts** (the bundle YAML from the
+  session's latest `write_bundle` call), and
+  **Runs** (anything a turn kicked off). The record panel shows the session record and signals, an
+  eval trial's verdict, and the label form when the session is in this week's review queue. The live chip
   goes green once the session's SSE span stream (`GET /api/sessions/{id}/live`) is open, and the
   timeline/trace tab re-fetch without a refresh as spans arrive.
 - **Composer** - pinned under the tab strip: a textarea plus "Send as user" posts free text to
@@ -428,7 +438,7 @@ its own root.
   far and sends it the same way. Both are SSE responses the composer reads by hand (`readSse` in
   `lib/sse.ts` - `EventSource` can't POST): the composer disables for the stream's duration, a
   sim reply's drafted text appears in the (disabled) textarea while its turn streams, and the
-  turn/messages/artifacts/runs/figures queries are invalidated once the stream ends.
+  session's queries are invalidated once the stream ends.
 
 **The opener flow**: "Start session" never sends the opener to `POST /api/sessions` - it rides
 along as router state on the navigation to `/sessions/{id}` (`{ kind: "text", text }` or

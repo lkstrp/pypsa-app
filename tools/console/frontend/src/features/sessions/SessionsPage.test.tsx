@@ -1,9 +1,4 @@
-/**
- * A seam test for the Sessions page over the query harness. Rows render from
- * routed SessionRows, the batch filter re-requests with `?batch=`, and the
- * Start session dialog posts project/model/instructions and navigates to the
- * new session with the opener in router state.
- */
+/** A seam test for the Sessions page over the query harness. */
 import { Route, Routes, useLocation, useParams } from "react-router"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -34,12 +29,19 @@ function SessionProbe() {
   return <div data-testid="session-probe">{`${sessionId ?? ""}:${opener ? JSON.stringify(opener) : "none"}`}</div>
 }
 
-function renderPage() {
-  const Wrapper = wrapper(testQueryClient(), ["/"])
+function Location() {
+  const { search } = useLocation()
+  return <div data-testid="search">{search}</div>
+}
+
+function renderPage(path = "/") {
+  const Wrapper = wrapper(testQueryClient(), [path])
   render(
     <Wrapper>
+      <Location />
       <Routes>
         <Route path="/" element={<SessionsPage />} />
+        <Route path="/sessions" element={<SessionsPage />} />
         <Route path="/sessions/:sessionId" element={<SessionProbe />} />
       </Routes>
     </Wrapper>,
@@ -47,58 +49,90 @@ function renderPage() {
 }
 
 describe("SessionsPage", () => {
-  it("renders rows with name, status, turns and token columns", async () => {
+  it("renders the record columns from /api/sessions", async () => {
     http.route("/api/sessions", [
-      { ...SESSION_ROW, status: "active" },
       {
         ...SESSION_ROW,
-        id: "s2",
-        name: null,
-        status: null,
+        user_hash: "0123456789abcdef",
+        signals: [{ kind: "rephrase", count: 2 }],
         turns: 7,
-        input_tokens: 1500,
-        output_tokens: 2_500_000,
-        batch: "eval-2026-09-01",
+      },
+      {
+        ...SESSION_ROW,
+        id: "abcdef1234567890",
+        name: null,
+        source: "eval",
+        stage: "results",
+        outcome: { kind: "errored", label: "Errored" },
       },
     ])
 
     renderPage()
 
     expect(await screen.findByText("session one")).toBeInTheDocument()
-    expect(screen.getByText("s2")).toBeInTheDocument()
-    expect(screen.getByText("ad hoc")).toBeInTheDocument()
+    expect(screen.getByText("abcdef12")).toBeInTheDocument()
+    expect(screen.getByText("01234567")).toHaveAttribute("title", "0123456789abcdef")
+    expect(screen.getByText("Finished")).toBeInTheDocument()
+    expect(screen.getByText("Errored")).toBeInTheDocument()
+    expect(screen.getByText("rephrase 2")).toBeInTheDocument()
+    expect(screen.getByRole("img", { name: "Stage reached: results" })).toBeInTheDocument()
     expect(screen.getByText("7")).toBeInTheDocument()
-    expect(screen.getByText("1.5k/2.5M")).toBeInTheDocument()
-    expect(screen.getByText("eval-2026-09-01")).toBeInTheDocument()
   })
 
-  it("shows a short owner hash prefix with the full hash in a title", async () => {
-    http.route("/api/sessions", [
-      { ...SESSION_ROW, owner_hash: "0123456789abcdef0123456789abcdef" },
-      { ...SESSION_ROW, id: "s2", name: "no owner" },
-    ])
-
-    renderPage()
-
-    const owner = await screen.findByText("01234567")
-    expect(owner).toHaveAttribute("title", "0123456789abcdef0123456789abcdef")
-    expect(screen.getByRole("columnheader", { name: "Owner" })).toBeInTheDocument()
-  })
-
-  it("re-requests with ?batch= when the batch filter is set", async () => {
+  it("opens a session on row click", async () => {
     const user = userEvent.setup()
-    http.route("/api/sessions", [
-      SESSION_ROW,
-      { ...SESSION_ROW, id: "s2", batch: "eval-2026-09-01" },
-    ])
+    http.route("/api/sessions", [SESSION_ROW])
+    renderPage()
+
+    await user.click(await screen.findByText("session one"))
+
+    expect(await screen.findByTestId("session-probe")).toHaveTextContent("s1")
+  })
+
+  it("puts a changed filter in the URL and the request", async () => {
+    const user = userEvent.setup()
+    http.route("/api/sessions", [SESSION_ROW])
 
     renderPage()
-    await screen.findAllByText("session one")
+    await screen.findByText("session one")
 
-    await user.click(screen.getByRole("combobox", { name: "Batch" }))
-    await user.click(await screen.findByRole("option", { name: "eval-2026-09-01" }))
+    await user.click(screen.getByRole("combobox", { name: "Outcome" }))
+    await user.click(await screen.findByRole("option", { name: "errored" }))
 
-    await waitFor(() => expect(http.last()?.url).toContain("batch=eval-2026-09-01"))
+    await waitFor(() => expect(http.last()?.url).toContain("outcome=errored"))
+    expect(screen.getByTestId("search")).toHaveTextContent("?outcome=errored")
+  })
+
+  it("pre-selects the filters from the URL and requests them", async () => {
+    http.route("/api/sessions", [SESSION_ROW])
+
+    renderPage("/?stage=run&signal=cancel&batch=b1")
+
+    await screen.findByText("session one")
+    expect(screen.getByRole("combobox", { name: "Stage" })).toHaveTextContent("run")
+    expect(screen.getByRole("combobox", { name: "Signal" })).toHaveTextContent("cancel")
+    expect(screen.getByRole("combobox", { name: "Outcome" })).toHaveTextContent("All outcomes")
+    const filtered = http.requests.find((r) => r.url.includes("stage=run"))
+    expect(filtered?.url).toContain("signal=cancel")
+    expect(filtered?.url).toContain("batch=b1")
+  })
+
+  it("says the filters match nothing rather than that there are no sessions", async () => {
+    http.route("/api/sessions", [])
+
+    renderPage("/?stage=run")
+
+    expect(await screen.findByText("No sessions match these filters.")).toBeInTheDocument()
+    expect(screen.queryByText("No sessions yet.")).not.toBeInTheDocument()
+  })
+
+  it("shows the review progress in the sub-nav", async () => {
+    http.route("/api/sessions", [SESSION_ROW])
+    http.route("/api/review", { week: "2026-W50", total: 30, labelled: 4, items: [] })
+
+    renderPage("/sessions")
+
+    expect(await screen.findByRole("link", { name: "Review queue · 4 of 30" })).toBeInTheDocument()
   })
 
   it("posts project, model and instructions, then navigates with the opener", async () => {
@@ -115,7 +149,8 @@ describe("SessionsPage", () => {
     renderPage()
     await screen.findByText(/no sessions yet/i)
 
-    await user.click(screen.getByRole("button", { name: /start session/i }))
+    await user.click(screen.getByRole("button", { name: /new session/i }))
+    expect(await screen.findByRole("dialog")).toBeInTheDocument()
 
     await user.click(screen.getByRole("combobox", { name: "Project" }))
     await user.click(await screen.findByRole("option", { name: "Project One" }))
@@ -128,26 +163,7 @@ describe("SessionsPage", () => {
     await user.click(screen.getByRole("tab", { name: /type it/i }))
     await user.type(screen.getByPlaceholderText(/what should the session open with/i), "Let's explore wind capacity.")
 
-    http.reply(
-      {
-        id: "new-session-id",
-        name: null,
-        models: "chat=model-b",
-        project_id: "p1",
-        created_at: null,
-        updated_at: null,
-        known_to_app: true,
-        turns: 0,
-        input_tokens: 0,
-        output_tokens: 0,
-        last_span_at: null,
-        last_activity: null,
-        batch: null,
-        interview: null,
-        status: null,
-      },
-      201,
-    )
+    http.reply({ ...SESSION_ROW, id: "new-session-id", name: null, turns: 0 }, 201)
     await user.click(screen.getByRole("button", { name: /start session/i }))
 
     const probe = await screen.findByTestId("session-probe")
@@ -177,7 +193,7 @@ describe("SessionsPage", () => {
 
     renderPage()
     await screen.findByText(/no sessions yet/i)
-    await user.click(screen.getByRole("button", { name: /start session/i }))
+    await user.click(screen.getByRole("button", { name: /new session/i }))
     for (const node of ["bundle_review", "chat", "diagnosis"]) {
       expect(await screen.findByRole("combobox", { name: `Model: ${node}` })).toHaveTextContent("model-a")
     }
@@ -213,7 +229,7 @@ describe("SessionsPage", () => {
     renderPage()
     await screen.findByText(/no sessions yet/i)
 
-    await user.click(screen.getByRole("button", { name: /start session/i }))
+    await user.click(screen.getByRole("button", { name: /new session/i }))
 
     expect(await screen.findByText("app unreachable")).toBeInTheDocument()
   })

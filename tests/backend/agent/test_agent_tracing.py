@@ -21,8 +21,10 @@ from pypsa_app.backend.schemas.turn import ModelConfig
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from pypsa_app.backend.services.assistant.turn_sink import Failed, History
 from pypsa_app.backend.settings import install_overrides
-from tests.support.agent import collect_events, make_turn
+from tests.backend.agent.loop.helpers import _exec_request, _stub_networks
+from tests.support.agent import collect_events, make_turn, of
 from tests.support.agent_llm import patch_build_model
+from tests.support.settings import settings_override
 
 
 @pytest.fixture(autouse=True)
@@ -181,6 +183,30 @@ async def test_raising_model_marks_turn_span_error_and_stream_still_ends(
     spans = _finished(exporter)
     turn = _by_name(spans, telemetry.TURN_SPAN_NAME)
     assert turn.status.status_code == StatusCode.ERROR
+
+
+async def test_budget_stop_marks_the_turn_span_with_its_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The runner catches the budget stop inside the run, so no pydantic-ai span errors.
+    exporter = InMemorySpanExporter()
+    telemetry.configure(exporter=exporter, level="metadata")
+    _stub_networks(monkeypatch)
+    settings_override(agent={"tool_call_budget": 2})
+
+    async def stream_model(messages, info: AgentInfo):
+        yield {0: DeltaToolCall(name="list_networks", json_args="{}")}
+
+    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
+    events = await _drain(_exec_request())
+
+    assert of(events, Failed)[0].failure.kind == "budget"
+    turn = _by_name(_finished(exporter), telemetry.TURN_SPAN_NAME)
+    assert turn.status.status_code == StatusCode.ERROR
+    assert turn.status.description == (
+        "UsageLimitExceeded: Tool-call budget of 2 exhausted for this turn"
+    )
+    assert turn.attributes[telemetry.ATTR_FAILURE_KIND] == "budget"
 
 
 async def test_env_unset_configures_nothing_and_leaves_no_recording_span(
@@ -397,3 +423,64 @@ def test_content_failing_role_span_records_the_exception() -> None:
     assert span.status.status_code == StatusCode.ERROR
     event = next(e for e in span.events if e.name == "exception")
     assert event.attributes["exception.message"] == ERROR_MARK
+
+
+async def _turn_attributes(
+    monkeypatch: pytest.MonkeyPatch, level: str, **fields
+) -> dict:
+    exporter = InMemorySpanExporter()
+    telemetry.configure(exporter=exporter, level=level)
+    patch_build_model(
+        monkeypatch, FunctionModel(_text_reply, stream_function=_text_stream)
+    )
+    await _drain(make_turn(model=_request().model, **fields))
+    spans = _finished(exporter)
+    return dict(_by_name(spans, telemetry.TURN_SPAN_NAME).attributes)
+
+
+async def test_content_turn_span_marks_a_user_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attrs = await _turn_attributes(monkeypatch, "content")
+    assert attrs[telemetry.ATTR_PROMPT_KIND] == "user"
+    assert json.loads(attrs[telemetry.ATTR_ANSWERS]) == []
+
+
+async def test_content_turn_span_carries_answers_with_other(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answers = [
+        {"question_id": "q1", "key": "region", "values": ["EU", "mine"], "other": True}
+    ]
+    attrs = await _turn_attributes(
+        monkeypatch,
+        "content",
+        prompt_kind="answers",
+        answers=answers,
+        own_words="Use 2013.",
+    )
+    assert attrs[telemetry.ATTR_PROMPT_KIND] == "answers"
+    assert json.loads(attrs[telemetry.ATTR_ANSWERS]) == answers
+    assert attrs[telemetry.ATTR_OWN_WORDS] == "Use 2013."
+
+
+async def test_content_turn_span_marks_an_event_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attrs = await _turn_attributes(monkeypatch, "content", prompt_kind="event")
+    assert attrs[telemetry.ATTR_PROMPT_KIND] == "event"
+
+
+async def test_metadata_turn_span_omits_prompt_kind_answers_and_own_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    attrs = await _turn_attributes(
+        monkeypatch,
+        "metadata",
+        prompt_kind="answers",
+        answers=[{"key": "k", "values": [], "other": False}],
+        own_words="Use 2013.",
+    )
+    assert telemetry.ATTR_PROMPT_KIND not in attrs
+    assert telemetry.ATTR_ANSWERS not in attrs
+    assert telemetry.ATTR_OWN_WORDS not in attrs

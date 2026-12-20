@@ -624,6 +624,134 @@
         }
       }
     },
+    "/api/review": {
+      "get": {
+        "summary": "Get Review",
+        "operationId": "get_review_api_review_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewQueue"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{session_id}/label": {
+      "put": {
+        "summary": "Put Label",
+        "operationId": "put_label_api_sessions__session_id__label_put",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabelIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Label"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/failure-modes": {
+      "get": {
+        "summary": "Get Failure Modes",
+        "operationId": "get_failure_modes_api_failure_modes_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "title": "Response Get Failure Modes Api Failure Modes Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{session_id}/persona-draft": {
+      "get": {
+        "summary": "Get Persona Draft",
+        "operationId": "get_persona_draft_api_sessions__session_id__persona_draft_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/feedback": {
       "post": {
         "summary": "Post Feedback",
@@ -1038,6 +1166,70 @@
         "operationId": "get_sessions_api_sessions_get",
         "parameters": [
           {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "name": "outcome",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "name": "stage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Stage"
+            }
+          },
+          {
+            "name": "signal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Signal"
+            }
+          },
+          {
             "name": "batch",
             "in": "query",
             "required": false,
@@ -1051,22 +1243,6 @@
                 }
               ],
               "title": "Batch"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
             }
           }
         ],
@@ -1134,10 +1310,127 @@
         }
       }
     },
-    "/api/sessions/{session_id}/turns": {
+    "/api/sessions/{session_id}": {
       "get": {
-        "summary": "Get Turns",
-        "operationId": "get_turns_api_sessions__session_id__turns_get",
+        "summary": "Get Session Detail",
+        "operationId": "get_session_detail_api_sessions__session_id__get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{session_id}/conversation": {
+      "get": {
+        "summary": "Get Conversation",
+        "operationId": "get_conversation_api_sessions__session_id__conversation_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{session_id}/artifacts": {
+      "get": {
+        "summary": "Get Session Artifacts",
+        "operationId": "get_session_artifacts_api_sessions__session_id__artifacts_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactsView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{session_id}/runs": {
+      "get": {
+        "summary": "Get Session Runs",
+        "operationId": "get_session_runs_api_sessions__session_id__runs_get",
         "parameters": [
           {
             "name": "session_id",
@@ -1157,9 +1450,96 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Turn"
+                    "$ref": "#/components/schemas/RunRefView"
                   },
-                  "title": "Response Get Turns Api Sessions  Session Id  Turns Get"
+                  "title": "Response Get Session Runs Api Sessions  Session Id  Runs Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sessions/{session_id}/toolsets": {
+      "get": {
+        "summary": "Get Session Toolsets",
+        "operationId": "get_session_toolsets_api_sessions__session_id__toolsets_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ToolsetUse"
+                  },
+                  "title": "Response Get Session Toolsets Api Sessions  Session Id  Toolsets Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tool-definitions/{digest}": {
+      "get": {
+        "summary": "Get Tool Definitions",
+        "operationId": "get_tool_definitions_api_tool_definitions__digest__get",
+        "parameters": [
+          {
+            "name": "digest",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Digest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Get Tool Definitions Api Tool Definitions  Digest  Get"
                 }
               }
             }
@@ -1401,218 +1781,6 @@
         }
       }
     },
-    "/api/sessions/{session_id}": {
-      "get": {
-        "summary": "Get Session Detail",
-        "operationId": "get_session_detail_api_sessions__session_id__get",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Session Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionRow"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/sessions/{session_id}/messages": {
-      "get": {
-        "summary": "Get Session Messages",
-        "operationId": "get_session_messages_api_sessions__session_id__messages_get",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Session Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "type": "object",
-                    "additionalProperties": true
-                  },
-                  "title": "Response Get Session Messages Api Sessions  Session Id  Messages Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/sessions/{session_id}/artifacts": {
-      "get": {
-        "summary": "Get Session Artifacts",
-        "operationId": "get_session_artifacts_api_sessions__session_id__artifacts_get",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Session Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ArtifactsView"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/sessions/{session_id}/runs": {
-      "get": {
-        "summary": "Get Session Runs",
-        "operationId": "get_session_runs_api_sessions__session_id__runs_get",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Session Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SessionRun"
-                  },
-                  "title": "Response Get Session Runs Api Sessions  Session Id  Runs Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/sessions/{session_id}/figures": {
-      "get": {
-        "summary": "Get Session Figures",
-        "operationId": "get_session_figures_api_sessions__session_id__figures_get",
-        "parameters": [
-          {
-            "name": "session_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Session Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SessionFigure"
-                  },
-                  "title": "Response Get Session Figures Api Sessions  Session Id  Figures Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/projects": {
       "get": {
         "summary": "Get Projects",
@@ -1831,6 +1999,70 @@
         "title": "AASplit",
         "description": "Pass rate per half of an A/A batch; `diff` is A minus B."
       },
+      "AnswerRecord": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Values"
+          },
+          "other": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "values"
+        ],
+        "title": "AnswerRecord"
+      },
+      "AnswerView": {
+        "properties": {
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Values"
+          },
+          "other_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Text"
+          },
+          "unanswered": {
+            "type": "boolean",
+            "title": "Unanswered",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "values"
+        ],
+        "title": "AnswerView"
+      },
       "ApiFailure": {
         "properties": {
           "at": {
@@ -1872,28 +2104,132 @@
       },
       "ArtifactsView": {
         "properties": {
-          "artifacts": {
-            "items": {
-              "$ref": "#/components/schemas/SessionArtifact"
-            },
-            "type": "array",
-            "title": "Artifacts"
-          },
-          "snapshots": {
-            "items": {
-              "$ref": "#/components/schemas/StudySnapshot"
-            },
-            "type": "array",
-            "title": "Snapshots"
+          "bundle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle"
           }
         },
         "type": "object",
         "required": [
-          "artifacts",
-          "snapshots"
+          "bundle"
         ],
         "title": "ArtifactsView",
-        "description": "The session's study specs and bundle, plus its snapshot at each stage."
+        "description": "The session's latest bundle, as YAML; None before any `write_bundle` call."
+      },
+      "AskCard": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "ask_card",
+            "title": "Type",
+            "default": "ask_card"
+          },
+          "call_id": {
+            "type": "string",
+            "title": "Call Id"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/AskQuestionView"
+            },
+            "type": "array",
+            "title": "Questions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "call_id",
+          "questions"
+        ],
+        "title": "AskCard"
+      },
+      "AskOptionView": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "AskOptionView"
+      },
+      "AskQuestionView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/AskOptionView"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "prompt",
+          "options"
+        ],
+        "title": "AskQuestionView"
       },
       "AssistantContext": {
         "properties": {
@@ -1916,6 +2252,32 @@
         ],
         "title": "AssistantContext",
         "description": "The assistant message a report was drafted from and its tool calls."
+      },
+      "AssistantText": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "assistant_text",
+            "title": "Type",
+            "default": "assistant_text"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "AssistantText"
       },
       "AssistantToolCall": {
         "properties": {
@@ -3160,6 +3522,52 @@
         ],
         "title": "ChangeSummary"
       },
+      "ChartCard": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "chart_card",
+            "title": "Type",
+            "default": "chart_card"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "form": {
+            "type": "string",
+            "title": "Form"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "rows": {
+            "items": {
+              "items": {},
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "form",
+          "columns",
+          "rows",
+          "total"
+        ],
+        "title": "ChartCard"
+      },
       "ClientEnvironment": {
         "properties": {
           "viewport": {
@@ -3359,6 +3767,180 @@
         "title": "Connections",
         "description": "Reachability of the app and its sources.\n\n`app_version` and `admin` are None when the app could not answer, with\nthe reason in `app_error`."
       },
+      "Conversation": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "content",
+              "metadata"
+            ],
+            "title": "Level"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/ConversationTurn"
+            },
+            "type": "array",
+            "title": "Turns"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "level",
+          "turns"
+        ],
+        "title": "Conversation"
+      },
+      "ConversationTurn": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "trace_id": {
+            "type": "string",
+            "title": "Trace Id"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "title": "Duration Ms"
+          },
+          "model_calls": {
+            "type": "integer",
+            "title": "Model Calls"
+          },
+          "tool_calls": {
+            "type": "integer",
+            "title": "Tool Calls"
+          },
+          "tool_errors": {
+            "type": "integer",
+            "title": "Tool Errors"
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed"
+          },
+          "prompt_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "answers",
+                  "event"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Kind"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "items": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/UserText"
+                },
+                {
+                  "$ref": "#/components/schemas/AssistantText"
+                },
+                {
+                  "$ref": "#/components/schemas/ToolCall"
+                },
+                {
+                  "$ref": "#/components/schemas/ToolGroup"
+                },
+                {
+                  "$ref": "#/components/schemas/AskCard"
+                },
+                {
+                  "$ref": "#/components/schemas/Event"
+                },
+                {
+                  "$ref": "#/components/schemas/ChartCard"
+                },
+                {
+                  "$ref": "#/components/schemas/ReportRef"
+                },
+                {
+                  "$ref": "#/components/schemas/RunRef"
+                },
+                {
+                  "$ref": "#/components/schemas/TurnFailure"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "type",
+                "mapping": {
+                  "ask_card": "#/components/schemas/AskCard",
+                  "assistant_text": "#/components/schemas/AssistantText",
+                  "chart_card": "#/components/schemas/ChartCard",
+                  "event": "#/components/schemas/Event",
+                  "report_ref": "#/components/schemas/ReportRef",
+                  "run_ref": "#/components/schemas/RunRef",
+                  "tool_call": "#/components/schemas/ToolCall",
+                  "tool_group": "#/components/schemas/ToolGroup",
+                  "turn_failure": "#/components/schemas/TurnFailure",
+                  "user_text": "#/components/schemas/UserText"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "trace_id",
+          "message_id",
+          "started_at",
+          "duration_ms",
+          "model_calls",
+          "tool_calls",
+          "tool_errors",
+          "failed",
+          "prompt_kind",
+          "model",
+          "items"
+        ],
+        "title": "ConversationTurn"
+      },
       "CostParts": {
         "properties": {
           "assistant": {
@@ -3416,6 +3998,74 @@
         "type": "object",
         "title": "CostParts",
         "description": "An interview's cost by source; None where the source had no price."
+      },
+      "EvalVerdict": {
+        "properties": {
+          "batch": {
+            "type": "string",
+            "title": "Batch"
+          },
+          "interview": {
+            "type": "string",
+            "title": "Interview"
+          },
+          "case": {
+            "type": "string",
+            "title": "Case"
+          },
+          "passed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passed"
+          },
+          "expectations": {
+            "items": {
+              "$ref": "#/components/schemas/ExpectationResult"
+            },
+            "type": "array",
+            "title": "Expectations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch",
+          "interview",
+          "case",
+          "passed"
+        ],
+        "title": "EvalVerdict"
+      },
+      "Event": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "event",
+            "title": "Type",
+            "default": "event"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "Event"
       },
       "Expect": {
         "properties": {
@@ -4131,6 +4781,74 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "Label": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "title": "Outcome"
+          },
+          "outcome_confirmed": {
+            "type": "boolean",
+            "title": "Outcome Confirmed"
+          },
+          "failure_modes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failure Modes"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "labelled_at": {
+            "type": "string",
+            "title": "Labelled At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome",
+          "outcome_confirmed",
+          "failure_modes",
+          "note",
+          "labelled_at"
+        ],
+        "title": "Label",
+        "description": "A reviewer's verdict on one session."
+      },
+      "LabelIn": {
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "title": "Outcome"
+          },
+          "outcome_confirmed": {
+            "type": "boolean",
+            "title": "Outcome Confirmed"
+          },
+          "failure_modes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failure Modes"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome",
+          "outcome_confirmed",
+          "failure_modes",
+          "note"
+        ],
+        "title": "LabelIn"
+      },
       "LastAA": {
         "properties": {
           "batch": {
@@ -4368,6 +5086,31 @@
         "title": "NewSessionRequest",
         "description": "A console-initiated session, forwarded to the app almost verbatim."
       },
+      "Outcome": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "finished",
+              "abandoned",
+              "errored",
+              "active",
+              "eval"
+            ],
+            "title": "Kind"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "Outcome"
+      },
       "Overview": {
         "properties": {
           "tiers": {
@@ -4389,14 +5132,7 @@
             "title": "New Reports"
           },
           "unlabelled_reviews": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "integer",
             "title": "Unlabelled Reviews"
           },
           "sources": {
@@ -4587,6 +5323,154 @@
         ],
         "title": "PromptDocument",
         "description": "The turn's first model request, reconstructed as a deterministic document."
+      },
+      "ReportRef": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "report_ref",
+            "title": "Type",
+            "default": "report_ref"
+          },
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id"
+        ],
+        "title": "ReportRef"
+      },
+      "ReviewItem": {
+        "properties": {
+          "row": {
+            "$ref": "#/components/schemas/SessionRow"
+          },
+          "picked_by": {
+            "type": "string",
+            "enum": [
+              "random",
+              "signal"
+            ],
+            "title": "Picked By"
+          },
+          "labelled": {
+            "type": "boolean",
+            "title": "Labelled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "row",
+          "picked_by",
+          "labelled"
+        ],
+        "title": "ReviewItem"
+      },
+      "ReviewQueue": {
+        "properties": {
+          "week": {
+            "type": "string",
+            "title": "Week"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "labelled": {
+            "type": "integer",
+            "title": "Labelled"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "week",
+          "total",
+          "labelled",
+          "items"
+        ],
+        "title": "ReviewQueue"
+      },
+      "RunRef": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "run_ref",
+            "title": "Type",
+            "default": "run_ref"
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "title": "RunRef"
+      },
+      "RunRefView": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "title": "Run Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "turn_index": {
+            "type": "integer",
+            "title": "Turn Index"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "name",
+          "turn_index"
+        ],
+        "title": "RunRefView",
+        "description": "One run the session kicked off, from the conversation's run references."
       },
       "Schedule": {
         "properties": {
@@ -4863,13 +5747,51 @@
         ],
         "title": "SeenIn"
       },
-      "SessionArtifact": {
+      "SessionDetail": {
         "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
+          "row": {
+            "$ref": "#/components/schemas/SessionRow"
           },
-          "content": {
+          "record": {
+            "$ref": "#/components/schemas/SessionRecord"
+          },
+          "can_act": {
+            "type": "boolean",
+            "title": "Can Act"
+          },
+          "in_queue": {
+            "type": "boolean",
+            "title": "In Queue"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "row",
+          "record",
+          "can_act",
+          "in_queue",
+          "label"
+        ],
+        "title": "SessionDetail",
+        "description": "A session's row, record and review state, plus whether the composer may act."
+      },
+      "SessionRecord": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "name": {
             "anyOf": [
               {
                 "type": "string"
@@ -4878,57 +5800,13 @@
                 "type": "null"
               }
             ],
-            "title": "Content"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name",
-          "content"
-        ],
-        "title": "SessionArtifact",
-        "description": "One of the session's named artifacts (`specs.yaml`, `bundle.yaml`)."
-      },
-      "SessionFigure": {
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "chart",
-              "chart-ref"
-            ],
-            "title": "Kind"
-          },
-          "title": {
-            "type": "string",
-            "title": "Title"
+            "title": "Name"
           },
           "source": {
             "type": "string",
             "title": "Source"
           },
-          "message_id": {
-            "type": "string",
-            "title": "Message Id"
-          }
-        },
-        "type": "object",
-        "required": [
-          "kind",
-          "title",
-          "source",
-          "message_id"
-        ],
-        "title": "SessionFigure",
-        "description": "One chart a turn placed, as referenced from its message part."
-      },
-      "SessionRow": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "name": {
+          "user_hash": {
             "anyOf": [
               {
                 "type": "string"
@@ -4937,68 +5815,7 @@
                 "type": "null"
               }
             ],
-            "title": "Name"
-          },
-          "models": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Models"
-          },
-          "project_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Project Id"
-          },
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Updated At"
-          },
-          "known_to_app": {
-            "type": "boolean",
-            "title": "Known To App"
-          },
-          "owner_hash": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Owner Hash"
+            "title": "User Hash"
           },
           "project_hash": {
             "anyOf": [
@@ -5011,9 +5828,57 @@
             ],
             "title": "Project Hash"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "content",
+              "metadata"
+            ],
+            "title": "Level"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scoping",
+                  "bundle",
+                  "run",
+                  "results"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
           "turns": {
             "type": "integer",
             "title": "Turns"
+          },
+          "model_calls": {
+            "type": "integer",
+            "title": "Model Calls"
+          },
+          "tool_calls": {
+            "type": "integer",
+            "title": "Tool Calls"
+          },
+          "tool_errors": {
+            "type": "integer",
+            "title": "Tool Errors"
           },
           "input_tokens": {
             "type": "integer",
@@ -5025,8 +5890,11 @@
           },
           "cache_read_tokens": {
             "type": "integer",
-            "title": "Cache Read Tokens",
-            "default": 0
+            "title": "Cache Read Tokens"
+          },
+          "cache_write_tokens": {
+            "type": "integer",
+            "title": "Cache Write Tokens"
           },
           "cache_hit_rate": {
             "anyOf": [
@@ -5050,39 +5918,190 @@
             ],
             "title": "Cost Eur"
           },
-          "cost_per_turn": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Cost Per Turn"
+          "duration_s": {
+            "type": "number",
+            "title": "Duration S"
           },
-          "last_span_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Span At"
+          "first_activity": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Activity"
           },
           "last_activity": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Activity"
+          },
+          "tile": {
             "anyOf": [
               {
-                "type": "string",
-                "format": "date-time"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
+            "title": "Tile"
+          },
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerRecord"
+            },
+            "type": "array",
+            "title": "Answers"
+          },
+          "regenerates": {
+            "type": "integer",
+            "title": "Regenerates"
+          },
+          "reports": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reports"
+          },
+          "runs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Runs"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/Signal"
+            },
+            "type": "array",
+            "title": "Signals"
+          },
+          "ending": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "report",
+                  "run",
+                  "errored"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ending"
+          },
+          "eval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvalVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "name",
+          "source",
+          "user_hash",
+          "project_hash",
+          "model",
+          "level",
+          "stage",
+          "turns",
+          "model_calls",
+          "tool_calls",
+          "tool_errors",
+          "input_tokens",
+          "output_tokens",
+          "cache_read_tokens",
+          "cache_write_tokens",
+          "cache_hit_rate",
+          "cost_eur",
+          "duration_s",
+          "first_activity",
+          "last_activity",
+          "tile",
+          "answers",
+          "regenerates",
+          "reports",
+          "runs",
+          "signals",
+          "ending",
+          "eval"
+        ],
+        "title": "SessionRecord"
+      },
+      "SessionRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "user_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Hash"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scoping",
+                  "bundle",
+                  "run",
+                  "results"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/Signal"
+            },
+            "type": "array",
+            "title": "Signals"
+          },
+          "turns": {
+            "type": "integer",
+            "title": "Turns"
+          },
+          "last_activity": {
+            "type": "string",
+            "format": "date-time",
             "title": "Last Activity"
           },
           "batch": {
@@ -5107,79 +6126,28 @@
             ],
             "title": "Interview"
           },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status"
-          },
           "eval": {
             "type": "boolean",
-            "title": "Eval",
-            "default": false
+            "title": "Eval"
           }
         },
         "type": "object",
         "required": [
           "id",
           "name",
-          "models",
-          "project_id",
-          "created_at",
-          "updated_at",
-          "known_to_app",
+          "source",
+          "user_hash",
+          "stage",
+          "outcome",
+          "signals",
           "turns",
-          "input_tokens",
-          "output_tokens",
-          "last_span_at",
           "last_activity",
           "batch",
           "interview",
-          "status"
+          "eval"
         ],
         "title": "SessionRow",
-        "description": "One row of the merged session list: app, span and eval-batch fields."
-      },
-      "SessionRun": {
-        "properties": {
-          "run_id": {
-            "type": "string",
-            "title": "Run Id"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "message_id": {
-            "type": "string",
-            "title": "Message Id"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status"
-          }
-        },
-        "type": "object",
-        "required": [
-          "run_id",
-          "name",
-          "message_id",
-          "status"
-        ],
-        "title": "SessionRun",
-        "description": "One run a turn kicked off, as referenced from its message part."
+        "description": "One row of the session list, from the session's stored record."
       },
       "Settings": {
         "properties": {
@@ -5219,6 +6187,12 @@
               }
             ],
             "title": "Retention Days"
+          },
+          "idle_hours": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Idle Hours",
+            "default": 24
           },
           "prices": {
             "additionalProperties": {
@@ -5277,6 +6251,12 @@
             ],
             "title": "Retention Days"
           },
+          "idle_hours": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Idle Hours",
+            "default": 24
+          },
           "prices": {
             "additionalProperties": {
               "anyOf": [
@@ -5315,6 +6295,31 @@
         "type": "object",
         "title": "SettingsOut",
         "description": "`Settings` as the console reads it.\n\nAdds the roles each priced model plays and the last A/A result."
+      },
+      "Signal": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "rephrase",
+              "regenerate",
+              "cancel",
+              "tool_error",
+              "report"
+            ],
+            "title": "Kind"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "count"
+        ],
+        "title": "Signal"
       },
       "SimReplyRequest": {
         "properties": {
@@ -5755,43 +6760,6 @@
         ],
         "title": "Spend"
       },
-      "StudySnapshot": {
-        "properties": {
-          "stage": {
-            "type": "string",
-            "title": "Stage"
-          },
-          "review_findings": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Review Findings"
-          },
-          "dry_run_ok": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dry Run Ok"
-          },
-          "review_current": {
-            "type": "boolean",
-            "title": "Review Current",
-            "default": false
-          }
-        },
-        "type": "object",
-        "required": [
-          "stage"
-        ],
-        "title": "StudySnapshot",
-        "description": "The session's `StudyView` at one stage, boiled down to what a reader needs."
-      },
       "TierDelta": {
         "properties": {
           "tier": {
@@ -5971,6 +6939,235 @@
         "type": "object",
         "title": "TokenTotals",
         "description": "Token usage for one turn, or a running batch total.\n\n`input` already includes the `cache_read` and `cache_write` tokens (the\npydantic-ai and app span convention); pricing and caps rely on it."
+      },
+      "ToolCall": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "tool_call",
+            "title": "Type",
+            "default": "tool_call"
+          },
+          "call_id": {
+            "type": "string",
+            "title": "Call Id"
+          },
+          "span_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Span Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "arguments": {
+            "title": "Arguments"
+          },
+          "result": {
+            "title": "Result"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed",
+            "default": false
+          },
+          "retry": {
+            "type": "boolean",
+            "title": "Retry",
+            "default": false
+          },
+          "children": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/UserText"
+                },
+                {
+                  "$ref": "#/components/schemas/AssistantText"
+                },
+                {
+                  "$ref": "#/components/schemas/ToolCall"
+                },
+                {
+                  "$ref": "#/components/schemas/ToolGroup"
+                },
+                {
+                  "$ref": "#/components/schemas/AskCard"
+                },
+                {
+                  "$ref": "#/components/schemas/Event"
+                },
+                {
+                  "$ref": "#/components/schemas/ChartCard"
+                },
+                {
+                  "$ref": "#/components/schemas/ReportRef"
+                },
+                {
+                  "$ref": "#/components/schemas/RunRef"
+                },
+                {
+                  "$ref": "#/components/schemas/TurnFailure"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "type",
+                "mapping": {
+                  "ask_card": "#/components/schemas/AskCard",
+                  "assistant_text": "#/components/schemas/AssistantText",
+                  "chart_card": "#/components/schemas/ChartCard",
+                  "event": "#/components/schemas/Event",
+                  "report_ref": "#/components/schemas/ReportRef",
+                  "run_ref": "#/components/schemas/RunRef",
+                  "tool_call": "#/components/schemas/ToolCall",
+                  "tool_group": "#/components/schemas/ToolGroup",
+                  "turn_failure": "#/components/schemas/TurnFailure",
+                  "user_text": "#/components/schemas/UserText"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Children"
+          }
+        },
+        "type": "object",
+        "required": [
+          "call_id",
+          "span_id",
+          "name"
+        ],
+        "title": "ToolCall"
+      },
+      "ToolGroup": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "tool_group",
+            "title": "Type",
+            "default": "tool_group"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "total_ms": {
+            "type": "integer",
+            "title": "Total Ms"
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors"
+          },
+          "calls": {
+            "items": {
+              "$ref": "#/components/schemas/ToolCall"
+            },
+            "type": "array",
+            "title": "Calls"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "count",
+          "total_ms",
+          "errors",
+          "calls"
+        ],
+        "title": "ToolGroup"
+      },
+      "ToolsetUse": {
+        "properties": {
+          "span_id": {
+            "type": "string",
+            "title": "Span Id"
+          },
+          "turn_index": {
+            "type": "integer",
+            "title": "Turn Index"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "previous_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Hash"
+          },
+          "changed": {
+            "type": "boolean",
+            "title": "Changed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "span_id",
+          "turn_index",
+          "agent",
+          "hash",
+          "previous_hash",
+          "changed"
+        ],
+        "title": "ToolsetUse",
+        "description": "The tool-definitions set one model call carried, and whether it changed.\n\n`previous_hash` is the set of the same agent's call before, None on its first."
       },
       "TriageIn": {
         "properties": {
@@ -6282,26 +7479,23 @@
         ],
         "title": "TrialView"
       },
-      "Turn": {
+      "TurnFailure": {
         "properties": {
-          "session_id": {
+          "type": {
             "type": "string",
-            "title": "Session Id"
-          },
-          "message_id": {
-            "type": "string",
-            "title": "Message Id"
+            "const": "turn_failure",
+            "title": "Type",
+            "default": "turn_failure"
           },
           "kind": {
             "type": "string",
             "enum": [
-              "user",
-              "resume",
-              "unknown"
+              "budget",
+              "error"
             ],
             "title": "Kind"
           },
-          "user_text": {
+          "message": {
             "anyOf": [
               {
                 "type": "string"
@@ -6310,148 +7504,41 @@
                 "type": "null"
               }
             ],
-            "title": "User Text"
-          },
-          "assistant_text": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Assistant Text"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status"
-          },
-          "created_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Created At"
-          },
-          "trace_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Trace Id"
-          },
-          "started_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Started At"
-          },
-          "wall_ms": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Wall Ms"
-          },
-          "usage": {
-            "$ref": "#/components/schemas/TurnUsage"
-          },
-          "tool_calls": {
-            "type": "integer",
-            "title": "Tool Calls"
-          },
-          "tool_names": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Tool Names"
-          },
-          "bundle_submitted": {
-            "type": "boolean",
-            "title": "Bundle Submitted"
-          },
-          "error": {
-            "type": "boolean",
-            "title": "Error"
+            "title": "Message"
           }
         },
         "type": "object",
         "required": [
-          "session_id",
-          "message_id",
           "kind",
-          "user_text",
-          "assistant_text",
-          "status",
-          "created_at",
-          "trace_id",
-          "started_at",
-          "wall_ms",
-          "usage",
-          "tool_calls",
-          "tool_names",
-          "bundle_submitted",
-          "error"
+          "message"
         ],
-        "title": "Turn",
-        "description": "One assistant turn: the app's message row joined to its trace's `turn` span."
+        "title": "TurnFailure"
       },
-      "TurnUsage": {
+      "UserText": {
         "properties": {
-          "input_tokens": {
-            "type": "integer",
-            "title": "Input Tokens"
+          "type": {
+            "type": "string",
+            "const": "user_text",
+            "title": "Type",
+            "default": "user_text"
           },
-          "output_tokens": {
-            "type": "integer",
-            "title": "Output Tokens"
-          },
-          "cache_read_tokens": {
-            "type": "integer",
-            "title": "Cache Read Tokens"
-          },
-          "cache_write_tokens": {
-            "type": "integer",
-            "title": "Cache Write Tokens"
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
           }
         },
         "type": "object",
         "required": [
-          "input_tokens",
-          "output_tokens",
-          "cache_read_tokens",
-          "cache_write_tokens"
+          "text"
         ],
-        "title": "TurnUsage",
-        "description": "Token usage summed across every `chat` span of a turn's trace."
+        "title": "UserText"
       },
       "ValidationError": {
         "properties": {

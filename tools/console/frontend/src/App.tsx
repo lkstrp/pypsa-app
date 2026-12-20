@@ -4,6 +4,7 @@ import { NotFound } from "@/components/states"
 import { BatchesPage, BatchPage, CasePanel, SchedulesPage } from "@/features/evals"
 import { InboxPage, ReportPage } from "@/features/inbox"
 import { OverviewPage } from "@/features/overview"
+import { ReviewPage } from "@/features/review"
 import { SessionPage } from "@/features/session"
 import { SessionsPage } from "@/features/sessions"
 import { SettingsPage } from "@/features/settings"
@@ -20,6 +21,7 @@ export function AppRoutes() {
       </Route>
       <Route path="/evals/schedules" element={<SchedulesPage />} />
       <Route path="/sessions" element={<SessionsPage />} />
+      <Route path="/sessions/review" element={<ReviewPage />} />
       <Route path="/sessions/:sessionId" element={<SessionPage />} />
       <Route path="/inbox" element={<InboxPage />} />
       <Route path="/inbox/:id" element={<ReportPage />} />

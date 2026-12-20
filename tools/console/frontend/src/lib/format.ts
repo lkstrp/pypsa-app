@@ -52,3 +52,26 @@ export function relativeTime(value: string, now: number = Date.now()): string {
 export function isOlderThan(value: string, ms: number, now: number = Date.now()): boolean {
   return now - new Date(value).getTime() > ms
 }
+
+/** "480 ms" below a second, else "1.2 s", "–" when absent. */
+export function formatDuration(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return "–"
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`
+}
+
+const WEEK_PATTERN = /^(\d{4})-W(\d{2})$/
+const JAN_4 = 4
+const DAYS_PER_WEEK = 7
+
+/** The Monday of an ISO week string like `2026-W51`, as "Dec 14, 2026". An unparsable string comes back as given. */
+export function weekStart(week: string): string {
+  const match = WEEK_PATTERN.exec(week)
+  if (!match) return week
+  const year = Number(match[1])
+  const isoWeek = Number(match[2])
+  // Week 1 holds Jan 4th; step back to its Monday, then forward whole weeks.
+  const jan4 = new Date(Date.UTC(year, 0, JAN_4))
+  const mondayOffset = (jan4.getUTCDay() + 6) % DAYS_PER_WEEK
+  const monday = new Date(Date.UTC(year, 0, JAN_4 - mondayOffset + (isoWeek - 1) * DAYS_PER_WEEK))
+  return monday.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+}

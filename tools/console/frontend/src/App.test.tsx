@@ -9,7 +9,7 @@ let http: FetchStub
 
 beforeEach(() => {
   http = stubFetch()
-  http.route("/api/overview", { tiers: [], active: [], new_reports: 0, unlabelled_reviews: null, sources: [] })
+  http.route("/api/overview", { tiers: [], active: [], new_reports: 0, unlabelled_reviews: 0, sources: [] })
   stubEventSource()
   document.documentElement.classList.remove("dark")
 })
@@ -92,7 +92,7 @@ describe("AppRoutes", () => {
     ["/sessions/s1", "/api/sessions/s1"],
   ])("renders an error state at %s when %s fails", async (path, api) => {
     http.route(api, { detail: "boom" }, 500)
-    http.route("/api/sessions/s1/turns", [])
+    http.route("/api/sessions/s1/conversation", { session_id: "s1", level: "content", turns: [] })
     http.route("/api/settings/connections", CONNECTIONS)
     mount(path)
     expect(await screen.findByText("boom")).toBeInTheDocument()

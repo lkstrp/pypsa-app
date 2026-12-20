@@ -1,15 +1,20 @@
-/**
- * The Session page's reads, the session row itself, its turns, one turn's
- * span tree, one span's detail, its reconstructed prompt (plus a diff against
- * another turn's), the chat messages, the artifacts/study view, and the
- * runs/figures a turn produced. Each hook mirrors the shape of
- * `queries/sessions.ts` - a thin `useQuery` over `api` and `unwrap`, keyed
- * from `keys.ts`.
- */
-import { useQuery } from "@tanstack/react-query"
-import { api, unwrap } from "@/lib/api/client"
+/** The Session page's reads, each a thin `useQuery` over `api` and `unwrap` keyed from `keys.ts`. */
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { api, unwrap, type Schemas } from "@/lib/api/client"
 import { keys } from "./keys"
 
+export type SessionDetail = Schemas["SessionDetail"]
+export type Conversation = Schemas["Conversation"]
+export type ConversationTurn = Schemas["ConversationTurn"]
+export type ConversationItem = ConversationTurn["items"][number]
+export type ToolCallItem = Schemas["ToolCall"]
+export type ToolGroupItem = Schemas["ToolGroup"]
+export type AskCardItem = Schemas["AskCard"]
+export type LabelIn = Schemas["LabelIn"]
+export type ToolsetUse = Schemas["ToolsetUse"]
+export type RunRefView = Schemas["RunRefView"]
+
+/** The chat-message shapes the inbox's report snapshot still renders through `MessageList`. */
 export interface TextPart {
   type: "text"
   text: string
@@ -109,18 +114,8 @@ export interface AgentMessage {
   created_at: string
 }
 
-function asMessage(row: Record<string, unknown>): AgentMessage {
-  const envelope = row.parts as { parts?: MessagePart[] } | undefined
-  return {
-    id: String(row.id),
-    role: row.role as MessageRole,
-    status: row.status as MessageStatus,
-    parts: envelope?.parts ?? [],
-    created_at: String(row.created_at),
-  }
-}
 
-export function useSession(sessionId: string) {
+export function useSessionDetail(sessionId: string) {
   return useQuery({
     queryKey: keys.session(sessionId),
     queryFn: async () =>
@@ -130,12 +125,13 @@ export function useSession(sessionId: string) {
   })
 }
 
-export function useTurns(sessionId: string) {
+/** The session's turns with their items, the page's timeline and conversation. */
+export function useConversation(sessionId: string) {
   return useQuery({
-    queryKey: keys.turns(sessionId),
+    queryKey: keys.conversation(sessionId),
     queryFn: async () =>
       unwrap(
-        await api.GET("/api/sessions/{session_id}/turns", {
+        await api.GET("/api/sessions/{session_id}/conversation", {
           params: { path: { session_id: sessionId } },
         }),
       ),
@@ -166,7 +162,7 @@ export function useSpanDetail(spanId: string | undefined) {
   })
 }
 
-/** The session's study specs and bundle plus its three stage snapshots. */
+/** The session's bundle YAML, `null` until one was written. */
 export function useArtifacts(sessionId: string) {
   return useQuery({
     queryKey: keys.artifacts(sessionId),
@@ -208,22 +204,7 @@ export function usePromptDiff(a: string | undefined, b: string | undefined) {
   })
 }
 
-/** The session's chat messages, folded from the app's raw passthrough rows. */
-export function useMessages(sessionId: string) {
-  return useQuery({
-    queryKey: keys.messages(sessionId),
-    queryFn: async () => {
-      const rows = unwrap(
-        await api.GET("/api/sessions/{session_id}/messages", {
-          params: { path: { session_id: sessionId } },
-        }),
-      )
-      return rows.map(asMessage)
-    },
-  })
-}
-
-/** Every run a turn kicked off, as referenced from its message parts. */
+/** Every run the session's turns started, with the turn each belongs to. */
 export function useRuns(sessionId: string) {
   return useQuery({
     queryKey: keys.runs(sessionId),
@@ -232,15 +213,53 @@ export function useRuns(sessionId: string) {
   })
 }
 
-/** Every figure a turn stored, as referenced from its message parts. */
-export function useFigures(sessionId: string) {
+/** The tool set each model call carried, with whether it changed from the call before. */
+export function useToolsets(sessionId: string) {
   return useQuery({
-    queryKey: keys.figures(sessionId),
+    queryKey: keys.toolsets(sessionId),
     queryFn: async () =>
       unwrap(
-        await api.GET("/api/sessions/{session_id}/figures", {
+        await api.GET("/api/sessions/{session_id}/toolsets", {
           params: { path: { session_id: sessionId } },
         }),
       ),
+  })
+}
+
+/** One tool set's definitions by content hash, disabled until a hash is given. */
+export function useToolDefinitions(hash: string | null | undefined) {
+  return useQuery({
+    queryKey: keys.toolDefinitions(hash ?? ""),
+    queryFn: async () =>
+      unwrap(
+        await api.GET("/api/tool-definitions/{digest}", { params: { path: { digest: hash ?? "" } } }),
+      ),
+    enabled: Boolean(hash),
+  })
+}
+
+/** The failure modes a reviewer can tag a session with. */
+export function useFailureModes() {
+  return useQuery({
+    queryKey: keys.failureModes(),
+    queryFn: async () => unwrap(await api.GET("/api/failure-modes")),
+  })
+}
+
+/** Saves the review label, then refreshes the session and this week's queue. */
+export function useSaveLabel(sessionId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: LabelIn) =>
+      unwrap(
+        await api.PUT("/api/sessions/{session_id}/label", {
+          params: { path: { session_id: sessionId } },
+          body,
+        }),
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: keys.session(sessionId), exact: true })
+      queryClient.invalidateQueries({ queryKey: keys.reviewQueue() })
+    },
   })
 }

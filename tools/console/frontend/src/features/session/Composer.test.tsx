@@ -8,9 +8,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import { QueryClientProvider } from "@tanstack/react-query"
-import { PERSONA, TURN, stubFetch, testQueryClient, wrapper, type FetchStub } from "@/test/query-harness"
+import { CONVERSATION_TURN, PERSONA, stubFetch, testQueryClient, wrapper, type FetchStub } from "@/test/query-harness"
 import type { SessionOpener } from "@/lib/api/queries"
-import type { Turn } from "@/lib/api/client"
+import type { ConversationTurn } from "@/lib/api/queries"
 import { Composer } from "./Composer"
 
 let http: FetchStub
@@ -43,7 +43,7 @@ function sseResponse(frames: { event: string; data: unknown }[], hold?: Promise<
   return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })
 }
 
-function renderComposer(opener?: SessionOpener, selectedTurn?: Turn) {
+function renderComposer(opener?: SessionOpener, selectedTurn?: ConversationTurn) {
   const Wrapper = wrapper(testQueryClient(), ["/sessions/s1"])
   render(
     <Wrapper>
@@ -92,7 +92,7 @@ describe("Composer", () => {
     const hold = new Promise<void>((resolve) => {
       release = resolve
     })
-    http.route("/api/sessions/s1/turns", [])
+    http.route("/api/sessions/s1/conversation", { session_id: "s1", level: "content", turns: [] })
     http.route("/api/personas", [PERSONA])
     http.route(
       "/api/sessions/s1/compose",
@@ -124,7 +124,7 @@ describe("Composer", () => {
 
   it("lets the sim answer with the selected persona", async () => {
     const user = userEvent.setup()
-    http.route("/api/sessions/s1/turns", [])
+    http.route("/api/sessions/s1/conversation", { session_id: "s1", level: "content", turns: [] })
     http.route("/api/personas", [PERSONA])
     http.route(
       "/api/sessions/s1/sim-reply",
@@ -151,7 +151,7 @@ describe("Composer", () => {
   })
 
   it("auto-sends a text opener once on mount and clears the router state", async () => {
-    http.route("/api/sessions/s1/turns", [])
+    http.route("/api/sessions/s1/conversation", { session_id: "s1", level: "content", turns: [] })
     http.route("/api/personas", [PERSONA])
     http.route(
       "/api/sessions/s1/compose",
@@ -174,7 +174,7 @@ describe("Composer", () => {
 
   it("shows an inline error and keeps the typed text when compose fails", async () => {
     const user = userEvent.setup()
-    http.route("/api/sessions/s1/turns", [])
+    http.route("/api/sessions/s1/conversation", { session_id: "s1", level: "content", turns: [] })
     http.route("/api/personas", [PERSONA])
     http.route(
       "/api/sessions/s1/compose",
@@ -197,7 +197,7 @@ describe("Composer", () => {
 
   it("shows a mid-stream error frame without restoring the typed text", async () => {
     const user = userEvent.setup()
-    http.route("/api/sessions/s1/turns", [])
+    http.route("/api/sessions/s1/conversation", { session_id: "s1", level: "content", turns: [] })
     http.route("/api/personas", [PERSONA])
     http.route(
       "/api/sessions/s1/compose",
@@ -222,22 +222,27 @@ describe("Composer", () => {
   })
 
   it("shows the selected turn's usage, not just the latest one's", async () => {
-    const latestTurn: Turn = {
-      ...TURN,
+    const latestTurn: ConversationTurn = {
+      ...CONVERSATION_TURN,
+      index: 1,
       message_id: "m2",
-      usage: { ...TURN.usage, input_tokens: 999, output_tokens: 888 },
-      wall_ms: 5000,
+      model_calls: 9,
+      duration_ms: 5000,
     }
-    http.route("/api/sessions/s1/turns", [TURN, latestTurn])
+    http.route("/api/sessions/s1/conversation", {
+      session_id: "s1",
+      level: "content",
+      turns: [CONVERSATION_TURN, latestTurn],
+    })
     http.route("/api/personas", [PERSONA])
 
-    renderComposer(undefined, TURN)
+    renderComposer(undefined, CONVERSATION_TURN)
 
-    expect(await screen.findByText("turn 1 · 100 in · 50 out · 1.2s")).toBeInTheDocument()
+    expect(await screen.findByText("turn 1 · 2 model · 0 tool · 1.2s")).toBeInTheDocument()
   })
 
   it("shows the busy spinner on the sim button, not send, during a sim hand-off", async () => {
-    http.route("/api/sessions/s1/turns", [])
+    http.route("/api/sessions/s1/conversation", { session_id: "s1", level: "content", turns: [] })
     http.route("/api/personas", [PERSONA])
     http.route(
       "/api/sessions/s1/sim-reply",

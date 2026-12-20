@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -158,24 +159,33 @@ def _to_last_aa(record: BatchRecord, split: AASplit) -> LastAA:
     )
 
 
+def _price_roles(request: Request) -> dict[str, list[str]]:
+    state = request.app.state
+    return price_roles(state.config, state.store.session_models())
+
+
 def _settings_out(request: Request) -> SettingsOut:
-    config = request.app.state.config
-    settings = request.app.state.schedules.settings(config.priced_models())
+    roles = _price_roles(request)
+    settings = request.app.state.schedules.settings(tuple(roles))
     return SettingsOut(
         **settings.model_dump(),
-        price_roles=price_roles(config),
+        price_roles=roles,
         last_aa=_last_aa(request),
     )
 
 
+# The store reads run off the event loop, which ingest and the live stream share.
 @router.get("/api/settings")
 async def get_settings(request: Request) -> SettingsOut:
-    return _settings_out(request)
+    return await asyncio.to_thread(_settings_out, request)
 
 
 @router.put("/api/settings")
 async def put_settings(request: Request, data: Settings) -> SettingsOut:
-    request.app.state.schedules.put_settings(
-        data, request.app.state.config.priced_models()
-    )
-    return _settings_out(request)
+    def put() -> SettingsOut:
+        request.app.state.schedules.put_settings(data, tuple(_price_roles(request)))
+        # Prices feed each record's cost, so each record is recomputed when read.
+        request.app.state.sessions.mark_all_stale()
+        return _settings_out(request)
+
+    return await asyncio.to_thread(put)

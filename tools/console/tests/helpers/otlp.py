@@ -10,7 +10,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import httpx
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
+    ExportTraceServiceRequest,
+)
+from opentelemetry.proto.common.v1.common_pb2 import AnyValue, KeyValue
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -27,6 +32,8 @@ if TYPE_CHECKING:
 
     from opentelemetry.sdk.trace import ReadableSpan
     from pydantic_ai.messages import ModelMessage
+
+    from console.store.spans import SpanRecord
 
 _TRACER_NAME = "pypsa_app.agent"
 
@@ -154,3 +161,51 @@ async def turn_payload_split(
         encode_spans(children).SerializeToString(),
         encode_spans(turn).SerializeToString(),
     )
+
+
+def _any_value(value: object) -> AnyValue:
+    if isinstance(value, bool):
+        return AnyValue(bool_value=value)
+    if isinstance(value, int):
+        return AnyValue(int_value=value)
+    if isinstance(value, float):
+        return AnyValue(double_value=value)
+    return AnyValue(string_value=str(value))
+
+
+def _key_values(values: dict[str, object]) -> list[KeyValue]:
+    return [KeyValue(key=k, value=_any_value(v)) for k, v in values.items()]
+
+
+def encode_span_records(spans: list[SpanRecord]) -> bytes:
+    """Encode stored span rows back into an OTLP/HTTP protobuf export body."""
+    request = ExportTraceServiceRequest()
+    for row in spans:
+        resource_span = request.resource_spans.add()
+        resource_span.resource.attributes.extend(_key_values(row.resource))
+        scope_span = resource_span.scope_spans.add()
+        scope_span.scope.name = row.scope or ""
+        span = scope_span.spans.add()
+        span.span_id = bytes.fromhex(row.span_id)
+        span.trace_id = bytes.fromhex(row.trace_id)
+        span.parent_span_id = (
+            bytes.fromhex(row.parent_span_id) if row.parent_span_id else b""
+        )
+        span.name = row.name
+        span.kind = row.kind
+        span.status.code = row.status_code
+        span.status.message = row.status_message or ""
+        span.start_time_unix_nano = row.start_ns
+        span.end_time_unix_nano = row.end_ns
+        span.attributes.extend(_key_values(row.attributes))
+    return request.SerializeToString()
+
+
+async def post_spans(http_client: httpx.AsyncClient, spans: list[SpanRecord]) -> None:
+    """Post `spans` to the receiver's `/v1/traces` and require a 200."""
+    response = await http_client.post(
+        "/v1/traces",
+        content=encode_span_records(spans),
+        headers={"content-type": "application/x-protobuf"},
+    )
+    assert response.status_code == httpx.codes.OK

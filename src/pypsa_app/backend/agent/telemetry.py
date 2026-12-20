@@ -23,18 +23,19 @@ id denormalized onto it, with the user and project hashes alongside.
 """
 
 import contextlib
+import json
 import os
 import uuid
 from collections.abc import Generator
 from contextlib import AbstractContextManager
-from typing import Literal
+from typing import Any, Literal
 
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
-from opentelemetry.trace import Span, StatusCode
+from opentelemetry.trace import Span, Status, StatusCode
 from pydantic_ai import Agent
 from pydantic_ai.agent import InstrumentationSettings
 
@@ -47,6 +48,10 @@ ATTR_MESSAGE_ID = "pypsa_app.message_id"
 ATTR_ROLE = "pypsa_app.role"
 ATTR_USER_HASH = "pypsa_app.user_hash"
 ATTR_PROJECT_HASH = "pypsa_app.project_hash"
+ATTR_PROMPT_KIND = "pypsa_app.prompt_kind"
+ATTR_ANSWERS = "pypsa_app.answers"
+ATTR_OWN_WORDS = "pypsa_app.own_words"
+ATTR_FAILURE_KIND = "pypsa_app.failure_kind"
 TRACER_NAME = "pypsa_app.agent"
 
 Level = Literal["off", "metadata", "content"]
@@ -130,7 +135,14 @@ def configure(
 
 
 def turn_span(
-    session_id: str, message_id: str, user_id: uuid.UUID, project_id: uuid.UUID
+    session_id: str,
+    message_id: str,
+    user_id: uuid.UUID,
+    project_id: uuid.UUID,
+    *,
+    prompt_kind: str,
+    answers: list[dict[str, Any]],
+    own_words: str,
 ) -> AbstractContextManager[Span]:
     """Return the per-turn parent span, or a no-op when tracing is off.
 
@@ -138,7 +150,8 @@ def turn_span(
     and `set_status` are no-ops, so the turn loop needs no configured/off
     branch. Configured, it starts and makes current the `turn` span carrying
     the raw session and message ids (random UUIDs the console joins on) and
-    the salted user and project hashes.
+    the salted user and project hashes, and at level `content` the prompt kind,
+    the answers JSON and the user's own words beside the answers.
     """
     if _state.provider is None:
         return contextlib.nullcontext(trace.INVALID_SPAN)
@@ -150,6 +163,10 @@ def turn_span(
         ATTR_USER_HASH: hash_id(user_id),
         ATTR_PROJECT_HASH: hash_id(project_id),
     }
+    if _state.level == "content":
+        attributes[ATTR_PROMPT_KIND] = prompt_kind
+        attributes[ATTR_ANSWERS] = json.dumps(answers, separators=(",", ":"))
+        attributes[ATTR_OWN_WORDS] = own_words
     return tracer.start_as_current_span(TURN_SPAN_NAME, attributes=attributes)
 
 
@@ -186,6 +203,17 @@ def record_error(span: Span, exc: BaseException) -> None:
         return
     span.set_status(StatusCode.ERROR)
     span.add_event("exception", {"exception.type": type(exc).__qualname__})
+
+
+def record_budget_stop(span: Span, message: str) -> None:
+    """Mark the turn span failed by a budget the runner caught inside the run.
+
+    `message` is the runner's own text, never user content, so it goes out at
+    every level, named after pydantic-ai's exception as a raised one would be.
+    The failure kind attribute is what a reader matches on, not the message.
+    """
+    span.set_status(Status(StatusCode.ERROR, f"UsageLimitExceeded: {message}"))
+    span.set_attribute(ATTR_FAILURE_KIND, "budget")
 
 
 def reset() -> None:

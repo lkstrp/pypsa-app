@@ -14,6 +14,7 @@ const SETTINGS: SettingsOut = {
   k: 3,
   threshold: 0.8,
   retention_days: 30,
+  idle_hours: 24,
   prices: { "sim-m": RATE, "judge-m": null },
   price_roles: { "sim-m": ["sim"], "judge-m": ["judge"] },
   last_aa: {
@@ -51,6 +52,7 @@ describe("Settings page", () => {
     expect(await screen.findByLabelText("k")).toHaveValue(3)
     expect(screen.getByLabelText("Threshold")).toHaveValue(0.8)
     expect(screen.getByLabelText("Retention days")).toHaveValue(30)
+    expect(screen.getByLabelText("Idle hours")).toHaveValue(24)
     expect(screen.getByLabelText("sim-m input")).toHaveValue(3)
     expect(screen.getByLabelText("sim-m cache-write")).toHaveValue(3.75)
     expect(screen.getByLabelText("judge-m input")).toHaveValue(null)
@@ -65,6 +67,8 @@ describe("Settings page", () => {
     await user.clear(k)
     await user.type(k, "5")
     await user.clear(screen.getByLabelText("Retention days"))
+    await user.clear(screen.getByLabelText("Idle hours"))
+    await user.type(screen.getByLabelText("Idle hours"), "48")
     await user.click(screen.getByRole("button", { name: "Save settings" }))
     await waitFor(() => expect(puts()).toHaveLength(1))
     expect(puts()[0].path).toBe("/api/settings")
@@ -72,6 +76,7 @@ describe("Settings page", () => {
       k: 5,
       threshold: 0.8,
       retention_days: null,
+      idle_hours: 48,
       prices: { "sim-m": RATE, "judge-m": null },
     })
   })
@@ -82,6 +87,17 @@ describe("Settings page", () => {
     await user.type(await screen.findByLabelText("judge-m input"), "2")
     await user.click(screen.getByRole("button", { name: "Save settings" }))
     expect(await screen.findByRole("alert")).toHaveTextContent("Fill in every price of a row")
+    expect(puts()).toHaveLength(0)
+  })
+
+  it("refuses to save without idle hours and sends nothing", async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const idle = await screen.findByLabelText("Idle hours")
+    await user.clear(idle)
+    await user.click(screen.getByRole("button", { name: "Save settings" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Idle hours must be a whole number of at least 1")
+    expect(idle).toHaveAttribute("aria-invalid", "true")
     expect(puts()).toHaveLength(0)
   })
 

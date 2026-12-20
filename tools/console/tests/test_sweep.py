@@ -18,6 +18,7 @@ from console.store.db import Database, open_db
 from console.store.feedback import FeedbackStore
 from console.store.reports import FeedbackIn
 from console.store.schedules import ScheduleStore, Settings
+from console.store.sessions import SessionStore
 from console.store.spans import SpanRecord, SpanStore
 from tests.fake_app import FakeApp
 
@@ -78,6 +79,11 @@ def store(db: Database) -> SpanStore:
 
 
 @pytest.fixture
+def sessions(db: Database) -> SessionStore:
+    return SessionStore(db)
+
+
+@pytest.fixture
 def batches(db: Database) -> BatchStore:
     return BatchStore(db)
 
@@ -97,6 +103,7 @@ class Sweeper:
     client: AppClient
     fake: FakeApp
     config: ConsoleConfig
+    sessions: SessionStore
 
     def keep_days(self, days: int | None) -> None:
         self.schedules.put_settings(
@@ -110,6 +117,7 @@ class Sweeper:
             self.schedules,
             self.client,
             self.config,
+            self.sessions,
             now=now,
         )
 
@@ -120,9 +128,10 @@ def sweeper(
     batches: BatchStore,
     schedules: ScheduleStore,
     client_and_fake: tuple[AppClient, FakeApp],
+    sessions: SessionStore,
 ) -> Sweeper:
     client, fake = client_and_fake
-    return Sweeper(store, batches, schedules, client, fake, ConsoleConfig())
+    return Sweeper(store, batches, schedules, client, fake, ConsoleConfig(), sessions)
 
 
 @pytest.fixture
@@ -161,6 +170,39 @@ async def test_the_stored_retention_days_set_the_span_cutoff(
     await sweeper.run()
 
     assert sweeper.store.session_ids() == ["s-new"]
+
+
+async def test_the_sweep_marks_partly_swept_sessions_stale(sweeper: Sweeper) -> None:
+    now = time.time_ns()
+    sweeper.store.ingest(
+        [
+            _span("old", "s-mixed", end_ns=now - 10 * _DAY_NS),
+            _span("kept", "s-mixed"),
+            _span("new", "s-new"),
+        ]
+    )
+    sweeper.sessions.put_record("s-mixed", "{}")
+    sweeper.sessions.put_record("s-new", "{}")
+    sweeper.keep_days(5)
+
+    await sweeper.run()
+
+    assert sweeper.sessions.record("s-mixed") == ("{}", True)
+    assert sweeper.sessions.record("s-new") == ("{}", False)
+
+
+async def test_the_sweep_deletes_the_records_of_fully_swept_sessions(
+    sweeper: Sweeper,
+) -> None:
+    # A record holds content (names, "other" answers) the spans carried.
+    now = time.time_ns()
+    sweeper.store.ingest([_span("old", "s-old", end_ns=now - 10 * _DAY_NS)])
+    sweeper.sessions.put_record("s-old", '{"answers": ["secret"]}')
+    sweeper.keep_days(5)
+
+    await sweeper.run()
+
+    assert sweeper.sessions.record("s-old") is None
 
 
 async def test_the_sweep_reads_the_setting_on_each_pass(sweeper: Sweeper) -> None:
@@ -319,7 +361,10 @@ async def test_eval_sweep_failure_keeps_the_row_for_next_time(
 
 
 async def test_eval_sweep_logs_a_cold_client_in(
-    batches: BatchStore, schedules: ScheduleStore, store: SpanStore
+    batches: BatchStore,
+    schedules: ScheduleStore,
+    store: SpanStore,
+    sessions: SessionStore,
 ) -> None:
     fake = FakeApp()
     fake.require_auth = True
@@ -329,7 +374,7 @@ async def test_eval_sweep_logs_a_cold_client_in(
     )
     schedules.put_settings(Settings(retention_days=5), config.priced_models())
     async with AppClient(config, transport=fake.transport) as client:
-        await run_once(store, batches, schedules, client, config, now=_NOW)
+        await run_once(store, batches, schedules, client, config, sessions, now=_NOW)
 
     assert project_id not in fake.projects
     assert session_id not in fake.sessions

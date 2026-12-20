@@ -490,3 +490,30 @@ def test_build_turn_input_carries_the_timeout(db: Session) -> None:
     settings_override(mode="server", agent={"turn_timeout": 123})
     _ready_model(db)
     assert _build(db, seed_turn(db)).timeout == 123.0
+
+
+def test_build_turn_input_carries_the_answers_and_the_users_own_words(
+    db: Session,
+) -> None:
+    _ready_model(db)
+    message = seed_turn(db, prompt="Use 2013.")
+    prompt_row = db.get(AgentMessage, message.prompt_id)
+    assert prompt_row is not None
+    answer = {"question_id": "q1", "key": "scope", "values": ["de"], "other": False}
+    prompt_row.parts = {
+        "parts": [*prompt_row.parts["parts"], {"type": "answer", **answer}]
+    }
+    db.commit()
+
+    turn = _build(db, message)
+
+    assert turn.prompt_kind == "answers"
+    assert turn.answers == [answer]
+    assert turn.own_words == "Use 2013."
+
+
+def test_build_turn_input_has_no_own_words_on_a_plain_prompt(db: Session) -> None:
+    _ready_model(db)
+    turn = _build(db, seed_turn(db, prompt="hi"))
+    assert turn.prompt_kind == "user"
+    assert turn.own_words == ""

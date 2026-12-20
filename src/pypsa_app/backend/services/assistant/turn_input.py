@@ -5,8 +5,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import JsonValue, TypeAdapter, ValidationError
 
@@ -45,7 +45,7 @@ from pypsa_app.backend.services.assistant.history import build_history
 from pypsa_app.backend.services.assistant.resume import monitor_context
 from pypsa_app.backend.services.assistant.stage import TurnView, describe_stage
 from pypsa_app.backend.services.assistant.titles import title_plan
-from pypsa_app.backend.services.assistant.versions import prompt_text
+from pypsa_app.backend.services.assistant.versions import prompt_text, text_of
 from pypsa_app.backend.services.llm import (
     allowed_models,
     node_model,
@@ -98,6 +98,26 @@ class TurnInput:
     # The parts already on the row (resume chips), seeding the sink.
     parts: tuple[MessagePart, ...]
     view: TurnView
+    prompt_kind: Literal["user", "answers", "event"] = "user"
+    answers: list[dict[str, Any]] = field(default_factory=list)
+    # The composer text sent with the answers, the prompt renders it in prose.
+    own_words: str = ""
+
+
+def _prompt_kind_and_answers(
+    prompt_row: AgentMessage | None,
+) -> tuple[Literal["user", "answers", "event"], list[dict[str, Any]]]:
+    """Classify the prompt row: event, answer parts, or a plain user prompt."""
+    if prompt_row is None:
+        return "user", []
+    if prompt_row.role == "event":
+        return "event", []
+    answers = [
+        {k: v for k, v in part.items() if k != "type"}
+        for part in (prompt_row.parts or {}).get("parts", [])
+        if part.get("type") == "answer"
+    ]
+    return ("answers", answers) if answers else ("user", [])
 
 
 def node_model_config(
@@ -168,6 +188,7 @@ def build_turn_input(
     step_id = message.step_id
     step = chat_engine(db).open(str(session.id)).step(step_id)
     node_id = step.node_id
+    prompt_kind, answers = _prompt_kind_and_answers(prompt_row)
     return TurnInput(
         session_id=session.id,
         message_id=message.id,
@@ -212,6 +233,11 @@ def build_turn_input(
         title=title_plan(db, session),
         parts=tuple(AgentMessageParts.model_validate(message.parts or {}).parts),
         view=_view(db, session.project_id, prompt_row),
+        prompt_kind=prompt_kind,
+        answers=answers,
+        own_words=text_of(prompt_row)
+        if prompt_row is not None and prompt_kind == "answers"
+        else "",
     )
 
 

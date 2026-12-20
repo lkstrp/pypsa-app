@@ -59,10 +59,16 @@ BOUNDARY: frozenset[tuple[str, str]] = frozenset(
 
 # Owned by #1331, which deletes these entries as it migrates the targets onto seams.
 GRANDFATHERED: dict[tuple[str, str], int] = {
+    # The determinism seams of the console fixture generator
+    # `tests/support/console_spans.py`: the profile call it runs without a database,
+    # sequential trace and span ids, an unsalted hash and counting ask ids.
+    ("pypsa_app.backend.agent.calls", "call"): 1,
     ("pypsa_app.backend.agent.calls", "workflow_not_ready"): 1,
     ("pypsa_app.backend.agent.calls", "workflow_status"): 2,
     ("pypsa_app.backend.agent.deps", "TREE_REQUEST_BUDGET"): 1,
     ("pypsa_app.backend.agent.spawn", "SIDE_REQUEST_LIMIT"): 2,
+    ("pypsa_app.backend.agent.telemetry", "TracerProvider"): 1,
+    ("pypsa_app.backend.agent.telemetry", "hash_id"): 1,
     ("pypsa_app.backend.agent.turn_job", "COMPACT_AT_TOKENS"): 1,
     ("pypsa_app.backend.agent.turn_job", "ensure_current"): 1,
     ("pypsa_app.backend.agent.turn_job", "title_turn"): 3,
@@ -133,6 +139,7 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("pypsa_app.backend.services.runs.reconcile", "stop_job"): 5,
     ("pypsa_app.backend.services.runs.reconcile", "transition"): 1,
     ("pypsa_app.backend.services.store.snapshots", "MAX_SNAPSHOT_FILES"): 1,
+    ("pypsa_app.backend.services.study.asks", "uuid4"): 1,
     ("pypsa_app.backend.services.study.settle", "_compute"): 1,
     ("pypsa_app.backend.workdir.git", "clone_repo"): 7,
     ("pypsa_app.backend.workdir.record", "write_network_record"): 1,
