@@ -98,8 +98,9 @@ above its body. There is no second card surface. A card never holds another card
   layout mini-map. Library and Runs stay reachable through the project's own surface and the command palette.
   - Top bar (`shell/TitleBar.tsx`): 44px and borderless. Left: the logo, a `Button variant="dock"` linking to all projects
     (its tooltip shows the app and PyPSA versions), and the project switcher on a project. Centre: the command
-    field (`Button variant="command"`, `shell/CommandPalette.tsx`), which opens the existing palette (⌘K). Right: undo and redo on a project
-    and the account menu. Equal side columns keep the field on the centre axis. On a global page the title bar is the same minus the project parts.
+    field (`Button variant="command"`, `shell/CommandPalette.tsx`), which opens the existing palette (⌘K). Right: on a project, undo and redo as a
+    pair once the stage has layout history, the one that cannot act dimmed; then the account menu, which sits flush right
+    while there is no history. Equal side columns keep the field on the centre axis. On a global page the title bar is the same minus the project parts.
   - Account menu (`shell/AccountMenu.tsx`): the avatar `Button variant="dock"` with the accessible name Account, at every
     width. It holds Settings, the balance line, feedback, Admin for admins, the theme and Sign out. Admin and Settings live only here.
     When the balance line warns (below 10% of the monthly credit, or zero), an 8px dot in its tone sits on the avatar's
@@ -272,6 +273,9 @@ above its body. There is no second card surface. A card never holds another card
 - Button states: default, hover, `active:translate-y-px`, loading (`Spinner` or `Loader2 animate-spin`
   inside, button disabled), disabled, `aria-disabled` (dimmed but still hoverable, for a tooltip
   explaining why), neutral focus ring (`--ring`), offset 2px on the `default` variant (`ui/button-variants.ts`). Dialog footer buttons `min-w-24`.
+- Hide or disable: a control that cannot act until something happens elsewhere is hidden (not rendered, never
+  `invisible`). A control that cannot act for a reason worth explaining is disabled and keeps its tooltip. The
+  title bar undo/redo pair is both: hidden with no history, and once shown the side that cannot act is dimmed (`shell/TitleBar.tsx`).
 - Reveal-on-hover lives on a row-owned wrapper around the button (`opacity-0 group-hover:opacity-100`),
   never on the button (`workspace/stage/Pill.tsx`).
 - Tooltips on every icon-only button. A button with a shortcut shows it with `ShortcutKbd` (or `useShortcutLabel`) from

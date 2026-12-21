@@ -1,5 +1,5 @@
 /**
- * The top bar: logo and switcher, the command bar slot, undo/redo and the account menu.
+ * The top bar: logo and switcher, the command bar slot, undo/redo once the stage has history, and the account menu.
  */
 import { useEffect, type ReactNode } from "react"
 import { Redo2, Undo2 } from "lucide-react"
@@ -66,6 +66,8 @@ function UndoRedo() {
   const redoable = useLayoutStore(canRedo)
   const undoKey = useShortcutLabel("layout.undo")
   const redoKey = useShortcutLabel("layout.redo")
+  // Hidden while there is nothing to step through; once either can act, both show so the arrows never move.
+  if (!undoable && !redoable) return null
   return (
     <>
       <IconButton
