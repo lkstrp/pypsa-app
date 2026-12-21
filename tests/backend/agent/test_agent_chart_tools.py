@@ -1,14 +1,16 @@
-"""Chart tools: create_chart over the app's chart services, and the family
-prose rendered from the chart catalog.
+"""Chart tools: create_chart over the app's chart services, the short family
+prose and the reference a kind's fields come from.
 """
 
 import dataclasses
+import json
 import string
 from typing import Any
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
+from pydantic_ai import ModelRetry
 
 from pypsa_app.backend.agent import charts_tools, effects
 from pypsa_app.backend.agent.deps import TurnDeps
@@ -16,6 +18,7 @@ from pypsa_app.backend.agent.events import ref_parts
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.agent import ChartPart
+from pypsa_app.backend.schemas.boards import PlaceDefinition, PlaceEntry
 from pypsa_app.backend.schemas.chart_inputs import (
     CsvColumn,
     CsvDescription,
@@ -38,7 +41,7 @@ from pypsa_app.backend.services.charts.catalogue import ENTRIES
 from pypsa_app.backend.services.charts.definition import parse_definition, source_of
 from pypsa_app.backend.services.charts.encoding import MAX_SERIES
 from pypsa_app.backend.services.charts.limits import MAX_PANELS
-from pypsa_app.backend.services.charts.presets import PRESETS, presets_prose
+from pypsa_app.backend.services.charts.presets import PRESETS
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.file_state import FileState
 from recordstats import METRICS, StatisticsParams
@@ -72,16 +75,19 @@ def deps(engine_db) -> TurnDeps:
     return deps
 
 
+def _raw(**overrides: object) -> dict[str, Any]:
+    """Return a definition as the model sends it: a plain object."""
+    return {
+        "source": "statistics",
+        "form": "bar",
+        "query": {"metric": "optimal_capacity"},
+        "networks": [NETWORK_ID],
+        **overrides,
+    }
+
+
 def _definition(**overrides: object) -> StatisticsChart:
-    return StatisticsChart.model_validate(
-        {
-            "source": "statistics",
-            "form": "bar",
-            "query": {"metric": "optimal_capacity"},
-            "networks": [NETWORK_ID],
-            **overrides,
-        }
-    )
+    return StatisticsChart.model_validate(_raw(**overrides))
 
 
 def _rendered() -> ChartRenderResponse:
@@ -115,13 +121,11 @@ async def test_create_chart_renders_the_definition_and_drops_the_data(
     render = stub_service(
         monkeypatch, charts_tools, "render_chart_written", returns=_rendered()
     )
-    definition = _definition()
-
-    result = await charts_tools.create_chart(run_context(deps), definition)
+    result = await charts_tools.create_chart(run_context(deps), _raw())
 
     _db, project, passed = render.args
     assert project.id == deps.project_id
-    assert passed is definition
+    assert passed == _definition()
     assert set(result) == {
         "chart_id",
         "definition",
@@ -149,13 +153,11 @@ async def test_create_chart_accepts_a_compare_definition(
     render = stub_service(
         monkeypatch, charts_tools, "render_chart_written", returns=_rendered()
     )
-    definition = parse_definition(
-        {"source": "compare", "networks": [NETWORK_ID, "b"], "form": "delta"}
-    )
+    raw = {"source": "compare", "networks": [NETWORK_ID, "b"], "form": "delta"}
 
-    result = await charts_tools.create_chart(run_context(deps), definition)
+    result = await charts_tools.create_chart(run_context(deps), raw)
 
-    assert render.args[2] is definition
+    assert render.args[2] == parse_definition(raw)
     assert "error" not in result
 
 
@@ -166,14 +168,55 @@ async def test_create_chart_passes_the_facet(
         monkeypatch, charts_tools, "render_chart_written", returns=_rendered()
     )
 
-    await charts_tools.create_chart(run_context(deps), _definition(facet="network"))
+    await charts_tools.create_chart(run_context(deps), _raw(facet="network"))
 
     assert render.args[2].facet == "network"
 
 
-def test_chart_prose_and_tool_docstring_name_fold() -> None:
-    assert "fold" in CHART_GUIDE
-    assert "`fold`" in (charts_tools.create_chart.__doc__ or "")
+async def test_create_chart_refuses_an_unknown_source_and_names_the_kinds(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    render = stub_service(
+        monkeypatch, charts_tools, "render_chart_written", returns=_rendered()
+    )
+
+    with pytest.raises(ModelRetry) as refused:
+        await charts_tools.create_chart(run_context(deps), _raw(source="pie"))
+
+    assert not render.called
+    assert "source must be one of statistics, compare" in refused.value.message
+    assert "'pie'" in refused.value.message
+
+
+async def test_create_chart_refusal_names_the_field_and_points_at_the_reference(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    render = stub_service(
+        monkeypatch, charts_tools, "render_chart_written", returns=_rendered()
+    )
+
+    with pytest.raises(ModelRetry) as refused:
+        await charts_tools.create_chart(
+            run_context(deps), _raw(query={"metric": "nope"}, stacked=True)
+        )
+
+    assert not render.called
+    lines = refused.value.message.splitlines()
+    assert lines[0].startswith("query.metric: Input should be")
+    assert "stacked: Extra inputs are not permitted" in lines
+    assert lines[-1].startswith('`chart_reference` with "statistics" lists')
+
+
+async def test_a_rule_of_the_kind_is_refused_with_its_own_words(
+    deps: TurnDeps,
+) -> None:
+    with pytest.raises(ModelRetry) as refused:
+        await charts_tools.create_chart(
+            run_context(deps),
+            _raw(form="heatmap", query={"metric": "prices"}, facet="carrier"),
+        )
+
+    assert "form 'heatmap' draws no facets" in refused.value.message
 
 
 async def test_create_chart_refusal_is_a_tool_error(
@@ -190,7 +233,7 @@ async def test_create_chart_refusal_is_a_tool_error(
         raises=UnprocessableError(detail),
     )
 
-    result = await charts_tools.create_chart(run_context(deps), _definition())
+    result = await charts_tools.create_chart(run_context(deps), _raw())
 
     assert result == {"error": detail}
 
@@ -218,7 +261,7 @@ async def test_a_disabled_user_cannot_render(
     user.status = UserStatus.DISABLED
     engine_db.commit()
 
-    result = await charts_tools.create_chart(run_context(deps), _definition())
+    result = await charts_tools.create_chart(run_context(deps), _raw())
 
     assert result == {"error": "Your account is disabled"}
     assert not render.called
@@ -228,7 +271,7 @@ async def test_create_chart_result_fires_a_chart_event(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub_service(monkeypatch, charts_tools, "render_chart_written", returns=_rendered())
-    result = await charts_tools.create_chart(run_context(deps), _definition())
+    result = await charts_tools.create_chart(run_context(deps), _raw())
 
     chart = effects.of(charts_tools.toolset.tools["create_chart"].tool_def)
     (ref,) = ref_parts(chart, result)
@@ -250,7 +293,7 @@ async def test_create_chart_uses_the_tool_call_id_as_chart_id(
     stub_service(monkeypatch, charts_tools, "render_chart_written", returns=_rendered())
     ctx = dataclasses.replace(run_context(deps), tool_call_id="call_abc")
 
-    result = await charts_tools.create_chart(ctx, _definition())
+    result = await charts_tools.create_chart(ctx, _raw())
 
     assert result["chart_id"] == "call_abc"
 
@@ -262,8 +305,8 @@ async def test_create_chart_mints_a_chart_id_without_a_tool_call_id(
     ctx = run_context(deps)
     assert ctx.tool_call_id is None
 
-    first = await charts_tools.create_chart(ctx, _definition())
-    second = await charts_tools.create_chart(ctx, _definition())
+    first = await charts_tools.create_chart(ctx, _raw())
+    second = await charts_tools.create_chart(ctx, _raw())
 
     assert len(first["chart_id"]) == 32
     assert first["chart_id"] != second["chart_id"]
@@ -282,21 +325,33 @@ def test_a_stored_chart_part_without_chart_id_still_validates() -> None:
     assert part.chart_id is None
 
 
-def test_create_chart_takes_the_definition_union() -> None:
+def test_the_chart_tools_take_a_definition_as_a_plain_object() -> None:
     schema = charts_tools.toolset.tools["create_chart"].tool_def.parameters_json_schema
 
     assert set(schema["required"]) == {"definition"}
-    definition = schema["properties"]["definition"]
-    if "$ref" in definition:
-        definition = schema["$defs"][definition["$ref"].rsplit("/", 1)[-1]]
-    assert definition.get("discriminator", {}).get("propertyName") == "source"
-    assert len(definition["oneOf"]) == len(CHART_VARIANTS)
+    assert schema["properties"]["definition"]["type"] == "object"
+    assert "$defs" not in schema
+    items = charts_tools.toolset.tools["place_charts"].tool_def.parameters_json_schema
+    assert items["properties"]["items"]["items"]["type"] == "object"
+    assert "$defs" not in items
+
+
+def test_the_chart_tools_stay_small_in_the_prompt() -> None:
+    """The definition schema is in no tool: a kind's fields come on request."""
+    sent = sum(
+        len(tool.tool_def.description or "")
+        + len(json.dumps(tool.tool_def.parameters_json_schema))
+        for tool in charts_tools.toolset.tools.values()
+    )
+
+    assert sent < 8_000
 
 
 async def test_chart_tools_always_visible() -> None:
     names = await tool_names(bare_deps())
 
     assert "create_chart" in names
+    assert "chart_reference" in names
     assert "list_chart_sources" not in names
 
 
@@ -307,56 +362,71 @@ async def test_instructions_contain_the_chart_guide(deps: TurnDeps) -> None:
     assert CHART_GUIDE in instructions
 
 
-def test_instructions_render_the_catalog_into_the_family_text() -> None:
+def test_instructions_render_the_kinds_and_figures_into_the_family_text() -> None:
     expected = string.Template(RAW_GUIDE).substitute(
-        catalog=charts_tools.catalog(),
-        presets=presets_prose(),
+        kinds=charts_tools.kinds(),
         figures=charts_tools.figures(),
     )
 
     assert CHART_GUIDE == expected
-    assert RAW_GUIDE.count("$catalog") == 1
+    assert RAW_GUIDE.count("$kinds") == 1
     assert RAW_GUIDE.count("$figures") == 1
-    assert RAW_GUIDE.count("$presets") == 1
-    assert "$catalog" not in CHART_GUIDE
+    assert "$kinds" not in CHART_GUIDE
     assert "\n\n\n" not in CHART_GUIDE
 
 
-def test_catalog_lists_every_variant_in_order_with_its_forms_and_bound() -> None:
-    blocks = charts_tools.catalog().split("\n\n")
-    assert len(blocks) == len(CHART_VARIANTS) + 1
+def test_kinds_lists_every_variant_in_order_on_one_line() -> None:
+    lines = charts_tools.kinds().split("\n")
 
-    for variant, block in zip(CHART_VARIANTS, blocks, strict=False):
-        heading, *forms = block.splitlines()
-        assert heading.startswith(f"{source_of(variant)}: ")
-        assert variant.DESCRIPTION in heading
-        field = "files" if "files" in variant.model_fields else "networks"
-        noun = "file" if field == "files" else "network"
-        bound = variant.model_fields[field].metadata[-1].max_length
-        verb = "binds" if field == "files" else "draws"
-        assert (
-            f"{verb} one {noun}" if bound == 1 else f"{verb} up to {bound} {noun}s"
-        ) in heading
-        assert len(forms) == len(variant.FORMS)
-        for line, (form, rule) in zip(forms, variant.FORMS.items(), strict=True):
-            assert line.startswith(f"- {form}: {rule.description}")
-            assert ("needs time" in line) == rule.needs_time
-            assert ("facets" in line) == rule.facets
-    assert f"draws up to {MAX_NETWORKS} networks" in blocks[0]
+    assert [line.split(":")[0] for line in lines] == [
+        f"- {source_of(v)}" for v in CHART_VARIANTS
+    ]
+    for line, variant in zip(lines, CHART_VARIANTS, strict=True):
+        assert line.endswith((variant.__doc__ or "").strip().splitlines()[0])
+        assert len(line) < 120
 
 
-def test_catalog_lists_the_compare_block_with_its_forms_and_twelve_members() -> None:
-    block = next(
-        b for b in charts_tools.catalog().split("\n\n") if b.startswith("compare: ")
-    )
-    assert MAX_MEMBERS == 12
-    assert "draws up to 12 networks" in block
-    for form in ("stacked", "delta", "dots", "lines", "scorecard"):
-        assert f"- {form}: " in block
+def test_the_family_text_names_no_form_field_or_limit() -> None:
+    """What a kind accepts is the reference's to say, one kind at a time."""
+    for word in ("duration_curve", "stacked_bar", "groupby", "merge_chains", "bbox"):
+        assert word not in CHART_GUIDE, word
+    for preset_id in PRESETS:
+        assert preset_id not in CHART_GUIDE, preset_id
+    assert f"{MAX_SERIES} series" not in CHART_GUIDE
+    assert len(CHART_GUIDE) < 7_000
+    assert "`chart_reference`" in CHART_GUIDE
 
 
-def test_catalog_states_the_limits_and_the_non_additive_metrics() -> None:
-    limits = charts_tools.catalog().split("\n\n")[-1]
+async def test_chart_reference_returns_each_kinds_forms_and_query_fields(
+    deps: TurnDeps,
+) -> None:
+    for variant in CHART_VARIANTS:
+        source = source_of(variant)
+        text = await charts_tools.chart_reference(run_context(deps), source)
+        assert isinstance(text, str)
+        assert text.startswith(f"## {source}\n")
+        assert variant.DESCRIPTION in text
+        for form in variant.FORMS:
+            assert f"| `{form}`" in text, (source, form)
+        for field in variant.model_fields["query"].annotation.model_fields:
+            assert f"| `{field}` |" in text, (source, field)
+        others = [source_of(v) for v in CHART_VARIANTS if v is not variant]
+        assert not any(f"## {other}\n" in text for other in others)
+
+
+def test_the_statistics_reference_states_the_encoding_rule_and_its_remedies() -> None:
+    text = " ".join(charts_tools.reference_text("statistics").split())
+
+    assert "x is the time column" in text
+    assert "set groupby to false" in text
+    assert "component is not a valid groupby value" in text
+    assert "add component to groupby" not in text
+    for word in ("Facet", "Fold", "Marks", "bus_carrier", "duration_curve"):
+        assert word in text, word
+
+
+def test_the_limits_come_with_the_kinds_that_draw_series() -> None:
+    limits = charts_tools.limits()
     intensive = ", ".join(
         sorted(name for name, spec in METRICS.items() if not spec.additive)
     )
@@ -367,19 +437,49 @@ def test_catalog_states_the_limits_and_the_non_additive_metrics() -> None:
     assert f"({MAX_MEMBERS} members on compare)" in limits
     assert f"cannot be summed across components: {intensive}" in limits
     assert intensive == "capacity_factor, market_value, prices"
+    for kind in ("statistics", "compare", "table"):
+        assert charts_tools.reference_text(kind).endswith(limits)
+    assert limits not in charts_tools.reference_text("sankey")
 
 
-def test_rendered_guide_names_every_source_form_limit_and_intensive_metric() -> None:
+def test_a_kinds_reference_carries_its_presets_as_ready_definitions() -> None:
+    for preset in PRESETS.values():
+        text = charts_tools.reference_text(preset.source)
+        assert f"- {preset.purpose}: {preset.line()}" in text, preset.id
+    assert "Ready definitions" not in charts_tools.reference_text("sankey")
+
+
+def test_the_file_kinds_reference_carries_the_file_rules() -> None:
+    for kind in ("grid", "geometry", "table"):
+        text = charts_tools.reference_text(kind)
+        assert "`describe_file`" in text
+        for word in ("GeoTIFF", "band", "classes", "window", "join"):
+            assert word in text, (kind, word)
+    assert "describe_file" not in charts_tools.reference_text("sankey")
+
+
+def test_style_and_the_patch_have_a_reference_of_their_own() -> None:
+    style = charts_tools.reference_text("style")
+    patch = charts_tools.reference_text("echarts")
+
+    assert style.startswith("## style\n")
+    assert "style sets presentation, never content" in " ".join(style.split())
+    assert "| `colors` |" in style
+    assert patch.startswith("## echarts patch\n")
+    assert "Refused outright" in patch
+    assert "| `colors` |" not in charts_tools.reference_text("statistics")
+
+
+async def test_chart_reference_refuses_an_unknown_kind_with_the_kinds(
+    deps: TurnDeps,
+) -> None:
+    result = await charts_tools.chart_reference(run_context(deps), "pie")
+
+    assert isinstance(result, dict)
+    assert "no chart kind 'pie'" in result["error"]
     for variant in CHART_VARIANTS:
-        assert source_of(variant) in CHART_GUIDE
-        for form in variant.FORMS:
-            assert f"- {form}: " in CHART_GUIDE
-    assert str(MAX_SERIES) in CHART_GUIDE
-    assert str(MAX_PANELS) in CHART_GUIDE
-    assert str(MAX_NETWORKS) in CHART_GUIDE
-    for name, spec in METRICS.items():
-        if not spec.additive:
-            assert name in CHART_GUIDE
+        assert source_of(variant) in result["error"]
+    assert "style, echarts" in result["error"]
 
 
 def test_the_toolset_raises_its_retry_cap_for_schema_refusals() -> None:
@@ -405,20 +505,9 @@ def test_the_markdown_keeps_no_hand_list_of_the_catalog() -> None:
 
 def test_chart_guide_states_definitions_and_the_directive_contract() -> None:
     text = " ".join(CHART_GUIDE.split())
-    assert "query is the statistics source's query" in text
+    assert "A chart is a definition, never a script or an option" in text
     assert "directive is the full definition" in text
     assert "repairing a broken network path" in text
-
-
-def test_chart_guide_states_the_encoding_rule_and_its_remedies() -> None:
-    for kind in ("bar", "stacked_bar", "line", "area"):
-        assert kind in CHART_GUIDE
-    assert "duration_curve" in CHART_GUIDE
-    assert "heatmap" in CHART_GUIDE
-    assert "bus_carrier" in CHART_GUIDE
-    assert "set groupby to false" in " ".join(CHART_GUIDE.split())
-    assert "component is not a valid groupby value" in " ".join(CHART_GUIDE.split())
-    assert "add component to groupby" not in CHART_GUIDE
 
 
 async def test_chart_guide_present_without_exec_config(deps: TurnDeps) -> None:
@@ -427,16 +516,6 @@ async def test_chart_guide_present_without_exec_config(deps: TurnDeps) -> None:
     instructions = await instructions_text(deps)
 
     assert CHART_GUIDE in instructions
-
-
-async def test_chart_guide_lists_every_preset_rendered(deps: TurnDeps) -> None:
-    instructions = await instructions_text(deps)
-
-    for preset_id in PRESETS:
-        assert preset_id in CHART_GUIDE
-        assert preset_id in instructions
-    assert "$presets" not in CHART_GUIDE
-    assert "$presets" not in instructions
 
 
 async def test_place_charts_touches_boards_and_declares_the_chart_ref_part() -> None:
@@ -473,6 +552,7 @@ def test_the_family_text_carries_the_slugs_and_the_figure_rule() -> None:
 
 def test_the_family_text_explains_the_adjust_loop() -> None:
     assert "read_chart" in CHART_GUIDE
+    assert "keeping its style and echarts" in CHART_GUIDE
     for message in (
         'Adjust the chat chart "<title>" (chart <chartId>): <text>',
         (
@@ -487,27 +567,55 @@ def test_the_family_text_explains_the_adjust_loop() -> None:
         assert message in " ".join(CHART_GUIDE.split()), message
 
 
-def test_place_charts_schema_offers_both_item_shapes() -> None:
-    tool = charts_tools.toolset.tools["place_charts"].tool_def
-    schema = tool.parameters_json_schema
+async def test_place_charts_refusal_names_the_item_and_places_nothing(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pypsa_app.backend.services import boards
 
-    def resolve(node: dict) -> dict:
-        ref = node.get("$ref")
-        return schema["$defs"][ref.rsplit("/", 1)[1]] if ref else node
+    stub = stub_service(monkeypatch, boards, "place_charts", returns=[])
+    cases = [
+        ([{"definition": _raw()}, {"caption": "x"}], "item 1: give a `definition`"),
+        ([{"definition": _raw(source="pie")}], "item 0: definition.source must be"),
+        ([{"definition": _raw(form="pie")}], "item 0: definition.form: Input should"),
+        ([{"definition": _raw(), "note": "x"}], "item 0: note: Extra inputs"),
+        ([{"entry": ""}], "item 0: entry: String should have at least 1"),
+    ]
+    for items, expected in cases:
+        with pytest.raises(ModelRetry) as refused:
+            await charts_tools.place_charts(run_context(deps), items, network="n")
+        assert expected in refused.value.message, refused.value.message
+    assert stub.calls == []
 
-    item = resolve(schema["properties"]["items"]["items"])
-    branches = item.get("anyOf") or item.get("oneOf")
-    assert branches, item
-    shapes = [set(resolve(b)["properties"]) for b in branches]
-    assert any("definition" in s for s in shapes)
-    assert {"entry"} in shapes
+
+async def test_a_model_stuck_on_a_definition_runs_into_the_retry_cap(
+    deps: TurnDeps,
+) -> None:
+    from pydantic_ai import Agent
+    from pydantic_ai.exceptions import UnexpectedModelBehavior
+    from pydantic_ai.messages import ModelResponse, ToolCallPart
+    from pydantic_ai.models.function import FunctionModel
+
+    calls = 0
+
+    def always_pie(*_: object) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        args = {"definition": _raw(source="pie")}
+        return ModelResponse(parts=[ToolCallPart("create_chart", args)])
+
+    agent = Agent(
+        FunctionModel(always_pie), deps_type=TurnDeps, toolsets=[charts_tools.toolset]
+    )
+    with pytest.raises(UnexpectedModelBehavior, match="max retries count of 3"):
+        await agent.run("draw", deps=deps)
+    assert calls == 4
 
 
 async def test_place_charts_entry_item_returns_the_placed_shape(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pypsa_app.backend.schemas.agent import ChartRefPart
-    from pypsa_app.backend.schemas.boards import PlacedEntry, PlaceEntry
+    from pypsa_app.backend.schemas.boards import PlacedEntry
     from pypsa_app.backend.services import boards
 
     placed = [
@@ -520,13 +628,11 @@ async def test_place_charts_entry_item_returns_the_placed_shape(
         )
     ]
     stub = stub_service(monkeypatch, boards, "place_charts", returns=placed)
-    items = [PlaceEntry(entry="emissions")]
-
     result = await charts_tools.place_charts(
-        run_context(deps), items, network="results/base.record"
+        run_context(deps), [{"entry": "emissions"}], network="results/base.record"
     )
 
-    assert stub.args[4] == items
+    assert stub.args[4] == [PlaceEntry(entry="emissions")]
     assert result["placed"][0]["entry_id"] == "emissions"
     assert result["placed"][0]["existing"] is True
     declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
@@ -539,7 +645,7 @@ async def test_place_charts_returns_the_placed_entries_and_one_part_each(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pypsa_app.backend.schemas.agent import ChartRefPart
-    from pypsa_app.backend.schemas.boards import PlaceDefinition, PlacedEntry
+    from pypsa_app.backend.schemas.boards import PlacedEntry
     from pypsa_app.backend.services import boards
 
     placed = [
@@ -550,12 +656,14 @@ async def test_place_charts_returns_the_placed_entries_and_one_part_each(
     ]
     stub = stub_service(monkeypatch, boards, "place_charts", returns=placed)
     items = [
-        PlaceDefinition(definition=_definition()),
+        PlaceDefinition(definition=_definition(), caption="why"),
         PlaceDefinition(definition=_definition()),
     ]
 
     result = await charts_tools.place_charts(
-        run_context(deps), items, network="results/base.record"
+        run_context(deps),
+        [{"definition": _raw(), "caption": "why"}, {"definition": _raw()}],
+        network="results/base.record",
     )
 
     assert stub.args[2:5] == ("network", "results/base.record", items)
@@ -574,7 +682,6 @@ async def test_place_charts_returns_the_placed_entries_and_one_part_each(
 async def test_place_charts_refusal_is_an_error_with_no_part(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pypsa_app.backend.schemas.boards import PlaceDefinition
     from pypsa_app.backend.services import boards
 
     stub_service(
@@ -585,7 +692,7 @@ async def test_place_charts_refusal_is_an_error_with_no_part(
     )
 
     result = await charts_tools.place_charts(
-        run_context(deps), [PlaceDefinition(definition=_definition())], network="n"
+        run_context(deps), [{"definition": _raw()}], network="n"
     )
 
     assert "error" in result
@@ -596,7 +703,7 @@ async def test_place_charts_refusal_is_an_error_with_no_part(
 async def test_place_charts_on_a_run_carries_the_run_scope(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pypsa_app.backend.schemas.boards import PlaceDefinition, PlacedEntry
+    from pypsa_app.backend.schemas.boards import PlacedEntry
     from pypsa_app.backend.services import boards
 
     placed = [
@@ -607,7 +714,7 @@ async def test_place_charts_on_a_run_carries_the_run_scope(
     items = [PlaceDefinition(definition=_definition())]
 
     result = await charts_tools.place_charts(
-        run_context(deps), items, run=run_id.upper()
+        run_context(deps), [{"definition": _raw()}], run=run_id.upper()
     )
 
     assert stub.args[2:5] == ("run", run_id, items)
@@ -622,7 +729,7 @@ async def test_place_charts_on_a_run_carries_the_run_scope(
 async def test_place_charts_on_a_compare_carries_the_compare_scope(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pypsa_app.backend.schemas.boards import PlaceDefinition, PlacedEntry
+    from pypsa_app.backend.schemas.boards import PlacedEntry
     from pypsa_app.backend.services import boards
 
     placed = [
@@ -633,7 +740,7 @@ async def test_place_charts_on_a_compare_carries_the_compare_scope(
     items = [PlaceDefinition(definition=_definition())]
 
     result = await charts_tools.place_charts(
-        run_context(deps), items, compare=run_id.upper()
+        run_context(deps), [{"definition": _raw()}], compare=run_id.upper()
     )
 
     assert stub.args[2:5] == ("compare", run_id, items)
@@ -649,14 +756,13 @@ async def test_place_charts_refuses_a_statistics_definition_on_compare(
 ) -> None:
     import uuid
 
-    from pypsa_app.backend.schemas.boards import PlaceDefinition
     from tests.support.agent_monitors import add_run
 
     run = add_run(engine_db, project=project_row, run_id=uuid.uuid4())
 
     result = await charts_tools.place_charts(
         run_context(deps),
-        [PlaceDefinition(definition=_definition())],
+        [{"definition": _raw()}],
         compare=str(run.id),
     )
 
@@ -679,13 +785,12 @@ async def test_place_charts_refuses_a_statistics_definition_on_compare(
 async def test_place_charts_needs_exactly_one_target(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch, targets: dict[str, Any]
 ) -> None:
-    from pypsa_app.backend.schemas.boards import PlaceDefinition
     from pypsa_app.backend.services import boards
 
     stub = stub_service(monkeypatch, boards, "place_charts", returns=[])
 
     result = await charts_tools.place_charts(
-        run_context(deps), [PlaceDefinition(definition=_definition())], **targets
+        run_context(deps), [{"definition": _raw()}], **targets
     )
 
     assert "error" in result
@@ -711,7 +816,7 @@ async def test_create_chart_with_a_file_bound_definition_returns_the_directive(
     )
     stub_service(monkeypatch, charts_tools, "render_chart_written", returns=rendered)
 
-    result = await charts_tools.create_chart(run_context(deps), definition)
+    result = await charts_tools.create_chart(run_context(deps), _FILE_DEFINITION)
 
     assert result["directive"].startswith('::chart{source="grid"')
     assert "cutouts/wind.nc" in result["directive"]
@@ -732,9 +837,7 @@ async def test_create_chart_on_an_unservable_file_returns_state_and_hint(
     error.file_state = FileState("cutouts/wind.nc", state, size=5)
     stub_service(monkeypatch, charts_tools, "render_chart_written", raises=error)
 
-    result = await charts_tools.create_chart(
-        run_context(deps), parse_definition(_FILE_DEFINITION)
-    )
+    result = await charts_tools.create_chart(run_context(deps), _FILE_DEFINITION)
 
     assert (result["state"], result["path"]) == (state, "cutouts/wind.nc")
     assert hint in result["hint"]
@@ -777,11 +880,6 @@ async def test_describe_file_on_a_tif_returns_the_raster_kind(
 
     assert result["kind"] == "raster"
     assert result["values"] == [{"value": 1.0, "count": 12}]
-
-
-async def test_the_charts_text_names_geotiff_grids() -> None:
-    for word in ("GeoTIFF", "band", "classes"):
-        assert word in RAW_GUIDE
 
 
 async def test_describe_file_refuses_an_unsupported_suffix(deps: TurnDeps) -> None:

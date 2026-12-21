@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pypsa_app.backend.agent import instructions
+from pypsa_app.backend.agent import charts_tools, instructions
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.primary import FAMILIES
 from pypsa_app.backend.agent.tree import TREE
@@ -104,7 +104,7 @@ async def test_charts_text_no_longer_forbids_presentation() -> None:
     text = await instructions_text(maximal_deps())
     assert "never colours, axes or" not in text
     assert "no x, y, colour or stacked option" not in text
-    assert "Style. style sets presentation" in text
+    assert "style sets presentation" in charts_tools.reference_text("style")
 
 
 async def test_rendered_prompt_stays_under_the_line_budget() -> None:

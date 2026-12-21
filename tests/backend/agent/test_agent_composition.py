@@ -41,7 +41,6 @@ from pypsa_app.backend.schemas.turn import (
 )
 from pypsa_app.backend.services.assistant.stage import TurnView
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
-from pypsa_app.backend.services.charts.presets import presets_prose
 from tests.support.agent import (
     EXEC_CONFIG,
     EXEC_TOOLS,
@@ -71,8 +70,7 @@ MODEL_CONTEXT = (
     "Alpha solves with highs unless told otherwise."
 )
 CHARTS_TEXT = Template(TREE.family("charts")).substitute(
-    catalog=charts_tools.catalog(),
-    presets=presets_prose(),
+    kinds=charts_tools.kinds(),
     figures=charts_tools.figures(),
 )
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
@@ -189,7 +187,7 @@ def _on_deps(family: str, project: ProjectDirInfo) -> TurnDeps:
     )
 
 
-# The charts family renders its catalog into its text; its own tests hold it.
+# The charts family renders its kinds into its text; its own tests hold it.
 @pytest.mark.parametrize("family", sorted(set(_FAMILY_FILES) - {"charts"}))
 def test_family_instructions_return_the_file_text_while_the_gate_holds(
     family: str, project: ProjectDirInfo
@@ -439,6 +437,7 @@ async def test_registered_tool_names_are_pinned(
         "save_report",
         # charts
         "create_chart",
+        "chart_reference",
         "describe_file",
         "place_charts",
         "read_chart",
@@ -774,6 +773,7 @@ EXEC_FREE_TOOLS = {
     "save_report",
     "edit_report",
     "create_chart",
+    "chart_reference",
     "describe_file",
     "place_charts",
     "read_chart",

@@ -1,39 +1,51 @@
-"""The charts family: chart creation from a typed definition, no exec needed.
+"""The charts family: chart creation from a definition, no exec needed.
 
-`catalog` renders the family text's chart catalog from the definition variants;
-the presets come from `services/charts/presets.py`.
+The family text names the chart kinds and the figures a board draws by itself.
+What a kind accepts is not in the prompt: `chart_reference` returns it for one
+kind when a definition of that kind is written or changed, so the tools take a
+definition as a plain object and check it here. The provider no longer holds
+the model to the definition's schema, and a definition this check refuses is a
+`ModelRetry` that counts against the toolset's `max_retries`, as a schema
+refusal did.
 """
 
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from annotated_types import MaxLen
-from pydantic_ai import RunContext
+from pydantic import TypeAdapter, ValidationError
+from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.toolsets import FunctionToolset
 
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError, CallRefusal
 from pypsa_app.backend.agent.deps import TurnDeps
+from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.agent import ChartPart, ChartRef, ChartRefPart
-from pypsa_app.backend.schemas.boards import PlacedEntry, PlaceItem, ScopeKind
+from pypsa_app.backend.schemas.boards import (
+    PlaceDefinition,
+    PlacedEntry,
+    PlaceEntry,
+    PlaceItem,
+    ScopeKind,
+)
 from pypsa_app.backend.schemas.charts import (
     CHART_VARIANTS,
     MAX_MEMBERS,
     MAX_NETWORKS,
     ChartDefinition,
-    ChartVariant,
 )
 from pypsa_app.backend.schemas.directive import definition_payload
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant import chart_readback
+from pypsa_app.backend.services.charts import reference
 from pypsa_app.backend.services.charts.catalogue import ENTRIES
 from pypsa_app.backend.services.charts.definition import source_of
 from pypsa_app.backend.services.charts.encoding import MAX_SERIES
 from pypsa_app.backend.services.charts.inputs.describe import describe_input
 from pypsa_app.backend.services.charts.limits import MAX_PANELS
-from pypsa_app.backend.services.charts.presets import presets_prose
+from pypsa_app.backend.services.charts.presets import PRESETS
 from pypsa_app.backend.services.charts.render import render_chart_written
 from pypsa_app.backend.services.charts.sample import row_sample
 from recordstats import METRICS
@@ -52,53 +64,127 @@ def available(deps: TurnDeps) -> bool:
     return True
 
 
-def catalog() -> str:
-    """Return the chart catalog: one block per variant.
+_DEFINITION: TypeAdapter[ChartDefinition] = TypeAdapter(ChartDefinition)
+_FILE_KINDS = frozenset(
+    source_of(v) for v in CHART_VARIANTS if "files" in v.model_fields
+)
+# The kinds with a form that draws series or panels, which the limits bound.
+_SERIES_KINDS = frozenset(
+    source_of(v) for v in CHART_VARIANTS if any(r.facets for r in v.FORMS.values())
+)
+_STYLE, _PATCH = "style", "echarts"
 
-    Then come the limits every chart keeps.
 
-    A block is `source: DESCRIPTION` with the networks bound, then one
-    `- form: description` line per form flagged `needs time` and `facets`.
-    The limits name `MAX_SERIES`, `MAX_PANELS`, `MAX_NETWORKS`, `MAX_MEMBERS` and
-    the metrics `METRICS` marks non-additive.
+def kinds() -> str:
+    """One `- <source>: <what it draws>` line per chart kind, in order.
+
+    The line is the first line of the variant's docstring.
+    """
+    return "\n".join(
+        f"- {source_of(v)}: {(v.__doc__ or '').strip().splitlines()[0]}"
+        for v in CHART_VARIANTS
+    )
+
+
+def limits() -> str:
+    """Return the limits every chart keeps.
+
+    They name `MAX_SERIES`, `MAX_PANELS`, `MAX_NETWORKS`, `MAX_MEMBERS` and the
+    metrics `METRICS` marks non-additive.
     """
     intensive = ", ".join(
         sorted(name for name, spec in METRICS.items() if not spec.additive)
     )
-    limits = (
+    return (
         f"Limits: at most {MAX_SERIES} series, at most {MAX_PANELS} panels and "
         f"at most {MAX_NETWORKS} networks on one chart "
         f"({MAX_MEMBERS} members on compare); cannot be summed across "
         f"components: {intensive}."
     )
-    return "\n\n".join([*(_variant_block(v) for v in CHART_VARIANTS), limits])
 
 
-def _variant_block(variant: ChartVariant) -> str:
-    field = "files" if "files" in variant.model_fields else "networks"
-    noun = "file" if field == "files" else "network"
-    (bound,) = (
-        rule.max_length
-        for rule in variant.model_fields[field].metadata
-        if isinstance(rule, MaxLen)
-    )
-    verb = "binds" if field == "files" else "draws"
-    count = f"one {noun}" if bound == 1 else f"up to {bound} {noun}s"
-    lines = [f"{source_of(variant)}: {variant.DESCRIPTION} ({verb} {count})"]
-    for form, rule in variant.FORMS.items():
-        flags = [
-            flag
-            for flag, on in (
-                ("needs time", rule.needs_time),
-                ("facets", rule.facets),
-                ("marks", rule.marks),
-                ("lines", rule.lines),
+def _notes(kind: str) -> str | None:
+    """Return the rules of a kind the schemas do not state, if it has any."""
+    if kind == "statistics":
+        return TREE.render("chart-notes-statistics")
+    if kind in _FILE_KINDS:
+        return TREE.render("chart-notes-files")
+    if kind == _STYLE:
+        return TREE.render("chart-notes-style")
+    if kind == _PATCH:
+        return TREE.render("chart-notes-echarts")
+    return None
+
+
+def _ready(kind: str) -> str | None:
+    """Return the presets of a kind, as definitions to start from."""
+    lines = [f"- {p.purpose}: {p.line()}" for p in PRESETS.values() if p.source == kind]
+    if not lines:
+        return None
+    return "\n".join(["Ready definitions of this kind; add the networks:", *lines])
+
+
+def reference_text(kind: str) -> str:
+    """Return what one kind accepts: its section, its rules and its presets.
+
+    `kind` is a chart source, `style` or `echarts`. Raises `KeyError` for any
+    other name.
+    """
+    if kind == _STYLE:
+        parts = [reference.style_section(), _notes(kind)]
+    elif kind == _PATCH:
+        parts = [reference.patch_section(), _notes(kind)]
+    else:
+        parts = [reference.source_section(kind), _notes(kind), _ready(kind)]
+        if kind in _SERIES_KINDS:
+            parts.append(limits())
+    return "\n\n".join(part for part in parts if part)
+
+
+def _definition(raw: dict[str, Any], where: str = "") -> ChartDefinition:
+    """Return the typed definition, else a `ModelRetry` naming what to change.
+
+    A retry counts against the toolset's `max_retries` like a refusal of the
+    parameter schema would, so a model stuck on a definition ends the turn.
+    """
+    names = reference.source_names()
+    source = raw.get("source")
+    if source not in names:
+        msg = f"{where}source must be one of {', '.join(names)}; got {source!r}"
+        raise ModelRetry(msg)
+    try:
+        return _DEFINITION.validate_python(raw)
+    except ValidationError as e:
+        found = []
+        for error in e.errors(include_url=False, include_input=False):
+            path = [str(part) for part in error["loc"] if part != source]
+            found.append(f"{where}{'.'.join(path) or 'definition'}: {error['msg']}")
+        hint = f'`chart_reference` with "{source}" lists what this kind takes.'
+        raise ModelRetry("\n".join([*found, hint])) from e
+
+
+def _items(raw: list[dict[str, Any]]) -> list[PlaceItem]:
+    """Return the typed board items, else a `ModelRetry` naming the item to fix."""
+    items: list[PlaceItem] = []
+    for position, item in enumerate(raw):
+        where = f"item {position}: "
+        try:
+            if "entry" in item:
+                items.append(PlaceEntry.model_validate(item))
+                continue
+            definition = item.get("definition")
+            if not isinstance(definition, dict):
+                msg = f"{where}give a `definition` object or an `entry`"
+                raise ModelRetry(msg)
+            typed = _definition(definition, f"{where}definition.")
+            items.append(PlaceDefinition.model_validate({**item, "definition": typed}))
+        except ValidationError as e:
+            found = where + "; ".join(
+                f"{'.'.join(str(p) for p in error['loc'])}: {error['msg']}"
+                for error in e.errors(include_url=False, include_input=False)
             )
-            if on
-        ]
-        flagged = f" [{', '.join(flags)}]" if flags else ""
-        lines.append(f"- {form}: {rule.description}{flagged}")
-    return "\n".join(lines)
+            raise ModelRetry(found) from e
+    return items
 
 
 def figures() -> str:
@@ -109,8 +195,7 @@ def figures() -> str:
 instructions = family.instructions(
     toolset,
     available,
-    catalog=catalog(),
-    presets=presets_prose(),
+    kinds=kinds(),
     figures=figures(),
 )
 
@@ -135,38 +220,31 @@ def _file_state_result(refusal: CallRefusal) -> dict[str, Any]:
 
 @effects.tool(toolset, touches=frozenset(), part=ChartPart)
 async def create_chart(
-    ctx: RunContext[TurnDeps], definition: ChartDefinition
+    ctx: RunContext[TurnDeps], definition: dict[str, Any]
 ) -> dict[str, Any]:
-    """Validate and render a chart from its definition.
+    """Validate a chart definition and draw it in the chat.
 
-    A definition is a source, its form, its query and the networks it draws.
-
-    `networks` are record paths from list_networks, in the order the chart
-    draws them. `form` defaults to the source's own. A refusal names the field
-    or rule to change; fix the definition and call again. Nothing is stored:
-    the result's `directive` is the whole chart (source, form, networks,
-    query), a `::chart{...}` line to paste as is into a finding or a message.
-    To change the chart's content (source, form, query, networks), call again;
-    the directive's own attributes are for the frame (title, subtitle,
-    caption, credit, width) and a network path repair. `facet` splits a
-    statistics chart into small multiples, one panel per value of `network` or
-    a groupby column (the catalog states the panel cap), with x and series chosen
-    per panel as usual; `sector` reads bus_carrier as its sector, one panel and
-    value axis per sector. `fold` keeps the top n series by size and sums
-    the rest into one `Other` (additive metrics only), for balances with more
-    series than the cap; the lint notes how many were folded. `marks` on a
-    duration_curve draws a mean line and threshold shares, e.g.
-    `{"mean": true, "above": [100]}`. The result also carries `title` and
-    `lint`: the encoding the chart resolved to (x, series, series_count,
-    points, unit) plus notes about anything collapsed. Read it to
-    check the chart says what you intend before you quote it. The lint also
-    carries the first rows the chart drew. `chart_id` names this chart in the
-    chat.
+    `definition` is an object: `source` (the chart kind), `networks` (record
+    paths from list_networks, in the order the chart draws them) or `files`,
+    and what the kind takes beside them (`form`, `query`, `style` and so on).
+    `chart_reference` lists that for a kind; a definition from
+    `describe_network`, a topic card or `read_chart` is passed as it is. A
+    refusal names the field or rule to change; fix the definition and call
+    again. Nothing is stored: the result's `directive` is the whole chart, a
+    `::chart{...}` line to paste as is into a finding or a message. To change
+    the chart's content, call again; the directive's own attributes are for
+    the frame (title, subtitle, caption, credit, width) and a network path
+    repair. The result also carries `title` and `lint`: the encoding the chart
+    resolved to (x, series, series_count, points, unit), notes about anything
+    collapsed and the first rows the chart drew. Read it to check the chart
+    says what you intend before you quote it. `chart_id` names this chart in
+    the chat.
     """
     try:
+        typed = _definition(definition)
         rendered = await calls.acall(
             ctx.deps,
-            lambda db, access: render_chart_written(db, access.project, definition),
+            lambda db, access: render_chart_written(db, access.project, typed),
             action="create_chart",
             write=False,
         )
@@ -184,6 +262,23 @@ async def create_chart(
         "definition": definition_payload(rendered.definition),
         "project_id": ctx.deps.project.project_id,
     }
+
+
+@effects.tool(toolset, touches=frozenset())
+async def chart_reference(ctx: RunContext[TurnDeps], kind: str) -> str | dict[str, Any]:
+    """Return what a chart kind accepts: its forms, its fields and its rules.
+
+    `kind` is a chart source as the chart text lists them (`statistics`,
+    `sankey` and so on), `style` for the presentation knobs every chart takes,
+    or `echarts` for the option patch. Call it before writing a definition of
+    that kind or changing one; once per kind in a chat is enough.
+    """
+    del ctx
+    try:
+        return reference_text(kind)
+    except KeyError:
+        known = ", ".join([*reference.source_names(), _STYLE, _PATCH])
+        return {"error": f"no chart kind {kind!r}; the kinds are {known}"}
 
 
 @effects.tool(toolset, touches=frozenset())
@@ -219,7 +314,7 @@ async def describe_file(ctx: RunContext[TurnDeps], path: str) -> dict[str, Any]:
 @effects.tool(toolset, touches=frozenset({"boards"}), part=ChartRefPart)
 async def place_charts(
     ctx: RunContext[TurnDeps],
-    items: list[PlaceItem],
+    items: list[dict[str, Any]],
     network: str | None = None,
     run: str | None = None,
     compare: str | None = None,
@@ -239,8 +334,8 @@ async def place_charts(
     `compare` is a run's uuid too: its Compare board takes compare-source
     definitions only. Its entries are the `entry_id`s `get_run_status` lists
     under `compare`.
-    Each item is a definition or an entry. A definition item carries a
-    `definition` (as for create_chart), an optional `caption`, and an optional
+    Each item is an object, a definition or an entry. A definition item carries
+    a `definition` (as for create_chart), an optional `caption`, and an optional
     `replace`: the entry id of a figure on the board to swap this one in for
     (on a network a catalogue slug or a uuid from describe_network; on a run
     the `entry_id` from `get_run_status`'s board). An entry item is
@@ -272,11 +367,12 @@ async def place_charts(
                 msg = "give exactly one of network, run, compare and inputs"
                 raise UnprocessableError(msg)
         placed = boards.place_charts(
-            db, access, kind, scope_id, items, ctx.deps.message_id
+            db, access, kind, scope_id, typed, ctx.deps.message_id
         )
         return kind, scope_id, placed
 
     try:
+        typed = _items(items)
         kind, scope_id, placed = await calls.call(
             ctx.deps, place, action="place_charts", write=True
         )
