@@ -302,8 +302,9 @@ async def test_dropping_the_sse_connection_leaves_the_turn_running(
             "GET",
             f"{AGENT_PREFIX}/sessions/{session_id}/stream",
         ) as response:
-            async for _chunk in response.aiter_text():
-                break
+            # Drop it at the headers: the stream only sends frames newer than the
+            # connect, and the held turn sends none until the gate opens.
+            assert response.status_code == 200
 
         assert status_of(message_id) == MessageStatus.STREAMING
         release_gate(gate)
