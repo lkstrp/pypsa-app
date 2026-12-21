@@ -589,6 +589,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/sessions/{session_id}/messages/{message_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Message
+         * @description Undo the last reply's changes, once: 409 for any other turn or a repeat.
+         */
+        post: operations["undo_message_api_v1_agent_sessions__session_id__messages__message_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/sessions/{session_id}/stream": {
         parameters: {
             query?: never;
@@ -3119,6 +3139,80 @@ export interface components {
             metric: "optimal_capacity" | "installed_capacity";
         };
         /**
+         * CardOpened
+         * @description How many surfaces a turn opened in one stage slot.
+         */
+        CardOpened: {
+            /** Count */
+            count: number;
+            /**
+             * Slot
+             * @enum {string}
+             */
+            slot: "main" | "side";
+        };
+        /** CardReport */
+        CardReport: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "created" | "edited";
+            /**
+             * Report Id
+             * Format: uuid
+             */
+            report_id: string;
+            /** Title */
+            title: string;
+        };
+        /** CardRun */
+        CardRun: {
+            /** Name */
+            name: string;
+            /**
+             * Run Id
+             * Format: uuid
+             */
+            run_id: string;
+        };
+        /**
+         * CardUndone
+         * @description What undoing the turn did, kept on its card.
+         */
+        CardUndone: {
+            /**
+             * Kept Files
+             * @default []
+             */
+            kept_files: string[];
+            /**
+             * Kept Reports
+             * @default []
+             */
+            kept_reports: string[];
+            /**
+             * Kept Runs
+             * @default []
+             */
+            kept_runs: string[];
+            /**
+             * Restored Files
+             * @default 0
+             */
+            restored_files: number;
+            /**
+             * Stopped Runs
+             * @default []
+             */
+            stopped_runs: string[];
+            /**
+             * Study Steps
+             * @default []
+             */
+            study_steps: string[];
+        };
+        /**
          * CarrierStyle
          * @description A record carrier's own `color` and `nice_name`, theme-free.
          */
@@ -3151,20 +3245,63 @@ export interface components {
         };
         /**
          * ChangeCardPart
-         * @description The files a turn changed in the workflow tree, with the two tree SHAs.
+         * @description What a turn changed: workflow files, surfaces, runs, reports, study steps.
+         *
+         *     Live while the turn runs, final once it settles. The tree SHAs are null for
+         *     a turn without workdir changes. ``restorable`` is true only when
+         *     ``from_tree`` is the snapshot taken as the turn started: any older base
+         *     also holds edits that are not the turn's, so Undo leaves the files.
+         *     ``undoable`` is true on a settled turn's own card, never on a live one or
+         *     on the copy a fork carries, whose row has no record to undo.
          */
         ChangeCardPart: {
             /** Files */
             files: components["schemas"]["ChangedFileEntry"][];
             /** From Tree */
-            from_tree: string;
+            from_tree?: string | null;
+            /**
+             * Live
+             * @default false
+             */
+            live: boolean;
+            /**
+             * Opened
+             * @default []
+             */
+            opened: components["schemas"]["CardOpened"][];
+            /**
+             * Reports
+             * @default []
+             */
+            reports: components["schemas"]["CardReport"][];
+            /**
+             * Restorable
+             * @default false
+             */
+            restorable: boolean;
+            /**
+             * Runs
+             * @default []
+             */
+            runs: components["schemas"]["CardRun"][];
+            /**
+             * Study Steps
+             * @default []
+             */
+            study_steps: string[];
             /** To Tree */
-            to_tree: string;
+            to_tree?: string | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             type: "change-card";
+            /**
+             * Undoable
+             * @default false
+             */
+            undoable: boolean;
+            undone?: components["schemas"]["CardUndone"] | null;
         };
         /**
          * ChangedFileEntry
@@ -7541,6 +7678,10 @@ export interface components {
              */
             message_id: string;
         };
+        /** TurnUndoResponse */
+        TurnUndoResponse: {
+            undone: components["schemas"]["CardUndone"];
+        };
         /** UploadChunked */
         UploadChunked: {
             /** Part Size */
@@ -8945,6 +9086,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TurnStartedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_message_api_v1_agent_sessions__session_id__messages__message_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TurnUndoResponse"];
                 };
             };
             /** @description Validation Error */

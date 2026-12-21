@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import "../kinds"
-import { applyAdds, type Adds } from "./assistant"
+import { applyAdds, revertTurn, type Adds, type TurnLedger } from "./assistant"
 import { normalize, type Group, type Layout, type SurfaceRef, type Tab } from "./model"
 
 const ref = (id: string): SurfaceRef => ({ kind: "network", id })
@@ -91,5 +91,170 @@ describe("applyAdds", () => {
     const present = row(group(100, [tab("a"), by("b"), by("c"), by("d"), by("e")]))
     const out = applyAdds(present, [add("f")], idle)
     expect(ids(out.layout.groups[0])).toEqual(["a", "c", "d", "e", "f"])
+  })
+})
+
+describe("revertTurn", () => {
+  const ledger = (part: Partial<TurnLedger> = {}): TurnLedger => ({
+    applied: 1,
+    opened: [],
+    closed: [],
+    activeBefore: [],
+    shownAfter: [],
+    ...part,
+  })
+
+  it("closes what the turn opened and reopens what it closed", () => {
+    const present = row(group(60, ["a", tab("x", { byAssistant: true })], 1), group(40, ["b"]))
+    const out = revertTurn(
+      present,
+      ledger({
+        opened: [{ ref: ref("x"), group: 0, mates: [ref("a")], others: [ref("b")] }],
+        closed: [{ ref: ref("old"), group: 1, mates: [ref("b")], others: [ref("a")] }],
+      }),
+    )
+    expect(ids(out.groups[0])).toEqual(["a"])
+    expect(ids(out.groups[1])).toEqual(["b", "old"])
+    expect(out.groups[1].tabs[1].byAssistant).toBe(true)
+  })
+
+  it("reopens a closed tab in main when its group is gone", () => {
+    const out = revertTurn(
+      row(group(100, ["a"])),
+      ledger({ closed: [{ ref: ref("old"), group: 3, mates: [], others: [ref("a")] }] }),
+    )
+    expect(ids(out.groups[0])).toEqual(["a", "old"])
+  })
+
+  it("keeps a tab the user moved or opened during the turn", () => {
+    const present = row(
+      group(50, ["a", tab("mine", { byAssistant: true })]),
+      group(50, [tab("moved", { byAssistant: true }), "b"]),
+    )
+    const out = revertTurn(
+      present,
+      ledger({
+        opened: [
+          { ref: ref("moved"), group: 0, mates: [ref("a")], others: [ref("b")] },
+          { ref: ref("gone"), group: 0, mates: [ref("a")], others: [ref("b")] },
+        ],
+      }),
+    )
+    expect(ids(out.groups[0])).toEqual(["a", "mine"])
+    expect(ids(out.groups[1])).toEqual(["moved", "b"])
+  })
+
+  it("closes a turn's tab whose group shifted left when the user closed a group before it", () => {
+    // The turn put x into the side group, then the user closed the only tab of the first one.
+    const present = row(group(100, ["b", tab("x", { byAssistant: true })], 1))
+    const out = revertTurn(
+      present,
+      ledger({ opened: [{ ref: ref("x"), group: 1, mates: [ref("b")], others: [ref("a")] }] }),
+    )
+    expect(out.groups.map(ids)).toEqual([["b"]])
+  })
+
+  it("closes a turn's lone tab whose group shifted left", () => {
+    const present = row(group(100, [tab("x", { byAssistant: true })]))
+    const out = revertTurn(
+      present,
+      ledger({ opened: [{ ref: ref("x"), group: 1, mates: [], others: [ref("a")] }] }),
+    )
+    expect(out.groups).toEqual([])
+  })
+
+  it("keeps a turn's tab the user moved into another group", () => {
+    const present = row(group(50, ["a", tab("x", { byAssistant: true })]), group(50, ["b"]))
+    const out = revertTurn(
+      present,
+      ledger({ opened: [{ ref: ref("x"), group: 1, mates: [ref("b")], others: [ref("a")] }] }),
+    )
+    expect(ids(out.groups[0])).toEqual(["a", "x"])
+  })
+
+  it("closes a turn's tab beside its mate after the user dragged another tab into its group", () => {
+    const present = row(group(50, ["a", tab("x", { byAssistant: true }), "y"]), group(50, ["b"]))
+    const out = revertTurn(
+      present,
+      ledger({
+        opened: [{ ref: ref("x"), group: 0, mates: [ref("a")], others: [ref("b"), ref("y")] }],
+      }),
+    )
+    expect(out.groups.map(ids)).toEqual([["a", "y"], ["b"]])
+  })
+
+  it("closes a turn's tab after the user moved its group mate away", () => {
+    const present = row(group(50, [tab("x", { byAssistant: true })]), group(50, ["b", "a"]))
+    const out = revertTurn(
+      present,
+      ledger({ opened: [{ ref: ref("x"), group: 0, mates: [ref("a")], others: [ref("b")] }] }),
+    )
+    expect(out.groups.map(ids)).toEqual([["b", "a"]])
+  })
+
+  it("keeps a turn's tab that left its mates alone for a group of its own", () => {
+    const present = row(
+      group(30, ["a"]),
+      group(40, [tab("x", { byAssistant: true })]),
+      group(30, ["b"]),
+    )
+    const out = revertTurn(
+      present,
+      ledger({ opened: [{ ref: ref("x"), group: 0, mates: [ref("a")], others: [ref("b")] }] }),
+    )
+    expect(out.groups.map(ids)).toEqual([["a"], ["x"], ["b"]])
+  })
+
+  it("reopens a closed tab beside its old group mates after the groups shifted", () => {
+    const present = row(group(50, ["b"]), group(50, ["c"]))
+    const out = revertTurn(
+      present,
+      ledger({
+        closed: [{ ref: ref("old"), group: 1, mates: [ref("b")], others: [ref("a"), ref("c")] }],
+      }),
+    )
+    expect(out.groups.map(ids)).toEqual([["b", "old"], ["c"]])
+  })
+
+  it("restores the active tabs that are still on the stage", () => {
+    const present = row(group(50, ["a", "b", tab("x", { byAssistant: true })], 2), group(50, ["c"]))
+    const out = revertTurn(
+      present,
+      ledger({
+        opened: [{ ref: ref("x"), group: 0, mates: [ref("a"), ref("b")], others: [ref("c")] }],
+        activeBefore: [ref("a"), ref("zzz")],
+      }),
+    )
+    expect(shown(out.groups[0])).toBe("a")
+  })
+
+  it("re-shows the tab from before a turn that only switched to an open tab", () => {
+    const present = row(group(100, ["a", "b"], 1))
+    const out = revertTurn(present, ledger({ activeBefore: [ref("a")], shownAfter: [ref("b")] }))
+    expect(ids(out.groups[0])).toEqual(["a", "b"])
+    expect(shown(out.groups[0])).toBe("a")
+  })
+
+  it("leaves the tab the user picked after the turn shown", () => {
+    // The turn opened x over a, then the user clicked u.
+    const present = row(group(100, ["a", "u", tab("x", { byAssistant: true })], 1))
+    const out = revertTurn(
+      present,
+      ledger({
+        opened: [{ ref: ref("x"), group: 0, mates: [ref("a"), ref("u")], others: [] }],
+        activeBefore: [ref("a")],
+      }),
+    )
+    expect(ids(out.groups[0])).toEqual(["a", "u"])
+    expect(shown(out.groups[0])).toBe("u")
+  })
+
+  it("leaves an agent tab the user pinned", () => {
+    const present = row(group(100, ["a", tab("x", { byAssistant: true, pinned: true })]))
+    const out = revertTurn(
+      present,
+      ledger({ opened: [{ ref: ref("x"), group: 0, mates: [ref("a")], others: [] }] }),
+    )
+    expect(ids(out.groups[0])).toEqual(["a", "x"])
   })
 })

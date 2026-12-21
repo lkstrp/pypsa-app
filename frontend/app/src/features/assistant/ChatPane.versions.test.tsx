@@ -15,7 +15,7 @@ import {
   installChatPaneLifecycle,
   userMessage,
 } from "./chat-pane.test.fixtures"
-import { LAYOUT_APPLIED_KEY } from "@/workspace/assistant-layout/controller"
+import { TURNS_KEY } from "@/workspace/assistant-layout/controller"
 
 installChatPaneLifecycle()
 
@@ -85,7 +85,7 @@ describe("ChatPane regenerate and versions", () => {
     http.route(
       REGENERATE,
       () => {
-        watchedAtPost = localStorage.getItem(LAYOUT_APPLIED_KEY)
+        watchedAtPost = localStorage.getItem(TURNS_KEY)
         return { message_id: "a3" }
       },
       200,
@@ -98,7 +98,7 @@ describe("ChatPane regenerate and versions", () => {
     await waitFor(() =>
       expect(http.requests.some((r) => r.method === "POST" && r.path === REGENERATE)).toBe(true),
     )
-    expect(JSON.parse(watchedAtPost ?? "null")).toEqual({ s1: [] })
+    expect(JSON.parse(watchedAtPost ?? "null")).toEqual({ s1: {} })
   })
 
   it("hides Regenerate, disables the arrows and locks the composer while a regenerate is in flight", async () => {

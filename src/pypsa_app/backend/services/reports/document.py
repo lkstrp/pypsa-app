@@ -377,9 +377,10 @@ def save_report(
 
 def edit_report(
     db: Session, access: Access, report: Report, old: str, new: str
-) -> ReportResponse:
+) -> tuple[ReportResponse, str]:
     """Replace the one occurrence of ``old`` in the current text, under the row lock.
 
+    Returns the report and the text it replaced, read under the lock.
     ``old`` must match once, overlapping matches included.
 
     No token: the text is re-read after the lock, so an edit composes with
@@ -409,7 +410,7 @@ def edit_report(
         db.rollback()
         raise
     _write_locked(db, locked, name=None, markdown=body)
-    return report_response(locked, access)
+    return report_response(locked, access), text
 
 
 def _has_block(text: str, block: str) -> bool:

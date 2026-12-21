@@ -27,7 +27,7 @@ from pypsa_app.backend.workdir.git import (
 )
 from pypsa_app.backend.workdir.paths import app_dir, has_workflow, project_dir
 from runner._control import APP_DIR
-from tests.support.git import git
+from tests.support.git import clone_seeded, git
 from tests.support.settings import settings_override
 
 
@@ -35,21 +35,16 @@ from tests.support.settings import settings_override
 def project(tmp_path: Path) -> tuple[Project, Path]:
     """A project whose workdir is a clone of a small origin repo."""
     settings_override(mode="server", app={"projects_root": str(tmp_path / "projects")})
-    origin = tmp_path / "origin"
-    origin.mkdir()
-    git("init", "-b", "main", cwd=origin)
-    (origin / "Snakefile").write_text("rule all:\n    shell: 'echo hi'\n")
-    (origin / "config.yaml").write_text("scenario: base\nyears:\n  - 2030\n")
-    (origin / ".gitignore").write_text("results/\nresources/\n.snakemake/\n")
-    git("add", ".", cwd=origin)
-    git("commit", "-m", "init", cwd=origin)
-
     proj = Project(id=uuid.uuid4(), name="p", workflow_sha="a" * 40)
-    wd = project_dir(proj)
-    wd.parent.mkdir(parents=True)
-    git("clone", str(origin), str(wd), cwd=tmp_path)
-    # What clone_workflow leaves behind, so the app dir never dirties the tree.
-    (wd / ".git" / "info" / "exclude").write_text(".pypsa-app/\n")
+    wd = clone_seeded(
+        proj,
+        tmp_path,
+        {
+            "Snakefile": "rule all:\n    shell: 'echo hi'\n",
+            "config.yaml": "scenario: base\nyears:\n  - 2030\n",
+            ".gitignore": "results/\nresources/\n.snakemake/\n",
+        },
+    )
     return proj, wd
 
 

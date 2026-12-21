@@ -40,6 +40,7 @@ from pypsa_app.backend.services.assistant import monitors as monitors_module
 from pypsa_app.backend.services.assistant.graph import chat_engine, current_step
 from pypsa_app.backend.services.assistant.session_log import publish
 from pypsa_app.backend.services.assistant.session_view import message_frame
+from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.assistant.turn_input import build_turn_input
 from pypsa_app.backend.services.assistant.versions import BLANK_TOPIC_PROMPT, last_reply
 from pypsa_app.backend.services.metering import record_usage
@@ -1599,6 +1600,32 @@ def test_fork_at_a_complete_reply_copies_the_thread_up_to_it(
         params={"filter_q": f'{{"type":"in","field":"parent","values":["{sid}"]}}'},
     )
     assert [s["id"] for s in listed.json()] == [body["session"]["id"]]
+
+
+def test_a_forks_copied_change_card_offers_no_undo(agent_client, db: Session) -> None:
+    project = _add_project(db, _caller(db))
+    sid = _create_session(agent_client, str(project.id))
+    first = _seed_reply(db, sid, "user", "one", seconds=0)
+    reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
+    changes = TurnChanges()
+    changes.note_study("lock_scope")
+    card = changes.card(db, [], None, None, live=False)
+    assert card is not None
+    assert card.undoable
+    reply.parts = {
+        "version": 1,
+        "parts": [*reply.parts["parts"], card.model_dump(mode="json")],
+    }
+    reply.turn_changes = changes.to_record()
+    db.commit()
+
+    body = _fork(agent_client, sid, reply.id).json()
+
+    copied = _forked_rows(db, body)[1]
+    (copied_card,) = [p for p in copied.parts["parts"] if p["type"] == "change-card"]
+    # The copy has no turn record, so its Undo would always be refused.
+    assert copied_card["undoable"] is False
+    assert copied.turn_changes is None
 
 
 def test_fork_gets_a_fresh_document_and_its_copied_rows_carry_its_step(

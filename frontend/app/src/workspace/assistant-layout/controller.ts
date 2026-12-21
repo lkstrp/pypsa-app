@@ -1,47 +1,79 @@
 /**
- * Applies the assistant's layout parts to the stage: once per turn, only the
- * final one, at once, and never one this browser has applied. A layout for a
- * project that is not on screen waits and applies when the project opens.
+ * Applies the assistant's layout steps to the stage as they arrive. A turn's layout part is
+ * cumulative, so each step is applied once, from the ledger of what this browser has applied
+ * for that message. Steps queue per project behind view transitions and, for a project that is
+ * not on screen, until it opens. The ledger also lets the turn be undone.
  */
-import type { LayoutPart } from "@/lib/api/types"
+import type { AgentSessionView, LayoutPart } from "@/lib/api/types"
 import { isRecord } from "@/lib/persisted"
 import { readJson, writeJson } from "@/lib/storage"
-import { applyAdds, type Adds } from "../layout/assistant"
+import { applyAdds, slotOf, type Adds, type TurnLedger } from "../layout/assistant"
 import { listTabs, refKey, type Layout, type SurfaceRef } from "../layout/model"
 import { shownRefs, useLayoutStore } from "../layout/store"
 import { fromWireSurface } from "./wire"
 
-/** Session id to the keys of the parts handled there; `[]` means seen with none. */
-export const LAYOUT_APPLIED_KEY = "pypsa-assistant-layout"
-/** Handled keys kept per session, newest last. */
-const KEYS_PER_SESSION = 50
+/** Session id to message id to the turn's ledger, and a session missing here was never watched. */
+export const TURNS_KEY = "pypsa-assistant-turns"
+/** Ledgers kept per session, newest last. */
+const MESSAGES_PER_SESSION = 50
 
-const isRecordOfKeys = (v: unknown): v is Record<string, string[]> =>
+type Turns = Record<string, Record<string, TurnLedger>>
+
+const isRef = (v: unknown): v is SurfaceRef =>
+  isRecord(v) && typeof v.kind === "string" && typeof v.id === "string"
+const isRefs = (v: unknown): boolean => Array.isArray(v) && v.every(isRef)
+const isSlots = (v: unknown): boolean =>
+  Array.isArray(v) &&
+  v.every(
+    (e) =>
+      isRecord(e) &&
+      isRef(e.ref) &&
+      typeof e.group === "number" &&
+      isRefs(e.mates) &&
+      isRefs(e.others),
+  )
+const isLedger = (v: unknown): v is TurnLedger =>
   isRecord(v) &&
-  Object.values(v).every((keys) => Array.isArray(keys) && keys.every((k) => typeof k === "string"))
+  typeof v.applied === "number" &&
+  isSlots(v.opened) &&
+  isSlots(v.closed) &&
+  isRefs(v.activeBefore) &&
+  isRefs(v.shownAfter)
+const isTurns = (v: unknown): v is Turns =>
+  isRecord(v) && Object.values(v).every((s) => isRecord(s) && Object.values(s).every(isLedger))
 
-const readRecord = (): Record<string, string[]> =>
-  readJson(LAYOUT_APPLIED_KEY, isRecordOfKeys) ?? {}
+const readTurns = (): Turns => readJson(TURNS_KEY, isTurns) ?? {}
 
-/** Reports a layout that was not applied, for the feedback evidence. */
-function warnDropped(key: string, reason: string) {
-  console.warn(`Assistant layout ${key} was not applied: ${reason}`)
+function writeLedger(sessionId: string, messageId: string, ledger: TurnLedger) {
+  const all = readTurns()
+  const { [messageId]: _old, ...rest } = all[sessionId] ?? {}
+  const kept = Object.entries({ ...rest, [messageId]: ledger }).slice(-MESSAGES_PER_SESSION)
+  writeJson(TURNS_KEY, { ...all, [sessionId]: Object.fromEntries(kept) })
 }
 
-/** Marks the session seen and, given one, the key handled. */
-function record(sessionId: string, key: string | null) {
-  const all = readRecord()
-  const keys = all[sessionId] ?? []
-  const next = key && !keys.includes(key) ? [...keys, key].slice(-KEYS_PER_SESSION) : keys
-  writeJson(LAYOUT_APPLIED_KEY, { ...all, [sessionId]: next })
+const emptyLedger = (): TurnLedger => ({
+  applied: 0,
+  opened: [],
+  closed: [],
+  activeBefore: [],
+  shownAfter: [],
+})
+
+/** What this browser applied of a turn, for its undo, or null when it applied nothing. */
+export function turnLedger(sessionId: string, messageId: string): TurnLedger | null {
+  return readTurns()[sessionId]?.[messageId] ?? null
+}
+
+/** Reports a layout that was not applied, for the feedback evidence. */
+function warnDropped(messageId: string, reason: string) {
+  console.warn(`Assistant layout ${messageId} was not applied: ${reason}`)
 }
 
 /** Marks a session as watched by this browser, so its snapshots deliver layouts. */
 export function watchSession(sessionId: string) {
-  if (readRecord()[sessionId] === undefined) record(sessionId, null)
+  const all = readTurns()
+  if (all[sessionId] === undefined) writeJson(TURNS_KEY, { ...all, [sessionId]: {} })
 }
-
-const handled = (sessionId: string, key: string) => !!readRecord()[sessionId]?.includes(key)
 
 /** A view transition for the change, unless the browser has none or the user wants less motion. */
 function animated(change: () => void) {
@@ -53,8 +85,12 @@ function animated(change: () => void) {
   else change()
 }
 
-function addsOf(part: LayoutPart, projectId: string, onUnmappable?: (kind: string) => void): Adds {
-  return part.adds.flatMap((a) => {
+function addsOf(
+  adds: LayoutPart["adds"],
+  projectId: string,
+  onUnmappable?: (kind: string) => void,
+): Adds {
+  return adds.flatMap((a) => {
     const surface = fromWireSurface(a.surface, projectId)
     if (!surface) {
       onUnmappable?.(a.surface.kind)
@@ -65,141 +101,208 @@ function addsOf(part: LayoutPart, projectId: string, onUnmappable?: (kind: strin
   })
 }
 
-type Entry = { key: string; sessionId: string; part: LayoutPart }
+/** Steps of one turn that wait to be written. */
+type Delta = {
+  sessionId: string
+  messageId: string
+  adds: LayoutPart["adds"]
+}
 
-/** The layout waiting for each inactive project to open; at most one, and a newer one replaces it. */
-const deferred = new Map<string, Entry>()
-/** The key of the latest layout each project received. */
-const newest = new Map<string, string>()
+/** Per project, the steps waiting to be written, oldest first. */
+const pending = new Map<string, Delta[]>()
+/** Steps of a message handed to the queue so far, so a repeated part queues nothing twice. */
+const queued = new Map<string, number>()
 /** Projects with a write waiting on its view transition. */
 const writing = new Set<string>()
 
-/** The stage after the entry, from the store's current state, or `inactive` when the project is not on screen. */
-function compute(
-  projectId: string,
-  entry: Entry,
-  onUnmappable?: (kind: string) => void,
-): { layout: Layout; focusGroupId: string | null } | "inactive" {
+/**
+ * The shown tab of each group this step changed that the turn had not touched before.
+ * A group counts as touched once it holds a tab the turn opened or recorded as shown.
+ */
+function newlyTouchedActive(present: Layout, after: Layout, ledger: TurnLedger): SurfaceRef[] {
+  const known = new Set([...ledger.opened.map((o) => o.ref), ...ledger.activeBefore].map(refKey))
+  const keysOf = (g: Layout["groups"][number]) => g.tabs.map((t) => refKey(t.ref))
+  return present.groups.flatMap((g) => {
+    const shown = g.tabs[g.active]?.ref
+    if (!shown || keysOf(g).some((k) => known.has(k))) return []
+    const now = after.groups.find((a) => a.id === g.id)
+    const unchanged =
+      now &&
+      keysOf(now).join() === keysOf(g).join() &&
+      now.tabs[now.active]?.ref &&
+      refKey(now.tabs[now.active].ref) === refKey(shown)
+    return unchanged ? [] : [shown]
+  })
+}
+
+/** The tabs the turn left shown, with this step's shown tab replacing the turn's earlier one in each group it changed. */
+function shownAfter(present: Layout, after: Layout, ledger: TurnLedger): SurfaceRef[] {
+  const changed = after.groups.flatMap((g) => {
+    const now = g.tabs[g.active]?.ref
+    const was = present.groups.find((p) => p.id === g.id)
+    const prev = was?.tabs[was.active]?.ref
+    return now && !(prev && refKey(prev) === refKey(now)) ? [{ group: g, ref: now }] : []
+  })
+  const replaced = (ref: SurfaceRef) =>
+    changed.some(({ group }) => group.tabs.some((t) => refKey(t.ref) === refKey(ref)))
+  return [...ledger.shownAfter.filter((r) => !replaced(r)), ...changed.map((c) => c.ref)]
+}
+
+/** Writes the project's waiting steps in order, each on the stage as it is by then. */
+function commit(projectId: string) {
   const state = useLayoutStore.getState()
-  const slice = state.projects[projectId]
-  if (state.activeProjectId !== projectId || !slice) return "inactive"
-  const present = slice.history.present
-  // A compare is dirty when either half is.
-  const guard = {
-    isDirty: (ref: SurfaceRef) => shownRefs(ref, projectId).some((r) => !!slice.dirty[refKey(r)]),
+  if (state.activeProjectId !== projectId || !state.projects[projectId]) return
+  const deltas = pending.get(projectId) ?? []
+  pending.delete(projectId)
+  for (const delta of deltas) {
+    const slice = useLayoutStore.getState().projects[projectId]
+    const present = slice.history.present
+    // A compare is dirty when either half is.
+    const guard = {
+      isDirty: (ref: SurfaceRef) => shownRefs(ref, projectId).some((r) => !!slice.dirty[refKey(r)]),
+    }
+    const unmappable = new Set<string>()
+    const { layout } = applyAdds(
+      present,
+      addsOf(delta.adds, projectId, (k) => unmappable.add(k)),
+      guard,
+    )
+    useLayoutStore.getState().applyAssistant(projectId, layout, {
+      sessionId: delta.sessionId,
+      messageId: delta.messageId,
+    })
+    const after = useLayoutStore.getState().projects[projectId].history.present
+    const ledger = turnLedger(delta.sessionId, delta.messageId) ?? emptyLedger()
+    const next = { ...ledger, applied: ledger.applied + delta.adds.length }
+    next.activeBefore = [...ledger.activeBefore, ...newlyTouchedActive(present, after, ledger)]
+    next.shownAfter = shownAfter(present, after, ledger)
+    const onStageBefore = new Set(listTabs(present).map((t) => refKey(t.ref)))
+    const onStageAfter = new Set(listTabs(after).map((t) => refKey(t.ref)))
+    for (const { ref } of listTabs(after)) {
+      if (onStageBefore.has(refKey(ref))) continue
+      next.opened = [...next.opened, slotOf(after, ref)]
+    }
+    for (const { ref } of listTabs(present)) {
+      if (onStageAfter.has(refKey(ref))) continue
+      const key = refKey(ref)
+      // A tab the turn opened itself and then cut was never the user's to get back.
+      if (next.opened.some((o) => refKey(o.ref) === key))
+        next.opened = next.opened.filter((o) => refKey(o.ref) !== key)
+      else next.closed = [...next.closed, slotOf(present, ref)]
+    }
+    writeLedger(delta.sessionId, delta.messageId, next)
+    if (unmappable.size)
+      warnDropped(delta.messageId, `unmappable-surface:${[...unmappable].join(",")}`)
+    const named = addsOf(delta.adds, projectId).map((a) => a.surface)
+    if (named.some((r) => !onStageAfter.has(refKey(r)))) warnDropped(delta.messageId, "not-placed")
   }
-  return applyAdds(present, addsOf(entry.part, projectId, onUnmappable), guard)
+  drain(projectId)
 }
 
-/** Every surface the part's adds name that maps to one. */
-function namedSurfaces(part: LayoutPart, projectId: string): SurfaceRef[] {
-  return addsOf(part, projectId).map((a) => a.surface)
-}
-
-/** Schedules the entry's write, or says the project is not on screen. */
-function attempt(projectId: string, entry: Entry): "scheduled" | "inactive" {
-  if (compute(projectId, entry) === "inactive") return "inactive"
-  // A view transition runs its change later, so decide on the stage as it is by then.
+/** Schedules a write of everything waiting, unless one is already scheduled or the project is off screen. */
+function drain(projectId: string) {
+  if (writing.has(projectId) || !pending.get(projectId)?.length) return
+  const state = useLayoutStore.getState()
+  if (state.activeProjectId !== projectId || !state.projects[projectId]) return
   writing.add(projectId)
   animated(() => {
     writing.delete(projectId)
-    commit(projectId, entry)
+    commit(projectId)
   })
-  return "scheduled"
 }
 
-/** Writes the entry, or defers it when the project went inactive meanwhile. */
-function commit(projectId: string, entry: Entry) {
-  // A newer turn's layout arrived while this write waited, and replaces it.
-  const latest = newest.get(projectId)
-  if (latest !== undefined && latest !== entry.key) {
-    warnDropped(entry.key, "replaced-pending")
-    record(entry.sessionId, entry.key)
-    return
-  }
-  const unmappable = new Set<string>()
-  const now = compute(projectId, entry, (kind) => unmappable.add(kind))
-  if (now === "inactive") {
-    deferred.set(projectId, entry)
-    return
-  }
-  useLayoutStore.getState().applyAssistant(now.layout, now.focusGroupId ?? undefined)
-  if (unmappable.size) warnDropped(entry.key, `unmappable-surface:${[...unmappable].join(",")}`)
-  const slice = useLayoutStore.getState().projects[projectId]
-  const onStage = new Set(slice ? listTabs(slice.history.present).map((t) => refKey(t.ref)) : [])
-  if (namedSurfaces(entry.part, projectId).some((r) => !onStage.has(refKey(r))))
-    warnDropped(entry.key, "not-placed")
-  record(entry.sessionId, entry.key)
-  if (deferred.get(projectId)?.key === entry.key) deferred.delete(projectId)
-}
-
-/** Records an older deferred layout as handled, so no version switch revives it. */
-function supersede(projectId: string) {
-  const older = deferred.get(projectId)
-  if (older) record(older.sessionId, older.key)
-  deferred.delete(projectId)
-}
-
-function receive(projectId: string, entry: Entry) {
-  newest.set(projectId, entry.key)
-  if (attempt(projectId, entry) === "scheduled") {
-    supersede(projectId)
-    return
-  }
-  // Not on screen yet, so wait for the project to open, replacing any older one.
-  supersede(projectId)
-  deferred.set(projectId, entry)
-}
-
-// A deferred layout applies the moment its project becomes active.
+// Steps for a project wait until it becomes active.
 useLayoutStore.subscribe((state, prev) => {
   const id = state.activeProjectId
-  if (id === prev.activeProjectId || !id) return
-  const entry = deferred.get(id)
-  if (entry && state.projects[id] && !writing.has(id)) attempt(id, entry)
+  if (id !== prev.activeProjectId && id) drain(id)
 })
 
-/** A turn's final layout part, as its message settles. */
-function receiveLayout(projectId: string, sessionId: string, part: LayoutPart, key: string) {
-  // Every handled key, so a version switch cannot bring back an older version's layout.
-  if (handled(sessionId, key)) return
-  receive(projectId, { key, sessionId, part })
-}
+const queueKey = (sessionId: string, messageId: string) => `${sessionId}\n${messageId}`
 
-/** A turn that ended without completing has its layout part marked seen, never applied. */
-function skipLayout(sessionId: string, key: string) {
-  record(sessionId, key)
-}
-
-/** The newest part of a snapshot, only marked seen when the session was never watched. */
-function receiveSnapshot(
+/** Queues the steps of a message's cumulative part that were neither applied nor queued yet. */
+function receiveLayoutPart(
   projectId: string,
   sessionId: string,
-  newest: { part: LayoutPart; key: string; complete: boolean } | null,
+  messageId: string,
+  part: LayoutPart,
 ) {
-  if (readRecord()[sessionId] === undefined) {
-    record(sessionId, newest?.key ?? null)
-    if (newest?.complete) warnDropped(newest.key, "unwatched-session")
+  const ledger = turnLedger(sessionId, messageId)
+  const key = queueKey(sessionId, messageId)
+  const from = Math.max(ledger?.applied ?? 0, queued.get(key) ?? 0)
+  if (part.adds.length <= from) return
+  queued.set(key, part.adds.length)
+  const delta: Delta = { sessionId, messageId, adds: part.adds.slice(from) }
+  pending.set(projectId, [...(pending.get(projectId) ?? []), delta])
+  drain(projectId)
+}
+
+/** The newest layout of an active assistant message, open or settled. */
+function newestLayout(
+  view: AgentSessionView | undefined,
+): { messageId: string; part: LayoutPart } | null {
+  const messages = view?.messages ?? []
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]
+    if (m.role !== "assistant" || !m.active) continue
+    const parts = m.parts.parts ?? []
+    for (let p = parts.length - 1; p >= 0; p--) {
+      const part = parts[p]
+      if (part.type === "layout") return { messageId: m.id, part }
+    }
+  }
+  return null
+}
+
+/** The first snapshot of a session marks its layouts as applied, and later ones deliver the newest one's steps. */
+function receiveSnapshot(projectId: string, sessionId: string, view: AgentSessionView | undefined) {
+  if (readTurns()[sessionId] === undefined) {
+    watchSession(sessionId)
+    for (const m of view?.messages ?? []) {
+      const parts = m.parts.parts ?? []
+      const layout = parts.findLast((p) => p.type === "layout")
+      if (m.role === "assistant" && layout?.type === "layout")
+        writeLedger(sessionId, m.id, {
+          ...emptyLedger(),
+          applied: layout.adds.length,
+        })
+    }
+    const newest = newestLayout(view)
+    const settled = view?.messages?.find((m) => m.id === newest?.messageId)?.status === "complete"
+    if (newest && settled) warnDropped(newest.messageId, "unwatched-session")
     return
   }
+  const newest = newestLayout(view)
   if (!newest) return
-  if (newest.complete) receiveLayout(projectId, sessionId, newest.part, newest.key)
-  else skipLayout(sessionId, newest.key)
+  const message = view?.messages?.find((m) => m.id === newest.messageId)
+  // An older attempt this browser never ledgered is seeded as applied, never replayed.
+  const older =
+    message?.version_count != null &&
+    message.version_index != null &&
+    message.version_index < message.version_count
+  if (older && !turnLedger(sessionId, newest.messageId))
+    writeLedger(sessionId, newest.messageId, {
+      ...emptyLedger(),
+      applied: newest.part.adds.length,
+    })
+  else receiveLayoutPart(projectId, sessionId, newest.messageId, newest.part)
 }
 
 /** The `useSessionView` options that feed one session's stream into the controller. */
 export function layoutCallbacks(projectId: string, sessionId: string) {
   return {
-    onLayout: (part: LayoutPart, key: string) => receiveLayout(projectId, sessionId, part, key),
-    onLayoutSkipped: (key: string) => skipLayout(sessionId, key),
-    onLayoutSnapshot: (newest: { part: LayoutPart; key: string; complete: boolean } | null) =>
-      receiveSnapshot(projectId, sessionId, newest),
+    onLayoutPart: (messageId: string, part: LayoutPart) =>
+      readTurns()[sessionId] !== undefined &&
+      receiveLayoutPart(projectId, sessionId, messageId, part),
+    onTurnChanged: (messageId: string) =>
+      useLayoutStore.getState().markTurn(projectId, { sessionId, messageId }),
+    onLayoutSnapshot: (view: AgentSessionView | undefined) =>
+      receiveSnapshot(projectId, sessionId, view),
   }
 }
 
-/** Drops all deferred layouts and write state, for tests. */
+/** Drops all queued steps and write state, for tests. */
 export function resetController() {
-  deferred.clear()
-  newest.clear()
+  pending.clear()
+  queued.clear()
   writing.clear()
 }

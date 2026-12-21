@@ -9,7 +9,7 @@ import {
   type FetchStub,
 } from "@/test/query-harness"
 import { useLayoutStore } from "@/workspace"
-import { LAYOUT_APPLIED_KEY } from "@/workspace/assistant-layout/controller"
+import { TURNS_KEY } from "@/workspace/assistant-layout/controller"
 import { useActiveSessions } from "./sessions"
 import { peekChatDraft, sessionDraftKey } from "./drafts"
 import { useStartChat } from "./start-chat"
@@ -154,7 +154,7 @@ describe("useStartChat", () => {
     http.route(
       "/api/v1/agent/sessions/s9/messages",
       () => {
-        watchedAtPost = localStorage.getItem(LAYOUT_APPLIED_KEY)
+        watchedAtPost = localStorage.getItem(TURNS_KEY)
         return { message_id: "m9" }
       },
       200,
@@ -163,6 +163,6 @@ describe("useStartChat", () => {
     await act(async () => {
       await probe.current.start({ content: "Hi" }, null)
     })
-    expect(JSON.parse(watchedAtPost ?? "null")).toEqual({ s9: [] })
+    expect(JSON.parse(watchedAtPost ?? "null")).toEqual({ s9: {} })
   })
 })

@@ -152,30 +152,14 @@ interface StampedFrame {
   frame: WireFrame
 }
 
-type KeyedLayout = { part: LayoutPart; key: string }
-/** The newest settled layout of a snapshot, `complete` unless its turn errored, was cancelled or interrupted. */
-type SnapshotLayout = KeyedLayout & { complete: boolean }
+const isOpen = (m: AgentMessageResponse) => m.status === "queued" || m.status === "streaming"
 
-/** The last layout part of a message, keyed `<messageId>:<index>`. */
-function lastLayout(message: AgentMessageResponse): KeyedLayout | null {
+/** The last layout part of a message, which is cumulative over the turn's steps. */
+function lastLayout(message: AgentMessageResponse): LayoutPart | null {
   const parts = message.parts.parts ?? []
   for (let index = parts.length - 1; index >= 0; index--) {
     const part = parts[index]
-    if (part.type === "layout") return { part, key: `${message.id}:${index}` }
-  }
-  return null
-}
-
-const isOpen = (m: AgentMessageResponse) => m.status === "queued" || m.status === "streaming"
-
-/** The newest layout part among the settled, active assistant messages of a view, whatever their outcome. */
-function newestLayout(view: AgentSessionView | undefined): SnapshotLayout | null {
-  const messages = view?.messages ?? []
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (m.role !== "assistant" || isOpen(m) || !m.active) continue
-    const found = lastLayout(m)
-    if (found) return { ...found, complete: m.status === "complete" }
+    if (part.type === "layout") return part
   }
   return null
 }
@@ -207,12 +191,16 @@ export function useSessionView(
   projectId?: string,
   opts?: {
     onChartRef?(part: ChartRefPart): void
-    /** Fires once per key with the last layout part of a turn that settled `complete`. */
-    onLayout?(part: LayoutPart, key: string): void
-    /** Gets the key of the last layout part of a turn that ended `error`, `cancelled` or `interrupted`. */
-    onLayoutSkipped?(key: string): void
-    /** After each open's snapshot syncs: the newest layout part of a settled message, if any. */
-    onLayoutSnapshot?(newest: SnapshotLayout | null): void
+    /**
+     * A layout part as it arrives: each `layout` part frame, and the last layout part of a
+     * `message` frame of an active assistant row that is no longer open. Parts are cumulative
+     * and may repeat; the receiver applies only the steps it has not applied.
+     */
+    onLayoutPart?(messageId: string, part: LayoutPart): void
+    /** A live `change-card` part frame: the turn of this message changed something. */
+    onTurnChanged?(messageId: string): void
+    /** After each open's snapshot syncs, before the buffered frames apply over it. */
+    onLayoutSnapshot?(view: AgentSessionView | undefined): void
     /** False for an optional read whose failure must not reach the error boundary. */
     throwOnError?: boolean
   },
@@ -221,10 +209,10 @@ export function useSessionView(
   // Held in a ref like the project, so a new callback never reopens the stream.
   const onChartRefRef = useRef(opts?.onChartRef)
   onChartRefRef.current = opts?.onChartRef
-  const onLayoutRef = useRef(opts?.onLayout)
-  onLayoutRef.current = opts?.onLayout
-  const onLayoutSkippedRef = useRef(opts?.onLayoutSkipped)
-  onLayoutSkippedRef.current = opts?.onLayoutSkipped
+  const onLayoutPartRef = useRef(opts?.onLayoutPart)
+  onLayoutPartRef.current = opts?.onLayoutPart
+  const onTurnChangedRef = useRef(opts?.onTurnChanged)
+  onTurnChangedRef.current = opts?.onTurnChanged
   const onLayoutSnapshotRef = useRef(opts?.onLayoutSnapshot)
   onLayoutSnapshotRef.current = opts?.onLayoutSnapshot
   // Read inside the stream effect without reopening the stream when the caller's project changes.
@@ -256,7 +244,6 @@ export function useSessionView(
     const firedToolIds = new Set<string>()
     const firedChartRefs = new Set<string>()
     const firedReportRefs = new Set<string>()
-    const firedLayouts = new Set<string>()
 
     const deliver = (frames: StampedFrame[]) => {
       if (frames.length === 0) return
@@ -283,6 +270,14 @@ export function useSessionView(
           case "part": {
             const { part } = frame
             const key = `${frame.message_id}:${frame.index}`
+            if (part.type === "layout") {
+              if (fresh) onLayoutPartRef.current?.(frame.message_id, part)
+              break
+            }
+            if (part.type === "change-card") {
+              if (fresh && part.live) onTurnChangedRef.current?.(frame.message_id)
+              break
+            }
             if (part.type === "report-ref") {
               if (firedReportRefs.has(key)) break
               firedReportRefs.add(key)
@@ -301,14 +296,12 @@ export function useSessionView(
             const { message } = frame
             if (!fresh || message.role !== "assistant") break
             if (isOpen(message) || !message.active) break
-            // Only a turn ending fires: a version switch republishes rows that were settled already.
+            // A row settled before, or new here with versions, is a version switch, not a turn ending.
             const prior = before?.messages?.find((m) => m.id === message.id)
-            if (prior && !isOpen(prior)) break
+            const finished = prior ? isOpen(prior) : message.version_count == null
+            if (!finished) break
             const found = lastLayout(message)
-            if (!found || firedLayouts.has(found.key)) break
-            firedLayouts.add(found.key)
-            if (message.status === "complete") onLayoutRef.current?.(found.part, found.key)
-            else onLayoutSkippedRef.current?.(found.key)
+            if (found) onLayoutPartRef.current?.(message.id, found)
             break
           }
           case "session":
@@ -358,8 +351,8 @@ export function useSessionView(
             if (disposed || generation !== opened) return
             synced = generation
             handle.markSynced()
-            // Runs before the buffer so a record is seeded before the frames over it apply.
-            onLayoutSnapshotRef.current?.(newestLayout(qc.getQueryData<AgentSessionView>(queryKey)))
+            // Runs before the buffer so the ledgers are seeded before the frames over it apply.
+            onLayoutSnapshotRef.current?.(qc.getQueryData<AgentSessionView>(queryKey))
             const frames = buffer
             buffer = []
             deliver(frames)
@@ -497,6 +490,22 @@ export async function sendAgentMessage(
       body: { content, context, ...(answers && { answers }) },
     }),
   )
+}
+
+/** Undo the session's last reply. The server reverts what it can and answers what it did. */
+export async function undoAgentTurn(sessionId: string, messageId: string) {
+  return unwrap(
+    await api.POST("/api/v1/agent/sessions/{session_id}/messages/{message_id}/undo", {
+      params: { path: { session_id: sessionId, message_id: messageId } },
+    }),
+  )
+}
+
+/** Refetch what an undone turn changed: reports, runs, project contents and the workdir. */
+export function invalidateUndoneTurn(qc: QueryClient, ctx: ToolEffectContext) {
+  for (const queryKey of effectKeys(["reports", "runs", "workdir", "project-contents"], ctx))
+    void qc.invalidateQueries({ queryKey })
+  void qc.invalidateQueries({ queryKey: reportKeys.details() })
 }
 
 export function useSendAgentMessage(sessionId: string) {

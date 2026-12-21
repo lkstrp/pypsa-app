@@ -712,7 +712,7 @@ describe("an assistant layout", () => {
   beforeEach(() => {
     resetController()
     localStorage.clear()
-    localStorage.setItem("pypsa-assistant-layout", JSON.stringify({ s1: [] }))
+    localStorage.setItem("pypsa-assistant-turns", JSON.stringify({ s1: {} }))
     stage([group("g1", [tab(report("r1"))])])
   })
 
@@ -720,19 +720,16 @@ describe("an assistant layout", () => {
     renderStage()
     await screen.findAllByRole("tab")
     act(() =>
-      layoutCallbacks("A", "s1").onLayout(
-        {
-          type: "layout",
-          layout: {
-            type: "pane",
-            active: 0,
-            tabs: [{ kind: "report", id: "r2" }],
-          },
-          adds: [{ surface: { kind: "report", id: "r2" }, slot: "main", anchor: null }],
-          lines: ["Swapped the report"],
+      layoutCallbacks("A", "s1").onLayoutPart("k1", {
+        type: "layout",
+        layout: {
+          type: "pane",
+          active: 0,
+          tabs: [{ kind: "report", id: "r2" }],
         },
-        "k1:0",
-      ),
+        adds: [{ surface: { kind: "report", id: "r2" }, slot: "main", anchor: null }],
+        lines: ["Swapped the report"],
+      }),
     )
     expect(screen.queryByText("New layout ready")).toBeNull()
     expect(tabNames()).toContain("r2")

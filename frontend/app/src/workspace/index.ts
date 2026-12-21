@@ -26,7 +26,9 @@ export { tabHref, tabKey } from "./codec"
 export { finishRename, useRenameStore, type Renaming } from "./rename"
 export { markUnseen, observe, show, unseenLabels, useUnseen, useUnseenMap } from "./attention"
 export { openReportIds, viewContext } from "./view-context"
-export { layoutCallbacks, watchSession } from "./assistant-layout/controller"
+export { layoutCallbacks, turnLedger, watchSession } from "./assistant-layout/controller"
+export { revertTurn } from "./layout/assistant"
+export type { TurnRef } from "./layout/history"
 export { focusedReportId } from "./assistant-layout/wire"
 export {
   canNewGroup,
@@ -52,6 +54,7 @@ export {
   useTabField,
 } from "./hooks"
 export { TabProvider } from "./TabProvider"
+export { useKeptScroll } from "./use-kept-scroll"
 export {
   activeSlice,
   canRedo,
@@ -65,6 +68,7 @@ export {
   useLayoutStore,
   useRecentSurfaces,
 } from "./layout/store"
+export { replaceLayout, setTurnUndoer } from "./stage/close"
 export { Stage, beginPicking, useEntryDrag, usePickingLit } from "./stage"
 export { clearDirty, isDirtyKey, markDirty, removeProject } from "./close"
 export { UrlSync } from "./UrlSync"

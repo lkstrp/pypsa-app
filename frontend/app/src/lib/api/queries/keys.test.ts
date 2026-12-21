@@ -162,6 +162,7 @@ describe("keys", () => {
   it("pins the report keys, the project's list under the lists root", () => {
     expect(reportKeys.lists()).toEqual(["reports"])
     expect(reportKeys.list("p1")).toEqual(["reports", "p1"])
+    expect(reportKeys.details()).toEqual(["report"])
     expect(reportKeys.detail("r1")).toEqual(["report", "r1"])
   })
 

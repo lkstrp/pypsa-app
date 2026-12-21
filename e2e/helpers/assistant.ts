@@ -44,8 +44,9 @@ const frame = (name: string, id: string, data: object) =>
 const wireMessage = (
   { role, parts, status = "complete", failure = null, tokens }: StubMessage,
   now: string,
+  id: string = randomUUID(),
 ) => ({
-  id: randomUUID(),
+  id,
   role,
   parts: { version: 1, parts },
   parts_seq: "0",
@@ -62,7 +63,10 @@ const wireMessage = (
 interface Routing {
   projectId: string
   name: string
-  messages: object[]
+  /** Read on every session view, so a timeline's snapshot follows its frames. */
+  messages: () => object[]
+  /** The view's log cursor; fixed at the first frame id by default. */
+  seq?: () => string
   monitors: object[]
   agent: "ready" | "unconfigured"
   study?: object
@@ -105,10 +109,10 @@ async function routeSession(page: Page, r: Routing): Promise<{ sessionId: string
     route.fulfill({
       json: {
         ...session,
-        messages: r.messages,
+        messages: r.messages(),
         monitors: r.monitors,
         ...(r.study && { study: true }),
-        seq: "1-0",
+        seq: r.seq?.() ?? "1-0",
       },
     }),
   )
@@ -130,10 +134,11 @@ export async function stubAssistantSession(
   { projectId, name, messages, monitors = [], agent = "ready", study }: AssistantSessionStub,
 ): Promise<{ sessionId: string }> {
   const now = new Date().toISOString()
+  const rows = messages.map((m) => wireMessage(m, now))
   return routeSession(page, {
     projectId,
     name,
-    messages: messages.map((m) => wireMessage(m, now)),
+    messages: () => rows,
     monitors,
     agent,
     study,
@@ -160,7 +165,7 @@ export async function stubAssistantReply(
   await routeSession(page, {
     projectId,
     name,
-    messages: [user],
+    messages: () => [user],
     monitors: [],
     agent: "ready",
     listed: true,
@@ -177,4 +182,112 @@ export async function stubAssistantReply(
     },
   })
   return release
+}
+
+type WireRow = ReturnType<typeof wireMessage>
+
+/** A message as a timeline sends it, where `id` is what its `part` frames address. */
+export interface TimelineMessage extends StubMessage {
+  id: string
+}
+
+/** A session whose stream frames the test sends one batch at a time. */
+export interface AssistantTimeline {
+  sessionId: string
+  /** Puts a settled message in the snapshot without a frame; call before the page loads. */
+  seed(message: TimelineMessage): void
+  /** Sends a `message` frame: a new row, or the replacement of the row with the same id. */
+  message(message: TimelineMessage): Promise<void>
+  /** Sends a `part` frame that sets one part of the row `messageId`. */
+  part(messageId: string, index: number, part: object): Promise<void>
+  /** Resolves once the snapshot holds every frame delivered so far, for a reload to read. */
+  synced(): Promise<void>
+}
+
+/**
+ * Routes one session whose stream the test drives. A route cannot write a body in pieces, so each
+ * batch of frames ends its response and the browser reconnects after `retry` ms. The snapshot it
+ * then reads holds exactly the frames delivered, with the last one's id as its `seq`. Each call
+ * resolves once its frame has been written to a response.
+ */
+export async function stubAssistantTimeline(
+  page: Page,
+  { projectId, name }: Pick<AssistantReplyStub, "projectId" | "name">,
+): Promise<AssistantTimeline> {
+  const now = new Date().toISOString()
+  const rows: WireRow[] = []
+  let seq = 1
+  let next = 1
+  const queue: { id: number; event: string; data: object; apply: () => void; done: () => void }[] =
+    []
+  const delivered: typeof queue = []
+  let wake: (() => void) | null = null
+  const syncs: (() => void)[] = []
+
+  const enqueue = (event: string, data: object, apply: () => void) =>
+    new Promise<void>((done) => {
+      queue.push({ id: 0, event, data, apply, done })
+      wake?.()
+    })
+  const upsert = (message: TimelineMessage) => {
+    const row = wireMessage(message, now, message.id)
+    const at = rows.findIndex((r) => r.id === message.id)
+    if (at >= 0) rows[at] = row
+    else rows.push(row)
+    return row
+  }
+
+  const { sessionId } = await routeSession(page, {
+    projectId,
+    name,
+    messages: () => rows,
+    seq: () => `${seq}-0`,
+    monitors: [],
+    agent: "ready",
+    listed: true,
+    stream: async (route) => {
+      // The reconnect after a batch is the point where the snapshot may hold it: the snapshot
+      // read on opening a response must still lack that response's own frames.
+      for (const item of delivered.splice(0)) {
+        item.apply()
+        seq = item.id
+      }
+      for (const resolve of syncs.splice(0)) resolve()
+      while (queue.length === 0) await new Promise<void>((resolve) => (wake = resolve))
+      wake = null
+      const batch = queue.splice(0)
+      delivered.push(...batch)
+      let body = "retry: 1000\n\n"
+      for (const item of batch) {
+        item.id = ++next
+        body += frame(item.event, `${item.id}-0`, item.data)
+      }
+      await route.fulfill({
+        status: 200,
+        headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
+        body,
+      })
+      for (const item of batch) item.done()
+    },
+  })
+
+  return {
+    sessionId,
+    synced: () =>
+      delivered.length === 0 ? Promise.resolve() : new Promise<void>((r) => syncs.push(r)),
+    seed: (message) => void upsert(message),
+    message: (message) => {
+      const row = wireMessage(message, now, message.id)
+      return enqueue("message", { event: "message", message: row }, () => void upsert(message))
+    },
+    part: (messageId, index, part) =>
+      enqueue("part", { event: "part", message_id: messageId, index, part }, () => {
+        const row = rows.find((r) => r.id === messageId)
+        if (row) {
+          const parts = [...row.parts.parts]
+          parts[index] = part
+          row.parts = { version: 1, parts }
+        }
+      }),
+  }
 }

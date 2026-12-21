@@ -19,6 +19,7 @@ import {
   agentKeys,
   createAgentSession,
   effectKeys,
+  invalidateUndoneTurn,
   sendAgentMessage,
   useAgentSessions,
   useCancelAgentSession,
@@ -228,6 +229,28 @@ describe("sendAgentMessage", () => {
 
 const full: ToolEffectContext = { sessionId: "s1", projectId: "p1" }
 const bare: ToolEffectContext = { sessionId: "s1" }
+
+describe("invalidateUndoneTurn", () => {
+  it("refetches the reports, runs, project contents and workdir an undo changed", () => {
+    const qc = testQueryClient()
+    const seen: unknown[][] = []
+    const spy = qc.invalidateQueries.bind(qc)
+    qc.invalidateQueries = ((filters) => {
+      seen.push([...(filters?.queryKey ?? [])])
+      return spy(filters)
+    }) as typeof qc.invalidateQueries
+    invalidateUndoneTurn(qc, full)
+    for (const key of [
+      reportKeys.lists(),
+      reportKeys.details(),
+      runKeys.lists(),
+      projectKeys.contents("p1"),
+      projectKeys.workdirRoot("p1"),
+      ["boards", "p1", "inputs"],
+    ])
+      expect(seen, JSON.stringify(key)).toContainEqual([...key])
+  })
+})
 
 describe("effectKeys", () => {
   it("maps each resource to its keys with a project", () => {

@@ -9,7 +9,6 @@ import type {
   AgentSessionView,
   LayoutNode,
   LayoutPart,
-  WireFrame,
 } from "@/lib/api/types"
 import { renderAppHook, stubFetch, testQueryClient, type FetchStub } from "@/test/query-harness"
 import { ScriptedEventSource } from "@/test/scripted-event-source"
@@ -19,7 +18,7 @@ import { refKey, type Layout } from "../layout/model"
 import type { TabDescriptor } from "../kinds"
 import { refOf, useLayoutStore } from "../layout/store"
 import { resetLayoutStore } from "../layout/test-support"
-import { LAYOUT_APPLIED_KEY, layoutCallbacks, resetController, watchSession } from "./controller"
+import { TURNS_KEY, layoutCallbacks, resetController, watchSession } from "./controller"
 
 const SESSION = "s1"
 const PROJECT = "p1"
@@ -43,23 +42,30 @@ const part = (layout: LayoutNode, extra: Partial<LayoutPart> = {}): LayoutPart =
   layout,
   adds:
     layout.type === "pane"
-      ? layout.tabs.map((surface) => ({ surface, slot: "main" as const, anchor: null }))
+      ? layout.tabs.map((surface) => ({
+          surface,
+          slot: "main" as const,
+          anchor: null,
+        }))
       : [],
   lines: ["Changed the stage"],
   ...extra,
 })
 const replace = (to: string) => part(wirePane([to]))
 
-const row = (id: string, parts: LayoutPart[], status = "complete"): AgentMessageResponse =>
-  ({
-    id,
-    role: "assistant",
-    parts: { version: 1, parts },
-    parts_seq: "0",
-    active: true,
-    status,
-    created_at: "2026-01-01T00:00:00Z",
-  }) as AgentMessageResponse
+const row = (
+  id: string,
+  parts: LayoutPart[],
+  status: AgentMessageResponse["status"] = "complete",
+): AgentMessageResponse => ({
+  id,
+  role: "assistant",
+  parts: { version: 1, parts },
+  parts_seq: "0",
+  active: true,
+  status,
+  created_at: "2026-01-01T00:00:00Z",
+})
 
 const view = (messages: AgentMessageResponse[], seq = "0"): AgentSessionView => ({
   id: SESSION,
@@ -106,7 +112,9 @@ const realSetTimeout = globalThis.setTimeout
 function mount(initial: AgentSessionView) {
   http.route(VIEW_PATH, initial)
   return renderAppHook(
-    () => ({ query: useSessionView(SESSION, PROJECT, layoutCallbacks(PROJECT, SESSION)) }),
+    () => ({
+      query: useSessionView(SESSION, PROJECT, layoutCallbacks(PROJECT, SESSION)),
+    }),
     { client, stub: http },
   )
 }
@@ -132,11 +140,23 @@ const flush = () =>
   })
 
 const source = () => ScriptedEventSource.instances.at(-1)!
-const settle = async (messageId: string, parts: LayoutPart[], status = "complete") => {
+const settle = async (
+  messageId: string,
+  parts: LayoutPart[],
+  status: AgentMessageResponse["status"] = "complete",
+) => {
   act(() => source().emit({ event: "message", message: row(messageId, parts, status) }))
   await flush()
 }
-const recorded = () => JSON.parse(localStorage.getItem(LAYOUT_APPLIED_KEY) ?? "{}")
+const recorded = () => JSON.parse(localStorage.getItem(TURNS_KEY) ?? "{}")
+/** A ledger of a turn that applied `applied` steps and nothing else. */
+const applied = (n: number) => ({
+  applied: n,
+  opened: [],
+  closed: [],
+  activeBefore: [],
+  shownAfter: [],
+})
 
 beforeEach(() => {
   localStorage.clear()
@@ -147,7 +167,7 @@ beforeEach(() => {
   client = testQueryClient()
   seedStage(oneGroup())
   // A session this browser already watched, so the open seeds nothing.
-  localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: [] }))
+  localStorage.setItem(TURNS_KEY, JSON.stringify({ [SESSION]: {} }))
 })
 
 afterEach(() => {
@@ -159,56 +179,71 @@ afterEach(() => {
 })
 
 describe("a turn's layout part", () => {
-  it("applies nothing while the reply streams", async () => {
-    await mounted(view([row("m1", [], "streaming")]))
-    act(() =>
-      source().emit({
-        event: "part",
-        message_id: "m1",
-        index: 0,
-        part: replace("b"),
-      } as WireFrame),
-    )
-    await flush()
-    expect(shown()).toEqual(["network:a"])
-  })
-
-  it("applies only the last of two parts, once, as one undo step", async () => {
+  it("applies a settled message's layout once, as one undo step", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     const before = undoSteps()
     await settle("m1", [replace("b"), replace("c")])
     expect(shown()[0].split(",")).toContain("network:c")
     expect(shown()[0]).not.toContain("network:b")
     expect(undoSteps()).toBe(before + 1)
-    expect(recorded()[SESSION]).toContain("m1:1")
+    expect(recorded()[SESSION].m1.applied).toBe(1)
   })
 
-  it.each(["error", "cancelled", "interrupted"])(
-    "applies nothing from a turn that ended %s, and records it",
+  it.each(["error", "cancelled", "interrupted"] as const)(
+    "applies and keeps the steps of a turn that ended %s",
     async (status) => {
       await mounted(view([row("m1", [], "streaming")]))
       await settle("m1", [replace("b")], status)
-      expect(shown()).toEqual(["network:a"])
-      expect(recorded()[SESSION]).toContain("m1:0")
+      expect(shown()).toEqual(["network:a,network:b"])
+      expect(recorded()[SESSION].m1.applied).toBe(1)
     },
   )
 
   it("does not apply a redelivered frame twice", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
-    act(() => useLayoutStore.getState().undo())
+    act(() => useLayoutStore.getState().revertAssistantTurn(PROJECT, "m1", oneGroup([tab("a")])))
     await settle("m1", [replace("b")])
     expect(shown()).toEqual(["network:a"])
   })
 
+  it("records the shown tab only of the groups the turn touched", async () => {
+    seedStage({
+      groups: [
+        { id: "g1", size: 50, active: 0, tabs: [tab("a")] },
+        { id: "g2", size: 50, active: 0, tabs: [tab("x")] },
+      ],
+    })
+    await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [replace("b")])
+    expect(recorded()[SESSION].m1.activeBefore).toEqual([{ kind: "network", id: "a" }])
+  })
+
+  it("records the tab a turn left shown when it only switched to an open tab", async () => {
+    seedStage({ groups: [{ id: "g1", size: 100, active: 0, tabs: [tab("a"), tab("b")] }] })
+    await mounted(view([row("m1", [], "streaming")]))
+    await settle("m1", [replace("b")])
+    expect(recorded()[SESSION].m1).toMatchObject({
+      opened: [],
+      activeBefore: [{ kind: "network", id: "a" }],
+      shownAfter: [{ kind: "network", id: "b" }],
+    })
+  })
+
   it("applies nothing when a version switch republishes settled rows", async () => {
-    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: ["m1:0"] }))
+    localStorage.setItem(
+      TURNS_KEY,
+      JSON.stringify({ [SESSION]: { m1: applied(1), m2: applied(1) } }),
+    )
     await mounted(
       view([row("m1", [replace("b")]), { ...row("m2", [replace("c")]), active: false }]),
     )
     const steps = undoSteps()
     act(() => {
-      source().emit({ event: "message", message: { ...row("m1", [replace("b")]), active: false } })
+      source().emit({
+        event: "message",
+        message: { ...row("m1", [replace("b")]), active: false },
+      })
       source().emit({ event: "message", message: row("m2", [replace("c")]) })
     })
     await flush()
@@ -220,7 +255,10 @@ describe("a turn's layout part", () => {
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [])
     act(() =>
-      source().emit({ event: "message", message: { ...row("m2", [replace("b")]), active: false } }),
+      source().emit({
+        event: "message",
+        message: { ...row("m2", [replace("b")]), active: false },
+      }),
     )
     await flush()
     expect(shown()).toEqual(["network:a"])
@@ -237,14 +275,24 @@ describe("a turn's layout part", () => {
     const placed = ["a", "c", "d", "e", "f"].map((id) => tab(id, { byAssistant: true }))
     seedStage({ groups: [{ id: "g1", size: 100, active: 4, tabs: placed }] }, { "network:a": true })
     await mounted(view([row("m1", [], "streaming")]))
-    const adds = [{ surface: { kind: "network", id: "b" }, slot: "main" as const, anchor: null }]
+    const adds = [
+      {
+        surface: { kind: "network", id: "b" },
+        slot: "main" as const,
+        anchor: null,
+      },
+    ]
     await settle("m1", [part(wirePane(["a"]), { adds })])
     // The oldest assistant tab is dirty, so the cap closes the next one instead.
     expect(shown()).toEqual(["network:a,network:d,network:e,network:f,network:b"])
   })
 
   it("keeps an assistant compare whose half is dirty from the tab cap", async () => {
-    const half: TabDescriptor = { kind: "network", path: "a", projectId: PROJECT }
+    const half: TabDescriptor = {
+      kind: "network",
+      path: "a",
+      projectId: PROJECT,
+    }
     const compare = refOf({
       kind: "compare",
       projectId: PROJECT,
@@ -260,18 +308,26 @@ describe("a turn's layout part", () => {
       { [refKey(refOf(half))]: true },
     )
     await mounted(view([row("m1", [], "streaming")]))
-    const adds = [{ surface: { kind: "network", id: "b" }, slot: "main" as const, anchor: null }]
+    const adds = [
+      {
+        surface: { kind: "network", id: "b" },
+        slot: "main" as const,
+        anchor: null,
+      },
+    ]
     await settle("m1", [part(wirePane(["b"]), { adds })])
     expect(slice().history.present.groups[0].tabs.map((t) => refKey(t.ref))).toContain(
       refKey(compare),
     )
   })
 
-  it("restores the previous layout with one undo", async () => {
+  it("marks the turn in the history instead of adding a state step", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
-    act(() => useLayoutStore.getState().undo())
-    expect(shown()).toEqual(["network:a"])
+    expect(slice().history.past.at(-1)).toEqual({
+      kind: "turn",
+      turn: { sessionId: SESSION, messageId: "m1" },
+    })
   })
 
   it("keeps a pinned tab where it is and opens the replacement in the same group", async () => {
@@ -290,9 +346,30 @@ describe("a turn's layout part", () => {
     expect(shown()).toEqual(["network:a,network:e2,network:e3,network:e4,network:b"])
   })
 
+  it("writes the steps of two turns that queue behind one transition, in order", async () => {
+    const pendingChanges: (() => void)[] = []
+    Object.assign(document, {
+      startViewTransition: (cb: () => void) => pendingChanges.push(cb),
+    })
+    try {
+      await mounted(view([row("m1", [], "streaming")]))
+      await settle("m1", [replace("b")])
+      await settle("m2", [replace("c")])
+      expect(pendingChanges).toHaveLength(1)
+      act(() => pendingChanges.splice(0).forEach((run) => run()))
+      expect(shown()).toEqual(["network:a,network:b,network:c"])
+      expect(recorded()[SESSION].m1.applied).toBe(1)
+      expect(recorded()[SESSION].m2.applied).toBe(1)
+    } finally {
+      delete (document as { startViewTransition?: unknown }).startViewTransition
+    }
+  })
+
   it("keeps a change made while the view transition was pending", async () => {
     const pendingChanges: (() => void)[] = []
-    Object.assign(document, { startViewTransition: (cb: () => void) => pendingChanges.push(cb) })
+    Object.assign(document, {
+      startViewTransition: (cb: () => void) => pendingChanges.push(cb),
+    })
     try {
       await mounted(view([row("m1", [], "streaming")]))
       await settle("m1", [replace("b")])
@@ -308,12 +385,18 @@ describe("a turn's layout part", () => {
 
   it("opens a recorded side add in main when there is one group", async () => {
     await mounted(view([row("m1", [], "streaming")]))
-    const adds = [{ surface: { kind: "network", id: "b" }, slot: "side" as const, anchor: null }]
+    const adds = [
+      {
+        surface: { kind: "network", id: "b" },
+        slot: "side" as const,
+        anchor: null,
+      },
+    ]
     await settle("m1", [part(wirePane(["a"]), { adds })])
     expect(shown()).toEqual(["network:a,network:b"])
   })
 
-  it("opens a recorded side add in the second group and focuses it", async () => {
+  it("opens a recorded side add in the second group and leaves the focus", async () => {
     seedStage({
       groups: [
         { id: "g1", size: 60, active: 0, tabs: [tab("a")] },
@@ -321,16 +404,28 @@ describe("a turn's layout part", () => {
       ],
     })
     await mounted(view([row("m1", [], "streaming")]))
-    const adds = [{ surface: { kind: "network", id: "b" }, slot: "side" as const, anchor: null }]
+    const adds = [
+      {
+        surface: { kind: "network", id: "b" },
+        slot: "side" as const,
+        anchor: null,
+      },
+    ]
     await settle("m1", [part(wirePane(["a"]), { adds })])
     expect(shown()).toEqual(["network:a", "network:c,network:b"])
-    expect(slice().focusedGroupId).toBe("g2")
+    expect(slice().focusedGroupId).toBe("g1")
   })
 
   it("activates a surface already on the stage in place", async () => {
     seedStage(oneGroup([tab("a"), tab("b")]))
     await mounted(view([row("m1", [], "streaming")]))
-    const adds = [{ surface: { kind: "network", id: "b" }, slot: "main" as const, anchor: null }]
+    const adds = [
+      {
+        surface: { kind: "network", id: "b" },
+        slot: "main" as const,
+        anchor: null,
+      },
+    ]
     await settle("m1", [part(wirePane(["a", "b"]), { adds })])
     expect(shown()).toEqual(["network:a,network:b"])
     expect(slice().history.present.groups[0].active).toBe(1)
@@ -339,19 +434,19 @@ describe("a turn's layout part", () => {
 
 describe("reconnect bookkeeping", () => {
   it("applies only the newest unapplied part from a snapshot", async () => {
-    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: ["m0:0"] }))
+    localStorage.setItem(TURNS_KEY, JSON.stringify({ [SESSION]: { m0: applied(1) } }))
     await mounted(view([row("m0", [replace("b")]), row("m1", [replace("c")])]))
     expect(shown()[0]).toContain("network:c")
     expect(shown()[0]).not.toContain("network:b")
     expect(undoSteps()).toBe(1)
-    expect(recorded()[SESSION]).toContain("m1:0")
+    expect(recorded()[SESSION].m1.applied).toBe(1)
   })
 
   it("does not let replayed frames of older messages undo the snapshot's newest layout", async () => {
-    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: ["m0:0"] }))
+    localStorage.setItem(TURNS_KEY, JSON.stringify({ [SESSION]: { m0: applied(1) } }))
     await mounted(view([row("m1", [replace("b")]), row("m2", [replace("c")])], "100-0"))
     expect(shown()[0]).toContain("network:c")
-    expect(recorded()[SESSION]).toContain("m2:0")
+    expect(recorded()[SESSION].m2.applied).toBe(1)
     act(() => {
       source().emit({ event: "message", message: row("m1", [replace("b")]) }, "50-0")
       source().emit({ event: "message", message: row("m2", [replace("c")]) }, "60-0")
@@ -359,21 +454,21 @@ describe("reconnect bookkeeping", () => {
     await flush()
     expect(shown()[0]).toContain("network:c")
     expect(shown()[0]).not.toContain("network:b")
-    expect(recorded()[SESSION]).toContain("m2:0")
+    expect(recorded()[SESSION].m2.applied).toBe(1)
   })
 
   it("applies nothing for a session it never watched, and seeds the record", async () => {
     localStorage.clear()
     await mounted(view([row("m1", [replace("b")])]))
     expect(shown()).toEqual(["network:a"])
-    expect(recorded()[SESSION]).toContain("m1:0")
+    expect(recorded()[SESSION].m1.applied).toBe(1)
   })
 
-  it("leaves the stage alone when the snapshot's newest layout is of a failed turn", async () => {
+  it("replays nothing of a failed turn's kept steps on reconnect", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
     await settle("m2", [replace("c")], "error")
-    expect(recorded()[SESSION]).toContain("m2:0")
+    expect(recorded()[SESSION].m2.applied).toBe(1)
     act(() => useLayoutStore.getState().open({ kind: "network", path: "u", projectId: PROJECT }))
     const before = shown()
     const steps = undoSteps()
@@ -389,21 +484,22 @@ describe("reconnect bookkeeping", () => {
     expect(http.requests.filter((r) => r.path === VIEW_PATH).length).toBeGreaterThan(2)
     expect(shown()).toEqual(before)
     expect(undoSteps()).toBe(steps)
-    expect(recorded()[SESSION]).toContain("m2:0")
+    expect(recorded()[SESSION].m2.applied).toBe(1)
   })
 
-  it("seeds without applying for a session first seen after a turn failed", async () => {
+  it("seeds every message as applied for a session first seen after a turn failed", async () => {
     localStorage.clear()
     await mounted(view([row("m1", [replace("b")]), row("m2", [replace("c")], "error")]))
     expect(shown()).toEqual(["network:a"])
     expect(undoSteps()).toBe(0)
-    expect(recorded()[SESSION]).toContain("m2:0")
+    expect(recorded()[SESSION].m1.applied).toBe(1)
+    expect(recorded()[SESSION].m2.applied).toBe(1)
   })
 
   it("marks a session with no layout part as seen", async () => {
     localStorage.clear()
     await mounted(view([row("m1", [])]))
-    expect(recorded()[SESSION]).toEqual([])
+    expect(recorded()[SESSION]).toEqual({})
   })
 })
 
@@ -424,9 +520,9 @@ describe("dropped layouts", () => {
   })
 
   it("keeps the record of a session that already has one", () => {
-    localStorage.setItem(LAYOUT_APPLIED_KEY, JSON.stringify({ [SESSION]: ["m0:0"] }))
+    localStorage.setItem(TURNS_KEY, JSON.stringify({ [SESSION]: { m0: applied(1) } }))
     watchSession(SESSION)
-    expect(recorded()[SESSION]).toEqual(["m0:0"])
+    expect(recorded()[SESSION]).toEqual({ m0: applied(1) })
   })
 
   it("applies nothing and stays silent for an unwatched snapshot with no layout", async () => {
@@ -440,7 +536,7 @@ describe("dropped layouts", () => {
     localStorage.clear()
     await mounted(view([row("m1", [replace("b")])]))
     expect(shown()).toEqual(["network:a"])
-    expect(warnings()).toEqual(["Assistant layout m1:0 was not applied: unwatched-session"])
+    expect(warnings()).toEqual(["Assistant layout m1 was not applied: unwatched-session"])
   })
 
   it("stays silent for an unwatched snapshot of an incomplete turn", async () => {
@@ -452,15 +548,31 @@ describe("dropped layouts", () => {
   it("warns with the kind of an add it cannot map, once per layout", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     const adds = [
-      { surface: { kind: "bogus", id: "x" }, slot: "main" as const, anchor: null },
-      { surface: { kind: "bogus", id: "y" }, slot: "main" as const, anchor: null },
-      { surface: { kind: "weird", id: "z" }, slot: "main" as const, anchor: null },
-      { surface: { kind: "network", id: "b" }, slot: "main" as const, anchor: null },
+      {
+        surface: { kind: "bogus", id: "x" },
+        slot: "main" as const,
+        anchor: null,
+      },
+      {
+        surface: { kind: "bogus", id: "y" },
+        slot: "main" as const,
+        anchor: null,
+      },
+      {
+        surface: { kind: "weird", id: "z" },
+        slot: "main" as const,
+        anchor: null,
+      },
+      {
+        surface: { kind: "network", id: "b" },
+        slot: "main" as const,
+        anchor: null,
+      },
     ]
     await settle("m1", [part(wirePane(["a", "b"]), { adds })])
     expect(shown()).toEqual(["network:a,network:b"])
     expect(warnings()).toEqual([
-      "Assistant layout m1:0 was not applied: unmappable-surface:bogus,weird",
+      "Assistant layout m1 was not applied: unmappable-surface:bogus,weird",
     ])
   })
 
@@ -475,21 +587,7 @@ describe("dropped layouts", () => {
       ],
     }
     await settle("m1", [part(layout)])
-    expect(warnings()).toEqual(["Assistant layout m1:0 was not applied: unmappable-surface:bogus"])
-  })
-
-  it("warns replaced-pending when a newer key replaces a write waiting on its transition", async () => {
-    const pendingChanges: (() => void)[] = []
-    Object.assign(document, { startViewTransition: (cb: () => void) => pendingChanges.push(cb) })
-    try {
-      await mounted(view([row("m1", [], "streaming")]))
-      await settle("m1", [replace("b")])
-      await settle("m2", [replace("c")])
-      act(() => pendingChanges.forEach((run) => run()))
-      expect(warnings()).toEqual(["Assistant layout m1:0 was not applied: replaced-pending"])
-    } finally {
-      delete (document as { startViewTransition?: unknown }).startViewTransition
-    }
+    expect(warnings()).toEqual(["Assistant layout m1 was not applied: unmappable-surface:bogus"])
   })
 
   it("stays silent for an applied layout, a handled key, an incomplete turn and a version switch", async () => {
@@ -498,7 +596,10 @@ describe("dropped layouts", () => {
     await settle("m1", [replace("b")])
     await settle("m2", [replace("c")], "error")
     act(() => {
-      source().emit({ event: "message", message: { ...row("m1", [replace("b")]), active: false } })
+      source().emit({
+        event: "message",
+        message: { ...row("m1", [replace("b")]), active: false },
+      })
       source().emit({ event: "message", message: row("m3", [replace("b")]) })
     })
     await flush()

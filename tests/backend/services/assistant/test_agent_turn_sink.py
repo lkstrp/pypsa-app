@@ -10,8 +10,11 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
+from pydantic_ai.messages import RetryPromptPart, ToolReturnPart
 from sqlalchemy import event, select
 
+from pypsa_app.backend.agent.effects import Effects
+from pypsa_app.backend.agent.events import note_changes
 from pypsa_app.backend.database import get_engine
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
@@ -26,8 +29,10 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
     ChangeCardPart,
+    ChangedFileEntry,
     ChartPart,
     CompactionPart,
+    LayoutAdd,
     LayoutPane,
     LayoutPart,
     MessageFailure,
@@ -55,7 +60,9 @@ from pypsa_app.backend.services.assistant.announce import (
 from pypsa_app.backend.services.assistant.graph import chat_engine
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.assistant.status import settle_message
+from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.assistant.turn_sink import (
+    ChangesRecorded,
     Compacted,
     Failed,
     History,
@@ -67,14 +74,16 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     TurnSink,
     interrupt_turn,
     place,
+    snapshot_turn_base,
 )
 from pypsa_app.backend.services.metering.llm import (
     MeteringTransport,
     UsageContext,
     usage_context,
 )
-from tests.support.agent import handover_line, session_frames
+from tests.support.agent import deps_for, handover_line, session_frames
 from tests.support.agent_monitors import add_run, add_session, arm_run
+from tests.support.git import clone_seeded
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
 from tests.support.waiting import async_wait_for
@@ -504,12 +513,15 @@ async def test_the_settled_frame_is_last_and_carries_the_change_card(
     engine_db: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    card = ChangeCardPart(type="change-card", files=[], from_tree="a", to_tree="b")
+    files = [ChangedFileEntry(path="a.py", status="M", additions=1, deletions=0)]
+    card = ChangeCardPart(type="change-card", files=files, from_tree="a", to_tree="b")
     monkeypatch.setattr(turn_sink, "snapshot_turn", lambda *_a: card)
     sink.put(TextDelta("x"))
 
     await sink.finish("complete")
 
+    # The turn's own settled card offers Undo.
+    card = card.model_copy(update={"undoable": True})
     assert _stored(turn.row(engine_db))[-1] == card
     wire = await _wire(log, turn)
     assert [f.event for f in wire] == ["text-delta", "message"]
@@ -952,3 +964,201 @@ async def test_finish_waits_out_a_write_lock_another_connection_holds(
 
     assert turn.row(engine_db).status == MessageStatus.ERROR
     assert turn.job_done(engine_db)
+
+
+async def test_a_recorded_change_lands_on_the_row_and_each_record_replaces_the_last(
+    turn: _Turn, sink: TurnSink, engine_db: Session
+) -> None:
+    first = TurnChanges()
+    first.note_run(uuid.UUID("11111111-1111-1111-1111-111111111112"))
+    last = TurnChanges()
+    last.note_study("lock_scope")
+    sink.put(ChangesRecorded(first.to_record()))
+    sink.put(ChangesRecorded(last.to_record()))
+
+    await sink.finish("error")
+
+    assert turn.row(engine_db).turn_changes == last.to_record()
+
+
+async def test_an_interrupted_turn_keeps_its_record(
+    turn: _Turn, sink: TurnSink, engine_db: Session
+) -> None:
+    sink.put(ChangesRecorded({"runs": ["11111111-1111-1111-1111-111111111112"]}))
+    await _settle_window(sink)
+
+    assert interrupt_turn(engine_db, turn.id) is True
+    engine_db.commit()
+
+    row = turn.row(engine_db)
+    assert row.status == MessageStatus.INTERRUPTED
+    assert row.turn_changes == {"runs": ["11111111-1111-1111-1111-111111111112"]}
+    await sink.aclose()
+
+
+def test_place_keeps_one_change_card_per_message() -> None:
+    live = ChangeCardPart(type="change-card", files=[], from_tree=None, to_tree=None)
+    parts = [TextPart(type="text", text="x"), live]
+
+    assert place(parts, live.model_copy(update={"live": True})) == 1
+
+
+def _returned(tool_name: str, content: object = None) -> ToolReturnPart:
+    return ToolReturnPart(
+        tool_name=tool_name, content=content or {}, tool_call_id="call"
+    )
+
+
+@pytest.mark.parametrize(
+    ("result", "noted"),
+    [
+        (_returned("settle_spec", {"key": "question"}), ["settle_spec"]),
+        (_returned("settle_spec", {"error": "refused"}), []),
+        (
+            RetryPromptPart(
+                tool_name="settle_spec", content="bad args", tool_call_id="call"
+            ),
+            [],
+        ),
+    ],
+)
+async def test_only_a_study_call_that_went_through_notes_a_step(
+    turn: _Turn,
+    engine_db: Session,
+    result: ToolReturnPart | RetryPromptPart,
+    noted: list[str],
+) -> None:
+    changes = TurnChanges()
+    deps = deps_for(
+        engine_db, user=turn.user, project_row=turn.project, turn_changes=changes
+    )
+    study = Effects(touches=("study",), part=None)
+
+    await note_changes(deps, result, study)
+
+    assert changes.study_steps == noted
+
+
+async def test_a_run_started_mid_turn_emits_a_live_card(
+    turn: _Turn, engine_db: Session
+) -> None:
+    run = add_run(engine_db, project=turn.project, configfile="cfg.yaml")
+    changes = TurnChanges()
+    changes.note_run(run.id)
+    deps = deps_for(
+        engine_db, user=turn.user, project_row=turn.project, turn_changes=changes
+    )
+
+    out = await note_changes(deps, _returned("run_config"), None)
+
+    assert [type(o) for o in out] == [ChangesRecorded, NewPart]
+    card = out[1].part
+    assert isinstance(card, ChangeCardPart)
+    assert card.live is True
+    assert [(r.run_id, r.name) for r in card.runs] == [(run.id, "cfg.yaml")]
+    assert card.files == []
+
+
+def _edit_workdir(
+    turn: _Turn, engine_db: Session, root: Path, changes: TurnChanges
+) -> None:
+    """Give the turn a real workdir whose ``a.py`` its tool calls edit."""
+    turn.project.workflow_sha = "a" * 40
+    engine_db.commit()
+    wd = clone_seeded(turn.project, root, {"a.py": "x\n"})
+    snapshot_turn_base(turn.project.id, turn.id)
+    (wd / "a.py").write_text("y\n")
+    changes.note_paths(["a.py"])
+
+
+async def test_the_settled_card_merges_the_files_and_is_not_live(
+    turn: _Turn,
+    sink: TurnSink,
+    engine_db: Session,
+    tmp_path: Path,
+) -> None:
+    run = add_run(engine_db, project=turn.project, configfile="cfg.yaml")
+    changes = TurnChanges()
+    changes.note_run(run.id)
+    changes.note_opened(
+        [
+            LayoutAdd(
+                surface=StageSurface(kind="report", id=str(REPORT_ID)),
+                slot="side",
+                anchor=None,
+            )
+        ]
+    )
+    _edit_workdir(turn, engine_db, tmp_path, changes)
+    live = changes.card(engine_db, [], None, None, live=True)
+    assert live is not None
+    sink.put(NewPart(live))
+    sink.put(ChangesRecorded(changes.to_record()))
+
+    await sink.finish("complete")
+
+    (card,) = [p for p in _stored(turn.row(engine_db)) if isinstance(p, ChangeCardPart)]
+    assert card.live is False
+    assert card.files == [
+        ChangedFileEntry(path="a.py", status="modified", additions=1, deletions=1)
+    ]
+    assert card.from_tree
+    assert card.to_tree
+    assert card.from_tree != card.to_tree
+    assert [(o.slot, o.count) for o in card.opened] == [("side", 1)]
+    assert [r.run_id for r in card.runs] == [run.id]
+
+
+async def test_an_empty_turn_settles_with_no_card(
+    turn: _Turn, sink: TurnSink, engine_db: Session
+) -> None:
+    stale = ChangeCardPart(
+        type="change-card", files=[], from_tree=None, to_tree=None, live=True
+    )
+    sink.put(NewPart(stale))
+
+    await sink.finish("complete")
+
+    assert not [
+        p for p in _stored(turn.row(engine_db)) if isinstance(p, ChangeCardPart)
+    ]
+
+
+async def test_a_workdir_only_turn_gives_a_files_only_card(
+    turn: _Turn, sink: TurnSink, engine_db: Session, tmp_path: Path
+) -> None:
+    changes = TurnChanges()
+    _edit_workdir(turn, engine_db, tmp_path, changes)
+    sink.put(ChangesRecorded(changes.to_record()))
+
+    await sink.finish("complete")
+
+    (card,) = [p for p in _stored(turn.row(engine_db)) if isinstance(p, ChangeCardPart)]
+    assert [(f.path, f.status) for f in card.files] == [("a.py", "modified")]
+    assert card.live is False
+    assert (card.runs, card.reports, card.opened, card.study_steps) == ([], [], [], [])
+
+
+async def test_a_live_card_is_read_off_the_event_loop(
+    turn: _Turn, engine_db: Session, request: pytest.FixtureRequest
+) -> None:
+    changes = TurnChanges()
+    changes.note_run(add_run(engine_db, project=turn.project).id)
+    deps = deps_for(
+        engine_db, user=turn.user, project_row=turn.project, turn_changes=changes
+    )
+    loop_thread = threading.get_ident()
+    read_on: set[int] = set()
+
+    def on_execute(*_args: object) -> None:
+        read_on.add(threading.get_ident())
+
+    event.listen(get_engine(), "before_cursor_execute", on_execute)
+    request.addfinalizer(
+        lambda: event.remove(get_engine(), "before_cursor_execute", on_execute)
+    )
+
+    await note_changes(deps, _returned("run_config"), None)
+
+    assert read_on
+    assert loop_thread not in read_on

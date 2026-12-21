@@ -61,6 +61,8 @@ class ErrorCode(StrEnum):
     BLOB_GONE = "blob_gone"
     BLOB_CORRUPT = "blob_corrupt"
     RUN_VERSION_GONE = "run_version_gone"
+    RUN_IN_PROGRESS = "run_in_progress"
+    TURN_RUNNING = "turn_running"
 
 
 class DomainError(Exception):

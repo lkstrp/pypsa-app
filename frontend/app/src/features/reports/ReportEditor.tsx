@@ -8,7 +8,7 @@ import { DragHandle } from "@tiptap/extension-drag-handle-react"
 import { Check, CloudOff, GripVertical, Loader2, MoreHorizontal, Trash2 } from "lucide-react"
 import { DetailSkeleton } from "@/components/skeletons"
 import { IconButton } from "@/components/icon-button"
-import { Toolbar, useTabBridge } from "@/workspace"
+import { Toolbar, useKeptScroll, useTabBridge } from "@/workspace"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -95,6 +95,8 @@ function ReportEditorBody({
   retry: () => void
   draft: ReportDoc["draft"]
 }) {
+  const scrollerRef = useRef<HTMLDivElement>(null)
+  useKeptScroll(scrollerRef)
   return (
     <div className="relative flex h-full flex-col print:h-auto">
       <Toolbar
@@ -164,7 +166,7 @@ function ReportEditorBody({
         </div>
       )}
 
-      <div className="@container min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollerRef} className="@container min-h-0 flex-1 overflow-y-auto">
         <div className="report-doc mx-auto px-8 py-10 print:max-w-none print:p-0">
           <textarea
             ref={titleRef}

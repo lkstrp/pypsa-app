@@ -7,8 +7,9 @@ deviates from the pinned commit, per-turn snapshots.
 
 Read-only means it never mutates the working tree, the real index, or HEAD of a
 repo it was handed. The only writes are object-db writes (a throwaway-index
-tree) and gc-keeping refs under refs/pypsa-app/. `clone_repo` is the one
-exception, writing only to a fresh checkout of its own.
+tree) and gc-keeping refs under refs/pypsa-app/. Two exceptions: `clone_repo`
+writes only to a fresh checkout of its own, and `restore_paths` rewrites the
+working-tree files one turn changed (never the real index or HEAD).
 """
 
 from __future__ import annotations
@@ -115,6 +116,121 @@ def diff_summary(project: Project, from_tree: str, to_tree: str) -> list[Changed
     return sorted(changes, key=lambda change: change.path)
 
 
+def graft_paths(project: Project, base: str, source: str, paths: list[str]) -> str:
+    """Return ``base`` with ``paths`` taken from ``source``, absent where source is."""
+    if not paths:
+        return base
+    index_dir = tempfile.mkdtemp(prefix="pypsa-app-git-")
+    try:
+        env = {
+            "GIT_INDEX_FILE": str(Path(index_dir) / "index"),
+            "GIT_LITERAL_PATHSPECS": "1",
+        }
+        _git(project, "read-tree", base, env=env)
+        _git(project, "update-index", "--force-remove", "--", *paths, env=env)
+        listed = _git(
+            project, "ls-tree", "-r", "-z", source, "--", *paths, env=env
+        ).stdout
+        entries = []
+        for line in listed.split("\0"):
+            if not line:
+                continue
+            meta, path = line.split("\t", 1)
+            mode, _kind, sha = meta.split()
+            entries += ["--cacheinfo", f"{mode},{sha},{path}"]
+        if entries:
+            _git(project, "update-index", "--add", *entries, env=env)
+        return _git(project, "write-tree", env=env).stdout.strip()
+    finally:
+        shutil.rmtree(index_dir, ignore_errors=True)
+
+
+class Restored(NamedTuple):
+    """What `restore_paths` did: how many paths it put back, and the ones it kept."""
+
+    restored: int
+    kept: list[str]
+
+
+def restore_paths(project: Project, from_tree: str, to_tree: str) -> Restored:
+    """Put the paths that differ between two trees back to their ``from_tree`` state.
+
+    Only the ``from_tree``-to-``to_tree`` diff is touched, both sides of a rename,
+    so edits to any other path stay. A path whose working tree no longer matches
+    ``to_tree`` was changed since, and is kept with the other side of its rename.
+    A throwaway index seeded from ``from_tree`` checks the files out, and a path
+    absent from ``from_tree`` is unlinked unless a parent no longer resolves
+    inside the workdir.
+    """
+    groups: list[set[str]] = []
+    for change in diff_summary(project, from_tree, to_tree):
+        group = {change.path}
+        if change.old_path is not None:
+            group.add(change.old_path)
+        groups.append(group)
+    if not groups:
+        return Restored(0, [])
+    since = _changed_since(project, to_tree, sorted(set().union(*groups)))
+    kept = {p for group in groups if group & since for p in group}
+    paths = {p for group in groups for p in group} - kept
+    if not paths:
+        return Restored(0, sorted(kept))
+    root = project_dir(project)
+    ordered = sorted(paths)
+    index_dir = tempfile.mkdtemp(prefix="pypsa-app-git-")
+    try:
+        # Changed paths are file names, never globs: `data[1].csv` must not
+        # also select `data1.csv`.
+        env = {
+            "GIT_INDEX_FILE": str(Path(index_dir) / "index"),
+            "GIT_LITERAL_PATHSPECS": "1",
+        }
+        _git(project, "read-tree", from_tree, env=env)
+        present = {
+            p
+            for p in _git(
+                project, "ls-files", "-z", "--", *ordered, env=env
+            ).stdout.split("\0")
+            if p
+        }
+        if present:
+            _git(project, "checkout-index", "-f", "--", *sorted(present), env=env)
+    finally:
+        shutil.rmtree(index_dir, ignore_errors=True)
+    real_root = root.resolve()
+    for path in ordered:
+        if path in present:
+            continue
+        target = root / path
+        # The trees are from the turn, the working tree is from now: a parent
+        # that became a symlink would unlink outside the workdir.
+        if not target.parent.resolve().is_relative_to(real_root):
+            continue
+        # A turn that swapped a file and a directory left a directory here, or a
+        # file where this path's parent should be: the checkout already restored it.
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+    return Restored(len(paths), sorted(kept))
+
+
+def _changed_since(project: Project, tree: str, paths: list[str]) -> set[str]:
+    """Return the paths whose working tree no longer matches ``tree``."""
+    now = snapshot_tree(project)
+    out = _git(
+        project,
+        "diff",
+        "--no-renames",
+        "--name-only",
+        "-z",
+        tree,
+        now,
+        "--",
+        *paths,
+        env={"GIT_LITERAL_PATHSPECS": "1"},
+    ).stdout
+    return {p for p in out.split("\0") if p}
+
+
 def show_file(project: Project, committish: str, path: str) -> str | None:
     """File content at a commit or tree, or None when the path is absent."""
     result = _git(project, "show", f"{committish}:{path}", check=False)
@@ -131,6 +247,21 @@ def anchor_ref(project: Project, name: str, obj_sha: str) -> None:
     user-owned checkout wants anyway.
     """
     _git(project, "update-ref", f"refs/pypsa-app/{name}", obj_sha)
+
+
+def anchored(project: Project, name: str) -> str | None:
+    """Return the object refs/pypsa-app/{name} points at, or None without that ref."""
+    result = _git(
+        project,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        f"refs/pypsa-app/{name}",
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None
 
 
 def head_sha_at(path: Path) -> str | None:

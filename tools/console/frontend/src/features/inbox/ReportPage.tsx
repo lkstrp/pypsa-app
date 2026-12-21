@@ -32,6 +32,7 @@ const STATUSES = ["complete", "queued", "streaming", "error", "cancelled", "inte
 const isStr = (v: unknown): v is string => typeof v === "string"
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null
 const allStr = (v: unknown): boolean => Array.isArray(v) && v.every(isStr)
+const optStr = (v: unknown): boolean => v == null || isStr(v)
 
 /** True when `part` holds what MessageList reads for its type. */
 function validPart(part: unknown): boolean {
@@ -44,7 +45,7 @@ function validPart(part: unknown): boolean {
     case "report-ref":
       return isStr(part.name)
     case "change-card":
-      return Array.isArray(part.files) && isStr(part.from_tree) && isStr(part.to_tree)
+      return Array.isArray(part.files) && optStr(part.from_tree) && optStr(part.to_tree)
     case "chart":
     case "chart-ref":
       return isStr(part.title)

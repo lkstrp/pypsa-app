@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import "../kinds"
+import * as H from "./history"
 import type { TabDescriptor } from "../kinds"
 import { rendererOf } from "../registry"
 import { refKey, type Layout, type SurfaceRef } from "./model"
@@ -449,20 +450,32 @@ describe("applyLink", () => {
 })
 
 describe("applyAssistant", () => {
-  it("applies one undo step and focuses the group it placed into", () => {
+  const T1 = { sessionId: "s", messageId: "m1" }
+  const T2 = { sessionId: "s", messageId: "m2" }
+
+  it("replaces the present, marks the turn, leaves focus alone and adds no state entry", () => {
     s().open(A)
+    const focused = focusedId()
     const past = steps()
-    s().applyAssistant(groupsLayout([A], [B]), "g2")
+    s().applyAssistant(P, groupsLayout([A], [B]), T1)
     expect(groups()).toHaveLength(2)
     expect(steps()).toBe(past + 1)
-    expect(focusedId()).toBe("g2")
-    s().undo()
-    expect(groups()).toHaveLength(1)
+    expect(slice().history.past.at(-1)).toEqual({ kind: "turn", turn: T1 })
+    expect(focusedId()).toBe(focused)
+    expect(canUndo(s())).toBe(true)
   })
 
-  it("keeps the focus on its tab's group when no group is named", () => {
+  it("marks a turn once however many steps it applies", () => {
     s().open(A)
-    s().applyAssistant(groupsLayout([B], [A]))
+    const past = steps()
+    s().applyAssistant(P, groupsLayout([A], [B]), T1)
+    s().applyAssistant(P, groupsLayout([A], [B], [C]), T1)
+    expect(steps()).toBe(past + 1)
+  })
+
+  it("keeps the focus on its tab's group", () => {
+    s().open(A)
+    s().applyAssistant(P, groupsLayout([B], [A]), T1)
     expect(focusedGroup(s())).toBe(groupOf(A))
   })
 
@@ -470,9 +483,82 @@ describe("applyAssistant", () => {
     s().setMaxGroups(2)
     s().open(A)
     s().pin(refOf(A), true)
-    s().applyAssistant(groupsLayout([A], [B], [C]))
+    s().applyAssistant(P, groupsLayout([A], [B], [C]), T1)
     expect(groups()).toHaveLength(2)
     expect(groupOf(A).tabs[0].pinned).toBe(true)
+  })
+
+  it("applies to a project that is not the active one", () => {
+    s().open(A)
+    s().setActiveProject("other")
+    s().applyAssistant(P, groupsLayout([A], [B]), T1)
+    expect(groups()).toHaveLength(2)
+  })
+
+  it("keeps a user step made after the turn undoable above the mark", () => {
+    s().open(A)
+    s().applyAssistant(P, groupsLayout([A], [B]), T1)
+    s().open(C)
+    s().undo()
+    expect(H.topTurn(slice().history)).toEqual(T1)
+    s().undo()
+    expect(H.topTurn(slice().history)).toEqual(T1)
+  })
+
+  it("markTurn adds a mark without changing the layout", () => {
+    s().open(A)
+    const before = layout()
+    s().markTurn(P, T1)
+    expect(layout()).toBe(before)
+    expect(H.topTurn(slice().history)).toEqual(T1)
+  })
+
+  it("revertAssistantTurn drops the mark and replaces the present without a future", () => {
+    s().open(A)
+    s().applyAssistant(P, groupsLayout([A], [B]), T1)
+    s().applyAssistant(P, groupsLayout([A], [B], [C]), T2)
+    s().revertAssistantTurn(P, "m2", groupsLayout([A], [B]))
+    expect(groups()).toHaveLength(2)
+    expect(H.topTurn(slice().history)).toEqual(T1)
+    expect(canRedo(s())).toBe(false)
+  })
+
+  it("revertAssistantTurn keeps the user's later steps but never brings the turn's tabs back", () => {
+    s().open(A)
+    s().applyAssistant(P, groupsLayout([A, B]), T1)
+    s().open(C)
+    s().revertAssistantTurn(P, "m1", groupsLayout([A, C]))
+    const keys = () => groups().flatMap((g) => g.tabs.map((t) => refKey(t.ref)))
+    s().undo()
+    expect(keys()).toEqual([refKey(refOf(A))])
+    s().redo()
+    expect(keys()).toEqual([refKey(refOf(A)), refKey(refOf(C))])
+  })
+})
+
+describe("a turn's later step and its revert", () => {
+  const all = () => groups().flatMap((g) => g.tabs.map((t) => refKey(t.ref)))
+  const T1 = { sessionId: "s1", messageId: "m1" }
+
+  it("applyAssistant after a user step carries the agent's new tab onto the step's snapshot", () => {
+    s().open(A)
+    s().applyAssistant(P, groupsLayout([A, B]), T1)
+    s().open(C)
+    s().applyAssistant(P, groupsLayout([A, B, C, net("d")]), T1)
+    s().undo()
+    expect(all()).toEqual([A, B, net("d")].map((d) => refKey(refOf(d))))
+    s().redo()
+    expect(all()).toEqual([A, B, C, net("d")].map((d) => refKey(refOf(d))))
+  })
+
+  it("revertAssistantTurn adds the tabs the revert reopens back to the later snapshots", () => {
+    s().open(A)
+    s().applyAssistant(P, groupsLayout([A, B]), T1)
+    s().open(C)
+    // The revert reopens D, which the turn closed.
+    s().revertAssistantTurn(P, "m1", groupsLayout([A, C, net("d")]))
+    s().undo()
+    expect(all()).toEqual([A, net("d")].map((d) => refKey(refOf(d))))
   })
 })
 

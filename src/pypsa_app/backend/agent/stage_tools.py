@@ -82,6 +82,7 @@ async def show_on_stage(
             target = compare_of(target, other)
             label = f"a compare of {label} and {other_label}"
         plan.place(target, slot, label)
+        deps.turn_changes.note_opened(plan.opened)
     except CallError as e:
         return await calls.error_result(deps, e)
     except StageError as e:

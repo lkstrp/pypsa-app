@@ -83,6 +83,7 @@ async def submit_bundle(
     except CallError as e:
         return await calls.error_result(ctx.deps, e)
     await ctx.deps.events.put(MonitorsChanged())
+    ctx.deps.turn_changes.note_run(submitted.run_id)
     body = submitted.model_dump(mode="json")
     halt_turn(ctx.deps, f"run {body['name']}")
     return body

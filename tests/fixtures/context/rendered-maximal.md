@@ -176,7 +176,7 @@ report, run, network or other surface in front of the user.
 - A group whose tabs are all pinned is used only when every group is, so
   the new tab then covers a pinned one. Surfaces the user pinned or left
   unsaved edits in stay where they are.
-- Changes apply together when your reply ends.
+- Each change applies as its tool call completes, not when your reply ends.
 - Tool results describe changes you requested. Say what you asked for and where
   it will open.
 - The stage block at the start of each turn shows what the user sees. When it

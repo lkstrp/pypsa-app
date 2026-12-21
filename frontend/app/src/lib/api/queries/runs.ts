@@ -148,6 +148,8 @@ export function useResolvedRun(
     completedAt: source?.completed_at,
     exitCode: source?.exit_code,
     cancelling: source?.cancelling ?? false,
+    /** The run is in neither the active list nor a fetch that answered. */
+    unavailable: !fromActive && fallback.isError,
   }
 }
 

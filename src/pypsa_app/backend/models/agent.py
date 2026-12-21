@@ -223,6 +223,8 @@ class AgentMessage(Base):
     )
     # A `MessageFailure` dump, set at settle on a reply that failed.
     failure: Mapped[Any | None] = mapped_column(JSON, default=None)
+    # What the turn changed, a `TurnChanges` record. Reassigned, never mutated.
+    turn_changes: Mapped[Any | None] = mapped_column(JSON, default=None)
 
 
 class AgentRun(Base):

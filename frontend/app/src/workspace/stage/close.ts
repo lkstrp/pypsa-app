@@ -6,6 +6,7 @@
 import { showDialog } from "@/lib/stores/dialogs"
 import type { TabDescriptor } from "../kinds"
 import { listTabs, refKey, type Layout, type SurfaceRef } from "../layout/model"
+import { topTurn, type TurnRef } from "../layout/history"
 import { activeSlice, descOf, shownRefs, useLayoutStore } from "../layout/store"
 
 type DirtySurface = { key: string; desc: TabDescriptor }
@@ -62,15 +63,34 @@ export function replaceLayout(next: Layout, change: () => void): boolean {
     change()
     return true
   }
-  showDialog({ kind: "discard-tab", tabs: dirty, mode: "replace", discard: change })
+  showDialog({
+    kind: "discard-tab",
+    tabs: dirty,
+    mode: "replace",
+    discard: change,
+  })
   return false
 }
 
-/** Undo the last layout change, asking first when it would close dirty tabs. */
+let turnUndoer: ((turn: TurnRef) => Promise<void>) | null = null
+
+/** Registers what undoes an agent turn, the backend revert and the layout inverse ops. */
+export function setTurnUndoer(fn: ((turn: TurnRef) => Promise<void>) | null) {
+  turnUndoer = fn
+}
+
+/** Undo the last layout change, asking first when it would close dirty tabs. A turn on top goes to the turn undoer. */
 export function undoLayout() {
   const history = activeSlice(useLayoutStore.getState())?.history
-  const prev = history?.past.at(-1)
-  if (prev) replaceLayout(prev, () => useLayoutStore.getState().undo())
+  if (!history) return
+  const turn = topTurn(history)
+  if (turn) {
+    // The undoer skips a turn whose undo is in flight, so a repeated key press posts nothing.
+    if (turnUndoer) void turnUndoer(turn)
+    return
+  }
+  const prev = history.past.at(-1)
+  if (prev?.kind === "state") replaceLayout(prev.value, () => useLayoutStore.getState().undo())
 }
 
 /** Redo the next layout change, asking first when it would close dirty tabs. */

@@ -17,6 +17,7 @@ from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
     MessageStatus,
+    Project,
 )
 from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
@@ -49,12 +50,15 @@ from pypsa_app.backend.services.assistant.session_view import (
 )
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.assistant.titles import apply_title
+from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.assistant.turn_open import queue_handover
 from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.workdir.git import (
     anchor_ref,
+    anchored,
     commit_tree_of,
     diff_summary,
+    graft_paths,
     snapshot_tree,
 )
 from pypsa_app.backend.workdir.paths import has_workflow
@@ -134,6 +138,13 @@ class NewPart:
     part: MessagePart
 
 
+@dataclass(frozen=True)
+class ChangesRecorded:
+    """The turn's change record so far, written whole to the row each time."""
+
+    record: dict[str, Any]
+
+
 type TurnSignal = (
     TextDelta
     | ToolResult
@@ -143,6 +154,7 @@ type TurnSignal = (
     | TitleProposed
     | Compacted
     | NewPart
+    | ChangesRecorded
 )
 
 type _LiveFrame = TextDeltaFrame | PartFrame | ToolResultFrame
@@ -163,6 +175,10 @@ def place(parts: Sequence[MessagePart], part: MessagePart) -> int:
                 == part.definition.model_dump(mode="json")
             )
             or (
+                isinstance(part, ChangeCardPart)
+                and isinstance(existing, ChangeCardPart)
+            )
+            or (
                 isinstance(part, ReportRefPart)
                 and isinstance(existing, ReportRefPart)
                 and existing.report_id == part.report_id
@@ -170,6 +186,50 @@ def place(parts: Sequence[MessagePart], part: MessagePart) -> int:
         ):
             return i
     return len(parts)
+
+
+def _base_ref(message_id: uuid.UUID) -> str:
+    return f"turn-bases/{message_id}"
+
+
+def snapshot_turn_base(project_id: uuid.UUID, message_id: uuid.UUID) -> None:
+    """Snapshot the workflow tree as the turn starts, the base its card diffs from.
+
+    Without it the base is the session's previous snapshot, which also holds the
+    user's edits since then and other sessions' turns, and Undo would revert them.
+    """
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        if project is None or not has_workflow(project):
+            return
+        anchor_ref(project, _base_ref(message_id), snapshot_tree(project))
+
+
+def workdir_tree(project_id: uuid.UUID) -> str | None:
+    """Snapshot the workflow tree, None for a project without one."""
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        if project is None or not has_workflow(project):
+            return None
+        return snapshot_tree(project)
+
+
+def paths_since(project_id: uuid.UUID, before: str) -> set[str]:
+    """Return the workflow paths that changed since the ``before`` snapshot."""
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        if project is None or not has_workflow(project):
+            return set()
+        return _diff_paths(project, before, snapshot_tree(project))
+
+
+def _diff_paths(project: Project, from_tree: str, to_tree: str) -> set[str]:
+    return {
+        p
+        for change in diff_summary(project, from_tree, to_tree)
+        for p in (change.path, change.old_path)
+        if p is not None
+    }
 
 
 def snapshot_turn(
@@ -187,9 +247,112 @@ def snapshot_turn(
     if message is not None:
         message.tree_sha = to_tree
 
-    # Base is the latest snapshot from before this turn's prompt (superseded
-    # attempts included: their edits are real disk state), so a regenerated
-    # reply diffs from the base the replaced one used. Else the pin's tree.
+    start = _start_tree(db, project, message_id, message)
+    from_tree = start.tree if start is not None else None
+    changes = (
+        TurnChanges.from_record(message.turn_changes)
+        if message is not None and message.turn_changes
+        else TurnChanges()
+    )
+    restorable = start is not None and not changes.untracked
+    if from_tree is None:
+        from_tree = _previous_tree(db, session_id, message_id, message)
+    if from_tree is None and project.workflow_sha:
+        from_tree = commit_tree_of(project, project.workflow_sha)
+
+    if from_tree is None or from_tree == to_tree:
+        return None
+    if restorable and start is not None:
+        # Only the turn's own paths, so Undo leaves other writers' edits.
+        own = sorted(
+            (changes.paths | start.earlier) & _diff_paths(project, from_tree, to_tree)
+        )
+        to_tree = graft_paths(project, from_tree, to_tree, own)
+        if to_tree == from_tree:
+            return None
+        # A graft has no other ref, and Undo diffs the card's trees.
+        anchor_ref(project, f"turn-cards/{message_id}/to", to_tree)
+    files = diff_summary(project, from_tree, to_tree)
+
+    return ChangeCardPart(
+        type="change-card",
+        files=[
+            ChangedFileEntry(
+                path=f.path,
+                status=f.status,
+                additions=f.additions,
+                deletions=f.deletions,
+            )
+            for f in files
+        ],
+        from_tree=from_tree,
+        to_tree=to_tree,
+        restorable=restorable,
+    )
+
+
+@dataclass(frozen=True)
+class _Start:
+    """The tree a turn started from, and the paths it took from earlier attempts."""
+
+    tree: str
+    earlier: set[str]
+
+
+def _start_tree(
+    db: Session, project: Project, message_id: uuid.UUID, message: AgentMessage | None
+) -> _Start | None:
+    """Return the tree the turn started from, or None if its start went untaken.
+
+    A regenerated reply also takes back the superseded attempts' edits, which
+    stay on disk: each path an earlier attempt changed comes from that
+    attempt's start. Every other path is this attempt's own start, so edits
+    made between the attempts are not the reply's.
+    """
+    tree = anchored(project, _base_ref(message_id))
+    if tree is None:
+        return None
+    if message is None or message.prompt_id is None:
+        return _Start(tree, set())
+    earlier = db.execute(
+        select(AgentMessage.id, AgentMessage.tree_sha, AgentMessage.turn_changes)
+        .where(
+            AgentMessage.prompt_id == message.prompt_id,
+            AgentMessage.id != message_id,
+            AgentMessage.created_at < message.created_at,
+            AgentMessage.tree_sha.isnot(None),
+        )
+        .order_by(AgentMessage.created_at.desc())
+    ).all()
+    taken: set[str] = set()
+    # Newest first, so where attempts share a path the first one's start wins.
+    for attempt_id, end, record in earlier:
+        start = anchored(project, _base_ref(attempt_id))
+        if start is None or start == end:
+            continue
+        paths = _diff_paths(project, start, end)
+        attempt = TurnChanges.from_record(record) if record else TurnChanges()
+        if not attempt.untracked:
+            paths &= attempt.paths
+        tree = graft_paths(project, tree, start, sorted(paths))
+        taken |= paths
+    if taken:
+        anchor_ref(project, f"turn-cards/{message_id}/from", tree)
+    return _Start(tree, taken)
+
+
+def _previous_tree(
+    db: Session,
+    session_id: uuid.UUID,
+    message_id: uuid.UUID,
+    message: AgentMessage | None,
+) -> str | None:
+    """Return the newest snapshot from before the turn's prompt.
+
+    The fallback for a turn with no start snapshot. Superseded attempts count:
+    their edits are real disk state, so a regenerated reply diffs from the base
+    the replaced one used.
+    """
     base_filter = [
         AgentMessage.session_id == session_id,
         AgentMessage.id != message_id,
@@ -208,28 +371,7 @@ def snapshot_turn(
         .order_by(AgentMessage.created_at.desc())
         .first()
     )
-    from_tree = base.tree_sha if base is not None else None
-    if from_tree is None and project.workflow_sha:
-        from_tree = commit_tree_of(project, project.workflow_sha)
-
-    if from_tree is None or from_tree == to_tree:
-        return None
-    files = diff_summary(project, from_tree, to_tree)
-
-    return ChangeCardPart(
-        type="change-card",
-        files=[
-            ChangedFileEntry(
-                path=f.path,
-                status=f.status,
-                additions=f.additions,
-                deletions=f.deletions,
-            )
-            for f in files
-        ],
-        from_tree=from_tree,
-        to_tree=to_tree,
-    )
+    return base.tree_sha if base is not None else None
 
 
 def _dump(parts: Sequence[MessagePart]) -> dict[str, Any]:
@@ -272,8 +414,22 @@ def finalize_row(
             extra={"message_id": str(row.id)},
             exc_info=True,
         )
-    if card is not None:
-        parts = [*parts, card]
+    parts = [p for p in parts if not isinstance(p, ChangeCardPart)]
+    changes = (
+        TurnChanges.from_record(row.turn_changes) if row.turn_changes else TurnChanges()
+    )
+    final = changes.card(
+        db,
+        card.files if card is not None else [],
+        card.from_tree if card is not None else None,
+        card.to_tree if card is not None else None,
+        live=False,
+        restorable=card is not None and card.restorable,
+    )
+    if final is not None:
+        parts = [*parts, final]
+        # A turn that only edited files noted nothing, but its card offers Undo.
+        row.turn_changes = row.turn_changes or changes.to_record()
     _request_turn_publish(db, row)
     # Sessions here do not autoflush, and the guarded UPDATE must land last.
     db.flush()
@@ -380,7 +536,7 @@ class TurnSink:
             case Failed():
                 self._failure = signal.failure
                 wire = None
-            case History() | TitleProposed():
+            case History() | TitleProposed() | ChangesRecorded():
                 wire = None
             case MonitorsChanged():
                 wire = None
@@ -559,6 +715,8 @@ class TurnSink:
                 row.model_messages = signal.messages
             case Compacted():
                 row.compact_summary = signal.summary
+            case ChangesRecorded():
+                row.turn_changes = signal.record
             case TitleProposed():
                 title, project_name = apply_title(db, row.session_id, signal)
                 landed.session = landed.session or title is not None

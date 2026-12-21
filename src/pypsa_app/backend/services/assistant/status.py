@@ -54,6 +54,27 @@ def settle_message(
     if to in OPEN_STATUSES:
         msg = "settle_message() only moves a message to a settled status"
         raise ValueError(msg)
+    if "parts" not in fields:
+        stored = db.scalar(
+            select(AgentMessage.parts).where(
+                AgentMessage.id == message_id,
+                AgentMessage.status.in_(OPEN_STATUSES),
+            )
+        )
+        if stored and any(
+            p.get("type") == "change-card" and p.get("live")
+            for p in stored.get("parts", [])
+        ):
+            # A settle that skips finalize_row must not leave a live card behind.
+            fields["parts"] = {
+                **stored,
+                "parts": [
+                    {**p, "live": False, "undoable": True}
+                    if p.get("type") == "change-card"
+                    else p
+                    for p in stored["parts"]
+                ],
+            }
     result = db.execute(
         update(AgentMessage)
         .where(

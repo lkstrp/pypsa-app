@@ -22,6 +22,7 @@ from pypsa_app.backend.models import (
     Job,
     MessageStatus,
 )
+from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from tests.support.fakes.fakellm import open_gate, release_gate
 from tests.support.fakes.fakellm_endpoint import make_fakellm_ready
 from tests.support.turn_api import (
@@ -36,6 +37,7 @@ from tests.support.turn_api import (
     status_of,
     viewer,
 )
+from tests.support.turns import add_prompt, add_reply
 from tests.support.users import admin_user, authenticate_as
 from tests.support.waiting import async_wait_for
 from tests.support.worker import serving_worker, worker_idle
@@ -376,3 +378,39 @@ async def test_a_long_history_is_compacted_into_a_summary_and_the_tail(
     assert turn2.compact_summary
     assert {"type": "compaction"} in turn2.parts["parts"]
     assert len(_compaction_parts(frames[1])) == 1
+
+
+def _seed_turn_with_study_step(session_id: uuid.UUID) -> uuid.UUID:
+    """A settled reply stored the way a finished turn writes it."""
+    changes = TurnChanges()
+    changes.note_study("lock_scope")
+    with new_session() as db:
+        session = db.get(AgentSession, session_id)
+        assert session is not None
+        return add_reply(db, add_prompt(db, session), changes).id
+
+
+async def test_undoing_a_turn_announces_its_card_and_a_second_undo_is_refused(
+    api: FastAPI,
+) -> None:
+    session_id = new_chat_session()
+    message_id = _seed_turn_with_study_step(session_id)
+    url = f"{AGENT_PREFIX}/sessions/{session_id}/messages/{message_id}/undo"
+    async with viewer(api) as client:
+        first = await client.post(url)
+        second = await client.post(url)
+
+    assert first.status_code == 200, first.text
+    assert first.json()["undone"]["study_steps"] == ["lock_scope"]
+    assert second.status_code == 409
+    frames = about_message(
+        await read_log_frames(api.state.session_log, session_id), message_id
+    )
+    card = next(
+        p
+        for _s, e, d in frames
+        if e == "message"
+        for p in d["message"]["parts"]["parts"]
+        if p["type"] == "change-card"
+    )
+    assert card["undone"]["study_steps"] == ["lock_scope"]

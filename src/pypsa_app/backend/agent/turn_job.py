@@ -38,6 +38,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     History,
     TextDelta,
     TurnSink,
+    snapshot_turn_base,
 )
 from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
 from pypsa_app.backend.services.projects.publish import ensure_current
@@ -83,6 +84,18 @@ async def _restore_workdir(turn: TurnInput, sink: TurnSink, state: TurnState) ->
         )
         return False
     return True
+
+
+async def _snapshot_base(turn: TurnInput) -> None:
+    """Snapshot the tree the turn starts from, without it Undo leaves the files."""
+    try:
+        await asyncio.to_thread(snapshot_turn_base, turn.project_id, turn.message_id)
+    except Exception:
+        logger.warning(
+            "Failed to snapshot the turn's base",
+            extra={"message_id": str(turn.message_id)},
+            exc_info=True,
+        )
 
 
 async def _forward(
@@ -221,6 +234,7 @@ async def run(
     with usage_context(UsageContext(turn.user_id, turn.project_id, turn.message_id)):
         try:
             if await _restore_workdir(turn, sink, state):
+                await _snapshot_base(turn)
                 await _forward(turn, surface, sink, state)
         except Exception:
             logger.exception(

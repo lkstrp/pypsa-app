@@ -100,7 +100,7 @@ async function open(page: Page, session: Omit<AssistantSessionStub, "projectId" 
 
 test("idle", async ({ page }) => {
   await open(page, { messages: [] })
-  await expect(page.getByPlaceholder(/Ask/).first()).toBeVisible()
+  await expect(page.getByPlaceholder(/Ask|Describe a question/).first()).toBeVisible()
   await captureAll(page, "asst-idle")
 })
 
@@ -230,6 +230,59 @@ test("thread-parts", async ({ page }) => {
     adds: [],
     lines: ["Opened the report and the map", "Closed the network"],
   }
+  const runId = randomUUID()
+  const liveRunId = randomUUID()
+  const undoneRunId = randomUUID()
+  // The stack has no such runs, so each card state gets its run's status from a stub.
+  const runStub = (id: string, status: string) => ({
+    id,
+    status,
+    study_id: null,
+    workflow: "https://github.com/PyPSA/pypsa-eur",
+    backend: { id: randomUUID(), is_active: true, name: "local" },
+    created_at: new Date().toISOString(),
+    project_id: projectId,
+    effective_role: "editor",
+    has_config_snapshot: false,
+    cancelling: false,
+    monitored: false,
+    keep: [],
+    cost: { amount: 0, currency: "EUR", unpriced: [] },
+    cancelled_for_budget: false,
+    core_seconds: null,
+    work: { up_to_date: false, jobs_computed: 0, cache_hits: 0 },
+  })
+  const runStatuses: Record<string, string> = {
+    [runId]: "COMPLETED",
+    [liveRunId]: "RUNNING",
+    [undoneRunId]: "CANCELLED",
+  }
+  await page.route(/\/api\/v1\/runs\/[0-9a-f-]{36}\/?$/, (route) => {
+    const id =
+      route
+        .request()
+        .url()
+        .match(/runs\/([0-9a-f-]{36})/)?.[1] ?? ""
+    const status = runStatuses[id]
+    return status
+      ? route.fulfill({ json: runStub(id, status) })
+      : route.fulfill({ status: 404, json: { detail: "Run not found" } })
+  })
+  const turnCard = {
+    type: "change-card",
+    live: false,
+    undoable: true,
+    from_tree: "a",
+    to_tree: "b",
+    opened: [{ slot: "main", count: 2 }],
+    runs: [{ run_id: runId, name: "Dispatch run" }],
+    reports: [{ report_id: randomUUID(), title: "Congestion report", action: "created" }],
+    study_steps: ["settle_spec", "settle_spec", "write_bundle"],
+    files: [
+      { path: "config.yaml", status: "M", additions: 3, deletions: 1 },
+      { path: "scripts/solve.py", status: "A", additions: 24, deletions: 0 },
+    ],
+  }
   const asked = [question("p1", "mode", "Which mode?", ["Dispatch", "Capacity"])]
   await open(page, {
     study: {
@@ -304,19 +357,26 @@ test("thread-parts", async ({ page }) => {
           scope_kind: "run",
           title: "Congestion rent",
         },
+        // The turn card as it grows: live, final (an older turn, so no undo), and undone,
+        // each with every row kind.
         {
-          type: "change-card",
-          from_tree: "a",
-          to_tree: "b",
-          files: [
-            { path: "config.yaml", status: "M", additions: 3, deletions: 1 },
-            {
-              path: "scripts/solve.py",
-              status: "A",
-              additions: 24,
-              deletions: 0,
-            },
-          ],
+          ...turnCard,
+          live: true,
+          runs: [{ run_id: liveRunId, name: "Dispatch run" }],
+        },
+        turnCard,
+        {
+          ...turnCard,
+          runs: [{ run_id: undoneRunId, name: "Dispatch run" }],
+          undone: {
+            stopped_runs: [undoneRunId],
+            kept_runs: [],
+            kept_reports: [],
+            // The user edited this file after the turn, so the undo left it.
+            kept_files: ["scripts/solve.py"],
+            study_steps: [],
+            restored_files: 1,
+          },
         },
         { type: "compaction" },
         { type: "ask", questions: asked },
@@ -348,7 +408,8 @@ test("thread-parts", async ({ page }) => {
         status: "error",
         failure: { kind: "budget", message: "Your monthly credit is used up." },
       }),
-      assistant([text("Congestion rent falls on the German side by 31 M€/a.")], {
+      // The latest settled turn, so its card carries "Undo turn".
+      assistant([text("Congestion rent falls on the German side by 31 M€/a."), turnCard], {
         tokens: { input: 18_400, output: 1_250 },
       }),
     ],
@@ -362,4 +423,22 @@ test("thread-parts", async ({ page }) => {
     .first()
     .click()
   await captureAll(page, "asst-thread-parts")
+  // The thread rests at its bottom, so each card state is scrolled to the middle of the
+  // chat before its shot.
+  const cards = page.getByTestId("change-card")
+  const states = {
+    final: cards.filter({ hasText: "Undo turn" }),
+    live: cards.filter({ hasText: "This turn so far" }),
+    undone: cards.filter({ hasText: "Turn undone" }),
+    older: cards.filter({ hasText: "This turn changed" }).filter({ hasNotText: "Undo turn" }),
+  }
+  for (const [state, card] of Object.entries(states)) {
+    await expect(card).toHaveCount(1)
+    await captureAll(page, `asst-turn-card-${state}`, async () => {
+      await card.evaluate((el) => el.scrollIntoView({ block: "center" }))
+      await expect(card).toBeInViewport({ ratio: 1 })
+      // Off the card, so no row shows a hover underline.
+      await page.mouse.move(0, 0)
+    })
+  }
 })

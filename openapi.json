@@ -2061,6 +2061,131 @@
     "title": "CapacityMapQuery",
     "type": "object"
    },
+   "CardOpened": {
+    "description": "How many surfaces a turn opened in one stage slot.",
+    "properties": {
+     "count": {
+      "title": "Count",
+      "type": "integer"
+     },
+     "slot": {
+      "enum": [
+       "main",
+       "side"
+      ],
+      "title": "Slot",
+      "type": "string"
+     }
+    },
+    "required": [
+     "slot",
+     "count"
+    ],
+    "title": "CardOpened",
+    "type": "object"
+   },
+   "CardReport": {
+    "properties": {
+     "action": {
+      "enum": [
+       "created",
+       "edited"
+      ],
+      "title": "Action",
+      "type": "string"
+     },
+     "report_id": {
+      "format": "uuid",
+      "title": "Report Id",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "report_id",
+     "title",
+     "action"
+    ],
+    "title": "CardReport",
+    "type": "object"
+   },
+   "CardRun": {
+    "properties": {
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "run_id": {
+      "format": "uuid",
+      "title": "Run Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "run_id",
+     "name"
+    ],
+    "title": "CardRun",
+    "type": "object"
+   },
+   "CardUndone": {
+    "description": "What undoing the turn did, kept on its card.",
+    "properties": {
+     "kept_files": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Kept Files",
+      "type": "array"
+     },
+     "kept_reports": {
+      "default": [],
+      "items": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "title": "Kept Reports",
+      "type": "array"
+     },
+     "kept_runs": {
+      "default": [],
+      "items": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "title": "Kept Runs",
+      "type": "array"
+     },
+     "restored_files": {
+      "default": 0,
+      "title": "Restored Files",
+      "type": "integer"
+     },
+     "stopped_runs": {
+      "default": [],
+      "items": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "title": "Stopped Runs",
+      "type": "array"
+     },
+     "study_steps": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Study Steps",
+      "type": "array"
+     }
+    },
+    "title": "CardUndone",
+    "type": "object"
+   },
    "CarrierStyle": {
     "description": "A record carrier's own `color` and `nice_name`, theme-free.",
     "properties": {
@@ -2160,7 +2285,7 @@
     "type": "object"
    },
    "ChangeCardPart": {
-    "description": "The files a turn changed in the workflow tree, with the two tree SHAs.",
+    "description": "What a turn changed: workflow files, surfaces, runs, reports, study steps.\n\nLive while the turn runs, final once it settles. The tree SHAs are null for\na turn without workdir changes. ``restorable`` is true only when\n``from_tree`` is the snapshot taken as the turn started: any older base\nalso holds edits that are not the turn's, so Undo leaves the files.\n``undoable`` is true on a settled turn's own card, never on a live one or\non the copy a fork carries, whose row has no record to undo.",
     "properties": {
      "files": {
       "items": {
@@ -2170,24 +2295,93 @@
       "type": "array"
      },
      "from_tree": {
-      "title": "From Tree",
-      "type": "string"
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "From Tree"
+     },
+     "live": {
+      "default": false,
+      "title": "Live",
+      "type": "boolean"
+     },
+     "opened": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/CardOpened"
+      },
+      "title": "Opened",
+      "type": "array"
+     },
+     "reports": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/CardReport"
+      },
+      "title": "Reports",
+      "type": "array"
+     },
+     "restorable": {
+      "default": false,
+      "title": "Restorable",
+      "type": "boolean"
+     },
+     "runs": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/CardRun"
+      },
+      "title": "Runs",
+      "type": "array"
+     },
+     "study_steps": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Study Steps",
+      "type": "array"
      },
      "to_tree": {
-      "title": "To Tree",
-      "type": "string"
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "To Tree"
      },
      "type": {
       "const": "change-card",
       "title": "Type",
       "type": "string"
+     },
+     "undoable": {
+      "default": false,
+      "title": "Undoable",
+      "type": "boolean"
+     },
+     "undone": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CardUndone"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
      "type",
-     "files",
-     "from_tree",
-     "to_tree"
+     "files"
     ],
     "title": "ChangeCardPart",
     "type": "object"
@@ -13549,6 +13743,18 @@
     "title": "TurnStartedResponse",
     "type": "object"
    },
+   "TurnUndoResponse": {
+    "properties": {
+     "undone": {
+      "$ref": "#/components/schemas/CardUndone"
+     }
+    },
+    "required": [
+     "undone"
+    ],
+    "title": "TurnUndoResponse",
+    "type": "object"
+   },
    "UploadChunked": {
     "properties": {
      "part_size": {
@@ -16232,6 +16438,60 @@
      }
     },
     "summary": "Regenerate Message",
+    "tags": [
+     "agent"
+    ]
+   }
+  },
+  "/api/v1/agent/sessions/{session_id}/messages/{message_id}/undo": {
+   "post": {
+    "description": "Undo the last reply's changes, once: 409 for any other turn or a repeat.",
+    "operationId": "undo_message_api_v1_agent_sessions__session_id__messages__message_id__undo_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "session_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Session Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "message_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Message Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TurnUndoResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Undo Message",
     "tags": [
      "agent"
     ]

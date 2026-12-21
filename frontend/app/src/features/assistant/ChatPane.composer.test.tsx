@@ -18,7 +18,7 @@ import {
   installChatPaneLifecycle,
   userMessage,
 } from "./chat-pane.test.fixtures"
-import { LAYOUT_APPLIED_KEY } from "@/workspace/assistant-layout/controller"
+import { TURNS_KEY } from "@/workspace/assistant-layout/controller"
 import { requestChatMessage } from "./sessions"
 
 installChatPaneLifecycle()
@@ -101,7 +101,7 @@ describe("ChatPane composer", () => {
     http.route(
       MESSAGES_PATH,
       () => {
-        watchedAtPost = localStorage.getItem(LAYOUT_APPLIED_KEY)
+        watchedAtPost = localStorage.getItem(TURNS_KEY)
         return { message_id: "m9" }
       },
       200,
@@ -110,7 +110,7 @@ describe("ChatPane composer", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send" }))
 
     await waitFor(() => expect(http.requests.some(isSend)).toBe(true))
-    expect(JSON.parse(watchedAtPost ?? "null")).toEqual({ s1: [] })
+    expect(JSON.parse(watchedAtPost ?? "null")).toEqual({ s1: {} })
   })
 
   it("clears on a send that lands and keeps the text on one that does not", async () => {

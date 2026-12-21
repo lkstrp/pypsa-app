@@ -1,12 +1,14 @@
 """The turn event union and the node streamer that produces it."""
 
+import asyncio
 import enum
 import json
+import logging
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
-from typing import Any, get_args
+from typing import TYPE_CHECKING, Any, get_args
 
-from pydantic_ai import Agent, AgentRun
+from pydantic_ai import Agent, AgentRun, CallToolsNode
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import (
     FunctionToolCallEvent,
@@ -24,13 +26,24 @@ from pydantic_ai.messages import (
 
 from pypsa_app.backend.agent import effects
 from pypsa_app.backend.agent.effects import Effects
-from pypsa_app.backend.schemas.agent import ToolCallPart
+from pypsa_app.backend.errors import DomainError
+from pypsa_app.backend.schemas.agent import ChangeCardPart, ToolCallPart
+from pypsa_app.backend.services.assistant.turn_changes import TurnChanges, live_card
+from pypsa_app.backend.services.assistant.turn_scope import turn_scope
 from pypsa_app.backend.services.assistant.turn_sink import (
+    ChangesRecorded,
     NewPart,
     TextDelta,
     ToolResult,
     TurnSignal,
+    paths_since,
+    workdir_tree,
 )
+
+if TYPE_CHECKING:
+    from pypsa_app.backend.agent.deps import TurnDeps
+
+logger = logging.getLogger(__name__)
 
 TREE_REQUEST_BUDGET = 80
 MAX_CONCURRENT_SPAWNS = 4
@@ -123,6 +136,135 @@ def ref_parts(effects: Effects | None, content: object) -> list[NewPart]:
     return [p for p in built if p is not None]
 
 
+def effects_of_tool(run: AgentRun[Any, Any], tool_name: str | None) -> Effects | None:
+    """Return the effects the named tool declared, None for an unknown tool."""
+    if tool_name is None:
+        return None
+    tool_def = run.ctx.deps.tool_manager.get_tool_def(tool_name)
+    return effects.of(tool_def) if tool_def else None
+
+
+def _live_card(deps: "TurnDeps", changes: TurnChanges) -> ChangeCardPart | None:
+    """Read the live card on the turn user's access, None once it is refused.
+
+    `calls._call_sync` would do, but `calls` imports `deps`, which imports this.
+    """
+    try:
+        with turn_scope(
+            deps.user_id, deps.project_id, action="live_card", write=False
+        ) as (db, access):
+            return live_card(db, access, changes)
+    except DomainError:
+        return None
+
+
+def _went_through(result: ToolReturnPart | RetryPromptPart) -> bool:
+    """Return False for a retried call or an `{"error": ...}` answer."""
+    if isinstance(result, RetryPromptPart):
+        return False
+    return not (isinstance(result.content, dict) and "error" in result.content)
+
+
+async def note_changes(
+    deps: "TurnDeps",
+    result: ToolReturnPart | RetryPromptPart,
+    tool_effects: Effects | None,
+) -> list[ChangesRecorded | NewPart]:
+    """Note a study tool's step, then return the record and live card on change."""
+    if (
+        result.tool_name is not None
+        and tool_effects
+        and "study" in tool_effects.touches
+        and _went_through(result)
+    ):
+        deps.turn_changes.note_study(result.tool_name)
+    return await _recorded(deps)
+
+
+async def _recorded(deps: "TurnDeps") -> list[ChangesRecorded | NewPart]:
+    """Return the record and live card when the turn's changes moved, else nothing."""
+    changes = deps.turn_changes
+    if not changes.take_dirty():
+        return []
+    card = await asyncio.to_thread(_live_card, deps, changes)
+    out: list[ChangesRecorded | NewPart] = [ChangesRecorded(changes.to_record())]
+    if card is not None:
+        out.append(NewPart(card))
+    return out
+
+
+class _Window:
+    """Workflow snapshots around one node's workdir tool calls.
+
+    A node announces all its calls before any runs, so what changed between the
+    first announce and the node's end is the turn's own, never an edit made
+    while the model thinks.
+    """
+
+    def __init__(self, deps: "TurnDeps") -> None:
+        self._deps = deps
+        self._opened = False
+        self._before: str | None = None
+
+    async def open(self) -> None:
+        if self._opened:
+            return
+        self._opened = True
+        if self._deps.project.workflow_url is None:
+            return
+        self._before = await self._snapshot(workdir_tree, self._deps.project_id)
+
+    async def close(self) -> list[ChangesRecorded | NewPart]:
+        if not self._opened:
+            return []
+        if self._before is not None:
+            paths = await self._snapshot(
+                paths_since, self._deps.project_id, self._before
+            )
+            if paths is not None:
+                self._deps.turn_changes.note_paths(paths)
+        return await _recorded(self._deps)
+
+    async def _snapshot[**P, R](
+        self, fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs
+    ) -> R | None:
+        try:
+            return await asyncio.to_thread(fn, *args, **kwargs)
+        except Exception:
+            # The turn's own paths are unknown now, so Undo leaves its files.
+            logger.warning(
+                "Failed to snapshot the workdir around a tool call",
+                extra={"message_id": str(self._deps.message_id)},
+                exc_info=True,
+            )
+            self._deps.turn_changes.note_untracked()
+            return None
+
+
+async def _tool_events(
+    run: AgentRun[Any, Any], node: CallToolsNode[Any, Any], tag: Tag | None
+) -> AsyncIterator[TurnSignal]:
+    """Yield one call-tools node's calls and results, and what they changed."""
+    deps = run.ctx.deps.user_deps
+    window = _Window(deps)
+    async with node.stream(run.ctx) as stream:
+        async for event in stream:
+            if isinstance(event, FunctionToolCallEvent):
+                call_effects = effects_of_tool(run, event.part.tool_name)
+                if call_effects and "workdir" in call_effects.touches:
+                    await window.open()
+                yield NewPart(tool_call_part(event.part, tag))
+            elif isinstance(event, FunctionToolResultEvent):
+                result = event.part
+                tool_effects = effects_of_tool(run, result.tool_name)
+                yield tool_result(result, tool_effects)
+                noted = await note_changes(deps, result, tool_effects)
+                for out in (*noted, *ref_parts(tool_effects, result.content)):
+                    yield out
+    for out in await window.close():
+        yield out
+
+
 async def stream_nodes(
     run: AgentRun[Any, Any],
     *,
@@ -153,21 +295,8 @@ async def stream_nodes(
                     ):
                         yield TextDelta(event.delta.content_delta)
         elif Agent.is_call_tools_node(node):
-            async with node.stream(run.ctx) as stream:
-                async for event in stream:
-                    if isinstance(event, FunctionToolCallEvent):
-                        yield NewPart(tool_call_part(event.part, tag))
-                    elif isinstance(event, FunctionToolResultEvent):
-                        result = event.part
-                        tool_def = (
-                            run.ctx.deps.tool_manager.get_tool_def(result.tool_name)
-                            if result.tool_name is not None
-                            else None
-                        )
-                        tool_effects = effects.of(tool_def) if tool_def else None
-                        yield tool_result(result, tool_effects)
-                        for ref in ref_parts(tool_effects, result.content):
-                            yield ref
+            async for out in _tool_events(run, node, tag):
+                yield out
             if stop is not None and stop():
                 # Step past the node so `run.next_node` holds the unrun request.
                 await run.next(node)

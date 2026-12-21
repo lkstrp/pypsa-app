@@ -111,7 +111,7 @@ async def test_main_goes_to_the_widest_group_as_the_active_tab(
     assert left.tabs[left.active] == shown
     assert [t.kind for t in right.tabs] == ["run"]
     assert part.lines == [
-        "Requested report Q3 as a tab of group 1 (main), applies when the reply ends."
+        "Requested report Q3 as a tab of group 1 (main), applies as the call ends."
     ]
 
 
@@ -168,7 +168,7 @@ async def test_side_goes_to_the_second_group(
     assert len(left.tabs) == 2
     assert [t.id for t in right.tabs] == [RUN_A, "europe"]
     assert part.lines == [
-        "Requested map europe as a tab of group 2 (side), applies when the reply ends."
+        "Requested map europe as a tab of group 2 (side), applies as the call ends."
     ]
 
 
@@ -189,7 +189,7 @@ async def test_side_with_one_group_falls_back_to_main_and_says_so(
     assert part.lines == [
         (
             "There is no side group. Requested map europe as a tab of group 1 "
-            "(main), applies when the reply ends."
+            "(main), applies as the call ends."
         )
     ]
 
@@ -227,7 +227,7 @@ async def test_an_empty_stage_creates_exactly_one_group(
         surface=StageSurface(kind="map", id="a"), slot="main", anchor=None
     )
     assert part.lines[0] == (
-        "Requested map a on the empty stage, applies when the reply ends."
+        "Requested map a on the empty stage, applies as the call ends."
     )
 
 
@@ -235,10 +235,9 @@ async def test_a_surface_on_the_stage_activates_in_place(
     engine_db: Session, project: tuple[User, Project]
 ) -> None:
     user, proj = project
+    ctx = _ctx(engine_db, user, proj)
 
-    result = await show_on_stage(
-        _ctx(engine_db, user, proj), surface="home:home", slot="side"
-    )
+    result = await show_on_stage(ctx, surface="home:home", slot="side")
 
     (part,) = _parts("show_on_stage", result)
     left, right = _groups(part)
@@ -246,8 +245,10 @@ async def test_a_surface_on_the_stage_activates_in_place(
     assert left.active == 1
     assert [t.kind for t in right.tabs] == ["run"]
     assert part.lines == [
-        "Requested home home as the front tab of group 1, applies when the reply ends."
+        "Requested home home as the front tab of group 1, applies as the call ends."
     ]
+    # Bringing a tab to the front opens nothing, so the turn's card counts nothing.
+    assert ctx.deps.turn_changes.to_record().get("opened", []) == []
 
 
 async def test_a_kind_without_an_id_is_addressed_by_its_kind(
@@ -262,7 +263,7 @@ async def test_a_kind_without_an_id_is_addressed_by_its_kind(
 
     (part,) = _parts("show_on_stage", result)
     assert part.lines == [
-        "Requested library as the front tab of group 1, applies when the reply ends."
+        "Requested library as the front tab of group 1, applies as the call ends."
     ]
 
 
@@ -355,3 +356,18 @@ async def test_a_run_outside_the_project_errors(
 
     assert result["error"] == f"No run {RUN_B!r} in this project."
     assert _parts("show_on_stage", result) == []
+
+
+async def test_what_the_tool_placed_lands_in_the_turn_record(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    report = document.create_report(engine_db, editor_access(proj, user), "Q3", "")
+    ctx = _ctx(engine_db, user, proj)
+
+    await show_on_stage(ctx, surface=f"report:{report.slug}", slot="side")
+
+    assert ctx.deps.turn_changes.to_record()["opened"] == [
+        {"kind": "report", "id": str(report.id), "slot": "side"}
+    ]
+    assert ctx.deps.turn_changes.take_dirty()

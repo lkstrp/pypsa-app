@@ -278,6 +278,18 @@ def open_fork_reply_turn(
     return branch, message_id
 
 
+def _without_undo(parts: Any) -> Any:
+    if not isinstance(parts, dict):
+        return parts
+    return {
+        **parts,
+        "parts": [
+            {**p, "undoable": False} if p.get("type") == "change-card" else p
+            for p in parts.get("parts", [])
+        ],
+    }
+
+
 def copy_thread_message(
     old: AgentMessage,
     *,
@@ -287,7 +299,10 @@ def copy_thread_message(
     prompt_id: uuid.UUID | None,
     remap: Callable[[Any], Any],
 ) -> AgentMessage:
-    """``old`` as an active row of a fork's step, ``remap`` applied to its JSON."""
+    """``old`` as an active row of a fork's step, ``remap`` applied to its JSON.
+
+    The copy carries no turn record, so its change card offers no Undo.
+    """
     return AgentMessage(
         id=message_id,
         session_id=session_id,
@@ -295,7 +310,7 @@ def copy_thread_message(
         role=old.role,
         prompt_id=prompt_id,
         active=True,
-        parts=remap(old.parts),
+        parts=_without_undo(remap(old.parts)),
         context=remap(old.context),
         status=old.status,
         tree_sha=old.tree_sha,

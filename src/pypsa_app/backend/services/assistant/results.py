@@ -20,15 +20,18 @@ class AgentReportResponse(BaseModel):
     name: str
     markdown: str
     updated_at: datetime
+    # An edit's replaced markdown, for the turn record, never shown to the model.
+    previous_markdown: str = Field(default="", exclude=True)
 
     @classmethod
-    def from_report(cls, report: ReportResponse) -> Self:
+    def from_report(cls, report: ReportResponse, previous_markdown: str = "") -> Self:
         return cls(
             report_id=report.id,
             slug=report.slug,
             name=report.name,
             markdown=report.markdown,
             updated_at=report.updated_at,
+            previous_markdown=previous_markdown,
         )
 
     @computed_field
@@ -55,14 +58,17 @@ class AgentReportSaved(BaseModel):
     slug: str
     name: str
     updated_at: datetime
+    # The markdown a save replaced, for the turn record, never shown to the model.
+    previous_markdown: str = Field(default="", exclude=True)
 
     @classmethod
-    def from_report(cls, report: ReportResponse) -> Self:
+    def from_report(cls, report: ReportResponse, previous_markdown: str = "") -> Self:
         return cls(
             report_id=report.id,
             slug=report.slug,
             name=report.name,
             updated_at=report.updated_at,
+            previous_markdown=previous_markdown,
         )
 
     @computed_field

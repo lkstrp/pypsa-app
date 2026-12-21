@@ -49,7 +49,12 @@ describe("trimAssistantTabs", () => {
 
 describe("applyAssistant", () => {
   const P = "pa"
-  const d = (path: string) => ({ kind: "network" as const, path, projectId: P })
+  const turn = { sessionId: "s", messageId: "m" }
+  const d = (path: string) => ({
+    kind: "network" as const,
+    path,
+    projectId: P,
+  })
   const s = () => useLayoutStore.getState()
   const present = () => s().projects[P].history.present
 
@@ -60,23 +65,32 @@ describe("applyAssistant", () => {
     s().open(d("b"))
   })
 
-  it("is one undo step, focus included, and undo restores the previous layout", () => {
+  it("is a turn entry, not a state step, and a snapshot undo skips it", () => {
     s().activate(refOf(d("a")))
     const before = present()
     const [p] = before.groups
-    s().applyAssistant({
-      groups: [{ ...p, tabs: [...p.tabs, tab("x", { byAssistant: true })], active: 2 }],
-    })
+    s().applyAssistant(
+      P,
+      {
+        groups: [
+          {
+            ...p,
+            tabs: [...p.tabs, tab("x", { byAssistant: true })],
+            active: 2,
+          },
+        ],
+      },
+      turn,
+    )
     expect(shown(present().groups[0])).toBe("x")
-    expect(s().projects[P].history.past.at(-1)).toEqual(before)
+    expect(s().projects[P].history.past.at(-1)).toEqual({ kind: "turn", turn })
     s().undo()
-    expect(present()).toEqual(before)
-    expect(shown(present().groups[0])).toBe("a")
+    expect(shown(present().groups[0])).toBe("x")
   })
 
   it("does not open the discard dialog when it drops a dirty tab", () => {
     markDirty(d("a"))
-    s().applyAssistant(one(["x"]))
+    s().applyAssistant(P, one(["x"]), turn)
     expect(useDialogStore.getState().open).toBeNull()
     expect(present().groups[0].tabs.map((t) => refKey(t.ref))).toEqual(["network:x"])
   })

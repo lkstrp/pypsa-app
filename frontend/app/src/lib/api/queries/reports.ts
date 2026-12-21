@@ -28,6 +28,7 @@ export class ReportConflictError extends Error {
 export const reportKeys = {
   lists: () => ["reports"] as const,
   list: (projectId: string | undefined) => ["reports", projectId] as const,
+  details: () => ["report"] as const,
   detail: (reportId: string | undefined) => ["report", reportId] as const,
 }
 

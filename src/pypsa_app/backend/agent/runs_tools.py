@@ -223,6 +223,7 @@ async def run_config(
     except CallError as e:
         return await calls.error_result(ctx.deps, e)
     await ctx.deps.events.put(MonitorsChanged())
+    ctx.deps.turn_changes.note_run(created.run_id)
     body = created.model_dump(mode="json")
     halt_turn(ctx.deps, f"run {body['name']}")
     return body

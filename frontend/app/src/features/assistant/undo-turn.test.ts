@@ -1,0 +1,186 @@
+/** Which outcomes of a turn undo take the turn's mark off the layout history. */
+import { QueryClient } from "@tanstack/react-query"
+import { beforeEach, describe, expect, it } from "vitest"
+import { useDialogStore } from "@/lib/stores/dialogs"
+import { stubFetch, toasts, type FetchStub } from "@/test/query-harness"
+import { markDirty, openTab, refOf, useLayoutStore } from "@/workspace"
+import { listTabs, refKey } from "@/workspace/layout/model"
+import { TURNS_KEY } from "@/workspace/assistant-layout/controller"
+import { resetLayoutStore, stageKeys } from "@/workspace/layout/test-support"
+import { undoTurn } from "./undo-turn"
+
+const TURN = { sessionId: "s1", messageId: "m1" }
+const TAB = { kind: "report", reportId: "r1", projectId: "p1" } as const
+const LATER = { kind: "report", reportId: "r2", projectId: "p1" } as const
+const UNDO = "/api/v1/agent/sessions/s1/messages/m1/undo"
+const UNDONE = {
+  undone: {
+    stopped_runs: [],
+    kept_runs: [],
+    kept_reports: [],
+    kept_files: [],
+    study_steps: [],
+    restored_files: 0,
+  },
+}
+
+let http: FetchStub
+
+const hasMark = () =>
+  useLayoutStore.getState().projects.p1.history.past.some((e) => e.kind === "turn")
+
+beforeEach(() => {
+  http = stubFetch()
+  resetLayoutStore()
+  useLayoutStore.getState().setActiveProject("p1")
+  useDialogStore.setState({ open: null })
+  localStorage.clear()
+})
+
+/** A ledger whose turn opened `TAB`. */
+function turnOpenedTab() {
+  localStorage.setItem(
+    TURNS_KEY,
+    JSON.stringify({
+      s1: {
+        m1: {
+          applied: 1,
+          opened: [{ ref: refOf(TAB), group: 0, mates: [], others: [] }],
+          closed: [],
+          activeBefore: [],
+          shownAfter: [],
+        },
+      },
+    }),
+  )
+}
+
+describe("undoTurn", () => {
+  it("posts one undo while one for the same turn is in flight", async () => {
+    http.route(UNDO, UNDONE)
+    openTab(TAB)
+    useLayoutStore.getState().markTurn("p1", TURN)
+    turnOpenedTab()
+
+    // The card's button and the undo shortcut both reach this.
+    await Promise.all([undoTurn(new QueryClient(), TURN), undoTurn(new QueryClient(), TURN)])
+
+    expect(http.requests.filter((r) => r.path === UNDO)).toHaveLength(1)
+    expect(toasts()).toEqual([])
+  })
+
+  it("strips the turn's tabs from the later undo steps", async () => {
+    http.route(UNDO, UNDONE)
+    openTab(TAB)
+    useLayoutStore.getState().markTurn("p1", TURN)
+    // The user opens another tab after the turn, so an undo step holds the turn's tab.
+    openTab(LATER)
+    turnOpenedTab()
+
+    await undoTurn(new QueryClient(), TURN)
+    expect(stageKeys()).toEqual([refKey(refOf(LATER))])
+    useLayoutStore.getState().undo()
+
+    expect(stageKeys()).not.toContain(refKey(refOf(TAB)))
+  })
+
+  it("strips the turn's tabs from the later undo steps while the discard dialog waits", async () => {
+    http.route(UNDO, UNDONE)
+    openTab(TAB)
+    useLayoutStore.getState().markTurn("p1", TURN)
+    openTab(LATER)
+    markDirty(TAB)
+    turnOpenedTab()
+
+    await undoTurn(new QueryClient(), TURN)
+    expect(useDialogStore.getState().open).toMatchObject({ kind: "discard-tab" })
+    const past = useLayoutStore.getState().projects.p1.history.past
+    const top = past.at(-1)
+
+    expect(top?.kind === "state" && listTabs(top.value).map((t) => refKey(t.ref))).toEqual([])
+  })
+
+  it("drops the turn's mark when the discard dialog is left unanswered", async () => {
+    http.route(UNDO, UNDONE)
+    useLayoutStore.getState().markTurn("p1", TURN)
+    openTab(TAB)
+    markDirty(TAB)
+    // The turn opened the dirty tab, so the revert would close it and ask first.
+    turnOpenedTab()
+    await undoTurn(new QueryClient(), TURN)
+
+    expect(useDialogStore.getState().open).toMatchObject({ kind: "discard-tab" })
+    expect(hasMark()).toBe(false)
+  })
+
+  it.each([
+    ["run_in_progress", /run is still holding/i],
+    ["publish_pending", /still being published/i],
+  ])("keeps the turn's mark for a retry, with its own message (%s)", async (code, message) => {
+    http.route(UNDO, { detail: "not yet", code }, 409)
+    useLayoutStore.getState().markTurn("p1", TURN)
+
+    await undoTurn(new QueryClient(), TURN)
+
+    expect(hasMark()).toBe(true)
+    expect(toasts()).toMatchObject([{ kind: "error", message: expect.stringMatching(message) }])
+  })
+
+  it("keeps the turn's mark while the turn is still running", async () => {
+    http.route(UNDO, { detail: "The turn is still running", code: "turn_running" }, 409)
+    useLayoutStore.getState().markTurn("p1", TURN)
+
+    await undoTurn(new QueryClient(), TURN)
+
+    expect(hasMark()).toBe(true)
+    expect(toasts()).toMatchObject([
+      { kind: "error", message: expect.stringMatching(/still running/i) },
+    ])
+  })
+
+  it("drops the turn's mark when the server refuses for good", async () => {
+    http.route(UNDO, { detail: "This turn was already undone" }, 409)
+    useLayoutStore.getState().markTurn("p1", TURN)
+
+    await undoTurn(new QueryClient(), TURN)
+
+    expect(hasMark()).toBe(false)
+    expect(toasts()).toMatchObject([{ kind: "error" }])
+  })
+
+  it("leaves the turn's tabs undoable as a layout step when the server refuses for good", async () => {
+    http.route(UNDO, { detail: "This turn was already undone" }, 409)
+    openTab(TAB)
+    useLayoutStore.getState().markTurn("p1", TURN)
+    openTab(LATER)
+    turnOpenedTab()
+
+    await undoTurn(new QueryClient(), TURN)
+    expect(hasMark()).toBe(false)
+    useLayoutStore.getState().undo()
+    expect(stageKeys()).toEqual([refKey(refOf(TAB))])
+    useLayoutStore.getState().undo()
+    expect(stageKeys()).toEqual([])
+    useLayoutStore.getState().redo()
+    expect(stageKeys()).toEqual([refKey(refOf(TAB))])
+  })
+
+  it("drops the turn's mark when its session is gone", async () => {
+    http.route(UNDO, { detail: "Session not found" }, 404)
+    useLayoutStore.getState().markTurn("p1", TURN)
+
+    await undoTurn(new QueryClient(), TURN)
+
+    expect(hasMark()).toBe(false)
+    expect(toasts()).toMatchObject([{ kind: "error" }])
+  })
+
+  it("keeps the turn's mark when the request fails without an answer", async () => {
+    http.route(UNDO, { detail: "Internal Server Error" }, 500)
+    useLayoutStore.getState().markTurn("p1", TURN)
+
+    await undoTurn(new QueryClient(), TURN)
+
+    expect(hasMark()).toBe(true)
+  })
+})

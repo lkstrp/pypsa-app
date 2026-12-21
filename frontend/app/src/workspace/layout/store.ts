@@ -11,6 +11,7 @@ import { normalizeField, type FieldPatch } from "../codec"
 import { kindOf, type FieldName, type ScratchSection, type TabDescriptor } from "../kinds"
 import { rendererOf } from "../registry"
 import type { ScratchPatch, TabState } from "../types"
+import { carryTabs, tabDiff } from "./assistant"
 import * as H from "./history"
 import * as M from "./model"
 import {
@@ -51,7 +52,12 @@ interface LayoutStore {
    */
   open: (
     desc: TabDescriptor,
-    opts?: { groupId?: string; fields?: FieldPatch; background?: boolean; index?: number },
+    opts?: {
+      groupId?: string
+      fields?: FieldPatch
+      background?: boolean
+      index?: number
+    },
   ) => void
   close: (ref: M.SurfaceRef) => void
   /** Close the other unpinned tabs of the surface's group. */
@@ -73,11 +79,28 @@ interface LayoutStore {
   /** Replace the whole layout, as a link does. The previous layout lands on the undo stack. Returns false without an active project. */
   applyLink: (next: M.Layout) => boolean
   /**
-   * Replace the whole layout with one the assistant reconciled: one undo step, no dirty
-   * check. The tabs' active state is part of the layout, so focus undoes with it.
-   * `focusGroupId` names the group it placed into, by its id in the resulting layout.
+   * Replace a project's whole layout with one the assistant reconciled, with no dirty check
+   * and no state entry, and mark the turn in the history. Leaves `focusedGroupId` alone.
    */
-  applyAssistant: (next: M.Layout, focusGroupId?: string) => void
+  applyAssistant: (projectId: string, next: M.Layout, turn: H.TurnRef) => void
+  /** Mark an agent turn in a project's history without changing the layout. */
+  markTurn: (projectId: string, turn: H.TurnRef) => void
+  /** Drop a turn's mark and replace the present with the layout the revert computed. */
+  revertAssistantTurn: (projectId: string, messageId: string, next: M.Layout) => void
+  /**
+   * Drop a turn's mark, stripping what the revert to `next` closes from the later undo steps,
+   * and leave the present for a revert that waits on the discard dialog.
+   */
+  dropAssistantTurn: (projectId: string, messageId: string, next: M.Layout) => void
+  /**
+   * Turn a turn's mark into a plain undo step back to `revert` of the layout right after the
+   * turn, for a turn the server refused to undo.
+   */
+  demoteAssistantTurn: (
+    projectId: string,
+    messageId: string,
+    revert: (layout: M.Layout) => M.Layout,
+  ) => void
   undo: () => void
   redo: () => void
   /** Make a group the default target. */
@@ -121,6 +144,24 @@ export const refOf = (desc: TabDescriptor): M.SurfaceRef => ({
 const EMPTY_STATE: TabState = { fields: {}, scratch: {} }
 
 const sameLayout = (a: M.Layout, b: M.Layout) => a === b || JSON.stringify(a) === JSON.stringify(b)
+
+/**
+ * The present with a turn's revert to `next` applied, and the history without the turn's
+ * mark, whose later undo steps no longer hold the tabs that revert closes.
+ */
+function dropReverted(
+  history: H.History<M.Layout>,
+  messageId: string,
+  next: M.Layout,
+  maxGroups: number,
+) {
+  const present = history.present
+  const applied = M.apply(present, next, maxGroups)
+  // Later snapshots lose the tabs the revert closes and gain the ones it reopens.
+  const { opened, closed } = tabDiff(present, applied)
+  const strip = (layout: M.Layout) => carryTabs(layout, opened, closed)
+  return { applied, dropped: H.dropTurn(history, messageId, strip) }
+}
 
 const emptySlice = (): ProjectSlice => ({
   history: H.createHistory(M.EMPTY_LAYOUT),
@@ -471,9 +512,43 @@ export const useLayoutStore = create<LayoutStore>()(
         run((l) => M.apply(l, next, maxGroups()))
         return true
       },
-      applyAssistant: (next, focusGroupId) =>
-        run((l) => M.apply(l, next, maxGroups()), {
-          target: () => focusGroupId,
+      applyAssistant: (projectId, next, turn) =>
+        onProject(projectId, (slice) => {
+          const present = slice.history.present
+          const applied = M.apply(present, next, maxGroups())
+          const replaced = sameLayout(applied, present)
+            ? slice.history
+            : H.replace(slice.history, applied)
+          // A step landing after a user step carries its tabs onto the snapshots after the mark.
+          const { opened, closed } = tabDiff(present, applied)
+          const carried =
+            opened.length + closed.length === 0
+              ? replaced
+              : H.mapAfterTurn(replaced, turn.messageId, (l) => carryTabs(l, opened, closed))
+          const history = H.markTurn(carried, turn)
+          return settle({ ...slice, history }, projectId, { prev: present })
+        }),
+      markTurn: (projectId, turn) =>
+        onProject(projectId, (slice) => {
+          const history = H.markTurn(slice.history, turn)
+          return history === slice.history ? slice : { ...slice, history }
+        }),
+      revertAssistantTurn: (projectId, messageId, next) =>
+        onProject(projectId, (slice) => {
+          const present = slice.history.present
+          const { applied, dropped } = dropReverted(slice.history, messageId, next, maxGroups())
+          const history = sameLayout(applied, present) ? dropped : H.replace(dropped, applied)
+          return settle({ ...slice, history }, projectId, { prev: present })
+        }),
+      dropAssistantTurn: (projectId, messageId, next) =>
+        onProject(projectId, (slice) => {
+          const { dropped } = dropReverted(slice.history, messageId, next, maxGroups())
+          return dropped === slice.history ? slice : { ...slice, history: dropped }
+        }),
+      demoteAssistantTurn: (projectId, messageId, revert) =>
+        onProject(projectId, (slice) => {
+          const history = H.demoteTurn(slice.history, messageId, revert)
+          return history === slice.history ? slice : { ...slice, history }
         }),
       undo: () => onActive((slice, id) => undoRedo(slice, id, H.undo(slice.history))),
       redo: () => onActive((slice, id) => undoRedo(slice, id, H.redo(slice.history))),

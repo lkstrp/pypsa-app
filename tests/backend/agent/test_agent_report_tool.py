@@ -16,6 +16,7 @@ from pypsa_app.backend.agent.reports_tools import (
     save_report,
     toolset,
 )
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import Project, ProjectMember, ProjectRole, Report, User
 from pypsa_app.backend.schemas.agent import ReportRefPart
 from pypsa_app.backend.services.reports import document
@@ -263,3 +264,93 @@ async def test_create_report_on_a_viewer_turn_is_refused(
 
     assert "error" in result
     assert engine_db.query(Report).count() == 0
+
+
+async def test_a_created_report_is_recorded(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    ctx = _ctx(engine_db, user, proj)
+
+    result = await create_report(ctx, name="Fresh")
+
+    assert ctx.deps.turn_changes.to_record()["reports_created"] == [result["report_id"]]
+
+
+async def test_a_second_edit_keeps_the_first_pre_turn_text(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    report = _report(engine_db, user, proj, "Doc", "one")
+    ctx = _ctx(engine_db, user, proj)
+
+    await edit_report(ctx, old_string="one", new_string="two", report="doc")
+    await edit_report(ctx, old_string="two", new_string="three", report="doc")
+
+    assert ctx.deps.turn_changes.to_record()["reports_edited"] == {
+        str(report.id): "one"
+    }
+    assert ctx.deps.turn_changes.reports_written == {report.id: "three"}
+
+
+async def test_a_save_records_the_replaced_markdown(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    report = _report(engine_db, user, proj, "Doc", "before")
+    ctx = _ctx(engine_db, user, proj)
+    token = (await read_report(ctx, report="doc"))["updated_at"]
+
+    await save_report(ctx, markdown="after", updated_at=token, report="doc")
+
+    assert ctx.deps.turn_changes.to_record()["reports_edited"] == {
+        str(report.id): "before"
+    }
+    assert ctx.deps.turn_changes.reports_written == {report.id: "after"}
+
+
+async def test_an_edit_of_a_report_created_this_turn_records_no_pre_text(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    ctx = _ctx(engine_db, user, proj)
+    created = await create_report(ctx, name="Fresh")
+
+    await edit_report(ctx, old_string="", new_string="body", report=created["slug"])
+
+    record = ctx.deps.turn_changes.to_record()
+    assert record["reports_created"] == [created["report_id"]]
+    assert record["reports_edited"] == {}
+    assert record["reports_written"] == {created["report_id"]: "body"}
+
+
+async def test_the_replaced_markdown_is_not_shown_to_the_model(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    _report(engine_db, user, proj, "Doc", "one")
+
+    result = await edit_report(
+        _ctx(engine_db, user, proj), old_string="one", new_string="two", report="doc"
+    )
+
+    assert "previous_markdown" not in result
+
+
+def test_an_edit_returns_the_text_it_read_under_the_lock(
+    engine_db: Session, project: tuple[User, Project]
+) -> None:
+    user, proj = project
+    made = _report(engine_db, user, proj, "Doc", "one")
+    stale = engine_db.get(Report, made.id)
+    assert stale.markdown == "one"
+    # A user save lands after the report was found, before the lock.
+    with new_session() as other:
+        other.get(Report, made.id).markdown = "one, user"
+        other.commit()
+
+    _, previous = document.edit_report(
+        engine_db, editor_access(proj, user), stale, "one", "two"
+    )
+
+    assert previous == "one, user"

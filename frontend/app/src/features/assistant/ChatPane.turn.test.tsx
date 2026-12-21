@@ -1,8 +1,18 @@
 /** ChatPane tests: ChatPane.turn.test.tsx. */
 import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it } from "vitest"
-import { stubClipboard, type RecordedRequest } from "@/test/query-harness"
+import { beforeEach, describe, expect, it } from "vitest"
+import {
+  PROJECT,
+  recordInvalidations,
+  stubClipboard,
+  toasts,
+  type RecordedRequest,
+} from "@/test/query-harness"
+import type { ChangeCardPart } from "@/lib/api/types"
+import { useDialogStore } from "@/lib/stores/dialogs"
+import { refOf, useLayoutStore, type TabDescriptor } from "@/workspace"
+import { TURNS_KEY } from "@/workspace/assistant-layout/controller"
 import { ScriptedEventSource, settledFrame } from "@/test/scripted-event-source"
 import {
   MESSAGES_PATH,
@@ -28,7 +38,10 @@ describe("ChatPane turn header", () => {
       messages: [
         userMessage("Compare my networks"),
         assistantMessage({
-          parts: { version: 1, parts: [{ type: "text", text: "Two networks." }] },
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "Two networks." }],
+          },
         }),
       ],
     })
@@ -51,7 +64,13 @@ describe("ChatPane live turn", () => {
     await settled()
     expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy()
 
-    act(() => source().emit({ event: "text-delta", message_id: "m2", delta: "Two networks." }))
+    act(() =>
+      source().emit({
+        event: "text-delta",
+        message_id: "m2",
+        delta: "Two networks.",
+      }),
+    )
     expect(await screen.findByText("Two networks.")).toBeTruthy()
     expect(screen.queryByRole("status", { name: "Thinking" })).toBeNull()
     expect(document.querySelector('[data-slot="thinking-logo"]')).toBeNull()
@@ -64,7 +83,10 @@ describe("ChatPane persisted turn states", () => {
       messages: [
         assistantMessage({
           status: "cancelled",
-          parts: { version: 1, parts: [{ type: "text", text: "Half an answer" }] },
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "Half an answer" }],
+          },
         }),
       ],
     })
@@ -84,7 +106,10 @@ describe("ChatPane persisted turn states", () => {
         userMessage("Compare my networks"),
         assistantMessage({
           status: "error",
-          parts: { version: 1, parts: [{ type: "text", text: "I started to" }] },
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "I started to" }],
+          },
         }),
       ],
     })
@@ -104,7 +129,10 @@ describe("ChatPane persisted turn states", () => {
         userMessage("Second question", { id: "u2" }),
         assistantMessage({
           id: "a2",
-          parts: { version: 1, parts: [{ type: "text", text: "Second answer" }] },
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "Second answer" }],
+          },
         }),
       ],
     })
@@ -121,7 +149,10 @@ describe("ChatPane persisted turn states", () => {
         userMessage("Optimise the grid"),
         assistantMessage({
           status: "interrupted",
-          parts: { version: 1, parts: [{ type: "text", text: "Working on it" }] },
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "Working on it" }],
+          },
         }),
       ],
     })
@@ -150,7 +181,10 @@ describe("ChatPane persisted turn states", () => {
         userMessage("Go"),
         assistantMessage({
           status: "cancelled",
-          parts: { version: 1, parts: [{ type: "text", text: "Half an answer" }] },
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "Half an answer" }],
+          },
         }),
       ],
     })
@@ -169,7 +203,10 @@ describe("ChatPane persisted turn states", () => {
     act(() =>
       source().emit(
         settledFrame("m2", "cancelled", {
-          parts: { version: 1, parts: [{ type: "text", text: "Partial, saved" }] },
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "Partial, saved" }],
+          },
         }),
       ),
     )
@@ -186,7 +223,9 @@ describe("ChatPane persisted turn states", () => {
 
     act(() => {
       source().emit(
-        settledFrame("m2", "error", { failure: { kind: "timeout", message: "Turn timed out" } }),
+        settledFrame("m2", "error", {
+          failure: { kind: "timeout", message: "Turn timed out" },
+        }),
       )
     })
 
@@ -202,7 +241,11 @@ describe("ChatPane persisted turn states", () => {
     act(() => {
       source().emit(
         settledFrame("m2", "error", {
-          failure: { kind: "provider", message: "The model provider is unavailable.", status: 503 },
+          failure: {
+            kind: "provider",
+            message: "The model provider is unavailable.",
+            status: 503,
+          },
         }),
       )
     })
@@ -214,7 +257,11 @@ describe("ChatPane persisted turn states", () => {
 
   describe("a provider refusal of the model settings", () => {
     const REFUSAL = "status_code: 404, model_name: gpt-x, body: {'error': 'no such model'}"
-    const refusal = { kind: "provider" as const, message: REFUSAL, status: 404 }
+    const refusal = {
+      kind: "provider" as const,
+      message: REFUSAL,
+      status: 404,
+    }
 
     const failTurn = async (modelManagement?: "admin_page") => {
       setup({
@@ -230,7 +277,9 @@ describe("ChatPane persisted turn states", () => {
       await failTurn("admin_page")
 
       expect(screen.queryByRole("button", { name: /retry/i })).toBeNull()
-      const link = await screen.findByRole("link", { name: "Check model settings" })
+      const link = await screen.findByRole("link", {
+        name: "Check model settings",
+      })
       expect(link).toHaveAttribute("href", "/admin/models")
       expect(link.className).toContain("border")
       expect(link.className).not.toContain("underline")
@@ -272,7 +321,14 @@ describe("ChatPane turn controls", () => {
 
   it("adds the cached count to the token tooltip when tokens were reused", async () => {
     setup({
-      messages: [{ ...answered, input_tokens: 1200, output_tokens: 340, cache_read_tokens: 900 }],
+      messages: [
+        {
+          ...answered,
+          input_tokens: 1200,
+          output_tokens: 340,
+          cache_read_tokens: 900,
+        },
+      ],
     })
     await userEvent.hover(await screen.findByLabelText("Token usage"))
     expect(await screen.findByText("1k tokens (1k in / 340 out / 900 cached)")).toBeTruthy()
@@ -280,7 +336,14 @@ describe("ChatPane turn controls", () => {
 
   it("leaves the cached count out of the tooltip when nothing was cached", async () => {
     setup({
-      messages: [{ ...answered, input_tokens: 1200, output_tokens: 340, cache_read_tokens: 0 }],
+      messages: [
+        {
+          ...answered,
+          input_tokens: 1200,
+          output_tokens: 340,
+          cache_read_tokens: 0,
+        },
+      ],
     })
     await userEvent.hover(await screen.findByLabelText("Token usage"))
     expect(await screen.findByText("1k tokens (1k in / 340 out)")).toBeTruthy()
@@ -312,7 +375,11 @@ describe("ChatPane turn controls", () => {
     await screen.findByRole("button", { name: "Stop" })
     await screen.findByText("Tools used (1)")
     act(() =>
-      source().emit(settledFrame("m2", "cancelled", { parts: { version: 1, parts: [call] } })),
+      source().emit(
+        settledFrame("m2", "cancelled", {
+          parts: { version: 1, parts: [call] },
+        }),
+      ),
     )
 
     expect(await screen.findByText("Stopped")).toBeTruthy()
@@ -327,7 +394,10 @@ describe("ChatPane turn controls", () => {
       messages: [
         assistantMessage({
           status: "cancelled",
-          parts: { version: 1, parts: [{ type: "text", text: "Half an answer" }] },
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "Half an answer" }],
+          },
         }),
       ],
     })
@@ -335,5 +405,204 @@ describe("ChatPane turn controls", () => {
     expect(await screen.findByText("Half an answer")).toBeTruthy()
     await userEvent.click(screen.getByRole("button", { name: /copy/i }))
     expect(writeText).toHaveBeenCalledWith("Half an answer")
+  })
+})
+
+describe("ChatPane change card undo", () => {
+  const marked = () =>
+    useLayoutStore.getState().projects.p1.history.past.some((e) => e.kind === "turn")
+  const UNDO_PATH = (id: string) => `${MESSAGES_PATH}/${id}/undo`
+  const isUndo = (id: string) => (r: RecordedRequest) =>
+    r.method === "POST" && r.path === UNDO_PATH(id)
+  const card = (over: Partial<ChangeCardPart> = {}): ChangeCardPart => ({
+    type: "change-card",
+    files: [{ path: "config.yaml", status: "modified", additions: 1, deletions: 0 }],
+    from_tree: "aaa",
+    to_tree: "bbb",
+    restorable: true,
+    undoable: true,
+    opened: [],
+    runs: [],
+    reports: [],
+    study_steps: [],
+    live: false,
+    ...over,
+  })
+  beforeEach(() => http.route("/api/v1/projects/p1", PROJECT, 200))
+  const turn = (id: string, over: Partial<ChangeCardPart> = {}) =>
+    assistantMessage({ id, parts: { version: 1, parts: [card(over)] } })
+
+  it("offers Undo turn on the last reply only", async () => {
+    setup({
+      messages: [
+        userMessage("one", { id: "u1" }),
+        turn("a1"),
+        userMessage("two", { id: "u2" }),
+        turn("a2"),
+      ],
+    })
+
+    expect(await screen.findAllByTestId("change-card")).toHaveLength(2)
+    expect(screen.getAllByRole("button", { name: "Undo turn" })).toHaveLength(1)
+    const last = screen.getAllByTestId("change-card")[1]
+    expect(last.querySelector("button")).not.toBeNull()
+  })
+
+  const undone = {
+    undone: {
+      stopped_runs: [],
+      kept_runs: [],
+      kept_reports: [],
+      kept_files: [],
+      study_steps: [],
+      restored_files: 1,
+    },
+  }
+
+  /** A ledger whose turn a1 opened `tab` in group 0 beside `mate`. */
+  function turnOpenedBeside(tab: TabDescriptor, mate: TabDescriptor) {
+    localStorage.setItem(
+      TURNS_KEY,
+      JSON.stringify({
+        s1: {
+          a1: {
+            applied: 1,
+            opened: [{ ref: refOf(tab), group: 0, mates: [refOf(mate)], others: [] }],
+            closed: [],
+            activeBefore: [],
+            shownAfter: [],
+          },
+        },
+      }),
+    )
+  }
+
+  it("posts the undo and reverts the turn's tabs", async () => {
+    const A = { kind: "network", path: "a", projectId: "p1" } as const
+    const B = { kind: "network", path: "b", projectId: "p1" } as const
+    useLayoutStore.setState({ projects: {}, activeProjectId: "p1" })
+    useLayoutStore.getState().open(A)
+    useLayoutStore.getState().open(B)
+    turnOpenedBeside(B, A)
+    useLayoutStore.getState().markTurn("p1", { sessionId: "s1", messageId: "a1" })
+    http.route(UNDO_PATH("a1"), undone, 200)
+    setup({ messages: [userMessage("go", { id: "u1" }), turn("a1")] })
+
+    await userEvent.click(await screen.findByRole("button", { name: "Undo turn" }))
+
+    await waitFor(() => expect(http.requests.some(isUndo("a1"))).toBe(true))
+    const slice = () => useLayoutStore.getState().projects.p1
+    await waitFor(() => expect(marked()).toBe(false))
+    const tabs = slice().history.present.groups.flatMap((g) => g.tabs.map((t) => t.ref))
+    expect(tabs).toEqual([refOf(A)])
+  })
+
+  it("drops the mark and toasts when the server answers 409", async () => {
+    useLayoutStore.setState({ projects: {}, activeProjectId: "p1" })
+    useLayoutStore.getState().open({ kind: "network", path: "a", projectId: "p1" })
+    useLayoutStore.getState().markTurn("p1", { sessionId: "s1", messageId: "a1" })
+    http.route(UNDO_PATH("a1"), { detail: "not the last reply" }, 409)
+    setup({ messages: [userMessage("go", { id: "u1" }), turn("a1")] })
+
+    await userEvent.click(await screen.findByRole("button", { name: "Undo turn" }))
+
+    await waitFor(() => expect(toasts().length).toBeGreaterThan(0))
+    expect(marked()).toBe(false)
+  })
+
+  it("invalidates open report details when the undo succeeds", async () => {
+    useLayoutStore.setState({ projects: {}, activeProjectId: "p1" })
+    http.route(UNDO_PATH("a1"), undone, 200)
+    const { client } = setup({
+      messages: [userMessage("go", { id: "u1" }), turn("a1")],
+    })
+    const keys = recordInvalidations(client)
+
+    await userEvent.click(await screen.findByRole("button", { name: "Undo turn" }))
+
+    await waitFor(() => expect(keys).toContainEqual(["report"]))
+  })
+
+  it.each(["cancelled", "error", "interrupted"] as const)(
+    "offers Undo turn on a %s last reply",
+    async (status) => {
+      setup({
+        messages: [
+          userMessage("go", { id: "u1" }),
+          assistantMessage({
+            id: "a1",
+            status,
+            parts: { version: 1, parts: [card()] },
+          }),
+        ],
+      })
+
+      expect(await screen.findByRole("button", { name: "Undo turn" })).toBeTruthy()
+    },
+  )
+
+  it("reverts the layout of the project the turn belongs to after a project switch", async () => {
+    const A = { kind: "network", path: "a", projectId: "p1" } as const
+    const B = { kind: "network", path: "b", projectId: "p1" } as const
+    useLayoutStore.setState({ projects: {}, activeProjectId: "p1" })
+    useLayoutStore.getState().open(A)
+    useLayoutStore.getState().open(B)
+    turnOpenedBeside(B, A)
+    useLayoutStore.getState().markTurn("p1", { sessionId: "s1", messageId: "a1" })
+    http.route(
+      UNDO_PATH("a1"),
+      () => {
+        useLayoutStore.setState({ activeProjectId: "p2" })
+        return undone
+      },
+      200,
+    )
+    setup({ messages: [userMessage("go", { id: "u1" }), turn("a1")] })
+
+    await userEvent.click(await screen.findByRole("button", { name: "Undo turn" }))
+
+    await waitFor(() => expect(marked()).toBe(false))
+    const tabs = useLayoutStore
+      .getState()
+      .projects.p1.history.present.groups.flatMap((g) => g.tabs.map((t) => t.ref))
+    expect(tabs).toEqual([refOf(A)])
+  })
+
+  it("leaves the dirty tabs of the project switched to alone when the undo lands", async () => {
+    const A = { kind: "network", path: "a", projectId: "p1" } as const
+    const B = { kind: "network", path: "b", projectId: "p1" } as const
+    const R = { kind: "report", reportId: "r1", projectId: "p2" } as const
+    useLayoutStore.setState({ projects: {}, activeProjectId: "p1" })
+    useLayoutStore.getState().open(A)
+    useLayoutStore.getState().open(B)
+    turnOpenedBeside(B, A)
+    useLayoutStore.getState().markTurn("p1", { sessionId: "s1", messageId: "a1" })
+    useDialogStore.setState({ open: null })
+    let p2Before: unknown
+    http.route(
+      UNDO_PATH("a1"),
+      () => {
+        useLayoutStore.setState({ activeProjectId: "p2" })
+        useLayoutStore.getState().open(R)
+        useLayoutStore.getState().markDirty("p2", refOf(R))
+        p2Before = useLayoutStore.getState().projects.p2
+        return undone
+      },
+      200,
+    )
+    setup({ messages: [userMessage("go", { id: "u1" }), turn("a1")] })
+
+    await userEvent.click(await screen.findByRole("button", { name: "Undo turn" }))
+
+    await waitFor(() => expect(marked()).toBe(false))
+    expect(useDialogStore.getState().open).toBeNull()
+    expect(useLayoutStore.getState().projects.p2).toBe(p2Before)
+    expect(useLayoutStore.getState().projects.p2.dirty).toEqual({
+      "report:r1": true,
+    })
+    const tabs = useLayoutStore
+      .getState()
+      .projects.p1.history.present.groups.flatMap((g) => g.tabs.map((t) => t.ref))
+    expect(tabs).toEqual([refOf(A)])
   })
 })

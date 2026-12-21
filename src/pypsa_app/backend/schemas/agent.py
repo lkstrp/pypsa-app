@@ -81,13 +81,59 @@ class ChangedFileEntry(BaseModel):
     deletions: int | None
 
 
+class CardOpened(BaseModel):
+    """How many surfaces a turn opened in one stage slot."""
+
+    slot: Literal["main", "side"]
+    count: int
+
+
+class CardRun(BaseModel):
+    run_id: UUID
+    name: str
+
+
+class CardReport(BaseModel):
+    report_id: UUID
+    title: str
+    action: Literal["created", "edited"]
+
+
+class CardUndone(BaseModel):
+    """What undoing the turn did, kept on its card."""
+
+    stopped_runs: list[UUID] = []
+    kept_runs: list[UUID] = []
+    # Reports and workflow files changed since the turn, which undo leaves as they are.
+    kept_reports: list[UUID] = []
+    kept_files: list[str] = []
+    study_steps: list[str] = []
+    restored_files: int = 0
+
+
 class ChangeCardPart(BaseModel):
-    """The files a turn changed in the workflow tree, with the two tree SHAs."""
+    """What a turn changed: workflow files, surfaces, runs, reports, study steps.
+
+    Live while the turn runs, final once it settles. The tree SHAs are null for
+    a turn without workdir changes. ``restorable`` is true only when
+    ``from_tree`` is the snapshot taken as the turn started: any older base
+    also holds edits that are not the turn's, so Undo leaves the files.
+    ``undoable`` is true on a settled turn's own card, never on a live one or
+    on the copy a fork carries, whose row has no record to undo.
+    """
 
     type: Literal["change-card"]
     files: list[ChangedFileEntry]
-    from_tree: str
-    to_tree: str
+    from_tree: str | None = None
+    to_tree: str | None = None
+    restorable: bool = False
+    opened: list[CardOpened] = []
+    runs: list[CardRun] = []
+    reports: list[CardReport] = []
+    study_steps: list[str] = []
+    live: bool = False
+    undoable: bool = False
+    undone: CardUndone | None = None
 
 
 class ChartPart(BaseModel):
@@ -515,6 +561,10 @@ class AgentMessageCreate(BaseModel):
 
 class TurnStartedResponse(BaseModel):
     message_id: UUID
+
+
+class TurnUndoResponse(BaseModel):
+    undone: CardUndone
 
 
 class AgentCancelResponse(BaseModel):

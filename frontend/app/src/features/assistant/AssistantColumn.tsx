@@ -1,5 +1,6 @@
 /** The assistant column of a project workspace, scoped to that project's sessions. */
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "react-router"
 import {
   ChevronDown,
@@ -23,7 +24,8 @@ import { QueryBoundary } from "@/components/QueryBoundary"
 import { IconButton } from "@/components/icon-button"
 import { RenameInput } from "@/components/rename-input"
 import { revealChartRef } from "@/features/boards"
-import { layoutCallbacks, useChatOnly, useLayoutStore } from "@/workspace"
+import { layoutCallbacks, setTurnUndoer, useChatOnly, useLayoutStore } from "@/workspace"
+import { undoTurn } from "./undo-turn"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { useDocumentTitle } from "@/lib/document-title"
 import { ChatHistoryPopover, type ChatHistorySession } from "./ChatHistoryPopover"
@@ -141,6 +143,12 @@ function HeaderActions({
 /** Boundary around the column's reads, so a missing session never reaches the workspace boundary that removes the project. */
 function ProjectColumn({ projectId }: { projectId: string }) {
   const choice = useActiveSessions((s) => s.activeSessions[projectId])
+  // Above the boundary, so a caught error never unregisters the undo shortcut's turn undoer.
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    setTurnUndoer((turn) => undoTurn(queryClient, turn))
+    return () => setTurnUndoer(null)
+  }, [queryClient])
   return (
     <div className="flex h-full min-h-0 flex-col text-ground-foreground">
       <QueryBoundary

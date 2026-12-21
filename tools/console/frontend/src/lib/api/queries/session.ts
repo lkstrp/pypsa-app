@@ -44,8 +44,9 @@ export interface ChangedFileEntry {
 export interface ChangeCardPart {
   type: "change-card"
   files: ChangedFileEntry[]
-  from_tree: string
-  to_tree: string
+  /** Absent or null on a card that changed no workflow files. */
+  from_tree?: string | null
+  to_tree?: string | null
 }
 
 /** An inline chart a turn made: the console names it, the app draws it. */

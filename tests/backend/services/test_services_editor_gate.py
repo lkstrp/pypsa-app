@@ -56,7 +56,9 @@ from pypsa_app.backend.services.assistant import (
     monitors,
     stage,
     turn_actions,
+    turn_changes,
     turn_open,
+    turn_undo,
     versions,
 )
 from pypsa_app.backend.services.assistant import files as agent_files
@@ -374,6 +376,10 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         ),
         EDITOR,
     ),
+    "turn_undo.undo_turn": (
+        lambda s, a: turn_undo.undo_turn(s.db, a, s.session.id, _id()),
+        EDITOR,
+    ),
     "turn_actions.edit_report_action": (
         lambda s, a: turn_actions.edit_report_action(
             s.db, a, s.report.slug, None, "", "x"
@@ -520,6 +526,9 @@ READS: dict[str, Call] = {
         s.session.id,
         s.report.id,
         ReportChartRef(surface="report", report=s.report.slug, chart=1),
+    ),
+    "turn_changes.live_card": lambda s, a: turn_changes.live_card(
+        s.db, a, turn_changes.TurnChanges()
     ),
     "stage.resolve_surface": lambda s, a: stage.resolve_surface(
         s.db, a, f"report:{s.report.slug}"

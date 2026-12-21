@@ -99,6 +99,8 @@ async def test_submit_bundle_halts_the_turn_on_the_monitor(
     assert submit.args[2].id == session.id
     assert result == SUCCESS.model_dump(mode="json")
     assert deps.halt == "run bundle-o1"
+    # Noted on the turn, so undoing it stops the run.
+    assert deps.turn_changes.to_record()["runs"] == [str(RUN_ID)]
 
 
 async def test_submit_bundle_passes_the_named_backend(

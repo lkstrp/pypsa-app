@@ -92,6 +92,8 @@ async def create_report(ctx: RunContext[TurnDeps], name: str) -> dict[str, Any]:
         )
     except CallError as e:
         return await calls.error_result(deps, e)
+    deps.turn_changes.note_report_created(created.report_id)
+    deps.turn_changes.note_report_written(created.report_id, "")
     return created.model_dump(mode="json")
 
 
@@ -177,6 +179,8 @@ async def save_report(
         return await _refusal_result(deps, e)
     except CallError as e:
         return await calls.error_result(deps, e)
+    deps.turn_changes.note_report_edited(saved.report_id, saved.previous_markdown)
+    deps.turn_changes.note_report_written(saved.report_id, markdown)
     return saved.model_dump(mode="json")
 
 
@@ -226,4 +230,6 @@ async def edit_report(
         return await _refusal_result(deps, e)
     except CallError as e:
         return await calls.error_result(deps, e)
+    deps.turn_changes.note_report_edited(edited.report_id, edited.previous_markdown)
+    deps.turn_changes.note_report_written(edited.report_id, edited.markdown)
     return edited.model_dump(mode="json")

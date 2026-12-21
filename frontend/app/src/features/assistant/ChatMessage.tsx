@@ -126,6 +126,8 @@ export const ChatMessage = memo(function ChatMessage({
               key={i}
               part={part}
               messageId={view.id}
+              sessionId={view.sessionId}
+              canUndo={isLast === true && view.status !== "streaming"}
               hideTrailing={view.status === "streaming" && i === lastTextIndex}
             />
           )
@@ -394,10 +396,15 @@ function TurnActions({
 function PartView({
   part,
   messageId,
+  sessionId,
+  canUndo,
   hideTrailing,
 }: {
   part: Exclude<MessagePart, { type: "tool-call" }>
   messageId: string
+  sessionId: string
+  /** Whether this is the session's last, settled reply, the only one an undo applies to. */
+  canUndo: boolean
   /** While the turn is still streaming, hides a trailing fragment of the last text part
    * that could still turn into a reference chip once more tokens arrive. */
   hideTrailing?: boolean
@@ -408,7 +415,7 @@ function PartView({
     case "change-card":
       return (
         <div className="my-2">
-          <ChangeCard part={part} />
+          <ChangeCard part={part} turn={{ sessionId, messageId }} canUndo={canUndo && !part.live} />
         </div>
       )
     case "report-ref":

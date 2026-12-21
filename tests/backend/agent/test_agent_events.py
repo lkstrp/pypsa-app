@@ -2,14 +2,17 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
-from pydantic_ai import Agent
+from pydantic_ai import Agent, RunContext
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset
+from sqlalchemy.orm import Session
 
 from pypsa_app.backend.agent import effects
+from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.effects import Effects
 from pypsa_app.backend.agent.events import (
     Tag,
@@ -17,14 +20,21 @@ from pypsa_app.backend.agent.events import (
     TreeBudgetExceeded,
     stream_nodes,
 )
-from pypsa_app.backend.schemas.agent import ToolCallPart
+from pypsa_app.backend.schemas.agent import ChangeCardPart, ToolCallPart
+from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.assistant.turn_sink import (
+    ChangesRecorded,
     NewPart,
     TextDelta,
     ToolResult,
     TurnSignal,
 )
+from tests.support.agent import bare_deps, deps_for
 from tests.support.agent_llm import patch_build_model
+from tests.support.agent_monitors import add_run
+from tests.support.git import clone_seeded
+from tests.support.settings import settings_override
+from tests.support.users import add_project, admin_user
 
 
 def _model(tool: str = "write_file") -> FunctionModel:
@@ -40,20 +50,22 @@ def _model(tool: str = "write_file") -> FunctionModel:
     return FunctionModel(stream_function=stream)
 
 
-def _agent() -> Agent[None, str]:
-    toolset: FunctionToolset[None] = FunctionToolset(id="t")
+def _agent() -> Agent[TurnDeps, str]:
+    toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="t")
 
     @effects.tool(toolset, touches=frozenset({"workdir"}))
     def write_file(x: int) -> str:
         return "pong"
 
-    child: Agent[None, str] = Agent(_model(), toolsets=[toolset])
+    child: Agent[TurnDeps, str] = Agent(
+        _model(), toolsets=[toolset], deps_type=TurnDeps
+    )
 
     return child
 
 
 async def _events(tag: Tag | None) -> list[TurnSignal]:
-    async with _agent().iter("hi") as run:
+    async with _agent().iter("hi", deps=bare_deps()) as run:
         return [e async for e in stream_nodes(run, budget=TreeBudget(10), tag=tag)]
 
 
@@ -72,9 +84,9 @@ async def test_untagged_stream_carries_text_and_tool_events() -> None:
 
 
 async def test_an_unknown_tool_yields_a_result_with_no_effects() -> None:
-    agent: Agent[None, str] = Agent(_model("nope"))
+    agent: Agent[TurnDeps, str] = Agent(_model("nope"), deps_type=TurnDeps)
 
-    async with agent.iter("hi") as run:
+    async with agent.iter("hi", deps=bare_deps()) as run:
         events = [e async for e in stream_nodes(run, budget=TreeBudget(10), tag=None)]
 
     results = [e for e in events if isinstance(e, ToolResult)]
@@ -93,7 +105,7 @@ async def test_tagged_stream_drops_text_and_tags_tool_call_parts() -> None:
 
 
 async def test_budget_spends_per_model_request() -> None:
-    async with _agent().iter("hi") as run:
+    async with _agent().iter("hi", deps=bare_deps()) as run:
         with pytest.raises(TreeBudgetExceeded, match="Request budget of 1"):
             async for _ in stream_nodes(run, budget=TreeBudget(1)):
                 pass
@@ -104,15 +116,15 @@ async def test_closing_the_event_stream_cancels_a_running_tool(
 ) -> None:
     from pypsa_app.backend.agent.runner import runner_for, turn_events
     from pypsa_app.backend.schemas.turn import ModelConfig
-    from tests.support.agent import bare_deps, make_turn
+    from tests.support.agent import make_turn
 
     started = asyncio.Event()
     cancelled: list[bool] = []
     blocker = asyncio.Event()
 
-    child: Agent[None, str] = Agent(_model())
+    toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="t")
 
-    @child.tool_plain
+    @effects.tool(toolset, touches=frozenset({"workdir"}))
     async def write_file(x: int) -> str:
         started.set()
         try:
@@ -122,6 +134,9 @@ async def test_closing_the_event_stream_cancels_a_running_tool(
             raise
         return "pong"
 
+    child: Agent[TurnDeps, str] = Agent(
+        _model(), toolsets=[toolset], deps_type=TurnDeps
+    )
     monkeypatch.setitem(runner_for("chat").agents, "chat", child)
     patch_build_model(monkeypatch, _model())
     request = make_turn(model=ModelConfig(model="x", api_key="k", base_url="http://x/"))
@@ -149,3 +164,105 @@ def test_ref_part_for_reports_and_refusals() -> None:
     assert ref_parts(chip, {"error": "conflict", "status": 409}) == []
     assert ref_parts(chip, {"error": "invalid", "status": 422}) == []
     assert ref_parts(None, {"report_id": str(report_id), "name": "R"}) == []
+
+
+async def test_a_study_tool_is_recorded_by_name_after_its_result(
+    engine_db: Session,
+) -> None:
+    toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="t")
+
+    @effects.tool(toolset, touches=frozenset({"study"}))
+    def study_specs(ctx: RunContext[TurnDeps], x: int) -> str:
+        return "pong"
+
+    agent: Agent[TurnDeps, str] = Agent(
+        _model("study_specs"), toolsets=[toolset], deps_type=TurnDeps
+    )
+
+    async with agent.iter("hi", deps=bare_deps()) as run:
+        events = [e async for e in stream_nodes(run, budget=TreeBudget(10))]
+
+    kinds = [type(e) for e in events if isinstance(e, ToolResult | ChangesRecorded)]
+    assert kinds == [ToolResult, ChangesRecorded]
+    (recorded,) = [e for e in events if isinstance(e, ChangesRecorded)]
+    assert recorded.record["study_steps"] == ["study_specs"]
+
+
+async def test_a_change_a_tool_noted_is_streamed_once(engine_db: Session) -> None:
+    user = admin_user(engine_db)
+    project = add_project(engine_db, user)
+    run = add_run(engine_db, project=project, configfile="cfg.yaml")
+    run_id = run.id
+    toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="t")
+
+    @effects.tool(toolset, touches=frozenset({"runs"}))
+    def run_config(ctx: RunContext[TurnDeps], x: int) -> str:
+        ctx.deps.turn_changes.note_run(run_id)
+        return "pong"
+
+    agent: Agent[TurnDeps, str] = Agent(
+        _model("run_config"), toolsets=[toolset], deps_type=TurnDeps
+    )
+
+    deps = deps_for(engine_db, user=user, project_row=project)
+    async with agent.iter("hi", deps=deps) as run:
+        events = [e async for e in stream_nodes(run, budget=TreeBudget(10))]
+
+    recorded = [e for e in events if isinstance(e, ChangesRecorded)]
+    assert [r.record["runs"] for r in recorded] == [[str(run_id)]]
+    (card_part,) = [
+        e.part
+        for e in events
+        if isinstance(e, NewPart) and isinstance(e.part, ChangeCardPart)
+    ]
+    assert card_part.live is True
+    assert [(r.run_id, r.name) for r in card_part.runs] == [(run_id, "cfg.yaml")]
+    assert events.index(recorded[0]) < events.index(NewPart(card_part))
+
+
+async def test_a_workdir_tool_records_the_paths_it_changed_and_no_others(
+    engine_db: Session, tmp_path: Path
+) -> None:
+    settings_override(mode="server", app={"projects_root": str(tmp_path / "projects")})
+    user = admin_user(engine_db)
+    project = add_project(engine_db, user)
+    project.workflow_sha = "a" * 40
+    engine_db.commit()
+    wd = clone_seeded(
+        project, tmp_path, {"config.yaml": "scenario: base\n", "notes.md": "mine\n"}
+    )
+    toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="t")
+
+    @effects.tool(toolset, touches=frozenset({"workdir"}))
+    def write_file(x: int) -> str:
+        (wd / "config.yaml").write_text("scenario: agent\n")
+        return "pong"
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        if len(messages) == 1:
+            yield {0: DeltaToolCall(name="write_file", json_args='{"x": 1}')}
+        else:
+            # Another writer edits while the model thinks, between the tool calls.
+            (wd / "notes.md").write_text("user edit\n")
+            yield "done"
+
+    agent: Agent[TurnDeps, str] = Agent(
+        FunctionModel(stream_function=stream), toolsets=[toolset], deps_type=TurnDeps
+    )
+    deps = deps_for(
+        engine_db,
+        user=user,
+        project_row=project,
+        project=ProjectDirInfo(
+            project_id=str(project.id), workdir="", workflow_url="https://x/wf"
+        ),
+    )
+
+    async with agent.iter("hi", deps=deps) as run:
+        events = [e async for e in stream_nodes(run, budget=TreeBudget(10))]
+
+    assert deps.turn_changes.paths == {"config.yaml"}
+    recorded = [e.record for e in events if isinstance(e, ChangesRecorded)]
+    assert [r["paths"] for r in recorded] == [["config.yaml"]]

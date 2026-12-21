@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 
-from pypsa_app.backend.errors import ConflictError, PublishPendingError
+from pypsa_app.backend.errors import ConflictError, ErrorCode, PublishPendingError
 from pypsa_app.backend.models import Run, RunStatus
 from pypsa_app.backend.settings import settings
 
@@ -31,6 +31,8 @@ def run_label(run: Run) -> str:
 
 class RunInProgressError(ConflictError):
     """A workdir write was refused while a run is live on the project."""
+
+    code = ErrorCode.RUN_IN_PROGRESS
 
     def __init__(self, run: Run) -> None:
         self.run_id = run.id

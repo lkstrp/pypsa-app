@@ -302,14 +302,15 @@ def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurfac
     return surface, f"{kind} {name}" if name else _short(surface)
 
 
-_WHEN = "applies when the reply ends"
+_WHEN = "applies as the call ends"
 
 
 class StagePlan:
     """The groups the assistant is building over a turn, seeded from the user's.
 
-    Positions are 1-based, left to right. `adds` lists what the turn opened, so
-    the browser can apply it without replacing the user's layout.
+    Positions are 1-based, left to right. `adds` lists what the turn placed, so
+    the browser can apply it without replacing the user's layout, and `opened`
+    the adds that put a new tab on the stage rather than bringing one forward.
     """
 
     def __init__(self, stage: StageNode | None) -> None:
@@ -322,6 +323,7 @@ class StagePlan:
             self.sizes.append(size)
         self.pinned = {(t.kind, t.id) for g, _ in seeded for t in g.tabs if t.pinned}
         self.adds: list[LayoutAdd] = []
+        self.opened: list[LayoutAdd] = []
         self.lines: list[str] = []
 
     def main(self) -> LayoutPane | None:
@@ -357,6 +359,7 @@ class StagePlan:
             self.groups.append(first)
             self.sizes.append(FULL)
             self.adds.append(LayoutAdd(surface=surface, slot="main", anchor=None))
+            self.opened.append(self.adds[-1])
             self.lines.append(f"Requested {name} on the empty stage, {_WHEN}.")
             return
         target, note = self.main(), ""
@@ -367,6 +370,7 @@ class StagePlan:
                 slot, note = "main", "There is no side group. "
         assert target is not None  # noqa: S101 - the stage has a group
         self._record(surface, slot, target)
+        self.opened.append(self.adds[-1])
         target.tabs.append(surface)
         target.active = len(target.tabs) - 1
         self.lines.append(

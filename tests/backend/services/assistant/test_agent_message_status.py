@@ -10,6 +10,11 @@ from pypsa_app.backend.models import (
     MessageStatus,
     Project,
 )
+from pypsa_app.backend.schemas.agent import (
+    AgentMessageParts,
+    ChangeCardPart,
+    TextPart,
+)
 from pypsa_app.backend.services.assistant.status import settle_message
 from tests.support.users import add_project, add_user
 
@@ -88,3 +93,27 @@ def test_settle_message_wins_from_queued(engine_db: Session) -> None:
     message = _message(engine_db, MessageStatus.QUEUED)
 
     assert settle_message(engine_db, message.id, MessageStatus.ERROR) is True
+
+
+@pytest.mark.parametrize("to", [MessageStatus.INTERRUPTED, MessageStatus.CANCELLED])
+def test_settle_message_clears_live_on_a_stored_change_card(
+    engine_db: Session, to: MessageStatus
+) -> None:
+    message = _message(engine_db, MessageStatus.STREAMING)
+    message.parts = AgentMessageParts(
+        parts=[
+            TextPart(type="text", text="hi"),
+            ChangeCardPart(type="change-card", files=[], live=True),
+        ]
+    ).model_dump(mode="json")
+    engine_db.commit()
+
+    assert settle_message(engine_db, message.id, to) is True
+    engine_db.commit()
+
+    engine_db.refresh(message)
+    settled = AgentMessageParts.model_validate(message.parts)
+    assert settled.parts[0] == TextPart(type="text", text="hi")
+    card = settled.parts[1]
+    assert isinstance(card, ChangeCardPart)
+    assert (card.live, card.undoable) == (False, True)

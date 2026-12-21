@@ -239,7 +239,7 @@ def test_every_survivor_has_a_string_detail() -> None:
     for exc in survivors:
         assert isinstance(exc.body()["detail"], str)
         assert str(exc) == exc.detail
-    assert "code" not in survivors[2].body()
+    assert survivors[2].body()["code"] == "run_in_progress"
     assert survivors[3].body() == {
         "detail": "The report changed since you opened it.",
         "code": "report_conflict",
@@ -264,6 +264,8 @@ def test_the_error_code_has_exactly_the_nine_members() -> None:
         "BLOB_GONE",
         "BLOB_CORRUPT",
         "RUN_VERSION_GONE",
+        "RUN_IN_PROGRESS",
+        "TURN_RUNNING",
         "EMAIL_UNVERIFIED",
         "VERIFICATION_TOKEN_INVALID",
         "SIGNUP_CONFLICT",
@@ -321,6 +323,7 @@ def test_the_error_class_tree_is_the_ten_kinds_plus_the_survivors() -> None:
         "WorkflowReadyError",
         "WorkflowNotReadyError",
         "RunInProgressError",
+        "TurnRunningError",
         "ReportConflictError",
         "MapConflictError",
         "AccountPendingError",

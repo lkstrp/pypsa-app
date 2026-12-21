@@ -184,6 +184,16 @@ describe("Report page", () => {
     expect(screen.queryByRole("link", { name: /open session/i })).not.toBeInTheDocument()
   })
 
+  it("renders a change card that changed no files, with no trees", async () => {
+    const card = { type: "change-card", files: [], from_tree: null, to_tree: null }
+    http.route("/api/inbox/f1", {
+      ...DETAIL,
+      diagnostics: { snapshot: { messages: [{ ...SNAPSHOT_MESSAGE, parts: [card] }] } },
+    })
+    renderAt("/inbox/f1")
+    expect(await screen.findByText("0 files")).toBeInTheDocument()
+  })
+
   it("falls back to JSON when the snapshot is not a message list", async () => {
     http.route("/api/inbox/f1", { ...DETAIL, diagnostics: { snapshot: { messages: "nope", other: 1 } } })
     renderAt("/inbox/f1")

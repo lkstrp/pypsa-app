@@ -21,8 +21,10 @@ function PartView({ part }: { part: MessagePart }) {
     case "change-card":
       return (
         <p className="text-xs text-muted-foreground">
-          {part.files.length} file{part.files.length === 1 ? "" : "s"}, {shortSha(part.from_tree)} →{" "}
-          {shortSha(part.to_tree)}
+          {part.files.length} file{part.files.length === 1 ? "" : "s"}
+          {part.from_tree && part.to_tree
+            ? `, ${shortSha(part.from_tree)} → ${shortSha(part.to_tree)}`
+            : ""}
         </p>
       )
     case "chart":

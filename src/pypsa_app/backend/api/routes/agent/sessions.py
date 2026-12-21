@@ -34,6 +34,7 @@ from pypsa_app.backend.schemas.agent import (
     SessionStudyResponse,
     TopicTile,
     TurnStartedResponse,
+    TurnUndoResponse,
 )
 from pypsa_app.backend.schemas.agent_fork import (
     AgentSessionForkCreate,
@@ -68,6 +69,7 @@ from pypsa_app.backend.services.assistant.turn_open import (
     start_interactive_turn,
     start_regenerate_turn,
 )
+from pypsa_app.backend.services.assistant.turn_undo import undo_turn
 from pypsa_app.backend.services.assistant.versions import (
     set_active_version,
 )
@@ -220,6 +222,20 @@ async def regenerate_message(
     )
     await announce_messages(log, [message_id, started.message_id])
     return started
+
+
+@router.post("/sessions/{session_id}/messages/{message_id}/undo")
+async def undo_message(
+    session_id: uuid.UUID,
+    message_id: uuid.UUID,
+    db: Annotated[Session, Depends(get_db)],
+    auth: Annotated[Authorized[AgentSession], Depends(require_editable_session)],
+    log: Annotated[SessionLog, Depends(get_session_log)],
+) -> TurnUndoResponse:
+    """Undo the last reply's changes, once: 409 for any other turn or a repeat."""
+    result = await run_in_threadpool(undo_turn, db, auth.access, session_id, message_id)
+    await announce_messages(log, [message_id])
+    return result
 
 
 @router.put(

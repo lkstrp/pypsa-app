@@ -140,6 +140,7 @@ async def test_run_config_dispatches_and_returns_reference(
         "monitor_id": str(MONITOR_ID),
     }
     assert deps.halt == "run run-x"
+    assert deps.turn_changes.to_record()["runs"] == [run_id]
 
 
 async def test_run_config_surfaces_an_unexpected_exception(

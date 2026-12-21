@@ -23,6 +23,7 @@ from pypsa_app.backend.schemas.turn import (
     ProjectDirInfo,
 )
 from pypsa_app.backend.services.assistant.stage import StagePlan
+from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.assistant.turn_sink import TurnSignal
 from runner.calls import EnvSurface, Executor
 
@@ -71,6 +72,8 @@ class TurnDeps:
     stage: StageNode | None = None
     # The layout the stage tools build over the turn, made on their first call.
     stage_plan: StagePlan | None = None
+    # What the turn changed, shared with its side branches, streamed to the row.
+    turn_changes: TurnChanges = field(default_factory=TurnChanges)
     run_reads: set[str] = field(default_factory=set)
     events: asyncio.Queue[TurnSignal | StreamEnd] = field(default_factory=asyncio.Queue)
     budget: TreeBudget = field(default_factory=lambda: TreeBudget(TREE_REQUEST_BUDGET))

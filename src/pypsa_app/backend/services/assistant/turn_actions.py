@@ -163,6 +163,7 @@ def save_report_action(
     current report.
     """
     report = target_report(db, access, slug, focused)
+    previous = report.markdown
     saved = document.save_report(
         db, access, report, expected=expected, name=None, markdown=markdown
     )
@@ -170,7 +171,7 @@ def save_report_action(
         "Agent report saved",
         extra={"report_id": str(saved.id), "created_by": access.user.username},
     )
-    return AgentReportSaved.from_report(saved)
+    return AgentReportSaved.from_report(saved, previous)
 
 
 def edit_report_action(
@@ -183,12 +184,12 @@ def edit_report_action(
 ) -> AgentReportResponse:
     """Replace one unique snippet of the addressed report, no token needed."""
     report = target_report(db, access, slug, focused)
-    edited = document.edit_report(db, access, report, old, new)
+    edited, previous = document.edit_report(db, access, report, old, new)
     logger.info(
         "Agent report edited",
         extra={"report_id": str(edited.id), "created_by": access.user.username},
     )
-    return AgentReportResponse.from_report(edited)
+    return AgentReportResponse.from_report(edited, previous)
 
 
 async def start_session_run(
