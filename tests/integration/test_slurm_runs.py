@@ -32,7 +32,6 @@ from tests.integration.helpers import (
     run_turn,
     service_shell,
     submit_run,
-    tool_result,
 )
 from tests.support.waiting import wait_for
 
@@ -336,12 +335,17 @@ def test_a_chat_dispatched_run_naming_slurm_completes_on_it(
     )
     assert turn.status == "complete", turn
     assert [c["name"] for c in turn.tool_calls] == ["run_config"], turn.tool_calls
-    result = tool_result(turn)
-    assert "run_id" in result, result
+    # run_config halts on its run: the turn ends on the notice, not an echo.
+    assert turn.text.startswith("Waiting on "), turn.text
+    listed = api.get("/api/v1/runs/", params={"limit": 500})
+    assert listed.status_code == 200, listed.text
+    (run_id,) = [
+        run["id"] for run in listed.json()["data"] if run["project_id"] == project["id"]
+    ]
 
-    status = poll_run(api, result["run_id"], until=TERMINAL, timeout=RUN_TIMEOUT)
+    status = poll_run(api, run_id, until=TERMINAL, timeout=RUN_TIMEOUT)
     assert status == "COMPLETED", status
-    run = api.get(f"/api/v1/runs/{result['run_id']}")
+    run = api.get(f"/api/v1/runs/{run_id}")
     assert run.status_code == 200, run.text
     assert run.json()["backend"]["id"] == slurm_backend_id, run.json()
 
