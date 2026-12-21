@@ -28,14 +28,20 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.scale
 
 # Seconds per metric: the default, and a looser budget for the composites that
-# run several grouped scans and join them.
+# run several grouped scans and join them. Re-recorded budgets follow
+# docs/dev/testing.md (`max(0.02, 3 x t)` on the M1 Pro).
 DEFAULT_BUDGET_SECONDS = 10.0
 SCALE_BUDGET_SECONDS: dict[str, float] = {
     "system_cost": 20.0,
     "capacity_factor": 20.0,
-    "market_value": 20.0,
-    "prices": 20.0,
+    "market_value": 54.0,
+    "prices": 40.0,
     "revenue": 20.0,
+    "curtailment": 20.0,
+    "energy_balance": 35.0,
+    "opex": 35.0,
+    "supply": 41.0,
+    "withdrawal": 76.0,
 }
 
 # Metrics the engine refuses at defaults on this record, as pypsa does: its

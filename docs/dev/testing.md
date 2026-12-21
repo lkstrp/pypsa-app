@@ -55,7 +55,7 @@ and the digest and be bumped within 30 days; a pin that has to last longer shoul
 
 ## Sharding
 
-The PR tier targets about 15 minutes wall across four shards; a test over about 30 s on its own
+The PR tier targets about 15 minutes wall across five shards; a test over about 30 s on its own
 carries `slow`. `PYPSA_APP_TEST_SHARD=i/n` reproduces shard `i` of `n` of the PR run locally.
 
 ## KVM
@@ -161,6 +161,11 @@ Budgets are never lowered, with one exception (#1560): the first datarecord pin 
 cold-open time re-records `open.first_views.small` and `open.first_views.scale` downwards on the
 Apple M1 Pro, under the usual `max(0.02, 3 x p95)` rule in `budgets.py`, because those budgets
 include datarecord's owner-map fold on the first attribute read, about 0.3 s on a cold small open.
+
+The Scale suite (`make test-scale`, `tests/recordstats/test_scale.py`) follows the same rule from now
+on. A re-recorded metric budget is `max(0.02, 3 x t)`, t being the higher of two runs on the M1 Pro
+of the time the test asserts on (the fastest of its repeats, the `seconds` junit property). Only
+budgets over in the nightly get re-recorded.
 
 ## Redundancy
 
