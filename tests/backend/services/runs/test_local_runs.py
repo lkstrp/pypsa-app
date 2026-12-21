@@ -135,6 +135,19 @@ def _terminal_row(run_id: uuid.UUID) -> Run:
         return row
 
 
+def _submit_and_settle(
+    app: FastAPI, db: Session, project: Project, **body: object
+) -> tuple[str, Run]:
+    """POST a run for ``project`` on the local backend, execute it and read it back."""
+    add_local_backend(app, db)
+    res = TestClient(app).post(
+        f"{API}/", headers=JSON, json={"project_id": str(project.id), **body}
+    )
+    assert res.status_code == 201, res.text
+    run_id = res.json()["id"]
+    return run_id, _settled_row(uuid.UUID(run_id))
+
+
 def test_local_run_completes_end_to_end_through_the_api(
     app: FastAPI,
     db: Session,
@@ -156,14 +169,8 @@ def test_local_run_completes_end_to_end_through_the_api(
     )
     project = _project(db, workflow_url=str(origin_repo))
     _materialize_clone(project, origin_repo)
-    add_local_backend(app, db)
-    client = TestClient(app)
-
-    res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})
-    assert res.status_code == 201, res.text
-    run_id = uuid.UUID(res.json()["id"])
-
-    row = _settled_row(run_id)
+    run_id, row = _submit_and_settle(app, db, project)
+    run_id = uuid.UUID(run_id)
     assert row.status is RunStatus.COMPLETED
     assert row.exit_code == 0
     assert row.git_sha == _head_sha(origin_repo)
@@ -199,13 +206,7 @@ def test_local_run_env_drops_settings_secrets_and_keeps_proxies(
     )
     project = _project(db, workflow_url=str(origin_repo))
     _materialize_clone(project, origin_repo)
-    add_local_backend(app, db)
-    client = TestClient(app)
-
-    res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})
-    assert res.status_code == 201, res.text
-
-    row = _settled_row(uuid.UUID(res.json()["id"]))
+    _, row = _submit_and_settle(app, db, project)
     assert row.status is RunStatus.COMPLETED
     lines = argv_log.read_text().splitlines()
     assert "PYPSA_APP_AGENT_LLM_API_KEY=" in lines
@@ -230,22 +231,11 @@ def test_local_run_gets_cache_flags_and_env_before_configfile(
     configfile = project_dir(project) / "config" / "test.yaml"
     configfile.parent.mkdir()
     configfile.write_text("x: 1\n")
-    add_local_backend(app, db)
-    client = TestClient(app)
-
-    res = client.post(
-        f"{API}/",
-        headers=JSON,
-        json={"project_id": str(project.id), "configfile": "config/test.yaml"},
-    )
-    assert res.status_code == 201, res.text
-
-    row = _settled_row(uuid.UUID(res.json()["id"]))
+    job_id, row = _submit_and_settle(app, db, project, configfile="config/test.yaml")
     assert row.status is RunStatus.COMPLETED
 
     argv = argv_log.read_text().splitlines()
     site_tier = tier_root(str(store_dir()))
-    job_id = res.json()["id"]
     # The wrapper's own `--unlock` invocation runs first and logs its own
     # argv (just `--unlock --configfile ...`, no cache flags), so the main
     # invocation's `--configfile` is only ever found from `cache_index` on.
@@ -277,13 +267,7 @@ def test_registered_project_run_shares_the_app_wide_cache(
     argv_log = tmp_path / "argv.log"
     write_fake_pixi(pixi_bin, argv_log=argv_log)
     project = _project(db, path=str(origin_repo))
-    add_local_backend(app, db)
-    client = TestClient(app)
-
-    res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})
-    assert res.status_code == 201, res.text
-
-    row = _settled_row(uuid.UUID(res.json()["id"]))
+    _, row = _submit_and_settle(app, db, project)
     assert row.status is RunStatus.COMPLETED
 
     argv = argv_log.read_text().splitlines()
@@ -303,18 +287,12 @@ def test_local_run_with_an_upstream_gets_its_host_and_no_token(
     argv_log = tmp_path / "argv.log"
     write_fake_pixi(pixi_bin, argv_log=argv_log)
     project = _project(db, path=str(origin_repo))
-    add_local_backend(app, db)
-    client = TestClient(app)
-
-    res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})
-    assert res.status_code == 201, res.text
-
-    row = _settled_row(uuid.UUID(res.json()["id"]))
+    run_id, row = _submit_and_settle(app, db, project)
     assert row.status is RunStatus.COMPLETED
     assert row.store_token_hash is None
     argv = argv_log.read_text().splitlines()
     assert argv[-1] == "SNAKEMAKE_OUTPUT_CACHE=pypsa-app://hosted.example:8443"
-    token_file = Path(origin_repo) / ".pypsa-app" / "runs" / res.json()["id"]
+    token_file = Path(origin_repo) / ".pypsa-app" / "runs" / run_id
     assert not (token_file / "store-token").exists()
 
 
@@ -361,14 +339,7 @@ def test_registered_project_runs_in_place_and_leaves_workflow_sha_untouched(
     (``workflow_sha``) never does."""
     write_fake_pixi(pixi_bin)
     project = _project(db, path=str(origin_repo), workflow_sha="pinned")
-    add_local_backend(app, db)
-    client = TestClient(app)
-
-    res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})
-    assert res.status_code == 201, res.text
-    run_id = uuid.UUID(res.json()["id"])
-
-    row = _settled_row(run_id)
+    _, row = _submit_and_settle(app, db, project)
     assert row.status is RunStatus.COMPLETED
     assert row.git_sha == _head_sha(origin_repo)
     with new_session() as db2:

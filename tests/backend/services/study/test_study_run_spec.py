@@ -74,23 +74,22 @@ def test_effective_config_layers_default_installed_and_overlay(tmp_path: Path) -
     assert cfg["scenario"]["opts"] == [""]
 
 
-def test_render_templates_collapses_single_element_list() -> None:
-    cfg = {"scenario": {"clusters": [5]}}
-
-    rendered = render_templates(["base_s_{scenario.clusters}.nc"], cfg)
-
-    assert rendered == ["base_s_5.nc"]
-
-
-def test_render_templates_fans_out_multi_element_list() -> None:
-    cfg = {"scenario": {"planning_horizons": [2030, 2050]}}
-
-    rendered = render_templates(["networks/base_{scenario.planning_horizons}.nc"], cfg)
-
-    assert rendered == [
-        "networks/base_2030.nc",
-        "networks/base_2050.nc",
-    ]
+@pytest.mark.parametrize(
+    ("cfg", "template", "expected"),
+    [
+        ({"clusters": [5]}, "base_s_{scenario.clusters}.nc", ["base_s_5.nc"]),
+        (
+            {"planning_horizons": [2030, 2050]},
+            "networks/base_{scenario.planning_horizons}.nc",
+            ["networks/base_2030.nc", "networks/base_2050.nc"],
+        ),
+    ],
+    ids=["single-element-collapses", "multi-element-fans-out"],
+)
+def test_render_templates_collapses_or_fans_out_a_list(
+    cfg: dict[str, list[int]], template: str, expected: list[str]
+) -> None:
+    assert render_templates([template], {"scenario": cfg}) == expected
 
 
 def test_render_templates_missing_key_raises() -> None:
@@ -115,59 +114,45 @@ def _profile() -> WorkflowProfile:
     )
 
 
-def test_run_targets_extends_by_default_with_no_invocation() -> None:
-    profile = _profile()
-
-    assert run_targets(profile, None) == ["all"]
-
-
-def test_run_targets_extends_with_extra_targets() -> None:
-    profile = _profile()
-    invocation = Invocation(extra_targets=["extra"])
-
-    assert run_targets(profile, invocation) == ["all", "extra"]
+_BASE_PAIRS = [("prepared", "resources/base.nc"), ("solved", "results/base.nc")]
+_EXTRA = VerifyNetwork(stage="collected", path="results/extra.nc")
+_ONLY = VerifyNetwork(stage="solved", path="results/only.nc")
 
 
-def test_run_targets_replaces_when_targets_is_set() -> None:
-    profile = _profile()
-    invocation = Invocation(targets=["only"], extra_targets=["ignored"])
-
-    assert run_targets(profile, invocation) == ["only"]
-
-
-def test_verify_pairs_default_is_profile_in_prepared_solved_order() -> None:
-    profile = _profile()
-
-    assert verify_pairs(profile, None) == [
-        ("prepared", "resources/base.nc"),
-        ("solved", "results/base.nc"),
-    ]
-
-
-def test_verify_pairs_appends_verify_networks() -> None:
-    profile = _profile()
-    invocation = Invocation(
-        verify_networks=[VerifyNetwork(stage="collected", path="results/extra.nc")]
-    )
-
-    assert verify_pairs(profile, invocation) == [
-        ("prepared", "resources/base.nc"),
-        ("solved", "results/base.nc"),
-        ("collected", "results/extra.nc"),
-    ]
+@pytest.mark.parametrize(
+    ("invocation", "targets"),
+    [
+        (None, ["all"]),
+        (Invocation(extra_targets=["extra"]), ["all", "extra"]),
+        (Invocation(targets=["only"], extra_targets=["ignored"]), ["only"]),
+    ],
+    ids=["default", "extends", "replaces"],
+)
+def test_run_targets_extend_or_replace_the_profiles(
+    invocation: Invocation | None, targets: list[str]
+) -> None:
+    assert run_targets(_profile(), invocation) == targets
 
 
-def test_verify_pairs_replaces_wholesale_then_appends() -> None:
-    profile = _profile()
-    invocation = Invocation(
-        replace_verify_networks=[VerifyNetwork(stage="solved", path="results/only.nc")],
-        verify_networks=[VerifyNetwork(stage="collected", path="results/extra.nc")],
-    )
-
-    assert verify_pairs(profile, invocation) == [
-        ("solved", "results/only.nc"),
-        ("collected", "results/extra.nc"),
-    ]
+@pytest.mark.parametrize(
+    ("invocation", "pairs"),
+    [
+        (None, _BASE_PAIRS),
+        (
+            Invocation(verify_networks=[_EXTRA]),
+            [*_BASE_PAIRS, ("collected", "results/extra.nc")],
+        ),
+        (
+            Invocation(replace_verify_networks=[_ONLY], verify_networks=[_EXTRA]),
+            [("solved", "results/only.nc"), ("collected", "results/extra.nc")],
+        ),
+    ],
+    ids=["default-order", "appends", "replaces-then-appends"],
+)
+def test_verify_pairs_default_append_or_replace(
+    invocation: Invocation | None, pairs: list[tuple[str, str]]
+) -> None:
+    assert verify_pairs(_profile(), invocation) == pairs
 
 
 @pytest.mark.parametrize(
@@ -235,19 +220,38 @@ def _workdir(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_build_run_spec_folds_a_change_onto_the_base_config(tmp_path: Path) -> None:
+def test_build_run_spec_folds_a_change_and_renders_targets_and_verify(
+    tmp_path: Path,
+) -> None:
     profile = _eur()
     bundle = make_bundle(
         make_change(
             "planning_horizons", [2040], rung="L0", book="specs", card="countries"
-        )
+        ),
+        make_change(
+            "solving.solver.name", "gurobi", rung="L0", book="specs", card="countries"
+        ),
     )
+
+    before = yaml.safe_dump(profile.run.base_config)
 
     spec = build_run_spec(_workdir(tmp_path), profile, bundle)
 
     config = yaml.safe_load(spec.config_text)
     assert config["planning_horizons"] == [2040]
-    assert config["solving"] == profile.run.base_config["solving"]
+    assert config["solving"]["solver"]["name"] == "gurobi"
+    assert profile.run.base_config["solving"]["solver"]["name"] != "gurobi"
+    assert yaml.safe_dump(profile.run.base_config) == before
+    assert spec.targets == [
+        "resources/r/networks/composed_2040.nc",
+        "results/r/networks/solved_2040.nc",
+        "cell_capacity_factors",
+        "availability_rasters",
+    ]
+    assert spec.verify == [
+        VerifyNetwork(stage="prepared", path="resources/r/networks/composed_2040.nc"),
+        VerifyNetwork(stage="solved", path="results/r/networks/solved_2040.nc"),
+    ]
 
 
 def test_build_run_spec_folds_the_reference_between_the_base_and_the_changes(
@@ -321,53 +325,6 @@ def test_build_run_spec_types_the_year_keys_of_a_mapping_value(tmp_path: Path) -
     merged = {**defaults["sector"]["land_transport_electric_share"]}
     merged.update(folded["sector"]["land_transport_electric_share"])
     assert {type(k) for k in merged} == {int}
-
-
-def test_build_run_spec_leaves_the_profiles_base_config_untouched(
-    tmp_path: Path,
-) -> None:
-    profile = _eur()
-    before = yaml.safe_dump(profile.run.base_config)
-
-    build_run_spec(
-        _workdir(tmp_path),
-        profile,
-        make_bundle(
-            make_change(
-                "solving.solver.name",
-                "gurobi",
-                rung="L0",
-                book="specs",
-                card="countries",
-            )
-        ),
-    )
-
-    assert yaml.safe_dump(profile.run.base_config) == before
-
-
-def test_build_run_spec_renders_targets_and_verify_against_the_folded_config(
-    tmp_path: Path,
-) -> None:
-    profile = _eur()
-    bundle = make_bundle(
-        make_change(
-            "planning_horizons", [2040], rung="L0", book="specs", card="countries"
-        )
-    )
-
-    spec = build_run_spec(_workdir(tmp_path), profile, bundle)
-
-    assert spec.targets == [
-        "resources/r/networks/composed_2040.nc",
-        "results/r/networks/solved_2040.nc",
-        "cell_capacity_factors",
-        "availability_rasters",
-    ]
-    assert spec.verify == [
-        VerifyNetwork(stage="prepared", path="resources/r/networks/composed_2040.nc"),
-        VerifyNetwork(stage="solved", path="results/r/networks/solved_2040.nc"),
-    ]
 
 
 def test_build_run_spec_without_a_profile_uses_the_invocation_only(

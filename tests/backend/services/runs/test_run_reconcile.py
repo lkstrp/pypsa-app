@@ -161,88 +161,43 @@ async def test_an_unclaimed_queued_run_past_the_cap_fails_without_a_worker(
     assert (row.status, row.status_reason) == (RunStatus.FAILED, REASON_NO_WORKER)
 
 
+@pytest.mark.parametrize(
+    ("run_args", "worker_kinds", "swept"),
+    [
+        pytest.param({"created_age": 1}, None, 0, id="within-the-cap"),
+        pytest.param({}, ",run,", 0, id="a-live-run-worker-keeps-an-aged-run"),
+        pytest.param({}, ",task,", 1, id="a-tasks-only-worker-does-not"),
+        pytest.param({"claimed": True}, None, 0, id="claimed-without-a-worker"),
+        pytest.param({"claimed": True}, ",run,", 0, id="claimed-with-a-worker"),
+        pytest.param(
+            {"claimed": True, "lapsed": True}, None, 1, id="lapsed-and-no-run-worker"
+        ),
+        pytest.param(
+            {"claimed": True, "lapsed": True},
+            ",run,",
+            0,
+            id="lapsed-with-a-live-worker",
+        ),
+        pytest.param({"job": False}, None, 0, id="no-open-job"),
+    ],
+)
 @pytest.mark.usefixtures("_caps")
-async def test_a_queued_run_within_the_cap_is_left_alone(engine_db: Session) -> None:
-    run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=1)
-
-    assert await reconcile.sweep_stuck_runs() == 0
-    assert _status(engine_db, run_id) == RunStatus.QUEUED
-
-
-@pytest.mark.usefixtures("_caps")
-async def test_a_live_run_worker_keeps_an_aged_queued_run(engine_db: Session) -> None:
-    run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600)
-    _worker(engine_db)
-
-    assert await reconcile.sweep_stuck_runs() == 0
-    assert _status(engine_db, run_id) == RunStatus.QUEUED
-
-
-@pytest.mark.usefixtures("_caps")
-async def test_a_worker_serving_only_tasks_does_not_keep_an_aged_run(
+async def test_the_queue_age_sweep_settles_only_an_orphaned_aged_run(
     engine_db: Session,
-) -> None:
-    run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600)
-    _worker(engine_db, kinds=",task,")
-
-    assert await reconcile.sweep_stuck_runs() == 1
-    assert _status(engine_db, run_id) == RunStatus.FAILED
-
-
-@pytest.mark.parametrize("with_worker", [False, True])
-@pytest.mark.usefixtures("_caps")
-async def test_a_claimed_queued_run_is_left_alone(
-    engine_db: Session, *, with_worker: bool
-) -> None:
-    run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600, claimed=True)
-    if with_worker:
-        _worker(engine_db)
-
-    assert await reconcile.sweep_stuck_runs() == 0
-    assert _status(engine_db, run_id) == RunStatus.QUEUED
-
-
-@pytest.mark.usefixtures("_caps")
-async def test_a_lapsed_claimed_queued_run_fails_while_no_run_worker_is_live(
-    engine_db: Session,
+    run_args: dict[str, object],
+    worker_kinds: str | None,
+    swept: int,
 ) -> None:
     run_id = _run(
-        engine_db,
-        status=RunStatus.QUEUED,
-        created_age=3600,
-        claimed=True,
-        lapsed=True,
+        engine_db, status=RunStatus.QUEUED, **{"created_age": 3600, **run_args}
     )
+    if worker_kinds:
+        _worker(engine_db, kinds=worker_kinds)
 
-    assert await reconcile.sweep_stuck_runs() == 1
-    assert _status(engine_db, run_id) == RunStatus.FAILED
-
-
-@pytest.mark.usefixtures("_caps")
-async def test_a_lapsed_claimed_queued_run_is_left_alone_with_a_live_worker(
-    engine_db: Session,
-) -> None:
-    run_id = _run(
-        engine_db,
-        status=RunStatus.QUEUED,
-        created_age=3600,
-        claimed=True,
-        lapsed=True,
+    assert await reconcile.sweep_stuck_runs() == swept
+    assert _status(engine_db, run_id) == (
+        RunStatus.FAILED if swept else RunStatus.QUEUED
     )
-    _worker(engine_db)
-
-    assert await reconcile.sweep_stuck_runs() == 0
-    assert _status(engine_db, run_id) == RunStatus.QUEUED
-
-
-@pytest.mark.usefixtures("_caps")
-async def test_a_queued_run_without_an_open_job_is_left_alone(
-    engine_db: Session,
-) -> None:
-    run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600, job=False)
-
-    assert await reconcile.sweep_stuck_runs() == 0
-    assert _status(engine_db, run_id) == RunStatus.QUEUED
 
 
 @pytest.mark.usefixtures("_caps")

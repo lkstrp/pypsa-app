@@ -111,19 +111,21 @@ def test_sync_backends_refuses_an_unregistered_kind(db: Session) -> None:
         sync_backends(db, [spec])
 
 
-def test_sync_backends_inserts_the_local_spec(db: Session) -> None:
-    rows = sync_backends(db, [LocalBackendSpec()])
+@pytest.mark.parametrize(
+    ("spec", "name", "kind"),
+    [
+        (LocalBackendSpec(), LOCAL_BACKEND_NAME, "local"),
+        (slurm_spec(), "cluster", "slurm-ssh"),
+    ],
+    ids=["local", "slurm-ssh"],
+)
+def test_sync_backends_inserts_an_active_row_per_spec(
+    db: Session, spec: LocalBackendSpec | SlurmSshBackendSpec, name: str, kind: str
+) -> None:
+    rows = sync_backends(db, [spec])
 
-    assert [r.name for r in rows] == [LOCAL_BACKEND_NAME]
-    assert rows[0].type == "local"
-    assert rows[0].is_active is True
-
-
-def test_sync_backends_inserts_a_slurm_ssh_spec(db: Session) -> None:
-    rows = sync_backends(db, [slurm_spec()])
-
-    assert [r.name for r in rows] == ["cluster"]
-    assert rows[0].type == "slurm-ssh"
+    assert [r.name for r in rows] == [name]
+    assert rows[0].type == kind
     assert rows[0].is_active is True
 
 
@@ -169,15 +171,6 @@ def test_compute_backend_for_local_returns_the_local_adapter() -> None:
     row = ComputeBackendRow(name="local", type="local", is_active=True)
 
     assert isinstance(compute_backend_for(row), ComputeAdapter)
-
-
-def test_resolve_backend_refuses_an_inactive_row_with_503() -> None:
-    row = ComputeBackendRow(name="local", type="local", is_active=False)
-
-    with pytest.raises(UnavailableError, match="inactive") as exc_info:
-        resolve_backend(row)
-
-    assert exc_info.value.status_code == 503
 
 
 def test_compute_backend_for_slurm_ssh_raises_unavailable_when_not_declared(

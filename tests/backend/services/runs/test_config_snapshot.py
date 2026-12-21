@@ -59,26 +59,36 @@ def test_fetch_uses_the_given_ref() -> None:
     assert fetch_config_snapshot(WORKFLOW, CONFIGFILE, "v1.0") == CONFIG_BODY
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param(httpx.Response(404, text="nope"), id="404"),
+        pytest.param(httpx.TimeoutException("slow"), id="timeout"),
+    ],
+)
 @respx.mock
-def test_fetch_returns_none_on_404() -> None:
-    respx.get(RAW_URL).mock(return_value=httpx.Response(404, text="nope"))
+def test_fetch_returns_none_when_the_download_fails(
+    failure: httpx.Response | Exception,
+) -> None:
+    if isinstance(failure, Exception):
+        respx.get(RAW_URL).mock(side_effect=failure)
+    else:
+        respx.get(RAW_URL).mock(return_value=failure)
 
     assert fetch_config_snapshot(WORKFLOW, CONFIGFILE, None) is None
 
 
-@respx.mock
-def test_fetch_returns_none_on_timeout() -> None:
-    respx.get(RAW_URL).mock(side_effect=httpx.TimeoutException("slow"))
-
-    assert fetch_config_snapshot(WORKFLOW, CONFIGFILE, None) is None
-
-
-def test_fetch_returns_none_for_non_github_host() -> None:
-    assert fetch_config_snapshot("https://gitlab.com/foo/bar", CONFIGFILE, None) is None
-
-
-def test_fetch_returns_none_without_a_configfile() -> None:
-    assert fetch_config_snapshot(WORKFLOW, None, None) is None
+@pytest.mark.parametrize(
+    ("workflow", "configfile"),
+    [
+        pytest.param("https://gitlab.com/foo/bar", CONFIGFILE, id="non-github-host"),
+        pytest.param(WORKFLOW, None, id="no-configfile"),
+    ],
+)
+def test_fetch_returns_none_when_there_is_nothing_to_fetch(
+    workflow: str, configfile: str | None
+) -> None:
+    assert fetch_config_snapshot(workflow, configfile, None) is None
 
 
 APP_CONFIGFILE = ".pypsa-app/sessions/s1/runs/r1/config.yaml"

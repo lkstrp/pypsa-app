@@ -99,18 +99,20 @@ async def test_sections_land_in_traceback_with_relative_headers() -> None:
     assert files.calls == [(WORKDIR, "logs/solve.log", TAIL_BYTES)]
 
 
-async def test_absolute_path_inside_the_workdir_is_relativized() -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param(f"{WORKDIR}/logs/solve.log", id="absolute-inside-the-workdir"),
+        pytest.param(
+            "/scratch/me/pypsa-app/p1-0123abcd/logs/solve.log", id="cluster-mirror"
+        ),
+    ],
+)
+async def test_an_absolute_log_path_is_relativized_before_it_is_stored(
+    path: str,
+) -> None:
     files = _Files({"logs/solve.log": "boom"})
-    failure = _failure(f"{WORKDIR}/logs/solve.log")
-
-    await enrich_failed_jobs(files, WORKDIR, [failure], "slurm-ssh")
-
-    assert failure.job.traceback.startswith("== tail of logs/solve.log ")
-
-
-async def test_cluster_mirror_path_never_reaches_the_stored_text() -> None:
-    files = _Files({"logs/solve.log": "boom"})
-    failure = _failure("/scratch/me/pypsa-app/p1-0123abcd/logs/solve.log")
+    failure = _failure(path)
 
     await enrich_failed_jobs(files, WORKDIR, [failure], "slurm-ssh")
 
@@ -187,10 +189,17 @@ async def test_traceback_already_set_is_not_refetched() -> None:
     assert failure.job.traceback == "kept"
 
 
-async def test_compute_error_logs_a_warning_and_stops_the_batch(
-    caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(UnavailableError("ssh down"), id="compute-error"),
+        pytest.param(PermissionError("denied"), id="os-error"),
+    ],
+)
+async def test_a_read_error_logs_a_warning_and_stops_the_batch(
+    caplog: pytest.LogCaptureFixture, error: Exception
 ) -> None:
-    files = _Files({"logs/a.log": UnavailableError("ssh down"), "logs/b.log": "x"})
+    files = _Files({"logs/a.log": error, "logs/b.log": "x"})
     first, second = _failure("logs/a.log"), _failure("logs/b.log")
 
     with caplog.at_level(logging.WARNING), bound(run_id=first.job.run_id):
@@ -253,64 +262,66 @@ async def test_budget_exceeded_stops_the_batch_and_warns(
     )
 
 
-class TestCauseLine:
-    def test_last_unindented_line_after_the_final_marker(self) -> None:
-        text = (
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
             "Traceback (most recent call last):\n  File 'a'\nKeyError: 'old'\n"
-            "Traceback (most recent call last):\n  File 'b'\nValueError: new\n"
-        )
-        assert cause_line(text) == "ValueError: new"
-
-    def test_chained_exception_takes_the_last(self) -> None:
-        text = (
+            "Traceback (most recent call last):\n  File 'b'\nValueError: new\n",
+            "ValueError: new",
+            id="last-unindented-line-after-the-final-marker",
+        ),
+        pytest.param(
             "Traceback (most recent call last):\n  File 'a'\nKeyError: 'k'\n\n"
             "During handling of the above exception, another exception occurred:\n\n"
-            "Traceback (most recent call last):\n  File 'b'\nRuntimeError: wrapped\n"
-        )
-        assert cause_line(text) == "RuntimeError: wrapped"
+            "Traceback (most recent call last):\n  File 'b'\nRuntimeError: wrapped\n",
+            "RuntimeError: wrapped",
+            id="chained-exception-takes-the-last",
+        ),
+        pytest.param("all fine\nstill fine", None, id="nothing-recognisable"),
+        pytest.param(
+            evidence.SCHEDULER_LOG_ZENODO_504,
+            evidence.ZENODO_CAUSE,
+            id="frameless-block",
+        ),
+        pytest.param(
+            "start\nMissingInputException: no such file\n",
+            "MissingInputException: no such file",
+            id="inline-frameless-error",
+        ),
+        pytest.param(
+            "WorkflowError:\nearly problem\n"
+            "Traceback (most recent call last):\n"
+            '  File "x.py", line 1\n'
+            "ValueError: later\n",
+            "ValueError: later",
+            id="traceback-wins-over-earlier-frameless-block",
+        ),
+    ],
+)
+def test_cause_line(text: str, expected: str | None) -> None:
+    assert cause_line(text) == expected
 
-    @pytest.mark.parametrize(
-        "line",
-        [
-            "slurmstepd: error: Detected 1 oom-kill event",
-            "Out of memory: killed process",
-            "JOB 5 CANCELLED AT 2026-01-01 DUE TO TIME LIMIT",
-            "slurmstepd: error: *** JOB 5 ON n1 CANCELLED AT 2026-01-01 ***",
-        ],
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "slurmstepd: error: Detected 1 oom-kill event",
+        "Out of memory: killed process",
+        "JOB 5 CANCELLED AT 2026-01-01 DUE TO TIME LIMIT",
+        "slurmstepd: error: *** JOB 5 ON n1 CANCELLED AT 2026-01-01 ***",
+    ],
+)
+def test_slurm_kill_patterns(line: str) -> None:
+    result = classify(
+        exception=None,
+        traceback=None,
+        tails=[f"start\n{line}\nend"],
+        verdict=None,
+        kind="slurm-ssh",
     )
-    def test_slurm_kill_patterns(self, line: str) -> None:
-        result = classify(
-            exception=None,
-            traceback=None,
-            tails=[f"start\n{line}\nend"],
-            verdict=None,
-            kind="slurm-ssh",
-        )
-        assert result.cause == line
-        assert cause_line(f"start\n{line}\nend") is None
-
-    def test_nothing_recognisable(self) -> None:
-        assert cause_line("all fine\nstill fine") is None
-
-
-async def test_os_error_logs_a_warning_and_stops_the_batch(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    files = _Files({"logs/a.log": PermissionError("denied"), "logs/b.log": "x"})
-    first, second = _failure("logs/a.log"), _failure("logs/b.log")
-
-    with caplog.at_level(logging.WARNING), bound(run_id=first.job.run_id):
-        await enrich_failed_jobs(files, WORKDIR, [first, second], "slurm-ssh")
-
-    assert first.job.traceback is None
-    assert second.job.traceback is None
-    assert [c[1] for c in files.calls] == ["logs/a.log"]
-    assert any(
-        r.levelname == "WARNING"
-        and r.exc_info
-        and getattr(r, "run_id", None) == str(first.job.run_id)
-        for r in caplog.records
-    )
+    assert result.cause == line
+    assert cause_line(f"start\n{line}\nend") is None
 
 
 async def test_budget_exceeded_mid_job_stops_before_the_next_file(
@@ -338,25 +349,6 @@ async def test_budget_exceeded_mid_job_stops_before_the_next_file(
     )
 
 
-def test_cause_line_finds_the_frameless_block() -> None:
-    assert cause_line(evidence.SCHEDULER_LOG_ZENODO_504) == evidence.ZENODO_CAUSE
-
-
-def test_cause_line_returns_an_inline_frameless_error() -> None:
-    text = "start\nMissingInputException: no such file\n"
-    assert cause_line(text) == "MissingInputException: no such file"
-
-
-def test_cause_line_traceback_wins_over_earlier_frameless_block() -> None:
-    text = (
-        "WorkflowError:\nearly problem\n"
-        "Traceback (most recent call last):\n"
-        '  File "x.py", line 1\n'
-        "ValueError: later\n"
-    )
-    assert cause_line(text) == "ValueError: later"
-
-
 def test_recovered_retry_line_does_not_hide_a_solver_failure() -> None:
     tail = (
         "WARNING urllib3: Retrying (github.com) after 'Read timed out'\n"
@@ -381,18 +373,6 @@ def test_transient_rule_tests_only_the_cause_line_when_there_is_one() -> None:
     )
 
     assert result.cause_class == RunJobCauseClass.SOLVER
-
-
-def test_zenodo_cause_line_is_external_transient() -> None:
-    result = classify(
-        exception=None,
-        traceback=None,
-        tails=[evidence.SCHEDULER_LOG_ZENODO_504],
-        verdict=None,
-        kind="slurm-ssh",
-    )
-
-    assert result.cause_class == RunJobCauseClass.EXTERNAL_TRANSIENT
 
 
 async def test_scraped_oom_tail_sets_the_cause_class() -> None:

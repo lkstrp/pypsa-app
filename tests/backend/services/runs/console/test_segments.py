@@ -3,24 +3,21 @@
 from __future__ import annotations
 
 import hashlib
-import uuid
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from sqlalchemy import event, select
 
 from pypsa_app.backend.bucket import client as bucket_client
-from pypsa_app.backend.models import Project, Run, RunLogSegment, RunLogState, RunStatus
+from pypsa_app.backend.models import Run, RunLogSegment, RunLogState, RunStatus
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.console import _files
 from tests.support.bucket import FailingBucket, evict_local
-from tests.support.hubstore import hub_bucket
 from tests.support.log_segments import segment_rows
-from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from pathlib import Path
+    import uuid
+    from collections.abc import Callable
 
     from sqlalchemy.orm import Session
 
@@ -30,27 +27,9 @@ FIRST = "".join(f"line {i:02d}\n" for i in range(10))
 SECOND = "".join(f"more {i:02d}\n" for i in range(10))
 
 
-@pytest.fixture(autouse=True)
-def _data_dir(tmp_path: Path) -> None:
-    settings_override(app={"data_dir": str(tmp_path)})
-
-
 @pytest.fixture
-def bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
-    yield from hub_bucket(monkeypatch)
-
-
-@pytest.fixture
-def run(db: Session) -> Run:
-    project = Project(name=f"p-{uuid.uuid4().hex[:6]}")
-    db.add(project)
-    db.flush()
-    run = Run(
-        id=uuid.uuid4(), project_id=project.id, workflow="x", status=RunStatus.RUNNING
-    )
-    db.add(run)
-    db.commit()
-    return run
+def run(make_run: Callable[..., Run]) -> Run:
+    return make_run(status=RunStatus.RUNNING)
 
 
 def _segments(db: Session, run: Run) -> list[tuple[int, int, int]]:
@@ -147,9 +126,7 @@ def _block_cursor_writes(run_id: uuid.UUID) -> None:
     (_files.run_dir(run_id) / "stdout.tmp").mkdir(parents=True)
 
 
-def test_a_regrown_log_stays_marked_when_a_write_dies_after_its_bytes(
-    run: Run,
-) -> None:
+def test_a_regrown_log_stays_marked_when_a_write_dies_after_its_bytes(run: Run) -> None:
     # An existing cursor skips the marker write before the bytes, so the write
     # dies after them.
     _files.run_dir(run.id).mkdir(parents=True)

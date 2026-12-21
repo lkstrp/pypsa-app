@@ -12,74 +12,53 @@ from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.services.runs.config_deviations import compute_deviations
 
 
-def _by_path(deviations: list) -> dict:
-    return {d.path: d for d in deviations}
-
-
-# --- compute_deviations --------------------------------------------------
-
-
-def test_nested_override_is_one_dotted_deviation() -> None:
-    default = "solving:\n  solver:\n    name: gurobi\n    threads: 4\n"
-    user = "solving:\n  solver:\n    name: glpk\n"
+@pytest.mark.parametrize(
+    ("default", "user", "expected"),
+    [
+        pytest.param(
+            "solving:\n  solver:\n    name: gurobi\n    threads: 4\n",
+            "solving:\n  solver:\n    name: glpk\n",
+            [("solving.solver.name", "gurobi", "glpk")],
+            id="nested-override-is-one-dotted-deviation",
+        ),
+        pytest.param(
+            "countries: [DE, FR]\n",
+            "countries: [DE, FR, BE]\n",
+            [("countries", ["DE", "FR"], ["DE", "FR", "BE"])],
+            id="list-is-replaced-as-single-deviation",
+        ),
+        pytest.param(
+            "a: 1\n",
+            "a: 1\nb: 2\n",
+            [("b", None, 2)],
+            id="key-absent-from-defaults-has-none-default",
+        ),
+        pytest.param(
+            "a: 1\n",
+            "a: 1\nextra:\n  deep:\n    value: 7\n",
+            [("extra.deep.value", None, 7)],
+            id="new-nested-subtree-emits-leaf",
+        ),
+        pytest.param(
+            "solving:\n  solver:\n    name: gurobi\n    options: default\n"
+            "  mem_mb: 1000\n",
+            "solving:\n  solver:\n    name: glpk\n",
+            [("solving.solver.name", "gurobi", "glpk")],
+            id="partial-nesting-keeps-sibling-defaults",
+        ),
+        pytest.param(
+            "solving:\n  solver:\n    name: gurobi\ncountries: [DE]\n",
+            "solving:\n  solver:\n    name: gurobi\ncountries: [DE]\n",
+            [],
+            id="identical-configs-have-no-deviations",
+        ),
+    ],
+)
+def test_compute_deviations_emits_only_dotted_leaf_deviations(
+    default: str, user: str, expected: list
+) -> None:
     deviations = compute_deviations(default, user)
-
-    assert len(deviations) == 1
-    dev = deviations[0]
-    assert dev.path == "solving.solver.name"
-    assert dev.default == "gurobi"
-    assert dev.current == "glpk"
-
-
-def test_list_is_replaced_as_single_deviation() -> None:
-    default = "countries: [DE, FR]\n"
-    user = "countries: [DE, FR, BE]\n"
-    deviations = compute_deviations(default, user)
-
-    assert len(deviations) == 1
-    assert deviations[0].path == "countries"
-    assert deviations[0].default == ["DE", "FR"]
-    assert deviations[0].current == ["DE", "FR", "BE"]
-
-
-def test_key_absent_from_defaults_has_none_default() -> None:
-    default = "a: 1\n"
-    user = "a: 1\nb: 2\n"
-    deviations = compute_deviations(default, user)
-
-    assert len(deviations) == 1
-    assert deviations[0].path == "b"
-    assert deviations[0].default is None
-    assert deviations[0].current == 2
-
-
-def test_identical_configs_have_no_deviations() -> None:
-    config = "solving:\n  solver:\n    name: gurobi\ncountries: [DE]\n"
-    assert compute_deviations(config, config) == []
-
-
-def test_snakemake_style_partial_nesting_merges() -> None:
-    default = (
-        "solving:\n  solver:\n    name: gurobi\n    options: default\n  mem_mb: 1000\n"
-    )
-    # User touches only the solver name. Siblings keep their defaults.
-    user = "solving:\n  solver:\n    name: glpk\n"
-    deviations = compute_deviations(default, user)
-
-    paths = _by_path(deviations)
-    assert set(paths) == {"solving.solver.name"}
-    assert paths["solving.solver.name"].current == "glpk"
-
-
-def test_new_nested_subtree_emits_leaf_with_none_default() -> None:
-    default = "a: 1\n"
-    user = "a: 1\nextra:\n  deep:\n    value: 7\n"
-    deviations = compute_deviations(default, user)
-
-    assert len(deviations) == 1
-    assert deviations[0].path == "extra.deep.value"
-    assert deviations[0].default is None
-    assert deviations[0].current == 7
+    assert [(d.path, d.default, d.current) for d in deviations] == expected
 
 
 def test_empty_yaml_is_treated_as_empty_mapping() -> None:

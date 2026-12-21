@@ -175,18 +175,6 @@ def test_an_empty_carriers_list_is_not_a_settled_key() -> None:
     assert "value-empty" in _fail_codes(verdict)
 
 
-def test_carriers_is_due_at_pre_bundle_not_scoping() -> None:
-    without = GOOD_SPECS.replace(
-        "  carriers:\n    " + CARRIERS_VALUE + "\n"
-        '    why: "the technology the question hinges on"\n',
-        "",
-    )
-    assert "carriers" not in without
-
-    assert _check(without, "scoping").failed is False
-    assert _check(without).failed is True
-
-
 @pytest.mark.parametrize("good", ['value: "the coal phase-out by 2038"', "value: null"])
 def test_policy_is_the_users_words_or_an_explicit_null(good: str) -> None:
     assert _check(GOOD_SPECS.replace(POLICY_VALUE, good)).failed is False
@@ -202,18 +190,6 @@ def test_policy_is_the_users_words_or_an_explicit_null(good: str) -> None:
 )
 def test_policy_shapes_that_are_not_a_sentence_fail(bad: str, code: str) -> None:
     assert code in _fail_codes(_check(GOOD_SPECS.replace(POLICY_VALUE, bad)))
-
-
-def test_policy_is_due_at_pre_bundle_not_scoping() -> None:
-    without = GOOD_SPECS.replace(
-        "  policy:\n    " + POLICY_VALUE + "\n"
-        '    why: "the user named the target; subsidies are out of scope"\n',
-        "",
-    )
-    assert "policy" not in without
-
-    assert _check(without, "scoping").failed is False
-    assert "key-missing" in _fail_codes(_check(without))
 
 
 UNCAPPED = 'value: null\n    why: "the user wants an uncapped run"'
@@ -245,6 +221,7 @@ def test_emissions_target_is_a_year_to_fraction_mapping_or_null(good: str) -> No
         'value: {"20x0": 0.2}',
         'value: {"²": 0.2}',
         "value: {1850: 0.2}",
+        "value: {2040: 1.6}",
         "value: {}",
     ],
 )
@@ -286,37 +263,29 @@ def test_carbon_price_is_required_only_where_the_profile_lists_it() -> None:
     assert _check(without, profile=None).failed is False
 
 
-def test_wrong_enum_value_for_foresight_fails() -> None:
-    verdict = _check(GOOD_SPECS.replace("value: overnight", "value: bogus"))
-
-    assert verdict.failed is True
-    assert "key-shape" in _fail_codes(verdict)
+FRAMING_WHY = 'why: "the user\'s framing, kept verbatim"'
+LONG_WHY = 'why: "' + " ".join(f"word{i}" for i in range(25)) + '"'
 
 
-def test_why_at_25_words_fails() -> None:
-    long_why = " ".join(f"word{i}" for i in range(25))
-    text = GOOD_SPECS.replace(
-        'why: "the user\'s framing, kept verbatim"', f'why: "{long_why}"'
-    )
+@pytest.mark.parametrize(
+    ("old", "new", "code"),
+    [
+        ("value: overnight", "value: bogus", "key-shape"),
+        ("value: 5\n", "value: five\n", "key-shape"),
+        ("value: 168h", "value: weekly", "key-shape"),
+        ("value: 168h", "value: hourly", None),
+        (FRAMING_WHY, LONG_WHY, "why-too-long"),
+    ],
+)
+def test_a_scalar_key_or_why_outside_its_shape_fails(
+    old: str, new: str, code: str | None
+) -> None:
+    verdict = _check(GOOD_SPECS.replace(old, new))
 
-    verdict = _check(text)
-
-    assert verdict.failed is True
-    assert "why-too-long" in _fail_codes(verdict)
-
-
-def test_spatial_resolution_must_be_an_integer() -> None:
-    verdict = _check(GOOD_SPECS.replace("value: 5\n", "value: five\n"))
-
-    assert "key-shape" in _fail_codes(verdict)
-
-
-def test_temporal_resolution_is_hourly_or_an_offset() -> None:
-    good = GOOD_SPECS.replace("value: 168h", "value: hourly")
-    bad = GOOD_SPECS.replace("value: 168h", "value: weekly")
-
-    assert "key-shape" not in _fail_codes(_check(good))
-    assert "key-shape" in _fail_codes(_check(bad))
+    if code is None:
+        assert verdict.failed is False
+    else:
+        assert code in _fail_codes(verdict)
 
 
 @pytest.mark.parametrize(
@@ -353,9 +322,11 @@ def test_scenarios_that_are_not_a_comparison_list_fail(bad: str) -> None:
     assert "key-shape" in _fail_codes(_check(GOOD_SPECS.replace(SCENARIOS_NULL, bad)))
 
 
-def test_scenarios_is_due_at_pre_bundle_not_scoping() -> None:
-    without = GOOD_SPECS.replace("  scenarios:\n    " + SCENARIOS_NULL + "\n", "")
-    assert "scenarios" not in without
+@pytest.mark.parametrize("key", ["carriers", "policy", "scenarios"])
+def test_a_framing_key_is_due_at_pre_bundle_not_scoping(key: str) -> None:
+    doc = yaml.safe_load(GOOD_SPECS)
+    del doc["keys"][key]
+    without = yaml.safe_dump(doc)
 
     assert _check(without, "scoping").failed is False
     assert "key-missing" in _fail_codes(_check(without))
@@ -365,12 +336,6 @@ def test_malformed_country_code_is_named_in_the_message() -> None:
     verdict = _check(GOOD_SPECS.replace("value: [DE]", "value: [DEU]"))
 
     assert any(f.code == "key-shape" and "'DEU'" in f.msg for f in verdict.findings)
-
-
-def test_emissions_fraction_above_one_and_a_half_is_refused() -> None:
-    text = GOOD_SPECS.replace(UNCAPPED, 'value: {2040: 1.6}\n    why: "cap"')
-
-    assert "key-shape" in _fail_codes(_check(text))
 
 
 def test_unsettled_cross_key_inputs_do_not_trigger_cross_checks() -> None:
@@ -384,12 +349,6 @@ def test_unsettled_cross_key_inputs_do_not_trigger_cross_checks() -> None:
     assert "nodes-below-countries" not in codes
 
 
-def test_an_unknown_key_fails_key_unknown() -> None:
-    specs = {"bogus": {"value": 1, "why": "x"}}
-
-    assert "key-unknown" in _fail_codes(check_specs(specs, "scoping", EUR))
-
-
 @pytest.mark.parametrize("gone", ["runs", "solved_network"])
 def test_the_file_era_keys_are_not_in_the_vocabulary(gone: str) -> None:
     assert gone not in {key.id for key in KEYS}
@@ -398,23 +357,21 @@ def test_the_file_era_keys_are_not_in_the_vocabulary(gone: str) -> None:
     )
 
 
-@pytest.mark.parametrize("entry", ["text", ["a"], {"value": 1, "why": "x", "extra": 1}])
-def test_an_entry_that_is_not_value_and_why_fails_specs_shape(entry: Any) -> None:
-    verdict = check_specs({"question": entry}, "scoping", EUR)
-
-    assert "specs-shape" in _fail_codes(verdict)
-
-
-def test_a_missing_why_fails() -> None:
-    verdict = check_specs({"question": {"value": "q"}}, "scoping", EUR)
-
-    assert "why-missing" in _fail_codes(verdict)
-
-
-def test_an_empty_value_fails() -> None:
-    verdict = check_specs({"question": {"value": "  ", "why": "w"}}, "scoping", EUR)
-
-    assert "value-empty" in _fail_codes(verdict)
+@pytest.mark.parametrize(
+    ("specs", "code"),
+    [
+        ({"bogus": {"value": 1, "why": "x"}}, "key-unknown"),
+        ({"question": "text"}, "specs-shape"),
+        ({"question": ["a"]}, "specs-shape"),
+        ({"question": {"value": 1, "why": "x", "extra": 1}}, "specs-shape"),
+        ({"question": {"value": "q"}}, "why-missing"),
+        ({"question": {"value": "  ", "why": "w"}}, "value-empty"),
+    ],
+)
+def test_a_malformed_entry_fails_with_its_code(
+    specs: dict[str, Any], code: str
+) -> None:
+    assert code in _fail_codes(check_specs(specs, "scoping", EUR))
 
 
 # --- entry_error ----------------------------------------------------------------
@@ -454,18 +411,17 @@ def test_entry_error_reads_the_profiles_sector_vocabulary() -> None:
 # --- horizons against foresight ---------------------------------------------------
 
 
-def test_overnight_foresight_needs_exactly_one_horizon() -> None:
-    text = GOOD_SPECS.replace("value: [2040]", "value: [2030, 2040]")
-
-    assert "horizons-foresight" in _fail_codes(_check(text, "scoping"))
-
-
-def test_a_pathway_may_settle_several_horizons() -> None:
+@pytest.mark.parametrize(
+    ("foresight", "refused"), [("overnight", True), ("myopic", False)]
+)
+def test_only_a_pathway_may_settle_several_horizons(
+    foresight: str, *, refused: bool
+) -> None:
     text = GOOD_SPECS.replace("value: [2040]", "value: [2030, 2040]").replace(
-        "value: overnight", "value: myopic"
+        "value: overnight", f"value: {foresight}"
     )
 
-    assert "horizons-foresight" not in _fail_codes(_check(text, "scoping"))
+    assert ("horizons-foresight" in _fail_codes(_check(text, "scoping"))) is refused
 
 
 # --- notes ------------------------------------------------------------------------

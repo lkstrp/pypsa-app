@@ -23,6 +23,19 @@ def db(engine_db: Session) -> Session:
     return engine_db
 
 
+@pytest.fixture
+def grace() -> None:
+    """A server-mode settings override with a 60 s post-run token grace."""
+    settings_override(
+        mode="server",
+        infra={
+            "database_url": "postgresql://x/y",
+            "redis_url": "redis://localhost:6379/0",
+        },
+        runs={"token_grace": 60},
+    )
+
+
 def _run(db: Session, status: RunStatus = RunStatus.RUNNING, **kwargs: object) -> Run:
     project = Project(name=f"p-{uuid.uuid4().hex[:8]}", workflow_sha="sha1")
     db.add(project)
@@ -59,19 +72,12 @@ def test_a_live_run_resolves(db: Session) -> None:
     assert grant == RunGrant(run_id=run.id, project_id=run.project_id)
 
 
-def test_a_settled_run_resolves_inside_the_grace_and_not_after(db: Session) -> None:
+def test_a_settled_run_resolves_inside_the_grace_and_not_after(
+    db: Session, grace: None
+) -> None:
     done = utcnow()
     run = _run(db, RunStatus.COMPLETED, completed_at=done)
     token = mint_run_token(db, run.id)
-
-    settings_override(
-        mode="server",
-        infra={
-            "database_url": "postgresql://x/y",
-            "redis_url": "redis://localhost:6379/0",
-        },
-        runs={"token_grace": 60},
-    )
 
     assert resolve_run_token(db, token, now=done + timedelta(seconds=60))
     assert resolve_run_token(db, token, now=done + timedelta(seconds=61)) is None
@@ -87,19 +93,12 @@ def test_two_runs_get_distinct_tokens(db: Session) -> None:
     assert mint_run_token(db, first.id) != mint_run_token(db, second.id)
 
 
-def test_an_unpublished_run_keeps_its_token_past_the_grace(db: Session) -> None:
+def test_an_unpublished_run_keeps_its_token_past_the_grace(
+    db: Session, grace: None
+) -> None:
     done = utcnow()
     run = _run(db, RunStatus.COMPLETED, completed_at=done, published=False)
     token = mint_run_token(db, run.id)
-
-    settings_override(
-        mode="server",
-        infra={
-            "database_url": "postgresql://x/y",
-            "redis_url": "redis://localhost:6379/0",
-        },
-        runs={"token_grace": 60},
-    )
 
     assert resolve_run_token(db, token, now=done + timedelta(seconds=600))
     run.published = True

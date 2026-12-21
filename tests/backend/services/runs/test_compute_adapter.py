@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import httpx
 import pytest
@@ -50,6 +51,9 @@ from runner.exechost._wire import ErrorBody
 from runner.exechost.client import ExecHostClient
 from tests.support.fakes.transport import FakeTransport
 from tests.support.settings import settings_override
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 WORKDIR = "/work/project"
 JOB_ID = "job-1"
@@ -153,10 +157,17 @@ async def test_concurrent_first_calls_start_the_shell_once() -> None:
     assert transport.start_calls == 1
 
 
-async def test_stop_after_a_failed_start_closes_the_shell() -> None:
-    transport = _FlakyStartTransport()
+@pytest.mark.parametrize(
+    ("make_transport", "error"),
+    [(_FlakyStartTransport, UnavailableError), (_live_transport, NotFoundError)],
+    ids=["failed-start", "after-a-verb"],
+)
+async def test_stop_after_a_verb_stops_the_shell_once(
+    make_transport: type[FakeTransport], error: type[Exception]
+) -> None:
+    transport = make_transport()
     backend = _backend(transport)
-    with pytest.raises(UnavailableError):
+    with pytest.raises(error):
         await backend.status(JOB_ID, WORKDIR)
 
     await backend.stop()
@@ -183,17 +194,6 @@ async def test_stop_during_an_in_flight_start_leaves_the_shell_stopped() -> None
 
     assert transport.stop_calls == 1
     assert transport.start_calls == 0
-
-
-async def test_stop_after_a_verb_stops_the_shell_once() -> None:
-    transport = _live_transport()
-    backend = _backend(transport)
-    with pytest.raises(NotFoundError):
-        await backend.status(JOB_ID, WORKDIR)
-
-    await backend.stop()
-
-    assert transport.stop_calls == 1
 
 
 async def test_a_failed_start_is_retried_by_the_next_call() -> None:
@@ -470,27 +470,26 @@ async def test_local_runs_disabled_error_surfaces_as_unavailable() -> None:
         await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
 
 
-async def test_vm_host_error_on_lazy_start_surfaces_as_a_fixed_unavailable() -> None:
-    """The host's own preflight failure (no `/dev/kvm`, say) is a config
-    refusal, not something a retry fixes, and its message names the failing
-    check rather than anything client-facing."""
-    backend = _backend(_HostBrokenTransport())
+@pytest.mark.parametrize(
+    ("transport_cls", "detail"),
+    [
+        (_HostBrokenTransport, "the worker host cannot run microVMs"),
+        (_ImageBrokenTransport, "the run VM guest image failed to load"),
+    ],
+    ids=["vm-host", "vm-image"],
+)
+async def test_a_vm_start_error_surfaces_as_a_fixed_unavailable(
+    transport_cls: type[FakeTransport], detail: str
+) -> None:
+    """The host's preflight failure (no `/dev/kvm`, say) and a guest image
+    that fails to load keep their own fixed details, never anything
+    client-facing."""
+    backend = _backend(transport_cls())
 
     with pytest.raises(UnavailableError) as exc:
         await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
 
-    assert exc.value.detail == "the worker host cannot run microVMs"
-
-
-async def test_vm_image_error_on_lazy_start_surfaces_as_unavailable() -> None:
-    """Unlike `VmHostError`, a guest image reference can be a registry pull
-    that fails transiently, so this keeps its own fixed detail."""
-    backend = _backend(_ImageBrokenTransport())
-
-    with pytest.raises(UnavailableError) as exc:
-        await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
-    assert exc.value.detail == "the run VM guest image failed to load"
+    assert exc.value.detail == detail
 
 
 async def test_read_workdir_tail_surfaces_a_permission_error(
@@ -562,7 +561,32 @@ async def test_a_runtime_mismatch_still_lets_a_fresh_adapter_cancel() -> None:
     assert status.reason == "cancelled"
 
 
-def test_a_pulled_proposal_carries_its_held_paths() -> None:
+@pytest.mark.parametrize(
+    ("extra", "check"),
+    [
+        ({"held": ["d/empty"]}, lambda body: body.held == ["d/empty"]),
+        (
+            {
+                "files": [{"path": "actual.nc", "hash": "a" * 64, "size": 1}],
+                "entries": [
+                    {
+                        "path": "results/networks/solved.nc",
+                        "kind": "link",
+                        "target": "../../actual.nc",
+                    }
+                ],
+            },
+            lambda body: (
+                [(e.path, e.target) for e in body.entries]
+                == [("results/networks/solved.nc", "../../actual.nc")]
+            ),
+        ),
+    ],
+    ids=["held-paths", "link-entries"],
+)
+def test_a_pulled_proposal_carries_its_held_paths_and_link_entries(
+    extra: dict[str, object], check: Callable[[object], bool]
+) -> None:
     document = {
         "base_version": 1,
         "bundle_hash": None,
@@ -572,34 +596,7 @@ def test_a_pulled_proposal_carries_its_held_paths() -> None:
         "run_id": "00000000-0000-0000-0000-000000000001",
         "project_id": "00000000-0000-0000-0000-000000000002",
         "files": [],
-        "held": ["d/empty"],
+        **extra,
     }
 
-    assert adapter._pulled_body(document).held == ["d/empty"]
-
-
-def test_a_pulled_proposal_carries_its_link_entries() -> None:
-    document = {
-        "base_version": 1,
-        "bundle_hash": None,
-        "refs_digest": None,
-        "origin_url": None,
-        "pinned_ref": None,
-        "run_id": "00000000-0000-0000-0000-000000000001",
-        "project_id": "00000000-0000-0000-0000-000000000002",
-        "files": [{"path": "actual.nc", "hash": "a" * 64, "size": 1}],
-        "entries": [
-            {
-                "path": "results/networks/solved.nc",
-                "kind": "link",
-                "target": "../../actual.nc",
-            }
-        ],
-    }
-
-    [entry] = adapter._pulled_body(document).entries
-
-    assert (entry.path, entry.target) == (
-        "results/networks/solved.nc",
-        "../../actual.nc",
-    )
+    assert check(adapter._pulled_body(document))

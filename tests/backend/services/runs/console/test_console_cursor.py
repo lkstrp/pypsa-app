@@ -2,42 +2,24 @@
 
 from __future__ import annotations
 
-import uuid
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from pypsa_app.backend.models import Project, Run, RunLogState, RunStatus
-from pypsa_app.backend.models.base import utcnow
+from pypsa_app.backend.models import Run, RunLogState
 from pypsa_app.backend.services.runs import console
 from runner import TailResponse
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.bucket.client import Bucket
 
 WINDOW = timedelta(hours=24)
-
-
-def _run(db: Session) -> Run:
-    project = Project(name=f"p-{uuid.uuid4().hex[:6]}")
-    db.add(project)
-    db.flush()
-    now = utcnow()
-    run = Run(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        workflow="x",
-        status=RunStatus.COMPLETED,
-        started_at=now,
-        completed_at=now,
-    )
-    db.add(run)
-    db.commit()
-    return run
 
 
 class RawTail:
@@ -69,9 +51,9 @@ def _crash_on_marker(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_a_late_monitor_append_shadows_the_archived_log(
-    db: Session, bucket: Bucket
+    db: Session, bucket: Bucket, make_run: Callable[..., Run]
 ) -> None:
-    run = _run(db)
+    run = make_run()
     await console.archive(run.id, RawTail(b"one\ntwo\n"), window=WINDOW)
     db.expire_all()
     assert db.get(Run, run.id).log_state is RunLogState.ARCHIVED
@@ -81,9 +63,12 @@ async def test_a_late_monitor_append_shadows_the_archived_log(
 
 
 async def test_crash_between_bytes_and_marker_duplicates_no_chunk(
-    db: Session, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+    db: Session,
+    bucket: Bucket,
+    monkeypatch: pytest.MonkeyPatch,
+    make_run: Callable[..., Run],
 ) -> None:
-    run = _run(db)
+    run = make_run()
     console.append(run.id, "one\n", cursor=4)
     with monkeypatch.context() as m:
         _crash_on_marker(m)
@@ -97,9 +82,12 @@ async def test_crash_between_bytes_and_marker_duplicates_no_chunk(
 
 
 async def test_crash_on_first_write_skips_no_output(
-    db: Session, bucket: Bucket, monkeypatch: pytest.MonkeyPatch
+    db: Session,
+    bucket: Bucket,
+    monkeypatch: pytest.MonkeyPatch,
+    make_run: Callable[..., Run],
 ) -> None:
-    run = _run(db)
+    run = make_run()
     raw = b"\xff\nBC\n"
     # A crash after the first bytes, before their marker: 2 backend bytes, 4 local.
     real = Path.replace

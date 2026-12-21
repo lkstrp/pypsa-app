@@ -69,50 +69,52 @@ def test_a_first_bundle_of_config_rungs_passes_cross_field() -> None:
     assert verdict.failed is False
 
 
-def test_a_rung_beyond_config_fails() -> None:
+_PRIOR = uuid.uuid4()
+
+
+@pytest.mark.parametrize(
+    ("rung", "trigger", "prior", "code"),
+    [
+        ("L2", None, [], "rung-not-config"),
+        ("L0", None, [uuid.uuid4()], "trigger-missing"),
+        (
+            "L0",
+            Trigger(kind="sensitivity", prior_run_id=uuid.uuid4()),
+            [uuid.uuid4()],
+            "trigger-run-unknown",
+        ),
+        (
+            "L0",
+            Trigger(kind="refinement", prior_run_id=uuid.uuid4()),
+            [],
+            "trigger-unexpected",
+        ),
+    ],
+)
+def test_cross_field_refuses_a_rung_or_trigger_out_of_place(
+    rung: str, trigger: Trigger | None, prior: list[uuid.UUID], code: str
+) -> None:
+    bundle = make_bundle(make_change(rung=rung), trigger=trigger)
+
+    verdict = check_cross_field(bundle, prior_run_ids=prior)
+
+    assert fail_codes(verdict) == [code]
+
+
+def test_a_rung_beyond_config_names_its_change() -> None:
     verdict = check_cross_field(make_bundle(make_change(rung="L2")), prior_run_ids=[])
 
-    assert fail_codes(verdict) == ["rung-not-config"]
     assert "changes/0" in verdict.findings[0].msg
 
 
-def test_a_trigger_is_required_from_the_second_run() -> None:
-    verdict = check_cross_field(
-        make_bundle(make_change()), prior_run_ids=[uuid.uuid4()]
-    )
-
-    assert fail_codes(verdict) == ["trigger-missing"]
-
-
 def test_a_trigger_naming_a_prior_run_passes() -> None:
-    prior = uuid.uuid4()
-    trigger = Trigger(kind="refinement", prior_run_id=prior)
+    trigger = Trigger(kind="refinement", prior_run_id=_PRIOR)
 
     verdict = check_cross_field(
-        make_bundle(make_change(), trigger=trigger), prior_run_ids=[prior]
+        make_bundle(make_change(), trigger=trigger), prior_run_ids=[_PRIOR]
     )
 
     assert verdict.failed is False
-
-
-def test_a_trigger_naming_an_unknown_run_fails() -> None:
-    trigger = Trigger(kind="sensitivity", prior_run_id=uuid.uuid4())
-
-    verdict = check_cross_field(
-        make_bundle(make_change(), trigger=trigger), prior_run_ids=[uuid.uuid4()]
-    )
-
-    assert fail_codes(verdict) == ["trigger-run-unknown"]
-
-
-def test_a_trigger_on_the_first_run_fails() -> None:
-    trigger = Trigger(kind="refinement", prior_run_id=uuid.uuid4())
-
-    verdict = check_cross_field(
-        make_bundle(make_change(), trigger=trigger), prior_run_ids=[]
-    )
-
-    assert fail_codes(verdict) == ["trigger-unexpected"]
 
 
 # --- config-static ----------------------------------------------------------------
@@ -136,34 +138,27 @@ def test_a_consumed_key_with_a_compatible_value_passes() -> None:
     assert "changes/0" in verdict.findings[0].msg
 
 
-def test_a_key_missing_from_the_default_config_fails() -> None:
+@pytest.mark.parametrize(
+    ("change", "consumers", "code"),
+    [
+        (
+            make_change("renewable.onwind.no_such_key", 1),
+            LIVE,
+            ["key-not-in-schema", "dead-key"],
+        ),
+        (make_change(value="lots"), LIVE, ["type-mismatch"]),
+        (make_change(), _consumers({}), ["dead-key"]),
+    ],
+    ids=["missing-key", "type-mismatch", "dead-key"],
+)
+def test_a_config_change_that_cannot_land_fails(
+    change: Any, consumers: Any, code: list[str]
+) -> None:
     verdict = check_config_static(
-        [make_change("renewable.onwind.no_such_key", 1)],
-        schema=None,
-        default_cfg=DEFAULT_CFG,
-        consumers=LIVE,
+        [change], schema=None, default_cfg=DEFAULT_CFG, consumers=consumers
     )
 
-    assert "key-not-in-schema" in fail_codes(verdict)
-
-
-def test_a_type_mismatch_fails() -> None:
-    verdict = check_config_static(
-        [make_change(value="lots")],
-        schema=None,
-        default_cfg=DEFAULT_CFG,
-        consumers=LIVE,
-    )
-
-    assert fail_codes(verdict) == ["type-mismatch"]
-
-
-def test_a_key_nothing_reads_is_a_dead_key() -> None:
-    verdict = check_config_static(
-        [make_change()], schema=None, default_cfg=DEFAULT_CFG, consumers=_consumers({})
-    )
-
-    assert fail_codes(verdict) == ["dead-key"]
+    assert fail_codes(verdict) == code
 
 
 def test_without_a_consumer_index_the_check_warns() -> None:

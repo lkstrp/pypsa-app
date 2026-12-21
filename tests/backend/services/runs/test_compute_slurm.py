@@ -134,16 +134,6 @@ backends:
     assert config.site_tier == "/scratch/pypsa-app/.cache"
 
 
-def test_slurm_backend_names_the_profile_first(tmp_path: Path) -> None:
-    spec = _spec(tmp_path, snakemake_args=["--cores", "2"])
-
-    backend = slurm_backend(slurm_transport(spec), spec, "slurm")
-
-    config = backend._shell._config
-    assert config.default_snakemake_args == ["--profile", "slurm", "--cores", "2"]
-    assert config.pixi_path == f"{tmp_path}/remote/.pixi/bin/pixi"
-
-
 def test_the_control_dir_sits_under_ssh_control_root_not_the_data_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -167,7 +157,9 @@ def test_slurm_transport_maps_a_refused_control_root_to_unavailable(
 
 
 def test_the_spec_reaches_the_ssh_target_and_the_transport(tmp_path: Path) -> None:
-    spec = _spec(tmp_path, pixi_cache_dir="/scratch/pixi-cache")
+    spec = _spec(
+        tmp_path, pixi_cache_dir="/scratch/pixi-cache", snakemake_args=["--cores", "2"]
+    )
 
     transport = slurm_transport(spec)
     backend = slurm_backend(transport, spec, "slurm")
@@ -177,6 +169,9 @@ def test_the_spec_reaches_the_ssh_target_and_the_transport(tmp_path: Path) -> No
     assert target.key_path == str(tmp_path / "id_ed25519")
     assert target.known_hosts == str(tmp_path / "known_hosts")
     assert backend._shell._envs._pixi_cache_dir == "/scratch/pixi-cache"
+    config = backend._shell._config
+    assert config.default_snakemake_args == ["--profile", "slurm", "--cores", "2"]
+    assert config.pixi_path == f"{tmp_path}/remote/.pixi/bin/pixi"
 
 
 async def test_the_slurm_backend_installs_with_the_specs_site_tier(

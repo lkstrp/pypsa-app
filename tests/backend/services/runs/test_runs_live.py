@@ -17,17 +17,19 @@ from tests.support.settings import settings_override
 from tests.support.workdir import add_live_run
 
 
-def test_live_run_is_none_when_idle_or_terminal(store_env) -> None:
+def test_the_project_has_no_live_run_when_idle_or_terminal(store_env) -> None:
     db, _user, project = store_env
     assert live_run(db, project) is None
+    assert current_run_id(db, project) is None
 
     add_live_run(db, project, RunStatus.COMPLETED)
 
     assert live_run(db, project) is None
+    assert current_run_id(db, project) is None
     require_workdir_writable(db, project)
 
 
-def test_live_run_picks_the_oldest_live_run(store_env) -> None:
+def test_the_oldest_live_run_is_the_projects_live_run(store_env) -> None:
     db, _user, project = store_env
     older = add_live_run(db, project, RunStatus.RUNNING)
     older.created_at = datetime(2020, 1, 1)  # noqa: DTZ001
@@ -36,25 +38,6 @@ def test_live_run_picks_the_oldest_live_run(store_env) -> None:
     db.commit()
 
     assert live_run(db, project).id == older.id
-
-
-def test_current_run_id_is_none_when_idle_or_terminal(store_env) -> None:
-    db, _user, project = store_env
-    assert current_run_id(db, project) is None
-
-    add_live_run(db, project, RunStatus.COMPLETED)
-
-    assert current_run_id(db, project) is None
-
-
-def test_current_run_id_is_the_string_id_of_the_oldest_live_run(store_env) -> None:
-    db, _user, project = store_env
-    older = add_live_run(db, project, RunStatus.RUNNING)
-    older.created_at = datetime(2020, 1, 1)  # noqa: DTZ001
-    newer = add_live_run(db, project, RunStatus.QUEUED)
-    newer.created_at = datetime(2021, 1, 1)  # noqa: DTZ001
-    db.commit()
-
     assert current_run_id(db, project) == str(older.id)
 
 

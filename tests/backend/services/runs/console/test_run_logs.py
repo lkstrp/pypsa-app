@@ -9,34 +9,21 @@ from __future__ import annotations
 
 import asyncio
 import json
-import uuid
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.models import Project, Run, RunLogState, RunStatus
+from pypsa_app.backend.models import Run, RunLogState, RunStatus
 from pypsa_app.backend.schemas.run import ConsoleLine
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.console import _stream
 from tests.support.log_polls import LogPolls
 
 if TYPE_CHECKING:
+    import uuid
+    from collections.abc import Callable
+
     import pytest
     from sqlalchemy.orm import Session
-
-
-def _run(db: Session, *, status: RunStatus) -> Run:
-    project = Project(name="p")
-    db.add(project)
-    db.flush()
-    run = Run(
-        id=uuid.uuid4(),
-        project_id=project.id,
-        workflow="pypsa-eur",
-        status=status,
-    )
-    db.add(run)
-    db.commit()
-    return run
 
 
 def _flip_terminal(run_id: uuid.UUID, status: RunStatus) -> None:
@@ -51,9 +38,9 @@ def test_sse_frame_formats_one_data_line_per_message() -> None:
 
 
 async def test_console_sse_yields_one_frame_per_line_and_ends_with_done(
-    db: Session,
+    db: Session, make_run: Callable[..., Run]
 ) -> None:
-    run = _run(db, status=RunStatus.COMPLETED)
+    run = make_run(status=RunStatus.COMPLETED)
     console.append(run.id, "line one\nline two\n")
 
     frames = [frame async for frame in console.console_sse(run.id)]
@@ -70,9 +57,9 @@ async def test_console_sse_yields_one_frame_per_line_and_ends_with_done(
 
 
 async def test_console_sse_flushes_a_trailing_partial_line_at_the_end(
-    db: Session,
+    db: Session, make_run: Callable[..., Run]
 ) -> None:
-    run = _run(db, status=RunStatus.COMPLETED)
+    run = make_run(status=RunStatus.COMPLETED)
     console.append(run.id, "line one\nno newline here")
 
     frames = [frame async for frame in console.console_sse(run.id)]
@@ -91,11 +78,11 @@ async def test_console_sse_flushes_a_trailing_partial_line_at_the_end(
 
 
 async def test_console_sse_delivers_a_line_written_after_the_first_empty_read(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, make_run: Callable[..., Run]
 ) -> None:
     """A line that lands only after a RUNNING row has already polled empty
     once is still delivered, once the row turns terminal."""
-    run = _run(db, status=RunStatus.RUNNING)
+    run = make_run(status=RunStatus.RUNNING)
     monkeypatch.setattr(_stream, "LOG_POLL_INTERVAL", 0.01)
     polls = LogPolls(monkeypatch)
 
@@ -117,14 +104,14 @@ async def test_console_sse_delivers_a_line_written_after_the_first_empty_read(
 
 
 async def test_console_text_drains_a_multi_chunk_backlog_found_at_the_terminal_check(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, make_run: Callable[..., Run]
 ) -> None:
     """The production race this guards: the flow's last append and its
     terminal commit can land in the gap between an empty read and the
     terminal check that follows it. However large that trailing backlog
     turns out to be once discovered, every byte of it must still reach the
     caller before the stream ends — not just one chunk's worth."""
-    run = _run(db, status=RunStatus.RUNNING)
+    run = make_run(status=RunStatus.RUNNING)
     monkeypatch.setattr(_stream, "_CHUNK_SIZE", 8)
     backlog = b"0123456789ABCDEFGHIJ"  # 20 bytes: more than two 8-byte chunks
     appended = False
@@ -147,9 +134,9 @@ async def test_console_text_drains_a_multi_chunk_backlog_found_at_the_terminal_c
 
 
 async def test_console_text_streams_bytes_incrementally_and_stops_on_terminal(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, make_run: Callable[..., Run]
 ) -> None:
-    run = _run(db, status=RunStatus.RUNNING)
+    run = make_run(status=RunStatus.RUNNING)
     monkeypatch.setattr(_stream, "LOG_POLL_INTERVAL", 0.01)
     polls = LogPolls(monkeypatch)
     console.append(run.id, "first\n")
@@ -233,15 +220,19 @@ def test_line_tagger_holds_block_lines_until_jobid_and_flushes_an_open_block() -
     assert [(x.n, x.job, x.error) for x in tagger.flush()] == [(5, None, False)]
 
 
-async def test_console_json_matches_the_fixture(db: Session) -> None:
-    run = _run(db, status=RunStatus.COMPLETED)
+async def test_console_json_matches_the_fixture(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
     console.append(run.id, CONSOLE)
 
     assert _tuples(await console.console_json(run.id)) == EXPECTED
 
 
-async def test_console_json_tags_a_block_split_across_read_chunks(db: Session) -> None:
-    run = _run(db, status=RunStatus.COMPLETED)
+async def test_console_json_tags_a_block_split_across_read_chunks(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
     body = "    input: " + "x" * 80 + "\n"
     count = _stream._CHUNK_SIZE // len(body) + 10  # the block spans two read chunks
     console.append(run.id, "rule a:\n" + body * count + "    jobid: 3\n")
@@ -253,8 +244,10 @@ async def test_console_json_tags_a_block_split_across_read_chunks(db: Session) -
     assert [line.n for line in lines] == list(range(1, count + 3))
 
 
-async def test_console_sse_frames_parse_to_the_same_objects(db: Session) -> None:
-    run = _run(db, status=RunStatus.COMPLETED)
+async def test_console_sse_frames_parse_to_the_same_objects(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
     console.append(run.id, CONSOLE)
 
     frames = [frame async for frame in console.console_sse(run.id)]
@@ -267,8 +260,10 @@ async def test_console_sse_frames_parse_to_the_same_objects(db: Session) -> None
     assert _tuples(parsed) == EXPECTED
 
 
-def test_console_lines_filters_by_job_then_keeps_the_tail(db: Session) -> None:
-    run = _run(db, status=RunStatus.COMPLETED)
+def test_console_lines_filters_by_job_then_keeps_the_tail(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
     console.append(run.id, CONSOLE)
 
     assert _tuples(console.lines(run.id)) == EXPECTED
@@ -278,14 +273,16 @@ def test_console_lines_filters_by_job_then_keeps_the_tail(db: Session) -> None:
     assert console.lines(run.id, job=99) == []
 
 
-def test_console_lines_of_a_run_without_a_log_is_empty(db: Session) -> None:
-    run = _run(db, status=RunStatus.RUNNING)
+def test_console_lines_of_a_run_without_a_log_is_empty(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.RUNNING)
 
     assert console.lines(run.id, job=1) == []
 
 
-def test_first_append_sets_live(db: Session) -> None:
-    run = _run(db, status=RunStatus.RUNNING)
+def test_first_append_sets_live(db: Session, make_run: Callable[..., Run]) -> None:
+    run = make_run(status=RunStatus.RUNNING)
     assert console.state(run.id) is None
 
     console.append(run.id, "first\n")
@@ -293,8 +290,10 @@ def test_first_append_sets_live(db: Session) -> None:
     assert console.state(run.id) is RunLogState.LIVE
 
 
-def test_a_later_append_leaves_the_state(db: Session) -> None:
-    run = _run(db, status=RunStatus.RUNNING)
+def test_a_later_append_leaves_the_state(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.RUNNING)
     console.append(run.id, "first\n")
     with new_session() as s:
         s.get(Run, run.id).log_state = RunLogState.PARTIAL
@@ -305,8 +304,10 @@ def test_a_later_append_leaves_the_state(db: Session) -> None:
     assert console.state(run.id) is RunLogState.PARTIAL
 
 
-def test_append_under_archiving_leaves_archiving(db: Session) -> None:
-    run = _run(db, status=RunStatus.COMPLETED)
+def test_append_under_archiving_leaves_archiving(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    run = make_run(status=RunStatus.COMPLETED)
     with new_session() as s:
         s.get(Run, run.id).log_state = RunLogState.ARCHIVING
         s.commit()

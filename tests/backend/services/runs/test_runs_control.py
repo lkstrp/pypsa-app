@@ -125,21 +125,6 @@ async def test_cancel_running_settles_the_row_and_stops_the_job_only(
     assert queue.open_job(db, "run", run.id) is None
 
 
-def test_cancel_queued_leaves_started_at_null(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    install_fake_backend(FakeComputeBackend())
-    run = _local_run(db)
-    run.status = RunStatus.QUEUED
-    db.commit()
-
-    assert control.cancel_run(db, editor_access(run.project), run) is not None
-
-    row = _load(run.id)
-    assert row.status == RunStatus.CANCELLED
-    assert row.started_at is None
-
-
 async def test_cancel_queued_settles_the_row_and_stops_the_job(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -153,7 +138,9 @@ async def test_cancel_queued_settles_the_row_and_stops_the_job(
     assert outcome is not None
     await control.stop_job(run.id)
     assert fake.cancelled == [str(run.id)]
-    assert _load(run.id).status == RunStatus.CANCELLED
+    row = _load(run.id)
+    assert row.status == RunStatus.CANCELLED
+    assert row.started_at is None
 
 
 def test_cancel_and_follow_up_schedules_nothing_when_the_transition_is_lost(
@@ -172,19 +159,6 @@ def test_cancel_and_follow_up_schedules_nothing_when_the_transition_is_lost(
     assert response.message == "Run already finished"
     assert _open_stops(run.id) == []
     assert_no_archive_log(run.id)
-
-
-def test_cancel_and_follow_up_enqueues_the_stop_after_a_won_cancel(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    install_fake_backend(FakeComputeBackend())
-    run = _local_run(db)
-
-    control.cancel_and_follow_up(db, editor_access(run.project), run)
-
-    assert _load(run.id).status == RunStatus.CANCELLED
-    _assert_one_open_stop(run.id)
-    assert_one_archive_log(run.id)
 
 
 def test_a_repeated_cancel_keeps_one_open_stop(
@@ -405,11 +379,12 @@ async def test_stop_job_on_a_vanished_job_returns_quietly(
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
-def test_cancel_of_an_unclaimed_queued_run_settles_it_and_enqueues_the_stop(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("status", [RunStatus.QUEUED, RunStatus.RUNNING])
+def test_cancel_of_an_unclaimed_run_settles_it_and_enqueues_the_stop(
+    db: Session, monkeypatch: pytest.MonkeyPatch, status: RunStatus
 ) -> None:
     install_fake_backend(FakeComputeBackend())
-    run = _local_run(db, RunStatus.QUEUED)
+    run = _local_run(db, status)
     db.commit()
 
     response = control.cancel_and_follow_up(db, editor_access(run.project), run)

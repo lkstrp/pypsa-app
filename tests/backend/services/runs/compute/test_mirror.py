@@ -8,15 +8,19 @@ from pypsa_app.backend.services.runs.compute.mirror import HubMirror
 WORKDIR = "/srv/work/run1"
 
 
-async def test_workdir_relative_is_relative_to_the_workdir() -> None:
-    assert await HubMirror().workdir_relative(WORKDIR, "results/out.nc") == (
-        "results/out.nc"
-    )
-
-
-@pytest.mark.parametrize("path", ["../other/x", "/etc/passwd"], ids=["dotdot", "abs"])
-async def test_workdir_relative_refuses_a_path_outside_the_workdir(path: str) -> None:
-    assert await HubMirror().workdir_relative(WORKDIR, path) is None
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("results/out.nc", "results/out.nc"),
+        ("../other/x", None),
+        ("/etc/passwd", None),
+    ],
+    ids=["inside", "dotdot", "abs"],
+)
+async def test_workdir_relative_is_relative_to_the_workdir_or_refused(
+    path: str, expected: str | None
+) -> None:
+    assert await HubMirror().workdir_relative(WORKDIR, path) == expected
 
 
 async def test_workdir_relative_rejects_a_relative_workdir() -> None:

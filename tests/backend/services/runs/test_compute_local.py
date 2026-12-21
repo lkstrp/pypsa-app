@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pytest
+
 from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.settings import Settings, install_overrides
@@ -17,8 +19,6 @@ from tests.support.agent import EXEC_CONFIG, make_turn
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 
 def test_env_drops_app_prefix_and_secret_suffixes() -> None:
@@ -77,24 +77,30 @@ def test_env_defaults_to_the_process_environment(
     assert env["HTTPS_PROXY"] == "http://proxy:3128"
 
 
-def test_budget_is_the_local_default() -> None:
-    exec_ = build_local_exec(install_overrides(mode="local"), {})
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, TurnBudget(60, 600, 1800, 262144)),
+        (
+            {
+                "agent": {
+                    "tool_call_budget": 3,
+                    "exec_timeout": 4,
+                    "turn_timeout": 5,
+                    "exec_output_cap": 6,
+                }
+            },
+            TurnBudget(3, 4, 5, 6),
+        ),
+    ],
+    ids=["local-default", "explicit-overrides"],
+)
+def test_budget_is_the_local_default_unless_overridden(
+    overrides: dict[str, object], expected: TurnBudget
+) -> None:
+    exec_ = build_local_exec(install_overrides(mode="local", **overrides), {})
 
-    assert exec_.budget == TurnBudget(60, 600, 1800, 262144)
-
-
-def test_budget_follows_explicit_overrides() -> None:
-    settings = install_overrides(
-        mode="local",
-        agent={
-            "tool_call_budget": 3,
-            "exec_timeout": 4,
-            "turn_timeout": 5,
-            "exec_output_cap": 6,
-        },
-    )
-
-    assert build_local_exec(settings, {}).budget == TurnBudget(3, 4, 5, 6)
+    assert exec_.budget == expected
 
 
 def test_local_mode_accepts_run_max_duration() -> None:

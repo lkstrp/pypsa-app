@@ -82,26 +82,19 @@ async def test_probe_connect_error_is_unreachable() -> None:
     assert probe.error != ""
 
 
-async def test_probe_unparseable_payload_reports_no_health() -> None:
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(200, json={"nonsense": True}),
+        httpx.Response(200, text="not json at all"),
+    ],
+    ids=["unparseable-payload", "non-json-body"],
+)
+async def test_probe_of_a_200_without_a_health_payload_reports_no_health(
+    response: httpx.Response,
+) -> None:
     with respx.mock:
-        respx.get(f"{EXEC_HOST_URL}/health").mock(
-            return_value=httpx.Response(200, json={"nonsense": True})
-        )
-        probe = await probe_exec_host(
-            _server_settings(runs={"exec_runtime": "unsafe-process"}).runs
-        )
-
-    assert probe.reachable is True
-    assert probe.health is None
-    assert probe.error != ""
-
-
-async def test_probe_non_json_body_reports_no_health() -> None:
-    """A 200 with a non-JSON body reports no health."""
-    with respx.mock:
-        respx.get(f"{EXEC_HOST_URL}/health").mock(
-            return_value=httpx.Response(200, text="not json at all")
-        )
+        respx.get(f"{EXEC_HOST_URL}/health").mock(return_value=response)
         probe = await probe_exec_host(
             _server_settings(runs={"exec_runtime": "unsafe-process"}).runs
         )
@@ -112,20 +105,6 @@ async def test_probe_non_json_body_reports_no_health() -> None:
 
 
 # --- verify_exec_host_runtime ----------------------------------------------------
-
-
-async def test_verify_noop_without_an_exec_host() -> None:
-    settings = Settings(
-        mode="server",
-        **BUCKET_SETTINGS,
-        infra={
-            "database_url": "postgresql://x/y",
-            "redis_url": "redis://localhost:6379/0",
-        },
-    )
-    assert settings.runs.exec_host_url is None
-
-    await verify_exec_host_runtime(settings)
 
 
 async def test_verify_noop_when_exec_is_disabled() -> None:
@@ -142,8 +121,23 @@ async def test_verify_noop_when_exec_is_disabled() -> None:
     assert not route.called
 
 
-async def test_verify_noop_in_local_mode() -> None:
-    await verify_exec_host_runtime(Settings(mode="local"))
+@pytest.mark.parametrize("mode", ["local", "server"])
+async def test_verify_noop_without_an_exec_host(mode: str) -> None:
+    settings = (
+        Settings(mode="local")
+        if mode == "local"
+        else Settings(
+            mode="server",
+            **BUCKET_SETTINGS,
+            infra={
+                "database_url": "postgresql://x/y",
+                "redis_url": "redis://localhost:6379/0",
+            },
+        )
+    )
+    assert settings.runs.exec_host_url is None
+
+    await verify_exec_host_runtime(settings)
 
 
 async def test_verify_unreachable_only_warns(

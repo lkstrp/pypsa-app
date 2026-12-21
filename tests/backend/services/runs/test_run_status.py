@@ -95,17 +95,6 @@ def _cancel_elsewhere(run_id: uuid.UUID, reason: str) -> None:
         other.commit()
 
 
-def test_queued_report_writes_nothing(db: Session) -> None:
-    run = _run(db, RunStatus.QUEUED)
-
-    apply_backend_status(db, run, JobStatusResponse(job_id="x", state="queued"))
-    db.commit()
-
-    row = _reload(run.id)
-    assert row.status is RunStatus.QUEUED
-    assert row.started_at is None
-
-
 def test_running_report_moves_queued_and_sets_started_at_once(db: Session) -> None:
     run = _run(db, RunStatus.QUEUED)
 
@@ -151,25 +140,6 @@ def test_only_from_narrows_the_terminal_guard(db: Session) -> None:
     assert _reload(run.id).status is RunStatus.FAILED
 
 
-def test_terminal_row_never_regresses_to_non_terminal(db: Session) -> None:
-    """A stale report arriving after the row settled must not resurrect it."""
-    run = _run(db, RunStatus.CRASHED)
-
-    apply_backend_status(db, run, JobStatusResponse(job_id="x", state="running"))
-    db.commit()
-
-    assert _reload(run.id).status is RunStatus.CRASHED
-
-
-def test_running_never_regresses_to_queued(db: Session) -> None:
-    run = _run(db, RunStatus.RUNNING)
-
-    apply_backend_status(db, run, JobStatusResponse(job_id="x", state="queued"))
-    db.commit()
-
-    assert _reload(run.id).status is RunStatus.RUNNING
-
-
 def test_running_report_loses_to_a_concurrent_cancel(db: Session) -> None:
     run = _run(db, RunStatus.QUEUED)
     _cancel_elsewhere(run.id, "cancelled by user")
@@ -182,7 +152,7 @@ def test_running_report_loses_to_a_concurrent_cancel(db: Session) -> None:
     assert run.status is RunStatus.CANCELLED
 
 
-def test_git_sha_and_dirty_are_copied(db: Session) -> None:
+def test_git_sha_and_dirty_are_copied_but_the_project_pin_stays(db: Session) -> None:
     run = _run(db, RunStatus.RUNNING)
 
     apply_backend_status(
@@ -197,51 +167,71 @@ def test_git_sha_and_dirty_are_copied(db: Session) -> None:
     row = _reload(run.id)
     assert row.git_sha == "abc123"
     assert row.git_dirty is True
-
-
-def test_never_moves_the_project_pin(db: Session) -> None:
-    run = _run(db, RunStatus.RUNNING)
-
-    apply_backend_status(
-        db, run, JobStatusResponse(job_id="x", state="running", git_sha="sha2")
-    )
-    db.commit()
-
-    assert _reload(run.id).git_sha == "sha2"
     with new_session() as other:
         project = other.get(Project, run.project_id)
         assert project is not None
         assert project.workflow_sha == "sha1"
 
 
-def test_exited_report_on_a_queued_row_moves_it_to_running_not_terminal(
+@pytest.mark.parametrize(
+    ("before", "report", "after", "started"),
+    [
+        pytest.param(
+            RunStatus.QUEUED,
+            {"state": "queued"},
+            RunStatus.QUEUED,
+            False,
+            id="queued-report-writes-nothing",
+        ),
+        pytest.param(
+            RunStatus.RUNNING,
+            {"state": "queued"},
+            RunStatus.RUNNING,
+            None,
+            id="running-never-regresses-to-queued",
+        ),
+        pytest.param(
+            RunStatus.CRASHED,
+            {"state": "running"},
+            RunStatus.CRASHED,
+            None,
+            id="terminal-never-resurrects",
+        ),
+        pytest.param(
+            RunStatus.RUNNING,
+            {"state": "exited", "exit_code": 0},
+            RunStatus.RUNNING,
+            None,
+            id="exited-never-writes-a-terminal",
+        ),
+        pytest.param(
+            RunStatus.QUEUED,
+            {"state": "exited", "exit_code": 0},
+            RunStatus.RUNNING,
+            True,
+            id="exited-on-queued-moves-to-running",
+        ),
+    ],
+)
+def test_a_backend_report_moves_the_status_only_forward_and_never_to_a_terminal(
     db: Session,
+    before: RunStatus,
+    report: dict,
+    after: RunStatus,
+    *,
+    started: bool | None,
 ) -> None:
-    run = _run(db, RunStatus.QUEUED)
-
-    apply_backend_status(
-        db, run, JobStatusResponse(job_id="x", state="exited", exit_code=0)
-    )
-    db.commit()
-
-    row = _reload(run.id)
-    assert row.status is RunStatus.RUNNING
-    assert row.started_at is not None
-    assert row.completed_at is None
-
-
-def test_exited_report_never_writes_a_terminal(db: Session) -> None:
     """The flow's finalize is the only terminal writer, after the pull."""
-    run = _run(db, RunStatus.RUNNING)
+    run = _run(db, before)
 
-    apply_backend_status(
-        db, run, JobStatusResponse(job_id="x", state="exited", exit_code=0)
-    )
+    apply_backend_status(db, run, JobStatusResponse(job_id="x", **report))
     db.commit()
 
     row = _reload(run.id)
-    assert row.status is RunStatus.RUNNING
+    assert row.status is after
     assert row.completed_at is None
+    if started is not None:
+        assert (row.started_at is not None) is started
 
 
 # --- transition closes the run's job ------------------------------------------
@@ -257,7 +247,7 @@ def _queue_job(db: Session, run: Run) -> None:
     sorted(TERMINAL_STATUSES, key=lambda status: status.value),
     ids=lambda status: status.value,
 )
-def test_terminal_transition_marks_the_open_job_done(
+def test_terminal_transition_closes_the_open_job_and_enqueues_one_archive_log(
     db: Session, to: RunStatus
 ) -> None:
     run = _run(db, RunStatus.RUNNING)
@@ -268,21 +258,6 @@ def test_terminal_transition_marks_the_open_job_done(
 
     assert won is True
     assert queue.open_job(db, "run", run.id) is None
-
-
-@pytest.mark.parametrize(
-    "to",
-    sorted(TERMINAL_STATUSES, key=lambda status: status.value),
-    ids=lambda status: status.value,
-)
-def test_terminal_transition_enqueues_one_held_back_archive_log(
-    db: Session, to: RunStatus
-) -> None:
-    run = _run(db, RunStatus.RUNNING)
-
-    assert transition(db, run.id, to) is True
-    db.commit()
-
     assert_one_archive_log(run.id)
 
 
@@ -307,15 +282,6 @@ def test_a_second_terminal_write_keeps_one_archive_log(db: Session) -> None:
     assert_one_archive_log(run.id)
 
 
-def test_losing_transition_enqueues_no_archive_log(db: Session) -> None:
-    run = _run(db, RunStatus.COMPLETED)
-
-    assert transition(db, run.id, RunStatus.FAILED) is False
-    db.commit()
-
-    assert_no_archive_log(run.id)
-
-
 def test_running_transition_leaves_the_job_open(db: Session) -> None:
     run = _run(db, RunStatus.QUEUED)
     _queue_job(db, run)
@@ -326,7 +292,9 @@ def test_running_transition_leaves_the_job_open(db: Session) -> None:
     assert queue.open_job(db, "run", run.id) is not None
 
 
-def test_losing_terminal_transition_leaves_the_job_alone(db: Session) -> None:
+def test_losing_terminal_transition_leaves_the_job_alone_and_enqueues_nothing(
+    db: Session,
+) -> None:
     run = _run(db, RunStatus.CANCELLED)
     _queue_job(db, run)
 
@@ -335,6 +303,7 @@ def test_losing_terminal_transition_leaves_the_job_alone(db: Session) -> None:
 
     assert lost is False
     assert queue.open_job(db, "run", run.id) is not None
+    assert_no_archive_log(run.id)
 
 
 def _settle_jobs(db: Session, run_id: uuid.UUID) -> list[Job]:

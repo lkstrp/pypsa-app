@@ -67,16 +67,22 @@ def _project(tmp_path: Path) -> Project:
     return Project(name="p", path=str(tmp_path))
 
 
-class TestInnermostFrame:
-    def test_last_frame_wins(self) -> None:
-        assert innermost_frame(_TRACEBACK) == "/env/snakemake/caching/local.py:118"
-
-    def test_format_error_header_without_frames(self) -> None:
-        text = 'WorkflowError in file "/w/Snakefile", line 3:\nbad config'
-        assert innermost_frame(text) == "/w/Snakefile:3"
-
-    def test_no_frame(self) -> None:
-        assert innermost_frame("ValueError: bad") is None
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            _TRACEBACK, "/env/snakemake/caching/local.py:118", id="last-frame-wins"
+        ),
+        pytest.param(
+            'WorkflowError in file "/w/Snakefile", line 3:\nbad config',
+            "/w/Snakefile:3",
+            id="format-error-header-without-frames",
+        ),
+        pytest.param("ValueError: bad", None, id="no-frame"),
+    ],
+)
+def test_innermost_frame(text: str, expected: str | None) -> None:
+    assert innermost_frame(text) == expected
 
 
 class TestFailureLine:
@@ -255,20 +261,28 @@ class TestStatusFailedJobs:
         assert failures[0].traceback is not None
         assert failures[0].traceback.endswith("ValueError: end")
 
-    def test_keeps_a_full_evidence_traceback_leading_python_traceback(self) -> None:
-        evidence_text = "Traceback (most recent call last):\n" + "t" * 17_500
-        run = Run(jobs=[_job(1, traceback=evidence_text)])
-        (failure,) = status_failed_jobs(run)
-        assert failure.traceback == evidence_text
-
-    def test_keeps_a_12_kib_enriched_traceback_intact(self) -> None:
-        text = "".join(
-            f"== tail of logs/{n}.log (last 4096 bytes) ==\n" + "y" * 4000 + "\n"
-            for n in range(3)
-        )
-        assert len(text) > 12_000
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param(
+                "Traceback (most recent call last):\n" + "t" * 17_500,
+                id="leading-python-traceback",
+            ),
+            pytest.param(
+                "".join(
+                    f"== tail of logs/{n}.log (last 4096 bytes) ==\n"
+                    + "y" * 4000
+                    + "\n"
+                    for n in range(3)
+                ),
+                id="12-kib-enriched",
+            ),
+        ],
+    )
+    def test_keeps_a_full_evidence_traceback_intact(self, text: str) -> None:
         run = Run(jobs=[_job(1, traceback=text)])
-        assert status_failed_jobs(run)[0].traceback == text
+        (failure,) = status_failed_jobs(run)
+        assert failure.traceback == text
 
 
 class TestCauseClass:
