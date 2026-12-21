@@ -165,9 +165,13 @@ def test_session_without_overrides_resolves_node_models_from_the_tiers(
 
 @pytest.mark.parametrize(
     ("overrides", "named"),
-    [({"nobody": "model-a"}, "nobody"), ({"chat": "not-allowed"}, "chat")],
+    [
+        ({"nobody": "model-a"}, "nobody"),
+        ({"chat": "not-allowed"}, "chat"),
+        ({"watch": "model-a"}, "watch"),
+    ],
 )
-def test_session_create_refuses_an_unknown_node_or_model(
+def test_session_create_refuses_an_unknown_node_a_job_node_or_a_bad_model(
     agent_client, db: Session, overrides: dict[str, str], named: str
 ) -> None:
     db.query(AgentModel).delete()
@@ -181,6 +185,20 @@ def test_session_create_refuses_an_unknown_node_or_model(
 
     assert r.status_code == 422
     assert named in r.json()["detail"]
+
+
+def test_a_job_node_has_no_model_in_a_sessions_node_models(
+    agent_client, db: Session
+) -> None:
+    project = _add_project(db, _caller(db))
+
+    r = agent_client.post(
+        f"{AGENT_PREFIX}/sessions/",
+        json={"name": "x", "project_id": str(project.id)},
+    )
+
+    assert "watch" not in r.json()["node_models"]
+    assert "chat" in r.json()["node_models"]
 
 
 def test_session_patch_no_longer_takes_a_model(agent_client, db: Session) -> None:

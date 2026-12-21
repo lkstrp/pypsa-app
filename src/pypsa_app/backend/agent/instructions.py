@@ -5,9 +5,11 @@ from pathlib import Path
 
 from pydantic_ai import RunContext
 
+from contextgraph.nodes import handle_fields
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.turn import BackendInfo
+from pypsa_app.backend.services.assistant.graph import chat_graph
 from pypsa_app.backend.services.projects.project import model_listing
 from pypsa_app.backend.settings import settings
 
@@ -68,11 +70,22 @@ def project_instructions(ctx: RunContext[TurnDeps]) -> str:
 def received_instructions(ctx: RunContext[TurnDeps]) -> str | None:
     """Return what the step received when it was entered, None when nothing came.
 
-    A null field is left out: the handover's model dump carries every default.
+    A null field is left out: the handover's model dump carries every default. So
+    is a handle field, which only code passes on.
     """
     deps = ctx.deps
     parts: list[str] = []
-    received = {k: v for k, v in (deps.received or {}).items() if v is not None}
+    graph = chat_graph()
+    handles = (
+        handle_fields(graph.node(deps.node_id).accepts)
+        if deps.node_id in graph.ids
+        else {}
+    )
+    received = {
+        k: v
+        for k, v in (deps.received or {}).items()
+        if v is not None and k not in handles
+    }
     if received:
         parts.append(json.dumps(received, indent=2))
     if deps.received_note:

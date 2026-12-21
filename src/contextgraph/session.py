@@ -100,7 +100,7 @@ def _refuse_handles(
     model: type[Fields] | None, fields: dict[str, JsonValue], what: str
 ) -> None:
     for name in handle_fields(model):
-        if fields.get(name) is not None:
+        if fields.get(name) not in (None, []):
             msg = f"{what} cannot pass handle {name!r}, only a next handover does"
             raise Refused(Refusal.HANDLE_MISMATCH, msg)
 
@@ -437,27 +437,30 @@ class Session:
     ) -> list[str]:
         """Return the branch ids the handover passes, refusing any that is not held."""
         passed: list[str] = []
-        for name, shape in handle_fields(accepts).items():
+        for name, (shape, many) in handle_fields(accepts).items():
             value = handover.get(name)
             if value is None:
                 continue
-            assert isinstance(value, str)  # noqa: S101 - the fields validated as str
-            branch = state.branches.get(value)
-            if branch is None:
-                reason = "is unknown"
-            elif branch.blocking:
-                reason = "is a blocking call, which has no handle"
-            elif branch.holder_id != step_id:
-                reason = f"is not held by step {step_id}"
-            elif self._spawn_edge(state, branch).report is not shape:
-                reason = f"does not report {shape.__name__}"
-            elif value in passed:
-                reason = "is passed twice"
-            else:
-                passed.append(value)
-                continue
-            msg = f"handle {value!r} in {name!r} {reason}"
-            raise Refused(Refusal.HANDLE_MISMATCH, msg)
+            values = value if many else [value]
+            assert isinstance(values, list)  # noqa: S101 - the fields validated
+            for one in values:
+                assert isinstance(one, str)  # noqa: S101 - the fields validated as str
+                branch = state.branches.get(one)
+                if branch is None:
+                    reason = "is unknown"
+                elif branch.blocking:
+                    reason = "is a blocking call, which has no handle"
+                elif branch.holder_id != step_id:
+                    reason = f"is not held by step {step_id}"
+                elif self._spawn_edge(state, branch).report is not shape:
+                    reason = f"does not report {shape.__name__}"
+                elif one in passed:
+                    reason = "is passed twice"
+                else:
+                    passed.append(one)
+                    continue
+                msg = f"handle {one!r} in {name!r} {reason}"
+                raise Refused(Refusal.HANDLE_MISMATCH, msg)
         return passed
 
     def _spawn_edge(self, state: SessionState, branch: Branch) -> Spawn:

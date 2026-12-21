@@ -294,7 +294,11 @@ async def test_chat_takes_study_scope_and_the_handover_reaches_the_new_step(
     step = session.step(session.holder())
     assert step.node_id == "study_scope"
     assert step.status is StepStatus.ACTIVE
-    assert step.received.fields == {"topic": "alpha", "settled": "wants heat in DE"}
+    assert step.received.fields == {
+        "topic": "alpha",
+        "settled": "wants heat in DE",
+        "watches": [],
+    }
 
     PROBE.plan = []
     await world.run(
@@ -361,7 +365,7 @@ async def test_study_results_is_refused_before_a_settled_run(world: World) -> No
     session = world.engine_session()
     step = session.step(session.holder())
     assert step.node_id == "study_results"
-    assert step.received.fields == {"run_id": str(run.id)}
+    assert step.received.fields == {"run_id": str(run.id), "watches": []}
 
 
 async def test_walking_to_study_results_and_closing_hands_the_outcome_to_chat(
@@ -389,7 +393,7 @@ async def test_walking_to_study_results_and_closing_hands_the_outcome_to_chat(
     session = world.engine_session()
     step = session.step(session.holder())
     assert step.node_id == "chat"
-    assert step.received.fields == outcome
+    assert step.received.fields == {**outcome, "watches": []}
 
 
 async def test_leaving_keeps_the_study_open_and_scope_resumes_its_specs(
@@ -409,6 +413,7 @@ async def test_leaving_keeps_the_study_open_and_scope_resumes_its_specs(
         "result_run_id": None,
         "verdict": None,
         "summary": "back later",
+        "watches": [],
     }
     world.db.expire_all()
     assert open_study_of(world.db, world.row.id).id == study.id

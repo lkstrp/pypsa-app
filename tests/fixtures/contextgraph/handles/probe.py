@@ -5,6 +5,7 @@ from contextgraph import Autonomous, Fields, Handle, Spawn
 
 class ProbeIn(Fields):
     earlier: Handle[Fetched] | None = None
+    watch: tuple[Handle[Fetched], ...] = ()
 
 
 node = Autonomous(

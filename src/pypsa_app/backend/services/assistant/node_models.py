@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from contextgraph import NodeKind
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.services.assistant.graph import chat_graph
 from pypsa_app.backend.services.llm.catalogue import allowed_models
@@ -22,10 +23,12 @@ if TYPE_CHECKING:
 def resolve_node_models(
     overrides: Mapping[str, str], allowed: Sequence[str]
 ) -> dict[str, str]:
-    """Return the model per node, leaving out a node that has none to run on."""
+    """Return the model per node, leaving out a job and a node with no model."""
     graph = chat_graph()
     resolved: dict[str, str] = {}
     for node_id in sorted(graph.ids):
+        if graph.kind(node_id) is NodeKind.JOB:
+            continue
         try:
             resolved[node_id] = node_model(
                 graph.node(node_id), overrides, settings.agent.model_tiers, allowed

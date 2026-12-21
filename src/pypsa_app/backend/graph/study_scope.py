@@ -1,7 +1,8 @@
 """The study_scope node: scope the user's case into settled specs."""
 
-from contextgraph import Interactive, Next, Tier
+from contextgraph import Interactive, Next, Spawn, Tier
 from pypsa_app.backend.graph._study import StudyStart, specs_ready
+from pypsa_app.backend.graph._watch import WatchReport
 
 node = Interactive(
     id="study_scope",
@@ -16,6 +17,7 @@ node = Interactive(
         "or to resume an open study. Pass the picked topic and one paragraph "
         "on what is settled."
     ),
+    spawn=(Spawn("watch", blocking=False, report=WatchReport),),
     tools=(
         "study_specs",
         "knowledge",

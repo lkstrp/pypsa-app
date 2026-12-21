@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
+from contextgraph import NodeKind
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.listing import (
@@ -232,11 +233,15 @@ def create_session(
 
 def _checked_overrides(db: Session, overrides: dict[str, str]) -> dict[str, str]:
     """Return `overrides` once every node id and model id is known, else 422."""
-    nodes = chat_graph().ids
+    graph = chat_graph()
+    nodes = graph.ids
     allowed = allowed_models(db)
     for node_id, model in overrides.items():
         if node_id not in nodes:
             msg = f"model_overrides: unknown node '{node_id}'"
+            raise UnprocessableError(msg)
+        if graph.kind(node_id) is NodeKind.JOB:
+            msg = f"model_overrides: node '{node_id}' is a job and has no model"
             raise UnprocessableError(msg)
         if model not in allowed:
             msg = f"model_overrides: model for node {node_id!r} is not allowed"

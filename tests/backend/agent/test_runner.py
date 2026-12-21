@@ -18,6 +18,7 @@ from pypsa_app.backend.agent.runner import (
     runners,
 )
 from pypsa_app.backend.agent.tree import TreeError
+from pypsa_app.backend.services.assistant.job_runner import JobRunner
 from tests.support.graph_folder import graph_folder
 
 if TYPE_CHECKING:
@@ -91,17 +92,36 @@ def test_a_family_without_tree_text_names_the_node(tmp_path: Path) -> None:
         build_runners(graph, tree=tree)
 
 
-def test_a_job_node_has_no_runner_yet(tmp_path: Path) -> None:
+def _graph_with_job(tmp_path: Path, run: str) -> Graph:
     graph_folder(tmp_path, home=("stage",))
     (tmp_path / "side.py").write_text(
         "from _reports import Done\nfrom contextgraph import Job\n"
-        "node = Job(id='side', report=Done, description='A job.')\n"
+        "def run(job):\n    return None\n"
+        f"node = Job(id='side', report=Done, description='A job.', run={run})\n"
     )
     (tmp_path / "side.md").unlink()
-    graph = load_graph(tmp_path)
+    return load_graph(tmp_path)
 
-    with pytest.raises(NodeBuildError, match=r"^node 'side': .*job"):
+
+def test_a_job_node_gets_the_job_runner(tmp_path: Path) -> None:
+    graph = _graph_with_job(tmp_path, "run")
+
+    built = build_runners(graph)
+
+    assert isinstance(built[NodeKind.JOB], JobRunner)
+    assert isinstance(built[NodeKind.INTERACTIVE], ModelRunner)
+
+
+def test_a_job_node_without_a_callable_run_fails_the_build(tmp_path: Path) -> None:
+    graph = _graph_with_job(tmp_path, "None")
+
+    with pytest.raises(NodeBuildError, match=r"^node 'side': .*run"):
         build_runners(graph)
+
+
+def test_the_chat_graph_has_a_job_runner_and_turns_still_get_a_step_runner() -> None:
+    assert isinstance(runners()[NodeKind.JOB], JobRunner)
+    assert isinstance(runner_for("chat"), ModelRunner)
 
 
 def test_a_build_error_is_a_tree_error() -> None:

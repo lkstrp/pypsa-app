@@ -8,6 +8,7 @@ import pytest
 
 from pypsa_app.backend.agent import charts_tools, instructions
 from pypsa_app.backend.agent.deps import TurnDeps
+from pypsa_app.backend.agent.instructions import received_instructions
 from pypsa_app.backend.agent.primary import FAMILIES
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.agent import StagePane
@@ -207,3 +208,23 @@ async def test_model_fragments_absent_without_a_handle() -> None:
 def test_model_context_instructions_is_none_without_a_fragment() -> None:
     deps = bare_deps(knowledge=fixture_knowledge(model=None))
     assert instructions.model_context_instructions(run_context(deps)) is None
+
+
+def test_received_instructions_leave_out_the_watch_handles() -> None:
+    deps = bare_deps(
+        node_id="study_scope",
+        received={"topic": "heat-pumps", "settled": None, "watches": ["b1", "b2"]},
+    )
+
+    text = received_instructions(run_context(deps))
+
+    assert text is not None
+    assert "heat-pumps" in text
+    assert "watches" not in text
+    assert "b1" not in text
+
+
+def test_a_handover_of_only_watch_handles_renders_nothing() -> None:
+    deps = bare_deps(node_id="chat", received={"watches": ["b1"]})
+
+    assert received_instructions(run_context(deps)) is None

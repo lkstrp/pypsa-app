@@ -22,6 +22,8 @@ from pydantic_ai.tools import Tool, ToolDefinition
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.usage import RunUsage, UsageLimits
 
+from contextgraph import NodeKind
+from contextgraph.nodes import handle_fields
 from pypsa_app.backend.agent import calls, telemetry
 from pypsa_app.backend.agent import model as model_seam
 from pypsa_app.backend.agent.deps import TurnDeps
@@ -81,6 +83,11 @@ def edge_args_schema(node_id: str, target: str, accepts: type[Fields] | None) ->
         else {"type": "object", "properties": {}}
     )
     schema.pop("title", None)
+    for name in handle_fields(accepts):
+        schema["properties"].pop(name, None)
+        if name in schema.get("required", ()):
+            schema["required"].remove(name)
+    _drop_unused_defs(schema)
     properties = dict(schema.get("properties", {}))
     if "note" in properties:
         msg = f"target '{target}' accepts a field named 'note', which is the note"
@@ -91,6 +98,25 @@ def edge_args_schema(node_id: str, target: str, accepts: type[Fields] | None) ->
         "description": NOTE_DESCRIPTION,
     }
     return {**schema, "properties": properties, "additionalProperties": False}
+
+
+def _drop_unused_defs(schema: dict[str, Any]) -> None:
+    """Remove the `$defs` nothing refers to, such as a dropped field's own."""
+    defs = schema.get("$defs")
+    if not defs:
+        return
+    kept: dict[str, Any] = {}
+    pending = [{k: v for k, v in schema.items() if k != "$defs"}]
+    while pending:
+        body = json.dumps(pending.pop())
+        for name, definition in defs.items():
+            if name not in kept and f"#/$defs/{name}" in body:
+                kept[name] = definition
+                pending.append(definition)
+    if kept:
+        schema["$defs"] = kept
+    else:
+        del schema["$defs"]
 
 
 def spawn_tools(
@@ -108,6 +134,8 @@ def spawn_tools(
     for edge in graph.spawn_edges(node_id):
         target = edge.target
         node = graph.node(target)
+        if node.kind is NodeKind.JOB:
+            continue
         if not node.description.strip():
             msg = f"spawn target '{target}' has no description"
             raise NodeBuildError(node_id, msg)

@@ -22,7 +22,7 @@ from pydantic_ai.messages import (
 from pydantic_ai.toolsets import CombinedToolset
 from pydantic_ai.usage import UsageLimits
 
-from contextgraph import Autonomous, Graph, Interactive, NodeKind
+from contextgraph import Autonomous, Graph, Interactive, Job, NodeKind
 from pypsa_app.backend.agent import ask_tools, model, telemetry
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.events import (
@@ -47,6 +47,7 @@ from pypsa_app.backend.agent.tree import TREE, Tree, TreeError
 from pypsa_app.backend.schemas.agent import MessageFailure
 from pypsa_app.backend.schemas.questions import AskPart
 from pypsa_app.backend.services.assistant.graph import chat_graph
+from pypsa_app.backend.services.assistant.job_runner import JobRunner
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from pypsa_app.backend.services.assistant.turn_sink import (
     Failed,
@@ -294,7 +295,7 @@ def build_runners(
     graph: Graph,
     families: Sequence[Any] = FAMILIES,
     tree: Tree = TREE,
-) -> dict[NodeKind, StepRunner]:
+) -> dict[NodeKind, StepRunner | JobRunner]:
     """Build an agent for every model node of `graph`, failing on a broken one.
 
     `families` and `tree` default to the app's own, tests pass their own.
@@ -304,23 +305,31 @@ def build_runners(
         node = graph.node(node_id)
         if isinstance(node, Interactive | Autonomous):
             agents[node_id] = _build_agent(graph, node_id, families, tree, agents)
-        else:
-            msg = "a job node has no runner yet"
+        elif isinstance(node, Job) and not callable(node.run):
+            msg = "a job node's run is not callable"
             raise NodeBuildError(node_id, msg)
     _check_family_texts(families, tree)
     runner = ModelRunner(agents)
-    return {NodeKind.INTERACTIVE: runner, NodeKind.AUTONOMOUS: runner}
+    return {
+        NodeKind.INTERACTIVE: runner,
+        NodeKind.AUTONOMOUS: runner,
+        NodeKind.JOB: JobRunner(graph),
+    }
 
 
 @cache
-def runners() -> dict[NodeKind, StepRunner]:
+def runners() -> dict[NodeKind, StepRunner | JobRunner]:
     """Return the chat graph's runners, built once per process."""
     return build_runners(chat_graph())
 
 
 def runner_for(node_id: str) -> StepRunner:
-    """Return the runner of the node `node_id`."""
-    return runners()[chat_graph().kind(node_id)]
+    """Return the turn runner of the model node `node_id`."""
+    runner = runners()[chat_graph().kind(node_id)]
+    if isinstance(runner, JobRunner):
+        msg = f"node '{node_id}' is a job, which has no turn"
+        raise TypeError(msg)
+    return runner
 
 
 async def turn_events(turn: TurnInput, deps: TurnDeps) -> AsyncGenerator[TurnSignal]:

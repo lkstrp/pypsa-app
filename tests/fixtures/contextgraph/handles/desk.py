@@ -16,6 +16,7 @@ class DeskIn(Fields):
     fetch: Handle[Fetched] | None = None
     refetch: Handle[Fetched] | None = None
     tally: Handle[Counted] | None = None
+    watch: tuple[Handle[Fetched], ...] = ()
 
 
 def fetch_ok(view: StepView, facts: Facts) -> bool:

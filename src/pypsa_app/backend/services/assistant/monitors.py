@@ -59,6 +59,8 @@ from pypsa_app.backend.schemas.agent import (
 )
 from pypsa_app.backend.schemas.session_events import MonitorsFrame
 from pypsa_app.backend.services.access.policy import require
+from pypsa_app.backend.services.assistant import watch
+from pypsa_app.backend.services.assistant.watch import spawn_watch
 from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.projects.workflow import clone_state
 from pypsa_app.backend.workdir import tree as workdir_tree
@@ -118,25 +120,41 @@ def arm_monitor(
     no deadline, since a run's own terminal states are the only signal it
     needs.
     """
-    existing = db.scalar(
-        select(AgentMonitor).where(
-            AgentMonitor.session_id == session.id,
-            AgentMonitor.subject_id == subject_id,
-            AgentMonitor.state == MonitorState.ARMED,
+    # Deferred: side_branch reaches resume, which imports this module.
+    from pypsa_app.backend.services.assistant.side_branch import write_transaction  # noqa: PLC0415
+
+    session_id = session.id
+
+    def arm(db: Session) -> AgentMonitor:
+        # Lock the session row ahead of the FK insert so concurrent arms queue.
+        db.execute(
+            select(AgentSession.id)
+            .where(AgentSession.id == session_id)
+            .with_for_update()
         )
-    )
-    if existing is not None:
-        return existing
-    monitor = AgentMonitor(
-        session_id=session.id,
-        subject_id=subject_id,
-        kind=kind,
-        name=name,
-        message=message,
-        deadline=_resolve_deadline(kind, timeout),
-    )
-    db.add(monitor)
-    db.commit()
+        existing = db.scalar(
+            select(AgentMonitor).where(
+                AgentMonitor.session_id == session_id,
+                AgentMonitor.subject_id == subject_id,
+                AgentMonitor.state == MonitorState.ARMED,
+            )
+        )
+        if existing is not None:
+            return existing
+        monitor = AgentMonitor(
+            session_id=session_id,
+            subject_id=subject_id,
+            kind=kind,
+            name=name,
+            message=message,
+            deadline=_resolve_deadline(kind, timeout),
+        )
+        db.add(monitor)
+        db.flush()
+        spawn_watch(db, session_id, monitor)
+        return monitor
+
+    monitor = write_transaction(db, arm)
     db.refresh(monitor)
     return monitor
 
@@ -676,6 +694,7 @@ def evaluate_armed(*, listing: Listing = live_entries) -> set[uuid.UUID]:
             )
         ).all()
         listings: dict[uuid.UUID, list[NetworkEntry]] = {}
+        cleared: dict[uuid.UUID, list[str]] = {}
         for monitor in monitors:
             try:
                 if monitor.kind == MonitorKind.RUN:
@@ -684,6 +703,8 @@ def evaluate_armed(*, listing: Listing = live_entries) -> set[uuid.UUID]:
                     _apply_clone_decision(db, monitor, now)
                 if monitor.state != MonitorState.ARMED:
                     changed.add(monitor.session_id)
+                if monitor.state == MonitorState.CLEARED and monitor.branch_id:
+                    cleared.setdefault(monitor.session_id, []).append(monitor.branch_id)
             except Exception:
                 logger.warning(
                     "Monitor evaluation failed",
@@ -693,7 +714,32 @@ def evaluate_armed(*, listing: Listing = live_entries) -> set[uuid.UUID]:
         db.flush()
         _enqueue_deliveries(db)
         db.commit()
+        _cancel_cleared(db, cleared)
     return changed
+
+
+def _cancel_cleared(db: Session, cleared: dict[uuid.UUID, list[str]]) -> None:
+    """Cancel the watch branches of monitors the batch cleared, per session.
+
+    Runs after the batch commit, so the engine write never takes the session-row
+    lock while monitor rows are held. A failed cancel is only logged, and no later
+    delivery reports a cleared row, so those branches stay open.
+    """
+    # Deferred: side_branch reaches resume, which imports this module.
+    from pypsa_app.backend.services.assistant.side_branch import write_transaction  # noqa: PLC0415
+
+    for session_id, branch_ids in cleared.items():
+        try:
+            write_transaction(
+                db,
+                lambda db_, s=session_id, b=branch_ids: watch.cancel_watches(db_, s, b),
+            )
+        except Exception:
+            logger.warning(
+                "Cancelling a cleared monitor's watch failed",
+                extra={"session_id": str(session_id)},
+                exc_info=True,
+            )
 
 
 __all__ = [

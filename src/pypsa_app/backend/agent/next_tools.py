@@ -9,6 +9,7 @@ from pydantic_ai.tools import Tool
 from pydantic_ai.toolsets import FunctionToolset
 
 from contextgraph import Refused
+from contextgraph.nodes import handle_fields
 from pypsa_app.backend.agent import calls
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.spawn import NodeBuildError, edge_args_schema
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from contextgraph import Graph
+    from contextgraph.session import Session as GraphSession
 
 MAX_RETRIES = 5
 
@@ -46,6 +48,34 @@ def next_tools(graph: Graph, node_id: str) -> FunctionToolset[TurnDeps]:
     return toolset
 
 
+def _held_handles(
+    session: GraphSession, graph: Graph, step_id: str, target: str
+) -> dict[str, str | tuple[str, ...]]:
+    """Return the step's open branches for each handle field of `target`.
+
+    The model never passes handles, so the handover carries every open branch
+    the step holds whose report has the field's shape: all of them for a tuple
+    field, the newest for a single one.
+    """
+    held = [
+        b
+        for b in session.state.branches.values()
+        if b.holder_id == step_id and not b.blocking and b.report is None
+    ]
+    fields: dict[str, str | tuple[str, ...]] = {}
+    for name, (shape, many) in handle_fields(graph.node(target).accepts).items():
+        ids = tuple(
+            b.id
+            for b in held
+            if graph.node(session.step(b.step_ids[0]).node_id).report is shape
+        )
+        if many:
+            fields[name] = ids
+        elif ids:
+            fields[name] = ids[-1]
+    return fields
+
+
 def _tool(graph: Graph, node_id: str, target: str) -> Tool[TurnDeps]:
     node = graph.node(target)
 
@@ -55,8 +85,9 @@ def _tool(graph: Graph, node_id: str, target: str) -> Tool[TurnDeps]:
 
         def take(db: Session) -> str | None:
             session = chat_engine(db, graph).open(str(deps.session_id))
+            fields = {**kwargs, **_held_handles(session, graph, deps.step_id, target)}
             try:
-                session.take_next(deps.step_id, target, kwargs, note)
+                session.take_next(deps.step_id, target, fields, note)
             except Refused as e:
                 return str(e)
             return None

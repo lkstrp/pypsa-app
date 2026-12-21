@@ -18,7 +18,7 @@ from contextgraph import (
     NodeKind,
     Spawn,
 )
-from contextgraph.nodes import handle_fields
+from contextgraph.nodes import HandleField, handle_fields
 
 if TYPE_CHECKING:
     from contextgraph import Facts, StepView
@@ -172,7 +172,22 @@ class _Mapped(Fields):
 
 
 def test_handle_fields_are_a_handle_or_a_union_with_one() -> None:
-    assert handle_fields(_WithHandles) == {"bare": _Shape, "optional": _Shape}
+    assert handle_fields(_WithHandles) == {
+        "bare": HandleField(_Shape, many=False),
+        "optional": HandleField(_Shape, many=False),
+    }
+
+
+class _Watching(Fields):
+    alone: tuple[Handle[_Shape], ...] = ()
+    maybe: tuple[Handle[_Shape], ...] | None = None
+
+
+def test_a_tuple_of_handles_is_a_many_handle_field() -> None:
+    assert handle_fields(_Watching) == {
+        "alone": HandleField(_Shape, many=True),
+        "maybe": HandleField(_Shape, many=True),
+    }
 
 
 @pytest.mark.parametrize("model", [_Listed, _Mapped])
@@ -194,3 +209,8 @@ def test_a_report_shape_refuses_a_handle() -> None:
 
 def test_an_accepts_shape_keeps_its_handles() -> None:
     assert Autonomous(id="n", accepts=_WithHandles).accepts is _WithHandles
+
+
+def test_a_report_shape_refuses_a_tuple_of_handles() -> None:
+    with pytest.raises(ValidationError, match="only a next handover passes one"):
+        Autonomous(id="n", report=_Watching)

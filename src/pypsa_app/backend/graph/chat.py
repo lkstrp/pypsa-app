@@ -3,6 +3,7 @@
 from contextgraph import Interactive, Next, Spawn, Tier
 from pypsa_app.backend.graph._reports import BundleReviewReport, DiagnosisReport
 from pypsa_app.backend.graph._study import StudyOutcome
+from pypsa_app.backend.graph._watch import WatchReport
 
 node = Interactive(
     id="chat",
@@ -17,6 +18,7 @@ node = Interactive(
     spawn=(
         Spawn("diagnosis", blocking=True, report=DiagnosisReport),
         Spawn("bundle_review", blocking=True, report=BundleReviewReport),
+        Spawn("watch", blocking=False, report=WatchReport),
     ),
     tools=(
         "exec",

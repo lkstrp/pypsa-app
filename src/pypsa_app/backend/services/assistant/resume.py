@@ -6,7 +6,7 @@ pending wake. ``deliver`` is that job's body: one ``event`` message carrying the
 note of every pending wake, a fresh ``queued`` assistant row and its ``turn`` job.
 ``monitor_context`` is the fold a turn the user opens first calls, carrying the same
 notes in its own prompt. Both stamp first and note only the rows their stamp won, so
-each wake is noted once.
+each wake is noted once, and report each of them through its monitor's watch branch.
 
 The monitor columns the delivery stamps (``delivered_message_id`` and
 ``early_delivered_message_id``) are written here and in ``monitors.py`` only.
@@ -43,6 +43,7 @@ from pypsa_app.backend.services.access.resolve import (
     load_project_for_access,
     resolve_access,
 )
+from pypsa_app.backend.services.assistant import watch
 from pypsa_app.backend.services.assistant.graph import current_step
 from pypsa_app.backend.services.assistant.monitors import pending_wakes
 from pypsa_app.backend.services.assistant.outcomes import (
@@ -187,7 +188,8 @@ def _stamp_and_note(
     """Stamp ``message_id`` on ``settled`` and ``early`` through the guarded update.
 
     Only the rows this call won are noted, so a row another writer stamped first is
-    never noted twice.
+    never noted twice. Each won row, but a cleared one, is then reported through its
+    watch branch (``watch.report_wake``) in the caller's transaction.
 
     A won row keeps the ``settled_at`` it was evaluated at, even when its note
     renders a verdict rewritten since: the next sweep re-arms it, so evaluation
@@ -199,8 +201,17 @@ def _stamp_and_note(
     won = set(_stamp(db, settled, message_id, early=False))
     won_early = set(_stamp(db, early, message_id, early=True))
     won_settled = [m for m in settled if m.id in won]
+    early_won = [m for m in early if m.id in won_early]
     notes = [_note(db, m, early=False) for m in won_settled]
-    notes += [_note(db, m, early=True) for m in early if m.id in won_early]
+    notes += [_note(db, m, early=True) for m in early_won]
+    # Early first, so a monitor that also settled reports through the re-armed branch.
+    early_notes = notes[len(won_settled) :]
+    for monitor, note in zip(early_won, early_notes, strict=True):
+        watch.report_wake(db, monitor.session_id, monitor, "early", note)
+    for monitor, note in zip(won_settled, notes, strict=False):
+        if monitor.state != MonitorState.CLEARED:
+            wake = "fired" if monitor.state == MonitorState.FIRED else "expired"
+            watch.report_wake(db, monitor.session_id, monitor, wake, note)
     return won_settled, notes
 
 
@@ -251,9 +262,16 @@ def deliver(session_id: uuid.UUID) -> Delivery:
                 ProjectRole.EDITOR,
             )
         except DomainError:
+            branch_ids = db.scalars(
+                select(AgentMonitor.branch_id).where(
+                    AgentMonitor.session_id == session.id
+                )
+            ).all()
             db.execute(
                 delete(AgentMonitor).where(AgentMonitor.session_id == session.id)
             )
+            # In the delete's own transaction, so no open watch outlives its row.
+            watch.cancel_watches(db, session.id, branch_ids)
             return close(monitors_dropped=True)
 
         # An "event" turn, a system-styled chat row the model still reads as user.
@@ -270,7 +288,7 @@ def deliver(session_id: uuid.UUID) -> Delivery:
         except ConflictError:
             db.rollback()
             return close()
-        # Stamped after the message insert: the lock order an opening turn uses.
+        # Lock order: message insert, monitor rows, then the session row (report_wake).
         won_settled, notes = _stamp_and_note(
             db, wakes.settled, wakes.early, event_row.id
         )

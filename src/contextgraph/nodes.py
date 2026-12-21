@@ -11,7 +11,7 @@ from collections import Counter
 from collections.abc import Callable
 from enum import StrEnum
 from types import UnionType
-from typing import Any, ClassVar, Union, get_args, get_origin
+from typing import Any, ClassVar, NamedTuple, Union, get_args, get_origin
 
 from pydantic import (
     BaseModel,
@@ -43,22 +43,34 @@ type Handle[R: Fields] = str
 """The id of a non-blocking call whose report has shape `R`, passed on by a handover."""
 
 
-def handle_fields(model: type[Fields] | None) -> dict[str, type[Fields]]:
-    """Map each field typed `Handle[R]` or `Handle[R] | None` to its shape `R`.
+class HandleField(NamedTuple):
+    """The report shape of a handle field, and whether it holds a tuple of handles."""
 
-    Raise TypeError for a `Handle` inside a container such as `list[Handle[R]]`,
-    which a handover could not pass on.
+    shape: type[Fields]
+    many: bool
+
+
+def handle_fields(model: type[Fields] | None) -> dict[str, HandleField]:
+    """Map each handle field to its report shape and whether it holds many.
+
+    A field is `Handle[R]`, `tuple[Handle[R], ...]`, or either one `| None`.
+    Raise TypeError for a `Handle` in any other container, such as
+    `list[Handle[R]]`, which a handover could not pass on.
     """
     if model is None:
         return {}
-    found: dict[str, type[Fields]] = {}
+    found: dict[str, HandleField] = {}
     for name, info in model.model_fields.items():
         stack = [info.annotation]
         while stack:
             arg = stack.pop()
             if get_origin(arg) is Handle:
                 (shape,) = get_args(arg)
-                found[name] = shape
+                found[name] = HandleField(shape, many=False)
+            elif _handle_tuple(arg):
+                (inner, _) = get_args(arg)
+                (shape,) = get_args(inner)
+                found[name] = HandleField(shape, many=True)
             elif get_origin(arg) in (Union, UnionType):
                 stack.extend(get_args(arg))
             elif _holds_handle(arg):
@@ -66,6 +78,16 @@ def handle_fields(model: type[Fields] | None) -> dict[str, type[Fields]]:
                 msg = f"{where} has a Handle inside a container"
                 raise TypeError(msg)
     return found
+
+
+def _handle_tuple(annotation: object) -> bool:
+    """Tell whether the annotation is `tuple[Handle[R], ...]`."""
+    args = get_args(annotation)
+    return (
+        get_origin(annotation) is tuple
+        and args[1:] == (Ellipsis,)
+        and get_origin(args[0]) is Handle
+    )
 
 
 def _holds_handle(annotation: object) -> bool:

@@ -2,11 +2,12 @@
 
 from pydantic import Field, field_validator
 
-from contextgraph import Facts, Fields, StepView
+from contextgraph import Facts, StepView
+from pypsa_app.backend.graph._watch import Watching
 from pypsa_app.backend.services.study.topics import topic_tiles
 
 
-class StudyStart(Fields):
+class StudyStart(Watching):
     """What a study starts from: the topic picked and what was settled before."""
 
     topic: str | None = Field(
@@ -26,13 +27,13 @@ class StudyStart(Fields):
         return topic
 
 
-class SettledRun(Fields):
+class SettledRun(Watching):
     """The run whose verdict the results stage reads."""
 
     run_id: str
 
 
-class StudyOutcome(Fields):
+class StudyOutcome(Watching):
     """Where a study stands as the user leaves it or closes it."""
 
     study_id: str | None = None

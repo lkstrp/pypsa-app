@@ -1,13 +1,18 @@
-"""Row builders shared by the monitor test files."""
+"""Row builders and readers shared by the monitor test files."""
 
 from __future__ import annotations
 
 import uuid
 from typing import TYPE_CHECKING
 
+from sqlalchemy import func, select
+
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
+    AgentMessage,
     AgentMonitor,
     AgentSession,
+    Job,
     MonitorKind,
     Run,
     RunJob,
@@ -17,7 +22,10 @@ from pypsa_app.backend.models import (
     StudyRun,
     utcnow,
 )
+from pypsa_app.backend.services import runtime_settings
+from pypsa_app.backend.services.assistant.graph import chat_engine
 from pypsa_app.backend.services.assistant.monitors import arm_monitor
+from tests.support.agent_llm import seed_agent_models
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -109,3 +117,57 @@ def fail_job(db: Session, run: Run, job_id: int = 2) -> None:
         )
     )
     db.commit()
+
+
+def make_ready(db: Session) -> None:
+    """A usable model config, the precondition `open_interactive_turn` checks."""
+    runtime_settings.write(db, {"agent.llm_api_key": "sk-test"}, actor="test")
+    seed_agent_models(db, "m1")
+
+
+def session_rows(db: Session, session: AgentSession) -> list[AgentMessage]:
+    db.expire_all()
+    return list(
+        db.scalars(
+            select(AgentMessage)
+            .where(AgentMessage.session_id == session.id)
+            .order_by(AgentMessage.created_at, AgentMessage.id)
+        )
+    )
+
+
+def complete_open_rows(db: Session, session: AgentSession) -> None:
+    """Finish the session's queued reply and close its turn job, so the next
+    delivery can open."""
+    for row in session_rows(db, session):
+        if row.status == "queued":
+            row.status = "complete"
+            queue.mark_done(db, "turn", row.id)
+    db.commit()
+
+
+def open_watches(db: Session, session: AgentSession) -> list[str]:
+    """The ids of the session's open watch branches."""
+    db.expire_all()
+    graph_session = chat_engine(db).open(str(session.id))
+    return [
+        b.id
+        for b in graph_session.state.branches.values()
+        if b.report is None and graph_session.step(b.step_ids[0]).node_id == "watch"
+    ]
+
+
+def report_of(db: Session, session: AgentSession, branch_id: str):
+    """The branch's report, None while it is open."""
+    db.expire_all()
+    return chat_engine(db).open(str(session.id)).branch(branch_id).report
+
+
+def landing_of(db: Session, session: AgentSession, branch_id: str) -> str:
+    """The step the branch's report landed on."""
+    return chat_engine(db).open(str(session.id)).branch(branch_id).holder_id
+
+
+def turn_jobs(db: Session) -> int:
+    """The number of turn jobs queued so far."""
+    return db.scalar(select(func.count()).select_from(Job).where(Job.kind == "turn"))

@@ -314,6 +314,9 @@ class AgentMonitor(Base):
         String(8), default=MonitorState.ARMED, nullable=False, index=True
     )
     outcome: Mapped[Any | None] = mapped_column(JSON)
+    # The `watch` branch of the session's context graph that reports this monitor's
+    # wake. No FK, the branch lives inside the session's graph state.
+    branch_id: Mapped[str | None] = mapped_column(String(64), default=None)
 
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False

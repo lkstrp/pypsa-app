@@ -38,7 +38,6 @@ from pypsa_app.backend.models import (
     User,
     utcnow,
 )
-from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.assistant import monitors as monitors_module
 from pypsa_app.backend.services.assistant import outcomes as outcomes_module
 from pypsa_app.backend.services.assistant import resume as resume_module
@@ -57,8 +56,16 @@ from tests.support.agent import (
     opened_turn,
     session_frames,
 )
-from tests.support.agent_llm import seed_agent_models
-from tests.support.agent_monitors import add_run, add_session, arm_run, fail_job
+from tests.support.agent_monitors import (
+    add_run,
+    add_session,
+    arm_run,
+    complete_open_rows,
+    fail_job,
+    make_ready,
+    session_rows,
+    turn_jobs,
+)
 from tests.support.jobs import drain_jobs
 from tests.support.settings import settings_override
 from tests.support.study import local_git_repo, registered_project, study_for, study_run
@@ -72,35 +79,8 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 
-def _make_ready(db: Session) -> None:
-    """A usable model config, the precondition `open_interactive_turn` checks."""
-    runtime_settings.write(db, {"agent.llm_api_key": "sk-test"}, actor="test")
-    seed_agent_models(db, "m1")
-
-
-def _session_rows(db: Session, session: AgentSession) -> list[AgentMessage]:
-    db.expire_all()
-    return list(
-        db.scalars(
-            select(AgentMessage)
-            .where(AgentMessage.session_id == session.id)
-            .order_by(AgentMessage.created_at, AgentMessage.id)
-        )
-    )
-
-
 def _event_text(row: AgentMessage) -> str:
     return next(p["text"] for p in row.parts["parts"] if p["type"] == "text")
-
-
-def _complete_open_rows(db: Session, session: AgentSession) -> None:
-    """Finish the session's queued reply and close its turn job, so the next
-    delivery can open."""
-    for row in _session_rows(db, session):
-        if row.status == "queued":
-            row.status = "complete"
-            queue.mark_done(db, "turn", row.id)
-    db.commit()
 
 
 def _settled_pair(
@@ -168,7 +148,7 @@ async def test_two_fired_monitors_make_one_event_one_reply_and_one_turn_job(
     await evaluate_monitors(MemorySessionLog())
     assert drain_jobs(kinds=("delivery",)) == 1
 
-    event, reply = _session_rows(db, session)
+    event, reply = session_rows(db, session)
     assert (event.role, reply.role, reply.status) == ("event", "assistant", "queued")
     parts = event.parts["parts"]
     assert [p["type"] for p in parts] == ["text", "run-ref", "run-ref"]
@@ -182,9 +162,7 @@ async def test_two_fired_monitors_make_one_event_one_reply_and_one_turn_job(
         db.refresh(monitor)
         assert monitor.delivered_message_id == event.id
     assert queue.open_job(db, "delivery", session.id) is None
-    assert (
-        db.scalar(select(func.count()).select_from(Job).where(Job.kind == "turn")) == 1
-    )
+    assert turn_jobs(db) == 1
 
 
 async def test_an_early_wake_names_the_failed_job_and_leaves_the_row_armed(
@@ -205,7 +183,7 @@ async def test_an_early_wake_names_the_failed_job_and_leaves_the_row_armed(
     await evaluate_monitors(MemorySessionLog())
     assert drain_jobs(kinds=("delivery",)) == 1
 
-    event, _reply = _session_rows(db, session)
+    event, _reply = session_rows(db, session)
     text = _event_text(event)
     assert (
         f"Run {run.id} ({run.workflow}): a job failed, the run is still RUNNING."
@@ -223,14 +201,14 @@ async def test_an_early_wake_names_the_failed_job_and_leaves_the_row_armed(
     assert monitor.delivered_message_id is None
 
     # The terminal status wakes the same row a second time, with a second event.
-    _complete_open_rows(db, session)
+    complete_open_rows(db, session)
     run.status = RunStatus.FAILED
     run.exit_code = 1
     db.commit()
     await evaluate_monitors(MemorySessionLog())
     assert drain_jobs(kinds=("delivery",)) == 1
 
-    first, _, second, _ = _session_rows(db, session)
+    first, _, second, _ = session_rows(db, session)
     assert first.id == event.id
     assert "finished with status FAILED" in _event_text(second)
     db.refresh(monitor)
@@ -252,7 +230,7 @@ async def test_an_early_wake_for_a_run_not_started_by_the_session_says_the_user_
     await evaluate_monitors(MemorySessionLog())
     drain_jobs(kinds=("delivery",))
 
-    text = _event_text(_session_rows(db, session)[0])
+    text = _event_text(session_rows(db, session)[0])
     assert "cancel_run" not in text
     assert "the user can cancel it from the run page." in text
 
@@ -276,7 +254,7 @@ async def test_an_early_wake_and_the_terminal_row_in_one_event_drop_the_cancel_l
     await evaluate_monitors(MemorySessionLog())
     drain_jobs(kinds=("delivery",))
 
-    (event, _reply) = _session_rows(db, session)
+    (event, _reply) = session_rows(db, session)
     text = _event_text(event)
     assert "finished with status FAILED" in text
     assert "Call cancel_run" not in text
@@ -308,7 +286,7 @@ async def test_the_early_wake_text_carries_the_stored_cause_class(
     await evaluate_monitors(MemorySessionLog())
     drain_jobs(kinds=("delivery",))
 
-    text = _event_text(_session_rows(db, session)[0])
+    text = _event_text(session_rows(db, session)[0])
     assert (
         "- write_output (jobid 2) [external-transient]: WorkflowError: HTTP 504" in text
     )
@@ -317,7 +295,7 @@ async def test_the_early_wake_text_carries_the_stored_cause_class(
 async def test_a_queued_reply_makes_deliver_close_the_job_and_the_fold_carry_the_notes(
     app: FastAPI, db: Session
 ) -> None:
-    _make_ready(db)
+    make_ready(db)
     user = add_user(db)
     project = add_project(db, user)
     session = add_session(db, user, project)
@@ -329,7 +307,7 @@ async def test_a_queued_reply_makes_deliver_close_the_job_and_the_fold_carry_the
     await evaluate_monitors(MemorySessionLog())
     assert drain_jobs(kinds=("delivery",)) == 1
 
-    rows = _session_rows(db, session)
+    rows = session_rows(db, session)
     assert [m.role for m in rows] == ["user", "assistant"]
     assert queue.open_job(db, "delivery", session.id) is None
     db.refresh(monitor)
@@ -358,7 +336,7 @@ async def test_a_streaming_session_defers_the_delivery_to_a_later_tick(
     await evaluate_monitors(MemorySessionLog())
     drain_jobs(kinds=("delivery",))
 
-    assert [m.role for m in _session_rows(db, session)] == ["assistant"]
+    assert [m.role for m in session_rows(db, session)] == ["assistant"]
     db.refresh(monitor)
     assert monitor.delivered_message_id is None
 
@@ -367,7 +345,7 @@ async def test_a_streaming_session_defers_the_delivery_to_a_later_tick(
     await evaluate_monitors(MemorySessionLog())
     assert drain_jobs(kinds=("delivery",)) == 1
 
-    assert [m.role for m in _session_rows(db, session)] == [
+    assert [m.role for m in session_rows(db, session)] == [
         "assistant",
         "event",
         "assistant",
@@ -408,7 +386,7 @@ async def test_a_delivery_after_the_owner_lost_edit_access_drops_the_monitors(
     await evaluate_monitors(MemorySessionLog())
     assert drain_jobs(kinds=("delivery",)) == 1
 
-    assert _session_rows(db, session) == []
+    assert session_rows(db, session) == []
     remaining = db.scalar(
         select(func.count())
         .select_from(AgentMonitor)
@@ -449,7 +427,7 @@ async def test_a_rendering_failure_degrades_one_line_and_still_delivers(
     with caplog.at_level(logging.WARNING):
         assert drain_jobs(kinds=("delivery",)) == 1
 
-    event, _reply = _session_rows(db, session)
+    event, _reply = session_rows(db, session)
     text = _event_text(event)
     assert (
         f"Monitor {monitor_a.id} on run {monitor_a.name} ({run_a.id}) settled; "
@@ -478,7 +456,7 @@ async def test_an_unexpected_failure_rolls_back_and_leaves_the_job_open(
     with pytest.raises(RuntimeError, match="boom"):
         resume_module.deliver(session.id)
 
-    assert _session_rows(db, session) == []
+    assert session_rows(db, session) == []
     db.refresh(monitor_a)
     assert monitor_a.delivered_message_id is None
     assert queue.open_job(db, "delivery", session.id) is not None
@@ -548,11 +526,9 @@ async def test_a_delivery_that_wins_no_wake_only_closes_its_job(
 
     assert resume_module.deliver(session.id).ids == []
 
-    assert _session_rows(db, session) == []
+    assert session_rows(db, session) == []
     assert queue.open_job(db, "delivery", session.id) is None
-    assert (
-        db.scalar(select(func.count()).select_from(Job).where(Job.kind == "turn")) == 0
-    )
+    assert turn_jobs(db) == 0
 
 
 async def test_a_delivery_skips_an_early_wake_another_writer_stamped_after_its_read(
@@ -586,7 +562,7 @@ async def test_a_delivery_skips_an_early_wake_another_writer_stamped_after_its_r
 async def test_the_fold_leaves_armed_rows_armed_and_stamps_a_cleared_note(
     app: FastAPI, db: Session
 ) -> None:
-    _make_ready(db)
+    make_ready(db)
     user = add_user(db)
     project = add_project(db, user)
     session = add_session(db, user, project)
@@ -610,7 +586,7 @@ async def test_the_fold_leaves_armed_rows_armed_and_stamps_a_cleared_note(
     assert armed.delivered_message_id is None
     assert cleared.delivered_message_id is not None
 
-    _complete_open_rows(db, session)
+    complete_open_rows(db, session)
     again = open_interactive(db, session, "and now?")
     assert again.monitors["notes"] == []
     assert again.monitors["armed"] == opened.monitors["armed"]
@@ -619,7 +595,7 @@ async def test_the_fold_leaves_armed_rows_armed_and_stamps_a_cleared_note(
 async def test_the_fold_says_deleted_for_a_run_that_is_gone(
     app: FastAPI, db: Session
 ) -> None:
-    _make_ready(db)
+    make_ready(db)
     user = add_user(db)
     project = add_project(db, user)
     session = add_session(db, user, project)
@@ -644,7 +620,7 @@ async def test_the_fold_says_deleted_for_a_run_that_is_gone(
 async def test_a_fired_row_folded_first_is_not_delivered_again(
     app: FastAPI, db: Session
 ) -> None:
-    _make_ready(db)
+    make_ready(db)
     user = add_user(db)
     project = add_project(db, user)
     session = add_session(db, user, project)
@@ -656,15 +632,15 @@ async def test_a_fired_row_folded_first_is_not_delivered_again(
     assert len(opened.monitors["notes"]) == 1
     db.refresh(monitor)
     assert monitor.delivered_message_id is not None
-    _complete_open_rows(db, session)
+    complete_open_rows(db, session)
     assert drain_jobs(kinds=("delivery",)) == 1
-    assert [m.role for m in _session_rows(db, session)] == ["user", "assistant"]
+    assert [m.role for m in session_rows(db, session)] == ["user", "assistant"]
 
 
 async def test_the_fold_notes_an_early_wake_and_stamps_it(
     app: FastAPI, db: Session
 ) -> None:
-    _make_ready(db)
+    make_ready(db)
     user = add_user(db)
     project = add_project(db, user)
     session = add_session(db, user, project)
@@ -743,7 +719,7 @@ async def test_a_settled_bundle_run_wakes_each_watching_session_exactly_once(
     assert drain_jobs(kinds=("delivery",)) == 2
 
     for session, monitor in zip(sessions, monitors, strict=True):
-        event, reply = _session_rows(db, session)
+        event, reply = session_rows(db, session)
         assert (event.role, reply.role, reply.status) == (
             "event",
             "assistant",
@@ -758,7 +734,7 @@ async def test_a_settled_bundle_run_wakes_each_watching_session_exactly_once(
     assert drain_jobs(kinds=("delivery",)) == 0
     assert drain_jobs(kinds=("settle",)) == 0
     for session in sessions:
-        assert len(_session_rows(db, session)) == 2
+        assert len(session_rows(db, session)) == 2
 
 
 async def test_a_bundle_monitor_past_its_deadline_waits_for_the_verdict_row(
@@ -782,7 +758,7 @@ async def test_a_bundle_monitor_past_its_deadline_waits_for_the_verdict_row(
 async def test_a_bundle_monitor_settled_under_a_queued_prompt_is_folded(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
-    _make_ready(db)
+    make_ready(db)
     run, sessions, (monitor, _) = _bundle_sessions(db, tmp_path, RunStatus.RUNNING)
     session = sessions[0]
     reply_id = uuid.uuid4()
@@ -794,7 +770,7 @@ async def test_a_bundle_monitor_settled_under_a_queued_prompt_is_folded(
     await evaluate_monitors(MemorySessionLog())
     drain_jobs(kinds=("delivery",))
 
-    assert [m.role for m in _session_rows(db, session)] == ["user", "assistant"]
+    assert [m.role for m in session_rows(db, session)] == ["user", "assistant"]
     assert queue.open_job(db, "delivery", session.id) is None
     opened = opened_turn(db, reply_id)
     assert opened.monitors["notes"][0].startswith("Bundle verdict:")
@@ -828,7 +804,7 @@ async def test_a_bundle_run_swept_failed_gets_a_status_row_and_one_delivery(
     await evaluate_monitors(MemorySessionLog())
     assert drain_jobs(kinds=("delivery",)) == 0
 
-    (event, _reply) = _session_rows(db, sessions[0])
+    (event, _reply) = session_rows(db, sessions[0])
     assert "finished with status FAILED" in _event_text(event)
     assert _event_text(event).startswith("Bundle verdict: fail")
 
@@ -854,7 +830,7 @@ async def test_run_delivery_publishes_the_event_the_reply_then_the_monitors(
 
     frames = await session_frames(log, session.id)
     assert [f.event for f in frames] == ["message", "message", "monitors"]
-    event, reply = _session_rows(db, session)
+    event, reply = session_rows(db, session)
     assert json.loads(frames[0].data)["message"]["id"] == str(event.id)
     assert json.loads(frames[1].data)["message"]["id"] == str(reply.id)
     assert json.loads(frames[2].data)["monitors"] == []

@@ -64,6 +64,7 @@ class Probe:
         self.plan: list[tuple[str, dict[str, Any]]] = []
         self.requests: list[list[ModelMessage]] = []
         self.tools: list[set[str]] = []
+        self.schemas: list[dict[str, Any]] = []
         self.on_request: Callable[[], None] | None = None
 
 
@@ -80,6 +81,9 @@ def probe() -> Probe:
 def _script(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
     PROBE.requests.append(list(messages))
     PROBE.tools.append({t.name for t in info.function_tools})
+    PROBE.schemas.append(
+        {t.name: t.parameters_json_schema for t in info.function_tools}
+    )
     if PROBE.on_request is not None:
         PROBE.on_request()
     step = len(PROBE.requests) - 1
@@ -356,3 +360,69 @@ async def test_a_moved_turn_stores_a_history_a_later_turn_can_replay(
         )
     )
     assert not of(again, Failed)
+
+
+WATCH_FIXTURE = Path(__file__).parents[2] / "fixtures" / "graph" / "watch_next"
+
+
+@pytest.fixture
+def watch_world(engine_db: Session, monkeypatch: pytest.MonkeyPatch) -> World:
+    return World(engine_db, load_graph(WATCH_FIXTURE), monkeypatch)
+
+
+def _watch(world: World, monitor_id: str = "m1") -> str:
+    return world.session().spawn("s1", "watch", {"monitor_id": monitor_id})
+
+
+async def test_a_handover_passes_every_open_watch_into_a_tuple_field(
+    watch_world: World,
+) -> None:
+    world = watch_world
+    first, second = _watch(world, "m1"), _watch(world, "m2")
+    PROBE.plan = [("b", {"topic": "wind"})]
+
+    await world.run(world.turn())
+
+    session = world.session()
+    holder = session.holder()
+    assert session.step(holder).node_id == "b"
+    assert session.step(holder).received.fields["watches"] == [first, second]
+    assert session.branch(first).holder_id == holder
+    assert session.branch(second).holder_id == holder
+    assert session.branch(first).report is None
+
+
+async def test_a_single_handle_field_gets_the_newest_open_watch(
+    watch_world: World,
+) -> None:
+    world = watch_world
+    _watch(world, "m1")
+    newest = _watch(world, "m2")
+    PROBE.plan = [("c", {})]
+
+    await world.run(world.turn())
+
+    session = world.session()
+    assert session.step(session.holder()).received.fields["latest"] == newest
+
+
+async def test_a_handover_without_an_open_watch_leaves_the_fields_empty(
+    watch_world: World,
+) -> None:
+    PROBE.plan = [("b", {})]
+
+    await watch_world.run(watch_world.turn())
+
+    session = watch_world.session()
+    assert session.step(session.holder()).received.fields["watches"] == []
+
+
+async def test_the_model_sees_no_watches_property(watch_world: World) -> None:
+    _watch(watch_world)
+    PROBE.plan = [("b", {})]
+
+    await watch_world.run(watch_world.turn())
+
+    assert PROBE.tools[0] == {"b", "c"}
+    assert set(PROBE.schemas[0]["b"]["properties"]) == {"topic", "note"}
+    assert set(PROBE.schemas[0]["c"]["properties"]) == {"note"}
