@@ -37,6 +37,8 @@ import {
   type FetchStub,
 } from "@/test/query-harness"
 import { AppShell } from "@/shell/AppShell"
+import { isMac } from "@/lib/keys"
+import { ShortcutHost } from "@/lib/shortcuts/dispatch"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { markDirty } from "@/workspace/close"
 import { UrlSync } from "@/workspace/UrlSync"
@@ -173,6 +175,7 @@ function renderAt(path: string, settle = true, withAppShell = false): RouterProb
   renderApp(
     <>
       <Probe />
+      {!withAppShell && <ShortcutHost />}
       <Routes>{withAppShell ? <Route element={<AppShell />}>{page}</Route> : page}</Routes>
     </>,
     { route: path, stub: fetchStub, auth: { version: { runs_enabled: runsEnabled } } },
@@ -191,7 +194,12 @@ const hashOf = (...descs: (typeof NET | typeof SECOND)[]) => {
 const press = (key: string, init: KeyboardEventInit = {}) =>
   act(() => {
     window.dispatchEvent(
-      new KeyboardEvent("keydown", { key, ctrlKey: true, metaKey: true, bubbles: true, ...init }),
+      new KeyboardEvent("keydown", {
+        key,
+        ...(isMac ? { metaKey: true } : { ctrlKey: true }),
+        bubbles: true,
+        ...init,
+      }),
     )
   })
 
@@ -454,10 +462,9 @@ describe("undo keys", () => {
     input.focus()
     const undo = vi.spyOn(useLayoutStore.getState(), "undo")
 
-    press("z")
+    fireEvent.keyDown(input, { key: "z", ...(isMac ? { metaKey: true } : { ctrlKey: true }) })
 
     expect(undo).not.toHaveBeenCalled()
     input.remove()
-    fireEvent.keyDown(window, { key: "x" })
   })
 })

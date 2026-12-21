@@ -269,6 +269,13 @@
       }
     },
     {
+      // The dispatcher is one module: the host component and the hook that registers with it.
+      "files": ["src/lib/shortcuts/dispatch.tsx"],
+      "rules": {
+        "react/only-export-components": "off"
+      }
+    },
+    {
       // Stock shadcn exports the useSidebar hook beside the components, and
       // the shell needs it to close the mobile sheet when a dialog opens.
       "files": ["src/components/ui/sidebar.tsx"],

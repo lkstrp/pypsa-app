@@ -1,7 +1,15 @@
 import type { FieldPatch } from "./codec"
 import type { TabDescriptor } from "./kinds"
 import { rendererOf } from "./registry"
-import { activeSlice, focusedGroup, inspectorOpen, refOf, useLayoutStore } from "./layout/store"
+import {
+  activeSlice,
+  descOf,
+  focusedGroup,
+  inspectorOpen,
+  refOf,
+  useLayoutStore,
+} from "./layout/store"
+import { closeSurface } from "./stage/close"
 import { findTabGroup } from "./layout/model"
 
 /**
@@ -82,4 +90,22 @@ export function toggleInspector(): void {
   const tab = group?.tabs[group.active]
   if (!tab || !rendererOf(tab.ref.kind)?.inspector.length) return
   s.setInspector(tab.ref, !inspectorOpen(s, tab.ref))
+}
+
+/** Alt+W and the Close editor command, closing the focused group's active tab, behind the dirty confirm. */
+export function closeFocusedTab(): void {
+  const s = useLayoutStore.getState()
+  const group = focusedGroup(s)
+  const tab = group?.tabs[group.active]
+  if (!tab || !s.activeProjectId) return
+  closeSurface({ ref: tab.ref, desc: descOf(tab.ref, s.activeProjectId) })
+}
+
+/** Activate the previous (-1) or next (+1) tab of the focused group, wrapping, and does nothing with fewer than two tabs. */
+export function switchTab(delta: -1 | 1): void {
+  const s = useLayoutStore.getState()
+  const group = focusedGroup(s)
+  if (!group || group.tabs.length < 2) return
+  const n = group.tabs.length
+  s.activate(group.tabs[(group.active + delta + n) % n].ref)
 }

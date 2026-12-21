@@ -4,7 +4,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 /**
  * Icon-only button. `label` is the accessible name and the tooltip text, and
- * `shortcut` renders keys bound in `lib/keys.ts`. Composes as a Base UI
+ * `shortcut` is a binding as read from `useShortcutLabel`. Composes as a Base UI
  * trigger, e.g. `<DropdownMenuTrigger render={<IconButton .../>}>`.
  */
 export function IconButton({

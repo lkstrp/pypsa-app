@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useMemo, useState } from "react"
-import { useNavigate } from "react-router"
+import { useLocation, useNavigate } from "react-router"
 import {
   Command,
   CommandDialog,
@@ -22,8 +22,11 @@ import { LIBRARY_KINDS } from "@/features/library"
 import { useActiveSessions } from "@/features/assistant"
 import { useAuth } from "@/lib/stores/auth"
 import { useShellStore } from "./store"
+import { routeHasComposer } from "./composer"
 import { useProjectContents, useProjects } from "@/lib/api/queries"
-import { KEYS, isMac, isTypingTarget } from "@/lib/keys"
+import { isMac } from "@/lib/keys"
+import { useShortcut } from "@/lib/shortcuts/dispatch"
+import { ShortcutKbd } from "@/lib/shortcuts/ShortcutKbd"
 import { canEdit } from "@/lib/roles"
 import {
   beginPicking,
@@ -60,6 +63,7 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
   const { data: projects } = useProjects()
   const activeProjectId = useProjectId()
   const inWorkspace = activeProjectId !== undefined
+  const hasComposer = routeHasComposer(useLocation().pathname)
   const isMobile = useIsMobile()
   const activeProjectRole = projects?.data?.find((p) => p.id === activeProjectId)?.effective_role
   // Same params as the library, so this shares its cache entry rather than adding one.
@@ -79,6 +83,7 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
       runsEnabled,
       canAdminister,
       inWorkspace,
+      hasComposer,
       isMobile,
       localFiles,
       canEditActiveProject,
@@ -91,6 +96,7 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
       runsEnabled,
       canAdminister,
       inWorkspace,
+      hasComposer,
       isMobile,
       localFiles,
       canEditActiveProject,
@@ -178,7 +184,7 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
                 <CommandItem key={cmd.id} value={cmd} onClick={(e) => run(cmd, e.altKey)}>
                   {cmd.icon && <cmd.icon />}
                   {cmd.surface ? <SurfaceName surface={cmd.surface} /> : <span>{cmd.label}</span>}
-                  {cmd.shortcut && <Kbd className="ml-auto">{cmd.shortcut}</Kbd>}
+                  {cmd.shortcutId && <ShortcutKbd id={cmd.shortcutId} className="ml-auto" />}
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -207,24 +213,21 @@ const stageTop = {
   },
 }
 
+const ALL_CONTEXTS = ["outside", "composer", "field"] as const
+
 /** The title-bar field and its list, a popover under the field and a dialog below `md`. */
 export function CommandPalette() {
   const open = useShellStore((s) => s.paletteOpen)
   const setOpen = useShellStore((s) => s.setPaletteOpen)
   const isMobile = useIsMobile()
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== "k" || !(isMac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey)
-        return
-      const s = useShellStore.getState()
-      if (!s.paletteOpen && isTypingTarget(e.target)) return
-      e.preventDefault()
-      s.setPaletteOpen(!s.paletteOpen)
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [])
+  // Open, the palette's own input is a text field, so it must still close the palette from there.
+  useShortcut(
+    "palette.open",
+    () => setOpen(!useShellStore.getState().paletteOpen),
+    true,
+    open ? ALL_CONTEXTS : undefined,
+  )
 
   useEffect(() => (open ? beginPicking() : undefined), [open])
 
@@ -238,7 +241,7 @@ export function CommandPalette() {
     <Button variant="command" aria-label="Type a command or search…">
       <Search className="size-4 shrink-0" />
       <span className="min-w-0 truncate">Type a command or search…</span>
-      <Kbd>{KEYS.palette}</Kbd>
+      <ShortcutKbd id="palette.open" />
     </Button>
   )
 

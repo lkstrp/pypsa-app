@@ -78,6 +78,7 @@ describe("SettingsDialog sections", () => {
     await setup({ ...LOCAL, instance_settings: "settings_dialog" as const })
     expect(sectionLabels(await open())).toEqual([
       "General",
+      "Shortcuts",
       "Instance",
       "Assistant model",
       "Usage",
@@ -90,19 +91,31 @@ describe("SettingsDialog sections", () => {
     expect(sectionLabels(await open())).not.toContain("Instance")
   })
 
-  it("lists General, Assistant model, Usage and About without auth", async () => {
+  it("lists General, Shortcuts, Assistant model, Usage and About without auth", async () => {
     await setup(LOCAL)
-    expect(sectionLabels(await open())).toEqual(["General", "Assistant model", "Usage", "About"])
+    expect(sectionLabels(await open())).toEqual([
+      "General",
+      "Shortcuts",
+      "Assistant model",
+      "Usage",
+      "About",
+    ])
   })
 
-  it("lists General, Account, Usage and About in server mode with auth on", async () => {
+  it("lists General, Shortcuts, Account, Usage and About in server mode with auth on", async () => {
     await setup(SERVER_AUTH)
-    expect(sectionLabels(await open())).toEqual(["General", "Account", "Usage", "About"])
+    expect(sectionLabels(await open())).toEqual([
+      "General",
+      "Shortcuts",
+      "Account",
+      "Usage",
+      "About",
+    ])
   })
 
-  it("lists General, Usage and About in server mode with auth off", async () => {
+  it("lists General, Shortcuts, Usage and About in server mode with auth off", async () => {
     await setup(SERVER_NO_AUTH)
-    expect(sectionLabels(await open())).toEqual(["General", "Usage", "About"])
+    expect(sectionLabels(await open())).toEqual(["General", "Shortcuts", "Usage", "About"])
   })
 
   // The gates follow the capabilities, not the deployment mode.
@@ -110,6 +123,7 @@ describe("SettingsDialog sections", () => {
     await setup({ ...SERVER_AUTH, model_management: "settings_dialog" })
     expect(sectionLabels(await open())).toEqual([
       "General",
+      "Shortcuts",
       "Assistant model",
       "Account",
       "Usage",
@@ -119,12 +133,18 @@ describe("SettingsDialog sections", () => {
 
   it("omits Assistant model in local mode when the user may not manage models", async () => {
     await setup({ ...LOCAL, mode: "local", model_management: null })
-    expect(sectionLabels(await open())).toEqual(["General", "Usage", "About"])
+    expect(sectionLabels(await open())).toEqual(["General", "Shortcuts", "Usage", "About"])
   })
 
   it("omits Assistant model when models are managed on the admin page", async () => {
     await setup({ ...SERVER_AUTH, model_management: "admin_page" })
-    expect(sectionLabels(await open())).toEqual(["General", "Account", "Usage", "About"])
+    expect(sectionLabels(await open())).toEqual([
+      "General",
+      "Shortcuts",
+      "Account",
+      "Usage",
+      "About",
+    ])
   })
 
   it("swaps the pane to the assistant model panel when models are managed in the dialog", async () => {
@@ -233,6 +253,13 @@ describe("SettingsDialog opening section", () => {
     expect(await within(dialog).findByLabelText("Base URL")).toBeInTheDocument()
   })
 
+  it("opens at Shortcuts when asked, as the shortcut list's Customize does", async () => {
+    await setup(LOCAL)
+    const dialog = await open("shortcuts")
+    expect(currentSection(dialog)).toBe("Shortcuts")
+    expect(within(dialog).getByRole("button", { name: "Reset all" })).toBeInTheDocument()
+  })
+
   it("falls back to General for a section this mode doesn't offer", async () => {
     await setup(SERVER_AUTH)
     useLastSettingsSection.setState({ last: "about" })
@@ -273,6 +300,6 @@ describe("SettingsDialog section list orientation", () => {
     expect(tablist(dialog)).not.toHaveAttribute("aria-orientation", "vertical")
     within(dialog).getByRole("tab", { selected: true }).focus()
     await userEvent.keyboard("{ArrowRight}")
-    expect(document.activeElement).toHaveTextContent("Assistant model")
+    expect(document.activeElement).toHaveTextContent("Shortcuts")
   })
 })

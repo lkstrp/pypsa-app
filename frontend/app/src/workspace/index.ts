@@ -32,10 +32,12 @@ export type { TurnRef } from "./layout/history"
 export { focusedReportId } from "./assistant-layout/wire"
 export {
   canNewGroup,
+  closeFocusedTab,
   newGroupFromFocused,
   openInNewGroup,
   openTab,
   showChat,
+  switchTab,
   toggleChatHidden,
   toggleInspector,
 } from "./actions"

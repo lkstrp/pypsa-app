@@ -3,6 +3,7 @@ import {
   ArrowLeftToLine,
   ArrowRightToLine,
   Columns2,
+  Keyboard,
   FileText,
   Folder,
   FolderOpen,
@@ -14,6 +15,12 @@ import {
   Monitor,
   Moon,
   Plus,
+  Redo2,
+  SquarePen,
+  TextCursorInput,
+  Undo2,
+  ChevronLeft,
+  ChevronRight,
   Settings,
   Shield,
   Sun,
@@ -21,9 +28,11 @@ import {
 } from "lucide-react"
 import type { QueryClient } from "@tanstack/react-query"
 import type { ComponentType } from "react"
-import { KEYS } from "@/lib/keys"
+import type { ShortcutId } from "@/lib/shortcuts/registry"
 import { createProjectReport } from "@/lib/api/queries"
 import { openHome } from "@/features/home"
+import { requestNewChat } from "@/features/assistant"
+import { focusComposer } from "./composer"
 import { openSettings, showDialog } from "@/lib/stores/dialogs"
 import {
   activeSlice,
@@ -33,6 +42,9 @@ import {
   focusedGroup,
   focusedRef,
   canNewGroup,
+  canRedo,
+  canUndo,
+  closeFocusedTab,
   newGroupFromFocused,
   openInNewGroup,
   isStageEmpty,
@@ -40,6 +52,7 @@ import {
   setFocusedFields,
   toggleInspector,
   showChat,
+  switchTab,
   toggleChatHidden,
   useLayoutStore,
   type TabActionCtx,
@@ -47,7 +60,7 @@ import {
   type TabKind,
 } from "@/workspace"
 import { refKey, type SurfaceRef } from "@/workspace/layout/model"
-import { closeSurface } from "@/workspace/stage/close"
+import { redoLayout, undoLayout } from "@/workspace/stage/close"
 import { resolveSurface, type ResolvedSurface } from "@/workspace/stage/surface"
 import { useThemeStore } from "@/lib/theme"
 
@@ -58,6 +71,8 @@ export interface CommandCtx {
   canAdminister?: boolean
   /** Whether the workspace route is on screen — gates the Editor and View commands. */
   inWorkspace?: boolean
+  /** The route mounts the assistant column, so there is a composer to focus. */
+  hasComposer?: boolean
   /** Project files can be browsed from disk, gates commands that need a real filesystem. */
   localFiles?: boolean
   /** False, or no active project, opens Import network without a project so the dialog creates one. */
@@ -111,7 +126,8 @@ export interface Command {
   label: string
   group: string
   icon?: ComponentType<{ className?: string }>
-  shortcut?: string
+  /** The registry id whose live binding the palette shows. */
+  shortcutId?: ShortcutId
   /** The surface an On stage command activates; the bar shows its live name. */
   surface?: ResolvedSurface
   /** Reads live layout-store state, so CommandPalette lists that state among its memo inputs. */
@@ -233,7 +249,7 @@ export const commands: Command[] = [
     label: "Toggle chat",
     group: "View",
     icon: MessageSquare,
-    shortcut: KEYS.chat,
+    shortcutId: "chat.toggle",
     enabled: (c) => inWorkspace(c) && !c.isMobile && !useLayoutStore.getState().chatOnly,
     run: () => toggleChatHidden(),
   },
@@ -242,12 +258,27 @@ export const commands: Command[] = [
     label: "Close editor",
     group: "Editor",
     icon: X,
+    shortcutId: "tab.close",
     enabled: (c) => inWorkspace(c) && !!focusedTab().tab,
-    run: () => {
-      const { s, tab } = focusedTab()
-      if (!tab || !s.activeProjectId) return
-      closeSurface({ ref: tab.ref, desc: descOf(tab.ref, s.activeProjectId) })
-    },
+    run: () => closeFocusedTab(),
+  },
+  {
+    id: "tab.prev",
+    label: "Previous tab",
+    group: "Editor",
+    icon: ChevronLeft,
+    shortcutId: "tab.prev",
+    enabled: (c) => inWorkspace(c) && (focusedTab().group?.tabs.length ?? 0) > 1,
+    run: () => switchTab(-1),
+  },
+  {
+    id: "tab.next",
+    label: "Next tab",
+    group: "Editor",
+    icon: ChevronRight,
+    shortcutId: "tab.next",
+    enabled: (c) => inWorkspace(c) && (focusedTab().group?.tabs.length ?? 0) > 1,
+    run: () => switchTab(1),
   },
   {
     id: "editor.moveLeft",
@@ -274,9 +305,56 @@ export const commands: Command[] = [
     label: "Open in new group",
     group: "Editor",
     icon: Columns2,
-    shortcut: KEYS.newGroup,
+    shortcutId: "group.new",
     enabled: (c) => inWorkspace(c) && !c.isMobile && canNewGroup(),
     run: () => newGroupFromFocused(),
+  },
+  {
+    id: "layout.undo",
+    label: "Undo layout",
+    group: "View",
+    icon: Undo2,
+    shortcutId: "layout.undo",
+    enabled: (c) => inWorkspace(c) && canUndo(useLayoutStore.getState()),
+    run: () => undoLayout(),
+  },
+  {
+    id: "layout.redo",
+    label: "Redo layout",
+    group: "View",
+    icon: Redo2,
+    shortcutId: "layout.redo",
+    enabled: (c) => inWorkspace(c) && canRedo(useLayoutStore.getState()),
+    run: () => redoLayout(),
+  },
+  {
+    id: "chat.new",
+    label: "New chat",
+    group: "Chat",
+    icon: SquarePen,
+    shortcutId: "chat.new",
+    enabled: (c) => inWorkspace(c) && !!c.canEditActiveProject,
+    run: () => {
+      const projectId = activeProject()
+      if (projectId) requestNewChat(projectId)
+    },
+  },
+  {
+    id: "composer.focus",
+    label: "Focus composer",
+    group: "Chat",
+    icon: TextCursorInput,
+    shortcutId: "composer.focus",
+    enabled: (c) => !!c.hasComposer,
+    run: (c) => focusComposer(!!c.inWorkspace),
+  },
+  {
+    id: "shortcuts.list",
+    label: "Show keyboard shortcuts",
+    group: "Help",
+    icon: Keyboard,
+    shortcutId: "shortcuts.list",
+    run: () => showDialog({ kind: "shortcuts" }),
   },
   {
     id: "theme.toggle",
@@ -454,7 +532,7 @@ export function tabCommands(desc: TabDescriptor | null, ctx: TabActionCtx): Comm
           label: "Toggle inspector",
           group: TAB_ACTIONS,
           icon: PanelRight,
-          shortcut: KEYS.inspector,
+          shortcutId: "inspector.toggle",
           enabled: (c) => !c.isMobile,
           run: () => toggleInspector(),
         },

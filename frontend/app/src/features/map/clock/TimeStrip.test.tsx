@@ -178,6 +178,27 @@ describe("TimeStrip", () => {
     expect(onCommit).toHaveBeenCalledWith({ step: "D", index: 4 })
   })
 
+  it("a modified arrow on the slider is left alone so a shortcut can claim it", () => {
+    const onChange = vi.fn()
+    render(
+      <TimeStrip
+        axis={axis}
+        value={{ step: "D", index: 3 }}
+        onChange={onChange}
+        onCommit={() => {}}
+        playing={false}
+        onPlayingChange={() => {}}
+      />,
+    )
+    const input = screen.getByRole("slider")
+    input.focus()
+    for (const mod of ["metaKey", "ctrlKey", "altKey"]) {
+      const notPrevented = fireEvent.keyDown(input, { key: "ArrowRight", [mod]: true })
+      expect(notPrevented).toBe(true)
+    }
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it("releasing a non-arrow key on the slider does not commit", () => {
     const onChange = vi.fn()
     const onCommit = vi.fn()

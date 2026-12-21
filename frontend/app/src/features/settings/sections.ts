@@ -5,6 +5,7 @@ import { SETTINGS_SECTION_IDS, type SettingsSectionId } from "@/lib/settings-sec
 import type { AuthState } from "@/lib/stores/auth"
 import { AgentModelsPanel } from "@/features/admin"
 import { InstanceSettings } from "@/features/instance-settings"
+import { ShortcutsSection } from "@/features/shortcuts"
 import { UsageSection } from "@/features/usage"
 import { AboutSection, AccountSection, GeneralSection } from "./panes"
 
@@ -24,6 +25,12 @@ const DEFS: Record<SettingsSectionId, Omit<SettingsSectionDef, "id">> = {
     label: "General",
     description: "The theme follows the OS by default.",
     Component: GeneralSection,
+    available: () => true,
+  },
+  shortcuts: {
+    label: "Shortcuts",
+    description: "Rebind any shortcut. Saved for your account on this browser.",
+    Component: ShortcutsSection,
     available: () => true,
   },
   instance: {

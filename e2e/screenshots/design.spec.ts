@@ -466,6 +466,14 @@ test("capture design reference screenshots", async ({ page, request }) => {
     await page.keyboard.press("Escape")
   }
 
+  await captureAll(page, "shortcuts-dialog", async () => {
+    await page.keyboard.press("Escape")
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press("ControlOrMeta+/")
+    await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor()
+  })
+  await page.keyboard.press("Escape")
+
   while ((await page.locator("[data-group-id]").count()) > 1) {
     await page.locator("[data-group-id]").last().getByRole("button", { name: "More" }).click()
     await page.getByRole("menuitem", { name: "Close", exact: true }).click()

@@ -8,13 +8,14 @@ import { useLayoutStore } from "./layout/store"
 import { PaneSkeleton } from "./stage/PaneSkeleton"
 import { Stage } from "./stage"
 import { UrlSync } from "./UrlSync"
-import { useChatKeys } from "./use-chat-keys"
-import { useInspectorKeys } from "./use-inspector-keys"
 import { WorkspaceFrame } from "./WorkspaceFrame"
 import { WorkspaceTitle } from "./WorkspaceTitle"
 import { NotFound } from "@/components/NotFound"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { removeProject } from "./close"
+import { useIsMobile } from "@/lib/hooks/use-mobile"
+import { useShortcut } from "@/lib/shortcuts/dispatch"
+import { toggleChatHidden, toggleInspector } from "./actions"
 
 type Slots = {
   assistant: (projectId: string | undefined) => ReactNode
@@ -26,9 +27,10 @@ function Workspace({ assistant, home, projectId }: Slots & { projectId: string |
   // The stage reports when its panels have measured, which lets UrlSync write.
   const [settled, setSettled] = useState(0)
   const mode = useChatOnlyState(projectId)
-  useChatKeys()
-  useInspectorKeys()
   const chatOnly = mode === "chat-only"
+  const mobile = useIsMobile()
+  useShortcut("chat.toggle", toggleChatHidden, !chatOnly && !mobile)
+  useShortcut("inspector.toggle", toggleInspector, !mobile)
   useLayoutEffect(() => {
     useLayoutStore.getState().setChatOnly(chatOnly)
     return () => useLayoutStore.getState().setChatOnly(false)

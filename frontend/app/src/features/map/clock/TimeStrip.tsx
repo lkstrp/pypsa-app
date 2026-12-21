@@ -136,6 +136,7 @@ export function TimeStrip({
   }
 
   const onSliderKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return
     let delta = 0
     if (e.key === "ArrowRight" || e.key === "ArrowUp") delta = 1
     else if (e.key === "ArrowLeft" || e.key === "ArrowDown") delta = -1

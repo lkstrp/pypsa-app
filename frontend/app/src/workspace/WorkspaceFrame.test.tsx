@@ -25,9 +25,10 @@ import {
 } from "@/test/query-harness"
 import { openTab as openTabDoor } from "./actions"
 import { DEFAULT_FRAME, type FrameState } from "./layout/persistence"
-import { inspectorOpen, useLayoutStore } from "./layout/store"
+import { activeSlice, inspectorOpen, useLayoutStore } from "./layout/store"
 import { rendererOf } from "./registry"
 import { isMac } from "@/lib/keys"
+import { ShortcutHost } from "@/lib/shortcuts/dispatch"
 import { useNetworkDetail } from "@/lib/api/queries"
 
 const setFrame = (patch: Partial<FrameState>) =>
@@ -235,6 +236,7 @@ const renderFrame = ({
 } = {}) =>
   renderApp(
     <>
+      <ShortcutHost />
       <AgentProbe />
       {toggle && <ChatToggle />}
       <WorkspaceFrame assistant={chat ? <ChatStub /> : undefined}>
@@ -580,6 +582,7 @@ const ALPHA = {
 const renderShell = (path = "/projects/A") =>
   renderApp(
     <>
+      <ShortcutHost />
       <ChatToggle />
       <Routes>
         <Route
@@ -830,5 +833,59 @@ describe("the inspector column", () => {
     await renderOpen("n1")
     await setMobile(true)
     expect(button()).toBeNull()
+  })
+})
+
+describe("the chat and group shortcuts on the workspace shell", () => {
+  const mod = isMac ? { metaKey: true } : { ctrlKey: true }
+  const hidden = () => useLayoutStore.getState().frame.chatHidden
+  const groups = () => activeSlice(useLayoutStore.getState())!.history.present.groups.length
+  const net = (path: string) => ({ kind: "network" as const, path, projectId: "A" })
+
+  const renderOpen = async () => {
+    routeProject(fetchStub, ALPHA, { networks: [NETWORK_ENTRY] })
+    renderShell()
+    await screen.findByTestId("home")
+  }
+
+  it("Mod+J toggles the chat once per press, also from a text field", async () => {
+    await renderOpen()
+    const ev = new KeyboardEvent("keydown", { key: "j", ...mod, cancelable: true, bubbles: true })
+    act(() => void window.dispatchEvent(ev))
+    expect(hidden()).toBe(true)
+    expect(ev.defaultPrevented).toBe(true)
+    fireEvent.keyDown(draftBox(), { key: "j", ...mod })
+    expect(hidden()).toBe(false)
+    fireEvent.keyDown(window, { key: "j", ...mod, repeat: true })
+    expect(hidden()).toBe(false)
+  })
+
+  it("Mod+J does nothing below md", async () => {
+    await renderOpen()
+    await setMobile(true)
+    fireEvent.keyDown(window, { key: "j", ...mod })
+    expect(hidden()).toBe(false)
+  })
+
+  it("Mod+J does nothing in chat-only mode", async () => {
+    routeProject(fetchStub, ALPHA)
+    renderShell()
+    await waitFor(() => expect(screen.queryByTestId("editor-area")).not.toBeInTheDocument())
+    fireEvent.keyDown(window, { key: "j", ...mod })
+    expect(hidden()).toBe(false)
+  })
+
+  it("Mod+\\ opens a new group outside text fields only, and not below md", async () => {
+    await renderOpen()
+    act(() => openTabDoor(net("n1")))
+    await within(editorTabStrip()).findByRole("tab")
+    fireEvent.keyDown(draftBox(), { key: "\\", ...mod })
+    expect(groups()).toBe(1)
+    await setMobile(true)
+    fireEvent.keyDown(window, { key: "\\", ...mod })
+    expect(groups()).toBe(1)
+    await setMobile(false)
+    fireEvent.keyDown(window, { key: "\\", ...mod })
+    expect(groups()).toBe(2)
   })
 })

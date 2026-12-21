@@ -16,6 +16,7 @@ import { useThemeStore } from "@/lib/theme"
 import {
   EMPTY_CONTENTS,
   LIST_META,
+  ME,
   PROJECT,
   RUN,
   renderApp,
@@ -23,13 +24,22 @@ import {
   stubFetch,
 } from "@/test/query-harness"
 import * as commandsModule from "./commands"
+import { ShortcutHost } from "@/lib/shortcuts/dispatch"
+import { formatBinding } from "@/lib/shortcuts/registry"
+import { useShortcutStore } from "@/lib/shortcuts/store"
 import { CommandPalette } from "./CommandPalette"
 import { useShellStore } from "./store"
 
 const setup = () => {
   const http = stubFetch()
   http.route("/api/v1/projects/", { data: [], meta: LIST_META })
-  renderApp(<CommandPalette />, { stub: http })
+  renderApp(
+    <>
+      <ShortcutHost />
+      <CommandPalette />
+    </>,
+    { stub: http },
+  )
   return http
 }
 
@@ -84,6 +94,16 @@ describe("CommandPalette", () => {
     await waitFor(() =>
       expect(screen.queryByPlaceholderText(/search commands/i)).not.toBeInTheDocument(),
     )
+  })
+
+  it("shows an entry's key as the user has rebound it", async () => {
+    const user = userEvent.setup()
+    useShortcutStore.getState().setBinding(ME.id, "shortcuts.list", "Mod+Shift+L")
+    setup()
+    await user.keyboard("{Control>}k{/Control}")
+    const option = await screen.findByRole("option", { name: /Show keyboard shortcuts/ })
+    expect(within(option).getByText(formatBinding("Mod+Shift+L"))).toBeInTheDocument()
+    useShortcutStore.setState({ overrides: {} })
   })
 
   it("lists no sidebar toggle", async () => {
@@ -295,6 +315,7 @@ const setupScoped = (extra?: ReactNode) => {
   })
   renderApp(
     <>
+      <ShortcutHost />
       <CommandPalette />
       <Path />
       {extra}
@@ -637,7 +658,7 @@ describe("Focused tab actions", () => {
     await openBar()
     await screen.findByRole("option", { name: "Settings" })
     expect(screen.queryByText("Actions")).not.toBeInTheDocument()
-    expect(screen.queryByRole("option", { name: /^Show / })).not.toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: /^Show (?!keyboard)/ })).not.toBeInTheDocument()
   })
 
   it("no longer lists the global View: Map command", async () => {

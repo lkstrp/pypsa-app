@@ -2,7 +2,7 @@ import { createPortal } from "react-dom"
 import { Spinner } from "@/components/ui/spinner"
 import { Surface } from "@/components/ui/surface"
 import { IconButton } from "@/components/icon-button"
-import { KEYS } from "@/lib/keys"
+import { useShortcutLabel } from "@/lib/shortcuts/store"
 import type { AssistantStatus } from "./thread"
 
 /** A floating pill that shows what the agent is doing while the chat column is hidden; Stop shows only with `onStop`. */
@@ -13,6 +13,7 @@ export function HiddenAgentStatus({
   status: AssistantStatus
   onStop?: () => void
 }) {
+  const chatKey = useShortcutLabel("chat.toggle")
   return createPortal(
     <Surface
       variant="pill"
@@ -21,7 +22,7 @@ export function HiddenAgentStatus({
     >
       <Spinner delay={0} className="h-auto [&_svg]:size-3.5" />
       <span>Agent is {status.phrase}</span>
-      <span className="text-muted-foreground">{KEYS.chat} chat</span>
+      {chatKey && <span className="text-muted-foreground">{chatKey} chat</span>}
       {onStop && (
         <IconButton label="Stop" variant="muted" onClick={onStop}>
           <svg viewBox="0 0 24 24" className="size-3.5" aria-hidden="true">

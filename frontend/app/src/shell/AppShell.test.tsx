@@ -1,7 +1,8 @@
 /** The shell frame: the top bar or mobile menu and the routed page. */
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Route, Routes } from "react-router"
+import { DEFAULT_FRAME } from "@/workspace"
 import {
   LIST_META,
   PROJECT as BASE_PROJECT,
@@ -13,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { GlobalPage } from "@/components/global-page"
 import { ShellCardHeader, ShellCardPath } from "@/components/ui/shell-card"
 import { useLayoutStore } from "@/workspace"
+import { isMac } from "@/lib/keys"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { useShellStore } from "./store"
 import { AppShell } from "./AppShell"
@@ -150,5 +152,125 @@ describe("AppShell chat toggle", () => {
       expect(screen.queryByRole("navigation", { name: "Rail" })).not.toBeInTheDocument()
       expect(screen.queryByRole("button", { name: "Menu" })).not.toBeInTheDocument()
     })
+  })
+})
+
+describe("AppShell composer shortcuts", () => {
+  const renderComposer = () => {
+    const stub = stubFetch()
+    stub.route("/api/v1/projects/", {
+      data: [BASE_PROJECT],
+      meta: { ...LIST_META, count: 1, total: 1 },
+    })
+    routeProject(stub, BASE_PROJECT)
+    stub.route("/api/v1/projects/p1/members", { data: [] })
+    return renderApp(
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route
+            path="/projects/:projectId/*"
+            element={
+              <div data-slot="ai-prompt-input">
+                <textarea aria-label="Message" />
+              </div>
+            }
+          />
+        </Route>
+      </Routes>,
+      { route: "/projects/p1", stub },
+    )
+  }
+
+  it("shows a hidden chat and focuses the composer on Shift+Esc", async () => {
+    useLayoutStore.setState({
+      activeProjectId: "p1",
+      frame: { ...DEFAULT_FRAME, chatHidden: true },
+    })
+    renderComposer()
+    await screen.findByLabelText("Message")
+    await userEvent.keyboard("{Shift>}{Escape}{/Shift}")
+    expect(useLayoutStore.getState().frame.chatHidden).toBe(false)
+    await waitFor(() => expect(screen.getByLabelText("Message")).toHaveFocus())
+  })
+
+  it("focuses the composer on / without touching a text field's own slash", async () => {
+    useLayoutStore.setState({ activeProjectId: "p1" })
+    renderComposer()
+    await screen.findByLabelText("Message")
+    await userEvent.keyboard("/")
+    await waitFor(() => expect(screen.getByLabelText("Message")).toHaveFocus())
+    await userEvent.keyboard("/")
+    expect(screen.getByLabelText("Message")).toHaveValue("/")
+  })
+})
+
+describe("AppShell composer shortcuts off the workspace", () => {
+  it("leaves / to the browser where no composer is mounted", async () => {
+    useLayoutStore.setState({ activeProjectId: null })
+    const stub = stubFetch()
+    routeProject(stub, BASE_PROJECT)
+    stub.route("/api/v1/projects/p1/members", { data: [] })
+    renderApp(
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route path="/projects" element={<div>library</div>} />
+        </Route>
+      </Routes>,
+      { route: "/projects", stub },
+    )
+    await screen.findByText("library")
+    const slash = new KeyboardEvent("keydown", {
+      key: "/",
+      code: "Slash",
+      bubbles: true,
+      cancelable: true,
+    })
+    document.body.dispatchEvent(slash)
+    expect(slash.defaultPrevented).toBe(false)
+  })
+})
+
+describe("AppShell shortcut list", () => {
+  beforeEach(() => useDialogStore.setState({ open: null }))
+  afterEach(() => useDialogStore.setState({ open: null }))
+
+  it("toggles the shortcut dialog on the list shortcut", async () => {
+    useLayoutStore.setState({ activeProjectId: null })
+    const stub = stubFetch()
+    routeProject(stub, BASE_PROJECT)
+    stub.route("/api/v1/projects/p1/members", { data: [] })
+    renderApp(
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route path="/" element={<div>home</div>} />
+        </Route>
+      </Routes>,
+      { stub },
+    )
+    await screen.findByText("home")
+    const mod = isMac ? "{Meta>}/{/Meta}" : "{Control>}/{/Control}"
+    await userEvent.keyboard(mod)
+    expect(useDialogStore.getState().open).toEqual({ kind: "shortcuts" })
+    await userEvent.keyboard(mod)
+    expect(useDialogStore.getState().open).toBeNull()
+  })
+
+  it("leaves another open dialog in place on the list shortcut", async () => {
+    useLayoutStore.setState({ activeProjectId: null })
+    const stub = stubFetch()
+    routeProject(stub, BASE_PROJECT)
+    stub.route("/api/v1/projects/p1/members", { data: [] })
+    renderApp(
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route path="/" element={<div>home</div>} />
+        </Route>
+      </Routes>,
+      { stub },
+    )
+    await screen.findByText("home")
+    useDialogStore.setState({ open: { kind: "edit-project", projectId: "p1" } })
+    await userEvent.keyboard(isMac ? "{Meta>}/{/Meta}" : "{Control>}/{/Control}")
+    expect(useDialogStore.getState().open).toEqual({ kind: "edit-project", projectId: "p1" })
   })
 })

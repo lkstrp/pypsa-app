@@ -1,33 +1,38 @@
-import { fireEvent, render } from "@testing-library/react"
+/** Undo and redo keys as UrlSync mounts them, with agent turns on the history. */
+import { fireEvent } from "@testing-library/react"
+import { Route, Routes } from "react-router"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { isMac } from "@/lib/keys"
+import { ShortcutHost } from "@/lib/shortcuts/dispatch"
+import { renderApp, stubFetch } from "@/test/query-harness"
 import { setTurnUndoer, useLayoutStore } from "@/workspace"
 import { seedTabs, stageKeys } from "./layout/test-support"
-import { useUndoKeys } from "./use-undo-keys"
-
-function Host() {
-  useUndoKeys()
-  return null
-}
+import { UrlSync } from "./UrlSync"
 
 const mod = isMac ? { metaKey: true } : { ctrlKey: true }
-const net = (path: string) => ({
-  kind: "network" as const,
-  path,
-  projectId: "p1",
-})
+const net = (path: string) => ({ kind: "network" as const, path, projectId: "p1" })
 const turn = { sessionId: "s1", messageId: "m1" }
 const undoer = vi.fn(async () => {})
 const s = () => useLayoutStore.getState()
-const undoKey = () => fireEvent.keyDown(window, { key: "z", ...mod })
+const undoKey = (target: Window | Element = window) =>
+  fireEvent.keyDown(target, { key: "z", ...mod })
 const redoKey = () => fireEvent.keyDown(window, { key: "z", shiftKey: true, ...mod })
 
-describe("useUndoKeys with agent turns", () => {
+describe("undo keys mounted by UrlSync", () => {
   beforeEach(() => {
     undoer.mockClear()
     setTurnUndoer(undoer)
     seedTabs([net("a")])
-    render(<Host />)
+    renderApp(
+      <>
+        <ShortcutHost />
+        <input data-testid="field" />
+        <Routes>
+          <Route path="/projects/:projectId/*" element={<UrlSync />} />
+        </Routes>
+      </>,
+      { route: "/projects/p1", stub: stubFetch() },
+    )
   })
 
   it("calls the turn undoer when a turn is on top", () => {
@@ -53,5 +58,13 @@ describe("useUndoKeys with agent turns", () => {
     const before = s().projects.p1.history
     redoKey()
     expect(s().projects.p1.history).toBe(before)
+  })
+
+  it("leaves the key to a focused text field", () => {
+    s().open(net("b"))
+    const input = document.querySelector<HTMLInputElement>('[data-testid="field"]')!
+    input.focus()
+    undoKey(input)
+    expect(stageKeys("p1")).toEqual(["network:a", "network:b"])
   })
 })

@@ -51,6 +51,8 @@ export type DialogRequest =
   | { kind: "feedback"; prefill?: FeedbackPrefill }
   /** Omitted, `section` reopens the last one used this session, General at first. */
   | { kind: "settings"; section?: SettingsSectionId }
+  /** Every shortcut by group, with Customize leading to Settings. */
+  | { kind: "shortcuts" }
 
 /** A drafted report the feedback dialog opens with; `draftId` keys the card's sent state. */
 export interface FeedbackPrefill {

@@ -10,10 +10,11 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { Surface } from "@/components/ui/surface"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
+import { useShortcut } from "@/lib/shortcuts/dispatch"
 import { useLayoutStore } from "./layout/store"
 import { TabWatchers } from "./TabWatchers"
 import { useGroupCap } from "./use-group-cap"
-import { useGroupKeys } from "./use-group-keys"
+import { closeFocusedTab, newGroupFromFocused, switchTab } from "./actions"
 
 /** The split's key in the frame's per-surface sizes. */
 const SURFACE = "workspace-split"
@@ -31,8 +32,11 @@ export function WorkspaceFrame({
   children: ReactNode
 }) {
   useGroupCap()
-  useGroupKeys()
   const isMobile = useIsMobile()
+  useShortcut("group.new", newGroupFromFocused, !isMobile)
+  useShortcut("tab.close", closeFocusedTab)
+  useShortcut("tab.prev", () => switchTab(-1))
+  useShortcut("tab.next", () => switchTab(1))
   const mobileChat = useLayoutStore((s) => s.frame.mobileView === "chat")
   const chatHidden = useLayoutStore((s) => s.frame.chatHidden)
   // Not useChatShowing: a desktop column collapsed by chatHidden keeps its live stream running.

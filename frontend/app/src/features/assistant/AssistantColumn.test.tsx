@@ -4,7 +4,7 @@
  * session it starts is filed under that project, and each project remembers the
  * session it was last on.
  */
-import { act, screen, waitFor, within } from "@testing-library/react"
+import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Route, Routes } from "react-router"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
@@ -38,6 +38,8 @@ import {
 import { ScriptedEventSource } from "@/test/scripted-event-source"
 import type { components } from "@/lib/api/schema"
 import type { WireFrame } from "@/lib/api/types"
+import { ShortcutHost } from "@/lib/shortcuts/dispatch"
+import { RegionSelector } from "@/features/feedback/RegionSelector"
 import AssistantColumn from "./AssistantColumn"
 import {
   askMessage,
@@ -1351,5 +1353,110 @@ describe("hidden chat status pill", () => {
     } finally {
       window.innerWidth = width
     }
+  })
+})
+
+describe("agent shortcuts", () => {
+  const cancelled = () =>
+    http.requests.some((r) => r.method === "POST" && r.path === "/api/v1/agent/sessions/s1/cancel")
+  const renderLive = async () => {
+    const s1 = session("s1", "Grid capacity", ALPHA)
+    routes({ sessions: [s1] })
+    http.route(
+      viewPath("s1"),
+      view(s1, {
+        messages: [
+          userMessage("go", { id: "u1" }),
+          assistantMessage({ id: "m2", status: "streaming" }),
+        ],
+      }),
+      200,
+    )
+    ScriptedEventSource.script = [
+      { event: "part", message_id: "m2", index: 0, part: toolCall("t1", "run_python") },
+    ]
+    http.route("/api/v1/agent/sessions/s1/cancel", { cancelled: true })
+    renderUi(
+      <>
+        <ShortcutHost />
+        <AssistantColumn projectId={ALPHA} />
+      </>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId("assistant-status")).toHaveTextContent("running code"),
+    )
+  }
+
+  it("stops a live reply on Esc", async () => {
+    await renderLive()
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(cancelled()).toBe(true))
+  })
+
+  it("leaves Esc to an open dialog that holds the focus", async () => {
+    await renderLive()
+    const dialog = document.body.appendChild(document.createElement("div"))
+    dialog.setAttribute("role", "dialog")
+    dialog.appendChild(document.createElement("button")).focus()
+    await userEvent.keyboard("{Escape}")
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(cancelled()).toBe(false)
+    dialog.remove()
+  })
+
+  it("stops a live reply on Esc while a non-modal popover stays open elsewhere", async () => {
+    await renderLive()
+    const popover = document.body.appendChild(document.createElement("div"))
+    popover.setAttribute("role", "dialog")
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(cancelled()).toBe(true))
+    popover.remove()
+  })
+
+  it("leaves Esc to an earlier listener that claimed it, as the layers drawer does", async () => {
+    await renderLive()
+    const claim = (e: KeyboardEvent) => e.preventDefault()
+    document.addEventListener("keydown", claim)
+    await userEvent.keyboard("{Escape}")
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    document.removeEventListener("keydown", claim)
+    expect(cancelled()).toBe(false)
+  })
+
+  it("leaves Esc to the region selector that cancels with it", async () => {
+    await renderLive()
+    const { unmount } = render(<RegionSelector onDone={() => {}} />)
+    await userEvent.keyboard("{Escape}")
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    unmount()
+    expect(cancelled()).toBe(false)
+  })
+
+  it("does nothing on Esc when no reply is live", async () => {
+    routes({ sessions: [session("s1", "Grid capacity", ALPHA)] })
+    renderUi(
+      <>
+        <ShortcutHost />
+        <AssistantColumn projectId={ALPHA} />
+      </>,
+    )
+    await expectActive("Grid capacity")
+    await userEvent.keyboard("{Escape}")
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(cancelled()).toBe(false)
+  })
+
+  it("opens the new-chat composer on Shift+Ctrl+O", async () => {
+    routes({ sessions: TWO })
+    renderUi(
+      <>
+        <ShortcutHost />
+        <AssistantColumn projectId={ALPHA} />
+      </>,
+    )
+    await expectActive("Grid capacity")
+    await userEvent.keyboard("{Control>}{Shift>}o{/Shift}{/Control}")
+    expect(await screen.findByText("What should we look at?")).toBeInTheDocument()
+    await expectActive(null)
   })
 })

@@ -10,7 +10,9 @@ import { renderApp, stubFetch } from "@/test/query-harness"
 import { DEFAULT_FRAME } from "./layout/persistence"
 import { activeSlice, useLayoutStore } from "./layout/store"
 import { Stage } from "./stage/Stage"
-import { useChatKeys } from "./use-chat-keys"
+import { ShortcutHost, useShortcut } from "@/lib/shortcuts/dispatch"
+import { useIsMobile } from "@/lib/hooks/use-mobile"
+import { toggleChatHidden } from "./actions"
 import { WorkspaceFrame } from "./WorkspaceFrame"
 
 const mobile = vi.hoisted(() => {
@@ -35,9 +37,11 @@ vi.mock("@/lib/hooks/use-mobile", async () => {
 
 function Harness({ startChatOnly = true }: { startChatOnly?: boolean }) {
   const [chatOnly, setChatOnly] = useState(startChatOnly)
-  useChatKeys()
+  const isMobile = useIsMobile()
+  useShortcut("chat.toggle", toggleChatHidden, !chatOnly && !isMobile)
   return (
     <>
+      <ShortcutHost />
       <button onClick={() => setChatOnly(false)}>bring in the stage</button>
       <WorkspaceFrame assistant={<div data-testid="chat-pane" />} chatOnly={chatOnly}>
         <div data-testid="stage" />

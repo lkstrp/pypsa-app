@@ -5,8 +5,8 @@
  * shows the user an action the server will refuse.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { KEYS } from "@/lib/keys"
 import { stubFetch, testQueryClient, type FetchStub } from "@/test/query-harness"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import { DEFAULT_FRAME, focusedGroup, useLayoutStore, type TabActionCtx } from "@/workspace"
 import { KINDS } from "@/workspace/kinds"
 import { resetLayoutStore, seedTabs, stageKeys } from "@/workspace/layout/test-support"
@@ -37,6 +37,7 @@ const FULL: CommandCtx = {
   runsEnabled: true,
   canAdminister: true,
   inWorkspace: true,
+  hasComposer: true,
   localFiles: true,
   navigate,
   selectSession: () => {},
@@ -110,6 +111,11 @@ describe("groupedCommands", () => {
     for (const id of ["editor.close", "editor.newGroup"]) {
       expect(outside).not.toContain(id)
     }
+  })
+
+  it("offers Focus composer only where a composer is mounted", () => {
+    expect(ids(groupedCommands(FULL))).toContain("composer.focus")
+    expect(ids(groupedCommands({ ...FULL, hasComposer: false }))).not.toContain("composer.focus")
   })
 
   it("offers no sidebar or explorer toggle", () => {
@@ -346,7 +352,7 @@ describe("dynamic command builders", () => {
     const cmd = newGroupCmd()
     expect(cmd).toMatchObject({
       label: "Open in new group",
-      shortcut: KEYS.newGroup,
+      shortcutId: "group.new",
     })
     expect(cmd.enabled?.(FULL)).toBe(true)
     cmd.run(FULL)
@@ -462,7 +468,7 @@ describe("chat.toggle", () => {
   it("lists its shortcut in View", () => {
     expect(cmd().label).toBe("Toggle chat")
     expect(cmd().group).toBe("View")
-    expect(cmd().shortcut).toBe(KEYS.chat)
+    expect(cmd().shortcutId).toBe("chat.toggle")
   })
 
   it("runs the toggle in the workspace and is disabled in chat-only or outside it", () => {
@@ -477,6 +483,67 @@ describe("chat.toggle", () => {
   // Below md the frame ignores chatHidden, so a toggle there would only flip the saved desktop state.
   it("is disabled on a phone", () => {
     expect(cmd().enabled!({ ...FULL, isMobile: true })).toBe(false)
+  })
+})
+
+describe("shortcut commands", () => {
+  afterEach(() => {
+    resetLayoutStore()
+    useLayoutStore.setState({ activeProjectId: null })
+  })
+  const byId = (id: string) => commands.find((c) => c.id === id)!
+
+  it("bind each command to its shortcut", () => {
+    const bound = {
+      "chat.new": "chat.new",
+      "composer.focus": "composer.focus",
+      "tab.prev": "tab.prev",
+      "tab.next": "tab.next",
+      "layout.undo": "layout.undo",
+      "layout.redo": "layout.redo",
+      "shortcuts.list": "shortcuts.list",
+      "editor.close": "tab.close",
+    }
+    for (const [id, shortcutId] of Object.entries(bound)) {
+      expect(byId(id)?.shortcutId, id).toBe(shortcutId)
+    }
+  })
+
+  it("gates the tab commands on a group with two tabs", () => {
+    resetLayoutStore()
+    useLayoutStore.getState().setActiveProject("p1")
+    useLayoutStore.getState().open({ kind: "report", reportId: "r1", projectId: "p1" })
+    expect(byId("tab.next").enabled!(FULL)).toBe(false)
+    useLayoutStore.getState().open({ kind: "report", reportId: "r2", projectId: "p1" })
+    expect(byId("tab.next").enabled!(FULL)).toBe(true)
+    expect(byId("tab.next").enabled!({ ...FULL, inWorkspace: false })).toBe(false)
+    byId("tab.prev").run(FULL)
+    expect(groupsNow()[0].active).toBe(0)
+  })
+
+  it("offers undo and redo layout only when there is something to step to", () => {
+    resetLayoutStore()
+    useLayoutStore.getState().setActiveProject("p1")
+    expect(byId("layout.undo").enabled!(FULL)).toBe(false)
+    useLayoutStore.getState().open({ kind: "report", reportId: "r1", projectId: "p1" })
+    expect(byId("layout.undo").enabled!(FULL)).toBe(true)
+    expect(byId("layout.redo").enabled!(FULL)).toBe(false)
+    byId("layout.undo").run(FULL)
+    expect(byId("layout.redo").enabled!(FULL)).toBe(true)
+  })
+
+  it("offers New chat in a workspace to an editor only and the shortcut list anywhere", () => {
+    const editor = { ...FULL, canEditActiveProject: true }
+    expect(byId("chat.new").enabled!(editor)).toBe(true)
+    expect(byId("chat.new").enabled!({ ...editor, inWorkspace: false })).toBe(false)
+    expect(byId("chat.new").enabled!({ ...editor, canEditActiveProject: false })).toBe(false)
+    expect(byId("shortcuts.list").enabled).toBeUndefined()
+  })
+
+  it("opens the shortcut list dialog from its palette command", () => {
+    byId("shortcuts.list").run(FULL)
+    expect(useDialogStore.getState().open).toEqual({ kind: "shortcuts" })
+    useDialogStore.setState({ open: null })
   })
 })
 
@@ -554,7 +621,7 @@ describe("tabCommands", () => {
     expect(labels(cs)).toEqual(["Rename", "Delete", "Toggle inspector"])
     expect(cs.every((c) => c.group === TAB_ACTIONS)).toBe(true)
     expect(cs.map((c) => c.id)).toEqual(["tab.report.rename", "tab.report.delete", "tab.inspector"])
-    expect(cs[2].shortcut).toBe(KEYS.inspector)
+    expect(cs[2].shortcutId).toBe("inspector.toggle")
   })
 
   it("starts a tab rename from Rename", () => {

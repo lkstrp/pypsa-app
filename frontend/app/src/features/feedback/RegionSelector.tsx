@@ -28,10 +28,14 @@ export function RegionSelector({ onDone }: { onDone: (rect: CaptureRect | null) 
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onDone(null)
+      if (e.key !== "Escape") return
+      // Claimed, so the shortcut host leaves this Esc from stopping the agent.
+      e.preventDefault()
+      onDone(null)
     }
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
+    // Capture, so it runs ahead of the shortcut host's bubble listener on window.
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
   }, [onDone])
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {

@@ -8,9 +8,12 @@ import { useBaselineTitle } from "@/lib/document-title"
 import { useRunCompletionNotices } from "@/features/runs"
 import { useProjectId } from "@/workspace"
 import { useAuth } from "@/lib/stores/auth"
+import { useDialogStore } from "@/lib/stores/dialogs"
+import { ShortcutHost, useShortcut } from "@/lib/shortcuts/dispatch"
 import { useShellStore } from "./store"
 import { AppDialogs } from "./AppDialogs"
 import { CommandPalette } from "./CommandPalette"
+import { focusComposer, routeHasComposer } from "./composer"
 import { ShellSkeleton } from "./ShellSkeleton"
 import { TitleBar } from "./TitleBar"
 
@@ -36,6 +39,18 @@ export function AppShell() {
     if (projectId) useShellStore.getState().visitProject(projectId)
   }, [projectId])
 
+  const inWorkspace = projectId !== undefined
+  const hasComposer = routeHasComposer(pathname)
+  useShortcut("composer.focus", () => focusComposer(inWorkspace), hasComposer)
+  useShortcut("composer.focusSlash", () => focusComposer(inWorkspace), hasComposer)
+
+  useShortcut("shortcuts.list", () => {
+    const { open, show, close } = useDialogStore.getState()
+    if (open?.kind === "shortcuts") close()
+    // Another open dialog keeps its unsaved input, so the list waits until it closes.
+    else if (!open) show({ kind: "shortcuts" })
+  })
+
   return (
     <>
       <div className="flex h-full min-h-0 flex-col">
@@ -53,6 +68,7 @@ export function AppShell() {
         </div>
       </div>
       <AppDialogs />
+      <ShortcutHost />
     </>
   )
 }

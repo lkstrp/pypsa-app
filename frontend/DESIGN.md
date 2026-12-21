@@ -141,7 +141,19 @@ above its body. There is no second card surface. A card never holds another card
 - Inspector (`workspace/stage/`): a right column inside the focused group's card, toggled by ⌘I and the Inspector `IconButton` at the right end of the tab row. It is hidden by default and its open state is remembered per tab. Its sections (labels in sentence case) come from the tab kind's `inspector` declaration, and a kind with none shows no button. A report has Outline, Properties and Linked; Versions is parked until the API has a version history. Anything not tied to one tab is a tab or a group, never a panel.
 - Settings is a dialog, not a page: a section list
   in a 14rem column (`grid-cols-settings`) beside a scrolling pane (`features/settings/SettingsDialog.tsx`,
-  panes in `panes.tsx`).
+  panes in `panes.tsx`). Its Shortcuts section (`features/shortcuts/ShortcutsSection.tsx`) has one row per shortcut under
+  the same four groups as the list dialog: a button that records the next key (Esc cancels), a Reset
+  that appears only for an override, and Reset all. A reserved key is refused inline, a key another shortcut holds
+  shows "Already used by <label>" with Replace and Cancel, and reset obeys the same check.
+- Shortcuts: every shell key lives in one registry (`lib/shortcuts/registry.ts`) with an id, a default binding and
+  the focus contexts it fires in (outside text fields, the composer, other text fields). One dispatcher
+  (`lib/shortcuts/dispatch.tsx`) handles keydown and features register handlers with `useShortcut` where they mount.
+  Bindings are rebindable per user (`localStorage`, keyed by user id). The set: ⌘K palette and search, Esc stop the agent,
+  ⌘/ shortcut list, ⇧⌘O new chat, ⇧Esc or / focus the composer, ⌘\ new group, ⌥W close tab, ⌥⌘←/→ switch tabs
+  (Ctrl+Alt off Mac), ⌘Z and ⇧⌘Z undo and redo outside text fields, ⌘J chat, ⌘I inspector. ⌘K, ⌘I and Esc also fire in
+  the composer. Esc leaves an open dialog, menu or listbox alone. Rebinding refuses the browser-reserved list.
+- Shortcut list: ⌘/ opens a dialog (`features/shortcuts/ShortcutListDialog.tsx`, requested with `showDialog({ kind: "shortcuts" })`)
+  that lists every shortcut by group with its live binding, "Not set" when unbound.
 - Containers: white space groups, surfaces emphasize. A view is one `ShellCard` (a workspace holds one to three side by side); inside it a
   `Card` only around a table or a floating panel. No card inside a card, no bordered section wrappers.
 - Metadata: one `·`-separated `text-xs text-muted-foreground` line (`features/runs/detail/RunMetaLine.tsx`); it never wraps, it truncates with an ellipsis and the full text is its title on hover.
@@ -262,8 +274,8 @@ above its body. There is no second card surface. A card never holds another card
   explaining why), neutral focus ring (`--ring`), offset 2px on the `default` variant (`ui/button-variants.ts`). Dialog footer buttons `min-w-24`.
 - Reveal-on-hover lives on a row-owned wrapper around the button (`opacity-0 group-hover:opacity-100`),
   never on the button (`workspace/stage/Pill.tsx`).
-- Tooltips on every icon-only button. A button bound in `src/lib/keys.ts` shows its shortcut with `Kbd`
-  in the tooltip (`shell/CommandPalette.tsx`).
+- Tooltips on every icon-only button. A button with a shortcut shows it with `ShortcutKbd` (or `useShortcutLabel`) from
+  the registry (`lib/shortcuts/registry.ts`), so a rebinding shows up in the tooltip and the palette at once.
 - Loading: `PageSkeleton`, `TableSkeleton`, `DetailSkeleton` match the shape they replace
   (`components/skeletons.tsx`). `Spinner` renders after a 150 ms delay (`ui/spinner.tsx` `delay` prop).
 - Empty: a 36px round `EmptyMedia variant="icon"`, a 600 title and muted text; `Empty` + `EmptyHeader` + `EmptyTitle` + one `EmptyDescription` sentence of at most
@@ -419,5 +431,5 @@ tabs T8). The old design canvas is retired as a reference. New screens must matc
 - settings dialog: `features/settings/SettingsDialog.tsx`, opened only through `openSettings` (the account menu's Settings item); `/settings` renders NotFound
 
 The repo-root `e2e/screenshots/design.spec.ts` captures these screens, plus the start screen, the workspace, the
-account menu and Settings (both opened from the top bar's Account button), Admin and its sections, on the e2e test stack via `make screenshots`, at 1280 and 1920 wide, light and dark, into the gitignored
+account menu and Settings (both opened from the top bar's Account button), the shortcut list dialog, Admin and its sections, on the e2e test stack via `make screenshots`, at 1280 and 1920 wide, light and dark, into the gitignored
 `frontend/screenshots/`. It commits nothing.

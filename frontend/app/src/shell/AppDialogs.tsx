@@ -69,6 +69,11 @@ const BackendAllowlistDialog = lazy(() =>
 const FeedbackDialog = lazy(() =>
   import("@/features/feedback/FeedbackDialog").then((m) => ({ default: m.FeedbackDialog })),
 )
+const ShortcutListDialog = lazy(() =>
+  import("@/features/shortcuts/ShortcutListDialog").then((m) => ({
+    default: m.ShortcutListDialog,
+  })),
+)
 const SettingsDialog = lazy(() =>
   import("@/features/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
 )
@@ -203,6 +208,11 @@ export function AppDialogs() {
       {open?.kind === "feedback" && (
         <DialogBoundary onOpenChange={onOpenChange}>
           <FeedbackDialog request={open} onOpenChange={onOpenChange} />
+        </DialogBoundary>
+      )}
+      {open?.kind === "shortcuts" && (
+        <DialogBoundary onOpenChange={onOpenChange}>
+          <ShortcutListDialog request={open} onOpenChange={onOpenChange} />
         </DialogBoundary>
       )}
       {open?.kind === "settings" && (

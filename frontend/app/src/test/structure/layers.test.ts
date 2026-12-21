@@ -17,7 +17,8 @@ export function layerOf(path: string): number | null {
   if (under(p, "shell")) return 6
   if (under(p, "features")) return 5
   if (under(p, "workspace")) return 3
-  if (under(p, "components/map") || under(p, "lib/stores")) return 2
+  // The shortcut store and dispatcher read the signed-in user, so they sit with the stores.
+  if (under(p, "components/map") || under(p, "lib/stores") || under(p, "lib/shortcuts")) return 2
   if (under(p, "components/ui") || under(p, "components/chart") || /^components\/[^/]+$/.test(p))
     return 1
   if (under(p, "lib")) return 0
@@ -232,6 +233,7 @@ describe("layerOf", () => {
     ["lib/api/client.ts", 0],
     ["lib/hooks/use-x.ts", 0],
     ["lib/stores/auth.ts", 2],
+    ["lib/shortcuts/store.ts", 2],
     ["components/ui/button.tsx", 1],
     ["components/NotFound", 1],
     ["components/use-list-state.ts", 1],

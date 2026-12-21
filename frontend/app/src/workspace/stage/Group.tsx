@@ -17,7 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils"
 import { IconButton } from "@/components/icon-button"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
-import { KEYS } from "@/lib/keys"
+import { useShortcutLabel } from "@/lib/shortcuts/store"
 import { useShellStore } from "@/shell/store"
 import { EMPTY_LAYOUT, refKey, type Group as GroupModel } from "../layout/model"
 import { toggleInspector } from "../actions"
@@ -37,6 +37,7 @@ import { useStripMetrics } from "./use-strip-metrics"
  * One group: the pill strip, its buttons and the active surface. A press inside makes it the default target group.
  */
 export function Group({ group, projectId }: { group: GroupModel; projectId: string }) {
+  const inspectorKey = useShortcutLabel("inspector.toggle")
   const stripRef = useRef<HTMLDivElement>(null)
   const areaRef = useRef<HTMLDivElement>(null)
   const lit = usePickingLit(group.id)
@@ -140,7 +141,7 @@ export function Group({ group, projectId }: { group: GroupModel; projectId: stri
               {hasInspector && (
                 <IconButton
                   label="Inspector"
-                  shortcut={KEYS.inspector}
+                  shortcut={inspectorKey}
                   variant={inspectorShowing ? "ghost" : "muted"}
                   size="icon-xs"
                   aria-pressed={inspectorShowing}

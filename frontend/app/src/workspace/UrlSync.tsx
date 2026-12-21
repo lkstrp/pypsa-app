@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { useLocation, useNavigate, useParams } from "react-router"
 import { toast } from "@/lib/api/queries"
+import { useShortcut } from "@/lib/shortcuts/dispatch"
 import { resolveLocation } from "./codec"
 import { decodeLayout, encodeLayout } from "./layout/codec"
 import { activeSlice, useLayoutStore } from "./layout/store"
-import { replaceLayout } from "./stage/close"
-import { useUndoKeys } from "./use-undo-keys"
+import { redoLayout, replaceLayout, undoLayout } from "./stage/close"
 
 const UNREADABLE_LAYOUT = "This layout link could not be read"
 
@@ -31,7 +31,8 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
   const { pathname, search, hash } = useLocation()
   const { projectId } = useParams()
   const location = pathname + search + hash
-  useUndoKeys()
+  useShortcut("layout.undo", undoLayout)
+  useShortcut("layout.redo", redoLayout)
 
   const current = useRef(location)
   current.current = location

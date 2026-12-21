@@ -45,14 +45,18 @@ import { modelsTarget } from "@/lib/model-names"
 import { canEdit } from "@/lib/roles"
 import { openSettings } from "@/lib/stores/dialogs"
 import { useAuth } from "@/lib/stores/auth"
+import { useShortcut } from "@/lib/shortcuts/dispatch"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Surface } from "@/components/ui/surface"
 import { AssistantHeader } from "./AssistantHeader"
 import { assistantGate } from "./gate"
 import { HiddenAgentStatus } from "./HiddenAgentStatus"
-import { useActiveSessions, useProjectSessions } from "./sessions"
+import { requestNewChat, useActiveSessions, useProjectSessions } from "./sessions"
 import { assistantStatus, type AssistantStatus } from "./thread"
 import { liveReply } from "./turn"
+
+/** What Esc must leave to its own dismissal. */
+const OPEN_OVERLAY = "[role=dialog], [role=menu], [role=listbox]"
 
 const READY: AssistantStatus = { phrase: "ready", busy: false }
 
@@ -261,6 +265,18 @@ function ColumnBody({ projectId }: { projectId: string }) {
   })
 
   const cancel = useCancelAgentSession(activeId ?? "")
+
+  // Esc leaves a focused dialog, menu or popover to its own dismissal; a non-modal one open elsewhere does not block it.
+  const replyLive = !!liveReply(view?.messages ?? [])
+  useShortcut(
+    "agent.stop",
+    () => {
+      if (document.activeElement?.closest(OPEN_OVERLAY)) return
+      cancel.mutate()
+    },
+    replyLive,
+  )
+  useShortcut("chat.new", () => requestNewChat(projectId), canStartSession)
 
   if (mode === "loading") return null
 

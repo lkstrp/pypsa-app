@@ -10,7 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { readJson, writeJson } from "@/lib/storage"
 import { useAuth } from "@/lib/stores/auth"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
-import { KEYS } from "@/lib/keys"
+import { useShortcutLabel } from "@/lib/shortcuts/store"
 import { ChatToggle, canRedo, canUndo, useLayoutStore } from "@/workspace"
 import { redoLayout, undoLayout } from "@/workspace/stage/close"
 import { AccountMenu } from "./AccountMenu"
@@ -64,11 +64,13 @@ function LogoLink() {
 function UndoRedo() {
   const undoable = useLayoutStore(canUndo)
   const redoable = useLayoutStore(canRedo)
+  const undoKey = useShortcutLabel("layout.undo")
+  const redoKey = useShortcutLabel("layout.redo")
   return (
     <>
       <IconButton
         label="Undo"
-        shortcut={KEYS.undo}
+        shortcut={undoKey}
         side="bottom"
         variant="bar"
         disabled={!undoable}
@@ -78,7 +80,7 @@ function UndoRedo() {
       </IconButton>
       <IconButton
         label="Redo"
-        shortcut={KEYS.redo}
+        shortcut={redoKey}
         side="bottom"
         variant="bar"
         disabled={!redoable}
