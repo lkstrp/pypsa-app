@@ -9,6 +9,11 @@ result always ends a turn in plain text, so exactly one tool call
 happens per turn. A `!hold <seconds>` line after the directive pauses that final
 answer, so a turn can be held past a tool call.
 
+`!hold gate:<name>` pauses at the same point until `release_gate(name)` or
+`GATE_TIMEOUT`, so a test can assert a mid-turn state without racing a sleep. Name
+the gate with `open_gate()`. The gate lives in this process only: it reaches the
+threaded test server but not the compose service.
+
 Runnable standalone (`python tests/support/fakes/fakellm.py [--port N]`), and as
 the `fakellm` service in `compose/compose.test.yaml` (run on the
 `pypsa-app:dev` image, stdlib only).
@@ -19,7 +24,9 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 import time
+import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any
@@ -29,6 +36,36 @@ if TYPE_CHECKING:
 
 MODEL_ID = "fake-scripted"
 DEFAULT_PORT = 8080
+
+# Matches `WAIT` in `tests/support/turn_api.py`; this module stays stdlib-only, so it
+# cannot import it. Read at call time, so a test can monkeypatch it.
+GATE_TIMEOUT = 10.0
+
+_gates: dict[str, threading.Event] = {}
+_gates_lock = threading.Lock()
+
+
+def _gate(name: str) -> threading.Event:
+    with _gates_lock:
+        return _gates.setdefault(name, threading.Event())
+
+
+def open_gate() -> str:
+    """A fresh gate name, unique across processes and tests."""
+    return uuid.uuid4().hex
+
+
+def release_gate(name: str) -> None:
+    """Let a reply held on `name` continue, or pass through once it gets there."""
+    _gate(name).set()
+
+
+def reset_gates() -> None:
+    """Free every reply still held, then forget all gates."""
+    with _gates_lock:
+        for event in _gates.values():
+            event.set()
+        _gates.clear()
 
 
 @dataclass(frozen=True)
@@ -43,6 +80,8 @@ class Reply:
     tool_call: ToolCall | None
     # Seconds a streamed reply waits between its first text chunk and the rest.
     hold: float | None = None
+    # Gate name a streamed reply waits on between its first text chunk and the rest.
+    gate: str | None = None
 
 
 # A bare `!ask`: one card of each kind, a batch `asks.place_batch` accepts.
@@ -177,12 +216,15 @@ def parse_directive(text: str) -> ToolCall | None:
     return None
 
 
-def parse_hold(text: str) -> float | None:
-    """The seconds of a `!hold <seconds>` first line, else None."""
-    first_line = text.partition("\n")[0].strip()
-    if not first_line.startswith("!hold "):
+def _parse_hold_line(line: str) -> tuple[float | None, str | None] | None:
+    """`(seconds, gate)` of a `!hold <seconds>` or `!hold gate:<name>` line."""
+    line = line.strip()
+    if not line.startswith("!hold "):
         return None
-    return float(first_line.removeprefix("!hold "))
+    value = line.removeprefix("!hold ").strip()
+    if value.startswith("gate:"):
+        return None, value.removeprefix("gate:")
+    return float(value), None
 
 
 _REVIEW = {
@@ -225,21 +267,22 @@ def reply_for(messages: list[dict], tools: list[dict] | None = None) -> Reply:
         prompt = next(
             (m for m in reversed(messages) if m.get("role") == "user"), {}
         ).get("content")
-        hold = next(
+        hold, gate = next(
             (
-                float(line.removeprefix("!hold "))
+                parsed
                 for line in str(prompt or "").splitlines()[1:]
-                if line.startswith("!hold ")
+                if (parsed := _parse_hold_line(line))
             ),
-            None,
+            (None, None),
         )
-        return Reply(text=last.get("content"), tool_call=None, hold=hold)
+        return Reply(text=last.get("content"), tool_call=None, hold=hold, gate=gate)
 
     if last.get("role") == "user":
         content = last.get("content") or ""
-        hold = parse_hold(content)
-        if hold is not None:
-            return Reply(text="held", tool_call=None, hold=hold)
+        parsed = _parse_hold_line(content.partition("\n")[0])
+        if parsed is not None:
+            hold, gate = parsed
+            return Reply(text="held", tool_call=None, hold=hold, gate=gate)
         call = parse_directive(content)
         if call is not None:
             return Reply(text=None, tool_call=call)
@@ -323,11 +366,14 @@ def completion_chunks(
             }
         )
         yield chunk({}, "tool_calls")
-    elif reply.hold is not None:
+    elif reply.hold is not None or reply.gate is not None:
         text = reply.text or ""
         half = len(text) // 2
         yield chunk({"content": text[:half]})
-        time.sleep(reply.hold)
+        if reply.gate is not None:
+            _gate(reply.gate).wait(GATE_TIMEOUT)
+        else:
+            time.sleep(reply.hold or 0)
         yield chunk({"content": text[half:]})
         yield chunk({}, "stop")
     else:

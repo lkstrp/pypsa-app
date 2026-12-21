@@ -29,6 +29,7 @@ from pypsa_app.backend.services.assistant.status import reap_stale_turns
 from pypsa_app.backend.services.assistant.turn_sink import TurnSink
 from pypsa_app.worker.loop import Worker
 from pypsa_app.worker.timing import REAL
+from tests.support.fakes.fakellm import open_gate, release_gate
 from tests.support.fakes.fakellm_endpoint import make_fakellm_ready
 from tests.support.turn_api import (
     AGENT_PREFIX,
@@ -155,9 +156,11 @@ async def test_a_drain_lets_a_short_turn_complete(
     a, _ = replicas
     session_id = new_chat_session()
     async with _turn_worker(a) as worker, viewer(a) as client:
-        message_id = await post_message(client, session_id, "!hold 1")
+        gate = open_gate()
+        message_id = await post_message(client, session_id, f"!hold gate:{gate}")
         await _streaming(a, session_id)
         worker.request_stop()
+        release_gate(gate)
         row = await _settled(message_id)
 
     assert row.status == MessageStatus.COMPLETE
@@ -256,7 +259,8 @@ async def test_an_api_restart_leaves_the_turn_running_and_the_new_api_resumes(
         async with viewer(a) as client_a:
             tail = Tail(client_a, session_id)
             await tail.started()
-            message_id = await post_message(client_a, session_id, "!hold 2")
+            gate = open_gate()
+            message_id = await post_message(client_a, session_id, f"!hold gate:{gate}")
             await _streaming(a, session_id)
             await _tail_has_text(tail)
             # Api A goes away mid-turn.
@@ -268,6 +272,7 @@ async def test_an_api_restart_leaves_the_turn_running_and_the_new_api_resumes(
         resumed = Tail(client_b, session_id)
         await resumed.started()
         view = (await client_b.get(f"{AGENT_PREFIX}/sessions/{session_id}")).json()
+        release_gate(gate)
         frames = await resumed.settled()
         row = await _settled(message_id)
 

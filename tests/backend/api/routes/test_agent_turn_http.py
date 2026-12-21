@@ -22,6 +22,7 @@ from pypsa_app.backend.models import (
     Job,
     MessageStatus,
 )
+from tests.support.fakes.fakellm import open_gate, release_gate
 from tests.support.fakes.fakellm_endpoint import make_fakellm_ready
 from tests.support.turn_api import (
     AGENT_PREFIX,
@@ -119,10 +120,12 @@ async def test_a_posted_message_returns_its_id_before_the_turn_ends(
 ) -> None:
     session_id = new_chat_session()
     async with _worker(api), viewer(api) as client:
-        message_id = await post_message(client, session_id, "!hold 1")
+        gate = open_gate()
+        message_id = await post_message(client, session_id, f"!hold gate:{gate}")
         await _streaming(api, session_id)
         assert status_of(message_id) == MessageStatus.STREAMING
 
+        release_gate(gate)
         assert await _settled(message_id) == MessageStatus.COMPLETE
 
     assert _row(message_id).parts["parts"][0]["text"] == "held"
@@ -292,16 +295,19 @@ async def test_dropping_the_sse_connection_leaves_the_turn_running(
 ) -> None:
     session_id = new_chat_session()
     async with _worker(api), viewer(api) as client:
-        message_id = await post_message(client, session_id, "!hold 1")
+        gate = open_gate()
+        message_id = await post_message(client, session_id, f"!hold gate:{gate}")
         await _streaming(api, session_id)
         async with client.stream(
             "GET",
             f"{AGENT_PREFIX}/sessions/{session_id}/stream",
         ) as response:
-            async for _chunk in response.aiter_text():
-                break
+            # Drop it at the headers: the stream only sends frames newer than the
+            # connect, and the held turn sends none until the gate opens.
+            assert response.status_code == 200
 
         assert status_of(message_id) == MessageStatus.STREAMING
+        release_gate(gate)
         assert await _settled(message_id) == MessageStatus.COMPLETE
 
 

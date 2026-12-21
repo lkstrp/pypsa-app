@@ -22,11 +22,15 @@ from pypsa_app.backend.schemas.questions import QuestionDraft
 from pypsa_app.backend.services.study.asks import place_batch
 from tests.support.fakes.fakellm import (
     MODEL_ID,
+    Reply,
     _Handler,
+    completion_chunks,
+    open_gate,
     parse_directive,
-    parse_hold,
+    release_gate,
     reply_for,
 )
+from tests.support.waiting import wait_for
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -317,12 +321,6 @@ def test_streaming_completion_reassembles_to_the_same_call(server_url: str) -> N
     assert finish_reasons[-1] == "tool_calls"
 
 
-def test_parse_hold_reads_the_seconds() -> None:
-    assert parse_hold("!hold 2.5") == 2.5
-    assert parse_hold("!hold 1\nmore") == 1.0
-    assert parse_hold("!shell id") is None
-
-
 def test_reply_for_a_hold_directive_is_a_paused_text_reply() -> None:
     reply = reply_for([{"role": "user", "content": "!hold 0.1"}])
 
@@ -369,3 +367,108 @@ def test_a_streamed_hold_sends_the_first_chunk_before_the_pause(
     assert "".join(text for _, text in arrivals) == "held"
     assert len(arrivals) == 2
     assert arrivals[1][0] - arrivals[0][0] >= 0.35
+
+
+class _Drain:
+    """Stream a reply's content deltas and a `stop` marker into a list on a thread."""
+
+    def __init__(self, reply: Reply) -> None:
+        self.received: list[str] = []
+        self._thread = threading.Thread(target=self._run, args=(reply,), daemon=True)
+        self._thread.start()
+
+    def _run(self, reply: Reply) -> None:
+        for line in completion_chunks(reply, MODEL_ID):
+            if not line.startswith("data: {"):
+                continue
+            choice = json.loads(line.removeprefix("data: "))["choices"][0]
+            if choice["delta"].get("content"):
+                self.received.append(choice["delta"]["content"])
+            if choice["finish_reason"] == "stop":
+                self.received.append("stop")
+
+    def wait_for(self, count: int, timeout: float = 5.0) -> None:
+        wait_for(
+            lambda: len(self.received) >= count or None,
+            timeout=timeout,
+            interval=0.01,
+            message=lambda: repr(self.received),
+        )
+
+    def still_held(self, window: float) -> None:
+        """Assert the stream stays blocked for ``window`` seconds."""
+        self._thread.join(window)
+        assert self._thread.is_alive(), self.received
+
+    def join(self, timeout: float = 5.0) -> None:
+        self._thread.join(timeout)
+        assert not self._thread.is_alive()
+
+
+def _gated(gate: str) -> Reply:
+    return reply_for([{"role": "user", "content": f"!hold gate:{gate}"}])
+
+
+def test_a_gated_reply_streams_the_first_half_and_then_stops() -> None:
+    drain = _Drain(_gated(open_gate()))
+    drain.wait_for(1)
+    drain.still_held(0.2)
+    assert drain.received == ["he"]
+
+
+def test_a_gated_reply_finishes_only_after_its_release() -> None:
+    gate = open_gate()
+    drain = _Drain(_gated(gate))
+    drain.wait_for(1)
+    release_gate(gate)
+    drain.join()
+    assert drain.received == ["he", "ld", "stop"]
+
+
+def test_a_gate_released_before_streaming_passes_straight_through() -> None:
+    gate = open_gate()
+    release_gate(gate)
+    started = time.monotonic()
+    drain = _Drain(_gated(gate))
+    drain.join()
+    assert drain.received == ["he", "ld", "stop"]
+    assert time.monotonic() - started < 1.0
+
+
+def test_an_unreleased_gate_gives_up_after_its_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("tests.support.fakes.fakellm.GATE_TIMEOUT", 0.2)
+    started = time.monotonic()
+    drain = _Drain(_gated(open_gate()))
+    drain.join()
+    assert drain.received == ["he", "ld", "stop"]
+    assert 0.15 <= time.monotonic() - started < 2.0
+
+
+def test_two_gates_release_independently() -> None:
+    first, second = open_gate(), open_gate()
+    assert first != second
+    one, two = _Drain(_gated(first)), _Drain(_gated(second))
+    one.wait_for(1)
+    two.wait_for(1)
+    release_gate(second)
+    two.join()
+    assert two.received == ["he", "ld", "stop"]
+    assert one.received == ["he"]
+    release_gate(first)
+    one.join()
+    assert one.received == ["he", "ld", "stop"]
+
+
+def test_reply_for_parses_a_gate_as_first_line_and_after_a_directive() -> None:
+    assert (_gated("x").text, _gated("x").gate, _gated("x").hold) == ("held", "x", None)
+    messages = [
+        {"role": "user", "content": "!next study_scope\n!hold gate:x"},
+        {"role": "tool", "content": "loaded"},
+    ]
+    reply = reply_for(messages)
+    assert (reply.text, reply.gate, reply.hold) == ("loaded", "x", None)
+    call = parse_directive("!next study_scope\n!hold gate:x")
+    assert call is not None
+    assert call.arguments == {}
