@@ -132,14 +132,14 @@ jobs:
       working-directory: tools/console/frontend
 
   pytest-shard:
-    name: Pytest shard (${{ matrix.shard }}/4)
+    name: Pytest shard (${{ matrix.shard }}/5)
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
 
     env:
       # A missing docker daemon fails the job instead of skipping the legs.
@@ -147,7 +147,7 @@ jobs:
       PYPSA_APP_TEST_REQUIRE_POSTGRES: "1"
       PYPSA_APP_TEST_REQUIRE_REDIS: "1"
       PYPSA_APP_TEST_REQUIRE_S3: "1"
-      PYPSA_APP_TEST_SHARD: ${{ matrix.shard }}/4
+      PYPSA_APP_TEST_SHARD: ${{ matrix.shard }}/5
       # Unset on the private repo, where tokenless uploads are refused.
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 

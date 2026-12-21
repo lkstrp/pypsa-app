@@ -103,7 +103,7 @@ def test_pytest_fans_in_over_the_shards(workflow: dict[Any, Any]) -> None:
     assert _needs(jobs["pytest"]) == {"pytest-shard"}
     assert "always()" in jobs["pytest"]["if"]
     shard = jobs["pytest-shard"]
-    assert shard["strategy"]["matrix"]["shard"] == [1, 2, 3, 4]
+    assert shard["strategy"]["matrix"]["shard"] == [1, 2, 3, 4, 5]
     assert shard["strategy"]["fail-fast"] is False
     assert shard["timeout-minutes"] == 30
 
