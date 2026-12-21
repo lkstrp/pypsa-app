@@ -427,6 +427,30 @@ export async function createAgentSession(
   return session
 }
 
+/**
+ * Write a just-created session, and the first message when sent, into the view cache so the chat column renders it at once.
+ */
+export function seedSessionView(
+  qc: QueryClient,
+  session: AgentSessionView,
+  sent?: { messageId: string; content: string },
+) {
+  const messages: AgentMessageResponse[] = sent
+    ? [
+        {
+          id: sent.messageId,
+          role: "user",
+          status: "complete",
+          active: false,
+          parts: { version: 1, parts: [{ type: "text", text: sent.content }] },
+          parts_seq: "0",
+          created_at: new Date().toISOString(),
+        },
+      ]
+    : []
+  qc.setQueryData<AgentSessionView>(agentKeys.session(session.id), { ...session, messages })
+}
+
 /** Partial session patch. `name` takes no null, a rename cannot clear it. */
 export type AgentSessionPatch = NonNullable<
   paths["/api/v1/agent/sessions/{session_id}"]["patch"]["requestBody"]

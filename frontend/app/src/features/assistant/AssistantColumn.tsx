@@ -79,27 +79,11 @@ export default function AssistantColumn({
 function NewProjectColumn({ footer }: { footer?: ReactNode }) {
   const navigate = useNavigate()
   useDocumentTitle("New project")
-  // Without a project there are no chats yet, so a new chat only starts the composer over. The
-  // starter lives here, so a retry after a failed session create reuses the project it made.
+  // The starter lives here, so a retry after a failed session create reuses the project it made.
   const chat = useStartChat()
-  const [round, setRound] = useState(0)
-  const restart = () => setRound((r) => r + 1)
   return (
     <div className="flex h-full min-h-0 flex-col text-ground-foreground">
-      <AssistantHeader
-        title="New project"
-        action={
-          <HeaderActions
-            sessions={[]}
-            activeId={undefined}
-            canStart={!chat.sending}
-            onSelect={() => {}}
-            onNewChat={restart}
-          />
-        }
-      />
       <NewChatComposer
-        key={round}
         chat={chat}
         hero
         footer={footer}
@@ -109,19 +93,21 @@ function NewProjectColumn({ footer }: { footer?: ReactNode }) {
   )
 }
 
-/** The header's history popover and new-chat button. */
+/** The header's history popover and, unless `showNewChat` is false, the new-chat button. */
 function HeaderActions({
   sessions,
   activeId,
   canStart,
   onSelect,
   onNewChat,
+  showNewChat = true,
 }: {
   sessions: ChatHistorySession[]
   activeId: string | undefined
   canStart: boolean
   onSelect: (id: string) => void
   onNewChat: () => void
+  showNewChat?: boolean
 }) {
   return (
     <>
@@ -137,9 +123,16 @@ function HeaderActions({
         onSelect={onSelect}
         onNewChat={onNewChat}
       />
-      <IconButton label="New conversation" variant="muted" disabled={!canStart} onClick={onNewChat}>
-        <SquarePen className="size-4" />
-      </IconButton>
+      {showNewChat && (
+        <IconButton
+          label="New conversation"
+          variant="muted"
+          disabled={!canStart}
+          onClick={onNewChat}
+        >
+          <SquarePen className="size-4" />
+        </IconButton>
+      )}
     </>
   )
 }
@@ -291,7 +284,10 @@ function ColumnBody({ projectId }: { projectId: string }) {
     monitors: view?.monitors ?? [],
     gated: gate.kind === "gate",
   })
-  const title = <SessionTitle key={active?.id} session={active} canEdit={canStartSession} />
+  // With no open chat the title and the new-chat button have nothing to act on.
+  const title = activeId ? (
+    <SessionTitle key={active?.id} session={active} canEdit={canStartSession} />
+  ) : undefined
   const headerAction = (
     <HeaderActions
       sessions={sessions ?? []}
@@ -299,6 +295,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
       canStart={canStartSession}
       onSelect={(id) => setActiveSession(projectId, id)}
       onNewChat={() => startNewChat(projectId)}
+      showNewChat={!!activeId}
     />
   )
 

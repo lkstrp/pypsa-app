@@ -184,7 +184,6 @@ above its body. There is no second card surface. A card never holds another card
 
   | Component   | Variant                                        | Look                                                                                                                                                                                                                            |
   | ----------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-  | Card        | `surface`                                      | `--background`, `--pane-shadow`, `--radius-surface`, overflow hidden. Only the shell skeleton uses it; every card is a `ShellCard`                                                                                                  |
   | Card        | `pop`                                          | `--card`, `--pop-shadow`, `--radius-surface`. Popover-like content slots share its `--pop-shadow` and `--radius-surface` through the `[data-slot]` block in `src/index.css`; dialog radii are in §3 Overlays |
   | AuthPanel   | (one)                                          | `--muted` right half of the signed-out pages, hidden below `lg`; the large logo inset 96px, `object-contain`                                                                                                    |
   | AuthForm    | (one)                                          | Form column of the signed-out pages: 5px label gap, 10px input indent, page-coloured dark fills, `text-xs` hints |
@@ -277,7 +276,9 @@ above its body. There is no second card surface. A card never holds another card
 - Tooltips on every icon-only button. A button with a shortcut shows it with `ShortcutKbd` (or `useShortcutLabel`) from
   the registry (`lib/shortcuts/registry.ts`), so a rebinding shows up in the tooltip and the palette at once.
 - Loading: `PageSkeleton`, `TableSkeleton`, `DetailSkeleton` match the shape they replace
-  (`components/skeletons.tsx`). `Spinner` renders after a 150 ms delay (`ui/spinner.tsx` `delay` prop).
+  (`components/skeletons.tsx`). A loading stand-in appears only at a boundary that knows the shape of what loads;
+  the route level shows the plain ground (`shell/RouteFallback.tsx`), with a `Spinner` after 300 ms. `Spinner` renders after a
+  150 ms delay by default (`ui/spinner.tsx` `delay` prop).
 - Empty: a 36px round `EmptyMedia variant="icon"`, a 600 title and muted text; `Empty` + `EmptyHeader` + `EmptyTitle` + one `EmptyDescription` sentence of at most
   40 characters (one line at 375px at `text-sm`) + at most one CTA in `EmptyContent`, present only when an
   action from here ends the empty state; `border-0 py-0` inside a table (`ProjectsListPage.tsx`,

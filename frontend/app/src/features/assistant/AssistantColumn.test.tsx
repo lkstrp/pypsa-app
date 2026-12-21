@@ -31,6 +31,7 @@ import {
   apiRequests,
   renderApp,
   stubFetch,
+  testQueryClient,
   toasts,
   type FetchStub,
   type RecordedRequest,
@@ -40,6 +41,7 @@ import type { components } from "@/lib/api/schema"
 import type { WireFrame } from "@/lib/api/types"
 import { ShortcutHost } from "@/lib/shortcuts/dispatch"
 import { RegionSelector } from "@/features/feedback/RegionSelector"
+import { agentKeys, authKeys, projectFilterQ, seedSessionView } from "@/lib/api/queries"
 import AssistantColumn from "./AssistantColumn"
 import {
   askMessage,
@@ -328,8 +330,8 @@ describe("AssistantColumn", () => {
   })
 
   it("constrains the header to the centred column width only in chat-only", async () => {
-    routes()
-    renderUi(<AssistantColumn />)
+    routes({ sessions: TWO })
+    renderUi(<AssistantColumn projectId={ALPHA} />)
     const header = await screen.findByTestId("assistant-header")
     expect(header).not.toHaveClass("max-w-3xl")
     act(() => useLayoutStore.getState().setChatOnly(true))
@@ -337,20 +339,15 @@ describe("AssistantColumn", () => {
     act(() => useLayoutStore.getState().setChatOnly(false))
   })
 
-  it("offers history and a new chat in the header without a project, and New conversation clears the composer", async () => {
+  it("renders no header and no History button without a project", async () => {
     routes()
     renderUi(<AssistantColumn />)
-    const header = await screen.findByTestId("assistant-header")
-    expect(within(header).getByRole("button", { name: "History" })).toBeInTheDocument()
-    const textarea = screen.getByRole("textbox")
-    await userEvent.type(textarea, "Draft text")
-    await userEvent.click(within(header).getByRole("button", { name: "New conversation" }))
-    expect(screen.getByRole("textbox")).toHaveValue("")
-    await openHistory()
-    expect(await screen.findByText("No chats yet")).toBeInTheDocument()
+    await screen.findByRole("textbox")
+    expect(screen.queryByTestId("assistant-header")).toBeNull()
+    expect(screen.queryByRole("button", { name: "History" })).toBeNull()
   })
 
-  it("reuses the project a failed first send created after New conversation", async () => {
+  it("reuses the project a failed first send created when sending again", async () => {
     routes()
     const list = {
       data: [project(ALPHA, "Alpha")],
@@ -361,13 +358,11 @@ describe("AssistantColumn", () => {
     )
     http.route(SESSIONS_PATH, { detail: "Session store is down" }, 500)
     renderUi(<AssistantColumn />)
-    const header = await screen.findByTestId("assistant-header")
 
-    await userEvent.type(screen.getByRole("textbox"), "First{Enter}")
+    await userEvent.type(await screen.findByRole("textbox"), "First{Enter}")
     await waitFor(() => expect(postsTo(SESSIONS_PATH)).toHaveLength(1))
     await waitFor(() => expect(screen.getByRole("textbox")).toBeEnabled())
-    await userEvent.click(within(header).getByRole("button", { name: "New conversation" }))
-    await userEvent.type(screen.getByRole("textbox"), "Again{Enter}")
+    await userEvent.type(screen.getByRole("textbox"), "{Enter}")
     await waitFor(() => expect(postsTo(SESSIONS_PATH)).toHaveLength(2))
 
     expect(postsTo("/api/v1/projects/")).toHaveLength(1)
@@ -819,6 +814,48 @@ describe("AssistantColumn", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 20))
     await expectActive("Grid capacity")
+  })
+
+  it("keeps History but no title or New conversation button when no chat is open", async () => {
+    routes({ sessions: TWO })
+    useActiveSessions.setState({ activeSessions: { [ALPHA]: null } })
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+    const header = await screen.findByTestId("assistant-header")
+    expect(await screen.findByText("What should we look at?")).toBeInTheDocument()
+
+    expect(within(header).getByRole("button", { name: "History" })).toBeInTheDocument()
+    expect(within(header).queryByText("New chat")).toBeNull()
+    expect(within(header).queryByRole("button", { name: "New conversation" })).toBeNull()
+    await openHistory()
+    expect(await screen.findByRole("option", { name: /Grid capacity/ })).toBeInTheDocument()
+    expect(screen.getByRole("option", { name: /Cost curve/ })).toBeInTheDocument()
+  })
+
+  it("renders the first-send handoff in one frame: the message and titled header, no loader", async () => {
+    routes({ sessions: [] })
+    const s9 = session("s9", "Grid study")
+    const client = testQueryClient()
+    // The column's other reads are already answered, so only the handoff is on trial.
+    for (const key of ["agent-sessions", "agent-session", "auth", "project"]) {
+      client.setQueryDefaults([key], { gcTime: Infinity })
+    }
+    client.setQueryData(authKeys.version(), { ...VERSION, agent: "ready" })
+    client.setQueryData(authKeys.me(), {
+      id: ME,
+      username: "alice",
+      role: "member",
+      status: "active",
+      created_at: "2025-01-01T00:00:00Z",
+    })
+    client.setQueryData(agentKeys.sessionList(projectFilterQ(ALPHA)), [s9])
+    seedSessionView(client, view(s9), { messageId: "m9", content: "Plan my grid" })
+    useActiveSessions.setState({ activeSessions: { [ALPHA]: "s9" } })
+    renderApp(<AssistantColumn projectId={ALPHA} />, { client, stub: http })
+    expect(screen.getByText("Plan my grid")).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId("assistant-header")).getByText("Grid study"),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId("panel-loading")).not.toBeInTheDocument()
   })
 
   it("keeps the composer across a remount when the persisted choice is null", async () => {

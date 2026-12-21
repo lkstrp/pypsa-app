@@ -11,18 +11,12 @@ import { Skeleton } from "./skeleton"
 import { Tabs, TabsList, TabsTrigger } from "./tabs"
 
 describe("variants", () => {
-  it("renders card content in the surface and pop variants", () => {
+  it("renders card content in the pop variant", () => {
     render(
-      <>
-        <Card variant="surface">
-          <CardContent>surface body</CardContent>
-        </Card>
-        <Card variant="pop">
-          <CardContent>pop body</CardContent>
-        </Card>
-      </>,
+      <Card variant="pop">
+        <CardContent>pop body</CardContent>
+      </Card>,
     )
-    expect(screen.getByText("surface body")).toBeVisible()
     expect(screen.getByText("pop body")).toBeVisible()
   })
 
@@ -39,11 +33,11 @@ describe("variants", () => {
     render(
       <>
         <Card data-testid="default" />
-        <Card data-testid="surface" variant="surface" />
+        <Card data-testid="pop" variant="pop" />
       </>,
     )
     expect(screen.getByTestId("default")).toHaveClass("rounded-2xl")
-    expect(screen.getByTestId("surface")).not.toHaveClass("rounded-2xl")
+    expect(screen.getByTestId("pop")).not.toHaveClass("rounded-2xl")
   })
 
   it.each(["pill", "nav"] as const)("switches tabs in the %s list", async (variant) => {

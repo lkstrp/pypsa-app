@@ -323,6 +323,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await page.goto("/projects/new")
   await expect(page.getByRole("heading", { name: "What do you want to model?" })).toBeVisible()
   await page.waitForLoadState("networkidle")
+  await expect(page.getByTestId("assistant-header")).toHaveCount(0)
   await captureAll(page, "new-project")
 
   // An empty project has nothing to stage, so the chat fills the page.
@@ -335,6 +336,12 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await expect(page.getByPlaceholder("Describe a question or a scenario…")).toBeVisible()
   await expect(page.locator("[data-empty-stage]")).toHaveCount(0)
   await page.waitForLoadState("networkidle")
+  await expect(
+    page.getByTestId("assistant-header").getByRole("button", { name: "History" }),
+  ).toBeVisible()
+  await expect(
+    page.getByTestId("assistant-header").getByRole("button", { name: "New conversation" }),
+  ).toHaveCount(0)
   await captureAll(page, "chat-only")
 
   await page.goto(`/projects/${projectId}`)

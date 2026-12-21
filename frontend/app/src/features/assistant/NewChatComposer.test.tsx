@@ -432,6 +432,7 @@ describe("NewChatComposer hero", () => {
     expect(screen.getByPlaceholderText(/describe a question/i)).toHaveFocus()
     expect(await screen.findByRole("button", { name: "Alpha topic" })).toBeTruthy()
     expect(screen.queryByText("What should we look at?")).toBeNull()
+    expect(screen.queryByTestId("assistant-header")).toBeNull()
   })
 
   it("shows one chip per topic and the footer under them", async () => {

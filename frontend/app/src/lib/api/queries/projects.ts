@@ -179,6 +179,8 @@ export function seedEmptyProject(qc: QueryClient, id: string) {
     other_session_count: 0,
   })
   qc.setQueryData(projectNetworksQuery(id).queryKey, { data: [] })
+  // An empty list, not an unloaded one, so the assistant column does not wait on a fetch.
+  qc.setQueryData(agentKeys.sessionList(projectFilterQ(id)), [])
 }
 
 export function useCreateProject() {

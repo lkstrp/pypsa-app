@@ -10,12 +10,12 @@ import { NotFound } from "@/components/NotFound"
 import { AuthProvider } from "@/lib/stores/auth-provider"
 import { LoginPage, RegisterPage, SetupPage, VerifyPage } from "@/features/auth"
 import { recordRoute } from "@/lib/evidence"
+import WorkspaceShell from "@/workspace/WorkspaceShell"
+import AssistantColumn from "@/features/assistant/AssistantColumn"
 import { queryClient } from "@/lib/api/query-client"
 
 const ProjectsPage = lazy(() => import("@/features/projects/ProjectsPage"))
-const WorkspaceShell = lazy(() => import("@/workspace/WorkspaceShell"))
 const HomeSurface = lazy(() => import("@/features/home").then((m) => ({ default: m.HomeSurface })))
-const AssistantColumn = lazy(() => import("@/features/assistant/AssistantColumn"))
 const AdminPage = lazy(() => import("@/features/admin/AdminPage"))
 
 /**

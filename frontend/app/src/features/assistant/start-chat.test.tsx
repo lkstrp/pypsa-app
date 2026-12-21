@@ -8,6 +8,8 @@ import {
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
+import { agentKeys, projectFilterQ } from "@/lib/api/queries"
+import type { AgentSessionView } from "@/lib/api/types"
 import { useLayoutStore } from "@/workspace"
 import { TURNS_KEY } from "@/workspace/assistant-layout/controller"
 import { useActiveSessions } from "./sessions"
@@ -108,6 +110,44 @@ describe("useStartChat", () => {
     expect(probe.client.getQueryData(["project-networks", "p9"])).toEqual({
       data: [],
     })
+  })
+
+  it("seeds the session list and view with the user's message so the chat opens in one frame", async () => {
+    http.route("/api/v1/agent/sessions/s9/messages", { message_id: "m9" }, 200)
+    const probe = mount()
+    probe.client.setQueryDefaults(["agent-sessions"], { gcTime: Infinity })
+    probe.client.setQueryDefaults(["agent-session"], { gcTime: Infinity })
+    await act(async () => {
+      await probe.current.start({ content: "hi" }, null)
+    })
+    const list = probe.client.getQueryData<{ id: string }[]>(
+      agentKeys.sessionList(projectFilterQ("p9")),
+    )
+    expect(list?.map((s) => s.id)).toEqual(["s9"])
+    const cached = probe.client.getQueryData<AgentSessionView>(agentKeys.session("s9"))
+    expect(cached?.id).toBe("s9")
+    expect(cached?.messages).toMatchObject([
+      {
+        id: "m9",
+        role: "user",
+        status: "complete",
+        active: false,
+        parts: { parts: [{ type: "text", text: "hi" }] },
+        parts_seq: "0",
+      },
+    ])
+  })
+
+  it("seeds the view with no messages when the send fails", async () => {
+    http.route("/api/v1/agent/sessions/s9/messages", { detail: "busy" }, 409)
+    const probe = mount()
+    probe.client.setQueryDefaults(["agent-session"], { gcTime: Infinity })
+    await act(async () => {
+      await probe.current.start({ content: "hi" }, null)
+    })
+    const cached = probe.client.getQueryData<AgentSessionView>(agentKeys.session("s9"))
+    expect(cached?.id).toBe("s9")
+    expect(cached?.messages).toEqual([])
   })
 
   it("leaves an existing project's caches alone", async () => {

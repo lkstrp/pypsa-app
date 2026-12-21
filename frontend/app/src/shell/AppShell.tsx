@@ -14,7 +14,7 @@ import { useShellStore } from "./store"
 import { AppDialogs } from "./AppDialogs"
 import { CommandPalette } from "./CommandPalette"
 import { focusComposer, routeHasComposer } from "./composer"
-import { ShellSkeleton } from "./ShellSkeleton"
+import { RouteFallback } from "./RouteFallback"
 import { TitleBar } from "./TitleBar"
 
 /** Root labels by first pathname segment, for the baseline document title. */
@@ -59,7 +59,7 @@ export function AppShell() {
             <TitleBar commandBar={<CommandPalette />} />
             <div className="relative flex min-h-0 flex-1 flex-col">
               <main className="flex min-h-0 flex-1 flex-col">
-                <Suspense fallback={<ShellSkeleton />}>
+                <Suspense fallback={<RouteFallback />}>
                   <Outlet />
                 </Suspense>
               </main>

@@ -2,6 +2,7 @@ import { useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   createAgentSession,
+  seedSessionView,
   sendAgentMessage,
   showApiError,
   seedEmptyProject,
@@ -36,15 +37,19 @@ export function useStartChat(projectId?: string) {
       const session = await createAgentSession(qc, resolvedProjectId, topic)
       // A failed send, such as a 409, still leaves the session watched.
       watchSession(session.id)
+      let sent: { messageId: string; content: string } | undefined
       try {
-        await sendAgentMessage(session.id, {
+        const turn = await sendAgentMessage(session.id, {
           ...message,
           context: viewContext(resolvedProjectId),
         })
+        sent = { messageId: turn.message_id, content: message.content }
       } catch (error) {
         showApiError(error)
         stashChatDraft(sessionDraftKey(session.id), message.content)
       }
+      // Seeded before the switch, so the chat column's first render already holds the session.
+      seedSessionView(qc, session, sent)
       setActiveSession(resolvedProjectId, session.id)
       showChat()
       return resolvedProjectId
