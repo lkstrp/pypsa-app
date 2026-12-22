@@ -90,7 +90,7 @@ LIVE_RUN = AgentRunStatusResponse(
 )
 IDLE = AgentLiveRunResponse(run_id=None, status=None, name=None, cancellable=False)
 EMPTY_BOARD = Board(
-    scope_kind="run",
+    scope_kind="results",
     scope_id=RUN_ID,
     name="run",
     version="",

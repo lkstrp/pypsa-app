@@ -8,7 +8,7 @@ import type { NetworkDescriptor } from "./kind"
  * the boards barrel so the lazy watcher chunk does not pull in the board view.
  */
 export default function NetworkWatch({ desc }: { desc: NetworkDescriptor }) {
-  const { data } = useBoard(desc.projectId, "network", desc.path, { throwOnError: false })
+  const { data } = useBoard(desc.projectId, "results", desc.path, { throwOnError: false })
   useEffect(() => {
     if (data) {
       observe(

@@ -6619,6 +6619,8 @@ export interface components {
             publish_conflicts?: string[] | null;
             /** Published */
             published?: boolean | null;
+            /** Run Folder */
+            run_folder?: string | null;
             /** Snakemake Args */
             snakemake_args?: string[] | null;
             /** Started At */
@@ -6844,7 +6846,7 @@ export interface components {
             window?: components["schemas"]["SnapshotWindow"] | null;
         };
         /** @enum {string} */
-        ScopeKind: "network" | "run" | "compare" | "inputs";
+        ScopeKind: "results" | "inputs" | "compare";
         /**
          * SeriesSpec
          * @description One series' axis, unit and colouring carrier.
@@ -10213,7 +10215,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "inputs";
+                scope_kind: "results" | "inputs" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -10248,7 +10250,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "inputs";
+                scope_kind: "results" | "inputs" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -10287,7 +10289,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "inputs";
+                scope_kind: "results" | "inputs" | "compare";
                 entry_id: string;
                 /** @description Project UUID */
                 project_id: string;
@@ -10323,7 +10325,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "inputs";
+                scope_kind: "results" | "inputs" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -10363,7 +10365,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "network" | "run" | "compare" | "inputs";
+                scope_kind: "results" | "inputs" | "compare";
                 /** @description Project UUID */
                 project_id: string;
             };

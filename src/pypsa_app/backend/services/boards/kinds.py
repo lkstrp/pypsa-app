@@ -1,0 +1,228 @@
+"""The board kinds: what each one opens and how it checks a figure placed on it."""
+
+from __future__ import annotations
+
+import functools
+import json
+import uuid
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, NamedTuple, Protocol
+
+from sqlalchemy import select
+
+from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.models import Run
+from pypsa_app.backend.schemas.charts import CompareChart
+from pypsa_app.backend.services.boards.compare import run_members
+from pypsa_app.backend.services.charts.bind import bind, bind_all
+from pypsa_app.backend.services.charts.lint import refuse_unmatched_patch
+from pypsa_app.backend.services.charts.profile import (
+    network_catalogue,
+    record_profile,
+)
+from pypsa_app.backend.services.charts.recipes import (
+    RunFolderSubject,
+    RunSubject,
+    holds_inputs,
+    outcomes,
+)
+from pypsa_app.backend.services.charts.registry import binding_of
+from pypsa_app.backend.services.charts.render import render_chart_response
+from pypsa_app.backend.services.networks.records import (
+    network_name,
+    optional_network,
+    require_network,
+)
+from pypsa_app.backend.services.networks.scan import scan
+from pypsa_app.backend.services.projects import files
+from pypsa_app.backend.services.runs.live import run_label
+from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workflows.profile import knowledge_for
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from sqlalchemy.orm import Session
+
+    from pypsa_app.backend.models import Project
+    from pypsa_app.backend.schemas.boards import PlaceDefinition, ScopeKind
+    from pypsa_app.backend.schemas.catalogue import CatalogueEntry
+    from pypsa_app.backend.schemas.charts import ChartDefinition
+    from pypsa_app.backend.services.access.policy import Access
+    from pypsa_app.backend.services.charts.recipes import ComparedMember
+
+__all__ = [
+    "KINDS",
+    "BoardKind",
+    "Scope",
+    "View",
+    "open_compare",
+    "project_run",
+]
+
+
+class Scope(Protocol):
+    """The part of an open board a kind's check reads."""
+
+    db: Session
+    scope_id: str
+
+
+class View(NamedTuple):
+    """What a kind shows for one scope: its figures, name and own version."""
+
+    scope_id: str
+    name: str
+    outcomes: list[CatalogueEntry]
+    own_version: Callable[[], str]
+
+
+@dataclass(frozen=True)
+class BoardKind:
+    """One board kind: how it opens a scope and checks a figure placed on it."""
+
+    name: ScopeKind
+    open: Callable[[Session, Access, str], View]
+    check_item: Callable[[Scope, Access, int, PlaceDefinition], None]
+
+
+def project_run(db: Session, project: Project, scope_id: str) -> Run:
+    """Return the project's run with this uuid, else `NotFoundError`."""
+    try:
+        run_uuid = uuid.UUID(scope_id)
+    except ValueError:
+        msg = f"Run {scope_id!r} not found."
+        raise NotFoundError(msg) from None
+    run = db.scalar(select(Run).where(Run.id == run_uuid, Run.project_id == project.id))
+    if run is None:
+        msg = f"Run {scope_id!r} not found."
+        raise NotFoundError(msg)
+    return run
+
+
+def _open_results(db: Session, access: Access, scope_id: str) -> View:
+    del db
+    record = require_network(access.project, scope_id)
+    return View(
+        scope_id,
+        network_name(record, scope_id),
+        network_catalogue(record, scope_id).entries,
+        lambda: record_version(record),
+    )
+
+
+def open_compare(
+    db: Session,
+    access: Access,
+    scope_id: str,
+    members: list[ComparedMember] | None = None,
+) -> View:
+    """Open a run's Compare board; `members` hands over the ones already resolved."""
+    run = project_run(db, access.project, scope_id)
+    found = run_members(db, access.project, run) if members is None else members
+    return View(
+        str(run.id),
+        run_label(run),
+        outcomes(RunSubject(tuple(found))),
+        lambda: _members_version(access.project, [m.id for m in found]),
+    )
+
+
+def _open_inputs(db: Session, access: Access, scope_id: str) -> View:
+    """Open the Inputs board of the run folder `scope_id`."""
+    project = access.project
+    posix = PurePosixPath(scope_id)
+    safe = posix.parts and not posix.is_absolute() and ".." not in posix.parts
+
+    if safe:
+        subject = RunFolderSubject(
+            posix.as_posix(),
+            knowledge_for(project.model_id),
+            functools.partial(files.file_names, project),
+        )
+        entries, present = outcomes(subject), holds_inputs(subject)
+    else:
+        entries, present = [], False
+    drawn = [e.definition for e in entries if e.definition is not None]
+    if not present and (not safe or posix.as_posix() not in _run_folders(db, project)):
+        msg = f"Run {scope_id!r} not found."
+        raise NotFoundError(msg)
+
+    def version() -> str:
+        bounds = bind_all(db, project, drawn)
+        return json.dumps([None if b is None else b.version for b in bounds])
+
+    return View(posix.as_posix(), posix.as_posix(), entries, version)
+
+
+def _run_folders(db: Session, project: Project) -> set[str]:
+    listing = scan(db, project, live=True)
+    return {e.run_folder for e in listing.entries if e.run_folder is not None}
+
+
+def _members_version(project: Project, member_ids: list[str]) -> str:
+    """Return the members' record versions, `missing` for one that is no record."""
+    seen = []
+    for member in sorted(member_ids):
+        record = optional_network(project, member)
+        seen.append((member, "missing" if record is None else record_version(record)))
+    return json.dumps(seen)
+
+
+def _draw_checked(scope: Scope, access: Access, definition: ChartDefinition) -> None:
+    """Draw `definition` once, so an undrawable figure is refused before placing."""
+    response = render_chart_response(scope.db, access.project, definition)
+    refuse_unmatched_patch(response)
+
+
+def _check_results_item(
+    scope: Scope, access: Access, index: int, item: PlaceDefinition
+) -> None:
+    if binding_of(item.definition) != "records":
+        msg = (
+            f"Item {index} is file-bound; a results board draws network charts. "
+            "Place input figures with inputs= on the run folder's board."
+        )
+        raise UnprocessableError(msg)
+    _draw_checked(scope, access, item.definition)
+    if scope.scope_id not in bind(scope.db, access.project, item.definition).paths:
+        msg = f"Item {index} does not draw the network {scope.scope_id!r}."
+        raise UnprocessableError(msg)
+
+
+def _check_inputs_item(
+    scope: Scope, access: Access, index: int, item: PlaceDefinition
+) -> None:
+    """Refuse an item an inputs board cannot take."""
+    if binding_of(item.definition) != "files":
+        msg = f"Item {index} is network-bound; an inputs board takes file-bound charts."
+        raise UnprocessableError(msg)
+    paths = bind(scope.db, access.project, item.definition).paths
+    for state in files.peek(scope.db, access.project, list(paths)):
+        if state.state == "missing":
+            msg = f"Item {index}: the project has no file {state.path!r}."
+            raise NotFoundError(msg)
+
+
+def _check_compare_item(
+    scope: Scope, access: Access, index: int, item: PlaceDefinition
+) -> None:
+    """Refuse an item a compare board cannot take."""
+    definition = item.definition
+    if not isinstance(definition, CompareChart):
+        msg = f"Item {index}: a Compare board takes compare-source definitions."
+        raise UnprocessableError(msg)
+    for network in definition.networks:
+        record = require_network(access.project, network)
+        if not record_profile(record).solved:
+            msg = f"Item {index}: the network {network!r} is not solved."
+            raise UnprocessableError(msg)
+    _draw_checked(scope, access, definition)
+
+
+KINDS: dict[ScopeKind, BoardKind] = {
+    "results": BoardKind("results", _open_results, _check_results_item),
+    "inputs": BoardKind("inputs", _open_inputs, _check_inputs_item),
+    "compare": BoardKind("compare", open_compare, _check_compare_item),
+}

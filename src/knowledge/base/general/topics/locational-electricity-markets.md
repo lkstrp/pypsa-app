@@ -30,7 +30,7 @@ deliverables:
   shows: 'the level: load-weighted mean price per bus carrier, one bar per network'
   quantities:
   - electricity-price
-  preset: marginal_prices
+  recipe: marginal-prices
 - id: price_duration
   kind: figure
   title: Price duration curve
@@ -38,5 +38,5 @@ deliverables:
     of snapshots'
   quantities:
   - electricity-price
-  preset: price_duration
+  recipe: bus-price-duration
 ---

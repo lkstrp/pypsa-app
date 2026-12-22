@@ -354,7 +354,7 @@ test("thread-parts", async ({ page }) => {
           gist: "Congestion rent by country",
           project_id: projectId,
           scope_id: randomUUID(),
-          scope_kind: "run",
+          scope_kind: "compare",
           title: "Congestion rent",
         },
         // The turn card as it grows: live, final (an older turn, so no undo), and undone,

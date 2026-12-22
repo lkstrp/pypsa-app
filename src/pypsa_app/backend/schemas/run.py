@@ -223,6 +223,8 @@ class RunResponse(RunSummary):
     # the project's change; a link whose target the merge removed was dropped. Null
     # while the run has no version, empty without any.
     publish_conflicts: list[str] | None = None
+    # The folder under results/ the run writes, null when none can be derived.
+    run_folder: str | None = None
     work: RunWork
 
 

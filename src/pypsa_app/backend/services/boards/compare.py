@@ -6,8 +6,8 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.models import Run, Study
-from pypsa_app.backend.services.charts.compare_catalogue import ComparedMember
 from pypsa_app.backend.services.charts.profile import record_profile
+from pypsa_app.backend.services.charts.recipes.types import ComparedMember
 from pypsa_app.backend.workdir.networks import network_record_dir, scan_networks
 from pypsa_app.backend.workflows.profile import profile_for_project, result_pattern
 

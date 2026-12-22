@@ -87,7 +87,7 @@ async def describe_network(ctx: RunContext[TurnDeps], path: str) -> dict[str, An
         record = require_network(access.project, path)
         return (
             network_catalogue(record, path),
-            boards.board(db, access, "network", path),
+            boards.board(db, access, "results", path),
         )
 
     try:

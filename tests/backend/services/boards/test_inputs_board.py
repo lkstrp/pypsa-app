@@ -6,8 +6,10 @@ import shutil
 from typing import TYPE_CHECKING
 
 import pytest
+from sqlalchemy import select
 
-from pypsa_app.backend.errors import NotFoundError
+from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.models import BoardEntry
 from pypsa_app.backend.schemas.boards import PlaceDefinition
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.charts.definition import parse_definition
@@ -238,3 +240,45 @@ def test_an_inputs_board_takes_file_bound_charts_only(
 
     assert not placed.existing
     assert [f.slug for f in _board(db, editor).figures] == ["regions", None]
+
+
+def test_a_missing_file_is_a_404_naming_item_and_path_and_writes_nothing(
+    db: Session, project: Project, editor: Access
+) -> None:
+    put_file(project, f"resources/{RUN}/regions.geojson")
+    put_file(project, "data/a.csv")
+    item = PlaceDefinition(
+        definition=parse_definition(
+            {"source": "grid", "query": {}, "files": ["data/a.csv"]}
+        )
+    )
+    missing = PlaceDefinition(
+        definition=parse_definition(
+            {"source": "grid", "query": {}, "files": ["data/none.csv"]}
+        )
+    )
+
+    with pytest.raises(NotFoundError, match=r"Item 1.*data/none\.csv"):
+        boards.place_charts(db, editor, "inputs", RUN, [item, missing], None)
+
+    assert db.scalars(select(BoardEntry)).all() == []
+
+
+def test_a_network_bound_item_is_refused_and_writes_nothing(
+    db: Session, project: Project, editor: Access
+) -> None:
+    put_file(project, f"resources/{RUN}/regions.geojson")
+    put_file(project, "data/a.csv")
+    item = PlaceDefinition(
+        definition=parse_definition(
+            {"source": "grid", "query": {}, "files": ["data/a.csv"]}
+        )
+    )
+    network = PlaceDefinition(
+        definition=parse_definition({"source": "sankey", "networks": ["a.record"]})
+    )
+
+    with pytest.raises(UnprocessableError, match=r"Item 1 is network-bound"):
+        boards.place_charts(db, editor, "inputs", RUN, [item, network], None)
+
+    assert db.scalars(select(BoardEntry)).all() == []

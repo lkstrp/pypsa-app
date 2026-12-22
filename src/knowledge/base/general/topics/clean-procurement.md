@@ -44,19 +44,19 @@ deliverables:
     leads with'
   quantities:
   - electricity-price
-  preset: price_duration
+  recipe: bus-price-duration
 - id: dispatch_weeks
   kind: figure
   title: Hourly balance
   shows: 'what the rule buys: the hourly balance in the weeks where matching binds'
   quantities:
   - energy-balance
-  preset: dispatch_weeks
+  recipe: dispatch-weeks
 - id: compare_system_cost
   kind: figure
   title: System cost by carrier
   shows: 'what the rule costs the system: system cost by carrier, one bar per regime'
   quantities:
   - system-cost
-  preset: compare_system_cost
+  recipe: compare-system-cost
 ---

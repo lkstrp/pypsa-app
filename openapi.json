@@ -10977,6 +10977,17 @@
       ],
       "title": "Published"
      },
+     "run_folder": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Folder"
+     },
      "snakemake_args": {
       "anyOf": [
        {
@@ -11550,10 +11561,9 @@
    },
    "ScopeKind": {
     "enum": [
-     "network",
-     "run",
-     "compare",
-     "inputs"
+     "results",
+     "inputs",
+     "compare"
     ],
     "type": "string"
    },
@@ -18043,10 +18053,9 @@
       "required": true,
       "schema": {
        "enum": [
-        "network",
-        "run",
-        "compare",
-        "inputs"
+        "results",
+        "inputs",
+        "compare"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -18113,10 +18122,9 @@
       "required": true,
       "schema": {
        "enum": [
-        "network",
-        "run",
-        "compare",
-        "inputs"
+        "results",
+        "inputs",
+        "compare"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -18193,10 +18201,9 @@
       "required": true,
       "schema": {
        "enum": [
-        "network",
-        "run",
-        "compare",
-        "inputs"
+        "results",
+        "inputs",
+        "compare"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -18272,10 +18279,9 @@
       "required": true,
       "schema": {
        "enum": [
-        "network",
-        "run",
-        "compare",
-        "inputs"
+        "results",
+        "inputs",
+        "compare"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -18352,10 +18358,9 @@
       "required": true,
       "schema": {
        "enum": [
-        "network",
-        "run",
-        "compare",
-        "inputs"
+        "results",
+        "inputs",
+        "compare"
        ],
        "title": "Scope Kind",
        "type": "string"

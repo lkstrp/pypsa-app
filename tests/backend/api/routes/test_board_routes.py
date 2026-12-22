@@ -12,12 +12,7 @@ from fastapi.testclient import TestClient
 from pypsa_app.backend.api.routes.boards import router as boards_router
 from pypsa_app.backend.models import Project, ProjectRole, Run, RunStatus
 from tests.support.agent_monitors import add_run
-from tests.support.networks import (
-    add_project_record,
-    example_network,
-    solved,
-    stamp_run_record,
-)
+from tests.support.networks import add_example_project, stamp_run_record
 from tests.support.users import (
     add_member,
     add_project,
@@ -39,13 +34,11 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 
 
 def board_url(record: RecordedNetwork, tail: str = "") -> str:
-    return f"/projects/{record.project_id}/boards/network{tail}"
+    return f"/projects/{record.project_id}/boards/results{tail}"
 
 
 def solved_record(db: Session) -> RecordedNetwork:
-    return add_project_record(
-        db, admin_user(db), solved(example_network("ac_dc_meshed"))
-    )
+    return add_example_project(db, admin_user(db))
 
 
 def test_get_returns_the_catalogue_figures_of_a_solved_record(
@@ -63,7 +56,7 @@ def test_get_returns_the_catalogue_figures_of_a_solved_record(
 
 
 def test_an_unsolved_record_has_no_figures(app: FastAPI, db: Session) -> None:
-    record = add_project_record(db, admin_user(db), example_network("ac_dc_meshed"))
+    record = add_example_project(db, admin_user(db), done=False)
 
     res = TestClient(app).get(board_url(record), params={"scope_id": record.path})
 
@@ -88,25 +81,22 @@ def run_board(db: Session) -> tuple[str, str]:
     return project.id, str(run.id)
 
 
-def test_get_on_a_run_answers_its_empty_board(app: FastAPI, db: Session) -> None:
+@pytest.mark.parametrize("kind", ["network", "run"])
+def test_the_old_kind_words_are_refused(app: FastAPI, db: Session, kind: str) -> None:
     project_id, run_id = run_board(db)
 
     res = TestClient(app).get(
-        f"/projects/{project_id}/boards/run", params={"scope_id": run_id}
+        f"/projects/{project_id}/boards/{kind}", params={"scope_id": run_id}
     )
 
-    assert res.status_code == 200, res.text
-    body = res.json()
-    assert (body["scope_kind"], body["scope_id"]) == ("run", run_id)
-    assert body["figures"] == []
-    assert body["name"] == "config/test.yaml"
+    assert res.status_code == 422
 
 
-def test_restore_on_a_run_is_a_404(app: FastAPI, db: Session) -> None:
+def test_restore_on_a_compare_board_is_a_404(app: FastAPI, db: Session) -> None:
     project_id, run_id = run_board(db)
 
     res = TestClient(app).post(
-        f"/projects/{project_id}/boards/run/restore",
+        f"/projects/{project_id}/boards/compare/restore",
         params={"scope_id": run_id, "slug": "anything"},
     )
 
@@ -159,20 +149,10 @@ class Board:
         return {"scope_id": self.scope_id}
 
 
-def network_board(app: FastAPI, db: Session) -> Board:
+def results_board(app: FastAPI, db: Session) -> Board:
     record = solved_record(db)
     assert record.project is not None
     return Board(TestClient(app), record.project, board_url(record), record.path)
-
-
-def run_scope(app: FastAPI, db: Session) -> Board:
-    project_id, run_id = run_board(db)
-    return Board(
-        TestClient(app),
-        db.get(Project, project_id),
-        f"/projects/{project_id}/boards/run",
-        run_id,
-    )
 
 
 def compare_scope(app: FastAPI, db: Session) -> Board:
@@ -186,14 +166,13 @@ def compare_scope(app: FastAPI, db: Session) -> Board:
 
 
 UNKNOWN_RUN = "3f7347ec-aad6-46d8-a3e4-0eb7d9069a9d"
-SCOPES = {"network": network_board, "run": run_scope, "compare": compare_scope}
+SCOPES = {"results": results_board, "compare": compare_scope}
 
 
 @pytest.mark.parametrize(
     ("kind", "unknown", "detail"),
     [
-        ("network", "nope.record", "Network not found"),
-        ("run", UNKNOWN_RUN, f"Run '{UNKNOWN_RUN}' not found"),
+        ("results", "nope.record", "Network not found"),
         ("compare", UNKNOWN_RUN, f"Run '{UNKNOWN_RUN}' not found"),
     ],
 )
@@ -208,7 +187,7 @@ def test_an_unknown_scope_is_a_404(
     assert detail in res.json()["detail"]
 
 
-@pytest.mark.parametrize("kind", ["network", "compare"])
+@pytest.mark.parametrize("kind", ["results", "compare"])
 def test_remove_then_restore_round_trips_the_board(
     app: FastAPI, db: Session, kind: str
 ) -> None:
@@ -237,9 +216,8 @@ def test_remove_then_restore_round_trips_the_board(
 @pytest.mark.parametrize(
     ("kind", "method", "tail", "extra"),
     [
-        ("network", "delete", "/entries/x", {}),
-        ("network", "post", "/restore", {"slug": "x"}),
-        ("run", "delete", "/entries/anything", {}),
+        ("results", "delete", "/entries/x", {}),
+        ("results", "post", "/restore", {"slug": "x"}),
         ("compare", "delete", "/entries/x", {}),
         ("compare", "post", "/restore", {"slug": "x"}),
     ],

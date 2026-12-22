@@ -9,6 +9,7 @@ the model to the definition's schema, and a definition this check refuses is a
 refusal did.
 """
 
+import json
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -40,12 +41,11 @@ from pypsa_app.backend.schemas.directive import definition_payload
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant import chart_readback
 from pypsa_app.backend.services.charts import reference
-from pypsa_app.backend.services.charts.catalogue import ENTRIES
 from pypsa_app.backend.services.charts.definition import source_of
 from pypsa_app.backend.services.charts.encoding import MAX_SERIES
 from pypsa_app.backend.services.charts.inputs.describe import describe_input
 from pypsa_app.backend.services.charts.limits import MAX_PANELS
-from pypsa_app.backend.services.charts.presets import PRESETS
+from pypsa_app.backend.services.charts.recipes import NetworkSet, recipes
 from pypsa_app.backend.services.charts.render import render_chart_written
 from pypsa_app.backend.services.charts.sample import row_sample
 from recordstats import METRICS
@@ -117,15 +117,26 @@ def _notes(kind: str) -> str | None:
 
 
 def _ready(kind: str) -> str | None:
-    """Return the presets of a kind, as definitions to start from."""
-    lines = [f"- {p.purpose}: {p.line()}" for p in PRESETS.values() if p.source == kind]
+    """Return the multi-network recipes of a kind, as definitions to start from."""
+    placeholders = NetworkSet(("<network-1>", "<network-2>"))
+    lines = []
+    for r in recipes("networks"):
+        built = r.build(placeholders)
+        if isinstance(built, str) or built.source != kind:
+            continue
+        query = built.query.model_dump(mode="json", exclude_unset=True)
+        compact = json.dumps(query, separators=(",", ":"))
+        lines.append(
+            f"- {r.slug}: {r.role}: source={built.source} form={built.form} "
+            f"query={compact}"
+        )
     if not lines:
         return None
     return "\n".join(["Ready definitions of this kind; add the networks:", *lines])
 
 
 def reference_text(kind: str) -> str:
-    """Return what one kind accepts: its section, its rules and its presets.
+    """Return what one kind accepts: its section, its rules and its recipes.
 
     `kind` is a chart source, `style` or `echarts`. Raises `KeyError` for any
     other name.
@@ -189,7 +200,7 @@ def _items(raw: list[dict[str, Any]]) -> list[PlaceItem]:
 
 def figures() -> str:
     """One `- <slug>: <title>. <role>` line per catalogue entry, in order."""
-    return "\n".join(f"- {e.slug}: {e.title}. {e.role}" for e in ENTRIES)
+    return "\n".join(f"- {e.slug}: {e.title}. {e.role}" for e in recipes("network"))
 
 
 instructions = family.instructions(
@@ -316,29 +327,27 @@ async def place_charts(
     ctx: RunContext[TurnDeps],
     items: list[dict[str, Any]],
     network: str | None = None,
-    run: str | None = None,
     compare: str | None = None,
     inputs: str | None = None,
 ) -> dict[str, Any]:
     """Put figures on a board, where the user finds them again.
 
-    The board is a network's, a run's, a run folder's Inputs board or a run's
-    Compare board.
+    The board is a network's Results board, a run folder's Inputs board or a
+    run's Compare board.
 
     Give exactly one target. `network` is the record path from list_networks.
     `inputs` is a run folder, as list_networks names it under `run_folder`:
     its Inputs board fills itself with the model's input figures over the
     folder's files, and takes further file-bound definitions only (as
-    create_chart returns for a file). A network's board refuses them.
-    `run` is a run's uuid: its board takes file-bound definitions only too.
-    `compare` is a run's uuid too: its Compare board takes compare-source
+    create_chart returns for a file). A network's Results board refuses them.
+    `compare` is a run's uuid: its Compare board takes compare-source
     definitions only. Its entries are the `entry_id`s `get_run_status` lists
     under `compare`.
     Each item is an object, a definition or an entry. A definition item carries
     a `definition` (as for create_chart), an optional `caption`, and an optional
     `replace`: the entry id of a figure on the board to swap this one in for
     (on a network a catalogue slug or a uuid from describe_network; on a run
-    the `entry_id` from `get_run_status`'s board). An entry item is
+    folder the `entry_id` of a figure on its Inputs board). An entry item is
     `{"entry": <catalogue slug or entry id>}` and points at a figure already on
     the board: nothing is rendered or added, it answers `existing` true, and a
     hidden catalogue figure is shown again. A slug the catalogue does not draw
@@ -354,17 +363,15 @@ async def place_charts(
         db: "Session", access: "Access"
     ) -> tuple[ScopeKind, str, list[PlacedEntry]]:
         kind: ScopeKind
-        match (network, run, compare, inputs):
-            case (str(), None, None, None):
-                kind, scope_id = "network", network
-            case (None, str(), None, None):
-                kind, scope_id = "run", str(calls.uuid_arg(run, "run"))
-            case (None, None, str(), None):
+        match (network, compare, inputs):
+            case (str(), None, None):
+                kind, scope_id = "results", network
+            case (None, str(), None):
                 kind, scope_id = "compare", str(calls.uuid_arg(compare, "compare"))
-            case (None, None, None, str()):
+            case (None, None, str()):
                 kind, scope_id = "inputs", PurePosixPath(inputs).as_posix()
             case _:
-                msg = "give exactly one of network, run, compare and inputs"
+                msg = "give exactly one of network, compare and inputs"
                 raise UnprocessableError(msg)
         placed = boards.place_charts(
             db, access, kind, scope_id, typed, ctx.deps.message_id
@@ -400,8 +407,8 @@ async def read_chart(ctx: RunContext[TurnDeps], ref: ChartRef) -> dict[str, Any]
 
     `ref` names the chart by its surface. `{"surface": "chat", "chart": <chart_id>}`
     is a chart of this chat, by the `chart_id` its create_chart result carried.
-    `{"surface": "board", "board": <network|run|compare|inputs>, "scope":
-    <network path, run uuid or run folder>, "entry": <slug or entry id>}` is a
+    `{"surface": "board", "board": <results|inputs|compare>, "scope":
+    <network path, run folder or run uuid>, "entry": <slug or entry id>}` is a
     figure on a board. `{"surface": "report", "report": <slug>, "chart": <n>}`
     is the n-th `::chart` line of a report, counted from 1 in document order,
     rows included. The result is the `definition`, its `frame`

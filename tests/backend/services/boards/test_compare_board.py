@@ -14,16 +14,11 @@ from pypsa_app.backend.schemas.boards import PlaceDefinition, PlaceEntry
 from pypsa_app.backend.schemas.charts import CompareChart, CompareQuery
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.boards.compare import run_members
-from pypsa_app.backend.services.charts.compare_catalogue import compare_catalogue
+from pypsa_app.backend.services.charts.recipes import RunSubject, outcomes
 from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.workdir.networks import network_record_dir
 from tests.support.agent_monitors import add_run
-from tests.support.networks import (
-    example_network,
-    solved,
-    stamp_record,
-    stamp_run_record,
-)
+from tests.support.networks import stamp_example_record, stamp_run_record
 from tests.support.users import add_project, admin_user, editor_access
 
 if TYPE_CHECKING:
@@ -53,13 +48,8 @@ class World:
                 self.project, self.run, f"{name}.nc", name=name, done=done
             )
         rel = f"networks/{name}.record"
-        n = example_network("ac_dc_meshed")
-        stamp_record(
-            self.project,
-            rel,
-            name=name,
-            source_path=f"{name}.nc",
-            network=solved(n) if done else n,
+        stamp_example_record(
+            self.project, rel, name=name, source_path=f"{name}.nc", done=done
         )
         return rel
 
@@ -91,7 +81,7 @@ class World:
 def test_the_catalogue_appears_in_order_with_skips_reasoned(db: Session) -> None:
     world = World(db)
     board = world.board()
-    expected = compare_catalogue(run_members(db, world.project, world.run))
+    expected = outcomes(RunSubject(tuple(run_members(db, world.project, world.run))))
     drawn = [e.slug for e in expected if e.definition is not None]
     assert [f.slug for f in board.figures] == drawn
     assert [e.slug for e in board.skipped] == [
@@ -218,13 +208,12 @@ def test_the_version_changes_when_a_member_is_rewritten(db: Session) -> None:
     first = world.board().version
     assert world.board().version == first
     name = world.members()[0].removeprefix("networks/").removesuffix(".record")
-    stamp_record(
+    stamp_example_record(
         world.project,
         f"networks/{name}.record",
         name=name,
         run_id=world.run.id,
         source_path=f"{name}.nc",
-        network=solved(example_network("ac_dc_meshed")),
     )
     assert network_record_dir(world.project, f"networks/{name}.record")
     assert world.board().version != first

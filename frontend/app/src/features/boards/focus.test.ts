@@ -5,7 +5,7 @@ import { boardScopeKey, requestBoardFocus, useConsumeBoardFocus } from "./focus"
 // The store is module-level and outlives each test, so every test takes its own scope.
 describe("board focus", () => {
   it("keys a scope by kind and id", () => {
-    expect(boardScopeKey("run", "r1")).toBe("run:r1")
+    expect(boardScopeKey("inputs", "r1")).toBe("inputs:r1")
   })
 
   it("hands a request to its scope only", () => {

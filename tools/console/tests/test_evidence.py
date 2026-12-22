@@ -98,6 +98,6 @@ async def test_a_chart_ref_resolves_from_its_board_and_an_unknown_one_is_skipped
             charts=[chart_ref_part("e1", title="Map"), chart_ref_part("gone")],
         )
     ]
-    fake.set_board("network", "network.nc", [("e1", "capacity_map", "Map")])
+    fake.set_board("results", "network.nc", [("e1", "capacity_map", "Map")])
     evidence, _, _ = await _interviewed(fake, turns)
     assert [(c.kind, c.title) for c in evidence.charts] == [("capacity_map", "Map")]

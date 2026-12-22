@@ -1546,7 +1546,7 @@ def test_fork_at_a_complete_reply_copies_the_thread_up_to_it(
     db.add(
         BoardEntry(
             project_id=project.id,
-            scope_kind="network",
+            scope_kind="results",
             scope_id="n",
             position=0,
             origin=EntryOrigin.ADDED,
@@ -1714,7 +1714,7 @@ def test_fork_relinks_board_entries_to_the_copied_messages(
         db.add(
             BoardEntry(
                 project_id=project.id,
-                scope_kind="network",
+                scope_kind="results",
                 scope_id="n",
                 position=position,
                 origin=EntryOrigin.ADDED,
@@ -1739,7 +1739,7 @@ def test_fork_relinks_board_entries_to_the_copied_messages(
     db.add(
         BoardEntry(
             project_id=branch_id,
-            scope_kind="network",
+            scope_kind="results",
             scope_id="n",
             position=2,
             origin=EntryOrigin.ADDED,

@@ -118,7 +118,8 @@ test("a run launched from a new project reaches completed", async ({ page }) => 
 
   await page.goto(`/projects/${projectId}/runs/${runId}`)
 
-  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/runs/${runId}`))
+  // Once it settles, the stage rewrites the single-entity link to the layout form.
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}#v2/run\\.${runId}`))
 
   // A live run opens on Execution, the finished one on Overview.
   await page.getByRole("tab", { name: "Overview" }).click()

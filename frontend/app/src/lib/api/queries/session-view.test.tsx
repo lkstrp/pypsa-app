@@ -503,7 +503,7 @@ describe("useSessionView", () => {
         entry_id: "e1",
         project_id,
         scope_id: "n1",
-        scope_kind: "network",
+        scope_kind: "results",
         title: "Chart",
       },
     })
@@ -538,7 +538,7 @@ describe("useSessionView", () => {
                     entry_id: "e1",
                     project_id: PROJECT,
                     scope_id: "n1",
-                    scope_kind: "network",
+                    scope_kind: "results",
                     title: "Chart",
                   },
                 ],
