@@ -8,6 +8,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import type { RunResponse } from "@/lib/api/types"
 import { boardKeys, isTerminalRun, useProject } from "@/lib/api/queries"
 import { AddToReportMenu, requestChatMessage } from "@/features/assistant"
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { BoardView } from "@/features/boards"
 import { AdjustPrompt } from "@/features/charts"
 import { withCaption } from "@/lib/directive"
@@ -94,7 +95,7 @@ function RunBoard({
   refetchInterval,
 }: {
   run: RunResponse
-  kind: "run" | "compare"
+  kind: "compare"
   boardLabel: string
   refetchInterval?: number | false
 }) {
@@ -127,14 +128,50 @@ function RunBoard({
   )
 }
 
+const NO_FOLDER = "This run has no run folder of its own."
+// The board answers 404 for a folder that holds no input file and no network yet.
+const NO_INPUTS_YET = "The run has written no input files yet."
+
+function NoInputs({ reason }: { reason: string }) {
+  return (
+    <Empty>
+      <EmptyHeader>
+        <EmptyTitle>No input figures</EmptyTitle>
+        <EmptyDescription>{reason}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
+  )
+}
+
 export function InputsSection({ entity: run }: { entity: RunResponse }) {
   const terminal = useInvalidateBoardsOnTerminal(run)
+  if (!run.run_folder) return <NoInputs reason={NO_FOLDER} />
   return (
-    <RunBoard
-      run={run}
-      kind="run"
-      boardLabel=""
+    <BoardView
+      projectId={run.project_id}
+      kind="inputs"
+      scopeId={run.run_folder}
       refetchInterval={terminal ? false : BOARD_POLL_MS}
+      notFound={<NoInputs reason={NO_INPUTS_YET} />}
+      renderAdjust={(figure, board) => (
+        <AdjustPrompt
+          title={figure.title}
+          target={{
+            surface: "board",
+            board: board.scope_kind,
+            scopeId: board.scope_id,
+            boardName: `Inputs of ${board.name}`,
+            entryId: figure.entry_id,
+          }}
+          onSend={(message) => requestChatMessage(run.project_id, message)}
+        />
+      )}
+      renderExtra={(figure, payload) => (
+        <AddToReportMenu
+          projectId={run.project_id}
+          block={withCaption(payload.directive, figure.gist)}
+        />
+      )}
     />
   )
 }

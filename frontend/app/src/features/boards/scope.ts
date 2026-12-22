@@ -8,13 +8,11 @@ export function scopeTab(
   scopeId: string,
 ): { desc: TabDescriptor; section: string } {
   switch (kind) {
-    case "network":
+    case "results":
       return { desc: { kind: "network", projectId, path: scopeId }, section: "results" }
-    case "run":
-      return { desc: { kind: "run", projectId, runId: scopeId }, section: "inputs" }
+    case "inputs":
+      return { desc: { kind: "inputs", projectId, run: scopeId }, section: "inputs" }
     case "compare":
       return { desc: { kind: "run", projectId, runId: scopeId }, section: "compare" }
-    case "inputs":
-      return { desc: { kind: "inputs", projectId, run: scopeId }, section: "board" }
   }
 }

@@ -74,6 +74,29 @@ def test_effective_config_layers_default_installed_and_overlay(tmp_path: Path) -
     assert cfg["scenario"]["opts"] == [""]
 
 
+def test_effective_config_reads_the_config_files_again_only_when_they_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    default = tmp_path / "config" / "config.default.yaml"
+    default.parent.mkdir()
+    default.write_text(yaml.safe_dump({"run": {"name": "first"}}))
+    loads = []
+    real_load = yaml.safe_load
+    monkeypatch.setattr(
+        yaml, "safe_load", lambda text: loads.append(text) or real_load(text)
+    )
+
+    first = effective_config(tmp_path, "", GENERIC_CONFIG)
+    again = effective_config(tmp_path, "", GENERIC_CONFIG)
+    read = len(loads)
+    default.write_text(yaml.safe_dump({"run": {"name": "second, edited"}}))
+    edited = effective_config(tmp_path, "", GENERIC_CONFIG)
+
+    assert first["run"]["name"] == again["run"]["name"] == "first"
+    assert read == 3
+    assert edited["run"]["name"] == "second, edited"
+
+
 @pytest.mark.parametrize(
     ("cfg", "template", "expected"),
     [

@@ -8,20 +8,17 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pypsa_app.backend.schemas.charts import MAX_SERIES
-from pypsa_app.backend.services.charts import catalogue as catalogue_module
 from pypsa_app.backend.services.charts import limits
-from pypsa_app.backend.services.charts.catalogue import (
-    ENTRIES,
-    catalogue,
-    sector_bus_carriers,
-)
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.profile import record_profile
+from pypsa_app.backend.services.charts.recipes import recipe, recipes
+from pypsa_app.backend.services.charts.recipes import results as results_module
+from pypsa_app.backend.services.charts.recipes.results import sector_bus_carriers
 from pypsa_app.backend.services.charts.registry import render_definition
 from pypsa_app.backend.services.charts.sources import statistics as statistics_source
 from tests.backend.services.charts.helpers import bound_over
 from tests.recordstats.fixtures import group_of
-from tests.support.catalogue import MONDAY, bus, make
+from tests.support.catalogue import MONDAY, bus, catalogue, make
 
 if TYPE_CHECKING:
     from pypsa_app.backend.schemas.catalogue import (
@@ -76,17 +73,17 @@ def test_solved_hourly_year_draws_the_ten() -> None:
 
 
 def test_order_slugs_and_roles() -> None:
-    slugs = [e.slug for e in ENTRIES]
+    slugs = [e.slug for e in recipes("network")]
     assert len(set(slugs)) == len(slugs)
     assert slugs[0] == "energy-flows"
     assert slugs[-1] == "capacity-map"
     assert [e.slug for e in catalogue(make(), "n")] == slugs
-    assert all(e.role.strip().endswith(".") for e in ENTRIES)
+    assert all(e.role.strip().endswith(".") for e in recipes("network"))
 
 
 def test_unsolved_skips_everything() -> None:
     entries = catalogue(make(solved=False), "n")
-    assert len(entries) == len(ENTRIES)
+    assert len(entries) == len(recipes("network"))
     assert {e.skipped for e in entries} == {"UNSOLVED"}
     assert all(e.definition is None for e in entries)
 
@@ -122,7 +119,7 @@ def test_too_many_periods() -> None:
 
 
 def test_max_panels_matches_the_render_limit() -> None:
-    assert catalogue_module.MAX_PANELS == limits.MAX_PANELS
+    assert results_module.MAX_PANELS == limits.MAX_PANELS
 
 
 def test_weighted_snapshots_draw_each_as_it_is() -> None:
@@ -269,7 +266,7 @@ def test_every_drawn_definition_renders(
 
 
 def test_dispatch_slugs_sit_before_the_capacity_map() -> None:
-    slugs = [e.slug for e in ENTRIES]
+    slugs = [e.slug for e in recipes("network")]
     assert slugs.index("storage-dispatch") == 7
     assert slugs.index("generator-dispatch") == 8
     assert slugs[9] == "capacity-map"
@@ -332,11 +329,11 @@ def test_skip_order_puts_time_axis_before_not_flat() -> None:
 
 
 def test_max_rows_matches_the_render_limit() -> None:
-    assert catalogue_module.MAX_ROWS == limits.MAX_ROWS
+    assert results_module.MAX_ROWS == limits.MAX_ROWS
 
 
 def test_max_area_points_matches_the_render_limit() -> None:
-    assert catalogue_module.MAX_AREA_POINTS == statistics_source.MAX_AREA_POINTS
+    assert results_module.MAX_AREA_POINTS == statistics_source.MAX_AREA_POINTS
 
 
 def test_balances_stay_within_the_area_limit() -> None:
@@ -346,3 +343,13 @@ def test_balances_stay_within_the_area_limit() -> None:
     coarse = make(snapshot_count=1001, weighted_hours=1001 * 48.0)
     horizon = by_slug(catalogue(coarse, "n"))["balance-horizon"].definition
     assert (horizon.form, horizon.query.groupby_time) == ("bar", "sum")
+
+
+def test_a_recipe_is_found_by_slug() -> None:
+    assert recipe("energy-flows").title == "Energy flows"
+    assert recipe("scorecard").subject == "run"
+
+
+def test_an_unknown_recipe_slug_raises_key_error() -> None:
+    with pytest.raises(KeyError):
+        recipe("no-such-recipe")

@@ -121,8 +121,8 @@ const routes = ({ agent = "ready", sessions = [] }: SetupOptions = {}) => {
   http.route(`${nets}/map`, EMPTY_MAP_GEO)
   http.route(`${nets}/map/sources`, EMPTY_MAP_SOURCES)
   // A network tab opens on Results: an empty board for it to read.
-  http.route(`/api/v1/projects/${ALPHA}/boards/network`, {
-    scope_kind: "network",
+  http.route(`/api/v1/projects/${ALPHA}/boards/results`, {
+    scope_kind: "results",
     scope_id: NETWORK_ENTRY.path,
     name: NETWORK_ENTRY.name,
     version: "v1",

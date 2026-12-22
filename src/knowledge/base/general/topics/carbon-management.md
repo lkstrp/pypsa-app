@@ -25,12 +25,12 @@ deliverables:
   shows: capture and removal capacity by kind (point-source CC, DAC, BECCS) per scenario
   quantities:
   - optimal-capacity
-  preset: capacity_mix
+  recipe: capacity-mix
 - id: compare_system_cost
   kind: figure
   title: System cost by carrier
   shows: 'what each storage-cap scenario costs: system cost by carrier'
   quantities:
   - system-cost
-  preset: compare_system_cost
+  recipe: compare-system-cost
 ---

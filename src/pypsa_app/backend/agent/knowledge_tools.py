@@ -9,9 +9,11 @@ one `##` heading per part: Approach, Trade-offs and Limitations for a topic;
 Approach, Mechanism and Not covered for a carrier; What and Notes for a method.
 """
 
+import functools
 import logging
 import re
-from pathlib import Path
+from dataclasses import asdict
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic_ai import ModelRetry, RunContext
@@ -32,7 +34,8 @@ from knowledge import (
 )
 from knowledge.quantities import ANALYSIS_DIR
 from knowledge.runs import SUMMARY_FIELDS, ConfigEntry, RunEntry, config_status
-from pypsa_app.backend.agent import effects, family
+from pypsa_app.backend.agent import calls, effects, family
+from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.family import model_facing
 from pypsa_app.backend.agent.tree import TREE
@@ -45,7 +48,14 @@ from pypsa_app.backend.schemas.questions import (
     QuestionDraft,
     TextDraft,
 )
-from pypsa_app.backend.services.charts.presets import PRESETS
+from pypsa_app.backend.services.charts.recipes import (
+    FilledFile,
+    NetworkSet,
+    RunFolderSubject,
+    filled_files,
+    recipe,
+)
+from pypsa_app.backend.services.projects.files import file_names
 from pypsa_app.backend.services.projects.project import model_listing
 from pypsa_app.backend.settings import settings
 
@@ -218,9 +228,9 @@ TYPICAL = "typical"
 def _deliverable(item: Deliverable) -> dict[str, Any] | None:
     """Return a deliverable as the chart or table the assistant produces from it.
 
-    A preset figure carries the preset's definition, a file figure a ready
-    table chart `definition`, a table its `file` and `columns`. A figure whose
-    preset the app does not have is left out.
+    A recipe figure carries the recipe's `definition` without its networks, a
+    file figure a ready table chart `definition`, a table its `file` and
+    `columns`. A figure whose recipe the app does not have is left out.
     """
     found: dict[str, Any] = {
         "id": item.id,
@@ -228,17 +238,23 @@ def _deliverable(item: Deliverable) -> dict[str, Any] | None:
         "title": item.title,
         "shows": item.shows,
     }
-    if item.preset is not None:
-        preset = PRESETS.get(item.preset)
-        if preset is None:
+    if item.recipe is not None:
+        try:
+            found_recipe = recipe(item.recipe)
+        except KeyError:
+            return None
+        built = found_recipe.build(NetworkSet(("<network-1>", "<network-2>")))
+        if isinstance(built, str):
             return None
         return {
             **found,
-            "preset": preset.id,
-            "purpose": preset.purpose,
-            "source": preset.source,
-            "form": preset.form,
-            "query": dict(preset.query),
+            "recipe": found_recipe.slug,
+            "role": found_recipe.role,
+            "definition": {
+                "source": built.source,
+                "form": built.form,
+                "query": built.query.model_dump(mode="json", exclude_unset=True),
+            },
         }
     if item.chart is not None:
         definition: dict[str, Any] = {
@@ -361,12 +377,13 @@ async def get_topic_card(ctx: RunContext[TurnDeps], topic_id: str) -> dict[str, 
     `card` is the general card, free of any model: the question, the `quantities`
     that answer it, its `analysis` method and the concept; its inputs and
     deliverables come as data beside it. `deliverables` are the
-    figures and tables of the answer: one with a `preset` is drawn from networks
-    with that preset's `source`, `form` and `query`; one with a `definition` is
-    a chart definition to pass on as it is once its file exists; a table names
-    its `file` and `columns`. `asks` are the questions only the user can
-    answer, ready to ask as they are, typical values preselected. `covered` says
-    whether the session's model has an approach for the topic.
+    figures and tables of the answer: one with a `recipe` is drawn from networks
+    with that recipe's `definition` (`source`, `form`, `query`; add the
+    networks); one with a `definition` is a chart definition to pass on as it is
+    once its file exists; a table names its `file` and `columns`. `asks` are the
+    questions only the user can answer, ready to ask as they are, typical values
+    preselected. `covered` says whether the session's model has an approach for
+    the topic.
 
     Args:
         topic_id: The topic's id from `list_topics`.
@@ -719,22 +736,36 @@ async def get_data_quality(
 
 
 @effects.tool(toolset, touches=frozenset())
-async def get_input_figures(ctx: RunContext[TurnDeps]) -> list[dict[str, Any]]:
-    """List the input files of this session's model worth drawing, with queries.
+async def get_input_figures(
+    ctx: RunContext[TurnDeps], run: str
+) -> list[dict[str, Any]] | dict[str, Any]:
+    """List the input files of a run folder worth drawing, with queries.
 
-    Read it before placing input figures on a run board. Each row names a
-    project-relative `path`, what it `shows`, the `question` it answers and the
-    `query` that draws it. Substitute the run's name for `{run}`, a technology
-    the row names for `{technology}` and the run's planning year for `{horizon}`;
-    `describe_file` still confirms the names a file carries.
+    Read it before placing input figures on a run folder's Inputs board. Each
+    row names a project-relative `path` already filled for the folder, what it
+    `shows`, the `question` it answers and the `query` that draws it. A row with
+    no file in the folder has `present` false; `describe_file` still confirms
+    the names a file carries.
+
+    Args:
+        run: The run folder, as `run_folder` names it on a network, for example
+            `alpha-base`.
     """
     knowledge = _need_model(ctx.deps, "input figures")
-    with family.model_facing():
-        files = knowledge.input_files()
-    return [
-        file.model_dump(mode="json", exclude={"board"}, exclude_none=True)
-        for file in files
-    ]
+    folder = PurePosixPath(run)
+    if not folder.parts or folder.is_absolute() or ".." in folder.parts:
+        msg = f"{run!r} is not a run folder; give a folder name inside the project."
+        raise ModelRetry(msg)
+
+    def fill(_db: Any, access: Any) -> list[FilledFile]:
+        lister = functools.partial(file_names, access.project)
+        return filled_files(RunFolderSubject(folder.as_posix(), knowledge, lister))
+
+    try:
+        rows = await calls.call(ctx.deps, fill, action="get_input_figures", write=False)
+    except CallError as e:
+        return await calls.error_result(ctx.deps, e)
+    return [asdict(row) for row in rows]
 
 
 @effects.tool(toolset, touches=frozenset())

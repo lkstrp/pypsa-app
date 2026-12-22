@@ -12,9 +12,8 @@ from pypsa_app.backend.models.boards import EntryOrigin
 from pypsa_app.backend.schemas.chart_style import ChartStyle
 from pypsa_app.backend.services.boards.merge import fingerprint, merge
 from pypsa_app.backend.services.charts import render
-from pypsa_app.backend.services.charts.catalogue import catalogue
 from pypsa_app.backend.services.charts.registry import title_of
-from tests.support.catalogue import make
+from tests.support.catalogue import catalogue, make
 
 if TYPE_CHECKING:
     from pypsa_app.backend.schemas.catalogue import CatalogueEntry
@@ -45,7 +44,7 @@ def row(
     return BoardEntry(
         id=uuid.uuid4(),
         project_id=uuid.uuid4(),
-        scope_kind="network",
+        scope_kind="results",
         scope_id="n",
         position=position,
         slug=slug,

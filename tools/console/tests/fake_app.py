@@ -106,7 +106,7 @@ def chart_ref_part(
     entry_id: str,
     *,
     title: str = "chart",
-    scope_kind: str = "network",
+    scope_kind: str = "results",
     scope_id: str = "network.nc",
     project_id: UUID | None = None,
 ) -> dict[str, Any]:

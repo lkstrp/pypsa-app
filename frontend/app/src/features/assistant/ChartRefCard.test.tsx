@@ -16,7 +16,7 @@ vi.mock("@/features/boards", async (orig) => ({
 const PART: ChartRefPart = {
   type: "chart-ref",
   project_id: "p1",
-  scope_kind: "network",
+  scope_kind: "results",
   scope_id: "results/networks/base.record",
   entry_id: "e1",
   title: "Capacity",
@@ -46,23 +46,23 @@ describe("ChartRefCard", () => {
     )
   })
 
-  it("links a run part to the run tab on Inputs and focuses on the run key", async () => {
-    const run: ChartRefPart = { ...PART, scope_kind: "run", scope_id: "r1" }
-    renderApp(<ChartRefCard part={run} />)
+  it("links an inputs part to the inputs tab on Inputs and focuses on its key", async () => {
+    const inputs: ChartRefPart = { ...PART, scope_kind: "inputs", scope_id: "test" }
+    renderApp(<ChartRefCard part={inputs} />)
     const link = screen.getByRole("link")
     expect(link).toHaveAttribute(
       "href",
-      tabHref({ kind: "run", projectId: "p1", runId: "r1" }, { section: "inputs" }),
+      tabHref({ kind: "inputs", projectId: "p1", run: "test" }, { section: "inputs" }),
     )
     expect(link).toHaveTextContent("Open in Inputs")
     await userEvent.click(link)
-    expect(focus).toHaveBeenCalledWith("run:r1", "e1")
+    expect(focus).toHaveBeenCalledWith("inputs:test", "e1")
   })
 
   it("requests a focus on a plain click", async () => {
     renderApp(<ChartRefCard part={PART} />)
     await userEvent.click(screen.getByRole("link"))
-    expect(focus).toHaveBeenCalledWith("network:results/networks/base.record", "e1")
+    expect(focus).toHaveBeenCalledWith("results:results/networks/base.record", "e1")
   })
 
   it("leaves a modifier click to the browser", async () => {

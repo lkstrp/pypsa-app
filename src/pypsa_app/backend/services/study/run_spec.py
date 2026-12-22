@@ -9,7 +9,6 @@ lists are empty, so only an invocation's own entries count.
 
 from __future__ import annotations
 
-import posixpath
 import re
 from copy import deepcopy
 from dataclasses import dataclass
@@ -25,47 +24,20 @@ from pypsa_app.backend.workflows.config import (
     deep_get,
     deep_merge,
     deep_set,
-    first_present,
+    effective_config,
+    run_dir_of,
+    run_folder_in,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
-    from knowledge import ConfigLayout, VerifyStage
+    from knowledge import VerifyStage
     from pypsa_app.backend.schemas.study import Bundle, Invocation
     from pypsa_app.backend.workflows.profile import WorkflowProfile
 
 _PLACEHOLDER = re.compile(r"\{([A-Za-z0-9_.]+)\}")
-
-
-def effective_config(
-    workdir: Path, overlay_text: str, layout: ConfigLayout
-) -> dict[str, Any]:
-    """Return the config a workflow run in `workdir` will actually see.
-
-    It is layered the way snakemake layers it: the first present default, then
-    the first present installed config, then the overlay.
-    """
-    cfg: dict[str, Any] = {}
-    for rel in (
-        first_present(workdir, layout.defaults),
-        first_present(workdir, layout.installed),
-    ):
-        if rel is not None:
-            cfg = deep_merge(cfg, _mapping(yaml.safe_load((workdir / rel).read_text())))
-    return deep_merge(cfg, yaml.safe_load(overlay_text) or {})
-
-
-def _mapping(doc: Any) -> dict[str, Any]:
-    """`doc` when a mapping, else empty (the gate warns `config-default-shape`)."""
-    return doc if isinstance(doc, dict) else {}
-
-
-def _run_dir(cfg: Mapping[str, Any], keys: Sequence[str]) -> str:
-    """Each non-empty value at `keys`, joined with a trailing `/`."""
-    parts = (deep_get(cfg, key) for key in keys)
-    return "".join(f"{part}/" for part in parts if part not in (MISSING, None, ""))
 
 
 def render_templates(
@@ -75,7 +47,7 @@ def render_templates(
 ) -> list[str]:
     """Expand `{dotted.key}` placeholders against `cfg`.
 
-    The derived `{run_dir}` (see `_run_dir`) is included when `run_dir_keys` is
+    The derived `{run_dir}` (see `run_dir_of`) is included when `run_dir_keys` is
     non-empty.
 
     A single-element list collapses to its element, a multi-element list fans
@@ -84,7 +56,7 @@ def render_templates(
     list order per placeholder. A missing key raises `UnprocessableError` naming it.
     """
     if run_dir_keys:
-        cfg = {**cfg, "run_dir": _run_dir(cfg, run_dir_keys)}
+        cfg = {**cfg, "run_dir": run_dir_of(cfg, run_dir_keys)}
     out: list[str] = []
     for template in templates:
         out.extend(_render_one(template, cfg))
@@ -198,9 +170,8 @@ def run_folder(
     if profile is None:
         return ""
     cfg = effective_config(workdir, yaml.safe_dump(dict(overlay)), profile.config)
-    folder = _run_dir(cfg, profile.run.run_dir)
-    # `./a` and `b/../a` name the same folder as `a`.
-    return f"{posixpath.normpath(folder)}/" if folder else ""
+    folder = run_folder_in(cfg, profile.run.run_dir)
+    return f"{folder}/" if folder else ""
 
 
 def build_run_spec(

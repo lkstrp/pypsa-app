@@ -175,8 +175,8 @@ beforeEach(() => {
   fetchStub.route("/api/v1/projects/A/networks/map", EMPTY_MAP_GEO)
   fetchStub.route("/api/v1/projects/A/networks/map/sources", EMPTY_MAP_SOURCES)
   // A network tab opens on Results: an empty board for it to read.
-  fetchStub.route("/api/v1/projects/A/boards/network", {
-    scope_kind: "network",
+  fetchStub.route("/api/v1/projects/A/boards/results", {
+    scope_kind: "results",
     scope_id: NETWORK_ENTRY.path,
     name: NETWORK_ENTRY.name,
     version: "v1",

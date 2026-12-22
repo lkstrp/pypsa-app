@@ -582,9 +582,9 @@ async def test_upload_network_gives_up_on_a_503_past_the_boot_timeout(
 
 async def test_board_reads_the_figures_of_one_scope() -> None:
     fake = FakeApp()
-    fake.set_board("network", "n.nc", [("e1", "dispatch", "Dispatch")])
+    fake.set_board("results", "n.nc", [("e1", "dispatch", "Dispatch")])
     async with AppClient(_config(), transport=fake.transport) as client:
-        board = await client.board(uuid4(), "network", "n.nc")
+        board = await client.board(uuid4(), "results", "n.nc")
     assert board["figures"][0]["entry_id"] == "e1"
     assert board["figures"][0]["definition"]["source"] == "dispatch"
     assert fake.last_request_params == {"scope_id": "n.nc"}
@@ -1026,7 +1026,7 @@ async def _drive_wait_network(seed: AppClient, _fake: FakeApp, tmp_path: Path) -
 
 
 async def _drive_board(_seed: AppClient, fake: FakeApp, _tmp: Path) -> _Call:
-    fake.set_board("network", "n.nc", [("e1", "dispatch", "Dispatch")])
+    fake.set_board("results", "n.nc", [("e1", "dispatch", "Dispatch")])
     return lambda c: c.board(uuid4(), "network", "n.nc")
 
 

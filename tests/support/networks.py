@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
+import shutil
 import tempfile
 import time
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -25,6 +28,8 @@ from pypsa_app.backend.workdir import uploads as workdir_uploads
 from pypsa_app.backend.workdir.networks import conversion_staging_root
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.record import (
+    RECORD_FORMAT,
+    ConversionStamp,
     convert_to_record,
     read_stamp,
     write_network_record,
@@ -255,6 +260,72 @@ def stamp_record(
         )
 
 
+@cache
+def _example_template(*, done: bool) -> tuple[Path, str]:
+    """The `ac_dc_meshed` example as an unstamped record, and the network's name.
+
+    Converted once per process, since a conversion takes seconds. Copy it, never
+    hand it to a test.
+    """
+    n = example_network("ac_dc_meshed")
+    root = Path(tempfile.mkdtemp(prefix="example-record-"))
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    record = root / "example.record"
+    write_network_record(solved(n) if done else n, record)
+    return record, n.name
+
+
+def _copy_example(dest: Path, *, done: bool, stamp: ConversionStamp | None) -> None:
+    """Put a fresh copy of the example record at ``dest``, replacing what is there."""
+    template, _ = _example_template(done=done)
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(template, dest)
+    # Rewritten even without a stamp: the manifest's mtime is the record's version.
+    manifest = dest / "manifest.json"
+    data = json.loads(manifest.read_text())
+    data["meta"] = {"pypsa_app": stamp.model_dump()} if stamp else {}
+    manifest.write_text(json.dumps(data))
+
+
+def add_example_record(project: Project, rel: str, *, done: bool = True) -> str:
+    """`add_record_network` with the example network, solved if ``done``."""
+    _copy_example(project_dir(project) / rel, done=done, stamp=None)
+    return rel
+
+
+def add_example_project(
+    db: Session, owner: User, *, done: bool = True
+) -> RecordedNetwork:
+    """`add_project_record` with the example network, solved if ``done``."""
+    project = add_project(db, owner)
+    rel = add_example_record(
+        project, f"networks/{uuid.uuid4().hex[:8]}.record", done=done
+    )
+    return RecordedNetwork(project.id, rel, project_dir(project) / rel, project)
+
+
+def stamp_example_record(
+    project: Project,
+    rel: str,
+    *,
+    name: str,
+    run_id: uuid.UUID | None = None,
+    source_path: str | None = None,
+    done: bool = True,
+) -> None:
+    """`stamp_record` with the example network, solved if ``done``."""
+    _, network_name = _example_template(done=done)
+    stamp = ConversionStamp(
+        format=RECORD_FORMAT,
+        name=network_name or name,
+        origin="converted",
+        source_path=source_path,
+        run_id=str(run_id) if run_id else None,
+    )
+    _copy_example(project_dir(project) / rel, done=done, stamp=stamp)
+
+
 def stamp_run_record(
     project: Project,
     run: Run,
@@ -268,15 +339,9 @@ def stamp_run_record(
     Returns its project-relative path.
     """
     name = name or uuid.uuid4().hex[:8]
-    n = example_network("ac_dc_meshed")
     rel = f"networks/{name}.record"
-    stamp_record(
-        project,
-        rel,
-        name=name,
-        run_id=run.id,
-        source_path=source,
-        network=solved(n) if done else n,
+    stamp_example_record(
+        project, rel, name=name, run_id=run.id, source_path=source, done=done
     )
     return rel
 

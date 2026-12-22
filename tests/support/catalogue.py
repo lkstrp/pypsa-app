@@ -5,7 +5,16 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from pypsa_app.backend.schemas.catalogue import BusCarrierProfile, RecordProfile
+from pypsa_app.backend.schemas.catalogue import (
+    BusCarrierProfile,
+    CatalogueEntry,
+    RecordProfile,
+)
+from pypsa_app.backend.services.charts.recipes import (
+    NetworkSubject,
+    RunSubject,
+    outcomes,
+)
 
 # A Monday, so an hourly year from it holds full weeks.
 MONDAY = datetime(2013, 1, 7, tzinfo=UTC)
@@ -41,3 +50,13 @@ def make(**over: Any) -> RecordProfile:
         "co2_limit": None,
     }
     return RecordProfile(**{**base, **over})
+
+
+def catalogue(profile: RecordProfile, network: str = "n") -> list[CatalogueEntry]:
+    """Return every results recipe's outcome over `profile`."""
+    return outcomes(NetworkSubject(network, profile))
+
+
+def compare_catalogue(members) -> list[CatalogueEntry]:
+    """Return every run recipe's outcome over the compared `members`."""
+    return outcomes(RunSubject(tuple(members)))
