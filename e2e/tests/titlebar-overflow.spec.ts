@@ -40,7 +40,9 @@ test.describe("desktop", () => {
   test("undo and redo appear once the stage has history", async ({ page, request }) => {
     const projectId = await createProject(request, `Title bar undo ${randomUUID().slice(0, 8)}`)
     await page.goto(`/projects/${projectId}`)
-    await expect(page.locator("[data-empty-stage]")).toBeVisible()
+    // An empty project has nothing to stage, so the chat fills the page.
+    await expect(page.getByPlaceholder("Describe a question or a scenario…")).toBeVisible()
+    await expect(page.locator("[data-empty-stage]")).toHaveCount(0)
 
     // Fresh stage: no pair, and the account menu sits flush in the right padding.
     await expect(account(page)).toBeVisible()
