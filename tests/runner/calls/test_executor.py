@@ -40,16 +40,18 @@ def _call(
     return Call(argv=argv, cwd=cwd, timeout=timeout, output_cap=output_cap, **fields)
 
 
-def test_decode_capped_returns_text_and_truncated_flag() -> None:
-    text, truncated = decode_capped(bytearray(b"abcdef"), output_cap=3)
-    assert text == "abc"
-    assert truncated is True
-
-
-def test_decode_capped_not_truncated_when_under_cap() -> None:
-    text, truncated = decode_capped(bytearray(b"hi"), output_cap=10)
-    assert text == "hi"
-    assert truncated is False
+@pytest.mark.parametrize(
+    ("data", "cap", "text", "truncated"),
+    [(b"abcdef", 3, "abc", True), (b"hi", 10, "hi", False)],
+    ids=["over-cap", "under-cap"],
+)
+def test_decode_capped_returns_text_and_truncated_flag(
+    data: bytes,
+    cap: int,
+    text: str,
+    truncated: bool,  # noqa: FBT001
+) -> None:
+    assert decode_capped(bytearray(data), output_cap=cap) == (text, truncated)
 
 
 def test_executor_error_detail_is_the_model_facing_message() -> None:
@@ -63,15 +65,25 @@ def test_vm_busy_and_start_errors_are_executor_errors() -> None:
     assert VmBusyError("busy").detail == "busy"
 
 
-async def test_captures_stdout_and_exit_code(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("code", "exit_code", "stdout", "stderr"),
+    [
+        ("print('hi')", 0, "hi", ""),
+        ("import sys; sys.exit(3)", 3, "", ""),
+        ("import sys; print('out'); print('err', file=sys.stderr)", 0, "out", "err"),
+    ],
+    ids=["stdout", "nonzero-exit", "stderr-separate"],
+)
+async def test_captures_stdout_stderr_and_exit_code(
+    tmp_path: Path, code: str, exit_code: int, stdout: str, stderr: str
+) -> None:
     result = await collect(
         LocalExecutor("pixi", WorkdirLocks()),
-        _call(
-            [sys.executable, "-c", "print('hi')"], tmp_path, timeout=5, output_cap=1024
-        ),
+        _call([sys.executable, "-c", code], tmp_path),
     )
-    assert result.exit_code == 0
-    assert result.stdout.strip() == "hi"
+    assert result.exit_code == exit_code
+    assert result.stdout.strip() == stdout
+    assert result.stderr.strip() == stderr
     assert not result.timed_out
 
 
@@ -84,37 +96,6 @@ def test_runs_under_uvloop_with_a_read_only_env(tmp_path: Path) -> None:
     result = uvloop.run(collect(LocalExecutor("pixi", WorkdirLocks(), env=env), call))
     assert result.exit_code == 0
     assert result.stdout.strip() == "kept"
-
-
-async def test_nonzero_exit_code_reported(tmp_path: Path) -> None:
-    result = await collect(
-        LocalExecutor("pixi", WorkdirLocks()),
-        _call(
-            [sys.executable, "-c", "import sys; sys.exit(3)"],
-            tmp_path,
-            timeout=5,
-            output_cap=1024,
-        ),
-    )
-    assert result.exit_code == 3
-
-
-async def test_stderr_captured_separately(tmp_path: Path) -> None:
-    result = await collect(
-        LocalExecutor("pixi", WorkdirLocks()),
-        _call(
-            [
-                sys.executable,
-                "-c",
-                "import sys; print('out'); print('err', file=sys.stderr)",
-            ],
-            tmp_path,
-            timeout=5,
-            output_cap=1024,
-        ),
-    )
-    assert result.stdout.strip() == "out"
-    assert result.stderr.strip() == "err"
 
 
 async def test_timeout_kills_child_and_returns_promptly(tmp_path: Path) -> None:
@@ -246,54 +227,36 @@ async def test_returns_success_promptly_despite_escaped_grandchild_holding_pipe(
                 os.kill(int(pid_file.read_text()), signal.SIGKILL)
 
 
-async def test_oversized_output_truncated_per_stream(tmp_path: Path) -> None:
-    cap = 100
+@pytest.mark.parametrize(
+    ("code", "cap", "truncated", "stdout_len", "stderr_len"),
+    [
+        (
+            "sys.stdout.write('a' * 1000); sys.stderr.write('b' * 1000)",
+            100,
+            True,
+            100,
+            100,
+        ),
+        ("sys.stdout.write('a' * 999)", 1000, False, 1000, 0),
+        ("sys.stdout.write('a' * 200000)", 65536, True, 65536, 0),
+    ],
+    ids=["per-stream", "exactly-at-cap", "multiple-chunks-over"],
+)
+async def test_output_is_capped_per_stream(
+    tmp_path: Path,
+    code: str,
+    cap: int,
+    truncated: bool,  # noqa: FBT001
+    stdout_len: int,
+    stderr_len: int,
+) -> None:
     result = await collect(
         LocalExecutor("pixi", WorkdirLocks()),
-        _call(
-            [
-                sys.executable,
-                "-c",
-                "import sys; sys.stdout.write('a' * 1000); sys.stderr.write('b' * 1000)",
-            ],
-            tmp_path,
-            timeout=5,
-            output_cap=cap,
-        ),
+        _call([sys.executable, "-c", f"import sys; {code}"], tmp_path, output_cap=cap),
     )
-    assert result.truncated
-    assert len(result.stdout.encode()) == cap
-    assert len(result.stderr.encode()) == cap
-
-
-async def test_output_exactly_at_cap_is_not_truncated(tmp_path: Path) -> None:
-    cap = 1000
-    result = await collect(
-        LocalExecutor("pixi", WorkdirLocks()),
-        _call(
-            [sys.executable, "-c", f"import sys; sys.stdout.write('a' * {cap - 1})"],
-            tmp_path,
-            timeout=5,
-            output_cap=cap,
-        ),
-    )
-    assert not result.truncated
-    assert len(result.stdout.encode()) == cap
-
-
-async def test_output_over_cap_by_multiple_chunks_is_truncated(tmp_path: Path) -> None:
-    cap = 65536
-    result = await collect(
-        LocalExecutor("pixi", WorkdirLocks()),
-        _call(
-            [sys.executable, "-c", "import sys; sys.stdout.write('a' * 200000)"],
-            tmp_path,
-            timeout=5,
-            output_cap=cap,
-        ),
-    )
-    assert result.truncated
-    assert len(result.stdout.encode()) == cap
+    assert result.truncated is truncated
+    assert len(result.stdout.encode()) == stdout_len
+    assert len(result.stderr.encode()) == stderr_len
 
 
 async def test_same_cwd_runs_are_serialized(tmp_path: Path) -> None:

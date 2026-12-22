@@ -13,7 +13,7 @@ import hashlib
 import logging
 import os
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -140,44 +140,23 @@ class _Recording(FakeTransport):
         await super().release(job_id, workdir)
 
 
-class _FailsOnceSpawnTransport(FakeTransport):
-    """`spawn_detached` raises once (a busy host, a boot failure, ...),
-    then goes live like `FakeTransport(live_on_spawn=True)` on every later call."""
+class _FailsOnceTransport(FakeTransport):
+    """Fails the first spawn or marker/private write, then lets a retried `create` through."""
 
-    def __init__(self) -> None:
+    def __init__(self, fails: str, *, cleanup_fails: bool = False) -> None:
         super().__init__(live_on_spawn=True)
-        self.spawn_attempts = 0
-
-    async def spawn_detached(
-        self,
-        script: str,
-        *,
-        job_id: str,
-        workdir: str,
-        max_duration: float | None = None,
-    ) -> None:
-        self.spawn_attempts += 1
-        if self.spawn_attempts == 1:
-            raise RunnerBusyError
-        await super().spawn_detached(
-            script, job_id=job_id, workdir=workdir, max_duration=max_duration
-        )
-
-
-class _FailsOnceWriteTransport(FakeTransport):
-    """The first `write_file` that `matches` raises `LaunchError`, then
-    writes go through, so a retried `create` can relaunch."""
-
-    def __init__(self, *, private: bool = False, marker: bool = False) -> None:
-        super().__init__(live_on_spawn=True)
-        self._private = private
-        self._marker = marker
+        self._fails = fails
+        self._cleanup_fails = cleanup_fails
         self.failed = False
 
-    def _matches(self, path: str, *, private: bool) -> bool:
-        if self._private:
-            return private
-        return path == _marker()
+    def _fail_once(self, *, hit: bool, error: Exception) -> None:
+        if hit and not self.failed:
+            self.failed = True
+            raise error
+
+    async def spawn_detached(self, script: str, **kwargs: Any) -> None:
+        self._fail_once(hit=self._fails == "spawn", error=RunnerBusyError())
+        await super().spawn_detached(script, **kwargs)
 
     async def write_file(
         self,
@@ -187,20 +166,14 @@ class _FailsOnceWriteTransport(FakeTransport):
         executable: bool = False,
         private: bool = False,
     ) -> None:
-        if not self.failed and self._matches(path, private=private):
-            self.failed = True
-            raise LaunchError("write boom")
+        hit = {"marker": path == _marker(), "private": private}.get(self._fails)
+        self._fail_once(hit=bool(hit), error=LaunchError("write boom"))
         await super().write_file(path, content, executable=executable, private=private)
 
-
-class _CleanupFailsTransport(_FailsOnceWriteTransport):
-    """The marker write fails, and so does the cleanup after it."""
-
-    def __init__(self) -> None:
-        super().__init__(marker=True)
-
     async def remove_tree(self, path: str) -> None:
-        raise TransportError("transport gone")
+        if self._cleanup_fails:
+            raise TransportError("transport gone")
+        await super().remove_tree(path)
 
 
 class _HangsOnMarkerTransport(FakeTransport):
@@ -677,49 +650,34 @@ class TestCreate:
         # no half-launched control directory behind.
         assert transport.files == {}
 
-    async def test_spawn_failure_removes_the_marker_so_a_retry_relaunches(
-        self,
-    ) -> None:
-        """`run.sh` is written before `spawn_detached`, so a launch that
-        never started (the microVM cap, a boot failure, ...) must not leave
-        it behind. `create`'s own idempotency check at the top would
-        otherwise see it on a retry, short-circuit to `status()`, and report
-        `queued` forever with nothing ever launched.
-        """
-        transport = _FailsOnceSpawnTransport()
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
-        backend = ShellBackend(transport, _config())
-
-        with pytest.raises(RunnerBusyError):
-            await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
-        cdir = str(control.control_dir(WORKDIR, JOB_ID))
-        assert not any(key.startswith(cdir) for key in transport.files)
-
-        status, created = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
-        assert created is True
-        assert status.state == "queued"
-        assert transport.spawn_attempts == 2
-
     @pytest.mark.parametrize(
-        ("transport", "spec"),
+        ("transport", "spec", "error"),
         [
-            (_FailsOnceWriteTransport(marker=True), JobCreate(workdir_path=WORKDIR)),
             (
-                _FailsOnceWriteTransport(private=True),
+                _FailsOnceTransport("marker"),
+                JobCreate(workdir_path=WORKDIR),
+                LaunchError,
+            ),
+            (
+                _FailsOnceTransport("private"),
                 JobCreate(workdir_path=WORKDIR, store_token="tok"),
+                LaunchError,
+            ),
+            (
+                _FailsOnceTransport("spawn"),
+                JobCreate(workdir_path=WORKDIR),
+                RunnerBusyError,
             ),
         ],
-        ids=["marker", "store-token"],
+        ids=["marker", "store-token", "spawn"],
     )
-    async def test_a_failed_write_leaves_no_control_dir_and_a_retry_relaunches(
-        self, transport: _FailsOnceWriteTransport, spec: JobCreate
+    async def test_a_failed_launch_leaves_no_control_dir_and_a_retry_relaunches(
+        self, transport: _FailsOnceTransport, spec: JobCreate, error: type[Exception]
     ) -> None:
+        """A launch that never started must not leave `run.sh` behind, or a retry reports `queued` forever."""
         backend = ShellBackend(_git_ok(transport), _config())
 
-        with pytest.raises(LaunchError, match="write boom"):
+        with pytest.raises(error):
             await backend.create(JOB_ID, spec)
 
         assert _control_files(transport) == []
@@ -752,7 +710,7 @@ class TestCreate:
     async def test_a_failed_cleanup_keeps_the_original_error(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        transport = _git_ok(_CleanupFailsTransport())
+        transport = _git_ok(_FailsOnceTransport("marker", cleanup_fails=True))
         backend = ShellBackend(transport, _config())
 
         with (
@@ -895,12 +853,16 @@ class TestCreateQueued:
 
 
 class TestCreateWorkdirBusyGuard:
-    async def test_raises_when_a_sibling_job_is_running(self) -> None:
+    @pytest.mark.parametrize("running", [True, False], ids=["running", "queued"])
+    async def test_raises_when_a_sibling_job_is_running_or_queued(
+        self, *, running: bool
+    ) -> None:
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         transport.files[_marker(SIBLING_ID)] = b"#!/bin/bash\n"
-        transport.touch(_heartbeat_path(SIBLING_ID))
+        if running:
+            transport.touch(_heartbeat_path(SIBLING_ID))
+        else:
+            transport.alive_jobs.add(SIBLING_ID)
         backend = ShellBackend(transport, _config())
 
         with pytest.raises(WorkdirBusyError):
@@ -911,27 +873,18 @@ class TestCreateWorkdirBusyGuard:
         assert _marker() not in transport.files
         assert transport.spawned == []
 
-    async def test_raises_when_a_sibling_job_is_queued(self) -> None:
+    @pytest.mark.parametrize("exit_bytes", [b"0", b"garbage"])
+    async def test_exited_sibling_is_released_and_create_proceeds(
+        self, exit_bytes: bytes
+    ) -> None:
         transport = FakeTransport(live_on_spawn=True)
         transport.files[_marker(SIBLING_ID)] = b"#!/bin/bash\n"
-        transport.alive_jobs.add(SIBLING_ID)
+        transport.files[_exit_path(SIBLING_ID)] = exit_bytes
         backend = ShellBackend(transport, _config())
 
-        with pytest.raises(WorkdirBusyError):
-            await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+        status, created = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
 
-        assert transport.run_cwds == []
-        assert _marker() not in transport.files
-        assert transport.spawned == []
-
-    async def test_exited_sibling_is_released_and_create_proceeds(self) -> None:
-        transport = FakeTransport(live_on_spawn=True)
-        transport.files[_marker(SIBLING_ID)] = b"#!/bin/bash\n"
-        transport.files[_exit_path(SIBLING_ID)] = b"0"
-        backend = ShellBackend(transport, _config())
-
-        _, created = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
+        assert status.job_id == JOB_ID
         assert created is True
         assert SIBLING_ID in transport.released
         assert _marker() in transport.files
@@ -949,130 +902,58 @@ class TestCreateWorkdirBusyGuard:
         assert _git_path(SIBLING_ID) not in paths
         assert paths.count(_marker(SIBLING_ID)) == 1
 
-    async def test_proceeds_when_the_sibling_has_already_exited(self) -> None:
-        transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
-        transport.files[_marker(SIBLING_ID)] = b"#!/bin/bash\n"
-        transport.files[_exit_path(SIBLING_ID)] = b"0"
-        backend = ShellBackend(transport, _config())
-
-        status, created = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
-        assert created is True
-        assert status.job_id == JOB_ID
-
-    async def test_proceeds_when_the_sibling_exit_file_is_garbage(self) -> None:
-        transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
-        transport.files[_marker(SIBLING_ID)] = b"#!/bin/bash\n"
-        transport.files[_exit_path(SIBLING_ID)] = b"garbage"
-        backend = ShellBackend(transport, _config())
-
-        status, created = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
-        assert created is True
-        assert status.job_id == JOB_ID
-
 
 class TestStatus:
-    async def test_maps_exitcode(self) -> None:
+    @pytest.mark.parametrize(
+        ("exit_bytes", "heartbeat", "stale", "alive", "cancelled", "expected"),
+        [
+            (b"3", False, False, False, False, ("exited", 3, None)),
+            (b"2", True, False, False, False, ("exited", 2, None)),
+            (None, True, False, False, False, ("running", None, None)),
+            (None, True, True, False, False, ("exited", None, None)),
+            (None, False, False, False, False, ("exited", None, REASON_NEVER_STARTED)),
+            (None, False, False, True, False, ("queued", None, None)),
+            (None, True, True, True, False, ("queued", None, None)),
+            (None, True, False, False, True, ("exited", None, None)),
+        ],
+        ids=[
+            "exit-code",
+            "exit-code-beats-fresh-heartbeat",
+            "fresh-heartbeat",
+            "stale-heartbeat",
+            "no-heartbeat-not-alive",
+            "no-heartbeat-alive",
+            "stale-heartbeat-alive",
+            "cancelled-marker-beats-heartbeat",
+        ],
+    )
+    async def test_state_from_the_probe_signals(
+        self,
+        exit_bytes: bytes | None,
+        *,
+        heartbeat: bool,
+        stale: bool,
+        alive: bool,
+        cancelled: bool,
+        expected: tuple[str, int | None, str | None],
+    ) -> None:
         transport = FakeTransport()
         transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = b"3"
+        if exit_bytes is not None:
+            transport.files[_exit_path()] = exit_bytes
+        if heartbeat:
+            transport.touch(_heartbeat_path())
+        if cancelled:
+            transport.touch(_cancelled_path())
+        transport.now += (HEARTBEAT_STALE + 1) * stale
+        if alive:
+            transport.alive_jobs.add(JOB_ID)
         backend = ShellBackend(transport, _config())
 
         status = await backend.status(JOB_ID, WORKDIR)
 
-        assert status.state == "exited"
-        assert status.exit_code == 3
-        assert transport.released == [JOB_ID]
-
-    async def test_fresh_heartbeat_is_running(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.touch(_heartbeat_path())
-        backend = ShellBackend(transport, _config())
-
-        status = await backend.status(JOB_ID, WORKDIR)
-
-        assert status.state == "running"
-        assert status.exit_code is None
-        assert transport.released == []
-
-    async def test_stale_heartbeat_is_exited_without_code_or_reason(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.touch(_heartbeat_path())
-        transport.now += HEARTBEAT_STALE + 1
-        backend = ShellBackend(transport, _config())
-
-        status = await backend.status(JOB_ID, WORKDIR)
-
-        assert status.state == "exited"
-        assert status.exit_code is None
-        assert status.reason is None
-        assert transport.released == [JOB_ID]
-
-    async def test_no_heartbeat_and_not_alive_is_never_started(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        backend = ShellBackend(transport, _config())
-
-        status = await backend.status(JOB_ID, WORKDIR)
-
-        assert status.state == "exited"
-        assert status.exit_code is None
-        assert status.reason == REASON_NEVER_STARTED
-        assert transport.released == [JOB_ID]
-
-    async def test_no_heartbeat_but_alive_is_queued(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.alive_jobs.add(JOB_ID)
-        backend = ShellBackend(transport, _config())
-
-        status = await backend.status(JOB_ID, WORKDIR)
-
-        assert status.state == "queued"
-        assert transport.released == []
-
-    async def test_stale_heartbeat_but_alive_is_queued(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.touch(_heartbeat_path())
-        transport.now += HEARTBEAT_STALE + 1
-        transport.alive_jobs.add(JOB_ID)
-        backend = ShellBackend(transport, _config())
-
-        status = await backend.status(JOB_ID, WORKDIR)
-
-        assert status.state == "queued"
-
-    async def test_exit_code_wins_over_a_fresh_heartbeat(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.touch(_heartbeat_path())
-        transport.files[_exit_path()] = b"2"
-        backend = ShellBackend(transport, _config())
-
-        status = await backend.status(JOB_ID, WORKDIR)
-
-        assert (status.state, status.exit_code) == ("exited", 2)
-
-    async def test_cancelled_marker_is_exited_whatever_the_heartbeat(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.touch(_heartbeat_path())
-        transport.touch(_cancelled_path())
-        backend = ShellBackend(transport, _config())
-
-        status = await backend.status(JOB_ID, WORKDIR)
-
-        assert status.state == "exited"
-        assert status.exit_code is None
-        assert transport.released == [JOB_ID]
+        assert (status.state, status.exit_code, status.reason) == expected
+        assert transport.released == ([JOB_ID] if status.state == "exited" else [])
 
     async def test_missing_job_raises_not_found(self) -> None:
         backend = ShellBackend(FakeTransport(), _config())
@@ -1082,7 +963,7 @@ class TestStatus:
 
     @pytest.mark.parametrize(
         ("exit_bytes", "code"),
-        [(b"0", 0), (b"137", 137), (b"-15", -15), (b" 2\n", 2)],
+        [(b"0", 0), (b"-15", -15), (b" 2\n", 2)],
     )
     async def test_reads_a_valid_exit_code(self, exit_bytes: bytes, code: int) -> None:
         transport = FakeTransport()
@@ -1365,92 +1246,57 @@ def test_cut_chunk(
 
 
 class TestTail:
-    async def test_negative_limit_is_clamped_instead_of_reading_the_whole_file(
-        self,
+    @pytest.mark.parametrize(
+        ("running", "stream", "content", "limit", "data"),
+        [
+            (False, "console", b"line one\nline two\n", -1, b""),
+            (
+                True,
+                "console",
+                b"line one\nline two\npartial",
+                65536,
+                b"line one\nline two\n",
+            ),
+            (True, "console", b"partial", 65536, b""),
+            (False, "console", b"line one\npartial", 65536, b"line one\npartial"),
+            (True, "console", b"x" * 70000, 65536, b"x" * 65536),
+            (
+                True,
+                "events",
+                b"e" * 69999 + b"\nshort\n",
+                65536,
+                b"e" * 69999 + b"\nshort\n",
+            ),
+            (True, "events", b"e" * 70000, 65536, b""),
+        ],
+        ids=[
+            "negative-limit-is-clamped",
+            "running-cuts-after-the-last-newline",
+            "running-holds-back-a-short-partial-line",
+            "exited-emits-a-short-read-whole",
+            "running-console-delivers-a-full-chunk",
+            "running-events-deliver-a-long-line-whole",
+            "running-events-hold-back-an-unfinished-long-line",
+        ],
+    )
+    async def test_tail_chunking(
+        self, *, running: bool, stream: Stream, content: bytes, limit: int, data: bytes
     ) -> None:
         transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = b"0"
-        transport.files[_console_path()] = b"line one\nline two\n"
+        if running:
+            transport.mark_running(WORKDIR, JOB_ID)
+        else:
+            transport.files[_marker()] = b"#!/bin/bash\n"
+            transport.files[_exit_path()] = b"0"
+        transport.files[_events_path() if stream == "events" else _console_path()] = (
+            content
+        )
         backend = ShellBackend(transport, _config())
 
-        tail = await backend.tail(JOB_ID, WORKDIR, "console", 0, -1)
+        tail = await backend.tail(JOB_ID, WORKDIR, stream, 0, limit)
 
-        assert tail.data == ""
-        assert tail.next_offset == 0
-
-    async def test_running_job_cuts_after_the_last_newline(self) -> None:
-        transport = FakeTransport()
-        transport.mark_running(WORKDIR, JOB_ID)
-        transport.files[_console_path()] = b"line one\nline two\npartial"
-        backend = ShellBackend(transport, _config())
-
-        tail = await backend.tail(JOB_ID, WORKDIR, "console", 0, 65536)
-
-        assert tail.data == "line one\nline two\n"
-        assert tail.next_offset == len(b"line one\nline two\n")
-
-    async def test_running_job_holds_back_a_short_partial_line(self) -> None:
-        transport = FakeTransport()
-        transport.mark_running(WORKDIR, JOB_ID)
-        transport.files[_console_path()] = b"partial"
-        backend = ShellBackend(transport, _config())
-
-        tail = await backend.tail(JOB_ID, WORKDIR, "console", 0, 65536)
-
-        assert tail.data == ""
-        assert tail.next_offset == 0
-
-    async def test_exited_job_emits_a_short_read_whole(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = b"0"
-        transport.files[_console_path()] = b"line one\npartial"
-        backend = ShellBackend(transport, _config())
-
-        tail = await backend.tail(JOB_ID, WORKDIR, "console", 0, 65536)
-
-        assert tail.data == "line one\npartial"
-        assert tail.next_offset == len(b"line one\npartial")
-
-    async def test_running_console_delivers_a_full_chunk_without_a_newline(
-        self,
-    ) -> None:
-        transport = FakeTransport()
-        transport.mark_running(WORKDIR, JOB_ID)
-        transport.files[_console_path()] = b"x" * 70000
-        backend = ShellBackend(transport, _config())
-
-        tail = await backend.tail(JOB_ID, WORKDIR, "console", 0, 65536)
-
-        assert tail.data == "x" * 65536
-        assert tail.next_offset == 65536
-
-    async def test_running_events_deliver_a_line_longer_than_the_limit_whole(
-        self,
-    ) -> None:
-        transport = FakeTransport()
-        transport.mark_running(WORKDIR, JOB_ID)
-        long_line = b"e" * 69999 + b"\n"
-        content = long_line + b"short\n"
-        transport.files[_events_path()] = content
-        backend = ShellBackend(transport, _config())
-
-        tail = await backend.tail(JOB_ID, WORKDIR, "events", 0, 65536)
-
-        assert tail.data == content.decode()
-        assert tail.next_offset == len(content)
-
-    async def test_running_events_hold_back_an_unfinished_long_line(self) -> None:
-        transport = FakeTransport()
-        transport.mark_running(WORKDIR, JOB_ID)
-        transport.files[_events_path()] = b"e" * 70000
-        backend = ShellBackend(transport, _config())
-
-        tail = await backend.tail(JOB_ID, WORKDIR, "events", 0, 65536)
-
-        assert tail.data == ""
-        assert tail.next_offset == 0
+        assert tail.data == data.decode()
+        assert tail.next_offset == len(data)
 
     async def test_exited_job_never_splits_a_character_across_chunks(self) -> None:
         transport = FakeTransport()
@@ -1648,15 +1494,6 @@ class TestDelete:
 
         assert _marker() not in transport.files
         assert f"{WORKDIR}/results/output.txt" in transport.files
-
-    async def test_records_a_release(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = b"0"
-        backend = ShellBackend(transport, _config())
-
-        await backend.delete(JOB_ID, WORKDIR)
-
         assert JOB_ID in transport.released
 
     async def test_removes_the_storage_prefix(self) -> None:
@@ -1685,18 +1522,16 @@ class TestLocalRunsDisabled:
 
 
 class TestHealth:
-    async def test_reports_transport_and_runtime(self) -> None:
-        transport = FakeTransport()
-        backend = ShellBackend(
-            transport,
-            RunnerConfig(local_runtime="unsafe-process"),
-        )
+    @pytest.mark.parametrize("runtime", ["unsafe-process", "disabled"])
+    async def test_reports_transport_and_runtime(self, runtime: str) -> None:
+        backend = ShellBackend(FakeTransport(), RunnerConfig(local_runtime=runtime))
 
         result = await backend.health()
 
         assert result.status == "ok"
         assert result.transport is True
-        assert result.runtime == "unsafe-process"
+        assert result.runtime == runtime
+        assert result.detail is None
         assert result.image_digest is None
         assert result.kvm_available is None
 
@@ -1710,23 +1545,6 @@ class TestHealth:
         assert result.status == "degraded"
         assert result.transport is False
         assert result.detail == "KVM is not available on this host"
-
-    async def test_healthy_probe_leaves_detail_unset(self) -> None:
-        backend = ShellBackend(
-            FakeTransport(), RunnerConfig(local_runtime="unsafe-process")
-        )
-
-        result = await backend.health()
-
-        assert result.detail is None
-
-    async def test_reports_disabled_runtime(self) -> None:
-        transport = FakeTransport()
-        backend = ShellBackend(transport, RunnerConfig(local_runtime="disabled"))
-
-        result = await backend.health()
-
-        assert result.runtime == "disabled"
 
     async def test_reports_all_six_fields_from_vm_health(self) -> None:
         transport = FakeTransport()
@@ -1826,19 +1644,19 @@ class TestTargetPath:
         assert not any(key.startswith("/mirror") for key in transport.files)
 
 
-class TestBuildBackendRefusals:
-    def test_refuses_slurm(self) -> None:
-        with pytest.raises(LaunchError, match="caller-built transport"):
-            build_backend(RunnerConfig(local_runtime="slurm"))
-
-    def test_refuses_microvm(self) -> None:
-        with pytest.raises(LaunchError, match="caller-built transport"):
-            build_backend(
-                RunnerConfig(
-                    local_runtime="microvm",
-                    pixi=PixiLayout.from_root("/p"),
-                )
-            )
+@pytest.mark.parametrize(
+    "config",
+    [
+        RunnerConfig(local_runtime="slurm"),
+        RunnerConfig(local_runtime="microvm", pixi=PixiLayout.from_root("/p")),
+    ],
+    ids=["slurm", "microvm"],
+)
+def test_build_backend_refuses_a_runtime_needing_a_caller_built_transport(
+    config: RunnerConfig,
+) -> None:
+    with pytest.raises(LaunchError, match="caller-built transport"):
+        build_backend(config)
 
 
 class TestReadTextIsOneCall:

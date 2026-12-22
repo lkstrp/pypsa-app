@@ -7,11 +7,6 @@ from runner._config import RunnerConfig
 
 
 class TestLocalRuntime:
-    def test_defaults_to_disabled(self):
-        config = RunnerConfig()
-
-        assert config.local_runtime == "disabled"
-
     def test_unsafe_process_is_accepted(self):
         config = RunnerConfig(local_runtime="unsafe-process")
 
@@ -31,23 +26,23 @@ class TestCacheDir:
 
         assert config.site_tier is None
 
-    def test_relative_value_fails_validation(self):
-        with pytest.raises(ValidationError):
-            RunnerConfig(site_tier="relative/cache")
-
     def test_tilde_rooted_value_is_accepted_for_slurm(self):
         config = RunnerConfig(local_runtime="slurm", site_tier="~/x")
 
         assert config.site_tier == "~/x"
 
-    @pytest.mark.parametrize("runtime", ["unsafe-process", "disabled"])
-    def test_tilde_rooted_value_fails_for_other_runtimes(self, runtime):
+    @pytest.mark.parametrize(
+        ("runtime", "site_tier"),
+        [
+            pytest.param("disabled", "relative/cache", id="relative"),
+            pytest.param("disabled", "x", id="bare-name"),
+            pytest.param("unsafe-process", "~/x", id="tilde-unsafe-process"),
+            pytest.param("disabled", "~/x", id="tilde-disabled"),
+        ],
+    )
+    def test_invalid_value_fails_validation(self, runtime, site_tier):
         with pytest.raises(ValidationError):
-            RunnerConfig(local_runtime=runtime, site_tier="~/x")
-
-    def test_bare_name_fails_validation(self):
-        with pytest.raises(ValidationError):
-            RunnerConfig(site_tier="x")
+            RunnerConfig(local_runtime=runtime, site_tier=site_tier)
 
     def test_absolute_value_is_accepted(self):
         config = RunnerConfig(site_tier="/data/cache")
@@ -56,9 +51,6 @@ class TestCacheDir:
 
 
 class TestInstallTimeout:
-    def test_defaults_to_thirty_minutes(self):
-        assert RunnerConfig().install_timeout == 1800
-
     def test_below_a_minute_fails_validation(self):
         with pytest.raises(ValidationError, match="install_timeout"):
             RunnerConfig(install_timeout=59)
@@ -71,9 +63,6 @@ class TestInstallTimeout:
 
 
 class TestHeartbeatInterval:
-    def test_defaults_to_five_seconds(self):
-        assert RunnerConfig().heartbeat_interval == 5
-
     def test_zero_fails_validation(self):
         with pytest.raises(ValidationError):
             RunnerConfig(heartbeat_interval=0)

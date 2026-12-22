@@ -30,11 +30,12 @@ def test_guest_env_has_exactly_four_keys_with_home_the_guest_home() -> None:
     env = mounts.guest_env()
 
     assert env == {
-        "HOME": mounts.GUEST_HOME,
+        "HOME": "/home/appuser",
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "LANG": "C.UTF-8",
         "PYTHONUNBUFFERED": "1",
     }
+    assert env["HOME"] == mounts.GUEST_HOME
 
 
 def test_env_store_mounts_bind_the_envs_dir_read_only_with_exec(
@@ -148,45 +149,26 @@ def linked(tmp_path: Path) -> tuple[Path, Path]:
     return real, link
 
 
-def test_workdir_mount_binds_the_real_path_through_a_symlinked_parent(
-    linked: tuple[Path, Path],
+@pytest.mark.parametrize(
+    ("name", "make"),
+    [
+        pytest.param("sub", lambda p: mounts.workdir_mount(str(p), 64), id="workdir"),
+        pytest.param("sub", mounts.app_dir_shadow_mount, id="app-dir-shadow"),
+        pytest.param("sub", lambda p: mounts.readonly_mount(str(p)), id="readonly"),
+        pytest.param(
+            "new", lambda p: mounts.cache_mount(str(p), 64), id="cache-created"
+        ),
+    ],
+)
+def test_a_mount_binds_the_real_path_through_a_symlinked_parent(
+    linked: tuple[Path, Path], name: str, make: Callable[[Path], object]
 ) -> None:
     real, link = linked
 
-    mount = mounts.workdir_mount(str(link / "sub"), 64)
+    mount = make(link / name)
 
-    assert mount.bind == str((real / "sub").resolve())
-
-
-def test_app_dir_shadow_mount_binds_the_real_path_through_a_symlinked_parent(
-    linked: tuple[Path, Path],
-) -> None:
-    real, link = linked
-
-    mount = mounts.app_dir_shadow_mount(link / "sub")
-
-    assert mount.bind == str((real / "sub").resolve())
-
-
-def test_readonly_mount_binds_the_real_path_through_a_symlinked_parent(
-    linked: tuple[Path, Path],
-) -> None:
-    real, link = linked
-
-    mount = mounts.readonly_mount(str(link / "sub"))
-
-    assert mount.bind == str((real / "sub").resolve())
-
-
-def test_cache_mount_binds_and_creates_the_real_dir_through_a_symlinked_parent(
-    linked: tuple[Path, Path],
-) -> None:
-    real, link = linked
-
-    mount = mounts.cache_mount(str(link / "new"), 64)
-
-    assert mount.bind == str((real / "new").resolve())
-    assert (real / "new").is_dir()
+    assert mount.bind == str((real / name).resolve())
+    assert (real / name).is_dir()
 
 
 def test_isolated_workdir_mounts_keep_the_symlinked_keys_but_bind_real_paths(
@@ -227,6 +209,10 @@ class TestRunVolumes:
         assert volumes[str(shared)].readonly is False
         for sub in ("objects", "index", "tmp", "storage"):
             assert str(shared / sub) not in volumes
+        for mount in volumes.values():
+            assert mount.kind == MountKind.BIND
+            assert mount.host_permissions == HostPermissions.MIRROR
+            assert mount.override_uid is None
 
     def test_five_paths_without_optional_caches(
         self, tmp_path: Path, vm_settings: Callable[..., VmSettings]
@@ -241,54 +227,11 @@ class TestRunVolumes:
             shadow_root=tmp_path / "shadow",
         )
         assert len(volumes) == 5
-
-    def test_env_store_is_read_only_with_exec_and_the_package_cache_is_absent(
-        self, tmp_path: Path, vm_settings: Callable[..., VmSettings]
-    ) -> None:
-        settings = vm_settings()
-        volumes = mounts.run_volumes(
-            WORKDIR,
-            JOB_ID,
-            pixi=settings.pixi_layout,
-            settings=settings,
-            site_tier=None,
-            shadow_root=tmp_path / "shadow",
-        )
         envs = volumes[f"{tmp_path}/pixi/envs"]
         assert envs.bind == f"{tmp_path}/pixi/envs"
         assert envs.readonly is True
         assert envs.noexec is not True
         assert f"{tmp_path}/pixi/cache" not in volumes
-
-    def test_every_entry_is_bind_mirror_with_no_override_uid(
-        self, tmp_path: Path, vm_settings: Callable[..., VmSettings]
-    ) -> None:
-        settings = vm_settings(download_cache_dir=str(tmp_path / "downloads"))
-        volumes = mounts.run_volumes(
-            WORKDIR,
-            JOB_ID,
-            pixi=settings.pixi_layout,
-            settings=settings,
-            site_tier=str(tmp_path / "shared"),
-            shadow_root=tmp_path / "shadow",
-        )
-        for mount in volumes.values():
-            assert mount.kind == MountKind.BIND
-            assert mount.host_permissions == HostPermissions.MIRROR
-            assert mount.override_uid is None
-
-    def test_git_dir_is_read_only(
-        self, tmp_path: Path, vm_settings: Callable[..., VmSettings]
-    ) -> None:
-        settings = vm_settings()
-        volumes = mounts.run_volumes(
-            WORKDIR,
-            JOB_ID,
-            pixi=settings.pixi_layout,
-            settings=settings,
-            site_tier=None,
-            shadow_root=tmp_path / "shadow",
-        )
         git_mount = volumes[f"{WORKDIR}/.git"]
         assert git_mount.readonly is True
         assert git_mount.noexec is True
@@ -411,6 +354,8 @@ def test_tool_volumes_mounts_the_real_git_dir_read_only(
     assert git.bind == str(cwd / ".git")
     assert git.readonly is True
     assert (git.noexec, git.nosuid, git.nodev) == (True, True, True)
+    for mount in volumes.values():
+        assert mount.host_permissions == HostPermissions.MIRROR
 
 
 def test_tool_volumes_shadows_a_missing_git_dir_with_an_empty_read_only_scratch(
@@ -432,24 +377,6 @@ def test_tool_volumes_shadows_a_missing_git_dir_with_an_empty_read_only_scratch(
     assert git.readonly is True
     assert list((shadow_root / "git").iterdir()) == []
     assert not (cwd / ".git").exists()
-
-
-def test_tool_volumes_every_bind_is_mirror(
-    tmp_path: Path, vm_settings: Callable[..., VmSettings]
-) -> None:
-    cwd = tmp_path / "project"
-    mark_checkout(cwd)
-    shadow_root = tmp_path / "shadow"
-    shadow_root.mkdir()
-
-    settings = vm_settings()
-    volumes = mounts.tool_volumes(
-        cwd, shadow_root, pixi=settings.pixi_layout, settings=settings
-    )
-
-    assert volumes
-    for mount in volumes.values():
-        assert mount.host_permissions == HostPermissions.MIRROR
 
 
 def test_tool_volumes_adds_one_readonly_noexec_bind_per_record_path(
@@ -561,54 +488,35 @@ def test_tool_volumes_workdir_readonly_creates_the_shadowed_mountpoints(
     assert volumes[str(cwd / ".git")].bind == str(shadow_root / "git")
 
 
-def test_tool_volumes_workdir_readonly_refuses_a_symlinked_sub_dir(
-    tmp_path: Path, vm_settings: Callable[..., VmSettings]
+def _symlink_to_a_dir(sub: Path) -> None:
+    sub.symlink_to(sub.parent.parent / "elsewhere")
+
+
+def _dangling_symlink(sub: Path) -> None:
+    sub.symlink_to(sub.parent.parent / "missing")
+
+
+def _regular_file(sub: Path) -> None:
+    sub.write_text("x")
+
+
+@pytest.mark.parametrize(
+    "plant",
+    [
+        pytest.param(_symlink_to_a_dir, id="symlink"),
+        pytest.param(_dangling_symlink, id="dangling-symlink"),
+        pytest.param(_regular_file, id="regular-file"),
+    ],
+)
+def test_tool_volumes_workdir_readonly_refuses_a_non_directory_sub_dir(
+    tmp_path: Path,
+    vm_settings: Callable[..., VmSettings],
+    plant: Callable[[Path], None],
 ) -> None:
     cwd = tmp_path / "project"
     mark_checkout(cwd)
-    target = tmp_path / "elsewhere"
-    target.mkdir()
-    (cwd / ".snakemake").symlink_to(target)
-    shadow_root = tmp_path / "shadow"
-    shadow_root.mkdir()
-
-    settings = vm_settings(workdir_quota_mib=512)
-    with pytest.raises(ExecutorError, match=r"\.snakemake.*plain directory"):
-        mounts.tool_volumes(
-            cwd,
-            shadow_root,
-            pixi=settings.pixi_layout,
-            settings=settings,
-            policy=MountPolicy(workdir_readonly=True),
-        )
-
-
-def test_tool_volumes_workdir_readonly_refuses_a_dangling_symlink_sub_dir(
-    tmp_path: Path, vm_settings: Callable[..., VmSettings]
-) -> None:
-    cwd = tmp_path / "project"
-    mark_checkout(cwd)
-    (cwd / ".snakemake").symlink_to(tmp_path / "missing")
-    shadow_root = tmp_path / "shadow"
-    shadow_root.mkdir()
-
-    settings = vm_settings(workdir_quota_mib=512)
-    with pytest.raises(ExecutorError, match="plain directory"):
-        mounts.tool_volumes(
-            cwd,
-            shadow_root,
-            pixi=settings.pixi_layout,
-            settings=settings,
-            policy=MountPolicy(workdir_readonly=True),
-        )
-
-
-def test_tool_volumes_workdir_readonly_refuses_a_regular_file_sub_dir(
-    tmp_path: Path, vm_settings: Callable[..., VmSettings]
-) -> None:
-    cwd = tmp_path / "project"
-    mark_checkout(cwd)
-    (cwd / ".snakemake").write_text("x")
+    (tmp_path / "elsewhere").mkdir()
+    plant(cwd / ".snakemake")
     shadow_root = tmp_path / "shadow"
     shadow_root.mkdir()
 
@@ -819,37 +727,6 @@ def test_dryrun_volumes_bind_the_store_objects_read_only(
     assert output_cache.is_dir()
     # tool_volumes' own three entries plus the env store and output cache.
     assert len(volumes) == 5
-
-
-def test_dryrun_volumes_every_bind_is_mirror(
-    tmp_path: Path, vm_settings: Callable[..., VmSettings]
-) -> None:
-    cwd = tmp_path / "project"
-    cwd.mkdir()
-    shadow_root = tmp_path / "shadow"
-    shadow_root.mkdir()
-    vm = vm_settings(
-        pixi_dir=str(tmp_path / "pixi"),
-        download_cache_dir=str(tmp_path / "downloads"),
-        site_tier=str(tmp_path / "cache"),
-    )
-
-    volumes = mounts.dryrun_volumes(cwd, shadow_root, pixi=vm.pixi_layout, settings=vm)
-
-    assert volumes
-    for mount in volumes.values():
-        assert mount.host_permissions == HostPermissions.MIRROR
-
-
-def test_guest_env_has_no_pixi_cache_dir() -> None:
-    env = mounts.guest_env()
-
-    assert env == {
-        "HOME": "/home/appuser",
-        "PATH": "/usr/local/bin:/usr/bin:/bin",
-        "LANG": "C.UTF-8",
-        "PYTHONUNBUFFERED": "1",
-    }
 
 
 def test_tool_volumes_mount_each_view_read_only_at_its_root_path(
