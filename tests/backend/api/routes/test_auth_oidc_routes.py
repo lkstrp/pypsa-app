@@ -441,6 +441,31 @@ def test_jit_provisioning_conflicts_with_a_mixed_case_stored_email(
 
 
 @respx.mock
+def test_jit_suffixes_a_username_taken_in_another_case(
+    build_app: Callable[..., FastAPI],
+    fake_session_store: FakeSessionStore,
+    rsa_key: Any,
+    jwks: dict[str, Any],
+) -> None:
+    _mock_discovery()
+    _mock_jwks(jwks)
+    app = build_app()
+    seed_user(username="Alice", email="local@example.com", role=UserRole.MEMBER)
+
+    client = TestClient(app)
+    state = _login_and_get_state(client)
+    _complete_callback(
+        client, fake_session_store, state, rsa_key, preferred_username="alice"
+    )
+
+    with new_session() as s:
+        username = s.scalar(select(User.username).where(User.email == DEFAULT_EMAIL))
+    assert username is not None
+    assert username.startswith("alice-")
+    assert len(username) == len("alice-") + 4
+
+
+@respx.mock
 def test_initial_admin_match_provisions_admin_and_signs_in(
     build_app: Callable[..., FastAPI],
     fake_session_store: FakeSessionStore,

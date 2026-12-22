@@ -31,6 +31,18 @@ The gate every route sits behind 401s an
 anonymous caller and 403s a pending or disabled one before any project role is even
 considered.
 
+### Usernames
+
+A username is trimmed of surrounding whitespace and may not contain whitespace,
+control characters or `@`. It keeps the case it was typed in, but uniqueness ignores
+case: with `Alice` registered, `alice`, `ALICE` and `alice ` are all the same name.
+Setup, registration and admin user creation refuse a name already taken in any case
+with 409, and a blank or invalid name with 422. SSO sign-ins suffix a derived name
+that collides in any case. Login accepts the username in any case and with
+surrounding whitespace. The database enforces the rule with a unique index on
+`lower(username)`. SQLite's `lower()` folds ASCII only, so on SQLite non-ASCII case
+variants count as different names.
+
 ## Project roles and the action matrix
 
 A project role is one of three, ranked `viewer < editor < owner`:
@@ -149,7 +161,8 @@ mechanisms this phase ships:
   `GET /api/v1/projects/{project_id}/members/lookup` does substring matching on
   username or email. Off restricts it to an exact (case-insensitive) match on either
   field; a project owner can still add anyone by exact username or email, they just
-  lose autocomplete-as-you-type.
+  lose autocomplete-as-you-type. An exact username match returns one account, because
+  usernames are unique regardless of case.
 
 ## Membership management
 
@@ -162,7 +175,7 @@ all mounted under `/api/v1/projects/{project_id}`:
 | `POST /members` | owner | Add a user at a given role. |
 | `PATCH /members/{user_id}` | owner | Change a member's role. |
 | `DELETE /members/{user_id}` | owner | Remove a member. |
-| `GET /members/lookup?q=` | owner | Search active users by username/email to add. |
+| `GET /members/lookup?q=` | owner | Search active users by username/email to add. An exact username or email match returns one account. |
 
 An owner may act on their own membership row — change their own role, remove
 themselves — subject to the same rules as acting on anyone else. Refusals:

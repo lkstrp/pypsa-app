@@ -250,6 +250,16 @@ def test_create_password_below_min_is_422(app: FastAPI) -> None:
     assert res.status_code == 422
 
 
+@pytest.mark.parametrize("username", ["   ", "a@b", "a b"])
+def test_create_blank_or_invalid_username_is_422(app: FastAPI, username: str) -> None:
+    res = TestClient(app).post(
+        "/admin/users",
+        json={"username": username, "role": "member", "password": GOOD_PASSWORD},
+    )
+
+    assert res.status_code == 422
+
+
 def test_duplicate_username_is_409(app: FastAPI, db: Session) -> None:
     existing = add_user(db)
 
@@ -257,6 +267,24 @@ def test_duplicate_username_is_409(app: FastAPI, db: Session) -> None:
         "/admin/users",
         json={
             "username": existing.username,
+            "role": "member",
+            "password": GOOD_PASSWORD,
+        },
+    )
+
+    assert res.status_code == 409
+
+
+@pytest.mark.parametrize("variant", [str.upper, str.title, lambda n: f" {n} "])
+def test_case_or_whitespace_variant_username_is_409(
+    app: FastAPI, db: Session, variant
+) -> None:
+    existing = add_user(db, username="existing")
+
+    res = TestClient(app).post(
+        "/admin/users",
+        json={
+            "username": variant(existing.username),
             "role": "member",
             "password": GOOD_PASSWORD,
         },

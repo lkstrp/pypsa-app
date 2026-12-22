@@ -16,8 +16,12 @@ from dataclasses import dataclass, replace
 import pytest
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
+from contextgraph import NodeKind
 from pypsa_app.backend.agent import primary
-from pypsa_app.backend.agent.instructions import received_instructions
+from pypsa_app.backend.agent.instructions import (
+    received_instructions,
+    writing_instructions,
+)
 from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.agent.runner import turn_events
 from pypsa_app.backend.schemas.agent import MonitorResponse
@@ -282,12 +286,29 @@ def test_chat_instructions_are_the_prose_then_families_then_the_shared_tail() ->
     chat_tools = chat_graph().node("chat").tools
     expected = [
         chat_prose(),
+        writing_instructions,
         received_instructions,
         *(f.instructions for f in primary.FAMILIES if f.toolset.id in chat_tools),
         *primary.SHARED_INSTRUCTIONS,
     ]
 
     assert _chat_instructions() == expected
+
+
+def test_only_a_node_that_writes_to_the_user_carries_the_writing_text() -> None:
+    graph = chat_graph()
+    carrying = {
+        node_id
+        for node_id in graph.ids
+        if graph.node(node_id).kind is not NodeKind.JOB
+        and writing_instructions in _chat_instructions(node_id)
+    }
+
+    assert carrying == {
+        node_id
+        for node_id in graph.ids
+        if graph.node(node_id).kind is NodeKind.INTERACTIVE
+    }
 
 
 def test_prefix_diff_names_the_part_that_changed() -> None:

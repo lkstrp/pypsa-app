@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0107
+Revision ID: 0108
 Revises:
-Create Date: 2026-12-22 02:04:46.389154
+Create Date: 2026-12-22 16:05:39.029354
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0107"
+revision: str = "0108"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -284,7 +284,6 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("username"),
     )
     with op.batch_alter_table("users", schema=None) as batch_op:
         batch_op.create_index(batch_op.f("ix_users_email"), ["email"], unique=True)
@@ -1267,6 +1266,10 @@ def upgrade() -> None:
 
     op.create_index(
         "uq_users_email_lower", "users", [sa.text("lower(email)")], unique=True
+    )
+
+    op.create_index(
+        "uq_users_username_lower", "users", [sa.text("lower(username)")], unique=True
     )
 
 

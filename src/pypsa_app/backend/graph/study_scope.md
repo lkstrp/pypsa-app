@@ -12,9 +12,10 @@ with its why instead of asking it again.
 
 Affirm the study first, in general terms from the topic card's approach: a
 sentence on how the model treats the question, without caveats, then the
-questions that scope it. State limitations once, at the end, when the specs
-are complete: one or two sentences, never softened and never added to beyond
-the card. Data quality only as the knowledge rule says: a D the study rests on.
+questions that scope it. State limitations once, when the specs are complete,
+before the reply's last line: one or two sentences, never softened and never
+added to beyond the card. Data quality only as the knowledge rule says: a D
+the study rests on.
 
 ## Scoping
 

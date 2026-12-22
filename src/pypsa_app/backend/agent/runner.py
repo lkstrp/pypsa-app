@@ -30,7 +30,10 @@ from pypsa_app.backend.agent.events import (
     TreeBudgetExceeded,
     stream_nodes,
 )
-from pypsa_app.backend.agent.instructions import received_instructions
+from pypsa_app.backend.agent.instructions import (
+    received_instructions,
+    writing_instructions,
+)
 from pypsa_app.backend.agent.loop import (
     failure_message,
     strip_instructions,
@@ -142,8 +145,11 @@ def _build_agent(
         raise NodeBuildError(node_id, msg)
     all_families = families
     families = _families(node_id, node.tools, families, tree)
+    # Only an interactive node writes to the user; an autonomous one fills a report.
+    writing = [writing_instructions] if node.kind is NodeKind.INTERACTIVE else []
     instructions = [
         prose,
+        *writing,
         received_instructions,
         *(f.instructions for f in families),
         *SHARED_INSTRUCTIONS,

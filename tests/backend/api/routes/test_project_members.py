@@ -246,6 +246,22 @@ def test_lookup_exact_email_and_exact_username_case_insensitive(
     assert [u["username"] for u in by_username.json()["data"]] == [target.username]
 
 
+def test_lookup_exact_username_returns_one_account(app: FastAPI, db: Session) -> None:
+    settings_override(mode="server", auth={"sharing_member_lookup_enabled": False})
+    owner = add_user(db)
+    project = add_project(db, owner)
+    target = add_user(db, username="Lookalike")
+    add_user(db, username="lookalike2")
+    authenticate_as(app, owner)
+
+    res = TestClient(app).get(
+        f"/projects/{project.id}/members/lookup", params={"q": " lookalike "}
+    )
+
+    assert res.status_code == 200
+    assert [u["id"] for u in res.json()["data"]] == [str(target.id)]
+
+
 def test_lookup_route_is_403_for_a_non_owner(app: FastAPI, db: Session) -> None:
     owner = add_user(db)
     project = add_project(db, owner)

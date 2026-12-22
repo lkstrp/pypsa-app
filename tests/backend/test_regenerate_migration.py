@@ -202,6 +202,8 @@ def test_functional_index_is_rendered(tmp_path: Path) -> None:
     text = _revision_files(versions_dir)[0].read_text()
     assert "uq_users_email_lower" in text
     assert 'sa.text("lower(email)")' in text
+    assert "uq_users_username_lower" in text
+    assert 'sa.text("lower(username)")' in text
 
 
 def _without_id_and_date(text: str) -> str:

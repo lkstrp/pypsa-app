@@ -27,6 +27,7 @@ from pypsa_app.backend.models import (
     UserRole,
     UserStatus,
     email_matches,
+    username_matches,
     utcnow,
 )
 from pypsa_app.backend.schemas.auth import (
@@ -248,7 +249,7 @@ def register(db: Session, body: RegisterRequest) -> RegisterOutcome:
 def _register_unverified(db: Session, body: RegisterRequest) -> RegisterOutcome:
     """Park the signup until its emailed link is opened. No user row is written."""
     _delete_expired_signups(db)
-    if db.scalar(select(User.id).where(User.username == body.username)) is not None:
+    if db.scalar(select(User.id).where(username_matches(body.username))) is not None:
         db.commit()
         msg = "Username is already taken"
         raise ConflictError(msg)
@@ -284,7 +285,7 @@ def _register_direct(db: Session, body: RegisterRequest) -> RegisterOutcome:
     """Create the user at once, pending admin approval unless the instance skips it."""
     conflict = db.scalar(
         select(User).where(
-            or_(User.username == body.username, email_matches(body.email))
+            or_(username_matches(body.username), email_matches(body.email))
         )
     )
     if conflict is not None:
@@ -337,7 +338,7 @@ def confirm_signup(db: Session, token: str, password: str) -> Registration:
 
     taken = db.scalar(
         select(User.id).where(
-            or_(User.username == pending.username, email_matches(pending.email))
+            or_(username_matches(pending.username), email_matches(pending.email))
         )
     )
     if taken is not None:
@@ -385,7 +386,7 @@ def login(db: Session, body: LoginRequest) -> User:
     """Sign in by username or email. 401 on bad creds, 403 for pending/disabled."""
     user = db.scalar(
         select(User).where(
-            or_(User.username == body.identifier, email_matches(body.identifier))
+            or_(username_matches(body.identifier), email_matches(body.identifier))
         )
     )
     if user is None or user.password_hash is None:

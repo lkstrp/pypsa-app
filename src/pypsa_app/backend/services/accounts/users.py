@@ -28,6 +28,7 @@ from pypsa_app.backend.models import (
     UserRole,
     UserStatus,
     email_matches,
+    username_matches,
 )
 from pypsa_app.backend.schemas.auth import (
     UserCreate,
@@ -103,7 +104,7 @@ def list_users_page(db: Session, filters: FilteredListParams) -> UserListRespons
 
 def create_user(db: Session, body: UserCreate, *, actor: User) -> User:
     """Create an active user with a password."""
-    if db.scalar(select(User.id).where(User.username == body.username)) is not None:
+    if db.scalar(select(User.id).where(username_matches(body.username))) is not None:
         msg = "Username already taken"
         raise ConflictError(msg)
     if body.email is not None and (
