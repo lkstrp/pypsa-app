@@ -34,14 +34,18 @@ def tree(tmp_path: Path) -> Path:
 # --- the vocabulary ---------------------------------------------------------------
 
 
-def test_a_quantity_table_ends_in_value() -> None:
-    with pytest.raises(ValidationError, match="last column is 'value'"):
-        Quantity(id="q", title="Q", unit="MW", columns=["value", "carrier"])
-
-
-@pytest.mark.parametrize("columns", [["run", "value"], ["a", "a", "value"]])
-def test_a_quantity_reuses_no_prefix_column_and_none_twice(columns: list[str]) -> None:
-    with pytest.raises(ValidationError, match="repeat or reuse"):
+@pytest.mark.parametrize(
+    ("columns", "match"),
+    [
+        (["value", "carrier"], "last column is 'value'"),
+        (["run", "value"], "repeat or reuse"),
+        (["a", "a", "value"], "repeat or reuse"),
+    ],
+)
+def test_a_quantity_table_ends_in_value_and_reuses_no_column(
+    columns: list[str], match: str
+) -> None:
+    with pytest.raises(ValidationError, match=match):
         Quantity(id="q", title="Q", unit="MW", columns=columns)
 
 

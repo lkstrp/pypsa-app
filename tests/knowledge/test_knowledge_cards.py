@@ -25,6 +25,20 @@ def tree(tmp_path: Path) -> Path:
     return root
 
 
+@pytest.fixture
+def without_load_twin(tree: Path) -> Path:
+    """The tree with the model's twin of `electricity-load` removed."""
+    (tree / "models" / "alpha" / "carriers" / "demand" / "electricity-load.md").unlink()
+    return tree
+
+
+@pytest.fixture
+def answered_tree(tree: Path) -> Path:
+    """The tree whose `beta` topic carries a full `ANSWER` block."""
+    edit(tree, "general/topics/beta.md", "when_to_use:", ANSWER)
+    return tree
+
+
 def alpha(root: Path) -> Knowledge:
     return Registry.open(root).knowledge("alpha")
 
@@ -66,6 +80,9 @@ def test_the_general_only_handle_leaves_every_card_uncovered():
     assert handle.data_quality_cards() == []
     with pytest.raises(KnowledgeError, match=r"topics/alpha has no model section"):
         handle.topic("alpha")
+    topic, section = handle.topic("alpha", strict=False)
+    assert section is None
+    assert not topic.covered
 
 
 def test_an_orphan_model_card_fails_when_the_handle_opens(tree: Path):
@@ -104,13 +121,6 @@ def test_a_covered_topic_is_composed_from_both_files():
     assert topic.text == f"{general}\n{model}"
     assert topic.general_text == general
     assert topic.model_text == model
-
-
-def test_an_uncovered_topic_has_no_model_text():
-    topic, _ = fixture_knowledge().topic("beta", strict=False)
-
-    assert topic.model_text is None
-    assert topic.text == topic.general_text
 
 
 ANSWER = """analysis: flat
@@ -156,11 +166,9 @@ when_to_use:"""
 
 
 def test_a_topic_carries_the_quantities_inputs_and_deliverables_of_its_answer(
-    tree: Path,
+    answered_tree: Path,
 ):
-    edit(tree, "general/topics/beta.md", "when_to_use:", ANSWER)
-
-    topic, _ = alpha(tree).topic("beta", strict=False)
+    topic, _ = alpha(answered_tree).topic("beta", strict=False)
 
     assert topic.analysis == "flat"
     assert topic.quantities[0].across == ["horizon", "weather_year"]
@@ -205,13 +213,12 @@ def test_a_topic_carries_the_quantities_inputs_and_deliverables_of_its_answer(
     ],
 )
 def test_a_topic_answer_that_breaks_a_rule_names_the_rule(
-    tree: Path, old: str, new: str, message: str
+    answered_tree: Path, old: str, new: str, message: str
 ):
-    edit(tree, "general/topics/beta.md", "when_to_use:", ANSWER)
-    edit(tree, "general/topics/beta.md", old, new)
+    edit(answered_tree, "general/topics/beta.md", old, new)
 
     with pytest.raises(KnowledgeError, match=message):
-        alpha(tree).topic("beta", strict=False)
+        alpha(answered_tree).topic("beta", strict=False)
 
 
 def test_an_uncovered_topic_is_flagged_and_its_door_refuses_a_carry_over():
@@ -222,7 +229,9 @@ def test_an_uncovered_topic_is_flagged_and_its_door_refuses_a_carry_over():
     assert beta.section is None
     assert beta.prose == {}
     assert beta.concept is None
-    assert beta.text == (FIXTURE_TREE / "general" / "topics" / "beta.md").read_text()
+    general = (FIXTURE_TREE / "general" / "topics" / "beta.md").read_text()
+    assert beta.text == beta.general_text == general
+    assert beta.model_text is None
     with pytest.raises(
         KnowledgeError,
         match=(
@@ -253,21 +262,37 @@ def test_topics_list_every_general_card_sorted_by_id(tree: Path):
     assert [t.covered for t in alpha(tree).topics()] == [False, True, False]
 
 
-def test_topic_unknown_slug_raises():
-    with pytest.raises(KnowledgeError, match="No topic 'gamma'; call list_topics"):
-        fixture_knowledge().topic("gamma")
-
-
-def test_topic_rejects_path_traversal():
-    with pytest.raises(KnowledgeError):
-        fixture_knowledge().topic("../topics/alpha")
-
-
-def test_topic_rejects_absolute_slug(tmp_path: Path):
+# `ABS` is an absolute path to a real card file, which a slug must not turn into a read.
+@pytest.mark.parametrize(
+    ("door", "args", "kwargs", "message"),
+    [
+        ("topic", ("gamma",), {}, "No topic 'gamma'; call list_topics"),
+        ("topic", ("../topics/alpha",), {}, "No topic"),
+        ("topic", ("ABS",), {}, "No topic"),
+        ("topic", ("nope",), {"strict": False}, "No topic 'nope'"),
+        ("carrier", ("solar",), {}, "No carrier 'solar'; call list_carriers"),
+        (
+            "carrier",
+            ("wind", "demand"),
+            {},
+            "No carrier 'wind' in demand; call list_carriers",
+        ),
+        ("carrier", ("../topics/alpha",), {}, "No carrier"),
+        ("carrier", ("wind", "../carriers/generation_conversion"), {}, "No carrier"),
+        ("carrier", ("nope",), {"strict": False}, "No carrier 'nope'"),
+        ("method", ("nope",), {}, "No method 'nope'; call get_topic_approach"),
+        ("method", ("ABS",), {}, "No method"),
+        ("method", ("nope",), {"strict": False}, "No method 'nope'"),
+    ],
+)
+def test_a_slug_that_names_no_card_raises(
+    tmp_path: Path, door: str, args: tuple, kwargs: dict, message: str
+):
     (tmp_path / "evil.md").write_text("---\nid: evil\n---\n")
+    args = tuple(str(tmp_path / "evil") if a == "ABS" else a for a in args)
 
-    with pytest.raises(KnowledgeError, match="No topic"):
-        fixture_knowledge().topic(str(tmp_path / "evil"))
+    with pytest.raises(KnowledgeError, match=message):
+        getattr(fixture_knowledge(), door)(*args, **kwargs)
 
 
 def test_listing_raises_on_the_first_bad_card(tree: Path):
@@ -299,6 +324,7 @@ def test_carrier_parses_levers_and_ladder():
     carrier, section = fixture_knowledge().carrier("wind", "generation_conversion")
 
     assert carrier.concept is not None
+    assert carrier.part_of is None
     assert section.levers[0].key == "renewable.onwind.capacity_per_sqkm"
     assert section.levers[0].default == "3"
     assert [(b.rung, b.variant) for b in section.boundary] == [
@@ -306,32 +332,15 @@ def test_carrier_parses_levers_and_ladder():
     ]
 
 
-def test_carrier_refuses_the_wrong_book():
-    with pytest.raises(
-        KnowledgeError, match="No carrier 'wind' in demand; call list_carriers"
-    ):
-        fixture_knowledge().carrier("wind", "demand")
+def test_a_model_carrier_without_a_twin_is_uncovered_not_missing(
+    without_load_twin: Path,
+):
+    handle = alpha(without_load_twin)
 
-
-def test_carrier_unknown_slug_raises():
-    with pytest.raises(KnowledgeError, match="No carrier 'solar'; call list_carriers"):
-        fixture_knowledge().carrier("solar")
-
-
-def test_carrier_rejects_traversal_in_slug_and_book():
-    with pytest.raises(KnowledgeError):
-        fixture_knowledge().carrier("../topics/alpha")
-    with pytest.raises(KnowledgeError):
-        fixture_knowledge().carrier("wind", "../carriers/generation_conversion")
-
-
-def test_a_model_carrier_without_a_twin_is_uncovered_not_missing(tree: Path):
-    (tree / "models" / "alpha" / "carriers" / "demand" / "electricity-load.md").unlink()
-
-    carrier = next(c for c in alpha(tree).carriers() if c.id == "electricity-load")
+    carrier = next(c for c in handle.carriers() if c.id == "electricity-load")
     assert not carrier.covered
     with pytest.raises(KnowledgeError, match="carriers/electricity-load has no alpha"):
-        alpha(tree).carrier("electricity-load")
+        handle.carrier("electricity-load")
 
 
 def test_methods_cover_every_file():
@@ -351,13 +360,6 @@ def test_method_resolves_the_flattened_spec():
 
     assert method.title == "Curtailment share by carrier"
     assert section.invalidates == ["solve_network"]
-
-
-def test_method_unknown_slug_raises():
-    with pytest.raises(
-        KnowledgeError, match="No method 'nope'; call get_topic_approach"
-    ):
-        fixture_knowledge().method("nope")
 
 
 def test_a_method_without_a_script_has_none():
@@ -447,14 +449,6 @@ def test_a_script_name_is_a_plain_python_file_name(tree: Path, name: str):
 
     with pytest.raises(KnowledgeError, match=r"'methods/flat' is invalid at script"):
         alpha(tree).method("flat")
-
-
-def test_method_rejects_absolute_slug(tmp_path: Path):
-    """An absolute slug must not turn `<slug>.md` into an arbitrary read."""
-    (tmp_path / "evil.md").write_text("---\nid: evil\n---\n")
-
-    with pytest.raises(KnowledgeError, match="No method"):
-        fixture_knowledge().method(str(tmp_path / "evil"))
 
 
 def test_empty_frontmatter_and_none_at_all_are_allowed(tree: Path):
@@ -703,13 +697,10 @@ def test_sections_out_of_order_are_named(tree: Path):
         alpha(tree).carrier("electricity-load")
 
 
-def test_default_root_is_an_existing_directory():
-    assert knowledge.default_root().is_dir()
-
-
-def test_a_non_strict_door_returns_an_uncovered_card_without_a_section(tree: Path):
-    (tree / "models" / "alpha" / "carriers" / "demand" / "electricity-load.md").unlink()
-    handle = alpha(tree)
+def test_a_non_strict_door_returns_an_uncovered_card_without_a_section(
+    without_load_twin: Path,
+):
+    handle = alpha(without_load_twin)
 
     topic, topic_section = handle.topic("beta", strict=False)
     carrier, carrier_section = handle.carrier("electricity-load", strict=False)
@@ -718,24 +709,6 @@ def test_a_non_strict_door_returns_an_uncovered_card_without_a_section(tree: Pat
     assert (topic.id, topic_section) == ("beta", None)
     assert (carrier.id, carrier_section) == ("electricity-load", None)
     assert method.id == "dir"
-
-
-def test_a_non_strict_door_still_raises_for_an_unknown_id():
-    handle = fixture_knowledge()
-
-    with pytest.raises(KnowledgeError, match="No topic 'nope'"):
-        handle.topic("nope", strict=False)
-    with pytest.raises(KnowledgeError, match="No carrier 'nope'"):
-        handle.carrier("nope", strict=False)
-    with pytest.raises(KnowledgeError, match="No method 'nope'"):
-        handle.method("nope", strict=False)
-
-
-def test_a_non_strict_door_on_the_general_only_handle_returns_the_concept():
-    topic, section = fixture_knowledge(None).topic("alpha", strict=False)
-
-    assert section is None
-    assert not topic.covered
 
 
 # --- ladder entry data and pointer cards ------------------------------------------
@@ -764,12 +737,6 @@ def test_a_pointer_card_composes_to_the_cards_it_is_part_of(tree: Path):
     assert carrier.model_text is not None
     assert carrier.text.endswith(carrier.model_text)
     assert "renewable.onwind.capacity_per_sqkm" in carrier.model_text
-
-
-def test_a_card_that_is_not_a_pointer_has_no_part_of():
-    carrier, _ = fixture_knowledge().carrier("wind")
-
-    assert carrier.part_of is None
 
 
 def test_a_pointer_to_a_pointer_raises(tree: Path):

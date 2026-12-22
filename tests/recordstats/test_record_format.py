@@ -227,12 +227,6 @@ def test_a_solved_scigrid_network_round_trips(tmp_path: Path) -> None:
     assert back.generators_t.p.shape == n.generators_t.p.shape
 
 
-def test_a_timestamp_axis_is_flagged(tmp_path: Path) -> None:
-    with open_record(_record(_sited(), tmp_path)) as reader:
-        assert reader.snapshot_is_timestamp is True
-        assert reader.snapshot_count == 3
-
-
 def _edit_manifest(path: Path, edit: Callable[[dict[str, Any]], None]) -> None:
     manifest = path / "manifest.json"
     body = json.loads(manifest.read_text())

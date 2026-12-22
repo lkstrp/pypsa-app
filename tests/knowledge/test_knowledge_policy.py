@@ -12,16 +12,14 @@ from tests.support.knowledge import FIXTURE_POLICY, fixture_policy
 POLICY = fixture_policy()
 
 
-def test_resolve_technology_maps_alias_to_canonical() -> None:
-    assert POLICY.resolve_technology("offshore") == "wind_offshore"
-
-
-def test_resolve_technology_unknown_token_is_none() -> None:
-    assert POLICY.resolve_technology("warp") is None
-
-
-def test_resolve_technology_is_case_insensitive() -> None:
-    assert POLICY.resolve_technology("OFFSHORE") == "wind_offshore"
+@pytest.mark.parametrize(
+    ("token", "expected"),
+    [("offshore", "wind_offshore"), ("OFFSHORE", "wind_offshore"), ("warp", None)],
+)
+def test_resolve_technology_maps_a_token_to_its_canonical_name_or_none(
+    token: str, expected: str | None
+) -> None:
+    assert POLICY.resolve_technology(token) == expected
 
 
 def test_query_targets_off_milestone_year_brackets_the_nearest_rows() -> None:
@@ -31,12 +29,18 @@ def test_query_targets_off_milestone_year_brackets_the_nearest_rows() -> None:
     assert all(r["_flag"] == "nearest" for r in rows)
 
 
-def test_query_targets_exact_year_returns_only_the_exact_row() -> None:
-    rows = POLICY.query("DE", "targets", year=2030, technology="wind_offshore")
+@pytest.mark.parametrize("country", ["DE", "de"])
+def test_query_targets_exact_year_returns_the_best_ranked_exact_row(
+    country: str,
+) -> None:
+    """Unscoped, the DE 2030 offshore group yields the legislated row, once."""
+    rows = POLICY.query(country, "targets", year=2030, technology="wind_offshore")
 
     assert len(rows) == 1
     assert rows[0]["year"] == "2030"
     assert rows[0]["_flag"] == "exact"
+    assert rows[0]["scenario"] == "legislated"
+    assert rows[0]["value"] == "30"
 
 
 def test_query_targets_de_includes_the_eu_row_tagged_via() -> None:
@@ -61,15 +65,6 @@ def test_query_targets_scenario_filters_case_insensitively() -> None:
     assert rows[0]["scenario"] == "WAM"
 
 
-def test_query_targets_without_scenario_prefers_the_best_ranked_row() -> None:
-    """Unscoped, the DE 2030 offshore group yields the legislated row."""
-    rows = POLICY.query("DE", "targets", year=2030, technology="wind_offshore")
-
-    assert len(rows) == 1
-    assert rows[0]["scenario"] == "legislated"
-    assert rows[0]["value"] == "30"
-
-
 def test_coverage_reads_the_star_rollup_per_table() -> None:
     cov = POLICY.coverage("DE")
 
@@ -83,12 +78,6 @@ def test_coverage_unknown_country_is_all_missing() -> None:
     cov = POLICY.coverage("XX")
 
     assert set(cov.values()) == {"missing"}
-
-
-def test_query_lowercase_country_works() -> None:
-    rows = POLICY.query("de", "targets", technology="wind_offshore", year=2030)
-
-    assert len(rows) == 1
 
 
 def test_query_rejects_a_non_two_letter_country() -> None:

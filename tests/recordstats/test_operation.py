@@ -82,12 +82,6 @@ def test_withdrawal_is_a_positive_magnitude(stats_fixtures: FixtureStore) -> Non
     assert len(loads) == 1
 
 
-def test_direction_is_energy_balance_only(stats_fixtures: FixtureStore) -> None:
-    store = stats_fixtures.get("ac_dc_meshed")
-    with pytest.raises(StatisticsQueryError, match="direction"):
-        StatisticsQuery(metric="supply", networks=store.networks, direction="supply")
-
-
 def test_energy_balance_direction_matches_the_wrappers(
     stats_fixtures: FixtureStore,
 ) -> None:

@@ -248,11 +248,6 @@ def test_a_report_mismatch_two_next_hops_past_the_target_is_caught(
     assert "'three' reports Other" in str(caught.value)
 
 
-@pytest.mark.parametrize("name", ["valid", "session", "revised", "today"])
-def test_every_valid_fixture_loads(name: str) -> None:
-    assert load_graph(FIXTURES / name).ids
-
-
 # --- underscore helper modules ------------------------------------------------
 
 

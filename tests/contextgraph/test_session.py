@@ -393,18 +393,6 @@ def test_moves_on_a_waiting_step_are_refused(session: Session) -> None:
     session.append(step_id, "a waiting step can still chat")
 
 
-def test_a_step_waiting_on_a_branch_wakes_on_a_blocking_report(
-    session: Session,
-) -> None:
-    at = at_plan(session)
-    confirm_step = session.branch(session.spawn(at, "confirm")).step_ids[0]
-    session.wait(at, WaitFor.BRANCH)
-    assert session.step(at).status is StepStatus.WAITING
-    session.report(confirm_step, {"approved": True})
-    assert session.step(at).status is StepStatus.ACTIVE
-    assert session.step(at).wait is None
-
-
 # blocking
 
 

@@ -90,14 +90,14 @@ def test_node_itself_cannot_be_built() -> None:
         Node(id="plan")
 
 
-def test_spawn_needs_blocking() -> None:
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"report": Accepts}, {"blocking": True}],
+    ids=["needs-blocking", "needs-a-report"],
+)
+def test_spawn_needs_blocking_and_a_report(kwargs: dict[str, Any]) -> None:
     with pytest.raises(TypeError):
-        Spawn("x", report=Accepts)
-
-
-def test_spawn_needs_a_report() -> None:
-    with pytest.raises(TypeError):
-        Spawn("x", blocking=True)
+        Spawn("x", **kwargs)
 
 
 def test_spawn_report_must_be_a_fields_subclass() -> None:
@@ -202,15 +202,11 @@ def test_a_node_refuses_a_handle_inside_a_container(slot: str) -> None:
         Autonomous(id="n", **{slot: _Listed})
 
 
-def test_a_report_shape_refuses_a_handle() -> None:
+@pytest.mark.parametrize("model", [_WithHandles, _Watching], ids=["handle", "tuple"])
+def test_a_report_shape_refuses_a_handle(model: type[Fields]) -> None:
     with pytest.raises(ValidationError, match="only a next handover passes one"):
-        Autonomous(id="n", report=_WithHandles)
+        Autonomous(id="n", report=model)
 
 
 def test_an_accepts_shape_keeps_its_handles() -> None:
     assert Autonomous(id="n", accepts=_WithHandles).accepts is _WithHandles
-
-
-def test_a_report_shape_refuses_a_tuple_of_handles() -> None:
-    with pytest.raises(ValidationError, match="only a next handover passes one"):
-        Autonomous(id="n", report=_Watching)

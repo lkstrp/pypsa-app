@@ -7,7 +7,6 @@ callee ends with. Nothing is copied between steps except by a handover or a repo
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -22,7 +21,6 @@ from contextgraph import (
     Session,
     StepView,
     WaitFor,
-    load_graph,
 )
 from tests.support.contextgraph import refusal_of
 
@@ -31,15 +29,8 @@ if TYPE_CHECKING:
 
     from pydantic import JsonValue
 
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "contextgraph"
-
 SETTLED = {"horizon": "2030", "region": "DE", "scenario": "base"}
 TOPIC = "grid expansion"
-
-
-@pytest.fixture(scope="module")
-def today() -> Graph:
-    return load_graph(FIXTURES / "today")
 
 
 @pytest.fixture
