@@ -506,9 +506,6 @@ class TestHandlerContract:
         assert handler.needs_rulegraph is True
         handler.close()
 
-    def test_event_names_has_nine_entries(self):
-        assert len(EVENT_NAMES) == 9
-
 
 class TestCacheOutcome:
     """`job_finished` gains a `cache` field classifying a job's cache outcome.

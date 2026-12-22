@@ -13,7 +13,7 @@ Three tiers, each built only from the one before:
 ## 1. Tokens
 
 - Fonts: `--font-sans` system stack, `--font-mono` JetBrains Mono Variable (`src/tokens.css` `@theme inline`).
-  No other font in chrome; chart text is IBM Plex Sans (`features/charts/compilers/theme.ts`).
+  No other font in chrome; chart text is IBM Plex Sans, set in `lib/chart-style/style.ts`.
 - Type scale, app chrome, named `--text-*` tokens in `src/tokens.css`, never `text-[13px]`: 11 (`text-2xs`), 12
   (`text-xs`), 12.5 (`text-caption`, pill and table), 13 (`text-panel`, body), 13.5 (`text-thread`, assistant
   text, line-height 1.5), 14 (`text-section`, h2 at 600; `text-sm` stays the plain body size), 16
@@ -22,9 +22,10 @@ Three tiers, each built only from the one before:
   only. No `text-base`, `text-lg`, `text-xl` in chrome. A new token is also registered in `cn`
   (`src/lib/utils.ts`: `FONT_SIZE_TOKENS`, `SHADOW_TOKENS`), or tailwind-merge reads `text-<name>` as a
   colour and drops the wrong class.
-- Type scale, report document only: 32px title, 20px H2, 16px H3, 15px body at 1.6 line-height,
-  set directly in CSS rather than the Tailwind scale above (`.report-title`,
-  `.report-doc .ProseMirror h2`/`h3`/`p` in `src/index.css`).
+- Type scale, report document only: named tokens in `src/tokens.css`, `--text-report-title` (32px),
+  `--text-report-h1` (24px), `--text-report-h2` (20px), `--text-report-h3` (16px), `--text-report` (15px at
+  1.6 line-height) and `--text-report-caption` (13px). They are registered in `FONT_SIZE_TOKENS` like the
+  chrome tokens; `.report-doc .ProseMirror` in `src/index.css` reads them, the title takes `text-report-title`.
 - Weights: `font-semibold` page titles, `font-medium` emphasis and headers, regular body. Hierarchy descends
   in weight and tone, never in size alone. `font-mono text-xs` for paths, ids, logs (`features/runs/detail/LogPanel.tsx`).
 - Spacing: Tailwind 4px grid only. No arbitrary `[Npx]` sizes; `h-[22px]` is `h-6`, `[35px]` is `h-9`.
@@ -98,8 +99,9 @@ above its body. There is no second card surface. A card never holds another card
   layout mini-map. Library and Runs stay reachable through the project's own surface and the command palette.
   - Top bar (`shell/TitleBar.tsx`): 44px and borderless. Left: the logo, a `Button variant="dock"` linking to all projects
     (its tooltip shows the app and PyPSA versions), and the project switcher on a project. Centre: the command
-    field (`Button variant="command"`, `shell/CommandPalette.tsx`), which opens the existing palette (⌘K). Right: undo and redo on a project
-    and the account menu. Equal side columns keep the field on the centre axis. On a global page the title bar is the same minus the project parts.
+    field (`Button variant="command"`, `shell/CommandPalette.tsx`), which opens the existing palette (⌘K). Right: on a project, undo and redo as a
+    pair once the stage has layout history, the one that cannot act dimmed; then the account menu, which sits flush right
+    while there is no history. Equal side columns keep the field on the centre axis. On a global page the title bar is the same minus the project parts.
   - Account menu (`shell/AccountMenu.tsx`): the avatar `Button variant="dock"` with the accessible name Account, at every
     width. It holds Settings, the balance line, feedback, Admin for admins, the theme and Sign out. Admin and Settings live only here.
     When the balance line warns (below 10% of the monthly credit, or zero), an 8px dot in its tone sits on the avatar's
@@ -203,7 +205,22 @@ above its body. There is no second card surface. A card never holds another card
   | ToggleGroup | `segmented`                                    | `--ground`, radius 10, padding 2. Active on `--background` with `--pane-shadow`                                                                                                                               |
   | ChoiceMark  | (component)                                    | 14px `aria-hidden` radio (round) or checkbox (rounded square) of an ask row. Checked: primary fill with a check. Unchecked: `--muted-foreground` border                                                    |
   | Toggle      | `chip` (`shape="pill"`)                        | radius 999, 12px, on state on `--accent`                                                                                                                                                       |
-  | Badge       | `success`, `destructive`, `warning`, `outline` | radius 6px, 11px text                                                                                                                                                                                    |
+  | Badge       | `secondary` (default, neutral), `success`, `destructive`, `warning`, `outline` | radius 6px, 11px text                                                                                                                                                                                    |
+
+  `Surface` also carries the map chrome: `float` (radius `lg` on the floating-control surface), `float-pill`
+  (the same, `rounded-full p-1`) and `hit` (radius `md`, `--muted` on hover, a clickable row). `Swatch` has a
+  `ramp` variant, a full-width gradient bar for a colour ramp. `Empty` has a `float` variant for the empty map, which takes its radius, border and fill from a `Surface` `float` around it.
+
+  `Legend` (`components/map/Legend.tsx`) is the one map legend: swatch rows, bands, ramps and the ladder. The
+  map tab's legend card, the layer sheet and the network layer all render it; none draws its own. Map-layer
+  legends pass `compact`: rows packed `gap-0.5` with no padding, on the `Swatch` `layer` (10px, `rounded-sm`, no
+  border) and `layer-ramp` (8px bar, `rounded-sm`, no border) variants.
+
+  Report callout (`> [!NOTE]` and the other four kinds, `features/reports/doc/callout.ts`, styled in
+  `src/index.css`): a 10% tint of the kind's status tone, no border, and a lucide icon with a label above the
+  body. Tones: note `info`, tip `success`, warning `warning`, caution `destructive`. `important` is neutral, on
+  `--secondary`. The label ink is the tone mixed 80% into `--foreground`, which holds AA on the tint in light
+  and dark; the body stays `--foreground`.
 
   `Swatch` (`ui/swatch.tsx`) is the 7px, radius-2 legend square; the colour comes from `chartPalette`
  .
@@ -246,7 +263,8 @@ above its body. There is no second card surface. A card never holds another card
   `src/test/structure/surfaces.test.ts` fails on it in any other source file outside `lib/` and `test/`, unless the file is listed in
   `SURFACE_DEBT`. The list is debt: phase 2 (shell, workspace, stage) empties its entries, phases 3 (assistant)
   and 4 (global pages, shared non-`ui` components) are done, and an entry whose file is clean fails as stale.
-  Renderer contents (map, charts, reports) wait on their own issues. The two files with a radius debt, `Stage`
+  Map chrome is done: it composes `Surface` and `Legend`. The remaining map, chart and report entries wait on
+  #1513. The two files with a radius debt, `Stage`
   and `Pane`, carry an `.oxlintrc.json` override of `radius-token` until phase 2. A new screen never adds an
   entry.
 - Button, IconButton, Badge, Tabs and Toggle take their look from variants only: `no-restyle` denies
@@ -271,6 +289,9 @@ above its body. There is no second card surface. A card never holds another card
 - Button states: default, hover, `active:translate-y-px`, loading (`Spinner` or `Loader2 animate-spin`
   inside, button disabled), disabled, `aria-disabled` (dimmed but still hoverable, for a tooltip
   explaining why), neutral focus ring (`--ring`), offset 2px on the `default` variant (`ui/button-variants.ts`). Dialog footer buttons `min-w-24`.
+- Hide or disable: a control that cannot act until something happens elsewhere is hidden (not rendered, never
+  `invisible`). A control that cannot act for a reason worth explaining is disabled and keeps its tooltip. The
+  title bar undo/redo pair is both: hidden with no history, and once shown the side that cannot act is dimmed (`shell/TitleBar.tsx`).
 - Reveal-on-hover lives on a row-owned wrapper around the button (`opacity-0 group-hover:opacity-100`),
   never on the button (`workspace/stage/Pill.tsx`).
 - Tooltips on every icon-only button. A button with a shortcut shows it with `ShortcutKbd` (or `useShortcutLabel`) from
@@ -304,6 +325,12 @@ above its body. There is no second card surface. A card never holds another card
 - Dialog footer: Cancel, then the verb + noun primary, right-aligned; stacked primary-on-top on phones.
   Escape hatches and status ("GitHub issue instead", "3 selected") sit left via `md:mr-auto`.
 
+Charts and maps: `chartStyle` (`lib/chart-style/style.ts`) is the one place for the look of a chart and a map
+mark: palette, text, grid, reference lines (`marks.referenceLines`) and the map's `gridOpacity` and
+`dimAlpha`. Compilers and mark builders name no style literal; `test/structure/chart-style.test.ts` fails
+on one. No
+ECharts theme is registered, the compilers still set options by hand.
+
 ## 4. Tables
 
 - List pages: shadcn `Table` via `ListTable` (`list-controls.tsx`), straight on the global page card with
@@ -325,6 +352,11 @@ above its body. There is no second card surface. A card never holds another card
   `filteredEmpty` keeps the table with a clear-filters button (`ProjectsListPage.tsx`).
 - Data grids (`components/list-controls.tsx` ListTable, `features/networks/tables/`): dense `p-2` cells, `tabular-nums`, key
   columns from the registry visible by default, sticky first column, column tooltips.
+- Report tables (GFM tables in a report) follow the `ui/table` language: full width, hairline rows with no
+  vertical rules, a muted regular-weight `--text-report-caption` header, cells in the report body size.
+- Numeric columns are right-aligned with `tabular-nums`, in report tables and in the network data tables
+  alike. Network tables decide by dtype (`lib/dtype.ts`, `isNumericDtype`); report tables by cell text
+  (`features/reports/doc/numeric-columns.ts`).
 - Checkboxes only when bulk actions exist.
 
 ## 5. Forms and feedback

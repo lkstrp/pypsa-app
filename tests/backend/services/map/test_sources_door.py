@@ -24,45 +24,37 @@ if TYPE_CHECKING:
 # --- record-door section: manifest specs and static column schema ---------
 
 
-def test_a_static_manifest_attribute_reports_unit_default_and_time_varying(
-    record_path: Path,
+@pytest.mark.parametrize(
+    ("attribute", "expected"),
+    [
+        pytest.param(
+            "p_nom",
+            {
+                "dtype": "DOUBLE",
+                "default": 0.0,
+                "unit": "MW",
+                "time_varying": False,
+                "connection": False,
+            },
+            id="static-reports-unit-default-and-time-varying",
+        ),
+        pytest.param("p_max_pu", {"time_varying": True}, id="time-varying-flagged"),
+        pytest.param(
+            "efficiency", {"connection": True}, id="connection-scoped-flagged"
+        ),
+        # `efficiency` is VARCHAR in the registry, so dtype must read DOUBLE.
+        pytest.param(
+            "efficiency", {"dtype": "DOUBLE"}, id="varying-dtype-is-the-long-views"
+        ),
+    ],
+)
+def test_a_manifest_attribute_reports_its_spec(
+    record_path: Path, attribute: str, expected: dict[str, object]
 ) -> None:
     with open_record(record_path) as reader:
         specs = reader.attribute_specs("Generator")
 
-    spec = specs["p_nom"]
-    assert spec["dtype"] == "DOUBLE"
-    assert spec["default"] == 0.0
-    assert spec["unit"] == "MW"
-    assert spec["time_varying"] is False
-    assert spec["connection"] is False
-
-
-def test_a_time_varying_manifest_attribute_is_flagged(record_path: Path) -> None:
-    with open_record(record_path) as reader:
-        specs = reader.attribute_specs("Generator")
-
-    assert specs["p_max_pu"]["time_varying"] is True
-
-
-def test_a_connection_scoped_attribute_is_flagged(record_path: Path) -> None:
-    with open_record(record_path) as reader:
-        specs = reader.attribute_specs("Generator")
-
-    assert specs["efficiency"]["connection"] is True
-
-
-def test_a_time_varying_attributes_dtype_is_what_the_long_view_serves(
-    record_path: Path,
-) -> None:
-    """`efficiency` is varying and its registry declaration is VARCHAR-typed, but the
-    long view casts `value` to DOUBLE, so `dtype` must be `"DOUBLE"` or a numeric-only
-    catalog build would drop it.
-    """
-    with open_record(record_path) as reader:
-        specs = reader.attribute_specs("Generator")
-
-    assert specs["efficiency"]["dtype"] == "DOUBLE"
+    assert {key: specs[attribute][key] for key in expected} == expected
 
 
 def test_a_custom_column_is_static_and_a_declared_attribute(
@@ -88,13 +80,10 @@ def test_static_columns_excludes_bookkeeping_columns(record_path: Path) -> None:
     assert columns["v_nom"] == "DOUBLE"
 
 
-def test_an_undeclared_type_gives_an_empty_attribute_spec_mapping(
+def test_an_undeclared_type_has_no_specs_and_no_static_columns(
     record_path: Path,
 ) -> None:
     with open_record(record_path) as reader:
         assert reader.attribute_specs("StorageUnit") == {}
-
-
-def test_an_undeclared_type_raises_from_static_columns(record_path: Path) -> None:
-    with open_record(record_path) as reader, pytest.raises(ComponentNotFoundError):
-        reader.static_columns("StorageUnit")
+        with pytest.raises(ComponentNotFoundError):
+            reader.static_columns("StorageUnit")

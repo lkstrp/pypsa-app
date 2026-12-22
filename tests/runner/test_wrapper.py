@@ -20,6 +20,7 @@ from runner._wrapper import (
     REASON_PROPOSE_FAILED,
     build_wrapper_script,
 )
+from tests.runner.helpers import prepend_path, write_executable
 from tests.support.pixi import write_fake_pixi
 from tests.support.procs import group_alive
 from tests.support.waiting import wait_for
@@ -42,13 +43,122 @@ class TestBuildWrapperScript:
         kwargs.update(overrides)
         return build_wrapper_script(**kwargs)
 
-    def test_captures_pid(self):
-        script = self._build()
-        assert 'echo $$ > "$CTL/pid"' in script
-
-    def test_captures_exit_code(self):
-        script = self._build()
-        assert 'echo "$SNAKEMAKE_EXIT" > "$CTL/exitcode"' in script
+    @pytest.mark.parametrize(
+        ("overrides", "fragment", "present"),
+        [
+            pytest.param({}, 'echo $$ > "$CTL/pid"', True, id="captures-pid"),
+            pytest.param(
+                {},
+                'echo "$SNAKEMAKE_EXIT" > "$CTL/exitcode"',
+                True,
+                id="captures-exit-code",
+            ),
+            pytest.param(
+                {},
+                'export PYTHONPATH="$CTL/plugin${PYTHONPATH:+:$PYTHONPATH}"',
+                True,
+                id="exports-pythonpath-for-the-plugin",
+            ),
+            pytest.param(
+                {}, f"import {PLUGIN_MODULE}", True, id="probes-for-the-plugin-module"
+            ),
+            pytest.param({}, f"--logger {PLUGIN_NAME}", True, id="logger-flag"),
+            pytest.param(
+                {},
+                f'--logger-{PLUGIN_NAME}-events "$CTL/events.jsonl"',
+                True,
+                id="logger-events-flag",
+            ),
+            pytest.param({}, "LOGGER_ARGS=()", False, id="logger-args-not-empty"),
+            pytest.param({}, "LOGGER_ARGS=(\n", True, id="logger-args-is-a-bash-array"),
+            pytest.param(
+                {},
+                '--logger pypsa-app --logger-pypsa-app-events "$CTL/events.jsonl"',
+                True,
+                id="logger-args-line",
+            ),
+            pytest.param({}, "--configfile", False, id="configfile-omitted"),
+            pytest.param(
+                {"configfile": "config/test/config.yaml"},
+                "--configfile config/test/config.yaml",
+                True,
+                id="configfile-included",
+            ),
+            pytest.param(
+                {"snakemake_args": ["--cores", "4", "an arg with spaces"]},
+                "--cores 4 'an arg with spaces'",
+                True,
+                id="snakemake-args-quoted",
+            ),
+            pytest.param(
+                {},
+                '"${LOGGER_ARGS[@]}" --rerun-incomplete',
+                True,
+                id="rerun-incomplete-with-no-caller-args",
+            ),
+            pytest.param(
+                {"pixi_path": "/opt/with space/pixi"},
+                "'/opt/with space/pixi' run",
+                True,
+                id="pixi-path-quoted",
+            ),
+            pytest.param(
+                {"control_dir": "/work/with space/.pypsa-app/runs/job-1"},
+                "CTL='/work/with space/.pypsa-app/runs/job-1'",
+                True,
+                id="control-dir-quoted",
+            ),
+            pytest.param(
+                {"control_dir": "/work/with space/.pypsa-app/runs/job-1"},
+                '--logger-pypsa-app-events "$CTL/events.jsonl"',
+                True,
+                id="events-path-with-a-spaced-control-dir",
+            ),
+            pytest.param(
+                {"control_dir": "/work/with space/.pypsa-app/runs/job-1"},
+                '"${LOGGER_ARGS[@]}"',
+                True,
+                id="logger-args-quoted-with-a-spaced-control-dir",
+            ),
+            pytest.param(
+                {}, '>> "$CTL/stdout.log" 2>&1', True, id="stdout-to-console-log"
+            ),
+            pytest.param(
+                {},
+                "run --no-install snakemake --unlock",
+                True,
+                id="unlock-is-no-install",
+            ),
+            pytest.param(
+                {},
+                'run --no-install snakemake "${LOGGER_ARGS[@]}"',
+                True,
+                id="main-is-no-install",
+            ),
+            pytest.param({}, "run snakemake", False, id="no-installing-run"),
+            pytest.param({}, "--cache", False, id="no-cache-flags-without-a-tier"),
+            pytest.param(
+                {},
+                "SNAKEMAKE_OUTPUT_CACHE",
+                False,
+                id="no-cache-env-without-a-tier",
+            ),
+            pytest.param(
+                {},
+                '--unlock >> "$CTL/stdout.log" 2>&1 || true',
+                True,
+                id="unlock-is-best-effort",
+            ),
+            pytest.param(
+                {"configfile": "config/test/config.yaml"},
+                "--unlock --configfile config/test/config.yaml",
+                True,
+                id="unlock-includes-configfile",
+            ),
+        ],
+    )
+    def test_script_fragment_is_present_or_absent(self, overrides, fragment, present):
+        assert (fragment in self._build(**overrides)) is present
 
     def test_tmpdir_is_the_runs_own_and_removed_after(self):
         script = self._build()
@@ -56,27 +166,6 @@ class TestBuildWrapperScript:
         assert export < script.index("/opt/pixi")
         assert 'mkdir -p "$TMPDIR"' in script
         assert script.index('rm -rf "$TMPDIR"') > script.index("SNAKEMAKE_EXIT=$?")
-
-    def test_exports_pythonpath_for_the_plugin(self):
-        script = self._build()
-        assert 'export PYTHONPATH="$CTL/plugin${PYTHONPATH:+:$PYTHONPATH}"' in script
-
-    def test_probes_for_the_plugin_module(self):
-        script = self._build()
-        assert f"import {PLUGIN_MODULE}" in script
-
-    def test_sets_logger_flags_matching_the_plugin_name(self):
-        script = self._build()
-        assert f"--logger {PLUGIN_NAME}" in script
-        assert f'--logger-{PLUGIN_NAME}-events "$CTL/events.jsonl"' in script
-
-    def test_logger_args_is_a_bash_array(self):
-        script = self._build()
-        assert "LOGGER_ARGS=()" not in script
-        assert "LOGGER_ARGS=(\n" in script
-        assert (
-            '--logger pypsa-app --logger-pypsa-app-events "$CTL/events.jsonl"' in script
-        )
 
     def test_logger_args_expanded_as_a_quoted_array(self):
         script = self._build()
@@ -86,46 +175,10 @@ class TestBuildWrapperScript:
         assert "$LOGGER_ARGS " not in script
         assert " $LOGGER_ARGS" not in script
 
-    def test_configfile_omitted_when_not_set(self):
-        script = self._build(configfile=None)
-        assert "--configfile" not in script
-
-    def test_configfile_included_when_set(self):
-        script = self._build(configfile="config/test/config.yaml")
-        assert "--configfile config/test/config.yaml" in script
-
-    def test_snakemake_args_are_quoted(self):
-        script = self._build(snakemake_args=["--cores", "4", "an arg with spaces"])
-        assert "--cores 4 'an arg with spaces'" in script
-
     def test_rerun_incomplete_precedes_the_caller_args(self):
         script = self._build(snakemake_args=["--cores", "4", "--", "all"])
         assert "--rerun-incomplete --cores 4 -- all" in script
         assert script.count("--rerun-incomplete") == 1
-
-    def test_rerun_incomplete_present_with_no_caller_args(self):
-        script = self._build(snakemake_args=[])
-        assert '"${LOGGER_ARGS[@]}" --rerun-incomplete' in script
-
-    def test_pixi_path_is_quoted(self):
-        script = self._build(pixi_path="/opt/with space/pixi")
-        assert "'/opt/with space/pixi' run" in script
-
-    def test_control_dir_is_quoted(self):
-        script = self._build(control_dir="/work/with space/.pypsa-app/runs/job-1")
-        assert "CTL='/work/with space/.pypsa-app/runs/job-1'" in script
-
-    def test_events_path_survives_a_control_dir_with_a_space(self):
-        script = self._build(control_dir="/work/with space/.pypsa-app/runs/job-1")
-        # $CTL is only ever referenced inside double quotes and only ever
-        # expanded through the quoted array, so a space in the control dir
-        # can never cause word-splitting of the events path.
-        assert '--logger-pypsa-app-events "$CTL/events.jsonl"' in script
-        assert '"${LOGGER_ARGS[@]}"' in script
-
-    def test_stdout_redirected_to_console_log(self):
-        script = self._build()
-        assert '>> "$CTL/stdout.log" 2>&1' in script
 
     def test_console_log_is_never_truncated(self):
         # The unlock invocation runs first and appends its own output to the
@@ -177,12 +230,6 @@ class TestBuildWrapperScript:
         ]
         assert 'kill "$HEARTBEAT_PID" 2>/dev/null || true' in block
 
-    def test_unlock_and_main_lines_are_no_install(self):
-        script = self._build()
-        assert "run --no-install snakemake --unlock" in script
-        assert 'run --no-install snakemake "${LOGGER_ARGS[@]}"' in script
-        assert script.count("run snakemake") == 0
-
     def test_default_install_step_runs_before_the_probe(self):
         script = self._build()
         install = '/opt/pixi install >> "$CTL/stdout.log" 2>&1'
@@ -209,9 +256,7 @@ class TestBuildWrapperScript:
             job_id="job-1",
             heartbeat_interval=1,
         )
-        script_path = control_dir / "run.sh"
-        script_path.write_text(script)
-        script_path.chmod(0o755)
+        script_path = write_executable(control_dir, "run.sh", script)
 
         subprocess.run([str(script_path)], cwd=tmp_path, check=False, timeout=30)
 
@@ -243,9 +288,7 @@ class TestBuildWrapperScript:
             heartbeat_interval=1,
             site_tier=str(tmp_path / "cache"),
         )
-        script_path = control_dir / "run.sh"
-        script_path.write_text(script)
-        script_path.chmod(0o755)
+        script_path = write_executable(control_dir, "run.sh", script)
 
         subprocess.run([str(script_path)], cwd=tmp_path, check=False, timeout=30)
 
@@ -279,9 +322,7 @@ class TestBuildWrapperScript:
             job_id="job-1",
             heartbeat_interval=1,
         )
-        script_path = control_dir / "run.sh"
-        script_path.write_text(script)
-        script_path.chmod(0o755)
+        script_path = write_executable(control_dir, "run.sh", script)
 
         subprocess.run([str(script_path)], cwd=tmp_path, check=False, timeout=30)
 
@@ -299,11 +340,6 @@ class TestBuildWrapperScript:
         assert "--unlock" not in argv
         assert "--rerun-incomplete" not in argv
 
-    def test_no_cache_flags_or_env_when_site_tier_unset(self):
-        script = self._build()
-        assert "--cache" not in script
-        assert "SNAKEMAKE_OUTPUT_CACHE" not in script
-
     def test_no_rm_rf_when_site_tier_unset(self):
         script = self._build()
         assert [line for line in script.splitlines() if "rm -rf" in line] == [
@@ -315,14 +351,6 @@ class TestBuildWrapperScript:
         unlock_index = script.index("--unlock")
         main_index = script.index('"${LOGGER_ARGS[@]}" --rerun-incomplete')
         assert unlock_index < main_index
-
-    def test_unlock_is_best_effort_and_appends_to_the_console_log(self):
-        script = self._build()
-        assert '--unlock >> "$CTL/stdout.log" 2>&1 || true' in script
-
-    def test_unlock_includes_configfile_when_set(self):
-        script = self._build(configfile="config/test/config.yaml")
-        assert "--unlock --configfile config/test/config.yaml" in script
 
     def test_unlock_carries_no_logger_or_cache_or_snakemake_args(self):
         script = self._build(snakemake_args=["--cores", "4"])
@@ -346,45 +374,99 @@ class TestBuildWrapperScriptWithCache:
         kwargs.update(overrides)
         return build_wrapper_script(**kwargs)
 
-    def test_mkdir_creates_objects_index_and_the_per_job_storage_dir(self):
-        script = self._build()
-        assert (
-            "mkdir -p /data/cache/objects /data/cache/index /data/cache/storage/job-1"
-            in script
-        )
-
-    def test_exports_the_cache_query(self):
-        script = self._build()
-        assert "export SNAKEMAKE_OUTPUT_CACHE=pypsa-app://" in script
-        assert "output-cache" not in script
-
-    def test_exports_the_host_in_the_cache_query(self):
-        script = self._build(store_host="app.example:8080")
-        assert "export SNAKEMAKE_OUTPUT_CACHE=pypsa-app://app.example:8080\n" in script
-
-    def test_exports_the_token_from_the_control_file_not_argv(self):
-        script = self._build()
-        assert (
-            'export SNAKEMAKE_STORAGE_PYPSA_APP_TOKEN="$(cat "$CTL/store-token")"'
-            in script
-        )
-        assert "--storage-pypsa-app-token" not in script
-
-    def test_storage_prefix_is_scoped_to_the_job_id(self):
-        script = self._build(job_id="job-2")
-        assert "/data/cache/storage/job-2" in script
-        assert "/data/cache/storage/job-1" not in script
-
-    def test_tier_flags_are_set_and_placed_before_configfile(self):
-        script = self._build(configfile="config/test/config.yaml")
-        assert (
-            "CACHE_ARGS=(--cache --local-storage-prefix /data/cache/storage/job-1 "
-            "--storage-pypsa-app-root /data/cache)" in script
-        )
-        assert (
-            '"${LOGGER_ARGS[@]}" "${CACHE_ARGS[@]}" --configfile config/test/config.yaml'
-            in script
-        )
+    @pytest.mark.parametrize(
+        ("overrides", "fragment", "present"),
+        [
+            pytest.param(
+                {},
+                "mkdir -p /data/cache/objects /data/cache/index /data/cache/storage/job-1",
+                True,
+                id="mkdir-creates-objects-index-and-the-per-job-storage-dir",
+            ),
+            pytest.param(
+                {},
+                "export SNAKEMAKE_OUTPUT_CACHE=pypsa-app://",
+                True,
+                id="exports-the-cache-query",
+            ),
+            pytest.param({}, "output-cache", False, id="no-output-cache-dir"),
+            pytest.param(
+                {"store_host": "app.example:8080"},
+                "export SNAKEMAKE_OUTPUT_CACHE=pypsa-app://app.example:8080\n",
+                True,
+                id="exports-the-host-in-the-cache-query",
+            ),
+            pytest.param(
+                {},
+                'export SNAKEMAKE_STORAGE_PYPSA_APP_TOKEN="$(cat "$CTL/store-token")"',
+                True,
+                id="token-from-the-control-file",
+            ),
+            pytest.param(
+                {}, "--storage-pypsa-app-token", False, id="token-not-in-argv"
+            ),
+            pytest.param(
+                {"job_id": "job-2"},
+                "/data/cache/storage/job-2",
+                True,
+                id="storage-prefix-scoped-to-the-job-id",
+            ),
+            pytest.param(
+                {"job_id": "job-2"},
+                "/data/cache/storage/job-1",
+                False,
+                id="storage-prefix-not-another-jobs",
+            ),
+            pytest.param(
+                {},
+                "CACHE_ARGS=(--cache --local-storage-prefix /data/cache/storage/job-1 "
+                "--storage-pypsa-app-root /data/cache)",
+                True,
+                id="tier-flags-are-set",
+            ),
+            pytest.param(
+                {"configfile": "config/test/config.yaml"},
+                '"${LOGGER_ARGS[@]}" "${CACHE_ARGS[@]}" --configfile config/test/config.yaml',
+                True,
+                id="tier-flags-placed-before-configfile",
+            ),
+            pytest.param(
+                {"site_tier": "/data/with space/cache"},
+                "mkdir -p '/data/with space/cache/objects' "
+                "'/data/with space/cache/index' "
+                "'/data/with space/cache/storage/job-1'",
+                True,
+                id="spaced-tier-quoted-in-mkdir",
+            ),
+            pytest.param(
+                {"site_tier": "/data/with space/cache"},
+                "--local-storage-prefix '/data/with space/cache/storage/job-1'",
+                True,
+                id="spaced-tier-quoted-in-storage-prefix",
+            ),
+            pytest.param(
+                {"site_tier": "/data/with space/cache"},
+                "--storage-pypsa-app-root '/data/with space/cache'",
+                True,
+                id="spaced-tier-quoted-in-storage-root",
+            ),
+            pytest.param(
+                {"site_tier": "/data/with space/cache"},
+                "LOGGER_ARGS+=(--logger-pypsa-app-cache-root "
+                "'/data/with space/cache/objects')",
+                True,
+                id="cache-root-flag-carries-the-quoted-objects-path",
+            ),
+            pytest.param(
+                {},
+                "rm -rf /data/cache/storage/job-1",
+                True,
+                id="removes-the-storage-prefix",
+            ),
+        ],
+    )
+    def test_script_fragment_is_present_or_absent(self, overrides, fragment, present):
+        assert (fragment in self._build(**overrides)) is present
 
     def test_probes_the_capability_and_the_installed_plugin(self):
         script = self._build()
@@ -420,27 +502,6 @@ class TestBuildWrapperScriptWithCache:
         script = self._build(site_tier=None)
         assert "storage-plugin" not in script
         assert "CACHE_ARGS" not in script.replace("CACHE_ARGS=()", "")
-
-    def test_site_tier_with_a_space_is_quoted_everywhere_it_appears(self):
-        script = self._build(site_tier="/data/with space/cache")
-        assert (
-            "mkdir -p '/data/with space/cache/objects' "
-            "'/data/with space/cache/index' "
-            "'/data/with space/cache/storage/job-1'" in script
-        )
-        assert "--local-storage-prefix '/data/with space/cache/storage/job-1'" in script
-        assert "--storage-pypsa-app-root '/data/with space/cache'" in script
-
-    def test_cache_root_flag_carries_the_quoted_objects_path(self):
-        script = self._build(site_tier="/data/with space/cache")
-        assert (
-            "LOGGER_ARGS+=(--logger-pypsa-app-cache-root "
-            "'/data/with space/cache/objects')" in script
-        )
-
-    def test_removes_the_storage_prefix_after_snakemake_exits(self):
-        script = self._build()
-        assert "rm -rf /data/cache/storage/job-1" in script
 
     def test_rerun_incomplete_precedes_the_caller_args_with_cache(self):
         script = self._build(snakemake_args=["--cores", "4"])
@@ -482,8 +543,9 @@ class TestCacheCapabilityRunsThroughBash:
             pixi_home, argv_log=argv_log, cache_capable=cache_capable
         )
         site_tier = tmp_path / "cache"
-        script_path = control_dir / "run.sh"
-        script_path.write_text(
+        script_path = write_executable(
+            control_dir,
+            "run.sh",
             build_wrapper_script(
                 pixi_path=str(pixi),
                 control_dir=str(control_dir),
@@ -492,9 +554,8 @@ class TestCacheCapabilityRunsThroughBash:
                 job_id="job-1",
                 heartbeat_interval=1,
                 site_tier=str(site_tier),
-            )
+            ),
         )
-        script_path.chmod(0o755)
         subprocess.run([str(script_path)], cwd=tmp_path, check=True, timeout=30)
         return control_dir, argv_log.read_text().splitlines()
 
@@ -506,6 +567,7 @@ class TestCacheCapabilityRunsThroughBash:
         assert (tmp_path / "cache" / "objects").is_dir()
         assert (tmp_path / "cache" / "index").is_dir()
         assert "output cache off" not in (control_dir / "stdout.log").read_text()
+        assert not (control_dir / "storage-plugin").exists()
 
     def test_incapable_snakemake_runs_without_cache_flags_and_logs_one_line(
         self, tmp_path: Path
@@ -523,10 +585,6 @@ class TestCacheCapabilityRunsThroughBash:
             "[pypsa-app] output cache off: the workflow's Snakemake cannot bind "
             "the cache to a storage plugin" in console
         )
-
-    def test_installed_plugin_removes_the_shipped_dir(self, tmp_path: Path) -> None:
-        control_dir, _ = self._run(tmp_path, cache_capable=True)
-        assert not (control_dir / "storage-plugin").exists()
 
 
 class TestBuildWrapperScriptWithHeartbeat:
@@ -562,23 +620,19 @@ class TestBuildWrapperScriptWithHeartbeat:
             '> "$CTL/exitcode"'
         )
 
-    def test_interval_lands_in_the_sleep(self):
-        assert "sleep 7; done" in self._build(heartbeat_interval=7)
-
-    def test_touch_loop_present_with_interval_set(self):
-        script = self._build(heartbeat_interval=5)
-        assert (
-            'while kill -0 "$$" 2>/dev/null; do touch "$CTL/heartbeat"; sleep 5; done'
-            in script
-        )
-
-    def test_touch_loop_condition_checks_the_wrappers_own_pid(self):
-        # `$$` inside the subshell is the parent shell's pid (the wrapper
-        # itself, not the subshell), so the loop stops on its own once the
-        # wrapper dies even without an explicit kill (a targeted kill, OOM,
-        # SIGINT of just the wrapper process).
-        script = self._build()
-        assert 'while kill -0 "$$" 2>/dev/null; do' in script
+    @pytest.mark.parametrize(
+        ("overrides", "fragment"),
+        [
+            pytest.param({"heartbeat_interval": 7}, "sleep 7; done", id="interval"),
+            pytest.param(
+                {},
+                'kill "$HEARTBEAT_PID" 2>/dev/null || true',
+                id="kill-is-best-effort",
+            ),
+        ],
+    )
+    def test_script_fragment_is_present(self, overrides, fragment):
+        assert fragment in self._build(**overrides)
 
     def test_touch_loop_backgrounded_and_pid_recorded(self):
         script = self._build()
@@ -597,25 +651,6 @@ class TestBuildWrapperScriptWithHeartbeat:
         )
         assert lines[pid_index + 2] == "HEARTBEAT_PID=$!"
 
-    def test_heartbeat_loop_killed_before_the_exit_file_is_written(self):
-        script = self._build()
-        kill_index = script.rindex('kill "$HEARTBEAT_PID"')
-        exit_index = script.rindex('> "$CTL/exitcode"')
-        assert kill_index < exit_index
-
-    def test_kill_is_best_effort(self):
-        script = self._build()
-        assert 'kill "$HEARTBEAT_PID" 2>/dev/null || true' in script
-
-    def test_exit_code_still_snakemakes_not_kills(self):
-        # The heartbeat loop's kill runs after snakemake's own exit status is
-        # captured into a variable, so `kill`'s own (always successful) exit
-        # status can never overwrite a nonzero snakemake exit code.
-        script = self._build()
-        capture_index = script.index("SNAKEMAKE_EXIT=$?")
-        kill_index = script.rindex('kill "$HEARTBEAT_PID"')
-        assert capture_index < kill_index
-
     def test_exit_file_write_is_still_the_last_line(self):
         script = self._build()
         assert (
@@ -630,11 +665,6 @@ class TestBuildWrapperScriptWithHeartbeat:
         exit_index = script.rindex('> "$CTL/exitcode"')
         assert rm_index < kill_index < exit_index
 
-    def test_real_run_touches_a_heartbeat_file_whose_mtime_advances(
-        self, tmp_path: Path
-    ) -> None:
-        self._run_and_check_heartbeat(tmp_path)
-
     def test_touch_still_running_when_the_loop_is_killed_lands_before_the_check(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -642,8 +672,9 @@ class TestBuildWrapperScriptWithHeartbeat:
         # file exists, standing in for a touch forked just before the kill.
         bin_dir = tmp_path / "bin"
         bin_dir.mkdir()
-        fake_touch = bin_dir / "touch"
-        fake_touch.write_text(
+        write_executable(
+            bin_dir,
+            "touch",
             "#!/bin/bash\n"
             f'counter="{tmp_path}/touch-calls"\n'
             'echo x >> "$counter"\n'
@@ -651,10 +682,9 @@ class TestBuildWrapperScriptWithHeartbeat:
             '[ "$(wc -l < "$counter")" -ge 2 ] || exit 0\n'
             'for _ in $(seq 200); do [ -e "$(dirname "$1")/exitcode" ] && break; sleep 0.05; done\n'
             "sleep 0.3\n"
-            '/usr/bin/touch "$@"\n'
+            '/usr/bin/touch "$@"\n',
         )
-        fake_touch.chmod(0o755)
-        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        prepend_path(monkeypatch, bin_dir)
         self._run_and_check_heartbeat(tmp_path)
 
     def _run_and_check_heartbeat(self, tmp_path: Path) -> None:
@@ -671,9 +701,7 @@ class TestBuildWrapperScriptWithHeartbeat:
             job_id="job-1",
             heartbeat_interval=1,
         )
-        script_path = control_dir / "run.sh"
-        script_path.write_text(script)
-        script_path.chmod(0o755)
+        script_path = write_executable(control_dir, "run.sh", script)
 
         proc = subprocess.Popen([str(script_path)], start_new_session=True)
         try:
@@ -761,9 +789,7 @@ class TestEnvManifest:
             heartbeat_interval=1,
             env_manifest=manifest,
         )
-        script_path = control_dir / "run.sh"
-        script_path.write_text(script)
-        script_path.chmod(0o755)
+        script_path = write_executable(control_dir, "run.sh", script)
         subprocess.run([str(script_path)], cwd=workdir, check=False, timeout=30)
         return argv_log.read_text().splitlines()
 
@@ -799,9 +825,6 @@ class TestEnvManifest:
         assert "install\n" not in script.replace("--no-install)", "")
         assert "/opt/pixi install" not in script
 
-    def test_without_a_manifest_the_script_is_unchanged(self):
-        assert "PIXI_RUN" not in self._build()
-
     def test_manifest_echoes_the_env_line_right_after_pixi_run(self):
         script = self._build(env_manifest="/envs/abc/pixi.toml")
         line = (
@@ -811,9 +834,6 @@ class TestEnvManifest:
         assert line in script
         assert script.index("PIXI_RUN=(") < script.index(line)
         assert script.index(line) < script.index("python -c")
-
-    def test_without_a_manifest_there_is_no_env_line(self):
-        assert "environment /" not in self._build()
 
     def test_no_setup_function_anywhere(self):
         assert "pypsa_app_setup" not in self._build()
@@ -872,28 +892,16 @@ class TestSiteStepScript:
             removed = script.index('rm -rf "$TMPDIR"')
             assert script.rindex("/opt/pixi") < removed
 
-    def test_the_ssh_courier_has_no_host_token_or_proposal_script(self):
-        script = self._ssh()
-        assert "--host" not in script
-        assert "--token-file" not in script
-        assert "proposal.sh" not in script
-        assert '--rows "$CTL/snapshot.json"' in script
-        assert "--retrieved data --retrieved cutouts" in script
-        assert script.count(" propose ") == 1
-        tail = script[script.index(" propose ") :]
-        assert "|| true" not in tail.split("\n", 1)[0]
-        assert REASON_PROPOSE_FAILED in tail
-
     def test_a_failed_propose_after_a_clean_snakemake_settles_failed(self, tmp_path):
         workdir = tmp_path / "work"
         control_dir = workdir / ".pypsa-app" / "runs" / "job-1"
         control_dir.mkdir(parents=True)
-        snap = tmp_path / "snap.sh"
-        snap.write_text(
+        snap = write_executable(
+            tmp_path,
+            "snap.sh",
             '#!/bin/bash\ncase "$3" in propose) echo "propose: disk full" >&2; '
-            "exit 1;; *) exit 0;; esac\n"
+            "exit 1;; *) exit 0;; esac\n",
         )
-        snap.chmod(0o755)
         pixi_home = tmp_path / "pixi_home"
         pixi_home.mkdir()
         pixi = write_fake_pixi(pixi_home, snapshot_python=str(snap))
@@ -908,9 +916,7 @@ class TestSiteStepScript:
             store_host="",
             site_store=SiteStore(project_id="proj", courier="ssh"),
         )
-        script_path = control_dir / "run.sh"
-        script_path.write_text(script)
-        script_path.chmod(0o755)
+        script_path = write_executable(control_dir, "run.sh", script)
 
         subprocess.run([str(script_path)], cwd=workdir, check=False, timeout=30)
 

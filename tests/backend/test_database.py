@@ -53,13 +53,8 @@ async def test_database_probe_reports_the_error_text(
 
 
 @pytest.mark.usefixtures("_isolated_database")
-def test_sqlite_connections_enforce_foreign_keys() -> None:
-    with database.get_engine().connect() as conn:
-        assert conn.execute(text("PRAGMA foreign_keys")).scalar() == 1
-
-
-@pytest.mark.usefixtures("_isolated_database")
 def test_a_member_of_a_missing_project_is_rejected() -> None:
+    """Foreign keys are enforced on SQLite connections."""
     from pypsa_app.backend.models import Base
 
     Base.metadata.create_all(database.get_engine())

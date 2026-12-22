@@ -4,12 +4,12 @@ import type {
   HeatmapSeriesOption,
   PiecewiseVisualMapComponentOption,
 } from "echarts"
-import type { ChartTheme } from "@/lib/registry/chart-tokens"
+import type { ChartStyle } from "@/lib/chart-style"
 import { clampHeight, GRID_LEFT, GRID_RIGHT, type CartesianAxis } from "./axes"
 import { CHANGE, memberIds, NETWORK, type CompareKnobs } from "./compare"
 import { nameLabel, quantityLabel } from "./labels"
 import { columnIndex, distinct, finite, label, VALUE } from "./series"
-import { applyTheme, categoryAxisChrome, FONT, INK, ramp, textStyle } from "./theme"
+import { applyTheme, categoryAxisChrome, ramp, textStyle } from "./theme"
 import { changeLine, escapeHtml, formatValue, itemTooltip } from "./tooltip"
 import type { Compiled, CompileOptions, TablePayload } from "./types"
 
@@ -68,8 +68,10 @@ export function rampAt(colors: string[], score: number): string {
 }
 
 /** Whichever of the theme's text colours (ink, surface) reads better on `fill`. */
-export function textOn(fill: string, theme: ChartTheme): string {
-  return contrast(fill, theme.ink) >= contrast(fill, theme.surface) ? theme.ink : theme.surface
+export function textOn(fill: string, style: ChartStyle): string {
+  return contrast(fill, style.colors.ink) >= contrast(fill, style.colors.surface)
+    ? style.colors.ink
+    : style.colors.surface
 }
 
 export function compileCompareScorecard(
@@ -79,7 +81,7 @@ export function compileCompareScorecard(
 ): Compiled {
   const { data } = payload
   const { palette } = options
-  const theme = palette.theme
+  const { style } = palette
   const members = memberIds(payload)
   const indicators = distinct(data, "indicator")
   const at = (name: string) => columnIndex(data, name)
@@ -113,7 +115,7 @@ export function compileCompareScorecard(
   const valueOf = (member: string, indicator: string) =>
     [...scored, ...unscored].find((c) => c.member === member && c.indicator === indicator)?.value
   // The ramp's high end is the good side.
-  const colors = [...ramp(theme, true)].reverse()
+  const colors = [...ramp(style, true)].reverse()
   const heat = (cells: Cell[], fill?: string): HeatmapSeriesOption => ({
     type: "heatmap",
     data: cells.map((cell) => ({
@@ -124,12 +126,12 @@ export function compileCompareScorecard(
         cell.value,
       ],
       ...(fill && { itemStyle: { color: fill } }),
-      label: { color: textOn(fill ?? rampAt(colors, cell.score), theme) },
+      label: { color: textOn(fill ?? rampAt(colors, cell.score), style) },
     })),
-    itemStyle: { borderColor: theme.surface, borderWidth: INK.seam },
+    itemStyle: { borderColor: style.colors.surface, borderWidth: style.ink.seam },
     label: {
       show: true,
-      ...textStyle(theme, FONT.text, theme.ink),
+      ...textStyle(style, style.font.text, style.colors.ink),
       fontWeight: "normal",
       formatter: quantityLabel<{ dataIndex: number }>(
         (p) => cells[p.dataIndex].unit,
@@ -138,7 +140,7 @@ export function compileCompareScorecard(
     },
     emphasis: { focus: "self" },
   })
-  const series = [heat(scored), ...(unscored.length ? [heat(unscored, theme.pale)] : [])]
+  const series = [heat(scored), ...(unscored.length ? [heat(unscored, style.colors.pale)] : [])]
   const cellsOf = [scored, unscored]
   const gridLeft = GRID_LEFT + Math.max(0, ...indicators.map((name) => name.length)) * GLYPH_PX + 8
   const visualMap: ContinuousVisualMapComponentOption = {
@@ -157,7 +159,7 @@ export function compileCompareScorecard(
     textGap: BAR_GAP_PX,
     inRange: { color: colors },
     controller: { inRange: { color: colors } },
-    textStyle: textStyle(theme, FONT.text, theme.muted),
+    textStyle: textStyle(style, style.font.text, style.colors.muted),
   }
   // ECharts refuses a heatmap series no visual map covers, so unscored cells get a hidden one.
   const mutedMap: PiecewiseVisualMapComponentOption = {
@@ -166,9 +168,9 @@ export function compileCompareScorecard(
     dimension: 2,
     seriesIndex: 1,
     pieces: [{ min: -CLAMP, max: CLAMP }],
-    inRange: { color: [theme.pale] },
+    inRange: { color: [style.colors.pale] },
   }
-  const chrome = categoryAxisChrome(theme)
+  const chrome = categoryAxisChrome(style)
   const xAxis: CartesianAxis = {
     type: "category",
     data: members,
@@ -202,13 +204,13 @@ export function compileCompareScorecard(
         const base = reference === null ? undefined : valueOf(reference, cell.indicator)
         if (reference === null || cell.member === reference || base === undefined) return line
         return `${line}<br>${changeLine(cell.value - base, cell.change, cell.unit, palette.nameFor(reference, NETWORK))}`
-      }, theme),
+      }, style),
       xAxis,
       yAxis,
       visualMap: unscored.length ? [visualMap, mutedMap] : visualMap,
       series,
     },
-    theme,
+    style,
   )
   return {
     option,

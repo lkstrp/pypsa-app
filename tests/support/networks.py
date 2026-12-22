@@ -20,6 +20,7 @@ from sqlalchemy import select, update
 
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.models import NetworkSourceVerdict, Project, Run, User
+from pypsa_app.backend.services.networks.verdicts import set_verdict
 from pypsa_app.backend.workdir import uploads as workdir_uploads
 from pypsa_app.backend.workdir.networks import conversion_staging_root
 from pypsa_app.backend.workdir.paths import project_dir
@@ -399,6 +400,17 @@ def add_record_network(project: Project, rel: str, network: pypsa.Network) -> st
     dest.parent.mkdir(parents=True, exist_ok=True)
     write_network_record(network, dest)
     return rel
+
+
+def record_verdict(
+    db: Session, project: Project, root: Path, rel: str, **fields: object
+) -> None:
+    """Record a verdict for the file at ``rel`` under ``root`` as it stands on disk."""
+    stat = (root / rel).stat()
+    verdict = NetworkSourceVerdict(
+        size=stat.st_size, mtime_ns=stat.st_mtime_ns, **fields
+    )
+    set_verdict(db, project, rel, verdict)
 
 
 def age_verdict(db: Session, project: Project, path: str) -> None:

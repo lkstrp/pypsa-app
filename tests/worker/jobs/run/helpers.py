@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
@@ -31,6 +31,11 @@ if TYPE_CHECKING:
     from runner._models import JobStatusResponse
 
 WORKFLOW_URL = "https://example.invalid/workflow.git"
+
+
+class RunWorld(NamedTuple):
+    project: Project
+    backend: ComputeBackendRow
 
 
 def _project(db: Session, **kwargs: object) -> Project:

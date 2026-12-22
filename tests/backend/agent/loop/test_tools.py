@@ -197,25 +197,98 @@ async def test_save_report_409_surfaces_current_and_emits_no_report_ref(
     assert "The report changed since you opened it." in summary
 
 
-async def test_run_config_yields_a_tool_result(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stub_service(
-        monkeypatch, turn_actions, "start_session_run", returns=_created("run-x")
-    )
+async def _run_config_turn(
+    monkeypatch: pytest.MonkeyPatch, args: dict, request=None
+) -> tuple[list, list[list[str]]]:
+    """Drive one turn whose model calls run_config with `args`, then answers."""
+    tools_on_retry: list[list[str]] = []
 
     async def stream_model(messages, info: AgentInfo):
         if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
-            yield {0: DeltaToolCall(name="run_config", json_args=args)}
+            yield {0: DeltaToolCall(name="run_config", json_args=json.dumps(args))}
         else:
-            yield "Dispatched."
+            tools_on_retry.append([t.name for t in info.function_tools])
+            yield "Done."
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request())
+    return await collect_events(request or _exec_request()), tools_on_retry
 
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        pytest.param(
+            {"configfile": "config.yaml"},
+            {
+                "configfile": "config.yaml",
+                "targets": None,
+                "snakemake_args": None,
+                "backend": None,
+            },
+            id="configfile-only",
+        ),
+        pytest.param(
+            {"configfile": "config.yaml", "backend": "zecm"},
+            {
+                "configfile": "config.yaml",
+                "targets": None,
+                "snakemake_args": None,
+                "backend": "zecm",
+            },
+            id="named-backend",
+        ),
+        pytest.param(
+            {"configfile": "config.yaml", "backend": "zecm", "targets": ["all"]},
+            {
+                "configfile": "config.yaml",
+                "targets": ["all"],
+                "snakemake_args": None,
+                "backend": "zecm",
+            },
+            id="named-backend-with-targets",
+        ),
+    ],
+)
+async def test_run_config_posts_the_route_kwargs_and_yields_a_tool_result(
+    monkeypatch: pytest.MonkeyPatch, args: dict, expected: dict
+) -> None:
+    route = stub_service(
+        monkeypatch, turn_actions, "start_session_run", returns=_created("run-x")
+    )
+
+    events, _ = await _run_config_turn(monkeypatch, args)
+
+    assert route.kwargs == expected
     assert of(events, ToolResult)
     assert len(of(events, MonitorsChanged)) == 1
+
+
+@pytest.mark.parametrize(
+    ("error", "args"),
+    [
+        pytest.param(
+            ForbiddenError("You don't have access to the requested backend"),
+            {"configfile": "config.yaml", "backend": "nope"},
+            id="backend-refused",
+        ),
+        pytest.param(
+            NotFoundError("workflow has no config/does-not-exist.yaml"),
+            {"configfile": "config/does-not-exist.yaml"},
+            id="unknown-configfile",
+        ),
+    ],
+)
+async def test_a_refused_run_config_is_an_error_result_without_a_halt(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, args: dict
+) -> None:
+    stub_service(monkeypatch, turn_actions, "start_session_run", raises=error)
+
+    events, tools_on_retry = await _run_config_turn(monkeypatch, args)
+
+    assert str(error) in of(events, ToolResult)[0].summary
+    assert not of(events, MonitorsChanged)
+    # A halted turn strips every tool from the model's next request.
+    assert "run_config" in tools_on_retry[0]
 
 
 async def test_cancel_run_result_carries_the_runs_resource(
@@ -241,105 +314,6 @@ async def test_cancel_run_result_carries_the_runs_resource(
     events = await collect_events(_exec_request())
 
     assert of(events, ToolResult)[0].touched == ["runs"]
-
-
-async def test_run_config_passes_the_route_kwargs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    route = stub_service(
-        monkeypatch, turn_actions, "start_session_run", returns=_created()
-    )
-
-    async def stream_model(messages, info: AgentInfo):
-        if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
-            yield {0: DeltaToolCall(name="run_config", json_args=args)}
-        else:
-            yield "Dispatched."
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(_exec_request())
-
-    assert route.called
-    assert route.kwargs == {
-        "configfile": "config.yaml",
-        "targets": None,
-        "snakemake_args": None,
-        "backend": None,
-    }
-
-
-async def test_run_config_posts_the_named_backend(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    route = stub_service(
-        monkeypatch, turn_actions, "start_session_run", returns=_created()
-    )
-
-    async def stream_model(messages, info: AgentInfo):
-        if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml", "backend": "zecm"})
-            yield {0: DeltaToolCall(name="run_config", json_args=args)}
-        else:
-            yield "Dispatched."
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(_exec_request())
-
-    assert route.kwargs["backend"] == "zecm"
-
-
-async def test_run_config_posts_the_named_backend_with_targets(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    route = stub_service(
-        monkeypatch, turn_actions, "start_session_run", returns=_created()
-    )
-
-    async def stream_model(messages, info: AgentInfo):
-        if len(messages) == 1:
-            args = json.dumps(
-                {"configfile": "config.yaml", "backend": "zecm", "targets": ["all"]}
-            )
-            yield {0: DeltaToolCall(name="run_config", json_args=args)}
-        else:
-            yield "Dispatched."
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(_exec_request())
-
-    assert route.kwargs["backend"] == "zecm"
-    assert route.kwargs["targets"] == ["all"]
-
-
-async def test_run_config_backend_refusal_is_an_error_result_without_a_halt(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    detail = "You don't have access to the requested backend"
-    stub_service(
-        monkeypatch,
-        turn_actions,
-        "start_session_run",
-        raises=ForbiddenError(detail),
-    )
-    tools_on_retry: list[list[str]] = []
-
-    async def stream_model(messages, info: AgentInfo):
-        if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml", "backend": "nope"})
-            yield {0: DeltaToolCall(name="run_config", json_args=args)}
-        else:
-            tools_on_retry.append([t.name for t in info.function_tools])
-            yield "That backend is not available."
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request())
-
-    result = of(events, ToolResult)[0]
-    assert detail in result.summary
-    assert not of(events, MonitorsChanged)
-    # A halted turn strips every tool from the model's next request.
-    assert "run_config" in tools_on_retry[0]
 
 
 async def test_run_config_available_without_exec_config(
@@ -374,30 +348,6 @@ async def test_run_config_available_without_exec_config(
 
     result = of(events, ToolResult)[0]
     assert str(RUN_ID) in result.summary
-
-
-async def test_run_config_unknown_configfile_surfaces_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stub_service(
-        monkeypatch,
-        turn_actions,
-        "start_session_run",
-        raises=NotFoundError("workflow has no config/does-not-exist.yaml"),
-    )
-
-    async def stream_model(messages, info: AgentInfo):
-        if len(messages) == 1:
-            args = json.dumps({"configfile": "config/does-not-exist.yaml"})
-            yield {0: DeltaToolCall(name="run_config", json_args=args)}
-        else:
-            yield "That config does not exist."
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request())
-
-    result = of(events, ToolResult)[0]
-    assert "does-not-exist" in result.summary
 
 
 async def test_submit_bundle_summary_names_the_run(

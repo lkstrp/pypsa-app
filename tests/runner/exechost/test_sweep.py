@@ -85,30 +85,26 @@ def test_dot_directories_are_never_workdirs(tmp_path: Path) -> None:
     assert cache.exists()
 
 
-def test_an_idle_tree_without_app_state_survives(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("result_file", "app_state"),
+    [("data/network.nc", False), ("network.nc", True)],
+    ids=["no-app-state", "no-runs"],
+)
+def test_an_idle_project_without_runs_survives(
+    tmp_path: Path, result_file: str, *, app_state: bool
+) -> None:
     settings, config = _setup(tmp_path)
     tree = tmp_path / "projects" / "user-project"
-    (tree / "data").mkdir(parents=True)
-    (tree / "data" / "network.nc").write_text("results")
+    (tree / result_file).parent.mkdir(parents=True)
+    (tree / result_file).write_text("results")
+    if app_state:
+        (tree / ".pypsa-app").mkdir()
+        (tree / ".pypsa-app" / "project.json").write_text("{}")
     _age(tree)
 
     result = sweep_host(settings, config, LATER)
 
     assert tree.exists()
-    assert result.workdirs_removed == 0
-
-
-def test_an_idle_project_with_app_state_but_no_runs_survives(tmp_path: Path) -> None:
-    settings, config = _setup(tmp_path)
-    project = tmp_path / "projects" / "hub-project"
-    (project / ".pypsa-app").mkdir(parents=True)
-    (project / ".pypsa-app" / "project.json").write_text("{}")
-    (project / "network.nc").write_text("results")
-    _age(project)
-
-    result = sweep_host(settings, config, LATER)
-
-    assert project.exists()
     assert result.workdirs_removed == 0
 
 

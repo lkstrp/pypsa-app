@@ -31,6 +31,33 @@ const VIEWPORTS = [
 ]
 const SCHEMES = ["light", "dark"] as const
 
+const REGIONS = path.join(__dirname, "..", "fixtures", "regions.geojson")
+const REGIONS_PATH = "inputs/regions.geojson"
+
+/** One callout of each kind and a table with a text column and two numeric ones. */
+const REPORT_BODY = [
+  "> [!NOTE]",
+  "> The fixture network is a small example system.",
+  "",
+  "> [!TIP]",
+  "> Compare scenarios from the command bar.",
+  "",
+  "> [!IMPORTANT]",
+  "> Capacities are nominal, before any expansion.",
+  "",
+  "> [!WARNING]",
+  "> Results are from an unsolved network.",
+  "",
+  "> [!CAUTION]",
+  "> Cost assumptions are placeholders.",
+  "",
+  "| Carrier | Capacity | Change |",
+  "| --- | ---: | ---: |",
+  "| Wind | 12 GW | -3 % |",
+  "| Solar | 8 GW | 15 % |",
+  "| Gas | 5 GW | -40 % |",
+].join("\n")
+
 const CHANGE_LINE = "Opened the report, run, map and network"
 
 const RUN_TIMEOUT_MS = 10 * 60_000
@@ -249,8 +276,35 @@ test("capture design reference screenshots", async ({ page, request }) => {
   const runId = await submitFixtureRun(request, projectId)
   expect(await waitForRunSettled(request, runId, RUN_TIMEOUT_MS)).toBe("COMPLETED")
 
+  // A geometry choropleth, so the map tab shows a legend card.
+  const upload = await request.post(`/api/v1/projects/${projectId}/workdir/files`, {
+    multipart: {
+      path: REGIONS_PATH,
+      file: {
+        name: "regions.geojson",
+        mimeType: "application/geo+json",
+        buffer: fs.readFileSync(REGIONS),
+      },
+    },
+  })
+  expect(upload.status(), await upload.text()).toBe(201)
   const map = await request.post("/api/v1/maps/", {
-    data: { project_id: projectId, name: `Design map ${suffix}` },
+    data: {
+      project_id: projectId,
+      name: `Design map ${suffix}`,
+      spec: {
+        version: 1,
+        layers: [
+          {
+            id: "regions",
+            type: "geometry",
+            name: "Regional demand",
+            source: { kind: "file", path: REGIONS_PATH },
+            params: { form: "choropleth", query: { value: "demand", unit: "MW" } },
+          },
+        ],
+      },
+    },
   })
   expect(map.status(), await map.text()).toBeLessThan(300)
   const { id: mapId } = (await map.json()) as { id: string }
@@ -263,7 +317,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
     data: {
       name: `Design report ${suffix}`,
       project_id: projectId,
-      markdown: `Installed capacity of the fixture network.\n\n${directive}`,
+      markdown: `Installed capacity of the fixture network.\n\n${REPORT_BODY}\n\n${directive}`,
     },
   })
   expect(report.status(), await report.text()).toBe(201)
@@ -359,6 +413,27 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await page.waitForLoadState("networkidle")
   await captureAll(page, "layout")
 
+  // Selecting the choropleth layer row in the Layers drawer shows its legend card expanded.
+  const layersToggle = page.getByRole("button", { name: "Layers", exact: true })
+  await layersToggle.click()
+  await page.getByRole("region", { name: "Layers" }).locator("li [role=button]").first().click()
+  await expect(page.getByRole("region", { name: "Legend card" })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Collapse legend" })).toBeVisible()
+  await captureAll(page, "map-legend")
+  await layersToggle.click()
+
+  await page.locator('[data-pill^="report:"]').click()
+  await expect(page.getByRole("table").first()).toBeVisible()
+  await captureAll(page, "report-content", async () => {
+    await page.getByRole("table").first().scrollIntoViewIfNeeded()
+  })
+
+  await page.locator('[data-pill^="network:"]').click()
+  await page.getByRole("tab", { name: "Tables", exact: true }).click()
+  await expect(page.getByRole("table").first()).toBeVisible()
+  await captureAll(page, "network-table")
+  await page.locator('[data-pill^="map:"]').click()
+
   await page.keyboard.press("ControlOrMeta+J")
   await expect(page.getByRole("separator", { name: "Show chat" })).toBeVisible()
   await captureAll(page, "chat-hidden")
@@ -369,6 +444,17 @@ test("capture design reference screenshots", async ({ page, request }) => {
   // The Overview loads behind a spinner that networkidle alone does not wait out.
   await expect(page.getByText("Duration", { exact: true }).first()).toBeVisible()
   await captureAll(page, "run")
+
+  // The Runs panel opens as a tab of the group and is closed again after the shot.
+  await page.getByRole("button", { name: "Type a command or search…" }).click()
+  await page.getByPlaceholder("Search commands…").fill("Open Runs")
+  await page.keyboard.press("Enter")
+  await expect(page.locator('[data-pill^="activity:"]')).toBeVisible()
+  await expect(page.getByRole("group", { name: "Filter by status" })).toBeVisible()
+  await captureAll(page, "run-list")
+  await page.locator('[data-pill^="activity:"]').click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Close", exact: true }).click()
+  await expect(page.locator('[data-pill^="activity:"]')).toHaveCount(0)
   await page.locator(`[data-pill^="report:"]`).click()
 
   // The report's inspector column, light and dark at 1280. Closed again so later captures stay as they were.

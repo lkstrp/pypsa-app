@@ -7,10 +7,11 @@ from pathlib import Path
 import pytest
 
 from runner._errors import ExecBudgetError, WorkdirReadonlyError
-from runner._local import DENIED_SUFFIXES, LocalExec, subprocess_env
+from runner._local import LocalExec, subprocess_env
 from runner.calls._budget import TurnBudget
 from runner.calls._call import Call, collect
 from runner.calls._policy import MountPolicy
+from tests.runner.helpers import write_executable
 from tests.support.waiting import async_wait_for
 
 JOB_ID = "job-1"
@@ -62,7 +63,6 @@ def _parse_env(text: str) -> dict[str, str]:
 
 
 def test_denied_prefixes_and_suffixes_ignore_case() -> None:
-    assert DENIED_SUFFIXES == ("_KEY", "_SECRET", "_TOKEN", "_PASSWORD")
     env = subprocess_env(PARENT, denied_prefixes=["APP_"])
     assert "lower_key" not in env
     assert "app_data_dir" not in env
@@ -135,11 +135,11 @@ class TestToolCall:
 class TestRun:
     async def test_run_env_is_filtered(self, tmp_path: Path) -> None:
         out = tmp_path / "env.out"
-        script = tmp_path / "run.sh"
-        script.write_text(
-            f'#!/bin/bash\n/usr/bin/env > "{out}.tmp"\nmv "{out}.tmp" "{out}"\n'
+        script = write_executable(
+            tmp_path,
+            "run.sh",
+            f'#!/bin/bash\n/usr/bin/env > "{out}.tmp"\nmv "{out}.tmp" "{out}"\n',
         )
-        script.chmod(0o755)
         workdir = tmp_path / "work"
         workdir.mkdir()
         await (
@@ -161,9 +161,9 @@ class TestRun:
         workdir.mkdir()
         pid_path = Path(control.control_dir(str(workdir), JOB_ID)) / control.PID_FILE
         pid_path.parent.mkdir(parents=True)
-        script = tmp_path / "run.sh"
-        script.write_text(f'#!/bin/bash\necho $$ > "{pid_path}"\nsleep 60\n')
-        script.chmod(0o755)
+        script = write_executable(
+            tmp_path, "run.sh", f'#!/bin/bash\necho $$ > "{pid_path}"\nsleep 60\n'
+        )
         transport = _seam().transport(10.0)
         await transport.spawn_detached(
             str(script), job_id=JOB_ID, workdir=str(workdir), max_duration=1

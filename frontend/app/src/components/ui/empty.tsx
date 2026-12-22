@@ -2,17 +2,26 @@ import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
 
-function Empty({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="empty"
-      className={cn(
-        "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-3.5 rounded-xl border-dashed p-6 text-center text-balance",
-        className,
-      )}
-      {...props}
-    />
-  )
+const emptyVariants = cva(
+  "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-3.5 text-center text-balance",
+  {
+    variants: {
+      variant: {
+        default: "rounded-xl border-dashed p-6",
+        /** Takes its radius, border and fill from a `Surface variant="float"` around or on it. */
+        float: "w-auto flex-none p-4",
+      },
+    },
+    defaultVariants: { variant: "default" },
+  },
+)
+
+function Empty({
+  className,
+  variant,
+  ...props
+}: React.ComponentProps<"div"> & VariantProps<typeof emptyVariants>) {
+  return <div data-slot="empty" className={cn(emptyVariants({ variant }), className)} {...props} />
 }
 
 function EmptyHeader({ className, ...props }: React.ComponentProps<"div">) {

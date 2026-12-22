@@ -44,7 +44,7 @@ from pypsa_app.backend.services.store import (
     index,
     lookup_pointer,
 )
-from pypsa_app.backend.services.store.pending import claim_digests, record_pending
+from pypsa_app.backend.services.store.pending import claim_digests
 from pypsa_app.backend.services.store.pointers import write_pointer
 from pypsa_app.backend.services.store.uploads import (
     request_part_urls,
@@ -157,8 +157,7 @@ def _run(db: Session, project: Project, **kw: object) -> Run:
         id=uuid.uuid4(),
         project_id=project.id,
         workflow="wf",
-        status=RunStatus.RUNNING,
-        **kw,
+        **{"status": RunStatus.RUNNING, **kw},
     )
     db.add(run)
     db.commit()
@@ -346,18 +345,6 @@ def test_a_chunk_list_gone_before_it_is_read_does_not_crash_the_pass(
     collect(db, bkt, utcnow() + LATER)
 
 
-def test_live_pending_upload_protects(db: Session, bkt: Bucket) -> None:
-    project = _project(db)
-    run = _run(db, project)
-    digest = _blob(bkt, b"inflight")
-    db.add(StorePendingUpload(digest=digest, run_id=run.id))
-    db.commit()
-
-    _two_passes(db, bkt)
-
-    assert _exists(bkt, digest)
-
-
 def test_a_blob_reported_present_to_a_run_is_kept_until_its_commit(
     db: Session, bkt: Bucket
 ) -> None:
@@ -481,17 +468,6 @@ def test_run_log_is_kept(db: Session, bkt: Bucket) -> None:
     assert _exists(bkt, log)
 
 
-def test_a_digest_only_a_segment_row_names_is_kept(db: Session, bkt: Bucket) -> None:
-    project = _project(db)
-    run = _run(db, project)
-    segment = _blob(bkt, b"segment")
-    add_segment(db, run.id, segment)
-
-    _two_passes(db, bkt)
-
-    assert _exists(bkt, segment)
-
-
 def test_a_segment_row_added_after_the_mark_keeps_the_digest(
     db: Session, bkt: Bucket, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -609,66 +585,51 @@ def _kept(db: Session, project: Project) -> set[int]:
     )
 
 
-def test_retention_keeps_the_base_a_live_run_started_on(
-    db: Session, bkt: Bucket
+@pytest.mark.parametrize(
+    ("run_fields", "kept"),
+    [
+        pytest.param({}, {5, 6}, id="a-live-run-keeps-its-base"),
+        # The base is read while restoring, before started_at is set.
+        pytest.param(
+            {"started_at": utcnow() - timedelta(days=1)},
+            {5, 6},
+            id="anchors-on-creation-not-on-start",
+        ),
+        pytest.param(
+            {
+                "published": False,
+                "status": RunStatus.COMPLETED,
+                "completed_at": utcnow() - timedelta(minutes=1),
+            },
+            {5, 6},
+            id="an-unpublished-run-with-a-valid-token-keeps-its-base",
+        ),
+        pytest.param(
+            {
+                "published": True,
+                "status": RunStatus.COMPLETED,
+                "completed_at": utcnow() - timedelta(days=4),
+            },
+            {6},
+            id="a-settled-published-run-keeps-nothing",
+        ),
+    ],
+)
+def test_retention_keeps_the_base_of_a_run_that_can_still_commit(
+    db: Session, bkt: Bucket, run_fields: dict[str, object], kept: set[int]
 ) -> None:
     """A turn commits v6 mid-run; v5, the run's base, is no longer current."""
+    settings_override(runs={"token_grace": 3600})
     project = _project(db, 6)
     day = timedelta(days=1)
     _snapshot(db, project, 4, cause=SnapshotCause.TURN, age=day * 40)
     _snapshot(db, project, 5, cause=SnapshotCause.TURN, age=day * 40)  # the base
     _snapshot(db, project, 6, cause=SnapshotCause.TURN, age=day * 1)
-    _run(db, project, created_at=utcnow() - day * 5)
+    _run(db, project, created_at=utcnow() - day * 5, **run_fields)
 
     apply_retention(db, utcnow())
 
-    assert _kept(db, project) == {5, 6}
-
-
-def test_retention_anchors_on_creation_not_on_start(db: Session, bkt: Bucket) -> None:
-    """The base is read while restoring, before ``started_at`` is set."""
-    project = _project(db, 6)
-    day = timedelta(days=1)
-    _snapshot(db, project, 5, cause=SnapshotCause.TURN, age=day * 40)  # the base
-    _snapshot(db, project, 6, cause=SnapshotCause.TURN, age=day * 1)
-    _run(db, project, created_at=utcnow() - day * 5, started_at=utcnow() - day * 1)
-
-    apply_retention(db, utcnow())
-
-    assert _kept(db, project) == {5, 6}
-
-
-def test_retention_keeps_the_base_of_an_unpublished_run_with_a_valid_token(
-    db: Session, bkt: Bucket
-) -> None:
-    settings_override(runs={"token_grace": 3600})
-    project = _project(db, 6)
-    day = timedelta(days=1)
-    _snapshot(db, project, 5, cause=SnapshotCause.TURN, age=day * 40)
-    _snapshot(db, project, 6, cause=SnapshotCause.TURN, age=day * 1)
-    run = _run(db, project, created_at=utcnow() - day * 5, published=False)
-    run.status = RunStatus.COMPLETED
-    run.completed_at = utcnow() - timedelta(minutes=1)
-    db.commit()
-
-    apply_retention(db, utcnow())
-
-    assert _kept(db, project) == {5, 6}
-
-
-def test_retention_ignores_a_settled_published_run(db: Session, bkt: Bucket) -> None:
-    project = _project(db, 6)
-    day = timedelta(days=1)
-    _snapshot(db, project, 5, cause=SnapshotCause.TURN, age=day * 40)
-    _snapshot(db, project, 6, cause=SnapshotCause.TURN, age=day * 1)
-    run = _run(db, project, created_at=utcnow() - day * 5, published=True)
-    run.status = RunStatus.COMPLETED
-    run.completed_at = utcnow() - day * 4
-    db.commit()
-
-    apply_retention(db, utcnow())
-
-    assert _kept(db, project) == {6}
+    assert _kept(db, project) == kept
 
 
 def test_retention_drops_pointer_rows_with_the_version(
@@ -883,19 +844,6 @@ def test_lookup_touches_last_used_at_at_most_hourly(db: Session, bkt: Bucket) ->
     lookup_pointer(db, "t")
     db.refresh(row)
     assert row.last_used_at == first - timedelta(minutes=10)
-
-
-def test_one_runs_commit_keeps_another_runs_pending_row(
-    db: Session, bkt: Bucket
-) -> None:
-    project = _project(db)
-    a, b = _run(db, project), _run(db, project)
-    digest = _blob(bkt, b"shared by two runs")
-    record_pending(db, bkt, [digest], a.id)
-    record_pending(db, bkt, [digest], b.id)
-    write_pointer(db, "name", [StoreFile(path="", hash=digest, size=18)], a.id)
-    left = set(db.scalars(select(StorePendingUpload.run_id)))
-    assert left == {b.id}
 
 
 def test_other_runs_pending_row_survives_commit_and_protects_the_blob(

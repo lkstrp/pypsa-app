@@ -8,7 +8,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { BasemapItems } from "./BasemapItems"
-import { ColormapBar } from "./ColormapBar"
 import { LadderLegend } from "./LadderLegend"
 import { BasemapMenu, HoverShell, PaletteShell } from "./shells"
 
@@ -121,27 +120,6 @@ describe("LadderLegend", () => {
       />,
     )
     expect(container).toBeEmptyDOMElement()
-  })
-})
-
-describe("ColormapBar", () => {
-  it("paints the gradient and formats both ends", () => {
-    const { container } = render(
-      <ColormapBar
-        label="Voltage"
-        unit="kV"
-        min={110}
-        max={380}
-        gradient="linear-gradient(90deg, red, blue)"
-        format={format}
-      />,
-    )
-    const bar = container.querySelector("[data-slot=colorbar-gradient]") as HTMLElement
-    expect(bar.style.background).toContain("linear-gradient")
-    expect(screen.getByText("Voltage")).toBeInTheDocument()
-    expect(screen.getByText("kV")).toBeInTheDocument()
-    expect(screen.getByText("110 kV")).toBeInTheDocument()
-    expect(screen.getByText("380 kV")).toBeInTheDocument()
   })
 })
 

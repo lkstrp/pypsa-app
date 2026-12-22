@@ -22,35 +22,25 @@ def settings_overrides() -> dict[str, object]:
     return {"mode": "server"}
 
 
-def test_member_page_shows_memberships_and_instance_visible_projects(
-    db: Session,
+@pytest.mark.parametrize(
+    ("sharing", "names"),
+    [(True, ["a-member", "b-visible"]), (False, ["a-member"])],
+)
+def test_member_page_lists_memberships_and_instance_visible_projects_by_sharing(
+    db: Session, *, sharing: bool, names: list[str]
 ) -> None:
     me = add_user(db)
     other = add_user(db)
     add_member(db, add_project(db, other, name="a-member"), me)
     add_project(db, other, name="b-visible", instance_visible=True)
     add_project(db, other, name="c-hidden")
-    settings_override(auth={"sharing_instance_visible_enabled": True})
+    settings_override(auth={"sharing_instance_visible_enabled": sharing})
 
     page = list_projects_page(db, me, PAGE)
 
-    assert [p.name for p in page.data] == ["a-member", "b-visible"]
-    assert page.meta.total == 2
-    assert page.data[1].effective_role == "viewer"
-
-
-def test_member_page_hides_instance_visible_projects_when_sharing_is_off(
-    db: Session,
-) -> None:
-    me = add_user(db)
-    other = add_user(db)
-    add_member(db, add_project(db, other, name="a-member"), me)
-    add_project(db, other, name="b-visible", instance_visible=True)
-    settings_override(auth={"sharing_instance_visible_enabled": False})
-
-    page = list_projects_page(db, me, PAGE)
-
-    assert [p.name for p in page.data] == ["a-member"]
+    assert [p.name for p in page.data] == names
+    assert page.meta.total == len(names)
+    assert [p.effective_role for p in page.data][1:] == ["viewer"] * (len(names) - 1)
 
 
 def test_member_page_paginates(db: Session) -> None:

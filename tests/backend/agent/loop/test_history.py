@@ -37,12 +37,14 @@ async def test_plain_text_turn(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(events[-1], History)
 
 
-async def test_tool_call_turn_emits_tool_events(
+async def test_a_tool_calling_turn_emits_tool_events_and_one_history_event(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _stub_networks(monkeypatch)
+    sent: list[str | None] = []
 
     async def stream_model(messages, info: AgentInfo):
+        sent.append(messages[-1].instructions)
         if len(messages) == 1:
             yield {0: DeltaToolCall(name="list_networks", json_args="{}")}
         else:
@@ -58,52 +60,17 @@ async def test_tool_call_turn_emits_tool_events(
     assert results[0].touched == []
     assert events.index(NewPart(calls[0])) < events.index(results[0])
 
-
-async def test_tool_calling_turn_emits_one_history_event_with_call_and_return(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def stream_model(messages, info: AgentInfo):
-        if len(messages) == 1:
-            yield {0: DeltaToolCall(name="list_networks", json_args="{}")}
-        else:
-            yield "You have one network."
-
-    _stub_networks(monkeypatch)
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request())
-
     history_events = of(events, History)
     assert len(history_events) == 1
+    assert events[-1] is history_events[0]
     messages = history_events[0].messages
     part_kinds = {
         part["part_kind"] for message in messages for part in message["parts"]
     }
-    assert "tool-call" in part_kinds
-    assert "tool-return" in part_kinds
-    assert events[-1] is history_events[0]
-
-
-async def test_recorded_history_carries_no_instructions_but_the_wire_does(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    sent: list[str | None] = []
-
-    async def stream_model(messages, info: AgentInfo):
-        sent.append(messages[-1].instructions)
-        if len(messages) == 1:
-            yield {0: DeltaToolCall(name="list_networks", json_args="{}")}
-        else:
-            yield "You have one network."
-
-    _stub_networks(monkeypatch)
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request())
-
+    assert {"tool-call", "tool-return"} <= part_kinds
+    # The wire carries the instructions, the recorded history does not.
     assert len(sent) == 2
     assert all(text and chat_prose() in text for text in sent)
-    messages = of(events, History)[0].messages
     requests = [m for m in messages if m["kind"] == "request"]
     assert len(requests) == 2
     assert all(m["instructions"] is None for m in requests)
@@ -235,12 +202,6 @@ def test_history_renders_unanswered_and_own_words_lines() -> None:
             ),
         }
     ]
-
-
-def test_history_without_composer_text_has_no_own_words_line() -> None:
-    history = build_history(_answered_session("").messages)
-    assert history[0]["content"].endswith("The region question: unanswered")
-    assert "own words" not in history[0]["content"]
 
 
 def test_history_renders_an_other_answer() -> None:

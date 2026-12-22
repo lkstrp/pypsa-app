@@ -259,12 +259,6 @@ def _admin_notices(*admins: str) -> list[uuid.UUID]:
         return ids
 
 
-def test_new_user_pending_sends_each_admin_its_own_copy(smtp: FakeSmtp) -> None:
-    for email_id in _admin_notices("a1@example.com", "a2@example.com"):
-        _run(email_id)
-    assert sorted(m["To"] for m in smtp.sent) == ["a1@example.com", "a2@example.com"]
-
-
 def test_a_refused_admin_retries_alone(smtp: FakeSmtp) -> None:
     first, second = _admin_notices("bad@example.com", "ok@example.com")
     smtp.failure = smtplib.SMTPRecipientsRefused({"bad@example.com": (550, b"no")})

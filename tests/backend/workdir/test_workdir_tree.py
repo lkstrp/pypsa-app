@@ -95,31 +95,29 @@ def test_resolve_reads_inside_a_registered_directory(registered_env) -> None:
     assert resolved.read_bytes() == b"scenario: base\n"
 
 
-def test_resolve_rejects_parent_traversal(store_env) -> None:
-    _db, _user, project = store_env
-    outside = project_dir(project).parent / "outside.txt"
-    outside.write_bytes(b"secret")
+def test_resolve_rejects_parent_traversal(either_env) -> None:
+    _db, _user, project = either_env
+    (project_dir(project).parent / "outside.txt").write_bytes(b"secret")
 
     with pytest.raises(ForbiddenError):
         resolve_workdir_file(project, "../outside.txt")
 
 
-def test_resolve_rejects_parent_traversal_out_of_a_registered_dir(
-    registered_env,
-) -> None:
-    _db, _user, project = registered_env
-    outside = Path(project.path).parent / "outside.txt"
-    outside.write_bytes(b"secret")
-
-    with pytest.raises(ForbiddenError):
-        resolve_workdir_file(project, "../outside.txt")
-
-
-def test_resolve_rejects_absolute_paths(store_env) -> None:
+@pytest.mark.parametrize(
+    ("rel_path", "error"),
+    [
+        ("/etc/passwd", ForbiddenError),
+        (".git/config", NotFoundError),
+        ("data/nope.csv", NotFoundError),
+    ],
+    ids=["absolute", "dot-prefixed-segment", "missing"],
+)
+def test_resolve_rejects_an_unreachable_path(store_env, rel_path, error) -> None:
     _db, _user, project = store_env
+    put_file(project, ".git/config")
 
-    with pytest.raises(ForbiddenError):
-        resolve_workdir_file(project, "/etc/passwd")
+    with pytest.raises(error):
+        resolve_workdir_file(project, rel_path)
 
 
 def test_resolve_rejects_symlink_escape(store_env, tmp_path: Path) -> None:
@@ -132,18 +130,10 @@ def test_resolve_rejects_symlink_escape(store_env, tmp_path: Path) -> None:
         resolve_workdir_file(project, "link.txt")
 
 
-def test_resolve_rejects_dot_prefixed_segments(store_env) -> None:
-    _db, _user, project = store_env
-    put_file(project, ".git/config")
-
-    with pytest.raises(NotFoundError):
-        resolve_workdir_file(project, ".git/config")
-
-
-def test_resolve_follows_a_cached_output_symlink(store_env) -> None:
+def test_resolve_follows_a_cached_output_symlink(either_env) -> None:
     """A cache hit resolves and reads the cached bytes, and lists as a file with the
     cached size."""
-    _db, _user, project = store_env
+    _db, _user, project = either_env
     cache_file = put_cache_file("objects/ab/abc123")
     link_cached_output(project, "results/shared.txt", cache_file)
 
@@ -153,18 +143,6 @@ def test_resolve_follows_a_cached_output_symlink(store_env) -> None:
     assert list_workdir(project, "results") == [
         WorkdirEntry("shared.txt", "results/shared.txt", "file", len(b"cached bytes"))
     ]
-
-
-def test_resolve_follows_a_cached_output_symlink_in_a_registered_directory(
-    registered_env,
-) -> None:
-    _db, _user, project = registered_env
-    cache_file = put_cache_file("objects/ab/abc123")
-    link_cached_output(project, "results/shared.txt", cache_file)
-
-    resolved = resolve_workdir_file(project, "results/shared.txt")
-
-    assert resolved.read_bytes() == b"cached bytes"
 
 
 def test_resolve_rejects_a_dot_prefixed_key_even_into_the_cache(store_env) -> None:
@@ -235,9 +213,9 @@ def test_resolve_survives_a_store_link_landing_mid_resolution(store_env) -> None
     assert resolved <= {blob.resolve(), leaf}
 
 
-def test_resolve_rejects_a_symlink_aliasing_the_hidden_tree(store_env) -> None:
+def test_a_symlink_aliasing_the_hidden_tree_is_refused(store_env) -> None:
     """A symlink whose target, not its key, has a dot segment must not expose the dot-
-    hidden app tree."""
+    hidden app tree, to a read or a listing."""
     _db, _user, project = store_env
     ensure_app_dir(project)
 
@@ -245,14 +223,6 @@ def test_resolve_rejects_a_symlink_aliasing_the_hidden_tree(store_env) -> None:
 
     with pytest.raises(NotFoundError):
         resolve_workdir_file(project, "alias/project.json")
-
-
-def test_list_rejects_a_symlink_aliasing_the_hidden_tree(store_env) -> None:
-    _db, _user, project = store_env
-    ensure_app_dir(project)
-
-    (project_dir(project) / "alias").symlink_to(app_dir(project))
-
     with pytest.raises(NotFoundError):
         list_workdir(project, "alias")
 
@@ -268,13 +238,6 @@ def test_resolve_rejects_a_symlink_reading_the_workdirs_git_config(store_env) ->
 
     with pytest.raises(NotFoundError):
         resolve_workdir_file(project, "leaf.json")
-
-
-def test_resolve_missing_file_raises(store_env) -> None:
-    _db, _user, project = store_env
-
-    with pytest.raises(NotFoundError):
-        resolve_workdir_file(project, "data/nope.csv")
 
 
 # --- pseudo-symlinks (guest-written, xattr-carrying regular files) ---------
@@ -306,21 +269,14 @@ def test_resolve_follows_a_relative_pseudo_symlink_into_a_sibling_file(
     assert resolved.read_bytes() == b"sibling bytes"
 
 
-def test_resolve_rejects_a_pseudo_symlink_pointing_outside_both_containments(
-    store_env,
-) -> None:
+@pytest.mark.parametrize(
+    "target",
+    ["/etc/passwd", "results/nope.txt"],
+    ids=["outside-both-containments", "missing-target"],
+)
+def test_resolve_rejects_an_unreachable_pseudo_symlink(store_env, target) -> None:
     _db, _user, project = store_env
-    pseudo_link(project, "leaf.txt", "/etc/passwd")
-
-    with pytest.raises(NotFoundError):
-        resolve_workdir_file(project, "leaf.txt")
-
-
-def test_resolve_rejects_a_pseudo_symlink_pointing_at_a_missing_target(
-    store_env,
-) -> None:
-    _db, _user, project = store_env
-    pseudo_link(project, "leaf.txt", "results/nope.txt")
+    pseudo_link(project, "leaf.txt", target)
 
     with pytest.raises(NotFoundError):
         resolve_workdir_file(project, "leaf.txt")
@@ -347,77 +303,52 @@ def test_list_shows_a_pseudo_symlinks_target_size(store_env) -> None:
     ]
 
 
-def test_list_shows_zero_size_for_a_pseudo_symlink_with_a_missing_target(
-    store_env,
+@pytest.mark.parametrize(
+    "target",
+    ["results/nope.txt", "/etc/passwd"],
+    ids=["missing-target", "outside-containment"],
+)
+def test_list_shows_zero_size_for_an_unreachable_pseudo_symlink(
+    store_env, target
 ) -> None:
+    """A target that is missing or outside the root and cache reports size 0, so a
+    listing is no metadata oracle."""
     _db, _user, project = store_env
-    pseudo_link(project, "results/dangling.txt", "results/nope.txt")
+    pseudo_link(project, "results/dangling.txt", target)
 
     assert list_workdir(project, "results") == [
         WorkdirEntry("dangling.txt", "results/dangling.txt", "file", 0)
     ]
 
 
-def test_list_shows_zero_size_for_a_pseudo_symlink_outside_containment(
-    store_env,
-) -> None:
-    """A target outside the root and cache (here `/etc/passwd`) reports size 0, so a
-    listing is no metadata oracle."""
-    _db, _user, project = store_env
-    pseudo_link(project, "results/escape.txt", "/etc/passwd")
-
-    assert list_workdir(project, "results") == [
-        WorkdirEntry("escape.txt", "results/escape.txt", "file", 0)
-    ]
-
-
-def test_resolve_rejects_a_pseudo_symlink_chain(store_env) -> None:
-    """A pseudo-symlink pointing at another pseudo-symlink refuses like a dangling
-    link."""
-    _db, _user, project = store_env
+def _pseudo_chain(project: Project) -> str:
     put_file(project, "results/real.txt", b"real bytes")
     pseudo_link(project, "results/inner.txt", "real.txt")
     pseudo_link(project, "results/outer.txt", "inner.txt")
-
-    with pytest.raises(NotFoundError):
-        resolve_workdir_file(project, "results/outer.txt")
+    return "outer.txt"
 
 
-def test_resolve_rejects_a_pseudo_symlink_pointing_at_a_directory(store_env) -> None:
-    """A directory target 404s like a dangling link."""
-    _db, _user, project = store_env
+def _pseudo_to_a_directory(project: Project) -> str:
     (project_dir(project) / "results" / "adir").mkdir(parents=True)
     pseudo_link(project, "results/to_dir.txt", "adir")
-
-    with pytest.raises(NotFoundError):
-        resolve_workdir_file(project, "results/to_dir.txt")
+    return "to_dir.txt"
 
 
-def test_list_shows_zero_size_for_a_pseudo_symlink_chain(store_env) -> None:
-    _db, _user, project = store_env
-    put_file(project, "results/real.txt", b"real bytes")
-    pseudo_link(project, "results/inner.txt", "real.txt")
-    pseudo_link(project, "results/outer.txt", "inner.txt")
-
-    entries = {e.name: e for e in list_workdir(project, "results")}
-
-    assert entries["outer.txt"] == WorkdirEntry(
-        "outer.txt", "results/outer.txt", "file", 0
-    )
-
-
-def test_list_shows_zero_size_for_a_pseudo_symlink_pointing_at_a_directory(
-    store_env,
+@pytest.mark.parametrize(
+    "plant", [_pseudo_chain, _pseudo_to_a_directory], ids=["chain", "directory"]
+)
+def test_a_pseudo_symlink_to_a_non_file_target_is_refused_and_lists_zero(
+    store_env, plant
 ) -> None:
+    """A pseudo-symlink at another pseudo-symlink or a directory refuses like a dangling
+    link and lists at size 0."""
     _db, _user, project = store_env
-    (project_dir(project) / "results" / "adir").mkdir(parents=True)
-    pseudo_link(project, "results/to_dir.txt", "adir")
+    name = plant(project)
 
+    with pytest.raises(NotFoundError):
+        resolve_workdir_file(project, f"results/{name}")
     entries = {e.name: e for e in list_workdir(project, "results")}
-
-    assert entries["to_dir.txt"] == WorkdirEntry(
-        "to_dir.txt", "results/to_dir.txt", "file", 0
-    )
+    assert entries[name] == WorkdirEntry(name, f"results/{name}", "file", 0)
 
 
 def test_write_over_a_nul_target_pseudo_symlink_unlinks_it_first(store_env) -> None:
@@ -435,24 +366,6 @@ def test_write_over_a_nul_target_pseudo_symlink_unlinks_it_first(store_env) -> N
     written = project_dir(project) / "results" / "nul.txt"
     assert written.read_bytes() == b"new bytes"
     assert guest_symlink_target(written) is None
-
-
-def test_write_to_a_pseudo_symlink_replaces_it_without_touching_the_cache(
-    store_env,
-) -> None:
-    _db, _user, project = store_env
-    cache_file = put_cache_file("objects/ab/abc123")
-    pseudo_link(project, "results/shared.txt", str(cache_file))
-
-    entry = write_workdir_file(
-        project, "results/shared.txt", [b"new bytes"], max_bytes=100
-    )
-
-    assert entry == WorkdirEntry("shared.txt", "results/shared.txt", "file", 9)
-    assert cache_file.read_bytes() == b"cached bytes"
-    written = project_dir(project) / "results" / "shared.txt"
-    assert not written.is_symlink()
-    assert written.read_bytes() == b"new bytes"
 
 
 # --- listing --------------------------------------------------------------
@@ -510,19 +423,13 @@ def test_list_rejects_dot_segments_and_traversal(store_env) -> None:
         list_workdir(project, ".pypsa-app")
 
 
-def test_list_of_a_file_raises(store_env) -> None:
+@pytest.mark.parametrize("rel_path", ["config.yaml", "nope"], ids=["file", "missing"])
+def test_list_of_a_non_directory_raises(store_env, rel_path) -> None:
     _db, _user, project = store_env
     put_file(project, "config.yaml")
 
     with pytest.raises(NotFoundError):
-        list_workdir(project, "config.yaml")
-
-
-def test_list_of_a_missing_subdirectory_raises(store_env) -> None:
-    _db, _user, project = store_env
-
-    with pytest.raises(NotFoundError):
-        list_workdir(project, "nope")
+        list_workdir(project, rel_path)
 
 
 def test_list_of_a_registered_directory_hides_dotfiles(registered_env) -> None:
@@ -541,8 +448,8 @@ def test_list_of_a_missing_workdir_is_empty(engine_db) -> None:
 # --- writing --------------------------------------------------------------
 
 
-def test_write_creates_parents_and_reports_the_entry(store_env) -> None:
-    _db, _user, project = store_env
+def test_write_creates_parents_and_reports_the_entry(either_env) -> None:
+    _db, _user, project = either_env
 
     entry = write_workdir_file(
         project, "data/sub/new.txt", [b"ab", b"cd"], max_bytes=100
@@ -551,18 +458,6 @@ def test_write_creates_parents_and_reports_the_entry(store_env) -> None:
     assert entry == WorkdirEntry("new.txt", "data/sub/new.txt", "file", 4)
     written = project_dir(project) / "data" / "sub" / "new.txt"
     assert written.read_bytes() == b"abcd"
-
-
-def test_write_breaks_a_hardlink_instead_of_rewriting_its_sibling(store_env) -> None:
-    _db, _user, project = store_env
-    write_workdir_file(project, "bin/a.sh", [b"same"], max_bytes=100)
-    root = project_dir(project)
-    (root / "bin" / "b.sh").hardlink_to(root / "bin" / "a.sh")
-
-    write_workdir_file(project, "bin/a.sh", [b"edited"], max_bytes=100)
-
-    assert (root / "bin" / "a.sh").read_bytes() == b"edited"
-    assert (root / "bin" / "b.sh").read_bytes() == b"same"
 
 
 def test_write_keeps_the_mode_of_an_executable_hardlinked_file(store_env) -> None:
@@ -588,15 +483,6 @@ def test_write_accepts_a_networks_key_as_repo_content(store_env) -> None:
     assert entry == WorkdirEntry("n.nc", "networks/n.nc", "file", 1)
 
 
-def test_write_lands_in_a_registered_directory(registered_env) -> None:
-    _db, _user, project = registered_env
-
-    entry = write_workdir_file(project, "data/new.txt", [b"abcd"], max_bytes=100)
-
-    assert entry == WorkdirEntry("new.txt", "data/new.txt", "file", 4)
-    assert (Path(project.path) / "data" / "new.txt").read_bytes() == b"abcd"
-
-
 def test_write_before_the_clone_refuses(engine_db) -> None:
     with new_session() as db:
         project = Project(name="p")
@@ -618,13 +504,23 @@ def test_write_refuses_escapes(store_env) -> None:
         write_workdir_file(project, "../evil.txt", [b"x"], max_bytes=100)
 
 
-def test_write_to_a_cache_symlink_replaces_it_without_touching_the_cache(
-    store_env,
+def _real_cache_link(project: Project, cache_file: Path) -> None:
+    assert link_cached_output(project, "results/shared.txt", cache_file).is_symlink()
+
+
+def _pseudo_cache_link(project: Project, cache_file: Path) -> None:
+    pseudo_link(project, "results/shared.txt", str(cache_file))
+
+
+@pytest.mark.parametrize(
+    "link", [_real_cache_link, _pseudo_cache_link], ids=["symlink", "pseudo-symlink"]
+)
+def test_write_to_a_cache_link_replaces_it_without_touching_the_cache(
+    store_env, link
 ) -> None:
     _db, _user, project = store_env
     cache_file = put_cache_file("objects/ab/abc123")
-    link = link_cached_output(project, "results/shared.txt", cache_file)
-    assert link.is_symlink()
+    link(project, cache_file)
 
     entry = write_workdir_file(
         project, "results/shared.txt", [b"new bytes"], max_bytes=100

@@ -5,7 +5,7 @@ import { CHANGE, memberIds, NETWORK, type CompareKnobs } from "./compare"
 import { axisScale } from "@/lib/chart-style"
 import { houseLegend } from "./legend"
 import { columnIndex, distinct, finite, label, ordered, TOTAL, VALUE } from "./series"
-import { applyTheme, INK, markLineStyle } from "./theme"
+import { applyTheme, markLineStyle } from "./theme"
 import {
   changeLine,
   escapeHtml,
@@ -18,7 +18,6 @@ import type { Compiled, Encoding, CompileOptions, TablePayload } from "./types"
 
 const ROW_PX = 26
 const CHROME_PX = 90
-const DOT_PX = 12
 
 export function compileCompareDots(
   payload: TablePayload,
@@ -27,7 +26,7 @@ export function compileCompareDots(
 ): Compiled {
   const { data, unit } = payload
   const { palette, width } = options
-  const theme = palette.theme
+  const { style } = palette
   const enc: Encoding = data.encoding
   const groupColumn = enc.x ?? NETWORK
   const groupDim = enc.x ?? TOTAL
@@ -52,12 +51,12 @@ export function compileCompareDots(
     return {
       type: "scatter",
       name: member,
-      symbolSize: DOT_PX,
+      symbolSize: style.marks.compare.dot,
       itemStyle: {
         color: palette.colorFor(member, NETWORK),
         // A surface ring keeps coincident dots apart.
-        borderColor: theme.surface,
-        borderWidth: INK.halo,
+        borderColor: style.colors.surface,
+        borderWidth: style.ink.halo,
       },
       emphasis: { focus: "series" },
       data: points,
@@ -77,19 +76,19 @@ export function compileCompareDots(
     silent: true,
     z: 1,
     data: [],
-    markLine: { ...markLineStyle(theme), label: { show: false }, data: ranges },
+    markLine: { ...markLineStyle(style), label: { show: false }, data: ranges },
   })
   const magnitude = Math.max(0, ...[...extents.values()].flat().map(Math.abs))
   const scale = axisScale(magnitude, unit)
-  const legend = houseLegend(members, (id) => palette.nameFor(id, NETWORK), width, theme)
-  const category = categoryAxis(groups, theme, {
+  const legend = houseLegend(members, (id) => palette.nameFor(id, NETWORK), width, style)
+  const category = categoryAxis(groups, style, {
     horizontal: true,
     label: (id) => palette.nameFor(id, groupDim),
   })
   const option = applyTheme(
     {
       grid: grid({ horizontal: true, legendHeight: legend.height }),
-      xAxis: valueAxis(scale, theme, { horizontal: true }),
+      xAxis: valueAxis(scale, style, { horizontal: true }),
       yAxis: category,
       ...(legend.legend && { legend: legend.legend }),
       tooltip: itemTooltip((p) => {
@@ -105,10 +104,10 @@ export function compileCompareDots(
         return found && reference
           ? `${line}<br>${changeLine(found.change, found.percent, unit, reference.name)}`
           : line
-      }, theme),
+      }, style),
       series,
     },
-    theme,
+    style,
   )
   return {
     option,

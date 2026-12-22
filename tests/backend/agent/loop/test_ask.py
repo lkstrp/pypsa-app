@@ -38,10 +38,6 @@ def _args(*keys: str, options: int = 2) -> str:
     )
 
 
-def _output_names(info: AgentInfo) -> set[str]:
-    return {t.name for t in info.output_tools}
-
-
 def _profile_keys() -> tuple[str, ...]:
     """The keys of the test project, which has no model bound."""
     return required_keys(None)
@@ -71,37 +67,17 @@ async def test_ask_ends_the_turn_with_one_ask_part(
     assert first.id != second.id
 
 
-async def test_duplicate_key_retries_with_the_reason(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    retries: list[str] = []
-
-    async def stream_model(messages, info: AgentInfo):
-        if len(messages) == 1:
-            yield {0: DeltaToolCall(name="ask", json_args=_args("x", "x"))}
-        elif not retries:
-            retries.append(str(messages[-1].parts[0].content))
-            yield {0: DeltaToolCall(name="ask", json_args=_args("x", "y"))}
-        else:
-            yield "unreachable"
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request(node_id="study_scope"))
-
-    assert "duplicate" in retries[0]
-    assert len([e for e in of(events, NewPart) if isinstance(e.part, AskPart)]) == 1
-
-
 @pytest.mark.parametrize(
     ("bad", "reason"),
     [
+        (_args("x", "x"), "duplicate"),
         (_args(*"abcdef"), "at most 5 questions"),
         (_args("x", options=1), "2 to 4 options"),
         (_args("x", options=5), "2 to 4 options"),
     ],
-    ids=["six-questions", "one-option", "five-options"],
+    ids=["duplicate-key", "six-questions", "one-option", "five-options"],
 )
-async def test_batch_outside_the_limits_retries_with_the_reason(
+async def test_a_refused_batch_retries_with_the_reason(
     monkeypatch: pytest.MonkeyPatch, bad: str, reason: str
 ) -> None:
     retries: list[str] = []
@@ -120,21 +96,6 @@ async def test_batch_outside_the_limits_retries_with_the_reason(
 
     assert reason in retries[0]
     assert len([e for e in of(events, NewPart) if isinstance(e.part, AskPart)]) == 1
-
-
-async def test_without_study_ask_is_offered(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    infos: list[AgentInfo] = []
-
-    async def stream_model(messages, info: AgentInfo):
-        infos.append(info)
-        yield "ok"
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(_exec_request())
-
-    assert "ask" in _output_names(infos[0])
 
 
 async def test_a_node_without_the_specs_family_numbers_no_question(

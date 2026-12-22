@@ -39,18 +39,17 @@ def test_read_guest_stat_decodes_the_recorded_symlink_value(tmp_path: Path) -> N
     assert read_guest_stat(path) == GuestStat(uid=1000, gid=1000, mode=0o120777)
 
 
-def test_read_guest_stat_rejects_a_future_version(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "value",
+    [struct.pack("<5I", 2, 1000, 1000, 0o120777, 0), struct.pack("<3I", 1, 1000, 1000)],
+    ids=["future-version", "wrong-length"],
+)
+def test_read_guest_stat_rejects_a_malformed_value(
+    tmp_path: Path, value: bytes
+) -> None:
     path = tmp_path / "pseudo-link"
     path.write_text("../elsewhere")
-    plant_raw_guest_stat(path, struct.pack("<5I", 2, 1000, 1000, 0o120777, 0))
-
-    assert read_guest_stat(path) is None
-
-
-def test_read_guest_stat_rejects_the_wrong_length(tmp_path: Path) -> None:
-    path = tmp_path / "pseudo-link"
-    path.write_text("../elsewhere")
-    plant_raw_guest_stat(path, struct.pack("<3I", 1, 1000, 1000))
+    plant_raw_guest_stat(path, value)
 
     assert read_guest_stat(path) is None
 
@@ -75,39 +74,36 @@ def test_guest_symlink_target_strips_and_decodes_plain_text(tmp_path: Path) -> N
     assert guest_symlink_target(path) == "results/net.nc"
 
 
-# --- read_guest_stat, needs a real xattr ------------------------------------
+# --- the readers return None for a plain file or a missing path ---------------
+
+_READERS = [
+    read_guest_stat,
+    guest_symlink_target,
+    pytest.param(
+        guest_stat.read_guest_stat_strict,
+        marks=pytest.mark.skipif(not hasattr(os, "getxattr"), reason="no os.getxattr"),
+    ),
+]
 
 
-def test_read_guest_stat_decodes_a_planted_symlink_value(tmp_path: Path) -> None:
-    path = tmp_path / "pseudo-link"
-    path.write_text("../elsewhere")
-    _plant_guest_stat(path, uid=1000, gid=1000, mode=0o120777)
-
-    assert read_guest_stat(path) == GuestStat(uid=1000, gid=1000, mode=0o120777)
-
-
-def test_read_guest_stat_is_none_without_an_xattr(tmp_path: Path) -> None:
+@pytest.mark.parametrize("read", _READERS)
+def test_a_reader_is_none_without_an_xattr(
+    tmp_path: Path, read: Callable[[Path], object]
+) -> None:
     path = tmp_path / "plain-file"
     path.write_text("just a file")
 
-    assert read_guest_stat(path) is None
+    assert read(path) is None
 
 
-def test_read_guest_stat_is_none_for_a_missing_path(tmp_path: Path) -> None:
-    assert read_guest_stat(tmp_path / "nope") is None
+@pytest.mark.parametrize("read", [read_guest_stat, guest_symlink_target])
+def test_a_reader_is_none_for_a_missing_path(
+    tmp_path: Path, read: Callable[[Path], object]
+) -> None:
+    assert read(tmp_path / "nope") is None
 
 
 # --- guest_symlink_target ----------------------------------------------------
-
-
-def test_guest_symlink_target_returns_the_text_for_a_symlink_mode_file(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "pseudo-link"
-    path.write_text("results/net.nc\n")
-    _plant_guest_stat(path, uid=1000, gid=1000, mode=0o120777)
-
-    assert guest_symlink_target(path) == "results/net.nc"
 
 
 def test_guest_symlink_target_is_none_for_a_regular_mode_xattr(
@@ -127,17 +123,6 @@ def test_guest_symlink_target_is_none_for_a_real_symlink(tmp_path: Path) -> None
     link.symlink_to(target)
 
     assert guest_symlink_target(link) is None
-
-
-def test_guest_symlink_target_is_none_for_a_missing_path(tmp_path: Path) -> None:
-    assert guest_symlink_target(tmp_path / "nope") is None
-
-
-def test_guest_symlink_target_is_none_without_any_xattr(tmp_path: Path) -> None:
-    path = tmp_path / "plain-file"
-    path.write_text("just a file")
-
-    assert guest_symlink_target(path) is None
 
 
 # --- raw_link_target ---------------------------------------------------------
@@ -203,11 +188,3 @@ def test_raw_link_target_uses_a_given_lstat(
     monkeypatch.setattr(Path, "lstat", _raise(AssertionError("lstat")))
 
     assert raw_link_target(path, leaf) == "results/net.nc"
-
-
-@pytest.mark.skipif(not hasattr(os, "getxattr"), reason="no os.getxattr")
-def test_read_guest_stat_strict_is_none_without_any_xattr(tmp_path: Path) -> None:
-    path = tmp_path / "plain-file"
-    path.write_text("just a file")
-
-    assert guest_stat.read_guest_stat_strict(path) is None

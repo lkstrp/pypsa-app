@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest"
-import { chartTheme } from "@/lib/registry/chart-tokens"
 import {
   breakAtHyphens,
   categoryAxis,
@@ -13,7 +12,9 @@ import {
   timeAxis,
   valueAxis,
 } from "./axes"
-import { axisScale } from "@/lib/chart-style"
+import { axisScale, chartStyle } from "@/lib/chart-style"
+
+const style = chartStyle(false)
 
 describe("breakAtHyphens", () => {
   it("breaks a hyphenated word at the hyphen when it would not fit the label width", () => {
@@ -53,7 +54,7 @@ describe("clampHeight", () => {
 
 describe("tilted category labels", () => {
   const names = ["Bremen Converter", "Kiel", "Hamburg", "Lübeck"]
-  const axis = categoryAxis(names, chartTheme(false), {
+  const axis = categoryAxis(names, style, {
     horizontal: false,
     plotWidth: 300,
     label: (id) => id,
@@ -67,7 +68,7 @@ describe("tilted category labels", () => {
 
   it("leaves the first label's leftward extent inside the canvas", () => {
     const label = axis.axisLabel as { width: number }
-    const inset = tiltInset(names, 300)
+    const inset = tiltInset(style, names, 300)
     const overhang =
       Math.cos(Math.PI / 6) * Math.min(label.width, names[0].length * 11 * 0.55) -
       300 / names.length / 2
@@ -78,21 +79,20 @@ describe("tilted category labels", () => {
   })
 
   it("sizes the inset from the first label, not the full tilt width", () => {
-    expect(tiltInset(["Gas", ...names.slice(1)], 300)).toBe(0)
-    expect(tiltInset(["Bremen Converter", ...names.slice(1)], 300)).toBeGreaterThan(0)
+    expect(tiltInset(style, ["Gas", ...names.slice(1)], 300)).toBe(0)
+    expect(tiltInset(style, ["Bremen Converter", ...names.slice(1)], 300)).toBeGreaterThan(0)
   })
 
   it("asks for no extra room when the labels sit flat", () => {
-    expect(tiltInset(names, 640)).toBe(0)
+    expect(tiltInset(style, names, 640)).toBe(0)
   })
 })
 
 describe("numeric category labels", () => {
   const hours = Array.from({ length: 93 }, (_, i) => String(i))
-  const theme = chartTheme(false)
   const label = (id: string) => id
   const printed = (categories: string[], plotWidth: number) => {
-    const shown = numericLabels(categories, plotWidth)
+    const shown = numericLabels(style, categories, plotWidth)
     return shown && categories.filter((_, i) => shown(i))
   }
 
@@ -100,9 +100,9 @@ describe("numeric category labels", () => {
     expect(printed(hours, 240)).toEqual(["0", "20", "40", "60", "80"])
     expect(printed(hours, 640)?.slice(0, 4)).toEqual(["0", "5", "10", "15"])
     expect(printed(["2030", "2040", "2050"], 60)).toEqual(["2040"])
-    expect(numericLabels(["solar", "wind"], 240)).toBeUndefined()
-    expect(numericLabels(["1", ""], 240)).toBeUndefined()
-    expect(numericLabels(["7"], 240)).toBeUndefined()
+    expect(numericLabels(style, ["solar", "wind"], 240)).toBeUndefined()
+    expect(numericLabels(style, ["1", ""], 240)).toBeUndefined()
+    expect(numericLabels(style, ["7"], 240)).toBeUndefined()
   })
 
   it("prints every n-th value when the round ones land on too few", () => {
@@ -113,7 +113,7 @@ describe("numeric category labels", () => {
 
   it("draws them flat, in a facet panel and alone", () => {
     for (const cols of [1, 3]) {
-      const axis = categoryAxis(hours, theme, { label, horizontal: false, cols, plotWidth: 240 })
+      const axis = categoryAxis(hours, style, { label, horizontal: false, cols, plotWidth: 240 })
       const { interval, rotate } = axis.axisLabel as {
         interval: (index: number, value: string) => boolean
         rotate?: number
@@ -124,24 +124,24 @@ describe("numeric category labels", () => {
   })
 
   it("leaves numbers with room, and names, to their slots and tilts", () => {
-    const years = categoryAxis(["2030", "2040"], theme, {
+    const years = categoryAxis(["2030", "2040"], style, {
       label,
       horizontal: false,
       plotWidth: 640,
     })
     expect((years.axisLabel as { interval: unknown }).interval).toBe(0)
     const names = Array.from({ length: 40 }, (_, i) => `site ${i}`)
-    const tilted = categoryAxis(names, theme, { label, horizontal: false, plotWidth: 240 })
+    const tilted = categoryAxis(names, style, { label, horizontal: false, plotWidth: 240 })
     expect((tilted.axisLabel as { rotate?: number }).rotate).toBeGreaterThan(0)
   })
 })
 
 describe("axis chrome by type", () => {
-  const theme = chartTheme(false)
+  const theme = style.colors
 
   it("gives category and time axes the spine and no split lines", () => {
-    const category = categoryAxis(["a", "b"], theme, { label: (id) => id, horizontal: false })
-    for (const axis of [category, timeAxis(theme)]) {
+    const category = categoryAxis(["a", "b"], style, { label: (id) => id, horizontal: false })
+    for (const axis of [category, timeAxis(style)]) {
       expect(axis.axisLine).toMatchObject({
         show: true,
         lineStyle: { color: theme.ink, width: 1.4 },
@@ -154,7 +154,7 @@ describe("axis chrome by type", () => {
 
   it("gives a value axis the pale grid at 0.86 and no line or ticks, muted labels and name", () => {
     for (const horizontal of [false, true]) {
-      const axis = valueAxis(axisScale(5, "MW"), theme, { horizontal })
+      const axis = valueAxis(axisScale(5, "MW"), style, { horizontal })
       expect(axis.axisLine).toEqual({ show: false })
       expect(axis.axisTick).toEqual({ show: false })
       expect(axis.splitLine).toMatchObject({

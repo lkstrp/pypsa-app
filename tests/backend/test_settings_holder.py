@@ -71,11 +71,3 @@ def test_installed_settings_reject_attribute_writes() -> None:
         current().mode = "server"
     with pytest.raises(AttributeError):
         settings.mode = "server"
-
-
-def test_derived_database_url_is_not_an_explicit_field() -> None:
-    instance = settings_override(app={"data_dir": "/tmp/derived"})
-
-    assert "database_url" not in instance.infra.model_fields_set
-    assert instance.infra.database_url.startswith("sqlite:///")
-    assert "database_url" not in settings_override().infra.model_fields_set

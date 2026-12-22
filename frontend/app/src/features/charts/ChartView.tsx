@@ -124,7 +124,6 @@ export function ChartView({
       return {
         compiled: compileChart(data, {
           width,
-          isDark,
           palette,
         }),
         compileError: null,
@@ -132,7 +131,7 @@ export function ChartView({
     } catch (err) {
       return { compiled: null, compileError: errorText(err) }
     }
-  }, [data, isDark, palette, width])
+  }, [data, palette, width])
   const { ready: basemapReady, error: basemapError } = useBasemap(compiled?.basemap ?? null)
   const { ready: mapsReady, error: mapsError } = useMaps(compiled?.maps)
   const ready = basemapReady && mapsReady

@@ -52,16 +52,11 @@ def _convert(tmp_path: Path, currency: str | None) -> Path:
     return dest
 
 
-def test_a_stamp_round_trips_its_currency(tmp_path: Path) -> None:
-    stamp = read_stamp(_convert(tmp_path, "EUR"))
+@pytest.mark.parametrize("currency", ["EUR", None])
+def test_a_stamp_round_trips_its_currency(tmp_path: Path, currency: str | None) -> None:
+    stamp = read_stamp(_convert(tmp_path, currency))
     assert stamp is not None
-    assert stamp.currency == "EUR"
-
-
-def test_a_stamp_without_a_currency_reads_none(tmp_path: Path) -> None:
-    stamp = read_stamp(_convert(tmp_path, None))
-    assert stamp is not None
-    assert stamp.currency is None
+    assert stamp.currency == currency
 
 
 def test_a_manifest_stamped_before_currency_existed_reads_none(tmp_path: Path) -> None:

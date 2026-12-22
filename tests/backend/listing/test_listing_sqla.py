@@ -64,31 +64,37 @@ def _none_or_str(s: str) -> str | None:
     return None if s == "none" else s
 
 
-def test_in_node_with_only_none_becomes_is_null() -> None:
-    """The unassigned facet value, an IN list can never match NULL."""
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        # The unassigned facet value, an IN list can never match NULL.
+        (["none"], "users.email IS NULL"),
+        (["none", "a@b.c"], "users.email IS NULL OR users.email IN ('a@b.c')"),
+    ],
+    ids=["only-none", "none-and-values"],
+)
+def test_in_node_with_none_becomes_is_null(values: list[str], expected: str) -> None:
     field_map = {"email": FieldSpec(User.email, _none_or_str)}
 
-    expr = to_sqla(InNode(field="email", values=["none"]), field_map)
+    expr = to_sqla(InNode(field="email", values=values), field_map)
 
-    assert sql(expr) == "users.email IS NULL"
-
-
-def test_in_node_mixing_none_with_values_ors_the_two() -> None:
-    field_map = {"email": FieldSpec(User.email, _none_or_str)}
-
-    expr = to_sqla(InNode(field="email", values=["none", "a@b.c"]), field_map)
-
-    assert sql(expr) == "users.email IS NULL OR users.email IN ('a@b.c')"
+    assert sql(expr) == expected
 
 
-def test_unknown_field_is_refused() -> None:
-    with pytest.raises(UnprocessableError, match="Unknown filter field: 'nope'"):
-        to_sqla(InNode(field="nope", values=["x"]), FIELD_MAP)
-
-
-def test_uncoercible_value_is_refused_with_the_field_named() -> None:
-    with pytest.raises(UnprocessableError, match="Invalid value for filter 'role'"):
-        to_sqla(InNode(field="role", values=["not-a-role"]), FIELD_MAP)
+@pytest.mark.parametrize(
+    ("node", "match"),
+    [
+        (InNode(field="nope", values=["x"]), "Unknown filter field: 'nope'"),
+        (
+            InNode(field="role", values=["not-a-role"]),
+            "Invalid value for filter 'role'",
+        ),
+    ],
+    ids=["unknown-field", "uncoercible-value"],
+)
+def test_a_bad_in_node_is_refused(node: InNode, match: str) -> None:
+    with pytest.raises(UnprocessableError, match=match):
+        to_sqla(node, FIELD_MAP)
 
 
 def test_text_node_ilikes_across_all_text_fields() -> None:
@@ -172,17 +178,6 @@ def test_resolve_valid_json() -> None:
 def test_resolve_malformed_json_is_a_422(filter_q: str) -> None:
     with pytest.raises(UnprocessableError) as raised:
         resolve_filter_ast(filter_q)
-
-    assert raised.value.status_code == 422
-
-
-def test_apply_filter_translates_filter_errors_to_422() -> None:
-    with pytest.raises(UnprocessableError) as raised:
-        apply_filter_to_query(
-            select(User),
-            '{"type": "in", "field": "nope", "values": ["x"]}',
-            FIELD_MAP,
-        )
 
     assert raised.value.status_code == 422
 

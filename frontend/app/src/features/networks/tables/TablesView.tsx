@@ -23,6 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { TableSkeleton } from "@/components/skeletons"
 import { ColumnsMenu, Pager, SearchInput, SortButton } from "@/components/list-controls"
 import { ComponentValue } from "@/components/ComponentValue"
+import { isNumericDtype } from "@/lib/dtype"
 import { useNetworkDetail, useComponentData } from "@/lib/api/queries"
 import { useCarrierColors } from "@/lib/registry/carriers"
 import { componentCounts, getComponentSpec, groupFields } from "./components"
@@ -229,7 +230,10 @@ function ComponentTable({
                   const unit = meta?.unit
                   const hasDefault = meta?.default != null && meta.default !== ""
                   return (
-                    <TableHead key={col}>
+                    <TableHead
+                      key={col}
+                      className={cn(isNumericDtype(data?.dtypes[col]) && "text-right")}
+                    >
                       <Tooltip>
                         <TooltipTrigger render={<span className="inline-flex" />}>
                           <SortButton
@@ -284,7 +288,10 @@ function ComponentTable({
                   >
                     <TableCell className={cn(PINNED_CELL_CANVAS, "font-medium")}>{rowId}</TableCell>
                     {visibleColumns.map(([col, ci]) => (
-                      <TableCell key={col}>
+                      <TableCell
+                        key={col}
+                        className={cn(isNumericDtype(data.dtypes[col]) && "text-right")}
+                      >
                         <ComponentValue
                           value={data.data[i][ci]}
                           dtype={data.dtypes[col]}

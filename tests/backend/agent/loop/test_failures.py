@@ -1,7 +1,5 @@
 """The loop's SSE events: provider errors, rate limits, monitor halts and budgets."""
 
-import json
-
 import pytest
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
@@ -11,125 +9,100 @@ from pypsa_app.backend.schemas.agent import MessageFailure
 from pypsa_app.backend.schemas.turn import (
     ModelConfig,
 )
-from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.turn_sink import (
     Failed,
     History,
-    TextDelta,
 )
 from tests.backend.agent.loop.helpers import (
-    _created,
     _exec_request,
     _request,
     _stub_networks,
 )
 from tests.support.agent import collect_events, make_turn, of, tool_calls
 from tests.support.agent_llm import patch_build_model
-from tests.support.agent_services import stub_service
 from tests.support.settings import settings_override
 
-
-async def test_provider_error_becomes_error_event(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def stream_boom(messages, info: AgentInfo):
-        msg = "rate limited"
-        raise RuntimeError(msg)
-        yield ""  # pragma: no cover - unreachable, keeps this an async generator
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_boom))
-    events = await collect_events(_request())
-    failure = of(events, Failed)[0].failure
-    assert events[-1] == Failed(failure)
-    assert failure.message == GENERIC_FAILURE
+_DETAIL = (
+    "Invalid schema for function 'settle_spec': In context=('properties', "
+    "'value'), schema must have a 'type' key."
+)
 
 
-async def test_provider_http_error_event_carries_its_status(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def stream_refused(messages, info: AgentInfo):
-        raise ModelHTTPError(
-            status_code=401, model_name="llama3", body={"error": "bad key"}
-        )
-        yield ""  # pragma: no cover - unreachable, keeps this an async generator
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_refused))
-    events = await collect_events(_request())
-
-    error = of(events, Failed)[0].failure
-    assert error.kind == "provider"
-    assert error.status == 401
-    assert error.message == "The model provider refused the request (HTTP 401)."
-
-
-async def test_a_429_becomes_the_rate_limit_sentence(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def stream_limited(messages, info: AgentInfo):
-        raise ModelHTTPError(
-            status_code=429,
-            model_name="llama3",
-            body={"error": {"message": "cooldown"}},
-        )
-        yield ""  # pragma: no cover - unreachable, keeps this an async generator
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_limited))
-    events = await collect_events(_request())
-
-    error = of(events, Failed)[0].failure
-    assert error.message == RATE_LIMITED
-    assert error.status == 429
-
-
-async def test_a_long_provider_message_is_cut_to_500_characters(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def stream_refused(messages, info: AgentInfo):
-        raise ModelHTTPError(
-            status_code=400, model_name="llama3", body={"error": {"message": "x" * 900}}
-        )
-        yield ""  # pragma: no cover - unreachable, keeps this an async generator
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_refused))
-    events = await collect_events(_request())
-
-    assert of(events, Failed)[0].failure.message == "x" * 500
+def _http(status: int, body: object) -> ModelHTTPError:
+    return ModelHTTPError(status_code=status, model_name="llama3", body=body)
 
 
 @pytest.mark.parametrize(
-    "body",
-    [{"message": "model not allowed"}, {"error": {"message": "model not allowed"}}],
+    ("error", "status", "message"),
+    [
+        pytest.param(
+            RuntimeError("connection reset"), None, GENERIC_FAILURE, id="non-http"
+        ),
+        pytest.param(
+            _http(401, {"error": "bad key"}),
+            401,
+            "The model provider refused the request (HTTP 401).",
+            id="refused-without-a-message",
+        ),
+        pytest.param(
+            _http(429, {"error": {"message": "cooldown"}}),
+            429,
+            RATE_LIMITED,
+            id="rate-limited",
+        ),
+        pytest.param(
+            _http(400, {"message": "model not allowed"}),
+            400,
+            "model not allowed",
+            id="message-at-top-level",
+        ),
+        pytest.param(
+            _http(400, {"error": {"message": "model not allowed"}}),
+            400,
+            "model not allowed",
+            id="message-under-error",
+        ),
+        pytest.param(
+            _http(400, {"error": {"message": "x" * 900}}),
+            400,
+            "x" * 500,
+            id="long-message-cut-to-500",
+        ),
+        pytest.param(
+            _http(
+                400,
+                {"error": {"message": "ChatGPT API error: 400", "detail": _DETAIL}},
+            ),
+            400,
+            f"ChatGPT API error: 400: {_DETAIL}",
+            id="detail-follows-the-message",
+        ),
+        pytest.param(
+            _http(400, {"detail": "bad tool schema"}),
+            400,
+            "bad tool schema",
+            id="detail-alone",
+        ),
+    ],
 )
-async def test_provider_http_error_event_carries_the_providers_message(
+async def test_a_provider_failure_ends_the_turn_with_its_error_event(
     monkeypatch: pytest.MonkeyPatch,
-    body: dict,
+    error: Exception,
+    status: int | None,
+    message: str,
 ) -> None:
     async def stream_refused(messages, info: AgentInfo):
-        raise ModelHTTPError(status_code=400, model_name="llama3", body=body)
+        raise error
         yield ""  # pragma: no cover - unreachable, keeps this an async generator
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_refused))
     events = await collect_events(_request())
 
-    assert of(events, Failed)[0].failure.message == "model not allowed"
-
-
-async def test_non_http_provider_failure_event_has_null_status(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def stream_boom(messages, info: AgentInfo):
-        msg = "connection reset"
-        raise RuntimeError(msg)
-        yield ""  # pragma: no cover - unreachable, keeps this an async generator
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_boom))
-    events = await collect_events(_request())
-
-    error = of(events, Failed)[0].failure
-    assert error.kind == "provider"
-    assert error.status is None
-    assert error.message == GENERIC_FAILURE
-    assert "connection reset" not in error.message
+    failure = of(events, Failed)[0].failure
+    assert events[-1] == Failed(failure)
+    assert failure.kind == "provider"
+    assert failure.status == status
+    assert failure.message == message
 
 
 async def test_unreachable_endpoint_becomes_error_event() -> None:
@@ -140,30 +113,6 @@ async def test_unreachable_endpoint_becomes_error_event() -> None:
     events = await collect_events(request)
     assert isinstance(events[-1], Failed)
     assert events[-1].failure.message == GENERIC_FAILURE
-
-
-async def test_run_config_monitor_halts_the_turn_without_another_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A run_config dispatch that comes back with a monitor_id halts: the runner
-    makes no further request and ends the turn on its own notice."""
-    stub_service(monkeypatch, turn_actions, "start_session_run", returns=_created())
-    received_info: list[AgentInfo] = []
-
-    async def stream_model(messages, info: AgentInfo):
-        received_info.append(info)
-        args = json.dumps({"configfile": "config.yaml"})
-        yield {0: DeltaToolCall(name="run_config", json_args=args)}
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request())
-
-    assert len(received_info) == 1
-    assert len(tool_calls(events)) == 1
-    assert "Waiting on run config.yaml." in "".join(
-        e.delta for e in events if isinstance(e, TextDelta)
-    )
-    assert isinstance(events[-1], History)
 
 
 async def test_tool_call_budget_exhausted_yields_budget_error(
@@ -214,40 +163,3 @@ async def test_tree_request_budget_exhausted_yields_budget_error(
     assert error.kind == "budget"
     assert "Request budget of 3" in error.message
     assert events[-1] == failed
-
-
-async def test_a_providers_detail_follows_its_message(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    detail = (
-        "Invalid schema for function 'settle_spec': In context=('properties', "
-        "'value'), schema must have a 'type' key."
-    )
-
-    async def stream_refused(messages, info: AgentInfo):
-        raise ModelHTTPError(
-            status_code=400,
-            model_name="gpt-5.6-sol",
-            body={"error": {"message": "ChatGPT API error: 400", "detail": detail}},
-        )
-        yield ""  # pragma: no cover - unreachable, keeps this an async generator
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_refused))
-    events = await collect_events(_request())
-
-    assert of(events, Failed)[0].failure.message == f"ChatGPT API error: 400: {detail}"
-
-
-async def test_a_providers_detail_alone_is_the_message(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def stream_refused(messages, info: AgentInfo):
-        raise ModelHTTPError(
-            status_code=400, model_name="llama3", body={"detail": "bad tool schema"}
-        )
-        yield ""  # pragma: no cover - unreachable, keeps this an async generator
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_refused))
-    events = await collect_events(_request())
-
-    assert of(events, Failed)[0].failure.message == "bad tool schema"

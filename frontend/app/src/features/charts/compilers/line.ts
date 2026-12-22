@@ -1,8 +1,7 @@
 /** Lines and stacked areas over a time or category x, one series per series value, with an optional secondary axis, reference lines and a time zoom. */
 import type { DataZoomComponentOption, LineSeriesOption } from "echarts"
-import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import { mix, parseColor } from "@/lib/registry/colour"
-import type { ChartPalette } from "@/lib/chart-style"
+import { mix, withAlpha } from "@/lib/registry/colour"
+import type { ChartPalette, ChartStyle } from "@/lib/chart-style"
 import {
   categoryAxis,
   clampHeight,
@@ -37,7 +36,7 @@ import {
   type Encoding,
   type Frame,
 } from "./series"
-import { applyTheme, FONT, INK, textStyle } from "./theme"
+import { applyTheme, textStyle } from "./theme"
 import { applyReferenceLines, isValueLine, seriesColor } from "./reference-lines"
 import { nonZero, tableTooltip } from "./tooltip"
 
@@ -50,10 +49,6 @@ export const SECONDARY_AXIS = "secondary"
 const ZOOM_ABOVE = 500
 /** The px a stacked layout's lower plot takes at the natural height. */
 const LOWER_PX = 150
-const SLIDER_HEIGHT = 24
-const FILLER_ALPHA = 0.25
-/** How far toward black a carrier's second and later power areas move, so Charge reads darker than Discharge in both schemes. */
-export const REPEAT_SHADE = 0.4
 /** The gap between the two grids of a stacked layout: room for the upper's last tick label and the lower's axis name. */
 const STACKED_GAP_PX = PANEL_GAP_PX + 20
 /** Room left of a stacked plot for its tick labels, equal on both so the plots align. */
@@ -125,6 +120,7 @@ export function linePanel(
   palette: ChartPalette,
   spec: LinePanelSpec,
 ): Panel {
+  const { style } = palette
   const groups = seriesGroups(frame, enc)
   const seriesDim = seriesDimension(enc)
   const categories = enc.time ? [] : (spec.categories ?? xLabels(frame, enc))
@@ -138,7 +134,8 @@ export function linePanel(
       // Areas of one spec carrier (Discharge and Charge) step toward black so legend and plot tell them apart.
       const repeats = seen.get(carrier) ?? 0
       seen.set(carrier, repeats + 1)
-      if (repeats > 0) color = mix(color, "#000000", REPEAT_SHADE * repeats)
+      if (repeats > 0)
+        color = mix(color, style.colors.black, style.marks.line.repeatShade * repeats)
     }
     const item = (data: LineSeriesOption["data"]): LineSeriesOption => ({
       type: "line",
@@ -156,13 +153,13 @@ export function linePanel(
       ...item(half),
       stack: half.some((p) => valueOf(p) < 0) ? STACKS.withdrawal : STACKS.supply,
       stackStrategy: "all",
-      areaStyle: { color, opacity: INK.stackOpacity },
-      lineStyle: { color: palette.theme.surface, width: INK.seam },
+      areaStyle: { color, opacity: style.ink.stackOpacity },
+      lineStyle: { color: style.colors.surface, width: style.ink.seam },
     }))
   })
   const base = enc.time
-    ? timeAxis(palette.theme)
-    : categoryAxis(categories, palette.theme, {
+    ? timeAxis(style)
+    : categoryAxis(categories, style, {
         horizontal: false,
         cols: spec.cols,
         plotWidth: spec.plotWidth,
@@ -174,7 +171,7 @@ export function linePanel(
     xAxis,
     yAxis: valueAxis(
       axisScale(spec.area ? stackMagnitude(frame, enc) : maxMagnitude(frame), unit),
-      palette.theme,
+      style,
     ),
     series,
     legend: enc.series ? groups.map((group) => group.name) : [],
@@ -184,29 +181,22 @@ export function linePanel(
 const isSecondary = (enc: Encoding, name: string): boolean =>
   enc.series_specs?.[name]?.axis === "secondary"
 
-/** `color` at `alpha` as the rgba string ECharts reads. */
-function withAlpha(color: string, alpha: number): string {
-  const rgb = parseColor(color)
-  if (!rgb) throw new Error(`not a solid colour: ${color}`)
-  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`
-}
-
 /** The slider and the inside zoom over every x axis, the slider sitting above the legend. */
-function timeZoom(theme: ChartTheme, axes: number[], bottom: number): DataZoomComponentOption[] {
+function timeZoom(style: ChartStyle, axes: number[], bottom: number): DataZoomComponentOption[] {
   return [
     {
       type: "slider",
       xAxisIndex: axes,
-      bottom: bottom + (SLIDER_PX - SLIDER_HEIGHT) / 2,
-      height: SLIDER_HEIGHT,
-      borderColor: theme.steelLight,
-      fillerColor: withAlpha(theme.steel, FILLER_ALPHA),
-      backgroundColor: "transparent",
+      bottom: bottom + (SLIDER_PX - style.marks.line.slider) / 2,
+      height: style.marks.line.slider,
+      borderColor: style.colors.steelLight,
+      fillerColor: withAlpha(style.colors.steel, style.marks.line.fillerAlpha),
+      backgroundColor: style.colors.none,
       showDataShadow: false,
       brushSelect: false,
-      handleStyle: { color: theme.surface, borderColor: theme.steel },
-      moveHandleStyle: { color: theme.steel },
-      textStyle: textStyle(theme, FONT.amount, theme.muted),
+      handleStyle: { color: style.colors.surface, borderColor: style.colors.steel },
+      moveHandleStyle: { color: style.colors.steel },
+      textStyle: textStyle(style, style.font.amount, style.colors.muted),
       labelFormatter: (value: number | string) => {
         const date = new Date(value)
         return `${date.getDate()} ${MONTHS[date.getMonth()]}`
@@ -234,7 +224,7 @@ export function compileLine(
   const { data, unit } = payload
   const enc = data.encoding
   const { palette, width } = options
-  const { theme } = palette
+  const { style } = palette
   const area = spec.area ?? payload.definition.form === "area"
   const plotWidth = width - GRID_LEFT - GRID_RIGHT
   const categories = enc.time ? [] : xLabels(data, enc)
@@ -287,7 +277,7 @@ export function compileLine(
   const ySecondary = lower
     ? {
         ...widened(
-          valueAxis(axisScale(maxMagnitude(secondaryFrame), secondaryUnit), theme),
+          valueAxis(axisScale(maxMagnitude(secondaryFrame), secondaryUnit), style),
           ...extent(secondaryFrame, enc, false),
           values(onAxis("secondary")),
         ),
@@ -316,7 +306,7 @@ export function compileLine(
   const base = grid({
     horizontal: false,
     legendHeight: legend.height,
-    leftInset: enc.time ? 0 : tiltInset(categories, plotWidth),
+    leftInset: enc.time ? 0 : tiltInset(style, categories, plotWidth),
   })
 
   let layout: Record<string, unknown>
@@ -331,7 +321,7 @@ export function compileLine(
     // The lower grid carries the shared x axis: the upper's spine is a muted hairline at every width.
     xHidden.axisLine = {
       ...xHidden.axisLine,
-      lineStyle: { color: theme.steel, width: INK.seam },
+      lineStyle: { color: style.colors.steel, width: style.ink.seam },
     }
     lowerSeries.forEach((entry) => Object.assign(entry, { xAxisIndex: 1, yAxisIndex: 1 }))
     layout = {
@@ -375,11 +365,11 @@ export function compileLine(
         area ? (point) => isSecondary(enc, point.seriesName ?? "") || nonZero(point) : undefined,
       ),
       ...(zoomed && {
-        dataZoom: timeZoom(theme, stacked ? [0, 1] : [0], legend.height),
+        dataZoom: timeZoom(style, stacked ? [0, 1] : [0], legend.height),
       }),
       series: [...upper, ...lowerSeries],
     },
-    theme,
+    style,
   )
   return { option, height }
 }

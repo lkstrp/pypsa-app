@@ -40,24 +40,24 @@ def _spend(db: Session, user, micros: int) -> None:
     db.commit()
 
 
-def test_creation_seeds_the_default_and_tops_up_once(db: Session) -> None:
-    _server(billing={"default_monthly_credit": 5})
+@pytest.mark.parametrize(
+    ("default", "credit", "topups"),
+    [(5, 5_000_000, [5_000_000]), (None, None, [])],
+    ids=["default-set", "no-default"],
+)
+def test_creation_seeds_the_default_and_tops_up_once(
+    db: Session, default: int | None, credit: int | None, topups: list[int]
+) -> None:
+    _server(billing={"default_monthly_credit": default})
     user = add_user(db)
     wallet = wallet_for(db, user.id)
     again = wallet_for(db, user.id)
     db.commit()
     assert again.id == wallet.id
-    assert wallet.monthly_credit == 5_000_000
+    assert wallet.monthly_credit == credit
     assert wallet.hard_limit is True
-    assert [r.amount for r in _rows(db, LedgerKind.TOPUP)] == [5_000_000]
-    assert balance(db, user.id) == 5_000_000
-
-
-def test_a_wallet_without_a_default_has_no_credit(db: Session) -> None:
-    _server(billing={"default_monthly_credit": None})
-    user = add_user(db)
-    assert wallet_for(db, user.id).monthly_credit is None
-    assert balance(db, user.id) == 0
+    assert [r.amount for r in _rows(db, LedgerKind.TOPUP)] == topups
+    assert balance(db, user.id) == sum(topups)
 
 
 def test_a_second_top_up_in_the_month_writes_nothing_and_the_next_month_refills(
@@ -117,11 +117,6 @@ def test_update_wallet_sets_and_clears_fields(db: Session) -> None:
     assert (wallet.monthly_credit, wallet.hard_limit) == (None, False)
 
 
-def test_admit_passes_with_billing_off(db: Session) -> None:
-    _server(billing={"enabled": False})
-    admit(db, add_user(db), Meter.LLM)
-
-
 @pytest.mark.parametrize("spent", [0, 1_230_000])
 def test_admit_refuses_a_hard_wallet_at_zero_and_below(db: Session, spent: int) -> None:
     _server(billing={"enabled": True})
@@ -133,7 +128,11 @@ def test_admit_refuses_a_hard_wallet_at_zero_and_below(db: Session, spent: int) 
     assert format_amount(-spent) in err.value.detail
 
 
-def test_admit_passes_with_credit_and_a_soft_wallet(db: Session, caplog) -> None:
+def test_admit_passes_with_billing_off_credit_or_a_soft_wallet(
+    db: Session, caplog
+) -> None:
+    _server(billing={"enabled": False})
+    admit(db, add_user(db), Meter.LLM)
     _server(billing={"enabled": True})
     funded, soft = add_user(db), add_user(db)
     grant(db, funded.id, 1, actor_id=funded.id, note="x")

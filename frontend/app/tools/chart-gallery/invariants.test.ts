@@ -8,10 +8,13 @@ import {
   nameLabel,
   quantityLabel,
 } from "@/features/charts/compilers/labels"
-import { CHART_FONT, FONT } from "@/features/charts/compilers/theme"
+import { chartStyle } from "@/lib/chart-style"
 import type { Compiled } from "@/features/charts/compilers/types"
 import { basemapViolations, colourViolations, houseViolations } from "./invariants"
 
+const style = chartStyle(false)
+const { font: FONT } = style
+const CHART_FONT = FONT.family
 const theme = chartTheme(false)
 const base = { textStyle: { fontFamily: CHART_FONT, fontSize: FONT.text } }
 const withZoom = (zoom: object): EChartsOption => ({ ...base, dataZoom: [zoom] }) as EChartsOption
@@ -117,7 +120,7 @@ describe("formatter callbacks", () => {
 })
 
 describe("legends", () => {
-  const legend = houseLegend(["A", "B"], (id) => id, 600, theme).legend as object
+  const legend = houseLegend(["A", "B"], (id) => id, 600, style).legend as object
   const line = (name: string) => ({ type: "line", name })
   const shown = (extra: object): EChartsOption => ({ ...base, ...extra }) as EChartsOption
   const named = [line("A"), line("B")]

@@ -12,15 +12,12 @@ def test_policy_rejects_relative_and_dotdot_paths(bad: str) -> None:
         MountPolicy(readonly_paths=[bad])
 
 
-def test_policy_accepts_absolute_paths() -> None:
-    policy = MountPolicy(readonly_paths=["/a/b"])
+def test_policy_accepts_absolute_paths_as_immutable_tuples_coerced_from_wire_lists() -> (
+    None
+):
+    policy = MountPolicy.model_validate({"readonly_paths": ["/a/b"]})
 
     assert policy.readonly_paths == ("/a/b",)
-
-
-def test_policy_paths_are_immutable_tuples_coerced_from_wire_lists() -> None:
-    policy = MountPolicy.model_validate({"readonly_paths": ["/a"]})
-
     assert isinstance(policy.readonly_paths, tuple)
     assert not hasattr(policy.readonly_paths, "append")
 

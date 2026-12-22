@@ -63,7 +63,9 @@ from tests.support.timing import fast_timing
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+
 from tests.worker.jobs.run.helpers import (
+    RunWorld,
     _adopt,
     _backend,
     _execute,
@@ -77,11 +79,9 @@ from tests.worker.jobs.run.helpers import (
 
 
 async def test_walks_queued_running_completed_with_console_and_job_rows(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(
         db,
         project,
@@ -169,11 +169,12 @@ def _enable_tokens(host: str) -> None:
     )
 
 
-async def test_mints_one_token_and_stores_only_its_hash(db: Session) -> None:
+async def test_mints_one_token_and_stores_only_its_hash(
+    db: Session, run_world: RunWorld
+) -> None:
     _enable_tokens("app.example")
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
     fake = _one_shot_fake()
     install_fake_backend(fake)
 
@@ -187,12 +188,13 @@ async def test_mints_one_token_and_stores_only_its_hash(db: Session) -> None:
     assert row.store_token_hash == hashlib.sha256(spec.store_token.encode()).hexdigest()
 
 
-async def test_a_hash_with_no_backend_job_behind_it_is_replaced(db: Session) -> None:
+async def test_a_hash_with_no_backend_job_behind_it_is_replaced(
+    db: Session, run_world: RunWorld
+) -> None:
     # The worker that minted it died before `create`, so its plaintext is gone.
     _enable_tokens("app.example")
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db), store_token_hash="a" * 64)
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row, store_token_hash="a" * 64)
     fake = FakeComputeBackend(
         statuses=[
             NotFoundError("no job"),
@@ -220,13 +222,12 @@ async def test_a_hash_with_no_backend_job_behind_it_is_replaced(db: Session) -> 
     ],
 )
 async def test_a_hash_is_kept_unless_the_backend_reports_no_job(
-    db: Session, probe: JobStatusResponse | Exception
+    db: Session, probe: JobStatusResponse | Exception, run_world: RunWorld
 ) -> None:
     # A job an earlier attempt created holds the hashed token, `create` hands it back.
     _enable_tokens("app.example")
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db), store_token_hash="a" * 64)
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row, store_token_hash="a" * 64)
     fake = FakeComputeBackend(
         statuses=[probe, JobStatusResponse(job_id="x", state="exited", exit_code=0)],
     )
@@ -240,13 +241,12 @@ async def test_a_hash_is_kept_unless_the_backend_reports_no_job(
 
 
 async def test_a_replaced_hash_follows_the_token_of_an_adopted_job(
-    db: Session,
+    db: Session, run_world: RunWorld
 ) -> None:
     # The probe missed a launch still staging, and `create` handed that job back.
     _enable_tokens("app.example")
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db), store_token_hash="a" * 64)
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row, store_token_hash="a" * 64)
     fake = FakeComputeBackend(
         statuses=[
             NotFoundError("no job"),
@@ -266,12 +266,11 @@ async def test_a_replaced_hash_follows_the_token_of_an_adopted_job(
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 async def test_no_token_when_tokens_are_disabled_but_the_upstream_host_is_passed(
-    db: Session,
+    db: Session, run_world: RunWorld
 ) -> None:
     settings_override(app={"upstream_url": "https://hosted.example"})
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
     fake = _one_shot_fake()
     install_fake_backend(fake)
 
@@ -287,32 +286,8 @@ async def test_no_token_when_tokens_are_disabled_but_the_upstream_host_is_passed
 # --- terminal outcomes --------------------------------------------------------
 
 
-async def test_exit_zero_with_no_events_is_completed_but_flagged_telemetry_missing(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
-    run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        statuses=[JobStatusResponse(job_id="x", state="exited", exit_code=0)],
-        events=[],
-    )
-    install_fake_backend(fake)
-
-    await _execute(run)
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.COMPLETED
-    assert row.telemetry_missing is True
-
-
 async def _run_with_events(
-    db: Session,
-    events: list[str],
-    *,
-    adopt: bool = False,
+    db: Session, events: list[str], *, adopt: bool = False
 ) -> tuple[Run, FakeComputeBackend]:
     project = _project(db)
     _make_clone_dir(project)
@@ -397,35 +372,69 @@ async def test_one_invalid_line_is_skipped_and_the_rest_applied(
     assert any("line 2" in r.getMessage() for r in caplog.records)
 
 
-async def test_exited_nonzero_fails_the_row_and_raises(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("status", "run_status", "exit_code", "reason"),
+    [
+        pytest.param(
+            JobStatusResponse(job_id="x", state="exited", exit_code=1),
+            RunStatus.FAILED,
+            1,
+            REASON_NONZERO_EXIT.format(code=1),
+            id="nonzero",
+        ),
+        pytest.param(
+            JobStatusResponse(job_id="x", state="exited", exit_code=1, reason="x"),
+            RunStatus.FAILED,
+            1,
+            "x",
+            id="nonzero-with-a-control-file-reason",
+        ),
+        pytest.param(
+            JobStatusResponse(job_id="x", state="exited", exit_code=None),
+            RunStatus.FAILED,
+            None,
+            REASON_PROCESS_DIED,
+            id="no-exit-code",
+        ),
+        pytest.param(
+            JobStatusResponse(job_id="x", state="exited", exit_code=0, reason="x"),
+            RunStatus.COMPLETED,
+            0,
+            None,
+            id="zero-ignores-a-control-file-reason",
+        ),
+    ],
+)
+async def test_an_exited_job_settles_the_row_by_its_exit_code(
+    db: Session,
+    run_world: RunWorld,
+    status: JobStatusResponse,
+    run_status: RunStatus,
+    exit_code: int | None,
+    reason: str | None,
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=1)]
-    )
-    install_fake_backend(fake)
+    install_fake_backend(FakeComputeBackend([status]))
 
-    with pytest.raises(run_job.WorkflowFailedError):
+    if run_status is RunStatus.FAILED:
+        with pytest.raises(run_job.WorkflowFailedError):
+            await _execute(run)
+    else:
         await _execute(run)
 
     db.expire_all()
     row = db.get(Run, run.id)
-    assert row.status is RunStatus.FAILED
-    assert row.exit_code == 1
-    assert row.status_reason == REASON_NONZERO_EXIT.format(code=1)
+    assert row.status is run_status
+    assert row.exit_code == exit_code
+    assert row.status_reason == reason
     assert row.telemetry_missing is True
 
 
 async def test_failed_job_row_carries_the_rule_log_tail_after_the_run(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     events = jsonl(
         job_info(1),
@@ -459,55 +468,11 @@ async def test_failed_job_row_carries_the_rule_log_tail_after_the_run(
     assert job.error_message == "ValueError: infeasible\nError in rule solve:"
 
 
-async def test_exited_nonzero_with_a_control_file_reason_uses_it(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
-    run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=1, reason="x")]
-    )
-    install_fake_backend(fake)
-
-    with pytest.raises(run_job.WorkflowFailedError):
-        await _execute(run)
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.FAILED
-    assert row.exit_code == 1
-    assert row.status_reason == "x"
-
-
-async def test_exited_zero_ignores_a_control_file_reason(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
-    run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0, reason="x")]
-    )
-    install_fake_backend(fake)
-
-    await _execute(run)
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.COMPLETED
-    assert row.status_reason is None
-
-
 @pytest.mark.parametrize("kind", [ConflictError, UnprocessableError])
 async def test_launch_refusal_detail_becomes_the_reason_without_a_retry(
-    db: Session, kind: type[DomainError]
+    db: Session, kind: type[DomainError], run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend([kind("profile missing")])
     install_fake_backend(fake)
@@ -516,39 +481,18 @@ async def test_launch_refusal_detail_becomes_the_reason_without_a_retry(
         await _execute(run)
 
     assert len(fake.created) == 1
+    # Cancel runs even when create raised, as it looks like a later launch failure.
+    assert set(fake.cancelled) == {str(run.id)}
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.FAILED
     assert row.status_reason == "profile missing"
 
 
-async def test_exited_without_exit_code_fails_process_died(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
-    run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=None)]
-    )
-    install_fake_backend(fake)
-
-    with pytest.raises(run_job.WorkflowFailedError):
-        await _execute(run)
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.FAILED
-    assert row.status_reason == REASON_PROCESS_DIED
-
-
 async def test_job_not_found_mid_monitor_marks_row_crashed(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [
@@ -569,11 +513,9 @@ async def test_job_not_found_mid_monitor_marks_row_crashed(
 
 
 async def test_transient_errors_under_threshold_keep_polling(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [
@@ -593,11 +535,9 @@ async def test_transient_errors_under_threshold_keep_polling(
 
 
 async def test_consecutive_transient_errors_past_threshold_marks_row_crashed(
-    db: Session,
+    db: Session, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [
@@ -620,11 +560,9 @@ async def test_consecutive_transient_errors_past_threshold_marks_row_crashed(
 
 
 async def test_create_failing_transiently_twice_then_succeeding_is_retried(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [
@@ -643,41 +581,13 @@ async def test_create_failing_transiently_twice_then_succeeding_is_retried(
     assert row.status is RunStatus.COMPLETED
 
 
-async def test_create_failing_permanently_fails_the_row_and_still_tries_a_cancel(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No job was ever created, so the cancel this still attempts is a no-op on a real
-    backend.
-
-    The run cannot tell a create that raised before the job exists from a launch that
-    raised after, so it treats both alike rather than orphan the second.
-    """
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
-    run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend([UnprocessableError("boom")])
-    install_fake_backend(fake)
-
-    with pytest.raises(UnprocessableError):
-        await _execute(run)
-
-    assert set(fake.cancelled) == {str(run.id)}
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.FAILED
-    assert row.status_reason == "boom"
-
-
 async def test_launch_db_write_failing_after_create_still_cancels_the_live_job(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
     """A `launch` whose `create()` succeeded but whose later status write raises must
     still cancel the live job.
     """
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend([JobStatusResponse(job_id="x", state="running")])
     install_fake_backend(fake)
@@ -703,14 +613,12 @@ async def test_launch_db_write_failing_after_create_still_cancels_the_live_job(
 
 
 async def test_transient_tail_error_mid_monitor_keeps_polling_no_fail_no_cancel(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
     """A transient error tailing console neither fails the run nor cancels a healthy
     job, it counts toward the status-blip threshold and the tick retries.
     """
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         statuses=[JobStatusResponse(job_id="x", state="running")] * 5
@@ -730,14 +638,12 @@ async def test_transient_tail_error_mid_monitor_keeps_polling_no_fail_no_cancel(
 
 
 async def test_transient_tail_error_on_the_exited_tick_retries_not_abandons(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
     """A transient error draining the final (already-exited) tick is retried, so the row
     ends COMPLETED with the whole log.
     """
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         statuses=[JobStatusResponse(job_id="x", state="exited", exit_code=0)],

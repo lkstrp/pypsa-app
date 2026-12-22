@@ -60,6 +60,24 @@ def add_user(
     return user
 
 
+def add_admin(db: Session, name: str = "admin") -> User:
+    """A committed admin who can sign in with ``GOOD_PASSWORD``."""
+    return add_user(
+        db,
+        username=name,
+        role=UserRole.ADMIN,
+        email=f"{name}@example.com",
+        password=GOOD_PASSWORD,
+    )
+
+
+def add_alice(db: Session) -> User:
+    """A committed member "alice" who can sign in with ``GOOD_PASSWORD``."""
+    return add_user(
+        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
+    )
+
+
 def seed_user(
     *,
     username: str | None = None,

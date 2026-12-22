@@ -91,30 +91,28 @@ def test_profile_for_project_is_none_without_a_model() -> None:
     assert profile_for_project(Project(name="p", workflow_url="http://x/y.git")) is None
 
 
-def test_knowledge_for_a_model_id_binds_its_handle() -> None:
+@pytest.fixture
+def fixture_registry() -> None:
     install_overrides(
         app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
     )
 
+
+@pytest.mark.usefixtures("fixture_registry")
+def test_knowledge_for_a_model_id_binds_its_handle() -> None:
     assert knowledge_for("alpha").model == "alpha"
 
 
+@pytest.mark.usefixtures("fixture_registry")
 def test_knowledge_for_no_id_is_the_general_only_handle() -> None:
-    install_overrides(
-        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
-    )
-
     handle = knowledge_for(None)
 
     assert handle.model is None
     assert handle.pin is None
 
 
+@pytest.mark.usefixtures("fixture_registry")
 def test_knowledge_for_an_unknown_id_raises() -> None:
-    install_overrides(
-        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
-    )
-
     with pytest.raises(KnowledgeError):
         knowledge_for("nope")
 
@@ -143,11 +141,8 @@ def test_the_profile_is_built_from_the_manifest() -> None:
     assert profile == profiles()["pypsa-eur"]
 
 
+@pytest.mark.usefixtures("fixture_registry")
 def test_profiles_read_the_configured_registry() -> None:
-    install_overrides(
-        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
-    )
-
     assert set(profiles()) == {"alpha"}
     assert get_profile("alpha") is not None
     assert get_profile("pypsa-eur") is None
@@ -184,29 +179,28 @@ def _profiles_of(root: Path) -> dict[str, profile_module.WorkflowProfile]:
     return profiles()
 
 
-def test_a_manifest_with_an_unknown_field_refuses_to_load(tmp_path: Path) -> None:
-    root = _registry_with_malformed(
-        tmp_path, "display_name: Alpha", "bogus: 1\ndisplay_name: Alpha"
-    )
-
-    with pytest.raises(ValidationError, match="bogus"):
-        _profiles_of(root)
-
-
-@pytest.mark.parametrize("code", ["eur", "EU", "EURO", "E1R", ""])
-def test_a_manifest_with_a_malformed_currency_refuses_to_load(
-    tmp_path: Path, code: str
+@pytest.mark.parametrize(
+    ("old", "new", "match"),
+    [
+        ("display_name: Alpha", "bogus: 1\ndisplay_name: Alpha", "bogus"),
+        ("id: alpha", "id: [unclosed", r"alpha/model\.yaml"),
+        *[
+            ("currency: EUR", f"currency: '{code}'", "currency")
+            for code in ["eur", "EU", "EURO", "E1R", ""]
+        ],
+    ],
+    ids=[
+        "unknown-field",
+        "malformed-yaml",
+        *[f"currency-{code or 'empty'}" for code in ["eur", "EU", "EURO", "E1R", ""]],
+    ],
+)
+def test_a_malformed_manifest_refuses_to_load(
+    tmp_path: Path, old: str, new: str, match: str
 ) -> None:
-    root = _registry_with_malformed(tmp_path, "currency: EUR", f"currency: '{code}'")
+    root = _registry_with_malformed(tmp_path, old, new)
 
-    with pytest.raises(ValidationError, match="currency"):
-        _profiles_of(root)
-
-
-def test_a_manifest_with_malformed_yaml_refuses_to_load(tmp_path: Path) -> None:
-    root = _registry_with_malformed(tmp_path, "id: alpha", "id: [unclosed")
-
-    with pytest.raises(ValidationError, match=r"alpha/model\.yaml"):
+    with pytest.raises(ValidationError, match=match):
         _profiles_of(root)
 
 

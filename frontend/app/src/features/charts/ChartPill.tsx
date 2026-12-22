@@ -163,7 +163,6 @@ function FullscreenChart({ payload }: { payload: ChartRenderResponse }) {
         compiled: compileChart(payload, {
           width: size.width,
           height: size.height,
-          isDark,
           palette,
         }),
         problem: null,

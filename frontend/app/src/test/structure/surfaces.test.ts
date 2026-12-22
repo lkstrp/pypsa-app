@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
+import { stringLiterals } from "./source"
+
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
 
 function walk(dir: string): string[] {
@@ -30,29 +32,6 @@ function isSurfaceClass(cls: string): boolean {
   )
 }
 
-/** String literal contents of a source, comments skipped. A quote left open at a line end is dropped. */
-export function stringLiterals(text: string): string[] {
-  const out: string[] = []
-  let i = 0
-  while (i < text.length) {
-    const c = text[i]
-    if (c === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") i++
-    } else if (c === "/" && text[i + 1] === "*") {
-      const end = text.indexOf("*/", i + 2)
-      i = end < 0 ? text.length : end + 2
-    } else if (c === '"' || c === "'" || c === "`") {
-      let j = i + 1
-      while (j < text.length && text[j] !== c && (c === "`" || text[j] !== "\n")) {
-        j += text[j] === "\\" ? 2 : 1
-      }
-      if (text[j] === c) out.push(text.slice(i + 1, j))
-      i = text[j] === c ? j + 1 : i + 1
-    } else i++
-  }
-  return out
-}
-
 /** Surface classes (background, shadow, radius, border, ring) a screen styles outside ui/. */
 export function surfaceViolations(rel: string, text: string): string[] {
   if (!/\.tsx?$/.test(rel) || /\.test\.[^/]+$/.test(rel)) return []
@@ -76,27 +55,19 @@ export function staleSurfaces(files: Record<string, string>, allowed: string[]):
 
 /** Files that still style surfaces outside ui/. Phases 3 and 4 empty the groups. */
 const SURFACE_DEBT: string[] = [
-  // Renderer contents (map, charts, report documents), outside phases 3 and 4: #1410, #1513, #1391.
-  "components/map/ColormapBar.tsx",
-  "components/map/shells.tsx",
+  // Renderer contents (charts, report documents, map layer panels), outside phases 3 and 4: #1410, #1513, #1391.
   "features/charts/ChartPill.tsx",
   "features/charts/ChartView.tsx",
   "features/charts/compilers/bar.ts",
   "features/charts/compilers/facets.ts",
-  "features/charts/compilers/maps.ts",
   "features/charts/compilers/tooltip.ts",
-  "features/map/EmptyMap.tsx",
   "features/map/HoverBody.tsx",
   "features/map/LayerRow.tsx",
   "features/map/LayerSheet.tsx",
-  "features/map/LegendBody.tsx",
-  "features/map/LegendCard.tsx",
   "features/map/MapTab.tsx",
-  "features/map/MapTools.tsx",
   "features/map/clock/TimeStrip.tsx",
   "features/map/layers/network/Controls.tsx",
   "features/map/layers/network/inspector.tsx",
-  "features/map/layers/network/legend-card.tsx",
   "features/map/layers/network/picker.tsx",
   "features/networks/map/NetworkPreview.tsx",
   "features/reports/AtMenu.tsx",

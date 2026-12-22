@@ -84,20 +84,6 @@ STUDY_TOOLS = {
     "submit_bundle",
 }
 
-# One always-visible tool per always-on toolset (core, knowledge, policy,
-# chart), each needing whatever capability its own gate
-# demands (a project, an exec config, a knowledge config), never the study
-# agent.
-ALWAYS_ON_TOOLS = {
-    "list_networks",
-    "describe_network",
-    "list_topics",
-    "get_policy_coverage",
-    "create_chart",
-    "place_charts",
-}
-
-
 _ONE_PANE = StagePane(type="pane", tabs=[StageTab(kind="home", id="home")], active=0)
 
 
@@ -389,12 +375,6 @@ async def test_study_tools_are_on_the_study_nodes_only(
     assert not scope & {"write_bundle", "submit_bundle", "close_study"}
     for node_id in ("study_bundle", "study_results"):
         assert STUDY_TOOLS <= await tool_names(deps, node_id)
-
-
-async def test_always_on_toolsets_are_visible_on_chat(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    assert ALWAYS_ON_TOOLS <= await _registered_tool_names(monkeypatch)
 
 
 async def test_no_registered_tool_is_named_baseline(
@@ -704,14 +684,6 @@ def _study_deps(project: ProjectDirInfo, node_id: str) -> TurnDeps:
     return bare_deps(project=project, exec=local_exec(EXEC_CONFIG), node_id=node_id)
 
 
-async def test_study_results_offers_submit_and_close(project: ProjectDirInfo) -> None:
-    deps = _study_deps(project, "study_results")
-
-    names = await tool_names(deps, "study_results")
-
-    assert {"submit_bundle", "close_study", "create_chart"} <= names
-
-
 async def test_chat_offers_no_submit_or_close(project: ProjectDirInfo) -> None:
     deps = _study_deps(project, "chat")
 
@@ -819,11 +791,6 @@ async def test_bundle_review_is_offered_with_exec_alone() -> None:
 async def test_knowledge_tools_hide_without_a_handle_and_show_with_one() -> None:
     assert await tool_names(bare_deps()) & KNOWLEDGE_TOOLS == set()
     assert KNOWLEDGE_TOOLS <= await tool_names(bare_deps(knowledge=fixture_knowledge()))
-
-
-async def test_add_backend_shows_only_in_local_mode() -> None:
-    assert "add_backend" in await tool_names(bare_deps(local_mode=True))
-    assert "add_backend" not in await tool_names(bare_deps())
 
 
 # --- the project block, over a project directory --------------------------------

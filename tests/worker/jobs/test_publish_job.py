@@ -73,24 +73,6 @@ def _run_ends(db: Session, project: Project) -> Run:
     return run
 
 
-async def test_a_runs_end_leaves_a_snapshot_with_its_outputs(world) -> None:
-    db, project, _bkt = world
-    put_file(project, "results/out.csv", b"1,2\n")
-    run = _run_ends(db, project)
-
-    await _execute(run)
-    db.expire_all()
-    assert db.get(Run, run.id).status is RunStatus.COMPLETED
-    assert db.get(Run, run.id).published is False
-    assert job.entry(project.id) == Outcome.SETTLED
-
-    db.expire_all()
-    assert db.get(Run, run.id).published is True
-    assert read_snapshot(db, project.id, None).run_id == run.id
-    assert "results/out.csv" in current_files(db, project.id)
-    assert _job(db, project).done_at is not None
-
-
 def test_the_job_logs_the_conflicts_and_skipped_paths_of_a_publish(
     world, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -165,6 +147,7 @@ async def test_an_unreachable_bucket_keeps_the_run_and_blocks_the_next_until_it_
 
     db.expire_all()
     assert db.get(Run, run.id).published is True
+    assert read_snapshot(db, project.id, None).run_id == run.id
     assert "results/out.csv" in current_files(db, project.id)
     assert _job(db, project).done_at is not None
 

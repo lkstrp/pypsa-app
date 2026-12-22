@@ -139,7 +139,9 @@ async def _post(inner: FakeInner, *, stream: bool = False, model: str = "m"):
 
 async def test_a_non_stream_request_writes_one_priced_row(world: World) -> None:
     with usage_context(world.ctx):
+        assert current_usage_context() == world.ctx
         response = await _post(FakeInner(body=_json_body()))
+    assert current_usage_context() is None
 
     assert response.json()["model"] == "m"
     (row,) = world.rows()
@@ -159,10 +161,11 @@ async def test_a_non_stream_request_writes_one_priced_row(world: World) -> None:
     assert world.columns() == (1000, 100, 400, 100)
 
 
+@pytest.mark.parametrize("gzip_sse", [False, True], ids=["plain", "gzip"])
 async def test_a_stream_request_writes_one_row_from_the_final_chunk(
-    world: World,
+    world: World, *, gzip_sse: bool
 ) -> None:
-    inner = FakeInner(sse=_sse())
+    inner = FakeInner(sse=_sse(), gzip_sse=gzip_sse)
     with usage_context(world.ctx):
         response = await _post(inner, stream=True)
 
@@ -170,23 +173,6 @@ async def test_a_stream_request_writes_one_row_from_the_final_chunk(
     (row,) = world.rows()
     assert row.quantity == Decimal(1100)
     assert world.columns() == (1000, 100, 400, 100)
-
-
-async def test_a_gzip_capable_stream_is_still_metered(world: World) -> None:
-    inner = FakeInner(sse=_sse(), gzip_sse=True)
-    with usage_context(world.ctx):
-        response = await _post(inner, stream=True)
-
-    assert b"[DONE]" in response.content
-    (row,) = world.rows()
-    assert row.quantity == Decimal(1100)
-
-
-async def test_include_usage_is_injected_when_absent(world: World) -> None:
-    inner = FakeInner(sse=_sse())
-    with usage_context(world.ctx):
-        await _post(inner, stream=True)
-
     assert inner.requests[0]["stream_options"]["include_usage"] is True
 
 
@@ -252,9 +238,3 @@ async def test_a_turn_that_fails_after_one_request_keeps_its_row(
 
     assert len(world.rows()) == 1
     assert world.columns() == (1000, 100, 400, 100)
-
-
-async def test_the_context_is_restored_on_exit(world: World) -> None:
-    with usage_context(world.ctx):
-        assert current_usage_context() == world.ctx
-    assert current_usage_context() is None

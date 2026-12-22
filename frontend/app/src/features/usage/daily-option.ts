@@ -32,25 +32,25 @@ export function dailyUsageOption(
       stack: "spend",
       barCategoryGap: "30%",
       data,
-      itemStyle: { color: meterColor(meter, palette.theme), borderRadius: 1 },
+      itemStyle: { color: meterColor(meter, palette.style.colors), borderRadius: 1 },
     }
   })
   const money = (micros: number) => formatMoney(micros, currency)
   return {
-    backgroundColor: "transparent",
+    backgroundColor: palette.style.colors.none,
     grid: { left: 8, right: 8, top: 12, bottom: 4, containLabel: true },
     tooltip: {
-      ...tooltipCard(palette.theme),
+      ...tooltipCard(palette.style),
       trigger: "axis",
       valueFormatter: (value) => money(Number(value)),
     },
     xAxis: {
       type: "category",
       data: days,
-      ...categoryAxisChrome(palette.theme),
+      ...categoryAxisChrome(palette.style),
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { ...categoryAxisChrome(palette.theme).axisLabel, interval: 3 },
+      axisLabel: { ...categoryAxisChrome(palette.style).axisLabel, interval: 3 },
     },
     // The boards draw bars only: no ticks, gridlines or baseline; the tooltip carries the amounts.
     yAxis: { type: "value", show: false },

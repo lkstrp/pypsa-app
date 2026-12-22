@@ -1,7 +1,6 @@
 /** Server-side SVG rendering of a gallery fixture: the same compile path as the app, minus the DOM. Node tooling only. */
 import * as echarts from "echarts"
 import type { ChartRenderResponse } from "@/lib/api/types"
-import { chartTheme } from "@/lib/registry/chart-tokens"
 import { BASEMAPS } from "@/components/map"
 import { compileChart } from "@/features/charts/compilers"
 import { chartPalette } from "@/lib/chart-style"
@@ -19,10 +18,10 @@ export async function renderFixture(
   width = 900,
 ): Promise<{ svg: string; graphic: unknown }> {
   const isDark = mode === "dark"
+  const palette = chartPalette(payload, isDark)
   const compiled = compileChart(payload, {
     width,
-    isDark,
-    palette: chartPalette(payload, isDark),
+    palette,
   })
   for (const { key, geojson } of compiled.maps ?? []) echarts.registerMap(key, geojson)
   if (compiled.basemap) await registerBasemap(compiled.basemap)
@@ -37,7 +36,7 @@ export async function renderFixture(
     instance.setOption({
       ...compiled.option,
       animation: false,
-      backgroundColor: chartTheme(isDark).surface,
+      backgroundColor: palette.style.colors.surface,
     })
     dispose = compiled.afterRender?.(instance)
     const svg = instance.renderToSVGString()
