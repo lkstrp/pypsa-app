@@ -25,12 +25,12 @@ deliverables:
   shows: synthesis, electrolysis and capture capacity per scenario
   quantities:
   - optimal-capacity
-  preset: capacity_mix
+  recipe: capacity-mix
 - id: compare_system_cost
   kind: figure
   title: System cost by carrier
   shows: candidate fuel splits and make-vs-import on system cost
   quantities:
   - system-cost
-  preset: compare_system_cost
+  recipe: compare-system-cost
 ---

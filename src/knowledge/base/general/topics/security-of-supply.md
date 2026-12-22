@@ -26,19 +26,19 @@ deliverables:
   shows: the worst week — supply, storage and shedding against demand
   quantities:
   - energy-balance
-  preset: dispatch_weeks
+  recipe: dispatch-weeks
 - id: compare_system_cost
   kind: figure
   title: System cost by carrier
   shows: reference vs stressed scenarios on system cost by carrier
   quantities:
   - system-cost
-  preset: compare_system_cost
+  recipe: compare-system-cost
 - id: capacity_mix
   kind: figure
   title: Capacity by carrier
   shows: the firm and storage capacity the stressed plan buys beyond the reference
   quantities:
   - optimal-capacity
-  preset: capacity_mix
+  recipe: capacity-mix
 ---

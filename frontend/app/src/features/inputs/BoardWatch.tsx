@@ -10,7 +10,7 @@ export default function InputsWatch({ desc }: { desc: InputsDescriptor }) {
     if (data) {
       observe(
         tabKey(desc),
-        "board",
+        "inputs",
         data.figures.map((f) => f.entry_id),
       )
     }

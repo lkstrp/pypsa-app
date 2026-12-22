@@ -465,7 +465,7 @@ def test_no_task_rows_remain() -> None:
     assert not (BACKEND_ROOT / "services" / "tasks").exists()
 
 
-_CATALOGUE = SRC_ROOT / "pypsa_app/backend/services/charts/catalogue.py"
+_CATALOGUE = SRC_ROOT / "pypsa_app/backend/services/charts/recipes/results.py"
 _CATALOGUE_RECORDSTATS = {"StatisticsParams", "StatisticsFilters", "SnapshotWindow"}
 # Name tables that open nothing: the sector a carrier's name places it in.
 _CATALOGUE_VOCABULARY = {"pypsa_app.backend.services.charts.sectors"}

@@ -1,5 +1,5 @@
 /** ChatPane tests for ask cards. */
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
 import type { Question } from "@/lib/api/types"
@@ -7,11 +7,13 @@ import {
   answerMessage,
   askMessage,
   assistantMessage,
+  holdBack,
   http,
   installChatPaneLifecycle,
   isSend,
   MESSAGES_PATH,
   setup,
+  source,
   streamingMessage,
   threeCardBatch,
   userMessage,
@@ -546,6 +548,50 @@ describe("ChatPane ask cards", () => {
       await userEvent.dblClick(germany)
       await sent()
       expect(http.requests.filter(isSend)).toHaveLength(1)
+    })
+
+    it("keeps the cards held after a card send lands until the answer row arrives", async () => {
+      start({ messages: [prompt, askMessage([choice])] })
+      holdBack(MESSAGES_PATH, 50, "POST")
+      await userEvent.click(await screen.findByRole("radio", { name: /Germany/ }))
+      expect(composerBox()).toBeDisabled()
+      await sent()
+      await waitFor(() => expect(composerBox()).toBeEnabled())
+      expect(screen.getByRole("radio", { name: /Germany/ })).toBeDisabled()
+      expect(screen.getByRole("radio", { name: /Europe/ })).toBeDisabled()
+      await userEvent.click(screen.getByRole("radio", { name: /Europe/ }))
+      expect(http.requests.filter(isSend)).toHaveLength(1)
+
+      const answer = answerMessage([
+        { question_id: "q1", key: "scope", values: ["de"], other: false },
+      ])
+      act(() => source().emit({ event: "message", message: answer }))
+      expect(await screen.findByTestId("answer-cards")).toHaveTextContent("Germany")
+      expect(screen.getByRole("radio", { name: /Germany/ })).toBeChecked()
+      expect(http.requests.filter(isSend)).toHaveLength(1)
+    })
+
+    it("releases the cards when a card send is rejected", async () => {
+      start({ messages: [prompt, askMessage([choice])] })
+      http.route(MESSAGES_PATH, { detail: "A turn is already running" }, 409)
+      await userEvent.click(await screen.findByRole("radio", { name: /Germany/ }))
+      await sent()
+      await waitFor(() => expect(screen.getByRole("radio", { name: /Germany/ })).toBeEnabled())
+      await userEvent.click(screen.getByRole("radio", { name: /Germany/ }))
+      const bodies = await sent(2)
+      expect(bodies[1]).toMatchObject({ answers: [{ question_id: "q1", values: ["de"] }] })
+    })
+
+    it("restores the composer text when a batch send with text is rejected", async () => {
+      start({ messages: [prompt, askMessage(threeCardBatch)] })
+      http.route(MESSAGES_PATH, { detail: "A turn is already running" }, 409)
+      await screen.findByText("1 of 3 answered")
+      await userEvent.type(composerBox(), "Keep it small")
+      await userEvent.click(footerSend())
+      await sent()
+      await waitFor(() => expect(footerSend()).toBeEnabled())
+      expect(composerBox()).toHaveValue("Keep it small")
+      expect(peekChatDraft(sessionDraftKey("s1"))).toBe("Keep it small")
     })
 
     it("ignores clicks on stale cards", async () => {

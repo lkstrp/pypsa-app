@@ -2,7 +2,7 @@
 
 The frontend branches its whole bootstrap on this single response, so the
 thing worth guarding here is that the basemap style URLs it needs for the
-map lens ride along with sane defaults.
+map lens ride along.
 """
 
 import uuid
@@ -24,17 +24,15 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
     return ((version_router, "/version"),)
 
 
-def test_version_carries_default_basemap_style_urls(app: FastAPI) -> None:
-    client = TestClient(app)
-    response = client.get("/version/")
+def test_version_carries_the_basemap_styles_and_billing_currency(
+    app: FastAPI,
+) -> None:
+    response = TestClient(app).get("/version/")
+
     assert response.status_code == 200
     body = response.json()
     assert body["map_style_url"] == "https://tiles.openfreemap.org/styles/positron"
     assert body["map_style_url_dark"] == "https://tiles.openfreemap.org/styles/dark"
-
-
-def test_version_carries_the_billing_currency(app: FastAPI) -> None:
-    body = TestClient(app).get("/version/").json()
     assert body["currency"] == "EUR"
 
 

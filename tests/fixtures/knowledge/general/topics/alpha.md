@@ -10,16 +10,16 @@ quantities:
   role: what the build costs
   across: [horizon]
 deliverables:
-- id: capacity_mix
+- id: dispatch-weeks
   kind: figure
-  title: Capacity by carrier
-  shows: the onshore wind build next to the other carriers
-  preset: capacity_mix
-- id: not_a_preset
+  title: Dispatch of AC
+  shows: the hourly balance of the AC bus carrier
+  recipe: dispatch-weeks
+- id: not-a-recipe
   kind: figure
-  title: No preset
-  shows: a plot id with no preset
-  preset: not_a_preset
+  title: No recipe
+  shows: a slug with no recipe
+  recipe: not-a-recipe
 ---
 
 ## Concept

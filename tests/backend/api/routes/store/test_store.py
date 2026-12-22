@@ -4,8 +4,8 @@ import base64
 import hashlib
 import json
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
@@ -13,17 +13,14 @@ import boto3
 import pytest
 import requests
 from botocore.exceptions import ClientError
-from fastapi import APIRouter, FastAPI
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from limits.aio.storage import MemoryStorage
-from moto import mock_aws
 from sqlalchemy import event, false
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.api.ratelimit import build_rate_limiter
-from pypsa_app.backend.api.routes.store import router as store_router
-from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.models import (
     Project,
@@ -36,42 +33,10 @@ from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import MAX_UPLOAD_PARTS
 from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.services.store import pending_upload_live
+from tests.backend.api.routes.store.helpers import NAME
 from tests.support.hubstore import pending
 from tests.support.settings import settings_override
 from tests.support.users import anonymous
-
-NAME = "store"
-
-
-@pytest.fixture
-def routers() -> tuple[tuple[APIRouter, str], ...]:
-    return ((store_router, "/store"),)
-
-
-@pytest.fixture
-def db(engine_db: Session) -> Session:
-    return engine_db
-
-
-@pytest.fixture
-def bkt() -> Iterator[Bucket]:
-    with mock_aws():
-        boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=NAME)
-        b = Bucket(
-            endpoint=None,
-            name=NAME,
-            access_key_id="k",
-            secret_access_key="s",
-            region="us-east-1",
-            presign_seconds=600,
-        )
-        bucket_client.install(b)
-        yield b
-
-
-@pytest.fixture
-def client(app: FastAPI, bkt: Bucket) -> TestClient:
-    return TestClient(app, follow_redirects=False)
 
 
 def _run(db: Session, status: RunStatus = RunStatus.RUNNING, **kw: object) -> Run:
@@ -212,68 +177,6 @@ def test_write_with_an_expired_token_is_401(
     assert r.status_code == 401
 
 
-def test_write_naming_an_absent_blob_is_422(
-    client: TestClient, auth: dict[str, str]
-) -> None:
-    r = client.put(
-        "/store/pointers/k.nc", json={"files": [_file("a" * 64, 3)]}, headers=auth
-    )
-    assert r.status_code == 422
-
-
-def test_write_with_a_different_size_is_422(
-    client: TestClient, bkt: Bucket, auth: dict[str, str]
-) -> None:
-    digest, size = _put_blob(bkt, b"abc")
-    r = client.put(
-        "/store/pointers/k.nc", json={"files": [_file(digest, size + 1)]}, headers=auth
-    )
-    assert r.status_code == 422
-
-
-@pytest.mark.parametrize("name", ["..", "."])
-def test_dot_names_are_refused(
-    client: TestClient, bkt: Bucket, auth: dict[str, str], name: str
-) -> None:
-    digest, size = _put_blob(bkt, b"d")
-    r = client.put(
-        f"/store/pointers/{name}", json={"files": [_file(digest, size)]}, headers=auth
-    )
-    assert r.status_code in (404, 422)
-
-
-@pytest.mark.parametrize("path", ["../x", "/abs", "a//b", "a/../b"])
-def test_tree_paths_must_be_relative(
-    client: TestClient, bkt: Bucket, auth: dict[str, str], path: str
-) -> None:
-    digest, size = _put_blob(bkt, b"d")
-    r = client.put(
-        "/store/pointers/t",
-        json={"files": [_file(digest, size, path)]},
-        headers=auth,
-    )
-    assert r.status_code == 422
-
-
-def test_conflicting_rewrite_is_409_and_identical_is_not_written(
-    client: TestClient, bkt: Bucket, auth: dict[str, str]
-) -> None:
-    a, sa = _put_blob(bkt, b"a")
-    b, sb = _put_blob(bkt, b"b")
-    url = "/store/pointers/k.nc"
-    assert client.put(url, json={"files": [_file(a, sa)]}, headers=auth).json() == {
-        "written": True
-    }
-
-    same = client.put(url, json={"files": [_file(a, sa)]}, headers=auth)
-    other = client.put(url, json={"files": [_file(b, sb)]}, headers=auth)
-
-    assert same.status_code == 200
-    assert same.json() == {"written": False}
-    assert other.status_code == 409
-    assert client.get(url).json()["files"] == [_file(a, sa)]
-
-
 def test_pointer_write_leaves_an_index_object(
     client: TestClient, bkt: Bucket, auth: dict[str, str], run: Run
 ) -> None:
@@ -334,6 +237,7 @@ def test_bucket_failure_on_the_index_rolls_back_with_503(
     )
 
     assert put.status_code == 503
+    assert "bucket is unreachable" in put.json()["detail"]
     assert client.get("/store/pointers/k.nc").status_code == 404
 
 
@@ -444,16 +348,6 @@ def test_upload_over_the_part_size_negotiates_chunked(
 
 
 @pytest.mark.usefixtures("small_parts")
-def test_wrong_part_count_is_422(client: TestClient, auth: dict[str, str]) -> None:
-    r = client.post(
-        "/store/uploads/parts",
-        json={"hash": "c" * 64, "size": 25, "parts": ["a" * 64, "b" * 64]},
-        headers=auth,
-    )
-    assert r.status_code == 422
-
-
-@pytest.mark.usefixtures("small_parts")
 @pytest.mark.parametrize(
     "path", ["/store/uploads", "/store/uploads/parts", "/store/uploads/complete"]
 )
@@ -477,7 +371,10 @@ def test_completion_with_a_missing_part_is_422(
 ) -> None:
     data = bytes(range(25))
     digest, hashes = _put_parts(client, auth, data, skip=1)
-    assert _complete(client, auth, digest, len(data), hashes).status_code == 422
+    r = _complete(client, auth, digest, len(data), hashes)
+
+    assert r.status_code == 422
+    assert "is not in the bucket" in r.json()["detail"]
 
 
 @pytest.mark.usefixtures("small_parts")
@@ -498,7 +395,10 @@ def test_completion_with_a_short_middle_part_is_422(
         requests.put(
             url, data=piece, headers={"x-amz-checksum-sha256": checksum}, timeout=30
         )
-    assert _complete(client, auth, digest, 25, hashes).status_code == 422
+    r = _complete(client, auth, digest, 25, hashes)
+
+    assert r.status_code == 422
+    assert "is not a full part" in r.json()["detail"]
 
 
 @pytest.mark.usefixtures("small_parts")
@@ -514,6 +414,7 @@ def test_completion_with_parts_of_other_bytes_is_422(
     )
 
     assert done.status_code == 422
+    assert "do not hash to the declared sha256" in done.json()["detail"]
     assert bkt.chunk_list(claimed) is None
     assert again.json() == {"state": "chunked", "part_size": PART}
 
@@ -592,20 +493,9 @@ def test_completion_from_another_project_keeps_a_published_chunk(
     )
 
     assert r.status_code == 422
+    assert "does not have the declared size" in r.json()["detail"]
     assert bkt.head(hashes[1]) == PART
     assert client.get(f"/store/objects/{digest}").status_code != 404
-
-
-@pytest.mark.usefixtures("small_parts")
-def test_parts_for_a_single_part_size_are_422(
-    client: TestClient, auth: dict[str, str]
-) -> None:
-    r = client.post(
-        "/store/uploads/parts",
-        json={"hash": "c" * 64, "size": PART, "parts": ["a" * 64]},
-        headers=auth,
-    )
-    assert r.status_code == 422
 
 
 def test_single_put_with_the_checksum_lands_and_completes(
@@ -637,21 +527,6 @@ def test_single_put_with_the_checksum_lands_and_completes(
     assert bkt.head(digest) == len(data)
 
 
-def test_size_mismatched_completion_is_422_and_keeps_the_object(
-    client: TestClient, bkt: Bucket, auth: dict[str, str]
-) -> None:
-    digest, size = _put_blob(bkt, b"short")
-
-    r = client.post(
-        "/store/uploads/complete",
-        json={"hash": digest, "size": size + 5},
-        headers=auth,
-    )
-
-    assert r.status_code == 422
-    assert bkt.head(digest) == size
-
-
 def test_single_completion_succeeds_on_matching_size(
     client: TestClient, bkt: Bucket, auth: dict[str, str]
 ) -> None:
@@ -672,51 +547,6 @@ def _publish(client: TestClient, auth: dict[str, str], digest: str, size: int) -
     assert r.status_code == 200
 
 
-def test_upload_of_a_published_hash_at_another_size_is_422(
-    client: TestClient, bkt: Bucket, auth: dict[str, str]
-) -> None:
-    digest, size = _put_blob(bkt, b"published")
-    _publish(client, auth, digest, size)
-
-    wrong = client.post(
-        "/store/uploads", json={"hash": digest, "size": size + 1}, headers=auth
-    )
-    right = client.post(
-        "/store/uploads", json={"hash": digest, "size": size}, headers=auth
-    )
-
-    assert wrong.status_code == 422
-    assert right.json() == {"state": "present"}
-
-
-def test_completion_never_deletes_a_published_object(
-    client: TestClient, bkt: Bucket, auth: dict[str, str]
-) -> None:
-    digest, size = _put_blob(bkt, b"published")
-    _publish(client, auth, digest, size)
-
-    r = client.post(
-        "/store/uploads/complete",
-        json={"hash": digest, "size": size + 5},
-        headers=auth,
-    )
-
-    assert r.status_code == 422
-    assert bkt.head(digest) == size
-
-
-def test_tree_path_dot_is_refused(
-    client: TestClient, bkt: Bucket, auth: dict[str, str]
-) -> None:
-    digest, size = _put_blob(bkt, b"d")
-    r = client.put(
-        "/store/pointers/t",
-        json={"files": [_file(digest, size, "."), _file(digest, size, "a")]},
-        headers=auth,
-    )
-    assert r.status_code == 422
-
-
 @contextmanager
 def _stale_name_check() -> Iterator[None]:
     """Make the next pointer read come back empty, as in a concurrent race."""
@@ -735,28 +565,162 @@ def _stale_name_check() -> Iterator[None]:
         event.remove(Session, "do_orm_execute", empty)
 
 
-@pytest.mark.parametrize("first", ["file", "tree"])
-def test_racing_file_and_tree_writers_of_one_name_second_gets_409(
+def _blob_bodies(
+    client: TestClient, bkt: Bucket, auth: dict[str, str]
+) -> dict[str, tuple[str, int]]:
+    """A stored blob, one a public pointer names, and one absent from the bucket."""
+    plain = _put_blob(bkt, b"abc")
+    published = _put_blob(bkt, b"published")
+    _publish(client, auth, *published)
+    return {"plain": plain, "published": published, "absent": ("a" * 64, 3)}
+
+
+PUT_POINTER = ("PUT", "/store/pointers/t")
+UPLOAD = ("POST", "/store/uploads")
+PARTS = ("POST", "/store/uploads/parts")
+COMPLETE = ("POST", "/store/uploads/complete")
+OVER_CAP = [f"{i:064x}" for i in range(MAX_UPLOAD_PARTS + 1)]
+
+
+def _pointer(blob: str, path: str = "", size_delta: int = 0) -> Callable:
+    def body(b: dict[str, tuple[str, int]]) -> dict[str, object]:
+        digest, size = b[blob]
+        return {"files": [_file(digest, size + size_delta, path)]}
+
+    return body
+
+
+@pytest.mark.usefixtures("small_parts")
+@pytest.mark.parametrize(
+    ("endpoint", "body", "detail"),
+    [
+        (PUT_POINTER, _pointer("absent"), "the bucket does not hold"),
+        (PUT_POINTER, _pointer("plain", size_delta=1), "the bucket does not hold"),
+        *[
+            (PUT_POINTER, _pointer("plain", path=p), f"invalid tree path {p!r}")
+            for p in ["../x", "/abs", "a//b", "a/../b", "."]
+        ],
+        (
+            PARTS,
+            lambda _: {"hash": "c" * 64, "size": 25, "parts": ["a" * 64, "b" * 64]},
+            "the part count does not match",
+        ),
+        (
+            PARTS,
+            lambda _: {"hash": "c" * 64, "size": PART, "parts": ["a" * 64]},
+            "at most one part is uploaded as a single object",
+        ),
+        (
+            PARTS,
+            lambda _: {
+                "hash": "c" * 64,
+                "size": PART * len(OVER_CAP),
+                "parts": OVER_CAP,
+            },
+            "at most 10000 items",
+        ),
+        (
+            COMPLETE,
+            lambda _: {
+                "hash": "c" * 64,
+                "size": PART * len(OVER_CAP),
+                "parts": OVER_CAP,
+            },
+            "at most 10000 items",
+        ),
+        (
+            COMPLETE,
+            lambda b: {"hash": b["plain"][0], "size": b["plain"][1] + 5},
+            "does not have the declared size",
+        ),
+        (
+            COMPLETE,
+            lambda b: {"hash": b["published"][0], "size": b["published"][1] + 5},
+            "does not have the declared size",
+        ),
+        (
+            UPLOAD,
+            lambda b: {"hash": b["published"][0], "size": b["published"][1] + 1},
+            "a public pointer names this object at another size",
+        ),
+    ],
+    ids=[
+        "pointer-absent-blob",
+        "pointer-different-size",
+        *["pointer-path-" + p for p in ["../x", "/abs", "a//b", "a/../b", "."]],
+        "parts-wrong-count",
+        "parts-single-part-size",
+        "parts-over-the-cap",
+        "complete-over-the-cap",
+        "complete-size-mismatch",
+        "complete-published-size-mismatch",
+        "upload-published-hash-at-another-size",
+    ],
+)
+def test_a_refused_request_is_422(
+    client: TestClient,
+    bkt: Bucket,
+    auth: dict[str, str],
+    endpoint: tuple[str, str],
+    body: Callable,
+    detail: str,
+) -> None:
+    blobs = _blob_bodies(client, bkt, auth)
+    method, url = endpoint
+
+    r = client.request(method, url, json=body(blobs), headers=auth)
+
+    assert r.status_code == 422
+    assert detail in str(r.json()["detail"])
+    for digest, size in (blobs["plain"], blobs["published"]):
+        assert bkt.head(digest) == size
+
+
+@pytest.mark.parametrize("name", ["..", "."])
+def test_dot_names_are_refused(
+    client: TestClient, bkt: Bucket, auth: dict[str, str], name: str
+) -> None:
+    digest, size = _put_blob(bkt, b"d")
+    r = client.put(
+        f"/store/pointers/{name}", json={"files": [_file(digest, size)]}, headers=auth
+    )
+    assert r.status_code in (404, 422)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "race", "detail"),
+    [
+        ("a", "b", nullcontext, "the name already points at other files"),
+        ("a", "tree", _stale_name_check, "the name already points at other files"),
+        ("tree", "a", _stale_name_check, "the name already points at other files"),
+    ],
+    ids=["rewrite-other-content", "race-file-then-tree", "race-tree-then-file"],
+)
+def test_a_pointer_name_taken_by_another_write_is_409(
     client: TestClient,
     bkt: Bucket,
     auth: dict[str, str],
     first: str,
+    second: str,
+    race: Callable[[], AbstractContextManager],
+    detail: str,
 ) -> None:
-    digest, size = _put_blob(bkt, b"d")
-    file_body = {"files": [_file(digest, size)]}
-    tree_body = {"files": [_file(digest, size, "a")]}
-    bodies = {"file": file_body, "tree": tree_body}
-    second = "tree" if first == "file" else "file"
-    assert (
-        client.put("/store/pointers/x", json=bodies[first], headers=auth).status_code
-        == 200
-    )
+    a, sa = _put_blob(bkt, b"a")
+    b, sb = _put_blob(bkt, b"b")
+    bodies = {
+        "a": {"files": [_file(a, sa)]},
+        "b": {"files": [_file(b, sb)]},
+        "tree": {"files": [_file(a, sa, "a")]},
+    }
+    url = "/store/pointers/x"
+    assert client.put(url, json=bodies[first], headers=auth).status_code == 200
 
-    with _stale_name_check():
-        r = client.put("/store/pointers/x", json=bodies[second], headers=auth)
+    with race():
+        r = client.put(url, json=bodies[second], headers=auth)
 
     assert r.status_code == 409
-    assert client.get("/store/pointers/x").json()["files"] == bodies[first]["files"]
+    assert detail in str(r.json()["detail"])
+    assert client.get(url).json()["files"] == bodies[first]["files"]
 
 
 def test_racing_identical_rewrite_is_not_written(
@@ -862,23 +826,6 @@ def test_a_blob_of_identical_parts_completes(
 
 
 @pytest.mark.usefixtures("small_parts")
-def test_a_part_list_over_the_cap_is_422(
-    client: TestClient, auth: dict[str, str]
-) -> None:
-    parts = [f"{i:064x}" for i in range(MAX_UPLOAD_PARTS + 1)]
-
-    done = _complete(client, auth, "c" * 64, PART * len(parts), parts)
-    listed = client.post(
-        "/store/uploads/parts",
-        json={"hash": "c" * 64, "size": PART * len(parts), "parts": parts},
-        headers=auth,
-    )
-
-    assert done.status_code == 422
-    assert listed.status_code == 422
-
-
-@pytest.mark.usefixtures("small_parts")
 def test_a_normal_chunked_completion_still_succeeds(
     client: TestClient, auth: dict[str, str]
 ) -> None:
@@ -958,7 +905,8 @@ def test_repro_a_refused_completion_spends_another_runs_budget(
         headers={"Authorization": f"Bearer {other}"},
     )
 
-    assert refused.status_code == 403, refused.status_code
+    assert refused.status_code == 403
+    assert "belongs to another project" in refused.json()["detail"]
     assert victim.status_code != 429, (
         "another run's refused call spent this run's budget"
     )
@@ -981,7 +929,8 @@ def test_repro_a_refused_completion_of_another_run_spends_this_runs_budget(
     )
     own = client.post("/store/uploads/complete", json=body, headers=auth)
 
-    assert foreign.status_code == 403, foreign.status_code
+    assert foreign.status_code == 403
+    assert "belongs to another project" in foreign.json()["detail"]
     assert own.status_code != 429, "another run's refused request spent this budget"
 
 
@@ -1015,5 +964,6 @@ def test_a_refused_parts_call_spends_no_budget(
     )
     allowed = client.post("/store/uploads/parts", json=body, headers=auth)
 
-    assert refused.status_code == 403, refused.status_code
+    assert refused.status_code == 403
+    assert "belongs to another project" in refused.json()["detail"]
     assert allowed.status_code == 200, allowed.status_code

@@ -43,7 +43,7 @@ const boardQuery = (projectId: string, kind: ScopeKind, scopeId: string, version
       ),
   })
 
-/** Only a network board reads the listing for its version, a run's comes from the board response. */
+/** Only a results board reads the listing for its version, inputs and compare boards take theirs from the board response. */
 export function useBoard(
   projectId: string,
   kind: ScopeKind,
@@ -52,16 +52,16 @@ export function useBoard(
 ) {
   const { refetchInterval, ...read } = opts ?? {}
   const { ready, version } = useRecordVersion(
-    kind === "network" ? projectId : undefined,
+    kind === "results" ? projectId : undefined,
     scopeId,
     read,
   )
-  const query = boardQuery(projectId, kind, scopeId, kind === "network" ? version : null)
+  const query = boardQuery(projectId, kind, scopeId, kind === "results" ? version : null)
   return useQuery({
     ...query,
     placeholderData: keepPreviousData,
     refetchInterval,
-    ...gated(query, read, kind === "network" ? ready : true),
+    ...gated(query, read, kind === "results" ? ready : true),
   })
 }
 

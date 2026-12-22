@@ -9,7 +9,6 @@ import pandas as pd
 import pypsa
 import pytest
 
-from pypsa_app.backend.services.charts.catalogue import catalogue
 from pypsa_app.backend.services.charts.profile import (
     network_catalogue,
     record_profile,
@@ -18,6 +17,7 @@ from pypsa_app.backend.services.charts.registry import render_definition
 from pypsa_app.backend.workdir.record import write_network_record
 from tests.backend.services.charts.helpers import bound_over
 from tests.recordstats.fixtures import group_of
+from tests.support.catalogue import catalogue
 
 if TYPE_CHECKING:
     from pathlib import Path

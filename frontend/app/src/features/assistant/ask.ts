@@ -51,6 +51,9 @@ export function openBatch(
   return m && questions ? { id: m.id, questions } : undefined
 }
 
+/** The live batch as `openBatch` returns it. */
+export type Batch = NonNullable<ReturnType<typeof openBatch>>
+
 /** Every asked question by id, for the compact cards to label what was answered. */
 export function questionIndex(messages: AgentMessageResponse[]): Map<string, Question> {
   const index = new Map<string, Question>()

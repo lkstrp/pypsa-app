@@ -45,6 +45,7 @@ from pypsa_app.backend.models import (
     Run,
     User,
 )
+from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.agent import AgentSessionCreate, ReportChartRef
 from pypsa_app.backend.schemas.boards import AddEntry, PlaceDefinition
 from pypsa_app.backend.schemas.project import ProjectUpdate
@@ -66,6 +67,8 @@ from pypsa_app.backend.services.assistant import fork as agent_fork
 from pypsa_app.backend.services.assistant.backends import add_backend
 from pypsa_app.backend.services.assistant.session import create_session
 from pypsa_app.backend.services.boards import service as boards_service
+from pypsa_app.backend.services.boards.address import resolve_address
+from pypsa_app.backend.services.boards.kinds import open_compare
 from pypsa_app.backend.services.maps import document as map_service
 from pypsa_app.backend.services.metering import run_cost
 from pypsa_app.backend.services.networks import ingest, records
@@ -434,7 +437,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
     ),
     "service.place_charts": (
         lambda s, a: boards_service.place_charts(
-            s.db, a, "network", "n.record", [_place_item()], None
+            s.db, a, "results", "n.record", [_place_item()], None
         ),
         EDITOR,
     ),
@@ -442,25 +445,25 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda s, a: boards_service.add_entry(
             s.db,
             a,
-            "network",
+            "results",
             "n.record",
             AddEntry(definition=_place_item().definition, title="Capacity"),
         ),
         EDITOR,
     ),
     "service.reorder": (
-        lambda s, a: boards_service.reorder(s.db, a, "network", "n.record", []),
+        lambda s, a: boards_service.reorder(s.db, a, "results", "n.record", []),
         EDITOR,
     ),
     "service.remove_entry": (
         lambda s, a: boards_service.remove_entry(
-            s.db, a, "network", "n.record", "emissions"
+            s.db, a, "results", "n.record", "emissions"
         ),
         EDITOR,
     ),
     "service.restore_entry": (
         lambda s, a: boards_service.restore_entry(
-            s.db, a, "network", "n.record", "emissions"
+            s.db, a, "results", "n.record", "emissions"
         ),
         EDITOR,
     ),
@@ -513,12 +516,19 @@ READS: dict[str, Call] = {
     "turn_actions.session_run_view": lambda s, a: turn_actions.session_run_view(
         s.db, a, s.session, _id(), log_lines=1
     ),
-    "service.board": lambda s, a: boards_service.board(s.db, a, "network", "n.record"),
+    "service.board": lambda s, a: boards_service.board(s.db, a, "results", "n.record"),
+    "kinds.open_compare": lambda s, a: open_compare(s.db, a, str(s.stored_run_id)),
     "service.compare_view": lambda s, a: boards_service.compare_view(
         s.db, a, str(s.stored_run_id)
     ),
     "service.figure": lambda s, a: boards_service.figure(
-        s.db, a, "network", "n.record", "balance-week"
+        s.db, a, "results", "n.record", "balance-week"
+    ),
+    "service.resolve_figure": lambda s, a: boards_service.resolve_figure(
+        s.db, a, "results", "n.record", "balance-week"
+    ),
+    "address.resolve_address": lambda s, a: resolve_address(
+        s.db, a, Address.parse("network:n.record#results/balance-week")
     ),
     "chart_readback.read_chart_action": lambda s, a: chart_readback.read_chart_action(
         s.db,

@@ -12,17 +12,20 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 from pydantic_ai import ModelRetry
+from sqlalchemy.orm import Session
 
 from knowledge import Registry
 from pypsa_app.backend.agent import knowledge_tools
 from pypsa_app.backend.agent.deps import TurnDeps
+from pypsa_app.backend.models import Project, User
 from pypsa_app.backend.schemas.models import ModelSummary
 from pypsa_app.backend.schemas.questions import QuestionDraft
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
-from pypsa_app.backend.services.charts.presets import PRESETS
 from pypsa_app.backend.services.study.asks import _check_draft
+from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.agent import (
     bare_deps,
+    deps_for,
     instructions_text,
     run_context,
     tool_names,
@@ -190,24 +193,33 @@ async def test_topic_card_is_the_general_card_and_what_an_answer_consists_of(
     assert card["asks"] == []
 
 
-async def test_topic_card_draws_a_preset_deliverable_from_the_preset(
+async def test_topic_card_draws_a_recipe_deliverable_from_the_recipe(
     deps: TurnDeps,
 ) -> None:
     card = await knowledge_tools.get_topic_card(run_context(deps), "alpha")
 
-    preset = PRESETS["capacity_mix"]
-    # `not_a_preset` names no preset the app has, so it is left out
+    # `not-a-recipe` names no recipe the app has, so it is left out
     assert card["deliverables"] == [
         {
-            "id": "capacity_mix",
+            "id": "dispatch-weeks",
             "kind": "figure",
-            "title": "Capacity by carrier",
-            "shows": "the onshore wind build next to the other carriers",
-            "preset": "capacity_mix",
-            "purpose": preset.purpose,
-            "source": preset.source,
-            "form": preset.form,
-            "query": dict(preset.query),
+            "title": "Dispatch of AC",
+            "shows": "the hourly balance of the AC bus carrier",
+            "recipe": "dispatch-weeks",
+            "role": (
+                "the hourly balance of one bus carrier; add a window for the weeks "
+                "that bind, change bus_carrier for heat or hydrogen"
+            ),
+            "definition": {
+                "source": "statistics",
+                "form": "area",
+                "query": {
+                    "metric": "energy_balance",
+                    "groupby": ["carrier"],
+                    "filters": {"bus_carrier": "AC"},
+                    "groupby_time": "none",
+                },
+            },
         }
     ]
 
@@ -797,29 +809,78 @@ async def test_get_quantity_unknown_id_is_retryable(deps: TurnDeps) -> None:
 # --- input figures ----------------------------------------------------------
 
 
-async def test_get_input_figures_returns_the_models_files(
-    deps: TurnDeps, tmp_path: Path
-) -> None:
+@pytest.fixture
+def input_deps(engine_db: Session, project_row: Project, tmp_path: Path) -> TurnDeps:
+    """Deps over a project row whose `alpha-base` folder holds one input file."""
     root = tree_copy(tmp_path, "knowledge")
     (root / "models" / "alpha" / "inputs" / "grids.yaml").write_text(
         "id: grids\ntitle: Grids\nfiles:\n"
-        "  - path: resources/{run}/base.csv\n    source: grid\n"
-        "    shows: The grid\n    question: Where?\n"
-        "    query: {variable: s_nom}\n"
+        "  - path: resources/{run}/cell_capacity_factor_{technology}.nc\n"
+        "    source: grid\n"
+        "    shows: Capacity factor of {technology}\n    question: Where?\n"
+        "    query: {variable: '{technology}'}\n"
+        "  - path: resources/{run}/regions.geojson\n    source: geometry\n"
+        "    shows: The regions\n    question: Which regions?\n    query: {}\n"
     )
-    open_tree(deps, root)
+    folder = project_dir(project_row) / "resources" / "alpha-base"
+    folder.mkdir(parents=True)
+    (folder / "cell_capacity_factor_onwind.nc").write_bytes(b"x")
+    return deps_for(
+        engine_db,
+        user=engine_db.get(User, project_row.members[0].user_id),
+        project_row=project_row,
+        knowledge=Registry.open(root).knowledge("alpha"),
+    )
 
-    rows = await knowledge_tools.get_input_figures(run_context(deps))
+
+async def test_get_input_figures_returns_the_filled_files_of_a_run_folder(
+    input_deps: TurnDeps,
+) -> None:
+    rows = await knowledge_tools.get_input_figures(
+        run_context(input_deps), "alpha-base"
+    )
 
     assert rows == [
         {
-            "path": "resources/{run}/base.csv",
-            "source": "grid",
-            "shows": "The grid",
+            "path": "resources/alpha-base/cell_capacity_factor_onwind.nc",
+            "shows": "Capacity factor of onwind",
             "question": "Where?",
-            "query": {"variable": "s_nom"},
-        }
+            "query": {"variable": "onwind"},
+            "present": True,
+        },
+        {
+            "path": "resources/alpha-base/regions.geojson",
+            "shows": "The regions",
+            "question": "Which regions?",
+            "query": {},
+            "present": False,
+        },
     ]
+
+
+async def test_get_input_figures_refuses_an_unsafe_folder(
+    input_deps: TurnDeps,
+) -> None:
+    for run in ("/etc", "../x", ""):
+        with pytest.raises(ModelRetry, match="not a run folder"):
+            await knowledge_tools.get_input_figures(run_context(input_deps), run)
+
+
+async def test_get_input_figures_lists_no_file_the_workdir_hides(
+    input_deps: TurnDeps, project_row: Project, tmp_path: Path
+) -> None:
+    resources = project_dir(project_row) / "resources"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "cell_capacity_factor_solar.nc").write_bytes(b"x")
+    (resources / "linked").symlink_to(outside)
+    (resources / ".hidden").mkdir()
+    (resources / ".hidden" / "regions.geojson").write_bytes(b"x")
+
+    for run in ("linked", ".hidden"):
+        rows = await knowledge_tools.get_input_figures(run_context(input_deps), run)
+
+        assert [row["present"] for row in rows] == [False, False]
 
 
 # --- card index -------------------------------------------------------------
@@ -951,7 +1012,11 @@ async def test_index_drops_with_a_warning_on_a_malformed_card(
 
 @pytest.mark.parametrize(
     ("name", "args"),
-    [("get_data_quality", ("DE",)), ("get_input_figures", ()), ("find_runs", ())],
+    [
+        ("get_data_quality", ("DE",)),
+        ("get_input_figures", ("alpha-base",)),
+        ("find_runs", ()),
+    ],
 )
 async def test_per_model_tools_error_without_a_model(
     deps: TurnDeps, name: str, args: tuple[str, ...]

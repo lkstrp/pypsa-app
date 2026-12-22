@@ -262,10 +262,8 @@ def test_get_session_returns_the_view_with_a_fresh_seq_and_the_open_row(
 
 
 def test_the_session_lists_return_summaries_without_monitors(
-    agent_client, db: Session
+    agent_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
 
     listed = agent_client.get(f"{AGENT_PREFIX}/sessions/").json()
 
@@ -286,13 +284,6 @@ def _name(agent_client, session_id: str) -> str:
     return next(s["name"] for s in listed if s["id"] == session_id)
 
 
-def test_first_message_titles_session(agent_client, stub_turn, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _default_session(agent_client, str(project.id))
-    _post(agent_client, session_id, "  What is\n the peak   load?  ")
-    assert _name(agent_client, session_id) == "What is the peak load?"
-
-
 def test_long_first_message_is_truncated(agent_client, stub_turn, db: Session) -> None:
     project = _add_project(db, _caller(db))
     session_id = _default_session(agent_client, str(project.id))
@@ -302,16 +293,19 @@ def test_long_first_message_is_truncated(agent_client, stub_turn, db: Session) -
     assert name.endswith("…")
 
 
-def test_second_message_keeps_title(agent_client, stub_turn, db: Session) -> None:
+def test_the_first_message_titles_the_session_and_a_second_keeps_it(
+    agent_client, stub_turn, db: Session
+) -> None:
     project = _add_project(db, _caller(db))
     session_id = _default_session(agent_client, str(project.id))
-    _post(agent_client, session_id, "first")
+    _post(agent_client, session_id, "  What is\n the peak   load?  ")
+    assert _name(agent_client, session_id) == "What is the peak load?"
     for message in db.scalars(select(AgentMessage)):
         message.status = "complete"
     db.commit()
 
     _post(agent_client, session_id, "second")
-    assert _name(agent_client, session_id) == "first"
+    assert _name(agent_client, session_id) == "What is the peak load?"
 
 
 def test_untitled_session_is_not_retitled_by_a_later_message(
@@ -340,10 +334,8 @@ def test_untitled_session_is_not_retitled_by_a_later_message(
 
 
 def test_custom_session_name_survives_first_message(
-    agent_client, stub_turn, db: Session
+    agent_client, stub_turn, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     _post(agent_client, session_id, "hello")
     assert _name(agent_client, session_id) == "chat"
 

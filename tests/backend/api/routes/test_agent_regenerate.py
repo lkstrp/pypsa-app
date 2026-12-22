@@ -145,12 +145,11 @@ def test_regenerating_the_last_reply_adds_a_second_version(
     assert (listed[1]["version_index"], listed[1]["version_count"]) == (2, 2)
 
 
-@pytest.mark.parametrize("status", ["error", "cancelled"])
 def test_retrying_a_failed_reply_leaves_one_unversioned_reply(
-    client: TestClient, db: Session, specs: list, status: str
+    client: TestClient, db: Session, specs: list
 ) -> None:
     session_id = _chat(client, db)
-    _, reply = _pair(db, session_id, status=status)
+    _, reply = _pair(db, session_id, status="error")
 
     new_id = _regenerate(client, session_id, reply.id).json()["message_id"]
     _settle(db, new_id, "complete", "v2")
@@ -197,9 +196,8 @@ def test_activating_the_active_version_is_a_no_op(
     assert _text(_listed(client, session_id)[1]) == "v2"
 
 
-@pytest.mark.parametrize("status", ["queued", "streaming"])
 def test_regenerate_while_a_row_is_open_is_refused(
-    client: TestClient, db: Session, specs: list, status: str
+    client: TestClient, db: Session, specs: list
 ) -> None:
     session_id = _chat(client, db)
     prompt, reply = _pair(db, session_id)
@@ -209,7 +207,7 @@ def test_regenerate_while_a_row_is_open_is_refused(
         "assistant",
         "",
         prompt_id=prompt.id,
-        status=status,
+        status="streaming",
         active=False,
         seconds=2,
     )

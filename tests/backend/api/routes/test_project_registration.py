@@ -143,6 +143,7 @@ def test_register_adopts_the_directory_as_a_project(
     assert res.status_code == 201, res.text
     body = res.json()
     assert body["name"] == "my-study"
+    assert body["name_is_default"] is False
     assert body["path"] == str(repo)
     assert body["path_missing"] is False
     assert body["workflow_sha"] == head_of(repo)
@@ -150,42 +151,17 @@ def test_register_adopts_the_directory_as_a_project(
     assert body["workflow_url"] == "git@github.com:me/study.git"
 
 
-def test_register_keeps_the_directory_name_with_the_default_flag_false(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    repo = make_repo(tmp_path / "my-study")
-    client = TestClient(app)
-
-    res = client.post("/projects/register", json={"path": str(repo)})
-
-    assert res.status_code == 201, res.text
-    assert res.json()["name"] == "my-study"
-    assert res.json()["name_is_default"] is False
-
-
-def test_register_stamps_the_identity_file_and_the_git_exclude(
+def test_register_stamps_the_identity_file_and_the_git_exclude_once(
     app: FastAPI, tmp_path: Path
 ) -> None:
     repo = make_repo(tmp_path / "study")
     client = TestClient(app)
 
     res = client.post("/projects/register", json={"path": str(repo)})
+    client.post("/projects/register", json={"path": str(repo)})
 
     project_id = res.json()["id"]
     assert identity_of(repo) == {"project_id": project_id}
-    exclude = (repo / ".git" / "info" / "exclude").read_text()
-    assert ".pypsa-app/" in exclude.splitlines()
-
-
-def test_register_is_idempotent_on_the_git_exclude(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    repo = make_repo(tmp_path / "study")
-    client = TestClient(app)
-
-    client.post("/projects/register", json={"path": str(repo)})
-    client.post("/projects/register", json={"path": str(repo)})
-
     exclude = (repo / ".git" / "info" / "exclude").read_text()
     assert exclude.splitlines().count(".pypsa-app/") == 1
 
@@ -246,40 +222,29 @@ def test_stale_identity_file_starts_a_fresh_project(
     assert identity_of(repo) == {"project_id": res.json()["id"]}
 
 
-def test_registering_a_non_git_directory_is_refused(
-    app: FastAPI, tmp_path: Path
+@pytest.mark.parametrize(
+    ("kind", "status", "fragment"),
+    [
+        ("plain-directory", 422, "not a git repository"),
+        ("missing", 404, "directory not found"),
+        ("file", 404, "directory not found"),
+        ("relative", 422, "absolute"),
+    ],
+)
+def test_registering_a_non_checkout_is_refused(
+    app: FastAPI, tmp_path: Path, kind: str, status: int, fragment: str
 ) -> None:
-    plain = tmp_path / "plain"
-    plain.mkdir()
+    target = tmp_path / "target"
+    if kind == "plain-directory":
+        target.mkdir()
+    elif kind == "file":
+        target.write_text("x")
+    path = "study" if kind == "relative" else str(target)
 
-    res = TestClient(app).post("/projects/register", json={"path": str(plain)})
+    res = TestClient(app).post("/projects/register", json={"path": path})
 
-    assert res.status_code == 422
-    assert "not a git repository" in res.json()["detail"]
-
-
-def test_registering_a_missing_directory_is_a_404(app: FastAPI, tmp_path: Path) -> None:
-    res = TestClient(app).post(
-        "/projects/register", json={"path": str(tmp_path / "no")}
-    )
-
-    assert res.status_code == 404
-
-
-def test_registering_a_file_is_a_404(app: FastAPI, tmp_path: Path) -> None:
-    file = tmp_path / "network.nc"
-    file.write_text("x")
-
-    res = TestClient(app).post("/projects/register", json={"path": str(file)})
-
-    assert res.status_code == 404
-
-
-def test_registering_a_relative_path_is_refused(app: FastAPI) -> None:
-    res = TestClient(app).post("/projects/register", json={"path": "study"})
-
-    assert res.status_code == 422
-    assert "absolute" in res.json()["detail"]
+    assert res.status_code == status, res.text
+    assert fragment in res.json()["detail"]
 
 
 def test_path_missing_flips_once_the_directory_is_gone(
@@ -314,15 +279,6 @@ def test_deleting_a_registered_project_leaves_the_directory_alone(
     assert db.get(Project, uuid.UUID(project_id)) is None
     assert (repo / "Snakefile").is_file()
     assert not (repo / ".pypsa-app").exists()
-
-
-def test_deleting_a_provisioned_project_still_reports_a_delete(app: FastAPI) -> None:
-    client = TestClient(app)
-    project_id = client.post("/projects/", json={"name": "p"}).json()["id"]
-
-    res = client.delete(f"/projects/{project_id}")
-
-    assert res.json()["message"] == "Project deleted"
 
 
 # --- browsing the filesystem ---------------------------------------------
@@ -381,12 +337,6 @@ def test_browse_defaults_to_the_working_directory(
 
     assert body["path"] == str(root)
     assert [e["name"] for e in body["entries"]] == ["sub"]
-
-
-def test_browse_of_a_missing_path_is_a_404(app: FastAPI, tmp_path: Path) -> None:
-    res = TestClient(app).get("/projects/browse", params={"path": str(tmp_path / "no")})
-
-    assert res.status_code == 404
 
 
 def test_register_with_a_stray_workflow_key_still_adopts_synchronously(

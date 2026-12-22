@@ -45,18 +45,18 @@ describe("keys", () => {
 
   it("keys a board under its project, scope kind and scope id", () => {
     expect(boardKeys.all("p1")).toEqual(["boards", "p1"])
-    expect(boardKeys.scope("p1", "network", "n1")).toEqual(["boards", "p1", "network", "n1"])
-    expect(boardKeys.board("p1", "network", "n1", "v1")).toEqual([
+    expect(boardKeys.scope("p1", "results", "n1")).toEqual(["boards", "p1", "results", "n1"])
+    expect(boardKeys.board("p1", "results", "n1", "v1")).toEqual([
       "boards",
       "p1",
-      "network",
+      "results",
       "n1",
       "v1",
     ])
-    expect(boardKeys.board("p1", "network", "n1", null)).toEqual([
+    expect(boardKeys.board("p1", "results", "n1", null)).toEqual([
       "boards",
       "p1",
-      "network",
+      "results",
       "n1",
       null,
     ])

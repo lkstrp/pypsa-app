@@ -1,6 +1,8 @@
 """Run tools dispatch, watch, cancel and clone through the session's services."""
 
+import shutil
 import uuid
+from pathlib import Path
 
 import pytest
 from sqlalchemy.orm import Session
@@ -38,7 +40,10 @@ from tests.support.agent_services import (
     stub_service,
     stub_workflow,
 )
+from tests.support.knowledge import FIXTURE_TREE
 from tests.support.networks import stamp_run_record
+from tests.support.settings import settings_override
+from tests.support.workdir import put_file
 
 RUN_ID = "11111111-2222-3333-4444-555555555555"
 MONITOR_ID = uuid.UUID("00000000-0000-0000-0000-0000000000a1")
@@ -212,38 +217,72 @@ async def test_get_run_status_passes_through_fields(
     assert result["failed_jobs"][0]["traceback"] == "Traceback"
 
 
-async def test_get_run_status_lists_the_runs_board(
-    engine_db: Session,
+CARD = """\
+id: grids
+title: Grid inputs
+files:
+- path: resources/{run}/regions.geojson
+  source: geometry
+  shows: The regions of the run.
+  question: Which regions?
+  query: {}
+  board:
+  - slug: regions
+    title: Regions
+"""
+
+
+@pytest.fixture
+def folder_run(
+    tmp_path: Path, project_row: Project, board_run: Run, engine_db: Session
+) -> Run:
+    """The run, in a project bound to a model whose run folder is `alpha-base`."""
+    root = tmp_path / "knowledge"
+    shutil.copytree(FIXTURE_TREE, root)
+    (root / "models" / "alpha" / "inputs" / "grids.yaml").write_text(CARD)
+    settings_override(app={"knowledge_dir": str(root), "default_model": "alpha"})
+    project_row.model_id = "alpha"
+    board_run.config_snapshot = "run:\n  name: alpha-base\n"
+    engine_db.commit()
+    return board_run
+
+
+async def test_get_run_status_lists_the_inputs_board_of_the_runs_folder(
     deps: TurnDeps,
+    folder_run: Run,
     project_row: Project,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pypsa_app.backend.models import BoardEntry
-    from pypsa_app.backend.services.boards.merge import fingerprint
-    from pypsa_app.backend.services.charts.definition import parse_definition
-
-    run_id = RUN_ID
     _view(monkeypatch)
-    definition = parse_definition(
-        {"source": "grid", "query": {}, "files": ["cutouts/wind.nc"]}
-    )
-    row = BoardEntry(
-        project_id=project_row.id,
-        scope_kind="run",
-        scope_id=run_id,
-        position=0,
-        origin="asked",
-        definition=definition.model_dump(mode="json"),
-        fingerprint=fingerprint(definition),
-    )
-    engine_db.add(row)
-    engine_db.commit()
+    put_file(project_row, "resources/alpha-base/regions.geojson")
 
-    result = await runs_tools.get_run_status(run_context(deps), run_id)
+    result = await runs_tools.get_run_status(run_context(deps), RUN_ID)
 
     assert result["board"] == [
-        {"entry_id": str(row.id), "title": "Grid", "origin": "asked"}
+        {"entry_id": "regions", "title": "Regions", "origin": "catalogue"}
     ]
+
+
+async def test_get_run_status_has_an_empty_board_without_a_run_folder(
+    deps: TurnDeps, board_run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _view(monkeypatch)
+
+    result = await runs_tools.get_run_status(run_context(deps), RUN_ID)
+
+    assert result["board"] == []
+
+
+async def test_get_run_status_has_an_empty_board_when_the_inputs_are_not_found(
+    deps: TurnDeps, folder_run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _view(monkeypatch)
+
+    result = await runs_tools.get_run_status(run_context(deps), RUN_ID)
+
+    assert result["board"] == []
+    assert result["error"] is None
+    assert result["status"] == "RUNNING"
 
 
 async def test_get_run_status_lists_the_compare_members_and_board(
@@ -272,20 +311,6 @@ async def test_get_run_status_of_a_live_run_has_no_compare_section(
     result = await runs_tools.get_run_status(run_context(deps), RUN_ID)
 
     assert "compare" not in result
-
-
-async def test_get_run_status_fails_when_the_board_read_fails(
-    engine_db: Session, deps: TurnDeps, board_run: Run, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _view(monkeypatch)
-    # The run is gone by the time its board is read.
-    engine_db.delete(board_run)
-    engine_db.commit()
-
-    result = await runs_tools.get_run_status(run_context(deps), RUN_ID)
-
-    assert "not found" in result["error"]
-    assert "board" not in result
 
 
 @pytest.mark.parametrize(

@@ -1,16 +1,22 @@
 """Dict helpers for workflow configs: merge, dotted get/set, first-present file.
 
-A leaf module: standard library only.
+A leaf module: no imports from the rest of the app.
 """
 
 from __future__ import annotations
 
 import copy
+import functools
+import posixpath
 from typing import TYPE_CHECKING, Any
+
+import yaml
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
+
+    from knowledge import ConfigLayout
 
 # An absent path, distinct from a key that legitimately holds null.
 MISSING: object = object()
@@ -113,3 +119,58 @@ def deep_set(
 def first_present(root: Path, candidates: Sequence[str]) -> str | None:
     """The first candidate (relative string) that is a file under `root`."""
     return next((c for c in candidates if (root / c).is_file()), None)
+
+
+def base_config(workdir: Path, layout: ConfigLayout) -> dict[str, Any]:
+    """Return the config a workflow run in `workdir` sees before its overlay.
+
+    Layered as snakemake does: first present default, then first present installed config.
+    Cached until a file's mtime or size changes, so the result is shared: read it only.
+    """
+    stamps = []
+    for rel in (
+        first_present(workdir, layout.defaults),
+        first_present(workdir, layout.installed),
+    ):
+        if rel is not None:
+            stat = (workdir / rel).stat()
+            stamps.append((rel, stat.st_mtime_ns, stat.st_size))
+    return _layered(workdir, tuple(stamps))
+
+
+@functools.lru_cache(maxsize=64)
+def _layered(
+    workdir: Path, stamps: tuple[tuple[str, int, int], ...]
+) -> dict[str, Any]:
+    cfg: dict[str, Any] = {}
+    for rel, _, _ in stamps:
+        cfg = deep_merge(cfg, _mapping(yaml.safe_load((workdir / rel).read_text())))
+    return cfg
+
+
+def effective_config(
+    workdir: Path, overlay_text: str, layout: ConfigLayout
+) -> dict[str, Any]:
+    """Return the config a workflow run in `workdir` will actually see: `base_config`, then the overlay."""
+    return deep_merge(base_config(workdir, layout), yaml.safe_load(overlay_text) or {})
+
+
+def _mapping(doc: Any) -> dict[str, Any]:
+    """`doc` when a mapping, else empty (the gate warns `config-default-shape`)."""
+    return doc if isinstance(doc, dict) else {}
+
+
+def run_dir_of(cfg: Mapping[str, Any], keys: Sequence[str]) -> str:
+    """Each non-empty value at `keys`, joined with a trailing `/`."""
+    parts = (deep_get(cfg, key) for key in keys)
+    return "".join(f"{part}/" for part in parts if part not in (MISSING, None, ""))
+
+
+def run_folder_in(cfg: Mapping[str, Any], keys: Sequence[str]) -> str:
+    """The folder `run_dir_of` names, normalised and without a trailing `/`.
+
+    Empty when the config names no folder.
+    """
+    folder = run_dir_of(cfg, keys)
+    # `./a` and `b/../a` name the same folder as `a`.
+    return posixpath.normpath(folder) if folder.strip("/.") else ""

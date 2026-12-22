@@ -1,15 +1,13 @@
-"""The chart catalogue: which charts a record's profile can draw, and how.
+"""The results recipes: which charts a record's profile can draw, and how.
 
 Pure over the profile: it opens no record and reads no frame.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from pypsa_app.backend.schemas.catalogue import CatalogueEntry
 from pypsa_app.backend.schemas.charts import (
     MAX_SERIES,
     CapacityMapChart,
@@ -27,8 +25,6 @@ from pypsa_app.backend.services.charts.sectors import sector_of
 from recordstats import SnapshotWindow, StatisticsFilters, StatisticsParams
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from pypsa_app.backend.schemas.catalogue import RecordProfile, SkipReason
     from pypsa_app.backend.schemas.charts import ChartDefinition
 
@@ -45,17 +41,6 @@ _WEEK = timedelta(days=7)
 _DAY_HOURS = 24
 _WEEKLY_FROM = timedelta(days=28)
 _DAILY_FROM = timedelta(days=3)
-
-
-@dataclass(frozen=True)
-class Entry:
-    """One catalogue entry: its identity, what it answers and how it is built."""
-
-    slug: str
-    title: str
-    role: str
-    build: Callable[[RecordProfile, str], ChartDefinition | SkipReason]
-    first_look: bool = False
 
 
 def loaded_carriers(profile: RecordProfile) -> list[str]:
@@ -174,7 +159,7 @@ def _first_week(
     return SnapshotWindow(start=monday, end=monday + _WEEK)
 
 
-def _energy_flows(profile: RecordProfile, network: str) -> ChartDefinition | SkipReason:
+def energy_flows(profile: RecordProfile, network: str) -> ChartDefinition | SkipReason:
     if not profile.solved:
         return "UNSOLVED"
     if profile.multi_period:
@@ -182,7 +167,7 @@ def _energy_flows(profile: RecordProfile, network: str) -> ChartDefinition | Ski
     return SankeyChart(source="sankey", networks=[network])
 
 
-def _emissions(profile: RecordProfile, network: str) -> ChartDefinition | SkipReason:
+def emissions(profile: RecordProfile, network: str) -> ChartDefinition | SkipReason:
     if not profile.solved:
         return "UNSOLVED"
     if profile.atmosphere is None and not profile.emission_factors:
@@ -198,7 +183,7 @@ def _emissions(profile: RecordProfile, network: str) -> ChartDefinition | SkipRe
     )
 
 
-def _balance_week(profile: RecordProfile, network: str) -> ChartDefinition | SkipReason:
+def balance_week(profile: RecordProfile, network: str) -> ChartDefinition | SkipReason:
     if not profile.solved:
         return "UNSOLVED"
     if profile.snapshot_start is None:
@@ -229,7 +214,7 @@ def _balance_week(profile: RecordProfile, network: str) -> ChartDefinition | Ski
     return _balance(profile, network, "area", window=window, **time)
 
 
-def _balance_horizon(
+def balance_horizon(
     profile: RecordProfile, network: str
 ) -> ChartDefinition | SkipReason:
     if not profile.solved:
@@ -251,7 +236,7 @@ def _balance_horizon(
     return _balance(profile, network, "area", groupby_time="mean", step=step)
 
 
-def _cost_treemap(profile: RecordProfile, network: str) -> ChartDefinition | SkipReason:
+def cost_treemap(profile: RecordProfile, network: str) -> ChartDefinition | SkipReason:
     if not profile.solved:
         return "UNSOLVED"
     if profile.multi_period:
@@ -259,7 +244,7 @@ def _cost_treemap(profile: RecordProfile, network: str) -> ChartDefinition | Ski
     return CostTreemapChart(source="cost_treemap", networks=[network])
 
 
-def _commodity_prices(
+def commodity_prices(
     profile: RecordProfile, network: str
 ) -> ChartDefinition | SkipReason:
     if not profile.solved:
@@ -280,7 +265,7 @@ def _commodity_prices(
     )
 
 
-def _price_duration(
+def price_duration(
     profile: RecordProfile, network: str
 ) -> ChartDefinition | SkipReason:
     if not profile.solved:
@@ -303,7 +288,7 @@ def _price_duration(
     )
 
 
-def _capacity_map(profile: RecordProfile, network: str) -> ChartDefinition | SkipReason:
+def capacity_map(profile: RecordProfile, network: str) -> ChartDefinition | SkipReason:
     if not profile.solved:
         return "UNSOLVED"
     if profile.multi_period:
@@ -345,109 +330,13 @@ def _dispatch(
     )
 
 
-def _storage_dispatch(
+def storage_dispatch(
     profile: RecordProfile, network: str
 ) -> ChartDefinition | SkipReason:
     return _dispatch(profile, network, "storage")
 
 
-def _generator_dispatch(
+def generator_dispatch(
     profile: RecordProfile, network: str
 ) -> ChartDefinition | SkipReason:
     return _dispatch(profile, network, "generator")
-
-
-ENTRIES: tuple[Entry, ...] = (
-    Entry(
-        "energy-flows",
-        "Energy flows",
-        "Where the energy comes from, where it goes and what is lost on the way.",
-        _energy_flows,
-        first_look=True,
-    ),
-    Entry(
-        "emissions",
-        "Emissions",
-        "Which carriers emit the CO₂ of the system, and which remove it.",
-        _emissions,
-    ),
-    Entry(
-        "balance-week",
-        "Balance, first full week",
-        "How supply and demand are matched hour by hour over one typical week.",
-        _balance_week,
-    ),
-    Entry(
-        "balance-horizon",
-        "Balance over the horizon",
-        "How the supply mix and demand evolve across the whole horizon.",
-        _balance_horizon,
-        first_look=True,
-    ),
-    Entry(
-        "cost-treemap",
-        "System cost",
-        "What the system costs and which carriers the money goes to.",
-        _cost_treemap,
-        first_look=True,
-    ),
-    Entry(
-        "commodity-prices",
-        "Commodity prices",
-        "What each energy carrier is worth at its buses, weighted by load.",
-        _commodity_prices,
-    ),
-    Entry(
-        "price-duration",
-        "Electricity price duration",
-        "How often the electricity price is high or low, and what it averages.",
-        _price_duration,
-    ),
-    Entry(
-        "storage-dispatch",
-        "Storage dispatch and state of charge",
-        "When storage charges and discharges, and how full it is over time.",
-        _storage_dispatch,
-    ),
-    Entry(
-        "generator-dispatch",
-        "Generator dispatch",
-        "Which technologies generate the electricity, and when.",
-        _generator_dispatch,
-        first_look=True,
-    ),
-    Entry(
-        "capacity-map",
-        "Capacity map",
-        "Where the optimised capacity sits, by carrier, across the network.",
-        _capacity_map,
-    ),
-)
-
-
-def catalogue(profile: RecordProfile, network: str) -> list[CatalogueEntry]:
-    """Every entry over `profile`, drawn or skipped, in display order."""
-    entries = []
-    for entry in ENTRIES:
-        built = entry.build(profile, network)
-        if isinstance(built, str):
-            entries.append(
-                CatalogueEntry(
-                    slug=entry.slug,
-                    title=entry.title,
-                    role=entry.role,
-                    first_look=entry.first_look,
-                    skipped=built,
-                )
-            )
-        else:
-            entries.append(
-                CatalogueEntry(
-                    slug=entry.slug,
-                    title=entry.title,
-                    role=entry.role,
-                    first_look=entry.first_look,
-                    definition=built,
-                )
-            )
-    return entries

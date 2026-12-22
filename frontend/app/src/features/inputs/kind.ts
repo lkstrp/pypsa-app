@@ -39,14 +39,14 @@ export const INPUTS_KIND = {
   fields: [],
   sections: [
     {
-      id: "board",
+      id: "inputs",
       label: "Inputs",
       unseenLabel: "New inputs",
       fields: [],
       component: lazy(() => import("./sections").then((m) => ({ default: m.BoardSection }))),
     },
   ],
-  defaultSection: () => "board",
+  defaultSection: () => "inputs",
   content: lazy(() => import("./InputsTab")),
   inspector: [],
   Watch: lazy(() => import("./BoardWatch")),

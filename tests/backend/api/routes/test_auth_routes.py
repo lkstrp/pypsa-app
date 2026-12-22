@@ -1383,38 +1383,22 @@ def test_version_setup_not_required_once_a_user_exists(
     assert auth["setup_required"] is False
 
 
+@pytest.mark.parametrize("approval", [True, False])
 def test_version_reports_registration_approval(
-    build_app: Callable[..., FastAPI],
+    build_app: Callable[..., FastAPI], *, approval: bool
 ) -> None:
     app = build_app(
         mode="server",
         auth={
             "registration_enabled": True,
             "registration_verify_email": False,
-            "registration_approval": True,
+            "registration_approval": approval,
         },
     )
 
     res = TestClient(app).get("/version/")
 
-    assert res.json()["auth"]["registration_approval"] is True
-
-
-def test_version_reports_no_registration_approval_when_disabled(
-    build_app: Callable[..., FastAPI],
-) -> None:
-    app = build_app(
-        mode="server",
-        auth={
-            "registration_enabled": True,
-            "registration_verify_email": False,
-            "registration_approval": False,
-        },
-    )
-
-    res = TestClient(app).get("/version/")
-
-    assert res.json()["auth"]["registration_approval"] is False
+    assert res.json()["auth"]["registration_approval"] is approval
 
 
 def test_version_reports_registration_verify_email(
@@ -1455,89 +1439,20 @@ def test_version_advertises_oidc_when_configured(
 def test_version_oidc_provider_name_is_none_when_oidc_off(
     build_app: Callable[..., FastAPI],
 ) -> None:
-    app = build_app()
+    auth = TestClient(build_app()).get("/version/").json()["auth"]
 
-    res = TestClient(app).get("/version/")
-
-    auth = res.json()["auth"]
     assert auth["oidc_enabled"] is False
     assert auth["oidc_provider_name"] is None
 
 
-def test_password_login_disabled_under_oidc_only(
-    build_app: Callable[..., FastAPI],
-) -> None:
-    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
-
-    res = TestClient(app).get("/version/")
-
-    assert res.json()["auth"]["password_login_enabled"] is False
-
-
-def test_password_login_reenabled_by_turning_oidc_only_off(
-    build_app: Callable[..., FastAPI],
-) -> None:
-    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
-    settings_override(auth={"oidc_only": False})
-
-    res = TestClient(app).get("/version/")
-
-    assert res.json()["auth"]["password_login_enabled"] is True
-
-
-def test_written_oidc_only_refuses_password_routes_and_false_restores(
-    build_app: Callable[..., FastAPI],
-) -> None:
-    app = build_app(**_OIDC)
-    client = TestClient(app)
-    login = {"identifier": "nobody", "password": GOOD_PASSWORD}
-
-    with new_session() as db:
-        runtime_settings.write(db, {"auth.oidc_only": True}, actor="test")
-    assert client.get("/version/").json()["auth"]["password_login_enabled"] is False
-    assert client.post("/auth/login", json=login).status_code == 403
-
-    with new_session() as db:
-        runtime_settings.write(db, {"auth.oidc_only": False}, actor="test")
-    assert client.get("/version/").json()["auth"]["password_login_enabled"] is True
-    assert client.post("/auth/login", json=login).status_code != 403
-
-
-def test_setup_not_required_under_oidc_only_with_no_users(
-    build_app: Callable[..., FastAPI],
-) -> None:
-    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
-
-    res = TestClient(app).get("/version/")
-
-    auth = res.json()["auth"]
-    assert auth["password_login_enabled"] is False
-    assert auth["setup_required"] is False
-
-
-def test_setup_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> None:
-    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
-
-    res = TestClient(app).post(
-        "/auth/setup",
-        json={
-            "username": "root",
-            "email": "root@example.com",
-            "password": GOOD_PASSWORD,
-        },
-    )
-
-    assert res.status_code == 403
-    assert res.json()["detail"] == "Password login is disabled"
-
-
-def test_register_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> None:
-    app = build_app(
+@pytest.fixture
+def oidc_app(build_app: Callable[..., FastAPI]) -> FastAPI:
+    """An app with a complete OIDC config, `oidc_only` off and open registration."""
+    return build_app(
         **merged(
             _OIDC,
             {
                 "auth": {
-                    "oidc_only": True,
                     "registration_enabled": True,
                     "registration_verify_email": False,
                 }
@@ -1545,85 +1460,103 @@ def test_register_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> Non
         )
     )
 
-    res = TestClient(app).post(
-        "/auth/register",
-        json={
-            "username": "newbie",
-            "email": "n@example.com",
-            "password": GOOD_PASSWORD,
-        },
-    )
 
-    assert res.status_code == 403
+_LOGIN = {"identifier": "alice", "password": GOOD_PASSWORD}
+_PASSWORD_CHANGE = {
+    "current_password": GOOD_PASSWORD,
+    "new_password": "brand-new-secret",
+}
+_REFUSED = "Password login is disabled"
 
 
-def test_login_403s_under_oidc_only(build_app: Callable[..., FastAPI]) -> None:
-    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
-    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
-
-    res = TestClient(app).post(
-        "/auth/login", json={"identifier": "alice", "password": GOOD_PASSWORD}
-    )
-
-    assert res.status_code == 403
-
-
-def test_password_change_403s_under_oidc_only(
-    build_app: Callable[..., FastAPI],
+@pytest.mark.parametrize(
+    ("how", "method", "route", "body", "signed_in", "status", "fragment"),
+    [
+        ("setting", "POST", "/auth/login", _LOGIN, True, 403, _REFUSED),
+        ("written", "POST", "/auth/login", _LOGIN, True, 403, _REFUSED),
+        ("setting", "POST", "/auth/setup", _SETUP_BODY, True, 403, _REFUSED),
+        (
+            "setting",
+            "POST",
+            "/auth/register",
+            {"username": "newbie", "email": "n@example.com", "password": GOOD_PASSWORD},
+            True,
+            403,
+            _REFUSED,
+        ),
+        ("setting", "PUT", "/auth/password", _PASSWORD_CHANGE, True, 403, _REFUSED),
+        # No users and no sign-in, so first-admin setup is not offered either.
+        (
+            "setting",
+            "GET",
+            "/version/",
+            None,
+            False,
+            200,
+            '"setup_required":false',
+        ),
+    ],
+    ids=[
+        "login",
+        "login-written-setting",
+        "setup",
+        "register",
+        "password-change",
+        "version-setup-not-required",
+    ],
+)
+def test_oidc_only_refuses_password_routes(
+    oidc_app: FastAPI,
+    how: str,
+    method: str,
+    route: str,
+    body: dict | None,
+    *,
+    signed_in: bool,
+    status: int,
+    fragment: str,
 ) -> None:
-    """Password login enabled at login time, then turned off before the change."""
-    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
-    settings_override(auth={"oidc_only": False})
-    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
+    """Each route is refused under `oidc_only`, however it was switched on."""
+    with TestClient(oidc_app) as client:
+        if signed_in:
+            seed_user(
+                username="alice", email="alice@example.com", password=GOOD_PASSWORD
+            )
+            assert client.post("/auth/login", json=_LOGIN).status_code == 200
+        if how == "written":
+            with new_session() as db:
+                runtime_settings.write(db, {"auth.oidc_only": True}, actor="test")
+        else:
+            settings_override(auth={"oidc_only": True})
 
-    with TestClient(app) as client:
-        client.post(
-            "/auth/login", json={"identifier": "alice", "password": GOOD_PASSWORD}
-        )
-        settings_override(auth={"oidc_only": True})
-        res = client.put(
-            "/auth/password",
-            json={
-                "current_password": GOOD_PASSWORD,
-                "new_password": "brand-new-secret",
-            },
-        )
+        res = client.request(method, route, json=body)
 
-    assert res.status_code == 403
+    assert res.status_code == status
+    assert fragment in res.text
 
 
-def test_override_reenables_the_password_routes(
-    build_app: Callable[..., FastAPI],
+def test_oidc_only_turned_off_restores_the_password_routes(
+    oidc_app: FastAPI,
 ) -> None:
-    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
-    settings_override(auth={"oidc_only": False})
+    client = TestClient(oidc_app)
+    with new_session() as db:
+        runtime_settings.write(db, {"auth.oidc_only": True}, actor="test")
+    assert client.get("/version/").json()["auth"]["password_login_enabled"] is False
 
-    res = TestClient(app).post(
-        "/auth/setup",
-        json={
-            "username": "root",
-            "email": "root@example.com",
-            "password": GOOD_PASSWORD,
-        },
-    )
+    with new_session() as db:
+        runtime_settings.write(db, {"auth.oidc_only": False}, actor="test")
+    res = client.post("/auth/setup", json=_SETUP_BODY)
 
+    assert client.get("/version/").json()["auth"]["password_login_enabled"] is True
     assert res.status_code == 201
 
 
-def test_logout_and_me_untouched_under_oidc_only(
-    build_app: Callable[..., FastAPI],
-) -> None:
+def test_logout_and_me_untouched_under_oidc_only(oidc_app: FastAPI) -> None:
     """Logout and /me stay reachable even though password login is off."""
-    app = build_app(**merged(_OIDC, {"auth": {"oidc_only": True}}))
-    settings_override(auth={"oidc_only": False})
     seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
 
-    with TestClient(app) as client:
-        login = client.post(
-            "/auth/login", json={"identifier": "alice", "password": GOOD_PASSWORD}
-        )
-        assert login.status_code == 200
-
+    with TestClient(oidc_app) as client:
+        assert client.post("/auth/login", json=_LOGIN).status_code == 200
         settings_override(auth={"oidc_only": True})
 
         assert client.get("/auth/me").status_code == 200

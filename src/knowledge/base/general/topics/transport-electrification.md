@@ -26,14 +26,14 @@ deliverables:
   shows: a week of charging and V2G discharge against the power balance
   quantities:
   - energy-balance
-  preset: dispatch_weeks
+  recipe: dispatch-weeks
 - id: capacity_mix
   kind: figure
   title: Capacity by carrier
   shows: what the system built to serve the charging load, per scenario
   quantities:
   - optimal-capacity
-  preset: capacity_mix
+  recipe: capacity-mix
 - id: compare_system_cost
   kind: figure
   title: System cost by carrier
@@ -41,5 +41,5 @@ deliverables:
     trucks
   quantities:
   - system-cost
-  preset: compare_system_cost
+  recipe: compare-system-cost
 ---

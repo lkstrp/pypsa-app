@@ -5,11 +5,10 @@ from __future__ import annotations
 import pytest
 
 from pypsa_app.backend.schemas.charts import CompareChart
-from pypsa_app.backend.services.charts.compare_catalogue import (
+from pypsa_app.backend.services.charts.recipes import (
     ComparedMember,
-    compare_catalogue,
 )
-from tests.support.catalogue import bus, make
+from tests.support.catalogue import bus, compare_catalogue, make
 
 SLUGS = [
     "scorecard",

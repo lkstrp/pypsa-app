@@ -37,11 +37,10 @@ from pypsa_app.backend.schemas.charts import (
 )
 from pypsa_app.backend.schemas.directive import chart_directive, definition_payload
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
-from pypsa_app.backend.services.charts.catalogue import ENTRIES
 from pypsa_app.backend.services.charts.definition import parse_definition, source_of
 from pypsa_app.backend.services.charts.encoding import MAX_SERIES
 from pypsa_app.backend.services.charts.limits import MAX_PANELS
-from pypsa_app.backend.services.charts.presets import PRESETS
+from pypsa_app.backend.services.charts.recipes import NetworkSet, recipes
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.file_state import FileState
 from recordstats import METRICS, StatisticsParams
@@ -59,6 +58,8 @@ DIRECTIVE = (
     f'::chart{{source="statistics" form="bar" networks=\'["{NETWORK_ID}"]\' '
     'query=\'{"metric":"optimal_capacity"}\'}'
 )
+
+NETWORK_RECIPES = recipes("network")
 
 
 @pytest.fixture
@@ -372,8 +373,8 @@ def test_the_family_text_names_no_form_field_or_limit() -> None:
     """What a kind accepts is the reference's to say, one kind at a time."""
     for word in ("duration_curve", "stacked_bar", "groupby", "merge_chains", "bbox"):
         assert word not in CHART_GUIDE, word
-    for preset_id in PRESETS:
-        assert preset_id not in CHART_GUIDE, preset_id
+    for r in recipes("networks"):
+        assert r.slug not in CHART_GUIDE, r.slug
     assert f"{MAX_SERIES} series" not in CHART_GUIDE
     assert len(CHART_GUIDE) < 7_000
     assert "`chart_reference`" in CHART_GUIDE
@@ -424,10 +425,19 @@ def test_the_limits_come_with_the_kinds_that_draw_series() -> None:
     assert limits not in charts_tools.reference_text("sankey")
 
 
-def test_a_kinds_reference_carries_its_presets_as_ready_definitions() -> None:
-    for preset in PRESETS.values():
-        text = charts_tools.reference_text(preset.source)
-        assert f"- {preset.purpose}: {preset.line()}" in text, preset.id
+def test_a_kinds_reference_carries_its_recipes_as_ready_definitions() -> None:
+    text = charts_tools.reference_text("statistics")
+    assert (
+        "- capacity-mix: what the system built: capacity by carrier, one bar per "
+        "network: source=statistics form=stacked_bar "
+        'query={"metric":"optimal_capacity","groupby":["carrier"]}'
+    ) in text
+    assert "Ready definitions of this kind; add the networks:" in text
+    for r in recipes("networks"):
+        source = r.build(NetworkSet(("a", "b"))).source
+        assert f"- {r.slug}: {r.role}: source={source} " in (
+            charts_tools.reference_text(source)
+        ), r.slug
     assert "Ready definitions" not in charts_tools.reference_text("sankey")
 
 
@@ -479,7 +489,7 @@ def test_the_markdown_keeps_no_hand_list_of_the_catalog() -> None:
         "24 series",
         "9 panels",
         "list_chart_sources",
-        *(entry.slug for entry in ENTRIES),
+        *(entry.slug for entry in NETWORK_RECIPES),
     ):
         assert word not in RAW_GUIDE, word
     assert "schema carries that compatibility table" not in RAW_GUIDE
@@ -505,14 +515,17 @@ async def test_place_charts_touches_boards_and_declares_the_chart_ref_part() -> 
 def test_figures_lists_one_line_per_catalogue_entry_in_order() -> None:
     lines = charts_tools.figures().split("\n")
 
-    assert [line.split(":")[0] for line in lines] == [f"- {e.slug}" for e in ENTRIES]
-    assert lines[0] == f"- {ENTRIES[0].slug}: {ENTRIES[0].title}. {ENTRIES[0].role}"
+    assert [line.split(":")[0] for line in lines] == [
+        f"- {e.slug}" for e in NETWORK_RECIPES
+    ]
+    first = NETWORK_RECIPES[0]
+    assert lines[0] == f"- {first.slug}: {first.title}. {first.role}"
 
 
 def test_the_family_text_carries_the_slugs_and_the_figure_rule() -> None:
     text = " ".join(CHART_GUIDE.split()).lower()
 
-    for entry in ENTRIES:
+    for entry in NETWORK_RECIPES:
         assert f"- {entry.slug}: " in CHART_GUIDE
     assert "$figures" not in CHART_GUIDE
     for anchor in (
@@ -640,11 +653,11 @@ async def test_place_charts_returns_the_placed_entries_and_one_part_each(
         network="results/base.record",
     )
 
-    assert stub.args[2:5] == ("network", "results/base.record", items)
+    assert stub.args[2:5] == ("results", "results/base.record", items)
     assert stub.args[5] == deps.message_id
     assert [p["entry_id"] for p in result["placed"]] == ["e0", "e1"]
     assert result["placed"][1]["existing"] is True
-    assert result["placed"][0]["scope_kind"] == "network"
+    assert result["placed"][0]["scope_kind"] == "results"
     assert result["placed"][0]["scope_id"] == "results/base.record"
     assert result["placed"][0]["project_id"] == deps.project.project_id
     declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
@@ -674,7 +687,18 @@ async def test_place_charts_refusal_is_an_error_with_no_part(
     assert ref_parts(declared, result) == []
 
 
-async def test_place_charts_on_a_run_carries_the_run_scope(
+async def test_place_charts_refuses_the_removed_run_argument(
+    deps: TurnDeps,
+) -> None:
+    with pytest.raises(TypeError, match="run"):
+        await charts_tools.place_charts(
+            run_context(deps),
+            [{"definition": _raw()}],
+            run="11111111-2222-3333-4444-555555555555",  # type: ignore[call-arg]
+        )
+
+
+async def test_a_chart_ref_part_carries_the_results_scope(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pypsa_app.backend.schemas.boards import PlacedEntry
@@ -683,21 +707,16 @@ async def test_place_charts_on_a_run_carries_the_run_scope(
     placed = [
         PlacedEntry(entry_id="e0", title="T", gist=None, origin="asked", existing=False)
     ]
-    stub = stub_service(monkeypatch, boards, "place_charts", returns=placed)
-    run_id = "11111111-2222-3333-4444-555555555555"
-    items = [PlaceDefinition(definition=_definition())]
+    stub_service(monkeypatch, boards, "place_charts", returns=placed)
 
     result = await charts_tools.place_charts(
-        run_context(deps), [{"definition": _raw()}], run=run_id.upper()
+        run_context(deps), [{"definition": _raw()}], network="results/base.record"
     )
 
-    assert stub.args[2:5] == ("run", run_id, items)
-    assert result["placed"][0]["scope_kind"] == "run"
-    assert result["placed"][0]["scope_id"] == run_id
     declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
     (part,) = ref_parts(declared, result)
-    assert part.part.scope_kind == "run"
-    assert part.part.scope_id == run_id
+    assert part.part.scope_kind == "results"
+    assert part.part.scope_id == "results/base.record"
 
 
 async def test_place_charts_on_a_compare_carries_the_compare_scope(
@@ -749,9 +768,9 @@ async def test_place_charts_refuses_a_statistics_definition_on_compare(
     "targets",
     [
         {},
-        {"network": "n", "run": "11111111-2222-3333-4444-555555555555"},
+        {"network": "n", "inputs": "test"},
         {
-            "run": "11111111-2222-3333-4444-555555555555",
+            "inputs": "test",
             "compare": "11111111-2222-3333-4444-555555555555",
         },
     ],
@@ -775,7 +794,7 @@ def test_place_charts_no_longer_accepts_a_map_target() -> None:
     schema = charts_tools.toolset.tools["place_charts"].tool_def.parameters_json_schema
 
     assert "map" not in schema["properties"]
-    assert set(schema["properties"]) == {"items", "network", "run", "compare", "inputs"}
+    assert set(schema["properties"]) == {"items", "network", "compare", "inputs"}
 
 
 _FILE_DEFINITION = {"source": "grid", "query": {}, "files": ["cutouts/wind.nc"]}

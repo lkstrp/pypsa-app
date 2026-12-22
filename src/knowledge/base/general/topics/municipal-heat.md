@@ -27,19 +27,19 @@ deliverables:
     heat pump build
   quantities:
   - optimal-capacity
-  preset: capacity_mix
+  recipe: capacity-mix
 - id: dispatch_weeks
   kind: figure
   title: Hourly balance
   shows: a winter week of the urban central heat balance — sources, storage, venting
   quantities:
   - energy-balance
-  preset: dispatch_weeks
+  recipe: dispatch-weeks
 - id: compare_system_cost
   kind: figure
   title: System cost by carrier
   shows: expand vs hold the network, with vs without storage, source sets
   quantities:
   - system-cost
-  preset: compare_system_cost
+  recipe: compare-system-cost
 ---

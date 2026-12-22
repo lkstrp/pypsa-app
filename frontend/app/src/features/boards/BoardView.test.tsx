@@ -15,7 +15,6 @@ import {
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
-import { useLayoutStore } from "@/workspace"
 import { BoardView, boardScopeKey, requestBoardFocus } from "./index"
 
 const mobile = vi.hoisted(() => ({ value: false }))
@@ -37,8 +36,8 @@ vi.mock("echarts", () => ({
 }))
 
 const NET = "results/networks/base.record"
-const SCOPE = boardScopeKey("network", NET)
-const BOARD_PATH = "/api/v1/projects/p1/boards/network"
+const SCOPE = boardScopeKey("results", NET)
+const BOARD_PATH = "/api/v1/projects/p1/boards/results"
 
 const figure = (over: Partial<BoardFigure>): BoardFigure => ({
   entry_id: "e1",
@@ -51,7 +50,7 @@ const figure = (over: Partial<BoardFigure>): BoardFigure => ({
 })
 
 const board = (over: Partial<Board> = {}): Board => ({
-  scope_kind: "network",
+  scope_kind: "results",
   scope_id: NET,
   name: "base",
   version: "v1",
@@ -73,7 +72,7 @@ function setup(role: "editor" | "viewer" = "editor") {
 }
 
 const mount = () =>
-  renderApp(<BoardView projectId="p1" kind="network" scopeId={NET} />, { stub: http })
+  renderApp(<BoardView projectId="p1" kind="results" scopeId={NET} />, { stub: http })
 
 beforeEach(() => {
   mobile.value = false
@@ -167,7 +166,7 @@ describe("BoardView", () => {
       const view = renderApp(
         <BoardView
           projectId="p1"
-          kind="network"
+          kind="results"
           scopeId={NET}
           renderAdjust={() => <button>Adjust</button>}
         />,
@@ -311,68 +310,27 @@ describe("BoardView on a compare board without the few-members reason", () => {
   })
 })
 
-describe("BoardView on a run", () => {
-  const RUN_BOARD_PATH = "/api/v1/projects/p1/boards/run"
-  const RUN_ID = "11111111-1111-1111-1111-111111111111"
-  const runBoard = (over: Partial<Board> = {}): Board =>
-    board({ scope_kind: "run", scope_id: RUN_ID, name: "config.yaml", version: "r1", ...over })
-  const mountRun = () =>
-    renderApp(<BoardView projectId="p1" kind="run" scopeId={RUN_ID} />, { stub: http })
+describe("BoardView on an inputs board", () => {
+  const INPUTS_BOARD_PATH = "/api/v1/projects/p1/boards/inputs"
+  const FOLDER = "test"
+  const inputsBoard = (over: Partial<Board> = {}): Board =>
+    board({ scope_kind: "inputs", scope_id: FOLDER, name: FOLDER, version: "r1", ...over })
+  const mountInputs = () =>
+    renderApp(<BoardView projectId="p1" kind="inputs" scopeId={FOLDER} />, { stub: http })
 
   it("reads the version from the response and never lists networks", async () => {
     setup()
-    http.route(RUN_BOARD_PATH, runBoard({ figures: [figure({ title: "Lines" })] }))
-    mountRun()
+    http.route(INPUTS_BOARD_PATH, inputsBoard({ figures: [figure({ title: "Lines" })] }))
+    mountInputs()
     await screen.findByRole("heading", { name: "Lines" })
     expect(apiRequests(http).some((r) => r.path.endsWith("/networks"))).toBe(false)
-  })
-
-  it("explains the empty state and brings the assistant forward from its button on mobile", async () => {
-    setup()
-    http.route(RUN_BOARD_PATH, runBoard())
-    mobile.value = true
-    useLayoutStore.setState((s) => ({ frame: { ...s.frame, mobileView: "editor" } }))
-    mountRun()
-    expect(await screen.findByText(/ask the assistant for an input figure/i)).toBeInTheDocument()
-    expect(screen.getByText(/as this run's config names them/i)).toBeInTheDocument()
-    expect(screen.queryByRole("link", { name: /map/i })).not.toBeInTheDocument()
-    expect(screen.queryByText(/not solved/i)).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole("button", { name: /show chat/i }))
-    expect(useLayoutStore.getState().frame.mobileView).toBe("chat")
-  })
-
-  it("has no show chat button on desktop, where the assistant is always beside the stage", async () => {
-    setup()
-    http.route(RUN_BOARD_PATH, runBoard())
-    mobile.value = false
-    mountRun()
-    expect(await screen.findByText(/ask the assistant for an input figure/i)).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /show chat/i })).not.toBeInTheDocument()
-  })
-
-  it("hides the show chat button on mobile while the assistant is showing", async () => {
-    setup()
-    http.route(RUN_BOARD_PATH, runBoard())
-    mobile.value = true
-    useLayoutStore.setState((s) => ({ frame: { ...s.frame, mobileView: "chat" } }))
-    mountRun()
-    expect(await screen.findByText(/ask the assistant for an input figure/i)).toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: /show chat/i })).not.toBeInTheDocument()
-  })
-
-  it("renders the helper line above the figures", async () => {
-    setup()
-    http.route(RUN_BOARD_PATH, runBoard({ figures: [figure({ title: "Lines" })] }))
-    mountRun()
-    await screen.findByRole("heading", { name: "Lines" })
-    expect(screen.getByText(/as this run's config names them/i)).toBeInTheDocument()
   })
 
   it("shows progress for a figure whose file a run holds live", async () => {
     setup()
     http.route(
-      RUN_BOARD_PATH,
-      runBoard({
+      INPUTS_BOARD_PATH,
+      inputsBoard({
         figures: [figure({ title: "Lines", definition: fixture("geometry.lines").definition })],
       }),
     )
@@ -385,7 +343,7 @@ describe("BoardView on a run", () => {
       },
       409,
     )
-    mountRun()
+    mountInputs()
     expect(await screen.findByRole("status")).toHaveTextContent(
       "A run is live; inputs/lines.geojson is not settled",
     )

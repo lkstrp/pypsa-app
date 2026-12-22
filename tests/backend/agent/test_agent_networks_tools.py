@@ -198,7 +198,7 @@ def _board(*, hidden: bool = False):
         )
     return Board.model_validate(
         {
-            "scope_kind": "network",
+            "scope_kind": "results",
             "scope_id": "results/base.record",
             "name": "base",
             "version": "v",

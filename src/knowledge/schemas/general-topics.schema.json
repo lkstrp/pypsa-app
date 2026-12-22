@@ -42,7 +42,7 @@
     },
     "Deliverable": {
       "additionalProperties": false,
-      "description": "A figure or table a topic's answer consists of.\n\nA figure is drawn from networks by a chart `preset`, or from a CSV `file`\nunder `analysis/` by its `chart`. A table is the `columns` of a `file`.",
+      "description": "A figure or table a topic's answer consists of.\n\nA figure is drawn from networks by a chart `recipe`, or from a CSV `file`\nunder `analysis/` by its `chart`. A table is the `columns` of a `file`.",
       "properties": {
         "id": {
           "title": "Id",
@@ -72,7 +72,7 @@
           "title": "Quantities",
           "type": "array"
         },
-        "preset": {
+        "recipe": {
           "anyOf": [
             {
               "type": "string"
@@ -82,7 +82,7 @@
             }
           ],
           "default": null,
-          "title": "Preset"
+          "title": "Recipe"
         },
         "file": {
           "anyOf": [

@@ -318,6 +318,26 @@ def test_local_run_cancel_marks_row_cancelled(app: FastAPI, db: Session) -> None
     assert run.completed_at is not None
 
 
+def test_cancel_of_an_already_failed_run_keeps_it_failed_and_stops_nothing(
+    app: FastAPI, db: Session
+) -> None:
+    project = add_project(db, admin_user(db))
+    run = add_run(db, project, status=RunStatus.FAILED)
+    run.status_reason = "boom"
+    db.commit()
+    fake = install_fake_backend(FakeComputeBackend())
+
+    res = TestClient(app).post(f"/runs/{run.id}/cancel")
+
+    assert res.status_code == 200
+    with new_session() as fresh:
+        row = fresh.get(Run, run.id)
+        assert row.status == RunStatus.FAILED
+        assert row.status_reason == "boom"
+    assert fake.cancelled == []
+    assert queue.open_job(db, "stop", run.id) is None
+
+
 def test_cancel_reads_no_job_rows(app: FastAPI, db: Session) -> None:
     project = add_project(db, admin_user(db))
     run = add_non_terminal_local_run(app, db, project)
@@ -496,6 +516,8 @@ def test_delete_of_a_terminal_run_with_many_job_rows_leaves_none(
     # The rows go through the schema's ON DELETE CASCADE, not one ORM DELETE each.
     assert statements.touching("run_jobs") == []
     assert _job_row_count(run_id) == 0
+    with new_session() as s:
+        assert s.get(Run, run_id) is None
 
 
 def test_delete_of_an_active_run_with_job_rows_leaves_none(

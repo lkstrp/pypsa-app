@@ -31,12 +31,12 @@ deliverables:
   shows: 'what each scenario costs: system cost by carrier, one bar per network'
   quantities:
   - system-cost
-  preset: compare_system_cost
+  recipe: compare-system-cost
 - id: capacity_mix
   kind: figure
   title: Capacity by carrier
   shows: 'what the system built: capacity by carrier, one bar per network'
   quantities:
   - optimal-capacity
-  preset: capacity_mix
+  recipe: capacity-mix
 ---

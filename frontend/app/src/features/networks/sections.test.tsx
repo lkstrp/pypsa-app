@@ -28,8 +28,8 @@ describe("ResultsSection", () => {
     routeProject(http, PROJECT)
     const payload = fixture("grid.cells")
     http.route("/api/v1/charts/render", payload)
-    http.route("/api/v1/projects/p1/boards/network", {
-      scope_kind: "network",
+    http.route("/api/v1/projects/p1/boards/results", {
+      scope_kind: "results",
       scope_id: entity.path,
       name: "base",
       version: "v1",

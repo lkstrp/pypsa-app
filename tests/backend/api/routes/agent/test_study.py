@@ -10,12 +10,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.models import AgentSession, Study
 from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding
 from pypsa_app.backend.services.study.review import bundle_hash
-from tests.backend.api.routes.agent.helpers import (
-    AGENT_PREFIX,
-    _add_project,
-    _caller,
-    _create_session,
-)
+from tests.backend.api.routes.agent.helpers import AGENT_PREFIX
 from tests.support.users import add_user, authenticate_as
 
 BUNDLE = {"changes": [{"key": "a"}]}
@@ -41,50 +36,29 @@ def _review() -> dict:
     ).model_dump(mode="json")
 
 
-@pytest.fixture
-def session_id(agent_client: TestClient, db: Session) -> str:
-    return _create_session(agent_client, str(_add_project(db, _caller(db)).id))
-
-
 def _get(client: TestClient, session_id: str):
     return client.get(f"{AGENT_PREFIX}/sessions/{session_id}/study")
 
 
-def test_review_current_when_hash_matches(
-    agent_client: TestClient, db: Session, session_id: str
+@pytest.mark.parametrize("bundle_changed", [False, True], ids=["current", "stale"])
+def test_review_is_current_only_while_the_bundle_hash_matches(
+    agent_client: TestClient, db: Session, session_id: str, *, bundle_changed: bool
 ) -> None:
     _study(
         db,
         session_id,
-        bundle=BUNDLE,
+        bundle={"changes": []} if bundle_changed else BUNDLE,
         review=_review(),
         review_bundle_hash=bundle_hash(BUNDLE),
     )
 
     body = _get(agent_client, session_id).json()["study"]
 
-    assert body["review_current"] is True
+    assert body["review_current"] is not bundle_changed
     assert body["review"]["plain_summary"] == "one blocker"
     assert body["review"]["findings"][0]["target"] == "frame"
-    assert body["bundle"] == BUNDLE
+    assert body["bundle"] == ({"changes": []} if bundle_changed else BUNDLE)
     assert body["stage"] == "scoping"
-
-
-def test_review_stale_when_bundle_changed(
-    agent_client: TestClient, db: Session, session_id: str
-) -> None:
-    _study(
-        db,
-        session_id,
-        bundle={"changes": []},
-        review=_review(),
-        review_bundle_hash=bundle_hash(BUNDLE),
-    )
-
-    body = _get(agent_client, session_id).json()["study"]
-
-    assert body["review_current"] is False
-    assert body["review"] is not None
 
 
 def test_no_review_is_not_current(

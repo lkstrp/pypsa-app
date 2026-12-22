@@ -89,7 +89,7 @@ def test_copy_project_copies_rows_with_remapped_ids(
     message_id = uuid.uuid4()
     entry = BoardEntry(
         project_id=source.id,
-        scope_kind="report",
+        scope_kind="results",
         scope_id=str(report.id),
         position=0,
         slug="s",
@@ -183,7 +183,7 @@ def test_copy_project_leaves_the_board_entry_message_unset(
     db.add(
         BoardEntry(
             project_id=source.id,
-            scope_kind="network",
+            scope_kind="results",
             scope_id="n",
             position=0,
             origin=EntryOrigin.ADDED,
@@ -251,7 +251,7 @@ def test_copy_project_files_and_isolation(db: Session, tmp_path: Path) -> None:
     db.add(
         BoardEntry(
             project_id=copy.id,
-            scope_kind="network",
+            scope_kind="results",
             scope_id="n",
             position=0,
             origin=EntryOrigin.ADDED,
