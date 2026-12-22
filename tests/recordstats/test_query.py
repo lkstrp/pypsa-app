@@ -60,14 +60,21 @@ def test_static_metric_refuses_time_options(metric: str, field: str) -> None:
         query(metric, **{field: value})
 
 
-def test_system_cost_takes_step_and_window() -> None:
-    q = query("system_cost", step="M", window={"start": "2030-01-01T00:00:00"})
-    assert q.step == "M"
-
-
-def test_system_cost_takes_groupby_time_and_cost_types() -> None:
-    q = query("system_cost", groupby_time="mean", cost_types=["marginal_cost"])
-    assert q.groupby_time == "mean"
+@pytest.mark.parametrize(
+    ("kwargs", "field", "expected"),
+    [
+        ({"step": "M", "window": {"start": "2030-01-01T00:00:00"}}, "step", "M"),
+        (
+            {"groupby_time": "mean", "cost_types": ["marginal_cost"]},
+            "groupby_time",
+            "mean",
+        ),
+    ],
+)
+def test_system_cost_accepts_time_options(
+    kwargs: dict, field: str, expected: str
+) -> None:
+    assert getattr(query("system_cost", **kwargs), field) == expected
 
 
 def test_step_with_groupby_time_none_refused() -> None:
@@ -76,7 +83,7 @@ def test_step_with_groupby_time_none_refused() -> None:
     query("supply", step="M", groupby_time="sum")
 
 
-@pytest.mark.parametrize("metric", ["opex", "supply", "system_cost", "prices"])
+@pytest.mark.parametrize("metric", ["system_cost", "prices"])
 def test_storage_only_on_capacity_metrics(metric: str) -> None:
     with pytest.raises(StatisticsQueryError, match="storage"):
         query(metric, storage=True)

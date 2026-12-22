@@ -19,10 +19,18 @@ if TYPE_CHECKING:
     import pandas as pd
 
     from recordstats.query import StatisticsFrame
-    from tests.recordstats.fixtures import FixtureStore
+    from recordstats.reader import RecordReader
+    from tests.recordstats.fixtures import Fixture, FixtureStore
 
 
 pytestmark = group_of("ac_dc_meshed")
+
+
+@pytest.fixture
+def meshed_reader(stats_fixtures: FixtureStore) -> tuple[Fixture, RecordReader]:
+    """The meshed example and a reader on its first member."""
+    f = stats_fixtures.get("ac_dc_meshed")
+    return f, stats_fixtures.reader(f.members[0])
 
 
 def run(
@@ -62,29 +70,27 @@ def test_plain_frame_shape(stats_fixtures: FixtureStore) -> None:
     assert (result.frame["value"] != 0).all()
 
 
-def test_groupby_false_reports_names(stats_fixtures: FixtureStore) -> None:
-    result = run(stats_fixtures, "ac_dc_meshed", groupby=False)
-    assert result.dimensions == ("component", "name")
-
-
-def test_groupby_list_gives_one_column_per_grouper(
+@pytest.mark.parametrize(
+    ("fixture", "options", "dimensions"),
+    [
+        ("ac_dc_meshed", {"groupby": False}, ("component", "name")),
+        (
+            "ac_dc_meshed",
+            {"groupby": ["bus", "carrier"]},
+            ("component", "bus", "carrier"),
+        ),
+        ("multi_period", {}, ("component", "period", "carrier")),
+        ("stochastic_network", {}, ("component", "scenario", "carrier")),
+    ],
+    ids=["groupby-false", "groupby-list", "periods", "scenarios"],
+)
+def test_the_frame_dimensions_follow_groupby_and_the_axes(
     stats_fixtures: FixtureStore,
+    fixture: str,
+    options: dict[str, Any],
+    dimensions: tuple[str, ...],
 ) -> None:
-    result = run(stats_fixtures, "ac_dc_meshed", groupby=["bus", "carrier"])
-    assert result.dimensions == ("component", "bus", "carrier")
-
-
-def test_period_and_scenario_columns(stats_fixtures: FixtureStore) -> None:
-    assert run(stats_fixtures, "multi_period").dimensions == (
-        "component",
-        "period",
-        "carrier",
-    )
-    assert run(stats_fixtures, "stochastic_network").dimensions == (
-        "component",
-        "scenario",
-        "carrier",
-    )
+    assert run(stats_fixtures, fixture, **options).dimensions == dimensions
 
 
 def test_several_networks_lead_with_network(stats_fixtures: FixtureStore) -> None:
@@ -230,19 +236,17 @@ def test_metric_facts(metric: str) -> None:
     ],
 )
 def test_statistics_unit_equals_the_frame_unit(
-    stats_fixtures: FixtureStore, metric: str, filters: dict[str, Any]
+    meshed_reader: tuple[Fixture, RecordReader], metric: str, filters: dict[str, Any]
 ) -> None:
-    f = stats_fixtures.get("ac_dc_meshed")
-    reader = stats_fixtures.reader(f.members[0])
+    f, reader = meshed_reader
     query = StatisticsQuery(metric=metric, networks=f.networks, filters=filters)
     assert reader.statistics_unit(query) == reader.statistics(query).unit
 
 
 def test_statistics_unit_builds_no_ports(
-    stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
+    meshed_reader: tuple[Fixture, RecordReader], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    f = stats_fixtures.get("ac_dc_meshed")
-    reader = stats_fixtures.reader(f.members[0])
+    f, reader = meshed_reader
     calls: list[object] = []
     monkeypatch.setattr(
         "recordstats.assets.prepare", lambda *a, **k: calls.append((a, k))
@@ -253,10 +257,9 @@ def test_statistics_unit_builds_no_ports(
 
 
 def test_statistics_unit_refuses_an_absent_bus_carrier(
-    stats_fixtures: FixtureStore,
+    meshed_reader: tuple[Fixture, RecordReader],
 ) -> None:
-    f = stats_fixtures.get("ac_dc_meshed")
-    reader = stats_fixtures.reader(f.members[0])
+    f, reader = meshed_reader
     query = StatisticsQuery(
         metric="energy_balance",
         networks=f.networks,

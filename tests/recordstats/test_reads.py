@@ -73,6 +73,15 @@ def _network(snapshots: pd.Index | None = None) -> pypsa.Network:
     return n
 
 
+@pytest.fixture
+def ac_network() -> pypsa.Network:
+    """A six-hour network holding the AC carrier and one bus, `b0`."""
+    n = _network()
+    n.add("Carrier", "AC")
+    n.add("Bus", "b0", carrier="AC")
+    return n
+
+
 # --- static, connections, members, carriers, metadata -----------------------
 
 
@@ -306,10 +315,10 @@ def test_resolve_finds_a_connection_scoped_attribute(reader_of: Any) -> None:
     assert resolved.connection
 
 
-def test_resolve_finds_a_frame_only_custom_column(reader_of: Any) -> None:
-    n = _network()
-    n.add("Carrier", "AC")
-    n.add("Bus", "b0", carrier="AC")
+def test_resolve_finds_a_frame_only_custom_column(
+    reader_of: Any, ac_network: pypsa.Network
+) -> None:
+    n = ac_network
     n.add("Generator", "g0", bus="b0", p_nom=1.0)
     n.c.generators.static["rank"] = 3.5
     n.c.generators.static["flavour"] = "sweet"
@@ -444,6 +453,7 @@ def test_a_non_varying_attribute_reads_one_row_and_no_steps(reader_of: Any) -> N
 
     assert result.steps is None
     assert result.values == [[20.0, 20.0, 20.0]]
+    assert reader.attribute_totals("Link", "p_nom") == [20.0, 20.0, 20.0]
 
 
 def test_a_categorical_attribute_reads_strings(reader_of: Any) -> None:
@@ -483,9 +493,11 @@ def sparse_output() -> pypsa.Network:
     return _sparse_output_network()
 
 
-def test_a_nan_default_output_with_an_uncovered_step_reads_none(
+@pytest.fixture
+def gapped_mu_upper(
     sparse_output: pypsa.Network, tmp_path: Path
-) -> None:
+) -> tuple[pypsa.Network, Path, pd.Timestamp]:
+    """The sparse record with `lk1` never covered and `lk0` missing step 1."""
     n = sparse_output
     path = _record(n, tmp_path)
     gap = n.snapshots[1]
@@ -495,6 +507,13 @@ def test_a_nan_default_output_with_an_uncovered_step_reads_none(
         "entity = ? AND snapshot.timestep = ?",
         ["lk0", gap],
     )
+    return n, path, gap
+
+
+def test_a_nan_default_output_with_an_uncovered_step_reads_none(
+    gapped_mu_upper: tuple[pypsa.Network, Path, pd.Timestamp],
+) -> None:
+    n, path, _gap = gapped_mu_upper
 
     with open_record(path) as reader:
         result = reader.attribute_values("Link", "mu_upper", step="snapshot")
@@ -509,17 +528,9 @@ def test_a_nan_default_output_with_an_uncovered_step_reads_none(
 
 
 def test_totals_skip_a_nan_default_and_mean_over_covered_weight_only(
-    sparse_output: pypsa.Network, tmp_path: Path
+    gapped_mu_upper: tuple[pypsa.Network, Path, pd.Timestamp],
 ) -> None:
-    n = sparse_output
-    path = _record(n, tmp_path)
-    gap = n.snapshots[1]
-    drop_record_rows(path / "attributes/mu_upper.parquet", "entity = ?", ["lk1"])
-    drop_record_rows(
-        path / "attributes/mu_upper.parquet",
-        "entity = ? AND snapshot.timestep = ?",
-        ["lk0", gap],
-    )
+    n, path, gap = gapped_mu_upper
     covered = n.links_t.mu_upper["lk0"].drop(index=gap)
     assert covered.abs().sum() > 0
 
@@ -551,14 +562,6 @@ def test_totals_sum_energy_over_covered_snapshots_only(
     assert totals[1] == pytest.approx(expected)
 
 
-def test_totals_of_a_non_varying_attribute_equal_its_static_values(
-    reader_of: Any,
-) -> None:
-    reader = reader_of(_link_network())
-
-    assert reader.attribute_totals("Link", "p_nom") == [20.0, 20.0, 20.0]
-
-
 def test_totals_of_a_varying_attribute_weigh_the_whole_horizon(reader_of: Any) -> None:
     n = with_weightings(_link_network())
     reader = reader_of(n)
@@ -580,10 +583,10 @@ def test_totals_refuse_a_categorical_attribute(reader_of: Any) -> None:
 # --- ranges, ports, relation ------------------------------------------------
 
 
-def test_range_reads_a_negative_minimum_from_a_static_column(reader_of: Any) -> None:
-    n = _network()
-    n.add("Carrier", "AC")
-    n.add("Bus", "b0", carrier="AC")
+def test_range_reads_a_negative_minimum_from_a_static_column(
+    reader_of: Any, ac_network: pypsa.Network
+) -> None:
+    n = ac_network
     n.add("Generator", ["g0", "g1"], bus="b0", marginal_cost=[-5.0, 3.0])
     reader = reader_of(n)
 
@@ -648,24 +651,20 @@ def _bus_names() -> list[str]:
     return ["b1", "b2", "b3", "b4"]
 
 
-def test_sliced_returns_the_offset_limit_window(reader_of: Any) -> None:
+@pytest.mark.parametrize(
+    ("offset", "expected"), [(1, ["b2", "b3"]), (10, [])], ids=["window", "past-end"]
+)
+def test_sliced_returns_the_offset_limit_window(
+    reader_of: Any, offset: int, expected: list[str]
+) -> None:
     n = _network()
     for name in _bus_names():
         n.add("Bus", name)
     relation = reader_of(n).relation("Bus")
 
-    page = sliced(relation, offset=1, limit=2).collect()
+    page = sliced(relation, offset=offset, limit=2).collect()
 
-    assert list(page["name"]) == ["b2", "b3"]
-
-
-def test_sliced_past_the_end_is_empty(reader_of: Any) -> None:
-    n = _network()
-    for name in _bus_names():
-        n.add("Bus", name)
-    relation = reader_of(n).relation("Bus")
-
-    assert sliced(relation, offset=10, limit=2).collect().shape[0] == 0
+    assert list(page["name"]) == expected
 
 
 def test_sliced_stays_lazy_with_the_same_columns(reader_of: Any) -> None:
@@ -702,10 +701,10 @@ def test_require_flat_raises_on_a_multi_period_record(reader_of: Any) -> None:
         reader.port_attribute("Link", "efficiency")
 
 
-def test_require_flat_raises_on_a_stochastic_record(reader_of: Any) -> None:
-    n = _network()
-    n.add("Carrier", "AC")
-    n.add("Bus", "b0", carrier="AC")
+def test_require_flat_raises_on_a_stochastic_record(
+    reader_of: Any, ac_network: pypsa.Network
+) -> None:
+    n = ac_network
     n.add("Generator", "g0", bus="b0", p_nom=1.0)
     n.set_scenarios({"low": 0.5, "high": 0.5})
     reader = reader_of(n)

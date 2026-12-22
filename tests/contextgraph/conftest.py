@@ -24,3 +24,8 @@ def engine(graph: Graph) -> Engine:
 @pytest.fixture
 def session(engine: Engine) -> Session:
     return engine.start("home")
+
+
+@pytest.fixture(scope="module")
+def today() -> Graph:
+    return load_graph(FIXTURES / "today")

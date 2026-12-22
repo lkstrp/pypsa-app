@@ -116,39 +116,55 @@ def test_closing_cancels_the_open_descendants(session: Session) -> None:
     assert report.outcome is Outcome.CANCELLED
 
 
-def test_a_tally_handle_in_the_fetch_field_is_refused(desk: Session) -> None:
+SHAPES = pytest.mark.parametrize(
+    "wrap", [lambda h: {"fetch": h}, lambda h: {"watch": (h,)}], ids=["bare", "tuple"]
+)
+
+
+@SHAPES
+def test_a_handle_of_the_wrong_shape_is_refused(desk: Session, wrap) -> None:
     tally = desk.spawn("s1", "tally")
-    _expect_unchanged(desk, {"fetch": tally})
+    _expect_unchanged(desk, wrap(tally))
 
 
-def test_an_unknown_id_is_refused(desk: Session) -> None:
+@SHAPES
+def test_an_unknown_id_is_refused(desk: Session, wrap) -> None:
     _fetch(desk)
-    _expect_unchanged(desk, {"fetch": "b99"})
+    _expect_unchanged(desk, wrap("b99"))
 
 
-def test_a_blocking_call_has_no_handle(desk: Session) -> None:
+@SHAPES
+def test_a_blocking_call_has_no_handle(desk: Session, wrap) -> None:
     _lose_a_fetch(desk)
     probe = desk.spawn("s1", "probe")
     desk.report(desk.branch(probe).step_ids[0], {"text": "x"})
-    _expect_unchanged(desk, {"fetch": probe})
+    _expect_unchanged(desk, wrap(probe))
 
 
-def test_a_call_not_held_by_the_step_is_refused(desk: Session) -> None:
+@SHAPES
+def test_a_call_not_held_by_the_step_is_refused(desk: Session, wrap) -> None:
     _lose_a_fetch(desk)
     probe = desk.spawn("s1", "probe")
     probe_step = desk.branch(probe).step_ids[0]
     inner = desk.spawn(probe_step, "fetch")
     desk.report(probe_step, {"text": "x"})
     assert desk.branch(inner).holder_id == probe_step
-    _expect_unchanged(desk, {"fetch": inner})
+    _expect_unchanged(desk, wrap(inner))
 
 
-def test_a_duplicate_handle_is_refused(desk: Session) -> None:
+@pytest.mark.parametrize(
+    "fields",
+    [
+        lambda h: {"fetch": h, "refetch": h},
+        lambda h: {"watch": (h, h)},
+    ],
+    ids=["bare", "tuple"],
+)
+def test_a_duplicate_handle_is_refused(desk: Session, fields) -> None:
     fetch = desk.spawn("s1", "fetch")
-    fields = {"fetch": fetch, "refetch": fetch}
     with pytest.raises(Refused, match="is passed twice"):
-        desk.take_next("s1", "desk", fields)
-    _expect_unchanged(desk, fields)
+        desk.take_next("s1", "desk", fields(fetch))
+    _expect_unchanged(desk, fields(fetch))
 
 
 def test_a_tuple_of_three_handles_moves_every_holder(desk: Session) -> None:
@@ -165,39 +181,6 @@ def test_a_tuple_that_omits_a_held_handle_cancels_that_branch(desk: Session) -> 
     report = desk.branch(omitted).report
     assert report is not None
     assert report.outcome is Outcome.CANCELLED
-
-
-def test_a_tuple_refuses_an_unknown_id(desk: Session) -> None:
-    ok = desk.spawn("s1", "fetch")
-    _expect_unchanged(desk, {"watch": (ok, "b99")})
-
-
-def test_a_tuple_refuses_a_wrong_shape(desk: Session) -> None:
-    ok, tally = desk.spawn("s1", "fetch"), desk.spawn("s1", "tally")
-    _expect_unchanged(desk, {"watch": (ok, tally)})
-
-
-def test_a_tuple_refuses_a_blocking_call(desk: Session) -> None:
-    _lose_a_fetch(desk)
-    probe = desk.spawn("s1", "probe")
-    desk.report(desk.branch(probe).step_ids[0], {"text": "x"})
-    _expect_unchanged(desk, {"watch": (probe,)})
-
-
-def test_a_tuple_refuses_a_call_not_held(desk: Session) -> None:
-    _lose_a_fetch(desk)
-    probe = desk.spawn("s1", "probe")
-    probe_step = desk.branch(probe).step_ids[0]
-    inner = desk.spawn(probe_step, "fetch")
-    desk.report(probe_step, {"text": "x"})
-    _expect_unchanged(desk, {"watch": (inner,)})
-
-
-def test_a_tuple_refuses_a_handle_passed_twice(desk: Session) -> None:
-    fetch = desk.spawn("s1", "fetch")
-    with pytest.raises(Refused, match="is passed twice"):
-        desk.take_next("s1", "desk", {"watch": (fetch, fetch)})
-    _expect_unchanged(desk, {"watch": (fetch, fetch)})
 
 
 def test_a_handle_repeated_across_a_bare_and_a_tuple_field_is_refused(
