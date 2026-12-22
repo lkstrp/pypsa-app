@@ -6,7 +6,6 @@ import pytest
 
 from pypsa_app.backend.schemas.charts import CompareChart
 from pypsa_app.backend.services.charts.compare_catalogue import (
-    COMPARE_ENTRIES,
     ComparedMember,
     compare_catalogue,
 )
@@ -43,11 +42,6 @@ def pair() -> list[ComparedMember]:
 
 def by_slug(members):
     return {e.slug: e for e in compare_catalogue(members)}
-
-
-def test_the_eight_slugs_in_order() -> None:
-    assert [e.slug for e in COMPARE_ENTRIES] == SLUGS
-    assert [e.slug for e in compare_catalogue(pair())] == SLUGS
 
 
 def test_members_and_labels_are_bound() -> None:

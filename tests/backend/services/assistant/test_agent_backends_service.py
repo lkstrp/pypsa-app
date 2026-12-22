@@ -103,50 +103,38 @@ async def test_add_backend_keeps_comments_and_existing_entries(
     ]
 
 
-async def test_add_backend_refuses_with_the_ssh_error_and_writes_nothing(
+@pytest.mark.parametrize(
+    ("prog", "script", "stderr"),
+    [
+        (
+            "ssh",
+            "#!/bin/bash\necho 'Host key verification failed.' >&2\nexit 255\n",
+            "Host key verification failed.",
+        ),
+        (
+            "sinfo",
+            "#!/bin/bash\necho 'Unable to contact slurm controller' >&2\nexit 1\n",
+            "Unable to contact slurm controller",
+        ),
+    ],
+)
+async def test_add_backend_refuses_with_the_probe_error_and_writes_nothing(
     db: Session,
     shim_dir: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    prog: str,
+    script: str,
+    stderr: str,
 ) -> None:
-    _put_failing(
-        tmp_path,
-        monkeypatch,
-        "ssh",
-        "#!/bin/bash\necho 'Host key verification failed.' >&2\nexit 255\n",
-    )
+    _put_failing(tmp_path, monkeypatch, prog, script)
 
     with pytest.raises(UnprocessableError) as exc:
         await add_backend(db, ACCESS, alias="z3")
 
-    assert (
-        "ssh or sinfo on z3 failed: Host key verification failed." == exc.value.detail
-    )
+    assert exc.value.detail == f"ssh or sinfo on z3 failed: {stderr}"
     assert not settings.backends_file_path.exists()
     assert _rows(db) == {}
-
-
-async def test_add_backend_refuses_when_sinfo_fails(
-    db: Session,
-    shim_dir: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _put_failing(
-        tmp_path,
-        monkeypatch,
-        "sinfo",
-        "#!/bin/bash\necho 'Unable to contact slurm controller' >&2\nexit 1\n",
-    )
-
-    with pytest.raises(UnprocessableError) as exc:
-        await add_backend(db, ACCESS, alias="z3")
-
-    assert (
-        exc.value.detail
-        == "ssh or sinfo on z3 failed: Unable to contact slurm controller"
-    )
-    assert not settings.backends_file_path.exists()
 
 
 async def test_add_backend_maps_a_profile_probe_transport_failure_to_unavailable(

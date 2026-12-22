@@ -322,7 +322,7 @@ def test_undo_keeps_a_file_the_user_edited_after_the_turn(
     assert not (wd / "added.txt").exists()
 
 
-def test_undo_restores_the_changed_files_and_leaves_a_user_edit(
+def test_undo_restores_the_changed_files_requests_a_publish_and_leaves_a_user_edit(
     chat: _Chat, tmp_path: Path
 ) -> None:
     wd, row = _edited_workdir(chat, tmp_path)
@@ -334,22 +334,12 @@ def test_undo_restores_the_changed_files_and_leaves_a_user_edit(
     assert (wd / "config.yaml").read_text() == "scenario: base\n"
     assert not (wd / "added.txt").exists()
     assert (wd / "notes.md").read_text() == "user edit\n"
-
-
-def test_undo_that_restores_files_requests_a_publish(
-    chat: _Chat, tmp_path: Path
-) -> None:
-    _, row = _edited_workdir(chat, tmp_path)
-    row_id = row.id
-
-    undo_turn(chat.db, chat.access, chat.session.id, row_id)
-
     chat.db.expire_all()
     [request] = chat.db.scalars(select(StorePublishRequest)).all()
     assert (request.project_id, request.cause, request.message_id) == (
         chat.project.id,
         "write",
-        row_id,
+        row.id,
     )
 
 
@@ -427,14 +417,6 @@ def test_undo_writes_undone_into_the_card_and_the_record(chat: _Chat) -> None:
     assert _card(stored).undone.study_steps == ["lock_scope"]
     assert stored.turn_changes["undone"]["study_steps"] == ["lock_scope"]
     assert TurnChanges.from_record(stored.turn_changes).study_steps == ["lock_scope"]
-
-
-def test_a_second_undo_is_refused(chat: _Chat) -> None:
-    changes = TurnChanges()
-    changes.note_study("lock_scope")
-    row = chat.reply(changes)
-    undo_turn(chat.db, chat.access, chat.session.id, row.id)
-
     with pytest.raises(ConflictError):
         undo_turn(chat.db, chat.access, chat.session.id, row.id)
 

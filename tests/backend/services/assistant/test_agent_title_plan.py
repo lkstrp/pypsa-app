@@ -3,6 +3,7 @@
 import uuid
 from typing import Any
 
+import pytest
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.models import (
@@ -11,10 +12,7 @@ from pypsa_app.backend.models import (
     MessageStatus,
     TitleSource,
 )
-from pypsa_app.backend.services.assistant.titles import (
-    apply_generated_title,
-    title_plan,
-)
+from pypsa_app.backend.services.assistant.titles import title_plan
 from tests.support.agent import seed_first_exchange_session
 
 
@@ -80,15 +78,10 @@ def test_a_second_exchange_is_no_first_exchange(db: Session) -> None:
     assert _plan(db, session.id) is None
 
 
-def test_a_user_named_session_gets_no_plan(db: Session) -> None:
+@pytest.mark.parametrize("source", [TitleSource.USER, TitleSource.GENERATED])
+def test_a_named_session_gets_no_plan(db: Session, source: TitleSource) -> None:
     _, session, _ = seed_first_exchange_session(db)
     session.name = "My study"
-    session.title_source = TitleSource.USER
+    session.title_source = source
     db.commit()
-    assert _plan(db, session.id) is None
-
-
-def test_a_generated_title_session_gets_no_plan(db: Session) -> None:
-    _, session, _ = seed_first_exchange_session(db)
-    assert apply_generated_title(db, session.id, "Peak load") == "Peak load"
     assert _plan(db, session.id) is None

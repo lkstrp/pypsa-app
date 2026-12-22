@@ -187,10 +187,13 @@ def test_threshold_drops_small_flows_and_notes_them(
     assert not any(re.search(r"\d\.\d{4,}|\d{6,}", n) for n in spec["notes"])
 
 
-def test_multi_network_call_is_refused(stats_fixtures: FixtureStore) -> None:
+@pytest.mark.parametrize("source", ["sankey", "cost_treemap"])
+def test_multi_network_call_is_refused(
+    stats_fixtures: FixtureStore, source: str
+) -> None:
     f = stats_fixtures.get("comparison")
     with pytest.raises(UnprocessableError, match="at most 1"):
-        render_payload("sankey", {}, f.records, f.networks)
+        render_payload(source, {}, f.records, f.networks)
 
 
 def test_cycle_returns_the_weakest_edge_and_keeps_every_flow() -> None:
@@ -234,21 +237,35 @@ def test_equal_cuts_merge_into_one_return() -> None:
     assert kept == [Edge("a", "b", 9.0, "x")]
 
 
-def test_loop_note_amount_is_compact() -> None:
-    edges = [
-        Edge("a", "b", 2156758815.0, "x"),
-        Edge("b", "a", 3156758815.0, "x"),
-    ]
-    _kept, _returns, notes = break_cycles(edges, "MWh")
-    assert "2156758815" not in notes[0]
-    assert "(2.16 PWh)" in notes[0]
-
-
-def test_loop_note_names_bus_carriers_as_bus_carriers() -> None:
-    edges = [Edge("AC", "b", 2.0, "x"), Edge("b", "AC", 1.0, "x")]
-    _kept, _returns, notes = break_cycles(edges, "MWh", frozenset({"AC"}))
-    assert "{bus_carrier:AC}" in notes[0]
-    assert "{carrier:b}" in notes[0]
+@pytest.mark.parametrize(
+    ("edges", "bus_carriers", "present", "absent"),
+    [
+        (
+            [Edge("a", "b", 2156758815.0, "x"), Edge("b", "a", 3156758815.0, "x")],
+            frozenset(),
+            ["(2.16 PWh)"],
+            ["2156758815"],
+        ),
+        (
+            [Edge("AC", "b", 2.0, "x"), Edge("b", "AC", 1.0, "x")],
+            frozenset({"AC"}),
+            ["{bus_carrier:AC}", "{carrier:b}"],
+            [],
+        ),
+    ],
+    ids=["compact_amount", "typed_names"],
+)
+def test_loop_note_reads_compact_amounts_and_typed_names(
+    edges: list[Edge],
+    bus_carriers: frozenset[str],
+    present: list[str],
+    absent: list[str],
+) -> None:
+    _kept, _returns, notes = break_cycles(edges, "MWh", bus_carriers)
+    for text in present:
+        assert text in notes[0]
+    for text in absent:
+        assert text not in notes[0]
 
 
 def test_same_name_generator_and_load_do_not_cancel() -> None:

@@ -19,7 +19,6 @@ from tests.recordstats.networks import (
     solved,
     write_record_dir,
 )
-from tests.support.networks import two_period_network
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -94,6 +93,7 @@ def test_two_period_network_yields_its_periods(tmp_path: Path) -> None:
         row = reader.query(f'SELECT * FROM "{reader.network_meta}"').iloc[0]
 
     assert meta.multi_period is True
+    assert (meta.objective, meta.objective_constant, meta.scenarios) == (None, None, ())
     assert meta.periods == (
         PeriodWeighting(period=2020, objective=0.5, years=10.0),
         PeriodWeighting(period=2030, objective=0.25, years=5.0),
@@ -117,6 +117,7 @@ def test_stochastic_example_yields_scenarios(tmp_path: Path) -> None:
         row = reader.query(f'SELECT * FROM "{reader.network_meta}"').iloc[0]
 
     assert meta.stochastic is True
+    assert meta.multi_period is False
     assert meta.scenarios == (
         ScenarioWeight("high", pytest.approx(0.3)),
         ScenarioWeight("low", pytest.approx(0.4)),
@@ -293,37 +294,3 @@ def test_meta_of_a_solved_example(tmp_path: Path) -> None:
     assert meta.objective == pytest.approx(n.objective)
     assert meta.objective_constant == pytest.approx(n.objective_constant)
     assert (meta.periods, meta.scenarios, meta.multi_period) == ((), (), False)
-
-
-def test_meta_of_the_two_period_network(tmp_path: Path) -> None:
-    n = two_period_network()
-    n.investment_period_weightings["objective"] = [0.5, 0.25]
-    n.investment_period_weightings["years"] = [10.0, 5.0]
-    path = _record(n, tmp_path)
-
-    with open_record(path) as reader:
-        meta = reader.meta
-
-    assert meta == RecordMeta(
-        objective=None,
-        objective_constant=None,
-        periods=(
-            PeriodWeighting(2020, 0.5, 10.0),
-            PeriodWeighting(2030, 0.25, 5.0),
-        ),
-        scenarios=(),
-        multi_period=True,
-    )
-
-
-def test_meta_of_the_stochastic_network(tmp_path: Path) -> None:
-    n = exportable(example_network("stochastic_network"))
-    path = _record(n, tmp_path)
-
-    with open_record(path) as reader:
-        meta = reader.meta
-
-    assert meta.stochastic is True
-    assert meta.multi_period is False
-    assert [s.scenario for s in meta.scenarios] == ["high", "low", "med"]
-    assert sum(s.weight for s in meta.scenarios) == pytest.approx(1.0)

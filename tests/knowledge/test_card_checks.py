@@ -3,6 +3,8 @@
 import shutil
 from pathlib import Path
 
+import pytest
+
 from knowledge import Knowledge, Registry, default_root
 from tests.support.card_checks import citation_errors, reference_errors
 from tests.support.knowledge import (
@@ -17,13 +19,26 @@ def _copy(tmp_path: Path) -> Knowledge:
     return Registry.open(tmp_path / "tree").knowledge("alpha")
 
 
-def test_fixture_tree_has_no_citation_errors() -> None:
-    assert citation_errors(fixture_knowledge()) == []
+@pytest.fixture
+def scripted(tmp_path: Path) -> Knowledge:
+    """A writable copy of the fixture tree whose `flat` method ships a script."""
+    handle = _copy(tmp_path)
+    add_method_script(handle.root)
+    return handle
 
 
-def test_shipped_tree_has_no_citation_errors() -> None:
-    handle = Registry.open(default_root()).knowledge("pypsa-eur")
+@pytest.mark.parametrize("tree", ["fixture", "shipped"])
+def test_the_fixture_and_shipped_trees_have_no_citation_or_reference_errors(
+    tree: str,
+) -> None:
+    handle = (
+        fixture_knowledge()
+        if tree == "fixture"
+        else Registry.open(default_root()).knowledge("pypsa-eur")
+    )
+
     assert citation_errors(handle) == []
+    assert reference_errors(handle) == []
 
 
 def test_a_cited_method_that_is_missing_names_the_topic(tmp_path: Path) -> None:
@@ -41,11 +56,6 @@ def test_an_uncited_method_names_the_method(tmp_path: Path) -> None:
             text.replace("id: dir", "id: orphan", 1)
         )
     assert citation_errors(handle) == ["methods/orphan/alpha: not cited by any topic"]
-
-
-def test_fixture_and_shipped_trees_have_no_reference_errors() -> None:
-    assert reference_errors(fixture_knowledge()) == []
-    assert reference_errors(Registry.open(default_root()).knowledge("pypsa-eur")) == []
 
 
 def test_reference_errors_name_each_broken_reference(tmp_path: Path) -> None:
@@ -110,20 +120,18 @@ def _answer(handle: Knowledge, answer: str) -> None:
 
 
 def test_a_topic_that_fits_the_script_of_its_analysis_has_no_errors(
-    tmp_path: Path,
+    scripted: Knowledge,
 ) -> None:
-    handle = _copy(tmp_path)
-    add_method_script(handle.root)
+    handle = scripted
     _answer(handle, FITTING)
 
     assert reference_errors(handle) == []
 
 
 def test_a_topic_that_departs_from_the_script_names_each_departure(
-    tmp_path: Path,
+    scripted: Knowledge,
 ) -> None:
-    handle = _copy(tmp_path)
-    add_method_script(handle.root)
+    handle = scripted
     _answer(
         handle,
         FITTING.replace("quantities: [{id: system-cost}]", "quantities: []")
@@ -143,9 +151,8 @@ def test_a_topic_that_departs_from_the_script_names_each_departure(
     ]
 
 
-def test_a_chart_column_the_script_does_not_write_is_named(tmp_path: Path) -> None:
-    handle = _copy(tmp_path)
-    add_method_script(handle.root)
+def test_a_chart_column_the_script_does_not_write_is_named(scripted: Knowledge) -> None:
+    handle = scripted
     _answer(
         handle,
         FITTING.replace(
@@ -160,10 +167,11 @@ def test_a_chart_column_the_script_does_not_write_is_named(tmp_path: Path) -> No
     ]
 
 
-def test_a_script_that_does_not_load_is_a_reference_error(tmp_path: Path) -> None:
-    handle = _copy(tmp_path)
-    name = add_method_script(handle.root)
-    (handle.root / "general" / "methods" / name).unlink()
+def test_a_script_that_does_not_load_is_a_reference_error(
+    scripted: Knowledge,
+) -> None:
+    handle = scripted
+    (handle.root / "general" / "methods" / "flat_program.py").unlink()
 
     (error,) = reference_errors(handle)
     assert error == (

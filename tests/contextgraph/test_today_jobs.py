@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from contextgraph import (
@@ -14,11 +12,9 @@ from contextgraph import (
     Refusal,
     Session,
     WaitFor,
-    load_graph,
 )
 from tests.support.contextgraph import refusal_of
 
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "contextgraph"
 CONFIG = {"configfile": "config.yaml"}
 
 
@@ -38,11 +34,6 @@ class JobCall:
     def fail(self, note: str) -> None:
         self._session.fail(self._session.step(self._step_id).branch_id, note)
         self.reported = True
-
-
-@pytest.fixture(scope="module")
-def today():
-    return load_graph(FIXTURES / "today")
 
 
 @pytest.fixture

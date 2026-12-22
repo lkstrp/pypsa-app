@@ -751,11 +751,23 @@ async def test_a_flush_folds_only_the_entries_it_took(
     await sink.aclose()
 
 
+@pytest.mark.parametrize(
+    ("note", "event_text"),
+    [
+        (None, "Handed over from chat."),
+        ("carry on with the north sea", "carry on with the north sea"),
+    ],
+)
 async def test_a_turn_that_moved_queues_the_new_steps_turn(
-    turn: _Turn, sink: TurnSink, log: MemorySessionLog, engine_db: Session
+    turn: _Turn,
+    sink: TurnSink,
+    log: MemorySessionLog,
+    engine_db: Session,
+    note: str | None,
+    event_text: str,
 ) -> None:
     chat_engine(engine_db).open(str(turn.session.id)).take_next(
-        "s1", "study_scope", {}, None
+        "s1", "study_scope", {}, note
     )
     engine_db.commit()
 
@@ -769,9 +781,7 @@ async def test_a_turn_that_moved_queues_the_new_steps_turn(
     ).all()
     by_role = {r.role: r for r in rows}
     assert set(by_role) == {"event", "assistant"}
-    assert by_role["event"].parts["parts"] == [
-        {"type": "text", "text": "Handed over from chat."}
-    ]
+    assert by_role["event"].parts["parts"] == [{"type": "text", "text": event_text}]
     reply = by_role["assistant"]
     assert reply.status is MessageStatus.QUEUED
     assert reply.prompt_id == by_role["event"].id
@@ -800,49 +810,33 @@ async def _queued_turns(engine_db: Session) -> int:
     return engine_db.query(Job).filter_by(kind="turn", done_at=None).count()
 
 
-async def test_one_handover_turn_may_hand_over_again(
-    turn: _Turn, sink: TurnSink, engine_db: Session
-) -> None:
-    _move_turn(engine_db, turn, ["study_scope", "chat"])
-
-    await sink.finish("complete")
-
-    assert await _queued_turns(engine_db) == 1
-
-
+@pytest.mark.parametrize(
+    ("hops", "queued"),
+    [(["study_scope", "chat"], 1), (["study_scope", "chat", "study_scope"], 0)],
+)
 async def test_a_chain_of_handover_turns_stops_queueing_without_user_input(
-    turn: _Turn, sink: TurnSink, engine_db: Session
+    turn: _Turn, sink: TurnSink, engine_db: Session, hops: list[str], queued: int
 ) -> None:
-    _move_turn(engine_db, turn, ["study_scope", "chat", "study_scope"])
+    _move_turn(engine_db, turn, hops)
 
     await sink.finish("complete")
 
-    assert await _queued_turns(engine_db) == 0
+    assert await _queued_turns(engine_db) == queued
 
 
-async def test_the_handover_note_is_the_event_text(
-    turn: _Turn, sink: TurnSink, engine_db: Session
+@pytest.mark.parametrize(
+    ("hops", "outcome"), [([], "complete"), (["study_scope"], "error")]
+)
+async def test_a_turn_that_did_not_move_or_failed_queues_nothing(
+    turn: _Turn, sink: TurnSink, engine_db: Session, hops: list[str], outcome: str
 ) -> None:
-    chat_engine(engine_db).open(str(turn.session.id)).take_next(
-        "s1", "study_scope", {}, "carry on with the north sea"
-    )
+    for target in hops:
+        chat_engine(engine_db).open(str(turn.session.id)).take_next(
+            "s1", target, {}, None
+        )
     engine_db.commit()
 
-    await sink.finish("complete")
-
-    engine_db.expire_all()
-    event_row = engine_db.scalars(
-        select(AgentMessage).where(
-            AgentMessage.session_id == turn.session.id, AgentMessage.role == "event"
-        )
-    ).one()
-    assert event_row.parts["parts"][0]["text"] == "carry on with the north sea"
-
-
-async def test_a_turn_that_did_not_move_queues_nothing(
-    turn: _Turn, sink: TurnSink, engine_db: Session
-) -> None:
-    await sink.finish("complete")
+    await sink.finish(outcome)
 
     engine_db.expire_all()
     assert engine_db.query(Job).filter_by(kind="turn").count() == 1
@@ -852,20 +846,6 @@ async def test_a_turn_that_did_not_move_queues_nothing(
         .count()
         == 2
     )
-
-
-async def test_a_turn_that_moved_and_failed_queues_nothing(
-    turn: _Turn, sink: TurnSink, engine_db: Session
-) -> None:
-    chat_engine(engine_db).open(str(turn.session.id)).take_next(
-        "s1", "study_scope", {}, None
-    )
-    engine_db.commit()
-
-    await sink.finish("error")
-
-    engine_db.expire_all()
-    assert engine_db.query(Job).filter_by(kind="turn").count() == 1
 
 
 def test_interrupt_turn_keeps_the_parts_and_closes_the_job(

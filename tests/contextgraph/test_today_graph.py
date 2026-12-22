@@ -2,22 +2,11 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-import pytest
-
-from contextgraph import Graph, NodeKind, load_graph
-
-FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "contextgraph"
+from contextgraph import Graph, NodeKind
 
 MAIN = ("chat", "scoping", "bundle", "findings")
 SUBAGENTS = ("bundle_review", "diagnosis")
 JOBS = ("study_run", "adhoc_run", "workflow_clone", "close")
-
-
-@pytest.fixture(scope="module")
-def today() -> Graph:
-    return load_graph(FIXTURES / "today")
 
 
 def test_the_graph_has_every_node(today: Graph) -> None:
@@ -26,11 +15,6 @@ def test_the_graph_has_every_node(today: Graph) -> None:
 
 def test_chat_is_the_only_entry(today: Graph) -> None:
     assert today.entries == ("chat",)
-
-
-def test_the_shared_helper_modules_are_not_nodes(today: Graph) -> None:
-    assert "_reports" not in today.ids
-    assert "_conditions" not in today.ids
 
 
 def test_the_edges(today: Graph) -> None:

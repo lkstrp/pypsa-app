@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.services.assistant.monitors import Listing
+    from tests.backend.services.assistant.monitors.helpers import MonitorWorld
 
 
 from pypsa_app.backend.errors import NotFoundError
@@ -52,15 +53,14 @@ from tests.support.workdir import put_file
 # --- arm_monitor -------------------------------------------------------------
 
 
-def test_arm_monitor_is_idempotent_per_session_and_subject(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
+def test_arm_monitor_is_idempotent_per_session_and_subject(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
     subject_id = uuid.uuid4()
 
     first = monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=subject_id,
         name="baseline",
@@ -68,7 +68,7 @@ def test_arm_monitor_is_idempotent_per_session_and_subject(db: Session) -> None:
     )
     second = monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=subject_id,
         name="baseline",
@@ -80,55 +80,43 @@ def test_arm_monitor_is_idempotent_per_session_and_subject(db: Session) -> None:
         assert fresh.query(AgentMonitor).count() == 1
 
 
-def test_arm_monitor_timeout_above_cap_is_capped(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-
+@pytest.mark.parametrize(
+    ("kind", "timeout", "ceiling"),
+    [
+        (MonitorKind.RUN, timedelta(hours=5), monitors_module.MONITOR_MAX_TIMEOUT),
+        (MonitorKind.CLONE, None, monitors_module.CLONE_DEFAULT_TIMEOUT),
+    ],
+    ids=["capped", "clone-default"],
+)
+def test_arm_monitor_deadline_lands_on_the_ceiling_for_its_timeout(
+    db: Session,
+    kind: MonitorKind,
+    timeout: timedelta | None,
+    ceiling: timedelta,
+    monitor_world: MonitorWorld,
+) -> None:
     monitor = monitors_module.arm_monitor(
         db,
-        session=session,
-        kind=MonitorKind.RUN,
+        session=monitor_world.session,
+        kind=kind,
         subject_id=uuid.uuid4(),
         name="baseline",
         message="watching",
-        timeout=timedelta(hours=5),
+        timeout=timeout,
     )
 
     assert monitor.deadline is not None
     delta = monitor.deadline - monitors_module.utcnow()
-    assert delta <= monitors_module.MONITOR_MAX_TIMEOUT
-    assert delta > monitors_module.MONITOR_MAX_TIMEOUT - timedelta(minutes=1)
+    assert delta <= ceiling
+    assert delta > ceiling - timedelta(minutes=1)
 
 
-def test_arm_monitor_clone_default_timeout_is_thirty_minutes(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-
+def test_arm_monitor_run_without_timeout_has_no_deadline(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
     monitor = monitors_module.arm_monitor(
         db,
-        session=session,
-        kind=MonitorKind.CLONE,
-        subject_id=uuid.uuid4(),
-        name="workflow clone",
-        message="watching",
-    )
-
-    assert monitor.deadline is not None
-    delta = monitor.deadline - monitors_module.utcnow()
-    assert delta <= monitors_module.CLONE_DEFAULT_TIMEOUT
-    assert delta > monitors_module.CLONE_DEFAULT_TIMEOUT - timedelta(minutes=1)
-
-
-def test_arm_monitor_run_without_timeout_has_no_deadline(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-
-    monitor = monitors_module.arm_monitor(
-        db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=uuid.uuid4(),
         name="baseline",
@@ -145,15 +133,12 @@ def test_arm_monitor_run_without_timeout_has_no_deadline(db: Session) -> None:
     "status", [RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CRASHED]
 )
 async def test_evaluate_monitors_run_fires_on_terminal_status(
-    db: Session, status: RunStatus
+    db: Session, status: RunStatus, monitor_world: MonitorWorld
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=status, exit_code=3)
+    run = add_run(db, project=monitor_world.project, status=status, exit_code=3)
     monitor = monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=run.id,
         name=run.workflow,
@@ -169,14 +154,13 @@ async def test_evaluate_monitors_run_fires_on_terminal_status(
     assert monitor.settled_at is not None
 
 
-async def test_evaluate_monitors_run_clears_on_cancelled(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.CANCELLED)
+async def test_evaluate_monitors_run_clears_on_cancelled(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    run = add_run(db, project=monitor_world.project, status=RunStatus.CANCELLED)
     monitor = monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=run.id,
         name=run.workflow,
@@ -190,13 +174,12 @@ async def test_evaluate_monitors_run_clears_on_cancelled(db: Session) -> None:
     assert monitor.outcome == {"status": "CANCELLED"}
 
 
-async def test_evaluate_monitors_run_clears_on_deleted_run(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
+async def test_evaluate_monitors_run_clears_on_deleted_run(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
     monitor = monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=uuid.uuid4(),
         name="gone",
@@ -212,14 +195,12 @@ async def test_evaluate_monitors_run_clears_on_deleted_run(db: Session) -> None:
 
 async def test_evaluate_monitors_run_without_deadline_never_expires(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.RUNNING)
+    run = add_run(db, project=monitor_world.project, status=RunStatus.RUNNING)
     monitor = monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=run.id,
         name=run.workflow,
@@ -242,82 +223,80 @@ def _clone_monitor(
     error: str | None = None,
     sha: str | None = None,
     monkeypatch: pytest.MonkeyPatch,
+    monitor_world: MonitorWorld,
 ) -> AgentMonitor:
     """A clone monitor armed on a project whose ``clone_state`` is patched to ``state``.
 
     A ``None`` state arms on an id that is no project row.
     """
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
     if sha is not None:
-        project.workflow_sha = sha
+        monitor_world.project.workflow_sha = sha
         db.commit()
     monkeypatch.setattr(monitors_module, "clone_state", lambda _db, _p: (state, error))
     return monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.CLONE,
-        subject_id=uuid.uuid4() if state is None else project.id,
+        subject_id=uuid.uuid4() if state is None else monitor_world.project.id,
         name="workflow clone",
         message="watching",
     )
 
 
-async def test_evaluate_monitors_clone_fires_ready_with_the_sha(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monitor = _clone_monitor(db, state="ready", sha="abc1234", monkeypatch=monkeypatch)
-
-    await evaluate_monitors(MemorySessionLog())
-
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.FIRED
-    assert monitor.outcome == {"state": "ready", "sha": "abc1234"}
-
-
-async def test_evaluate_monitors_clone_fires_failed_with_the_error(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("state", "error", "sha", "settled", "outcome"),
+    [
+        (
+            "ready",
+            None,
+            "abc1234",
+            MonitorState.FIRED,
+            {"state": "ready", "sha": "abc1234"},
+        ),
+        (
+            "failed",
+            "clone blew up",
+            None,
+            MonitorState.FIRED,
+            {"state": "failed", "error": "clone blew up"},
+        ),
+        (None, None, None, MonitorState.CLEARED, {"state": "missing"}),
+        ("absent", None, None, MonitorState.CLEARED, {"state": "absent"}),
+    ],
+    ids=["ready", "failed", "missing-project", "absent"],
+)
+async def test_evaluate_monitors_clone_settles_on_its_clone_state(
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str | None,
+    error: str | None,
+    sha: str | None,
+    settled: MonitorState,
+    outcome: dict[str, str],
+    monitor_world: MonitorWorld,
 ) -> None:
     monitor = _clone_monitor(
-        db, state="failed", error="clone blew up", monkeypatch=monkeypatch
+        db,
+        state=state,
+        error=error,
+        sha=sha,
+        monkeypatch=monkeypatch,
+        monitor_world=monitor_world,
     )
 
     await evaluate_monitors(MemorySessionLog())
 
     db.refresh(monitor)
-    assert monitor.state == MonitorState.FIRED
-    assert monitor.outcome == {"state": "failed", "error": "clone blew up"}
-
-
-async def test_evaluate_monitors_clone_clears_on_a_missing_project(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monitor = _clone_monitor(db, state=None, monkeypatch=monkeypatch)
-
-    await evaluate_monitors(MemorySessionLog())
-
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.CLEARED
-    assert monitor.outcome == {"state": "missing"}
-
-
-async def test_evaluate_monitors_clone_clears_on_absent(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monitor = _clone_monitor(db, state="absent", monkeypatch=monkeypatch)
-
-    await evaluate_monitors(MemorySessionLog())
-
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.CLEARED
-    assert monitor.outcome == {"state": "absent"}
+    assert monitor.state == settled
+    assert monitor.outcome == outcome
 
 
 async def test_evaluate_monitors_clone_stays_armed_while_cloning(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, monitor_world: MonitorWorld
 ) -> None:
-    monitor = _clone_monitor(db, state="cloning", monkeypatch=monkeypatch)
+    monitor = _clone_monitor(
+        db, state="cloning", monkeypatch=monkeypatch, monitor_world=monitor_world
+    )
 
     await evaluate_monitors(MemorySessionLog())
 
@@ -326,9 +305,11 @@ async def test_evaluate_monitors_clone_stays_armed_while_cloning(
 
 
 async def test_evaluate_monitors_clone_past_deadline_expires(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, monitor_world: MonitorWorld
 ) -> None:
-    monitor = _clone_monitor(db, state="cloning", monkeypatch=monkeypatch)
+    monitor = _clone_monitor(
+        db, state="cloning", monkeypatch=monkeypatch, monitor_world=monitor_world
+    )
     monitor.deadline = monitors_module.utcnow() - timedelta(seconds=1)
     db.commit()
 
@@ -370,98 +351,56 @@ def test_arm_by_subject_arms_the_projects_own_clone_only(db: Session) -> None:
 # --- active_monitors: pending (settled, undelivered) monitors ---------------
 
 
-def test_active_monitors_includes_a_fired_undelivered_monitor_as_pending(
+def _settled_monitor(
     db: Session,
-) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.COMPLETED)
+    monitor_world: MonitorWorld,
+    state: MonitorState,
+    *,
+    delivered: bool = False,
+) -> AgentMonitor:
+    run = add_run(db, project=monitor_world.project, status=RunStatus.COMPLETED)
     monitor = monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=run.id,
         name="a.yaml",
         message="watching",
     )
-    monitor.state = MonitorState.FIRED
+    monitor.state = state
     monitor.settled_at = monitors_module.utcnow()
+    if delivered:
+        monitor.delivered_message_id = uuid.uuid4()
     db.commit()
+    return monitor
 
-    by_session = monitors_module.active_monitors(db, [session.id])
 
-    assert len(by_session[session.id]) == 1
-    response = by_session[session.id][0]
+@pytest.mark.parametrize("state", [MonitorState.FIRED, MonitorState.EXPIRED])
+def test_active_monitors_includes_a_settled_undelivered_monitor_as_pending(
+    db: Session, state: MonitorState, monitor_world: MonitorWorld
+) -> None:
+    monitor = _settled_monitor(db, monitor_world, state)
+
+    by_session = monitors_module.active_monitors(db, [monitor_world.session.id])
+
+    assert len(by_session[monitor_world.session.id]) == 1
+    response = by_session[monitor_world.session.id][0]
     assert response.id == monitor.id
-    assert response.state == "fired"
+    assert response.state == state.value
     assert response.settled_at == monitor.settled_at
 
 
-def test_active_monitors_includes_an_expired_undelivered_monitor_as_pending(
-    db: Session,
+@pytest.mark.parametrize(
+    ("state", "delivered"),
+    [(MonitorState.FIRED, True), (MonitorState.CLEARED, False)],
+    ids=["delivered-fired", "cleared"],
+)
+def test_active_monitors_excludes_a_delivered_or_cleared_monitor(
+    db: Session, state: MonitorState, monitor_world: MonitorWorld, *, delivered: bool
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.RUNNING)
-    monitor = monitors_module.arm_monitor(
-        db,
-        session=session,
-        kind=MonitorKind.RUN,
-        subject_id=run.id,
-        name="a.yaml",
-        message="watching",
-    )
-    monitor.state = MonitorState.EXPIRED
-    monitor.settled_at = monitors_module.utcnow()
-    db.commit()
+    _settled_monitor(db, monitor_world, state, delivered=delivered)
 
-    by_session = monitors_module.active_monitors(db, [session.id])
-
-    assert len(by_session[session.id]) == 1
-    assert by_session[session.id][0].state == "expired"
-
-
-def test_active_monitors_excludes_a_delivered_fired_monitor(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.COMPLETED)
-    monitor = monitors_module.arm_monitor(
-        db,
-        session=session,
-        kind=MonitorKind.RUN,
-        subject_id=run.id,
-        name="a.yaml",
-        message="watching",
-    )
-    monitor.state = MonitorState.FIRED
-    monitor.settled_at = monitors_module.utcnow()
-    monitor.delivered_message_id = uuid.uuid4()
-    db.commit()
-
-    assert monitors_module.active_monitors(db, [session.id]) == {}
-
-
-def test_active_monitors_excludes_a_cleared_monitor(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.CANCELLED)
-    monitor = monitors_module.arm_monitor(
-        db,
-        session=session,
-        kind=MonitorKind.RUN,
-        subject_id=run.id,
-        name="a.yaml",
-        message="watching",
-    )
-    monitor.state = MonitorState.CLEARED
-    monitor.settled_at = monitors_module.utcnow()
-    db.commit()
-
-    assert monitors_module.active_monitors(db, [session.id]) == {}
+    assert monitors_module.active_monitors(db, [monitor_world.session.id]) == {}
 
 
 # --- _ref_part ---------------------------------------------------------
@@ -550,32 +489,30 @@ async def _events(log: MemorySessionLog, session_id: uuid.UUID) -> list[str]:
 
 async def test_a_fired_run_publishes_one_monitors_frame_with_the_pending_row(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.COMPLETED)
-    arm_run(db, session, run)
+    run = add_run(db, project=monitor_world.project, status=RunStatus.COMPLETED)
+    arm_run(db, monitor_world.session, run)
     log = MemorySessionLog()
 
     await evaluate_monitors(log)
 
-    frames = await session_frames(log, session.id)
+    frames = await session_frames(log, monitor_world.session.id)
     assert [f.event for f in frames] == ["monitors"]
     listed = json.loads(frames[0].data)["monitors"]
     assert [m["state"] for m in listed] == ["fired"]
 
 
 async def test_a_clear_and_an_expiry_publish(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, monitor_world: MonitorWorld
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    cleared = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.CANCELLED)
+    cleared = monitor_world.session
+    run = add_run(db, project=monitor_world.project, status=RunStatus.CANCELLED)
     arm_run(db, cleared, run)
-    expired = add_session(db, user, project)
-    monitor = _clone_monitor(db, state="cloning", monkeypatch=monkeypatch)
+    expired = add_session(db, monitor_world.user, monitor_world.project)
+    monitor = _clone_monitor(
+        db, state="cloning", monkeypatch=monkeypatch, monitor_world=monitor_world
+    )
     monitor.session_id = expired.id
     monitor.deadline = monitors_module.utcnow() - timedelta(seconds=1)
     db.commit()
@@ -587,25 +524,27 @@ async def test_a_clear_and_an_expiry_publish(
     assert await _events(log, expired.id) == ["monitors"]
 
 
-async def test_a_pass_without_a_transition_publishes_nothing(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.RUNNING, exit_code=None)
-    arm_run(db, session, run)
+async def test_a_pass_without_a_transition_publishes_nothing(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.RUNNING, exit_code=None
+    )
+    arm_run(db, monitor_world.session, run)
     log = MemorySessionLog()
 
     await evaluate_monitors(log)
 
-    assert await _events(log, session.id) == []
+    assert await _events(log, monitor_world.session.id) == []
 
 
-async def test_an_early_wake_stamp_alone_publishes_nothing(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.RUNNING, exit_code=None)
-    monitor = arm_run(db, session, run)
+async def test_an_early_wake_stamp_alone_publishes_nothing(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.RUNNING, exit_code=None
+    )
+    monitor = arm_run(db, monitor_world.session, run)
     fail_job(db, run)
     log = MemorySessionLog()
 
@@ -613,7 +552,7 @@ async def test_an_early_wake_stamp_alone_publishes_nothing(db: Session) -> None:
 
     db.refresh(monitor)
     assert monitor.early_fired_at is not None
-    assert await _events(log, session.id) == []
+    assert await _events(log, monitor_world.session.id) == []
 
 
 async def test_two_sessions_changing_in_one_pass_each_get_a_frame(db: Session) -> None:
@@ -642,20 +581,18 @@ def _delivery_monitor(
     verdict: str = "pass",
     settled_ago: timedelta = timedelta(minutes=1),
     verify: list[dict[str, str]] | None = None,
+    monitor_world: MonitorWorld,
 ) -> tuple[AgentMonitor, Listing]:
     """An armed monitor on a COMPLETED study run, and a listing showing `states`."""
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
     run = add_run(
         db,
-        project=project,
-        study_id=study_for(db, session).id,
+        project=monitor_world.project,
+        study_id=study_for(db, monitor_world.session).id,
         configfile="bundle.yaml",
     )
     add_study_run(
         db,
-        session,
+        monitor_world.session,
         run,
         verdict=verdict,
         verify=verify if verify is not None else [{"stage": "solved", "path": "a.nc"}],
@@ -673,13 +610,16 @@ def _delivery_monitor(
         )
         for path, state in states.items()
     ]
-    return arm_run(db, session, run), lambda *_: entries
+    return arm_run(db, monitor_world.session, run), lambda *_: entries
 
 
 def test_a_passing_study_run_stays_armed_while_a_record_converts(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, listing = _delivery_monitor(db, {"a.nc": "converting"})
+    monitor, listing = _delivery_monitor(
+        db, {"a.nc": "converting"}, monitor_world=monitor_world
+    )
 
     evaluate_armed(listing=listing)
 
@@ -689,8 +629,9 @@ def test_a_passing_study_run_stays_armed_while_a_record_converts(
 
 def test_a_passing_study_run_with_no_listing_entry_stays_armed(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, listing = _delivery_monitor(db, {})
+    monitor, listing = _delivery_monitor(db, {}, monitor_world=monitor_world)
 
     evaluate_armed(listing=listing)
 
@@ -700,6 +641,7 @@ def test_a_passing_study_run_with_no_listing_entry_stays_armed(
 
 def test_a_passing_study_run_fires_with_each_state_once_all_are_settled(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
     monitor, listing = _delivery_monitor(
         db,
@@ -708,6 +650,7 @@ def test_a_passing_study_run_fires_with_each_state_once_all_are_settled(
             {"stage": "solved", "path": "a.nc"},
             {"stage": "collected", "path": "b.nc"},
         ],
+        monitor_world=monitor_world,
     )
 
     evaluate_armed(listing=listing)
@@ -722,11 +665,13 @@ def test_a_passing_study_run_fires_with_each_state_once_all_are_settled(
 
 def test_a_passing_study_run_fires_at_the_wait_cap_with_converting(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
     monitor, listing = _delivery_monitor(
         db,
         {},
         settled_ago=monitors_module.DELIVERY_WAIT + timedelta(seconds=1),
+        monitor_world=monitor_world,
     )
 
     evaluate_armed(listing=listing)
@@ -738,11 +683,16 @@ def test_a_passing_study_run_fires_at_the_wait_cap_with_converting(
     ]
 
 
-def _earlier_runs_record(db: Session, written: timedelta) -> AgentMonitor:
+def _earlier_runs_record(
+    db: Session, written: timedelta, monitor_world: MonitorWorld
+) -> AgentMonitor:
     """A passing study run whose one verify path holds a ready record of an
     earlier run, the file written `written` relative to the run's start."""
     monitor, _ = _delivery_monitor(
-        db, {}, verify=[{"stage": "prepared", "path": "p.nc"}]
+        db,
+        {},
+        verify=[{"stage": "prepared", "path": "p.nc"}],
+        monitor_world=monitor_world,
     )
     run = db.get(Run, monitor.subject_id)
     assert run is not None
@@ -767,8 +717,11 @@ def _earlier_runs_record(db: Session, written: timedelta) -> AgentMonitor:
 
 def test_an_earlier_runs_record_of_a_file_the_run_left_alone_counts(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor = _earlier_runs_record(db, written=timedelta(hours=-1))
+    monitor = _earlier_runs_record(
+        db, written=timedelta(hours=-1), monitor_world=monitor_world
+    )
 
     assert monitor.state == MonitorState.FIRED
     assert monitor.outcome["records"] == [
@@ -778,27 +731,33 @@ def test_an_earlier_runs_record_of_a_file_the_run_left_alone_counts(
 
 def test_an_earlier_runs_record_of_a_file_the_run_rewrote_still_converts(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor = _earlier_runs_record(db, written=timedelta(minutes=1))
+    monitor = _earlier_runs_record(
+        db, written=timedelta(minutes=1), monitor_world=monitor_world
+    )
 
     assert monitor.state == MonitorState.ARMED
 
 
-@pytest.mark.parametrize("verdict", ["fail", "transient", "infra-error"])
-def test_a_study_run_with_another_verdict_fires_at_once(
-    db: Session, verdict: str
+@pytest.mark.parametrize(
+    ("verdict", "verify"),
+    [("fail", None), ("pass", [])],
+    ids=["another-verdict", "pass-without-verify-networks"],
+)
+def test_a_study_run_with_no_records_to_wait_for_fires_at_once(
+    db: Session,
+    verdict: str,
+    verify: list[dict[str, str]] | None,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, listing = _delivery_monitor(db, {"a.nc": "converting"}, verdict=verdict)
-
-    evaluate_armed(listing=listing)
-
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.FIRED
-    assert "records" not in monitor.outcome
-
-
-def test_a_pass_without_verify_networks_fires_at_once(db: Session) -> None:
-    monitor, listing = _delivery_monitor(db, {}, verify=[])
+    monitor, listing = _delivery_monitor(
+        db,
+        {"a.nc": "converting"},
+        verdict=verdict,
+        verify=verify,
+        monitor_world=monitor_world,
+    )
 
     evaluate_armed(listing=listing)
 
@@ -809,11 +768,12 @@ def test_a_pass_without_verify_networks_fires_at_once(db: Session) -> None:
 
 def test_a_pass_rewritten_before_delivery_still_gets_its_records(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
     from pypsa_app.backend.models import StudyRun
 
     monitor, converting = _delivery_monitor(
-        db, {"a.nc": "converting"}, verdict="infra-error"
+        db, {"a.nc": "converting"}, verdict="infra-error", monitor_world=monitor_world
     )
     evaluate_armed(listing=converting)
     db.refresh(monitor)

@@ -21,6 +21,8 @@ from tests.backend.services.assistant.monitors.helpers import (
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from tests.backend.services.assistant.monitors.helpers import MonitorWorld
+
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.jobs import queue
@@ -87,26 +89,23 @@ def _make_ready(db: Session) -> None:
 
 
 def test_run_outcome_text_includes_networks_bundle_and_log_tail(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, monitor_world: MonitorWorld
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
     run = add_run(
         db,
-        project=project,
+        project=monitor_world.project,
         status=RunStatus.FAILED,
         exit_code=1,
-        study_id=study_for(db, session).id,
+        study_id=study_for(db, monitor_world.session).id,
         configfile="bundle.yaml",
     )
-    net = add_network(project=project, run=run, name="base")
+    net = add_network(project=monitor_world.project, run=run, name="base")
     console.append(run.id, "line one\nboom: it failed\n")
 
-    add_study_run(db, session, run, verdict="pass")
+    add_study_run(db, monitor_world.session, run, verdict="pass")
     monitor = monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=run.id,
         name="bundle.yaml",
@@ -126,20 +125,19 @@ def test_run_outcome_text_includes_networks_bundle_and_log_tail(
 
 
 def test_run_outcome_text_does_not_enqueue_or_commit_reconcile_work(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, monitor_world: MonitorWorld
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.COMPLETED, exit_code=0)
-    add_network(project=project, run=run, name="base")
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.COMPLETED, exit_code=0
+    )
+    add_network(project=monitor_world.project, run=run, name="base")
     # A source no verdict covers is due, which the listing used to enqueue.
-    source = project_dir(project) / "networks" / "new.nc"
+    source = project_dir(monitor_world.project) / "networks" / "new.nc"
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes(b"x")
     monitor = monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=run.id,
         name="a.yaml",
@@ -173,22 +171,20 @@ def test_run_outcome_text_points_at_the_diagnosis_tool_by_bundle_verdict(
     monkeypatch: pytest.MonkeyPatch,
     verdict: str,
     pointer: str,
+    monitor_world: MonitorWorld,
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
     run = add_run(
         db,
-        project=project,
+        project=monitor_world.project,
         status=RunStatus.FAILED,
         exit_code=1,
-        study_id=study_for(db, session).id,
+        study_id=study_for(db, monitor_world.session).id,
         configfile="bundle.yaml",
     )
-    add_study_run(db, session, run, verdict=verdict)
+    add_study_run(db, monitor_world.session, run, verdict=verdict)
     monitor = monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=run.id,
         name="bundle.yaml",
@@ -204,14 +200,15 @@ def test_run_outcome_text_points_at_the_diagnosis_tool_by_bundle_verdict(
     assert f"get_run_status({run.id})" in text
 
 
-def test_run_outcome_text_log_tail_degrades_without_a_log_file(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.CRASHED, exit_code=None)
+def test_run_outcome_text_log_tail_degrades_without_a_log_file(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.CRASHED, exit_code=None
+    )
     monitor = monitors_module.arm_monitor(
         db,
-        session=session,
+        session=monitor_world.session,
         kind=MonitorKind.RUN,
         subject_id=run.id,
         name=run.workflow,
@@ -235,7 +232,7 @@ _CACHE_TRACEBACK = (
 
 
 def test_run_outcome_text_leads_with_the_plugins_paired_exception(
-    db: Session, tmp_path
+    db: Session, tmp_path, monitor_world: MonitorWorld
 ) -> None:
     """Snakemake's real record order, ERROR (class name only, traceback as
     message) then JOB_ERROR, through the plugin, the projection and the text."""
@@ -264,15 +261,16 @@ def test_run_outcome_text_leads_with_the_plugins_paired_exception(
     )
     handler.close()
 
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.FAILED, exit_code=1)
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.FAILED, exit_code=1
+    )
     console.append(run.id, "WARNING: harmless pypsa warning\n")
     apply_events(db, run, parse_events(events_path.read_text()))
     db.commit()
 
-    text = outcomes_module.outcome_text(db, _fired_run_monitor(db, run, session))
+    text = outcomes_module.outcome_text(
+        db, _fired_run_monitor(db, run, monitor_world.session)
+    )
 
     body = text.split("\n\n", 1)[1]
     assert body.startswith(
@@ -299,11 +297,11 @@ def _reload_run(db: Session, run: Run) -> Run:
 
 def test_run_outcome_text_keeps_the_tail_when_an_enriched_job_has_no_cause(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.FAILED, exit_code=1)
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.FAILED, exit_code=1
+    )
     db.add(
         RunJob(
             run_id=run.id,
@@ -317,7 +315,9 @@ def test_run_outcome_text_keeps_the_tail_when_an_enriched_job_has_no_cause(
     db.commit()
     console.append(run.id, "fixture workflow: failing on purpose\n")
 
-    text = outcomes_module.outcome_text(db, _fired_run_monitor(db, run, session))
+    text = outcomes_module.outcome_text(
+        db, _fired_run_monitor(db, run, monitor_world.session)
+    )
 
     assert "- write_output (jobid 2): no exception captured" in text
     assert "Recent logs:" in text
@@ -325,11 +325,11 @@ def test_run_outcome_text_keeps_the_tail_when_an_enriched_job_has_no_cause(
 
 def test_run_outcome_text_keeps_the_tail_when_no_job_has_an_exception(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.FAILED, exit_code=1)
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.FAILED, exit_code=1
+    )
     db.add(
         RunJob(
             run_id=run.id,
@@ -342,7 +342,9 @@ def test_run_outcome_text_keeps_the_tail_when_no_job_has_an_exception(
     db.commit()
     console.append(run.id, "fixture workflow: failing on purpose\n")
 
-    text = outcomes_module.outcome_text(db, _fired_run_monitor(db, run, session))
+    text = outcomes_module.outcome_text(
+        db, _fired_run_monitor(db, run, monitor_world.session)
+    )
 
     assert "- write_output (jobid 2): no exception captured" in text
     assert "Recent logs:" in text
@@ -350,16 +352,19 @@ def test_run_outcome_text_keeps_the_tail_when_no_job_has_an_exception(
     assert "get_run_status" in text
 
 
-def test_run_outcome_text_crashed_run_without_jobs_keeps_the_tail(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.CRASHED, exit_code=None)
+def test_run_outcome_text_crashed_run_without_jobs_keeps_the_tail(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.CRASHED, exit_code=None
+    )
     console.append(
         run.id, "".join(f"line {n}\n" for n in range(50)) + "snakemake died\n"
     )
 
-    text = outcomes_module.outcome_text(db, _fired_run_monitor(db, run, session))
+    text = outcomes_module.outcome_text(
+        db, _fired_run_monitor(db, run, monitor_world.session)
+    )
 
     assert "Failed jobs:" not in text
     assert "snakemake died" in text
@@ -372,25 +377,23 @@ def test_run_outcome_text_crashed_run_without_jobs_keeps_the_tail(db: Session) -
 
 async def test_a_bundle_run_without_a_verdict_row_stays_armed_until_it_exists(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
     run = add_run(
         db,
-        project=project,
+        project=monitor_world.project,
         status=RunStatus.COMPLETED,
-        study_id=study_for(db, session).id,
+        study_id=study_for(db, monitor_world.session).id,
     )
-    monitor = arm_run(db, session, run)
+    monitor = arm_run(db, monitor_world.session, run)
 
     await evaluate_monitors(MemorySessionLog())
 
     db.refresh(monitor)
     assert monitor.state == MonitorState.ARMED
-    assert queue.open_job(db, "delivery", session.id) is None
+    assert queue.open_job(db, "delivery", monitor_world.session.id) is None
 
-    row = add_study_run(db, session, run)
+    row = add_study_run(db, monitor_world.session, run)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
     assert monitor.state == MonitorState.ARMED
@@ -404,55 +407,21 @@ async def test_a_bundle_run_without_a_verdict_row_stays_armed_until_it_exists(
     assert monitor.outcome["status"] == "COMPLETED"
 
 
-async def test_a_plain_run_fires_on_status_alone(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.COMPLETED)
-    monitor = arm_run(db, session, run)
-
-    await evaluate_monitors(MemorySessionLog())
-
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.FIRED
-
-
-async def test_a_bundle_run_awaiting_its_verdict_does_not_expire_at_the_deadline(
-    db: Session,
+@pytest.mark.parametrize(
+    "has_row", [False, True], ids=["no-row", "row-without-verdict"]
+)
+async def test_a_bundle_run_without_a_verdict_stays_armed_past_the_deadline(
+    db: Session, monitor_world: MonitorWorld, *, has_row: bool
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
     run = add_run(
         db,
-        project=project,
+        project=monitor_world.project,
         status=RunStatus.FAILED,
-        study_id=study_for(db, session).id,
+        study_id=study_for(db, monitor_world.session).id,
     )
-    monitor = arm_run(db, session, run)
-    monitor.deadline = utcnow() - timedelta(seconds=1)
-    db.commit()
-
-    await evaluate_monitors(MemorySessionLog())
-
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.ARMED
-
-
-async def test_a_study_run_row_without_a_verdict_stays_armed_past_the_deadline(
-    db: Session,
-) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(
-        db,
-        project=project,
-        status=RunStatus.FAILED,
-        study_id=study_for(db, session).id,
-    )
-    add_study_run(db, session, run, verdict=None)
-    monitor = arm_run(db, session, run)
+    if has_row:
+        add_study_run(db, monitor_world.session, run, verdict=None)
+    monitor = arm_run(db, monitor_world.session, run)
     monitor.deadline = utcnow() - timedelta(seconds=1)
     db.commit()
 
@@ -466,20 +435,19 @@ async def test_a_study_run_row_without_a_verdict_stays_armed_past_the_deadline(
 # --- a rewritten verdict re-wakes a fired monitor -----------------------------
 
 
-def _fired_on_provisional(db: Session) -> tuple[AgentMonitor, Any, Any]:
+def _fired_on_provisional(
+    db: Session, monitor_world: MonitorWorld
+) -> tuple[AgentMonitor, Any, Any]:
     """A monitor fired and delivered on a provisional infra-error verdict."""
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
     run = add_run(
         db,
-        project=project,
+        project=monitor_world.project,
         status=RunStatus.COMPLETED,
-        study_id=study_for(db, session).id,
+        study_id=study_for(db, monitor_world.session).id,
     )
-    row = add_study_run(db, session, run, verdict="infra-error")
-    monitor = arm_run(db, session, run)
-    return monitor, row, session
+    row = add_study_run(db, monitor_world.session, run, verdict="infra-error")
+    monitor = arm_run(db, monitor_world.session, run)
+    return monitor, row, monitor_world.session
 
 
 def _deliver(db: Session, monitor: AgentMonitor) -> None:
@@ -490,8 +458,9 @@ def _deliver(db: Session, monitor: AgentMonitor) -> None:
 
 async def test_a_rewritten_verdict_fires_a_delivered_monitor_again(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, row, session = _fired_on_provisional(db)
+    monitor, row, session = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
     assert monitor.state == MonitorState.FIRED
@@ -514,8 +483,9 @@ async def test_a_rewritten_verdict_fires_a_delivered_monitor_again(
 
 async def test_a_second_rewrite_before_delivery_keeps_the_correction(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, row, _ = _fired_on_provisional(db)
+    monitor, row, _ = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
     _deliver(db, monitor)
@@ -537,8 +507,10 @@ async def test_a_second_rewrite_before_delivery_keeps_the_correction(
     assert "Bundle verdict: pass" in outcomes_module.outcome_text(db, monitor)
 
 
-async def test_an_unchanged_verdict_fires_a_monitor_once(db: Session) -> None:
-    monitor, _, session = _fired_on_provisional(db)
+async def test_an_unchanged_verdict_fires_a_monitor_once(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    monitor, _, session = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
     _deliver(db, monitor)
@@ -553,8 +525,9 @@ async def test_an_unchanged_verdict_fires_a_monitor_once(db: Session) -> None:
 
 async def test_a_rewritten_verdict_leaves_the_wake_to_an_armed_twin(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, row, session = _fired_on_provisional(db)
+    monitor, row, session = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
     _deliver(db, monitor)
@@ -577,8 +550,9 @@ async def test_a_rewritten_verdict_leaves_the_wake_to_an_armed_twin(
 
 async def test_a_monitor_armed_after_the_correction_went_out_is_unmarked(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    first, row, session = _fired_on_provisional(db)
+    first, row, session = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(first)
     _deliver(db, first)
@@ -604,8 +578,9 @@ async def test_a_monitor_armed_after_the_correction_went_out_is_unmarked(
 
 async def test_a_correction_stamped_before_the_sweep_clock_rearms(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, row, _ = _fired_on_provisional(db)
+    monitor, row, _ = _fired_on_provisional(db, monitor_world=monitor_world)
     provisional = utcnow() - timedelta(seconds=10)
     row.settled_at = provisional
     db.commit()
@@ -627,8 +602,9 @@ async def test_a_correction_stamped_before_the_sweep_clock_rearms(
 
 async def test_a_delivery_read_before_a_rewrite_leaves_the_corrected_wake(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, row, session = _fired_on_provisional(db)
+    monitor, row, session = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
 
@@ -656,8 +632,10 @@ async def test_a_delivery_read_before_a_rewrite_leaves_the_corrected_wake(
     assert monitor.delivered_message_id is None
 
 
-async def test_a_rewrite_rearms_one_of_two_fired_siblings(db: Session) -> None:
-    first, row, session = _fired_on_provisional(db)
+async def test_a_rewrite_rearms_one_of_two_fired_siblings(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    first, row, session = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(first)
     _deliver(db, first)
@@ -691,12 +669,12 @@ def _monitor_rows(db: Session, run: Run) -> list[AgentMonitor]:
 
 async def test_first_failed_job_stamps_early_fired_at_on_the_one_row(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.RUNNING, exit_code=None)
-    monitor = arm_run(db, session, run)
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.RUNNING, exit_code=None
+    )
+    monitor = arm_run(db, monitor_world.session, run)
 
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
@@ -714,12 +692,13 @@ async def test_first_failed_job_stamps_early_fired_at_on_the_one_row(
     assert _monitor_rows(db, run) == [monitor]
 
 
-async def test_a_second_tick_stamps_nothing_more(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.RUNNING, exit_code=None)
-    monitor = arm_run(db, session, run)
+async def test_a_second_tick_stamps_nothing_more(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.RUNNING, exit_code=None
+    )
+    monitor = arm_run(db, monitor_world.session, run)
     fail_job(db, run)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
@@ -736,12 +715,12 @@ async def test_a_second_tick_stamps_nothing_more(db: Session) -> None:
 
 async def test_a_failed_job_past_the_deadline_stamps_and_expires_in_one_tick(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.RUNNING, exit_code=None)
-    monitor = arm_run(db, session, run)
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.RUNNING, exit_code=None
+    )
+    monitor = arm_run(db, monitor_world.session, run)
     monitor.deadline = utcnow() - timedelta(seconds=1)
     db.commit()
     fail_job(db, run)
@@ -757,12 +736,12 @@ async def test_a_failed_job_past_the_deadline_stamps_and_expires_in_one_tick(
 
 async def test_the_terminal_status_fires_the_row_after_the_early_wake(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.RUNNING, exit_code=None)
-    monitor = arm_run(db, session, run)
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.RUNNING, exit_code=None
+    )
+    monitor = arm_run(db, monitor_world.session, run)
     fail_job(db, run)
     await evaluate_monitors(MemorySessionLog())
 
@@ -780,12 +759,12 @@ async def test_the_terminal_status_fires_the_row_after_the_early_wake(
 
 async def test_a_terminal_in_the_same_tick_fires_the_row_with_no_early_stamp(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.FAILED, exit_code=1)
-    monitor = arm_run(db, session, run)
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.FAILED, exit_code=1
+    )
+    monitor = arm_run(db, monitor_world.session, run)
     fail_job(db, run)
 
     await evaluate_monitors(MemorySessionLog())
@@ -795,15 +774,16 @@ async def test_a_terminal_in_the_same_tick_fires_the_row_with_no_early_stamp(
     assert monitor.early_fired_at is None
 
 
-async def test_arm_by_subject_row_gets_the_early_wake(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.RUNNING, exit_code=None)
+async def test_arm_by_subject_row_gets_the_early_wake(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.RUNNING, exit_code=None
+    )
     monitor = monitors_module.arm_by_subject(
         db,
-        access=editor_access(project, user),
-        session=session,
+        access=editor_access(monitor_world.project, monitor_world.user),
+        session=monitor_world.session,
         subject_id=run.id,
         timeout=None,
     )
@@ -843,12 +823,19 @@ async def test_evaluate_enqueues_one_delivery_per_session_with_a_pending_wake(
 
 async def test_evaluate_enqueues_nothing_for_a_session_with_an_open_delivery(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    arm_run(db, session, add_run(db, project=project, status=RunStatus.COMPLETED))
-    queue.enqueue(db, "delivery", session.id, group_key=f"session:{session.id}")
+    arm_run(
+        db,
+        monitor_world.session,
+        add_run(db, project=monitor_world.project, status=RunStatus.COMPLETED),
+    )
+    queue.enqueue(
+        db,
+        "delivery",
+        monitor_world.session.id,
+        group_key=f"session:{monitor_world.session.id}",
+    )
     db.commit()
 
     await evaluate_monitors(MemorySessionLog())
@@ -856,25 +843,29 @@ async def test_evaluate_enqueues_nothing_for_a_session_with_an_open_delivery(
     assert db.scalar(select(func.count()).select_from(Job)) == 1
 
 
-async def test_an_early_wake_enqueues_a_delivery(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    run = add_run(db, project=project, status=RunStatus.RUNNING, exit_code=None)
-    arm_run(db, session, run)
+async def test_an_early_wake_enqueues_a_delivery(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    run = add_run(
+        db, project=monitor_world.project, status=RunStatus.RUNNING, exit_code=None
+    )
+    arm_run(db, monitor_world.session, run)
     fail_job(db, run)
 
     await evaluate_monitors(MemorySessionLog())
 
-    assert queue.open_job(db, "delivery", session.id) is not None
+    assert queue.open_job(db, "delivery", monitor_world.session.id) is not None
 
 
-async def test_a_cleared_row_alone_enqueues_no_delivery(db: Session) -> None:
+async def test_a_cleared_row_alone_enqueues_no_delivery(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
     """A cleared note rides the next turn's fold, it never wakes the session."""
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
-    arm_run(db, session, add_run(db, project=project, status=RunStatus.CANCELLED))
+    arm_run(
+        db,
+        monitor_world.session,
+        add_run(db, project=monitor_world.project, status=RunStatus.CANCELLED),
+    )
 
     await evaluate_monitors(MemorySessionLog())
 
@@ -919,13 +910,12 @@ def test_clone_outcome_text_renders_the_four_sentences() -> None:
     )
 
 
-def test_open_interactive_turn_queues_the_reply_and_its_job(db: Session) -> None:
+def test_open_interactive_turn_queues_the_reply_and_its_job(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
     _make_ready(db)
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
 
-    spec = open_interactive(db, session, "hi")
+    spec = open_interactive(db, monitor_world.session, "hi")
 
     row = db.get(AgentMessage, spec.message_id)
     assert row is not None
@@ -946,8 +936,9 @@ def test_clear_monitor_settles_to_cleared_with_json_safe_outcome() -> None:
 
 async def test_a_rewrite_rendered_before_the_sweep_is_evaluated_again(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, row, session = _fired_on_provisional(db)
+    monitor, row, session = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
     assert monitor.state == MonitorState.FIRED
@@ -977,8 +968,9 @@ async def test_a_rewrite_rendered_before_the_sweep_is_evaluated_again(
 
 async def test_a_rewrite_landing_after_the_rearm_scan_marks_the_armed_twin(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    first, row, session = _fired_on_provisional(db)
+    first, row, session = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(first)
     _deliver(db, first)
@@ -1017,8 +1009,9 @@ async def test_a_rewrite_landing_after_the_rearm_scan_marks_the_armed_twin(
 
 async def test_an_expired_delivered_sibling_does_not_mark_a_first_verdict(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, row, session = _fired_on_provisional(db)
+    monitor, row, session = _fired_on_provisional(db, monitor_world=monitor_world)
     expired = AgentMonitor(
         id=uuid.uuid4(),
         session_id=session.id,
@@ -1043,8 +1036,9 @@ async def test_an_expired_delivered_sibling_does_not_mark_a_first_verdict(
 
 async def test_a_rewrite_before_a_fired_sibling_delivers_keeps_the_notice(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    first, row, session = _fired_on_provisional(db)
+    first, row, session = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(first)
     _deliver(db, first)
@@ -1084,8 +1078,9 @@ async def test_a_rewrite_before_a_fired_sibling_delivers_keeps_the_notice(
 
 async def test_a_stamp_on_a_rewritten_verdict_keeps_the_rewrite_pending(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, row, session = _fired_on_provisional(db)
+    monitor, row, session = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
     row.verdict = "pass"
@@ -1120,8 +1115,9 @@ def test_an_early_pointer_line_drops_the_correction_notice() -> None:
 
 async def test_a_pointer_on_an_evaluated_correction_keeps_the_notice(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor, row, _ = _fired_on_provisional(db)
+    monitor, row, _ = _fired_on_provisional(db, monitor_world=monitor_world)
     await evaluate_monitors(MemorySessionLog())
     db.refresh(monitor)
     _deliver(db, monitor)

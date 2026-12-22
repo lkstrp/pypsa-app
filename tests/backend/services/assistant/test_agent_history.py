@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import pytest
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.models import (
@@ -79,24 +80,14 @@ def test_skips_user_row_before_recorded_assistant_row(db: Session) -> None:
     ]
 
 
-def test_keeps_user_text_before_errored_assistant_row(db: Session) -> None:
+@pytest.mark.parametrize("status", ["error", "streaming"])
+def test_an_unfinished_assistant_row_is_dropped_and_the_user_text_before_it_kept(
+    db: Session, status: str
+) -> None:
     user = add_user(db)
     session = add_session(db, user)
     add_text_message(db, session, "user", "hi")
-    add_text_message(db, session, "assistant", "boom", status="error")
-    add_text_message(db, session, "user", "the new prompt")
-
-    db.refresh(session)
-    history = _history(db, session)
-
-    assert history == [{"kind": "text", "role": "user", "content": "hi"}]
-
-
-def test_drops_streaming_assistant_rows(db: Session) -> None:
-    user = add_user(db)
-    session = add_session(db, user)
-    add_text_message(db, session, "user", "hi")
-    add_text_message(db, session, "assistant", "partial", status="streaming")
+    add_text_message(db, session, "assistant", "partial", status=status)
     add_text_message(db, session, "user", "the new prompt")
 
     db.refresh(session)
