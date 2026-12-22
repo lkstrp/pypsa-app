@@ -196,14 +196,6 @@ def test_the_payload_names_no_basemap_and_embeds_no_geojson(
     assert len(text) < 10_000
 
 
-def test_carrier_param_filters_slices(stats_fixtures: FixtureStore) -> None:
-    full = pies(render(stats_fixtures, "ac_dc_meshed"))
-    carrier = next(iter(next(iter(full.values()))))
-    only = pies(render(stats_fixtures, "ac_dc_meshed", carrier=[carrier]))
-    assert only
-    assert all(set(p) == {carrier} for p in only.values())
-
-
 def test_choices_list_every_carrier_whatever_the_selection(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -215,6 +207,8 @@ def test_choices_list_every_carrier_whatever_the_selection(
     only = render(stats_fixtures, "ac_dc_meshed", carrier=[one])
     assert only["data"]["choices"] == sorted(drawn)
     assert set(only["carriers"]) == drawn
+    assert pies(only)
+    assert all(set(p) == {one} for p in pies(only).values())
 
 
 def test_buses_without_valid_coordinates_are_noted(tmp_path: Path) -> None:

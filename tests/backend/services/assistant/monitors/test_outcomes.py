@@ -12,6 +12,8 @@ from tests.backend.services.assistant.monitors.helpers import _fired_run_monitor
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from tests.backend.services.assistant.monitors.helpers import MonitorWorld
+
 
 from contextgraph import Engine, InMemoryStore
 from pypsa_app.backend.models import (
@@ -26,38 +28,38 @@ from pypsa_app.backend.services.assistant import outcomes as outcomes_module
 from pypsa_app.backend.services.assistant.graph import chat_graph
 from tests.support.agent_monitors import (
     add_run,
-    add_session,
     add_study_run,
 )
 from tests.support.study import study_for
-from tests.support.users import add_project, add_user
 
 # --- outcomes, verdict block, no row, task failure, early wake ----------------
 
 
 def _fired_bundle_monitor(
-    db: Session, *, verdict: str | None, cause: RunJobCauseClass | None = None
+    db: Session,
+    *,
+    verdict: str | None,
+    cause: RunJobCauseClass | None = None,
+    monitor_world: MonitorWorld,
 ) -> AgentMonitor:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
     run = add_run(
         db,
-        project=project,
+        project=monitor_world.project,
         status=RunStatus.FAILED,
         exit_code=1,
-        study_id=study_for(db, session).id,
+        study_id=study_for(db, monitor_world.session).id,
         configfile="bundle.yaml",
     )
     if verdict is not None:
-        add_study_run(db, session, run, verdict=verdict, cause=cause)
-    return _fired_run_monitor(db, run, session)
+        add_study_run(db, monitor_world.session, run, verdict=verdict, cause=cause)
+    return _fired_run_monitor(db, run, monitor_world.session)
 
 
 def test_a_fired_bundle_monitor_with_no_row_says_no_settlement_recorded(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
-    monitor = _fired_bundle_monitor(db, verdict=None)
+    monitor = _fired_bundle_monitor(db, verdict=None, monitor_world=monitor_world)
 
     text = outcomes_module.outcome_text(db, monitor)
 
@@ -150,8 +152,10 @@ def test_clone_failure_keys_off_the_failed_state() -> None:
     assert outcomes_module.clone_failure({"state": "FAILURE"}) == (False, None)
 
 
-def _passed_monitor(db: Session, records: list[dict[str, object]]) -> AgentMonitor:
-    monitor = _fired_bundle_monitor(db, verdict="pass")
+def _passed_monitor(
+    db: Session, records: list[dict[str, object]], monitor_world: MonitorWorld
+) -> AgentMonitor:
+    monitor = _fired_bundle_monitor(db, verdict="pass", monitor_world=monitor_world)
     run = db.get(Run, monitor.subject_id)
     run.status = RunStatus.COMPLETED
     monitor.outcome = {"status": "COMPLETED", "exit_code": 0, "records": records}
@@ -177,10 +181,12 @@ def _move_to(db: Session, monitor: AgentMonitor, *path: str) -> None:
 
 def test_a_ready_solved_record_ends_the_wake_with_the_close_pointer(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
     monitor = _passed_monitor(
         db,
         [{"path": "a.nc", "stage": "solved", "state": "ready", "error": None}],
+        monitor_world=monitor_world,
     )
     _move_to(db, monitor, "study_scope", "study_bundle")
 
@@ -195,6 +201,7 @@ def test_a_ready_solved_record_ends_the_wake_with_the_close_pointer(
 
 def test_a_failed_or_converting_solved_record_says_the_result_cannot_close(
     db: Session,
+    monitor_world: MonitorWorld,
 ) -> None:
     monitor = _passed_monitor(
         db,
@@ -207,6 +214,7 @@ def test_a_failed_or_converting_solved_record_says_the_result_cannot_close(
                 "error": None,
             },
         ],
+        monitor_world=monitor_world,
     )
 
     text = outcomes_module.outcome_text(db, monitor)
@@ -218,10 +226,13 @@ def test_a_failed_or_converting_solved_record_says_the_result_cannot_close(
     assert "conversion failed" in text
 
 
-def test_the_close_pointer_on_study_results_skips_taking_it(db: Session) -> None:
+def test_the_close_pointer_on_study_results_skips_taking_it(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
     monitor = _passed_monitor(
         db,
         [{"path": "a.nc", "stage": "solved", "state": "ready", "error": None}],
+        monitor_world=monitor_world,
     )
     _move_to(db, monitor, "study_scope", "study_bundle", "study_results")
 
@@ -233,11 +244,12 @@ def test_the_close_pointer_on_study_results_skips_taking_it(db: Session) -> None
 
 @pytest.mark.parametrize("path", [(), ("study_scope",)])
 def test_a_node_without_the_close_edges_gets_no_close_pointer(
-    db: Session, path: tuple[str, ...]
+    db: Session, path: tuple[str, ...], monitor_world: MonitorWorld
 ) -> None:
     monitor = _passed_monitor(
         db,
         [{"path": "a.nc", "stage": "solved", "state": "ready", "error": None}],
+        monitor_world=monitor_world,
     )
     _move_to(db, monitor, *path)
 

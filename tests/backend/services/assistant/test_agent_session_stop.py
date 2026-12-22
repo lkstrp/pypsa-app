@@ -10,6 +10,7 @@ import datetime as dt
 import uuid
 from typing import TYPE_CHECKING
 
+import pytest
 from sqlalchemy import select
 
 from pypsa_app.backend.jobs import queue
@@ -21,21 +22,20 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.assistant import session as session_service
+from tests.support.agent_monitors import add_session
 from tests.support.users import add_project, add_user, admin_user
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import User
 
-
-def _session(db: Session, user: User) -> AgentSession:
-    project = add_project(db, user)
-    session = AgentSession(user_id=user.id, project_id=project.id)
-    db.add(session)
-    db.commit()
-    db.refresh(session)
-    return session
+@pytest.fixture
+def session(engine_db: Session) -> AgentSession:
+    """An empty session of a fresh user, in a project they own."""
+    user = add_user(engine_db)
+    return add_session(engine_db, user, add_project(engine_db, user))
 
 
 def _turn(
@@ -75,10 +75,9 @@ def _status(db: Session, message_id: uuid.UUID) -> MessageStatus | None:
 
 
 def test_cancel_closes_an_unheld_job_and_settles_the_message(
-    engine_db: Session,
+    engine_db: Session, session: AgentSession
 ) -> None:
     db = engine_db
-    session = _session(db, add_user(db))
     message_id, job_id = _turn(db, session, MessageStatus.QUEUED)
 
     response, settled = session_service.request_cancel(db, session)
@@ -90,10 +89,9 @@ def test_cancel_closes_an_unheld_job_and_settles_the_message(
 
 
 def test_cancel_flags_a_held_job_and_leaves_it_to_the_worker(
-    engine_db: Session,
+    engine_db: Session, session: AgentSession
 ) -> None:
     db = engine_db
-    session = _session(db, add_user(db))
     message_id, job_id = _turn(db, session, MessageStatus.STREAMING, held=True)
 
     response, settled = session_service.request_cancel(db, session)
@@ -106,9 +104,10 @@ def test_cancel_flags_a_held_job_and_leaves_it_to_the_worker(
     assert _status(db, message_id) == MessageStatus.STREAMING
 
 
-def test_cancel_without_an_open_turn_cancels_nothing(engine_db: Session) -> None:
+def test_cancel_without_an_open_turn_cancels_nothing(
+    engine_db: Session, session: AgentSession
+) -> None:
     db = engine_db
-    session = _session(db, add_user(db))
     _turn(db, session, MessageStatus.COMPLETE, job=False)
 
     response, settled = session_service.request_cancel(db, session)
@@ -118,10 +117,9 @@ def test_cancel_without_an_open_turn_cancels_nothing(engine_db: Session) -> None
 
 
 def test_delete_without_an_open_turn_removes_the_session_and_its_messages(
-    engine_db: Session,
+    engine_db: Session, session: AgentSession
 ) -> None:
     db = engine_db
-    session = _session(db, add_user(db))
     session_id = session.id
     message_id, job_id = _turn(db, session, MessageStatus.COMPLETE)
     queue.mark_done(db, "turn", message_id)
@@ -135,13 +133,23 @@ def test_delete_without_an_open_turn_removes_the_session_and_its_messages(
     assert _job(db, job_id).cancel_requested is False
 
 
-def test_delete_flags_a_held_turn_job(engine_db: Session) -> None:
+def _delete(db: Session, session: AgentSession) -> None:
+    session_service.delete_agent_session(session, db)
+
+
+def _admin_delete(db: Session, session: AgentSession) -> None:
+    session_service.admin_delete_session(db, admin_user(db), session)
+
+
+@pytest.mark.parametrize("delete", [_delete, _admin_delete])
+def test_delete_flags_a_held_turn_job(
+    engine_db: Session, session: AgentSession, delete: Callable[..., None]
+) -> None:
     db = engine_db
-    session = _session(db, add_user(db))
     session_id = session.id
     _, job_id = _turn(db, session, MessageStatus.STREAMING, held=True)
 
-    session_service.delete_agent_session(session, db)
+    delete(db, session)
 
     job = _job(db, job_id)
     assert job.cancel_requested is True
@@ -149,25 +157,12 @@ def test_delete_flags_a_held_turn_job(engine_db: Session) -> None:
     assert db.get(AgentSession, session_id) is None
 
 
-def test_delete_closes_an_unheld_turn_job(engine_db: Session) -> None:
+def test_delete_closes_an_unheld_turn_job(
+    engine_db: Session, session: AgentSession
+) -> None:
     db = engine_db
-    session = _session(db, add_user(db))
     _, job_id = _turn(db, session, MessageStatus.QUEUED)
 
     session_service.delete_agent_session(session, db)
 
     assert _job(db, job_id).done_at is not None
-
-
-def test_admin_delete_flags_a_held_turn_job(engine_db: Session) -> None:
-    db = engine_db
-    session = _session(db, add_user(db))
-    session_id = session.id
-    _, job_id = _turn(db, session, MessageStatus.STREAMING, held=True)
-
-    session_service.admin_delete_session(db, admin_user(db), session)
-
-    job = _job(db, job_id)
-    assert job.cancel_requested is True
-    assert job.done_at is None
-    assert db.get(AgentSession, session_id) is None

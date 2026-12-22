@@ -34,7 +34,9 @@ def render(record: Path) -> dict[str, Any]:
     return render_payload("conversion_graph", {}, [record], ["n"]).model_dump()
 
 
-def test_every_bus_carrier_is_a_hub(tmp_path: Path) -> None:
+def test_a_sited_network_has_hubs_sectors_and_conversion_edges(
+    tmp_path: Path,
+) -> None:
     spec = render(record_of(sited_network(), tmp_path))
     assert spec["data"]["kind"] == "graph"
     data = spec["data"]
@@ -59,6 +61,14 @@ def test_every_bus_carrier_is_a_hub(tmp_path: Path) -> None:
         assert edge["source"] in names
         assert edge["target"] in names
         assert edge["bus_carrier"] in hubs
+    edges = {(edge["source"], edge["target"]) for edge in data["edges"]}
+    assert ("AC", "electrolysis") in edges
+    assert ("electrolysis", "H2") in edges
+    assert [s["name"] for s in data["sectors"]] == ["Power", "Hydrogen"]
+    for node in data["nodes"]:
+        assert math.isfinite(node["x"])
+        assert node["x"] == round(node["x"], 4)
+    assert len({(n["x"], n["y"]) for n in data["nodes"]}) == len(data["nodes"])
 
 
 def ac_only_network() -> pypsa.Network:
@@ -94,15 +104,6 @@ def test_one_sector_keeps_the_single_pass_layout(tmp_path: Path) -> None:
     }
 
 
-def test_sited_network_spans_power_and_hydrogen(tmp_path: Path) -> None:
-    data = render(record_of(sited_network(), tmp_path))["data"]
-    assert [s["name"] for s in data["sectors"]] == ["Power", "Hydrogen"]
-    for node in data["nodes"]:
-        assert math.isfinite(node["x"])
-        assert node["x"] == round(node["x"], 4)
-    assert len({(n["x"], n["y"]) for n in data["nodes"]}) == len(data["nodes"])
-
-
 def test_sector_network_ellipses_contain_their_nodes(tmp_path: Path) -> None:
     data = render(record_of(sector_network(0.0), tmp_path))["data"]
     sectors = {s["name"]: s for s in data["sectors"]}
@@ -120,13 +121,6 @@ def test_sector_network_ellipses_contain_their_nodes(tmp_path: Path) -> None:
         dx = (node["x"] - ellipse["cx"]) / ellipse["rx"]
         dy = (node["y"] - ellipse["cy"]) / ellipse["ry"]
         assert dx**2 + dy**2 <= 1
-
-
-def test_conversion_link_runs_input_to_output(tmp_path: Path) -> None:
-    data = render(record_of(sited_network(), tmp_path))["data"]
-    edges = {(edge["source"], edge["target"]) for edge in data["edges"]}
-    assert ("AC", "electrolysis") in edges
-    assert ("electrolysis", "H2") in edges
 
 
 def test_network_without_components_is_refused(tmp_path: Path) -> None:

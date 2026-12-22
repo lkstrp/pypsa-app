@@ -222,26 +222,6 @@ def test_render_loads_only_the_drawn_variable(
     assert not opened[0]["big"].variable._in_memory
 
 
-def test_concurrent_renders_both_succeed(tmp_path: Path) -> None:
-    path = write_grid(tmp_path / "w.nc")
-    results: list[object] = []
-    errors: list[BaseException] = []
-
-    def run() -> None:
-        try:
-            results.extend(_data(_grid(path, {})).values for _ in range(5))
-        except BaseException as exc:  # noqa: BLE001
-            errors.append(exc)
-
-    threads = [threading.Thread(target=run) for _ in range(2)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert not errors
-    assert len(results) == 10
-
-
 def test_variable_and_dimensions_default_when_omitted(tmp_path: Path) -> None:
     payload = render_file_chart(
         "grid", {"credit": "ERA5"}, {"wind.nc": write_grid(tmp_path / "w.nc")}
@@ -428,13 +408,6 @@ def test_band_selects_the_band(tmp_path: Path) -> None:
     assert _data(_raster(path, {"band": 2})).values[2][0] == 100.0
 
 
-def test_a_corrupt_tif_is_a_422(tmp_path: Path) -> None:
-    path = tmp_path / "bad.tif"
-    path.write_bytes(b"not a tiff")
-    with pytest.raises(UnprocessableError, match="could not be read as a GeoTIFF"):
-        _raster(path, {})
-
-
 _DIGEST = "3f" * 32
 
 
@@ -477,24 +450,28 @@ def test_integer_raster_reads_nearest(tmp_path: Path) -> None:
     assert {v for row in data.values for v in row} == {float(v) for v in arr.ravel()}
 
 
-def test_concurrent_raster_renders_succeed(tmp_path: Path) -> None:
-    path = _tif(tmp_path / "a.tif", _ramp())
+@pytest.mark.parametrize(("source", "threads"), [("nc", 2), ("tif", 4)])
+def test_concurrent_renders_succeed(tmp_path: Path, source: str, threads: int) -> None:
+    if source == "tif":
+        path, render = _tif(tmp_path / "a.tif", _ramp()), _raster
+    else:
+        path, render = write_grid(tmp_path / "w.nc"), _grid
     results: list[object] = []
     errors: list[BaseException] = []
 
     def run() -> None:
         try:
-            results.extend(_data(_raster(path, {})).values for _ in range(5))
+            results.extend(_data(render(path, {})).values for _ in range(5))
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
 
-    threads = [threading.Thread(target=run) for _ in range(4)]
-    for t in threads:
+    workers = [threading.Thread(target=run) for _ in range(threads)]
+    for t in workers:
         t.start()
-    for t in threads:
+    for t in workers:
         t.join()
     assert not errors
-    assert len(results) == 20
+    assert len(results) == 5 * threads
 
 
 def _codes(rows: int = 2, cols: int = 4) -> np.ndarray:

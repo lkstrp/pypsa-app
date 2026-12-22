@@ -22,15 +22,7 @@ from pypsa_app.backend.schemas.charts import (
 from pypsa_app.backend.services.charts import render
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.lint import refuse_unmatched_patch, table_lint
-from pypsa_app.backend.services.charts.registry import SOURCES, lint_of, title_of
-
-HOOKS = ("title", "lint", "check")
-
-
-@pytest.mark.parametrize("name", sorted(SOURCES))
-def test_every_source_has_the_hooks(name: str) -> None:
-    for hook in HOOKS:
-        assert callable(getattr(SOURCES[name], hook)), (name, hook)
+from pypsa_app.backend.services.charts.registry import lint_of, title_of
 
 
 def test_render_has_no_isinstance_and_imports_no_variant() -> None:

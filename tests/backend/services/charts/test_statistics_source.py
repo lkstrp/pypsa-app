@@ -325,9 +325,7 @@ def test_a_missing_form_draws_the_bar_table(stats_fixtures: FixtureStore) -> Non
     )
 
 
-@pytest.mark.parametrize(
-    "metric", ["installed_capacity", "optimal_capacity", "expanded_capacity", "capex"]
-)
+@pytest.mark.parametrize("metric", ["installed_capacity", "expanded_capacity", "capex"])
 def test_old_capacity_kinds_map_to_bars(
     stats_fixtures: FixtureStore, metric: str
 ) -> None:

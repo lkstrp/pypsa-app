@@ -538,28 +538,28 @@ def test_an_output_attribute_absent_from_an_unsolved_record_is_404(
     assert recordstats_status(err.value) == 404
 
 
-def test_empty_params_name_component_and_attribute(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("query", "needles"),
+    [
+        ({}, ["component", "attribute"]),
+        ({"component": "", "attribute": "p_nom"}, ["component"]),
+        ({"component": "Link", "attribute": "p_nom", "over": "time"}, ["Extra inputs"]),
+        (
+            {"component": "Link", "attribute": "p_nom", "chart": "line"},
+            ["Extra inputs"],
+        ),
+    ],
+    ids=["empty", "blank_component", "over", "chart"],
+)
+def test_a_malformed_query_is_refused_by_validation(
+    tmp_path: Path, query: dict[str, str], needles: list[str]
+) -> None:
     path = record(dispatch_network(), tmp_path)
 
     with pytest.raises(UnprocessableError) as err:
-        render(path)
-    assert "component" in str(err.value)
-    assert "attribute" in str(err.value)
-
-
-def test_a_blank_component_is_refused_by_validation(tmp_path: Path) -> None:
-    path = record(dispatch_network(), tmp_path)
-
-    with pytest.raises(UnprocessableError, match="component"):
-        render(path, component="", attribute="p_nom")
-
-
-def test_over_and_chart_are_no_longer_query_fields(tmp_path: Path) -> None:
-    path = record(dispatch_network(), tmp_path)
-
-    for extra in ({"over": "time"}, {"chart": "line"}):
-        with pytest.raises(UnprocessableError, match="Extra inputs"):
-            render(path, component="Link", attribute="p_nom", **extra)
+        render(path, **query)
+    for needle in needles:
+        assert needle in str(err.value)
 
 
 def test_the_form_decides_members_or_time(tmp_path: Path) -> None:

@@ -73,6 +73,7 @@ def test_the_view_reads_the_row(engine_db: Session) -> None:
         status=RunStatus.RUNNING,
         jobs_finished=3,
         total_job_count=10,
+        telemetry_missing=True,
     )
 
     assert _view(run, session) == {
@@ -85,7 +86,7 @@ def test_the_view_reads_the_row(engine_db: Session) -> None:
         "total_job_count": 10,
         "completed_at": None,
         "status_reason": None,
-        "telemetry_missing": None,
+        "telemetry_missing": True,
         "error": None,
         "failed_job": None,
         "failed_jobs": [],
@@ -96,15 +97,6 @@ def test_the_view_reads_the_row(engine_db: Session) -> None:
         "dispatched_by_session": True,
         "ref": f':run{{id="{run.id}"}}',
     }
-
-
-def test_the_view_carries_telemetry_missing(engine_db: Session) -> None:
-    session, project = _setup(engine_db)
-    run = _run(
-        engine_db, session, project, status=RunStatus.COMPLETED, telemetry_missing=True
-    )
-
-    assert _view(run, session)["telemetry_missing"] is True
 
 
 def test_the_view_carries_status_reason_error_and_failed_job(

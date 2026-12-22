@@ -137,21 +137,14 @@ def test_build_turn_input_exec_present_when_enabled(db: Session) -> None:
         "default_repo_url": default_workflow_url(),
         "dryrun_timeout": 300,
     }
-    assert request.exec.default_repo_url == default_workflow_url()
 
 
-def test_build_turn_input_carries_the_user_id(db: Session) -> None:
+def test_build_turn_input_carries_the_user_and_message_ids(db: Session) -> None:
     _ready_model(db)
     user = add_user(db)
-    turn = _build(db, seed_turn(db, user=user))
-    assert turn.user_id == user.id
-
-
-def test_build_turn_input_project_always_present(db: Session) -> None:
-    """Every session lives in a project, so the block is never absent."""
-    _ready_model(db)
-    request = _build(db, seed_turn(db))
-    assert request.project is not None
+    message = seed_turn(db, user=user)
+    turn = _build(db, message)
+    assert (turn.user_id, turn.message_id) == (user.id, message.id)
 
 
 def test_build_turn_input_project_maps_fields(db: Session) -> None:
@@ -452,38 +445,6 @@ def test_build_turn_input_monitors_carry_the_armed_ones(db: Session) -> None:
         "n",
     )
     assert turn.monitors.notes == []
-
-
-def test_build_turn_input_carries_message_id(db: Session) -> None:
-    _ready_model(db)
-    message = seed_turn(db)
-    assert _build(db, message).message_id == message.id
-
-
-def test_build_turn_input_passes_the_session_project(db: Session) -> None:
-    test_user = add_user(db)
-    _ready_model(db)
-    project = Project(
-        name="p",
-        workflow_url="https://github.com/PyPSA/pypsa-eur",
-        model_id="pypsa-eur",
-    )
-    project.members.append(ProjectMember(user_id=test_user.id, role=ProjectRole.OWNER))
-    db.add(project)
-    db.flush()
-
-    _land_checkout(db, project)
-
-    turn = _build(db, seed_turn(db, user=test_user, project=project))
-
-    assert turn.project.model_dump() == {
-        "project_id": str(project.id),
-        "workflow_url": "https://github.com/PyPSA/pypsa-eur",
-        "model_id": "pypsa-eur",
-        "workdir": str(project_dir(project)),
-        "networks": [],
-        "specs_block": None,
-    }
 
 
 def test_build_turn_input_carries_the_timeout(db: Session) -> None:

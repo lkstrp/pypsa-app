@@ -16,27 +16,6 @@ from pypsa_app.backend.services.charts.sectors import (
 )
 
 
-@pytest.mark.parametrize(
-    ("name", "sector"),
-    [
-        ("AC", "Power"),
-        ("heat", "Heat"),
-        ("H2", "Hydrogen"),
-        ("gas", "Fuels"),
-        ("co2", "Carbon"),
-        ("H2 Electrolysis", "Hydrogen"),
-        ("heat pump", "Heat"),
-        ("OCGT", "Power"),
-    ],
-)
-def test_sector_of(name: str, sector: str) -> None:
-    assert sector_of(name) == sector
-
-
-def test_sector_of_unsure_is_none() -> None:
-    assert sector_of("unknown") is None
-
-
 def test_member_sector_prefers_the_carrier() -> None:
     assert member_sector("heat pump", "AC") == "Heat"
     assert member_sector("unknown", "H2") == "Hydrogen"
@@ -67,9 +46,18 @@ def test_sectors_follow_the_literal_without_other() -> None:
         ("lignite", "Fuels"),
         ("battery", "Power"),
         ("gas boiler", "Heat"),
+        ("AC", "Power"),
+        ("heat", "Heat"),
+        ("H2", "Hydrogen"),
+        ("gas", "Fuels"),
+        ("co2", "Carbon"),
+        ("H2 Electrolysis", "Hydrogen"),
+        ("heat pump", "Heat"),
+        ("OCGT", "Power"),
+        ("unknown", None),
     ],
 )
-def test_sector_of_rows_and_rules(name: str, sector: str) -> None:
+def test_sector_of_rows_and_rules(name: str, sector: str | None) -> None:
     assert sector_of(name) == sector
 
 

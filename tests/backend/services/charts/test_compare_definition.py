@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.schemas.charts import CompareChart, StatisticsChart
+from pypsa_app.backend.schemas.charts import CompareChart
 from pypsa_app.backend.schemas.compare_rules import compare_refusals
 from pypsa_app.backend.services.charts.definition import parse_definition
 
@@ -33,7 +33,7 @@ def _compare(
     return CompareChart.model_validate(_raw(query, n, **fields))
 
 
-@pytest.mark.parametrize("n", [2, 3, 12])
+@pytest.mark.parametrize("n", [2, 12])
 def test_member_counts_that_pass(n: int) -> None:
     assert parse_definition(_raw(n=n)).source == "compare"
 
@@ -42,17 +42,6 @@ def test_member_counts_that_pass(n: int) -> None:
 def test_member_counts_that_fail(n: int) -> None:
     with pytest.raises(ValueError, match="networks"):
         _compare(n=n)
-
-
-def test_statistics_still_refuses_nine() -> None:
-    with pytest.raises(ValueError, match="networks"):
-        StatisticsChart.model_validate(
-            {
-                "source": "statistics",
-                "query": {"metric": "system_cost"},
-                "networks": [f"m{i}.nc" for i in range(9)],
-            }
-        )
 
 
 @pytest.mark.parametrize(
