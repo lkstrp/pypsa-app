@@ -29,12 +29,19 @@ def deps() -> TurnDeps:
 # --- visibility gate --------------------------------------------------------
 
 
-async def test_policy_tools_visible_with_a_policy_handle(deps: TurnDeps) -> None:
-    assert POLICY_TOOLS <= await tool_names(deps)
-
-
-async def test_policy_tools_show_without_a_knowledge_handle(deps: TurnDeps) -> None:
-    deps.knowledge = None
+@pytest.mark.parametrize(
+    "unset",
+    [
+        pytest.param(None, id="policy-handle"),
+        # The policy tools do not need the knowledge handle.
+        pytest.param("knowledge", id="no-knowledge-handle"),
+    ],
+)
+async def test_policy_tools_visible_with_a_policy_handle(
+    deps: TurnDeps, unset: str | None
+) -> None:
+    if unset:
+        setattr(deps, unset, None)
 
     assert POLICY_TOOLS <= await tool_names(deps)
 

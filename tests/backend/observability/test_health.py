@@ -101,24 +101,21 @@ async def test_check_health_lists_checks_in_probe_order_and_echoes_version_mode(
     assert report["mode"] == "server"
 
 
-async def test_check_health_all_healthy_is_healthy() -> None:
-    report = await _report(FakeProbe("database"), FakeProbe("cache"))
+@pytest.mark.parametrize(
+    ("database", "cache", "status"),
+    [
+        (None, None, "healthy"),
+        (unhealthy("down"), None, "unhealthy"),
+        (None, unhealthy("redis"), "degraded"),
+    ],
+    ids=["all-healthy", "database-unhealthy", "other-unhealthy"],
+)
+async def test_check_health_status_follows_the_unhealthy_probes(
+    database: Any, cache: Any, status: str
+) -> None:
+    report = await _report(FakeProbe("database", database), FakeProbe("cache", cache))
 
-    assert report["status"] == "healthy"
-
-
-async def test_check_health_unhealthy_database_is_unhealthy() -> None:
-    report = await _report(FakeProbe("database", unhealthy("down")), FakeProbe("cache"))
-
-    assert report["status"] == "unhealthy"
-
-
-async def test_check_health_other_unhealthy_is_degraded() -> None:
-    report = await _report(
-        FakeProbe("database"), FakeProbe("cache", unhealthy("redis"))
-    )
-
-    assert report["status"] == "degraded"
+    assert report["status"] == status
 
 
 async def test_check_health_skipped_and_unconfined_do_not_degrade() -> None:
@@ -167,32 +164,30 @@ async def test_check_health_raising_probe_is_unhealthy_with_its_message() -> Non
 # --- /health ------------------------------------------------------------------
 
 
-def test_health_route_answers_503_on_unhealthy_database() -> None:
+@pytest.mark.parametrize(
+    ("database", "cache", "code", "status"),
+    [
+        (unhealthy("connection refused"), None, 503, "unhealthy"),
+        (None, unhealthy("redis"), 200, "degraded"),
+    ],
+    ids=["database-down", "cache-down"],
+)
+def test_health_route_answers_503_on_unhealthy_database_200_degraded_otherwise(
+    database: Any, cache: Any, code: int, status: str
+) -> None:
     app = build()
     app.state.health_probes = [
-        FakeProbe("database", unhealthy("connection refused")),
-        FakeProbe("cache"),
+        FakeProbe("database", database),
+        FakeProbe("cache", cache),
     ]
 
     response = TestClient(app, base_url=LOCAL_BASE_URL).get("/health")
 
-    assert response.status_code == 503
+    assert response.status_code == code
     body = response.json()
-    assert body["status"] == "unhealthy"
-    assert body["checks"]["database"]["status"] == "unhealthy"
-
-
-def test_health_route_answers_200_degraded_otherwise() -> None:
-    app = build()
-    app.state.health_probes = [
-        FakeProbe("database"),
-        FakeProbe("cache", unhealthy("redis")),
-    ]
-
-    response = TestClient(app, base_url=LOCAL_BASE_URL).get("/health")
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "degraded"
+    assert body["status"] == status
+    if database is not None:
+        assert body["checks"]["database"]["status"] == "unhealthy"
 
 
 # --- install_health_probes ------------------------------------------------------
@@ -247,19 +242,18 @@ def test_server_build_with_an_exec_host_probes_it() -> None:
     assert probes["worker"]._kinds == ("run", "task", "turn", "io")
 
 
-def test_a_disabled_kind_is_not_demanded_of_the_workers() -> None:
-    app = build_authenticated(
-        runs={"worker_turns": 0, "worker_kinds": "run,task,turn,io"}
-    )
-
-    assert {p.name: p for p in app.state.health_probes}["worker"]._kinds == (
-        "task",
-        "io",
-    )
-
-
-def test_a_kind_outside_worker_kinds_is_not_demanded() -> None:
-    app = build_authenticated(runs={"worker_kinds": "task,io"})
+@pytest.mark.parametrize(
+    "runs",
+    [
+        {"worker_turns": 0, "worker_kinds": "run,task,turn,io"},
+        {"worker_kinds": "task,io"},
+    ],
+    ids=["disabled-kind", "kind-outside-worker-kinds"],
+)
+def test_a_kind_the_workers_do_not_run_is_not_demanded_of_them(
+    runs: dict[str, object],
+) -> None:
+    app = build_authenticated(runs=runs)
 
     assert {p.name: p for p in app.state.health_probes}["worker"]._kinds == (
         "task",

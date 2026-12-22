@@ -1,13 +1,13 @@
 import * as echarts from "echarts"
 import { describe, expect, it, vi } from "vitest"
-import { chartTheme } from "@/lib/registry/chart-tokens"
-import { chartPalette } from "@/lib/chart-style"
+import { chartPalette, chartStyle } from "@/lib/chart-style"
 import { fixture } from "@/test/fixtures/charts/test-fixtures"
 import { pipePoints, returnLanes, SANKEY_RETURNS_ID, sankeyReturnsHook } from "./sankey-returns"
 
 // Renders with the real library through the SVG/SSR renderer, which needs no canvas.
 vi.unmock("echarts")
 
+const style = chartStyle(false)
 const box = { x: 40, y: 20, width: 600, height: 200 }
 const boxes = new Map([
   ["a", { x: 0, y: 0, dx: 12, dy: 100, value: 100 }],
@@ -25,6 +25,7 @@ describe("returnLanes", () => {
       ],
       boxes,
       box,
+      style,
     )
     expect(lanes.map((l) => l.width)).toEqual([40, 2])
     // box bottom 220, 8 gap, then width + 8 deep per lane
@@ -37,6 +38,7 @@ describe("returnLanes", () => {
       [{ source: "b", target: "a", value: 10, carrier: "AC" }],
       boxes,
       box,
+      style,
     ).lanes
     expect(lane).toMatchObject({
       width: 10,
@@ -53,13 +55,14 @@ describe("returnLanes", () => {
       [{ source: "a", target: "b", value: 50, carrier: "AC" }],
       boxes,
       box,
+      style,
     ).lanes
     expect(lane!.reach).toBe(50)
   })
 
   it("throws on a return whose nodes are not laid out", () => {
     expect(() =>
-      returnLanes([{ source: "x", target: "a", value: 5, carrier: "AC" }], boxes, box),
+      returnLanes([{ source: "x", target: "a", value: 5, carrier: "AC" }], boxes, box, style),
     ).toThrow(/not laid out/)
   })
 
@@ -68,6 +71,7 @@ describe("returnLanes", () => {
       [{ source: "b", target: "d", value: 10, carrier: "AC" }],
       boxes,
       box,
+      style,
     )
     expect(need.bottom).toBe(8 + 10 + 8)
     expect(need.left).toBe(0)
@@ -79,6 +83,7 @@ describe("returnLanes", () => {
       [{ source: "c", target: "a", value: 20, carrier: "AC" }],
       boxes,
       box,
+      style,
     )
     expect(need.right).toBeGreaterThan(0)
     expect(need.left).toBeGreaterThan(0)
@@ -91,6 +96,7 @@ describe("pipePoints", () => {
       [{ source: "b", target: "a", value: 10, carrier: "AC" }],
       boxes,
       box,
+      style,
     ).lanes
     const points = pipePoints(lane!)
     expect(points[0]).toEqual([352, 115])
@@ -115,7 +121,6 @@ const marginsOf = (chart: echarts.ECharts) =>
 describe("sankeyReturnsHook", () => {
   const payload = fixture("sankey.sankey")
   const palette = chartPalette(payload, false)
-  const theme = chartTheme(false)
 
   function chartWith(
     returns: {
@@ -151,7 +156,7 @@ describe("sankeyReturnsHook", () => {
       ],
     }
     chart.setOption(option)
-    const hook = sankeyReturnsHook(returns, palette, theme, (v) => `${v} MW`)
+    const hook = sankeyReturnsHook(returns, palette, (v) => `${v} MW`)
     return { chart, hook, option }
   }
 

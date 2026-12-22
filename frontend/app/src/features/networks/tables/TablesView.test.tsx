@@ -249,3 +249,17 @@ describe("TablesView", () => {
     })
   })
 })
+
+describe("TablesView numeric alignment", () => {
+  it("right-aligns a float column and leaves string and pinned columns alone", async () => {
+    setup()
+    await screen.findByText("gen1")
+
+    expect(screen.getByRole("columnheader", { name: "p_nom" })).toHaveClass("text-right")
+    expect(screen.getByText("100").closest("td")).toHaveClass("text-right")
+    expect(screen.getByRole("columnheader", { name: "bus" })).not.toHaveClass("text-right")
+    expect(screen.getByText("bus1").closest("td")).not.toHaveClass("text-right")
+    expect(screen.getByRole("columnheader", { name: "name" })).not.toHaveClass("text-right")
+    expect(screen.getByText("gen1").closest("td")).not.toHaveClass("text-right")
+  })
+})

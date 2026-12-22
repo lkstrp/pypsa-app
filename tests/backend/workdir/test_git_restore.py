@@ -98,36 +98,39 @@ def test_restore_keeps_a_path_whose_parent_became_a_symlink(
     assert (victim / "x.txt").read_text() == "not yours\n"
 
 
-def test_restore_undoes_a_file_that_became_a_directory(
-    project: tuple[Project, Path],
-) -> None:
-    proj, wd = project
-    from_tree = snapshot_tree(proj)
+def _file_becomes_a_directory(wd: Path) -> None:
     (wd / "config.yaml").unlink()
     (wd / "config.yaml").mkdir()
     (wd / "config.yaml" / "x").write_text("agent\n")
-    to_tree = snapshot_tree(proj)
-
-    restore_paths(proj, from_tree, to_tree)
-
-    assert (wd / "config.yaml").read_text() == "scenario: base\n"
 
 
-def test_restore_undoes_a_directory_that_became_a_file(
-    project: tuple[Project, Path],
+def _directory_becomes_a_file(wd: Path) -> None:
+    (wd / "conf" / "x").unlink()
+    (wd / "conf").rmdir()
+    (wd / "conf").write_text("agent\n")
+
+
+@pytest.mark.parametrize(
+    ("turn", "restored_path", "restored_text"),
+    [
+        (_file_becomes_a_directory, "config.yaml", "scenario: base\n"),
+        (_directory_becomes_a_file, "conf/x", "base\n"),
+    ],
+    ids=["file-to-directory", "directory-to-file"],
+)
+def test_restore_undoes_a_type_change(
+    project: tuple[Project, Path], turn, restored_path: str, restored_text: str
 ) -> None:
     proj, wd = project
     (wd / "conf").mkdir()
     (wd / "conf" / "x").write_text("base\n")
     from_tree = snapshot_tree(proj)
-    (wd / "conf" / "x").unlink()
-    (wd / "conf").rmdir()
-    (wd / "conf").write_text("agent\n")
+    turn(wd)
     to_tree = snapshot_tree(proj)
 
     restore_paths(proj, from_tree, to_tree)
 
-    assert (wd / "conf" / "x").read_text() == "base\n"
+    assert (wd / restored_path).read_text() == restored_text
 
 
 def test_restore_keeps_the_paths_changed_after_the_turn(

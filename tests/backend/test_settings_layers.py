@@ -19,11 +19,7 @@ from pypsa_app.backend.settings import (
     pinned_fields,
 )
 from tests.support.knowledge import broken_manifest_tree
-from tests.support.settings import (
-    BUCKET_ENV,
-    drop_knowledge_from_base,
-    settings_override,
-)
+from tests.support.settings import drop_knowledge_from_base, settings_override
 
 
 def test_env_pins_over_an_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -114,19 +110,6 @@ def test_failing_override_falls_back_at_boot(
     assert "PYPSA_APP_AUTH_OIDC_ONLY" in caplog.text
 
 
-def test_failing_override_keeps_the_installed_model_on_rebuild(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("PYPSA_APP_AUTH_OIDC_ONLY", raising=False)
-    settings_override(mode="server")
-    before = install_layered({"runs.worker_runs": 9}, at_boot=True)
-
-    after = install_layered({"auth.oidc_only": True}, at_boot=False)
-
-    assert after is before
-    assert current() is before
-
-
 RESTART_WARNING = "restart the server to apply it"
 
 
@@ -205,16 +188,21 @@ def test_broken_manifest_override_falls_back_at_boot(
     assert "models/broken/model.yaml" in caplog.text
 
 
-def test_broken_manifest_override_keeps_the_installed_model_on_rebuild(
-    tmp_path: Path,
+@pytest.mark.parametrize("failing", ["oidc-only", "broken-manifest"])
+def test_failing_override_keeps_the_installed_model_on_rebuild(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
 ) -> None:
-    drop_knowledge_from_base()
-    tree = broken_manifest_tree(tmp_path, "unparseable")
+    if failing == "oidc-only":
+        monkeypatch.delenv("PYPSA_APP_AUTH_OIDC_ONLY", raising=False)
+        settings_override(mode="server")
+        override = {"auth.oidc_only": True}
+    else:
+        drop_knowledge_from_base()
+        tree = broken_manifest_tree(tmp_path, "unparseable")
+        override = {"app.knowledge_dir": str(tree), "app.default_model": "alpha"}
     before = install_layered({"runs.worker_runs": 9}, at_boot=True)
 
-    after = install_layered(
-        {"app.knowledge_dir": str(tree), "app.default_model": "alpha"}, at_boot=False
-    )
+    after = install_layered(override, at_boot=False)
 
     assert after is before
     assert current() is before
@@ -254,10 +242,6 @@ def test_settings_module_state_is_cleared_by_install() -> None:
 
     assert layers._overrides == {}
     assert layers._boot_restart == {}
-
-
-def test_server_env_fixture_is_importable() -> None:
-    assert "PYPSA_APP_STORE_BUCKET_NAME" in BUCKET_ENV
 
 
 # Settings needs no SMTP on its own, the effective layering is what counts.

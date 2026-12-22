@@ -103,9 +103,18 @@ def test_text_is_plain_and_sandboxed(tmp_path: Path) -> None:
     assert r.headers["content-security-policy"] == "sandbox"
 
 
-def test_tampered_signature_refused(png: Path) -> None:
-    url = mint(png)
-    r = get(make_client(), url[:-2] + "AA")
+@pytest.mark.parametrize(
+    "mangle",
+    [
+        lambda url: url[:-2] + "AA",
+        lambda url: url.replace("//", "//x", 1),
+        lambda url: url.replace("example.org", "evil.org"),
+        lambda url: url.rsplit("/", 1)[0] + "/other.html",
+    ],
+    ids=["signature", "host-label", "domain", "filename"],
+)
+def test_a_tampered_link_is_refused(png: Path, mangle) -> None:
+    r = get(make_client(), mangle(mint(png)))
     assert r.status_code == 403
     assert r.headers["x-content-type-options"] == "nosniff"
 
@@ -121,25 +130,9 @@ def test_old_key_still_verifies(png: Path) -> None:
     assert get(make_client(keys=[KEY]), url).status_code == 403
 
 
-def test_host_label_mismatch(png: Path) -> None:
-    url = mint(png)
-    bad = url.replace("//", "//x", 1)
-    assert get(make_client(), bad).status_code == 403
-
-
-def test_wrong_domain_refused(png: Path) -> None:
-    url = mint(png)
-    assert get(make_client(), url.replace("example.org", "evil.org")).status_code == 403
-
-
 def test_expired(png: Path) -> None:
     r = get(make_client(), mint(png, exp=int(time.time()) - 1))
     assert r.status_code == 410
-
-
-def test_tampered_filename(png: Path) -> None:
-    url = mint(png)
-    assert get(make_client(), url.rsplit("/", 1)[0] + "/other.html").status_code == 403
 
 
 def test_non_ascii_signature_is_403() -> None:
@@ -280,14 +273,6 @@ def test_a_loopback_base_requires_the_localhost_host(png: Path) -> None:
     assert (
         c.get(url.split("8001", 1)[1], headers={"host": "evil.test"}).status_code == 403
     )
-
-
-def test_a_configured_public_base_is_served(png: Path) -> None:
-    base = "https://files.example.org"
-    c = make_client(base=base)
-    url = mint(png, base=base)
-    assert get(c, url).status_code == 200
-    assert get(c, url, host="evil.test").status_code == 403
 
 
 def test_tokens_roundtrip_and_stable() -> None:

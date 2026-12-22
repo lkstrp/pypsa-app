@@ -1,7 +1,6 @@
 /** Bars: one bar per x category, one series per series value; many or long categories flip the chart horizontal. */
 import type { BarSeriesOption, ScatterSeriesOption } from "echarts"
-import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import { isCarrierDimension, type ChartPalette } from "@/lib/chart-style"
+import { isCarrierDimension, type ChartPalette, type ChartStyle } from "@/lib/chart-style"
 import {
   BAR_MAX_WIDTH,
   categoryAxis,
@@ -33,7 +32,7 @@ import {
   type Encoding,
   type Frame,
 } from "./series"
-import { applyTheme, FONT, groundStrip, INK, textStyle } from "./theme"
+import { applyTheme, groundStrip, textStyle } from "./theme"
 import { referenceTooltip, tableTooltip } from "./tooltip"
 import type { Compiled, CompileOptions, Panel, TablePayload } from "./types"
 
@@ -110,7 +109,7 @@ function netMarker(
   categories: string[],
   horizontal: boolean,
   unit: string | null | undefined,
-  theme: ChartTheme,
+  style: ChartStyle,
 ): ScatterSeriesOption {
   const aligned = groups.map((group) => align(group.frame, enc, categories))
   const data = categories.flatMap((category, i) => {
@@ -123,14 +122,14 @@ function netMarker(
         name: category,
         value: [category, net],
         symbol: diamond ? "diamond" : "circle",
-        symbolSize: diamond ? 10 : 1,
+        symbolSize: diamond ? style.marks.bar.diamondSymbol : style.marks.bar.plainSymbol,
         itemStyle: diamond
           ? {
-              color: theme.ink,
-              borderColor: theme.surface,
-              borderWidth: INK.mark,
+              color: style.colors.ink,
+              borderColor: style.colors.surface,
+              borderWidth: style.ink.mark,
             }
-          : { color: "transparent" },
+          : { color: style.colors.none },
         // A diamond sits inside the stack, so its label steps clear of the bar beside it.
         ...(diamond && {
           label: {
@@ -149,7 +148,7 @@ function netMarker(
     data,
     label: {
       show: categories.length <= MAX_LETTERED,
-      ...textStyle(theme, FONT.amount, theme.ink),
+      ...textStyle(style, style.font.amount, style.colors.ink),
       position: horizontal ? "right" : "top",
       formatter: quantityLabel<{ value?: unknown }>(unit, (p) =>
         Array.isArray(p.value) && typeof p.value[1] === "number" ? p.value[1] : undefined,
@@ -164,11 +163,11 @@ function valueLabels(
   item: BarSeriesOption,
   horizontal: boolean,
   scale: () => AxisScale,
-  theme: ChartTheme,
+  style: ChartStyle,
 ): void {
   const label = (position: "right" | "top" | "insideLeft" | "insideBottom") => ({
     show: true,
-    ...textStyle(theme, FONT.amount, theme.muted),
+    ...textStyle(style, style.font.amount, style.colors.muted),
     position,
     formatter: scaleLabel<{ value?: unknown }>(scale, (p) =>
       typeof p.value === "number" ? p.value : undefined,
@@ -199,15 +198,19 @@ export function barPanel(
   const groups = seriesGroups(frame, enc)
   const x = xDimension(enc)
   const seriesDim = seriesDimension(enc)
-  const theme = palette.theme
+  const { style } = palette
   const scale = axisScale(spec.stacked ? stackMagnitude(frame, enc) : maxMagnitude(frame), unit)
   const lone = !spec.stacked && (spec.lone ?? groups.length === 1)
   const border = spec.stacked
-    ? { borderColor: theme.surface, borderWidth: INK.seam, borderRadius: 0 }
+    ? {
+        borderColor: style.colors.surface,
+        borderWidth: style.ink.seam,
+        borderRadius: style.marks.bar.borderRadius,
+      }
     : {
-        borderColor: theme.ink,
-        borderWidth: INK.edge,
-        borderRadius: INK.radius,
+        borderColor: style.colors.ink,
+        borderWidth: style.ink.edge,
+        borderRadius: style.ink.radius,
       }
   const series = groups.map(({ name, frame: part }, index): BarSeriesOption => {
     const values = align(part, enc, categories)
@@ -237,17 +240,17 @@ export function barPanel(
       item.stack = "total"
       item.stackStrategy = "samesign"
     }
-    if (lone) valueLabels(item, horizontal, spec.labelScale ?? (() => scale), theme)
-    if (index === 0) item.markLine = groundStrip(theme, horizontal)
+    if (lone) valueLabels(item, horizontal, spec.labelScale ?? (() => scale), style)
+    if (index === 0) item.markLine = groundStrip(style, horizontal)
     return item
   })
   const totals = spec.totals
   const markers =
     totals && totals.net && !totals.share
-      ? [netMarker(groups, enc, categories, horizontal, unit, theme)]
+      ? [netMarker(groups, enc, categories, horizontal, unit, style)]
       : []
   const category = {
-    ...categoryAxis(categories, theme, {
+    ...categoryAxis(categories, style, {
       horizontal,
       cols: spec.cols,
       plotWidth: spec.plotWidth,
@@ -257,7 +260,7 @@ export function barPanel(
     axisLine: { show: false },
   }
   const value = {
-    ...valueAxis(scale, theme, { horizontal }),
+    ...valueAxis(scale, style, { horizontal }),
     ...(totals?.share && { max: 100 }),
   }
   return {
@@ -293,6 +296,7 @@ export function compileBar(
   const { data, unit } = payload
   const enc = data.encoding
   const { palette, width } = options
+  const { style } = palette
   const stacked = totals !== undefined || payload.definition.form === "stacked_bar"
   const layout = barLayout(data, enc, palette.nameFor, Boolean(payload.definition.style?.sort))
   const panel = barPanel(data, enc, unit, palette, {
@@ -322,7 +326,7 @@ export function compileBar(
         legendHeight: legend.height,
         leftInset: layout.horizontal
           ? 0
-          : tiltInset(layout.categories, width - GRID_LEFT - GRID_RIGHT),
+          : tiltInset(style, layout.categories, width - GRID_LEFT - GRID_RIGHT),
       }),
       xAxis,
       yAxis,
@@ -337,7 +341,7 @@ export function compileBar(
       ),
       series: [...panel.series, ...panel.markers],
     },
-    palette.theme,
+    style,
   )
   return {
     option,

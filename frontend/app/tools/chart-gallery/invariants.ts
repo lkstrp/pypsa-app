@@ -4,7 +4,10 @@ import type { ChartTheme } from "@/lib/registry/chart-tokens"
 import { parseColor } from "@/lib/registry/colour"
 import { isHouseFormatter } from "@/features/charts/compilers/labels"
 import type { Compiled } from "@/features/charts/compilers/types"
-import { CHART_FONT, FONT, INK } from "@/features/charts/compilers/theme"
+import { chartStyle } from "@/lib/chart-style"
+
+const { font: FONT, ink: INK } = chartStyle(false)
+const CHART_FONT = FONT.family
 
 type Node = Record<string, unknown>
 

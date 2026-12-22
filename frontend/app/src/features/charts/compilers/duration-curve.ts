@@ -44,6 +44,7 @@ export function durationPanel(
   palette: ChartPalette,
   lines: ReferenceLine[] = [],
 ): Panel {
+  const { style } = palette
   const seriesDim = seriesDimension(enc)
   const curves = seriesGroups(frame, enc).map(({ name, frame: part }) => {
     const values = finiteValues(part).sort((a, b) => b - a)
@@ -71,7 +72,7 @@ export function durationPanel(
   applyReferenceLines(series, lines, unit, enc, palette)
   const peak = maxMagnitude(frame)
   const xAxis = {
-    ...valueAxis(axisScale(100, SHARE_AXIS), palette.theme, {
+    ...valueAxis(axisScale(100, SHARE_AXIS), style, {
       horizontal: true,
     }),
     min: 0,
@@ -79,7 +80,7 @@ export function durationPanel(
   }
   return {
     xAxis,
-    yAxis: valueAxis(axisScale(peak, unit), palette.theme),
+    yAxis: valueAxis(axisScale(peak, unit), style),
     series,
     legend: enc.series ? curves.map((curve) => curve.name) : [],
   }
@@ -89,6 +90,7 @@ export function compileDurationCurve(payload: TablePayload, options: CompileOpti
   const { data, unit } = payload
   const enc = data.encoding
   const { palette, width } = options
+  const { style } = palette
   const panel = durationPanel(data, enc, unit, palette, enc.reference_lines ?? [])
   const legend = houseLegendFor(panel, enc, palette, width)
   const option = applyTheme(
@@ -110,7 +112,7 @@ export function compileDurationCurve(payload: TablePayload, options: CompileOpti
       ),
       series: panel.series,
     },
-    palette.theme,
+    style,
   )
   return { option, height: options.height ?? DEFAULT_HEIGHT + legend.height }
 }

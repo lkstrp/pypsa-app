@@ -213,65 +213,28 @@ class TestSpawnDetached:
         assert len(fake_sdk.create_calls) == 2
         assert fake_sdk.handles[name].vm_status == SandboxStatus.RUNNING
 
-    async def test_generic_microsandbox_error_becomes_launch_error_with_warning(
+    @pytest.mark.parametrize(
+        "case", ["create", "recreate", "stale-destroy", "stale-lookup"]
+    )
+    async def test_a_microsandbox_error_becomes_launch_error_with_warning(
         self,
         make_transport: MakeTransport,
         fake_sdk: FakeSandboxSDK,
         tmp_path: Path,
         caplog: pytest.LogCaptureFixture,
+        case: str,
     ) -> None:
+        """A dead VM that cannot be destroyed or looked up still holds the name, so the launch fails."""
+        cause: BaseException | None = None
+        if case != "create":
+            seeded = _seed(fake_sdk, name=vm_name(JOB_ID), status=SandboxStatus.STOPPED)
         transport = await make_transport()
-        fake_sdk.create_error = MicrosandboxError
-
-        with (
-            caplog.at_level(logging.WARNING),
-            pytest.raises(LaunchError, match="The run VM failed to start"),
-        ):
-            await transport.spawn_detached(
-                str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
-            )
-
-        [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert record.job_id == JOB_ID
-        assert record.exc_info is not None
-
-    async def test_generic_microsandbox_error_on_recreate_becomes_launch_error(
-        self,
-        make_transport: MakeTransport,
-        fake_sdk: FakeSandboxSDK,
-        tmp_path: Path,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """The same mapping applies to the recreate in `_replace_stale_vm`."""
-        name = vm_name(JOB_ID)
-        _seed(fake_sdk, name=name, status=SandboxStatus.STOPPED)
-        transport = await make_transport()
-        fake_sdk.create_error = MicrosandboxError
-
-        with (
-            caplog.at_level(logging.WARNING),
-            pytest.raises(LaunchError, match="The run VM failed to start"),
-        ):
-            await transport.spawn_detached(
-                str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
-            )
-
-        [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert record.job_id == JOB_ID
-        assert record.exc_info is not None
-
-    async def test_stale_vm_destroy_error_becomes_launch_error(
-        self,
-        make_transport: MakeTransport,
-        fake_sdk: FakeSandboxSDK,
-        tmp_path: Path,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        """A dead VM that cannot be destroyed still holds the name, so the launch fails."""
-        seeded = _seed(fake_sdk, name=vm_name(JOB_ID), status=SandboxStatus.STOPPED)
-        destroy_error = MicrosandboxError("destroy failed")
-        seeded.destroy_error = destroy_error
-        transport = await make_transport()
+        if case in {"create", "recreate"}:
+            fake_sdk.create_error = MicrosandboxError
+        elif case == "stale-destroy":
+            cause = seeded.destroy_error = MicrosandboxError("destroy failed")
+        else:
+            cause = fake_sdk.get_error = MicrosandboxError("lookup failed")
 
         with (
             caplog.at_level(logging.WARNING),
@@ -281,37 +244,15 @@ class TestSpawnDetached:
                 str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
             )
 
-        assert excinfo.value.__cause__ is destroy_error
+        if cause is not None:
+            assert excinfo.value.__cause__ is cause
         [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert record.job_id == JOB_ID
         assert record.exc_info is not None
-        assert len(fake_sdk.create_calls) == 1
-
-    async def test_stale_vm_lookup_error_becomes_launch_error(
-        self,
-        make_transport: MakeTransport,
-        fake_sdk: FakeSandboxSDK,
-        tmp_path: Path,
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        seeded = _seed(fake_sdk, name=vm_name(JOB_ID), status=SandboxStatus.STOPPED)
-        transport = await make_transport()
-        lookup_error = MicrosandboxError("lookup failed")
-        fake_sdk.get_error = lookup_error
-
-        with (
-            caplog.at_level(logging.WARNING),
-            pytest.raises(LaunchError, match="The run VM failed to start") as excinfo,
-        ):
-            await transport.spawn_detached(
-                str(tmp_path / "run.sh"), job_id=JOB_ID, workdir=WORKDIR
-            )
-
-        assert excinfo.value.__cause__ is lookup_error
-        [record] = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert record.job_id == JOB_ID
-        assert record.exc_info is not None
-        assert seeded.destroy_calls == 0
+        if case == "stale-destroy":
+            assert len(fake_sdk.create_calls) == 1
+        if case == "stale-lookup":
+            assert seeded.destroy_calls == 0
 
     @pytest.mark.parametrize("failing_step", ["destroy", "recreate"])
     async def test_failed_replacement_clears_a_concurrent_tombstone(
@@ -374,42 +315,34 @@ class TestIsAlive:
         transport = await make_transport()
         assert await transport.is_alive(JOB_ID, WORKDIR) is False
 
-    async def test_no_handle_is_alive_inside_the_launch_window(
-        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK, tmp_path: Path
+    @pytest.mark.parametrize(
+        ("age", "config", "alive"),
+        [
+            pytest.param(0, {}, True, id="inside-the-launch-window"),
+            pytest.param(3600, {}, False, id="outside-the-launch-window"),
+            pytest.param(
+                500, {"launch_timeout": 1000.0}, True, id="timeout-from-the-config"
+            ),
+        ],
+    )
+    async def test_a_handleless_job_is_alive_inside_the_launch_window(
+        self,
+        make_transport: MakeTransport,
+        tmp_path: Path,
+        age: float,
+        config: dict[str, float],
+        *,
+        alive: bool,
     ) -> None:
-        transport = await make_transport()
+        transport = await make_transport(**config)
         workdir = str(tmp_path)
         script = Path(control.control_file(workdir, JOB_ID, control.RUN_SCRIPT))
         script.parent.mkdir(parents=True)
         script.write_text("#!/bin/bash\n")
-
-        assert await transport.is_alive(JOB_ID, workdir) is True
-
-    async def test_no_handle_is_dead_outside_the_launch_window(
-        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK, tmp_path: Path
-    ) -> None:
-        transport = await make_transport()
-        workdir = str(tmp_path)
-        script = Path(control.control_file(workdir, JOB_ID, control.RUN_SCRIPT))
-        script.parent.mkdir(parents=True)
-        script.write_text("#!/bin/bash\n")
-        past = time.time() - 3600
+        past = time.time() - age
         os.utime(script, (past, past))
 
-        assert await transport.is_alive(JOB_ID, workdir) is False
-
-    async def test_launch_timeout_comes_from_the_config(
-        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK, tmp_path: Path
-    ) -> None:
-        transport = await make_transport(launch_timeout=1000.0)
-        workdir = str(tmp_path)
-        script = Path(control.control_file(workdir, JOB_ID, control.RUN_SCRIPT))
-        script.parent.mkdir(parents=True)
-        script.write_text("#!/bin/bash\n")
-        past = time.time() - 500
-        os.utime(script, (past, past))
-
-        assert await transport.is_alive(JOB_ID, workdir) is True
+        assert await transport.is_alive(JOB_ID, workdir) is alive
 
 
 class TestProbe:
@@ -432,58 +365,40 @@ class TestProbe:
 
 
 class TestTerminate:
-    async def test_force_maps_to_kill(
-        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK
+    @pytest.mark.parametrize(
+        ("force", "stop_times_out", "stops", "kills"),
+        [
+            pytest.param(True, False, 0, 1, id="force-maps-to-kill"),
+            pytest.param(False, False, 1, 0, id="default-maps-to-stop"),
+            pytest.param(False, True, 1, 1, id="stop-timeout-escalates-to-kill"),
+        ],
+    )
+    async def test_terminate_stops_or_kills_the_vm(
+        self,
+        make_transport: MakeTransport,
+        fake_sdk: FakeSandboxSDK,
+        *,
+        force: bool,
+        stop_times_out: bool,
+        stops: int,
+        kills: int,
     ) -> None:
         transport = await make_transport()
         name = vm_name(JOB_ID)
         handle = _seed(fake_sdk, name=name, status=SandboxStatus.RUNNING)
+        if stop_times_out:
+            handle.stop_error = StopTimeoutError(name)
 
-        result = await transport.terminate(JOB_ID, WORKDIR, force=True)
+        assert await transport.terminate(JOB_ID, WORKDIR, force=force) is True
+        assert handle.stop_calls == stops
+        assert handle.kill_calls == kills
 
-        assert result is True
-        assert handle.kill_calls == 1
-        assert handle.stop_calls == 0
-
-    async def test_default_maps_to_stop(
+    async def test_a_missing_sandbox_is_false_and_records_the_job_id(
         self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK
     ) -> None:
         transport = await make_transport()
-        name = vm_name(JOB_ID)
-        handle = _seed(fake_sdk, name=name, status=SandboxStatus.RUNNING)
 
-        result = await transport.terminate(JOB_ID, WORKDIR)
-
-        assert result is True
-        assert handle.stop_calls == 1
-        assert handle.kill_calls == 0
-
-    async def test_default_escalates_to_kill_when_stop_times_out(
-        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK
-    ) -> None:
-        transport = await make_transport()
-        name = vm_name(JOB_ID)
-        handle = _seed(fake_sdk, name=name, status=SandboxStatus.RUNNING)
-
-        handle.stop_error = StopTimeoutError(name)
-
-        assert await transport.terminate(JOB_ID, WORKDIR) is True
-        assert handle.stop_calls == 1
-        assert handle.kill_calls == 1
-
-    async def test_false_when_not_found(
-        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK
-    ) -> None:
-        transport = await make_transport()
         assert await transport.terminate(JOB_ID, WORKDIR) is False
-
-    async def test_missing_sandbox_records_the_job_id(
-        self, make_transport: MakeTransport, fake_sdk: FakeSandboxSDK
-    ) -> None:
-        transport = await make_transport()
-
-        await transport.terminate(JOB_ID, WORKDIR)
-
         assert JOB_ID in transport._cancelled_during_launch
 
     async def test_booting_sandbox_stop_cannot_reach_records_the_job_id(

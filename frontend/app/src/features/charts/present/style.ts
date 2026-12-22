@@ -106,7 +106,10 @@ function applyLegend(
   )
   const dimension = legendDimension(payload)
   const labels = names.map((name) => options.palette.nameFor(name, dimension))
-  const freed = legendHeight(legendRows(labels, options.width))
+  const freed = legendHeight(
+    legendRows(labels, options.width, options.palette.style),
+    options.palette.style,
+  )
   const grids = asList(option.grid)
   for (const grid of grids) {
     if (typeof grid.bottom === "number") grid.bottom = Math.max(0, grid.bottom - freed)
@@ -123,7 +126,7 @@ function applyLegend(
   Object.assign(legend, { orient: "vertical", right: 0, top: "middle" })
   delete legend.left
   delete legend.bottom
-  const room = legendWidth(labels)
+  const room = legendWidth(labels, options.palette.style)
   const shrink = Math.max(0.1, (options.width - room) / options.width)
   for (const grid of grids) {
     if (typeof grid.right === "number") grid.right += room

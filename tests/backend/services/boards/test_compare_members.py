@@ -76,19 +76,24 @@ def test_sensitivity_follows_study_order_reference_first(db: Session) -> None:
     assert _labels(db, project, run) == ["reference", "zeta", "alpha"]
 
 
-def test_sensitivity_without_study_sorts_by_name(db: Session) -> None:
+@pytest.mark.parametrize(
+    ("stamped", "labels"),
+    [
+        ([("zeta", "2030"), ("alpha", "2030")], ["alpha", "zeta"]),
+        (
+            [("b", "2040"), ("b", "2030"), ("a", "2040"), ("a", "2030")],
+            ["a 2030", "a 2040", "b 2030", "b 2040"],
+        ),
+    ],
+    ids=["sensitivity-without-study-by-name", "mixed-scenario-and-horizon"],
+)
+def test_labels_sort_by_scenario_then_horizon(
+    db: Session, stamped: list[tuple[str, str]], labels: list[str]
+) -> None:
     project, run = _setup(db)
-    for s in ("zeta", "alpha"):
-        stamp_run_record(project, run, _solved_path(s, "2030"))
-    assert _labels(db, project, run) == ["alpha", "zeta"]
-
-
-def test_mixed_labels_scenario_and_horizon(db: Session) -> None:
-    project, run = _setup(db)
-    for s in ("b", "a"):
-        for h in ("2040", "2030"):
-            stamp_run_record(project, run, _solved_path(s, h))
-    assert _labels(db, project, run) == ["a 2030", "a 2040", "b 2030", "b 2040"]
+    for scenario, horizon in stamped:
+        stamp_run_record(project, run, _solved_path(scenario, horizon))
+    assert _labels(db, project, run) == labels
 
 
 def test_intermediate_excluded(db: Session) -> None:

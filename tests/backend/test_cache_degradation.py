@@ -38,15 +38,10 @@ def test_a_write_during_an_outage_reports_failure(broken_cache: CacheService) ->
     assert broken_cache.set("plot:abc", {"data": 1}, ttl=60) is False
 
 
-def test_ping_answers_false_rather_than_raising(broken_cache: CacheService) -> None:
-    """Every caller uses this to decide whether to degrade."""
-    assert broken_cache.ping() is False
-
-
 def test_the_two_cache_implementations_agree_on_ping(
     broken_cache: CacheService,
 ) -> None:
-    """One contract: False means do not rely on me."""
+    """False means do not rely on me, and ping never raises."""
     assert DummyCacheService.__new__(DummyCacheService).ping() is False
     assert broken_cache.ping() is False
 

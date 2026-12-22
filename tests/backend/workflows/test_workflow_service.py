@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from knowledge import Registry
-from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError, UnprocessableError
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.services.projects.workflow import (
     clone_workflow,
@@ -251,6 +251,9 @@ def test_clone_workflow_refuses_a_dir_with_a_stray_file(
     with pytest.raises(ConflictError) as exc_info:
         run_clone(project_id, str(repo), "master")
     assert exc_info.value.status_code == 409
+    # The refusal names the rule, never the server's internal workdir path.
+    assert str(dest) not in str(exc_info.value)
+    assert str(dest.parent) not in str(exc_info.value)
 
 
 def test_clone_workflow_repairs_a_landed_checkout_with_no_recorded_sha(

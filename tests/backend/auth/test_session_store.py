@@ -57,22 +57,20 @@ def migrated_db(tmp_path) -> None:
 # --- SessionStore.touch half-life rule --------------------------------------
 
 
-def test_touch_does_not_refresh_when_ttl_is_above_half() -> None:
+@pytest.mark.parametrize(
+    ("ttl", "expire_calls"),
+    [(600, []), (400, [("session:some-session", 1000)])],
+    ids=["above-half", "below-half"],
+)
+def test_touch_refreshes_only_below_the_half_life(
+    ttl: int, expire_calls: list[tuple[str, int]]
+) -> None:
     settings_override(mode="server", auth={"session_ttl": 1000})
-    store, fake = _store_with(ttl=600)  # above half of 1000
+    store, fake = _store_with(ttl=ttl)
 
     store.touch("some-session")
 
-    assert fake.expire_calls == []
-
-
-def test_touch_refreshes_when_ttl_is_below_half() -> None:
-    settings_override(mode="server", auth={"session_ttl": 1000})
-    store, fake = _store_with(ttl=400)  # below half of 1000
-
-    store.touch("some-session")
-
-    assert fake.expire_calls == [("session:some-session", 1000)]
+    assert fake.expire_calls == expire_calls
 
 
 @pytest.mark.parametrize("missing_ttl", [-2, -1])
@@ -193,14 +191,12 @@ def test_session_store_needs_redis() -> None:
         SessionStore()
 
 
-def test_no_session_id_is_signed_out(migrated_db, fake_session_store) -> None:
+@pytest.mark.parametrize("session_id", [None, "no-such-session"])
+def test_a_missing_or_unknown_session_id_is_signed_out(
+    migrated_db, fake_session_store, session_id: str | None
+) -> None:
     with new_session() as db:
-        assert authenticate.resolve_current_user(db, None) is None
-
-
-def test_unknown_session_id_is_signed_out(migrated_db, fake_session_store) -> None:
-    with new_session() as db:
-        assert authenticate.resolve_current_user(db, "no-such-session") is None
+        assert authenticate.resolve_current_user(db, session_id) is None
 
 
 def test_auth_off_resolves_the_system_user_whatever_the_id(tmp_path) -> None:

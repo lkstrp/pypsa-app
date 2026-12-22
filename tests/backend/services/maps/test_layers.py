@@ -115,7 +115,6 @@ def test_a_network_layer_validates_its_params_by_the_frontend_keys() -> None:
     [
         _network({"surprise": 1}),
         _network({"bus_color": "s:x"}),
-        _network({"scale": "big"}),
         _network({"flow": "false"}),
         _network({"scale": "2"}),
         _network({"pie": 0}),

@@ -110,7 +110,10 @@ def browser_url(calls):
 # --- serving ---------------------------------------------------------------
 
 
-def test_bare_invocation_serves_and_opens_browser_in_local(cli):
+@pytest.mark.parametrize("mode_env", [None, "local"], ids=["default", "mode-env"])
+def test_bare_invocation_serves_and_opens_browser_in_local(cli, mode_env):
+    if mode_env:
+        os.environ["PYPSA_APP_MODE"] = mode_env
     calls = cli()
     assert calls.uvicorn.call_args.args[0] == "pypsa_app.backend.main:create_app"
     assert calls.uvicorn.call_args.kwargs["factory"] is True
@@ -126,36 +129,20 @@ def test_server_mode_binds_all_interfaces_and_opens_no_browser(cli):
     assert browser_url(calls) is None
 
 
-def test_mode_local_in_env_binds_loopback_and_opens_browser(cli):
-    os.environ["PYPSA_APP_MODE"] = "local"
-    calls = cli()
-    assert calls.uvicorn.call_args.kwargs["host"] == "127.0.0.1"
-    assert browser_url(calls) == "http://127.0.0.1:8000/"
-
-
 def test_no_browser_flag_suppresses_the_browser(cli):
     calls = cli("--no-browser")
     assert calls.uvicorn.called
     assert browser_url(calls) is None
 
 
-def test_explicit_host_wins_over_server_mode(cli):
-    os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
-    calls = cli("--host", "192.0.2.10")
-    assert calls.uvicorn.call_args.kwargs["host"] == "192.0.2.10"
-
-
-def test_explicit_host_wins_in_local(cli):
-    calls = cli("--host", "192.0.2.10", "--no-browser")
-    assert calls.uvicorn.call_args.kwargs["host"] == "192.0.2.10"
-
-
 @pytest.mark.parametrize(
     ("args", "expected"), [((), "127.0.0.1"), (("--host", "192.0.2.10"), "192.0.2.10")]
 )
 def test_local_mode_hands_the_bind_host_to_the_app(cli, args, expected):
-    cli(*args, "--no-browser")
+    calls = cli(*args, "--no-browser")
     assert os.environ["PYPSA_APP_APP_BIND_HOST"] == expected
+    assert calls.uvicorn.call_args.kwargs["host"] == expected
+    assert "accepts only localhost" not in calls.result.stderr
 
 
 def test_serve_exports_the_port_as_app_port(cli):
@@ -163,9 +150,10 @@ def test_serve_exports_the_port_as_app_port(cli):
     assert os.environ["PYPSA_APP_APP_PORT"] == "9100"
 
 
-def test_server_mode_hands_no_bind_host_to_the_app(cli):
+def test_explicit_host_wins_over_server_mode_and_is_not_handed_to_the_app(cli):
     os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
-    cli("--host", "192.0.2.10")
+    calls = cli("--host", "192.0.2.10")
+    assert calls.uvicorn.call_args.kwargs["host"] == "192.0.2.10"
     assert "PYPSA_APP_APP_BIND_HOST" not in os.environ
 
 
@@ -176,11 +164,6 @@ def test_local_wildcard_bind_warns_and_opens_localhost(cli, wildcard):
     assert browser_url(calls) == "http://localhost:8000/"
     assert "App: http://localhost:8000/" in calls.result.stdout
     assert calls.uvicorn.call_args.kwargs["host"] == wildcard
-
-
-def test_local_non_wildcard_bind_does_not_warn(cli):
-    calls = cli("--host", "192.0.2.10", "--no-browser")
-    assert "accepts only localhost" not in calls.result.stderr
 
 
 def test_port_and_reload_reach_uvicorn(cli):
@@ -211,14 +194,10 @@ def test_top_port_without_room_for_the_file_host_port_is_refused(cli):
     assert not calls.migrations.called
 
 
-def test_data_dir_flag_sets_data_dir_env(cli, tmp_path: Path):
-    cli("--data-dir", tmp_path, "--no-browser")
-    assert os.environ["PYPSA_APP_APP_DATA_DIR"] == str(tmp_path)
-
-
 def test_data_dir_flag_reaches_the_booted_settings(cli, tmp_path: Path):
     """The flag's env write is read back by a settings build, not just set."""
     cli("--data-dir", tmp_path, "--no-browser")
+    assert os.environ["PYPSA_APP_APP_DATA_DIR"] == str(tmp_path)
     assert Settings().app.data_dir == str(tmp_path)
 
 
@@ -258,12 +237,6 @@ def test_info_prints_version_and_exits_without_serving(cli):
     assert "Version:" in calls.result.output
     assert "PYPSA_APP_APP_DATA_DIR" in calls.result.output
     assert "PYPSA_APP_INFRA_DATABASE_URL" in calls.result.output
-    assert "PYPSA_APP_INFRA_REDIS_URL" in calls.result.output
-    assert not calls.uvicorn.called
-
-
-def test_info_shows_not_set_for_an_unset_key(cli):
-    calls = cli("--info")
     assert "PYPSA_APP_INFRA_REDIS_URL: (not set)" in calls.result.output
     assert not calls.uvicorn.called
 
@@ -320,13 +293,20 @@ def test_version_exits_without_serving(cli):
 # --- TARGET registration ---------------------------------------------------
 
 
-def test_directory_target_registers_a_project_then_serves(cli, tmp_path: Path):
+@pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative"])
+def test_directory_target_registers_a_project_then_serves(
+    cli, tmp_path: Path, *, relative: bool
+):
     workdir = tmp_path / "study"
     mark_checkout(workdir)
-    calls = cli(workdir, "--no-browser")
+    with CliRunner().isolated_filesystem(temp_dir=tmp_path) as cwd:
+        target = Path(os.path.relpath(workdir, cwd)) if relative else workdir
+        calls = cli(target, "--no-browser")
 
     assert calls.migrations.called
-    assert calls.project.call_args.args[1] == workdir
+    registered = calls.project.call_args.args[1]
+    assert registered.is_absolute()
+    assert registered == workdir.resolve()
     assert not calls.network.called
     assert calls.uvicorn.called
 
@@ -354,16 +334,6 @@ def test_register_creates_data_dir_then_migrates_then_verifies(cli, tmp_path: Pa
     assert dir_at_migrate == [True]
 
 
-def test_relative_directory_target_is_registered_absolute(cli, tmp_path: Path):
-    workdir = tmp_path / "study"
-    mark_checkout(workdir)
-    with CliRunner().isolated_filesystem(temp_dir=tmp_path) as cwd:
-        calls = cli(Path(os.path.relpath(workdir, cwd)), "--no-browser")
-    registered = calls.project.call_args.args[1]
-    assert registered.is_absolute()
-    assert registered == workdir.resolve()
-
-
 def test_nc_target_opens_a_project_then_serves(cli, tmp_path: Path):
     netcdf = tmp_path / "study.nc"
     netcdf.write_bytes(b"the service that reads this is stubbed out")
@@ -375,17 +345,14 @@ def test_nc_target_opens_a_project_then_serves(cli, tmp_path: Path):
     assert calls.uvicorn.called
 
 
-def test_target_of_unusable_kind_is_a_usage_error(cli, tmp_path: Path):
-    stray = tmp_path / "notes.txt"
-    stray.write_text("hello")
-    calls = cli(stray, exit_code=2)
+@pytest.mark.parametrize("exists", [True, False], ids=["unusable-kind", "nonexistent"])
+def test_unusable_target_is_a_usage_error(cli, tmp_path: Path, *, exists: bool):
+    target = tmp_path / ("notes.txt" if exists else "nope")
+    if exists:
+        target.write_text("hello")
+    calls = cli(target, exit_code=2)
     assert not calls.network.called
     assert not calls.project.called
-    assert not calls.uvicorn.called
-
-
-def test_nonexistent_target_exits_nonzero_without_serving(cli, tmp_path: Path):
-    calls = cli(tmp_path / "nope", exit_code=2)
     assert not calls.uvicorn.called
 
 
@@ -404,8 +371,17 @@ def test_nonexistent_nc_target_reports_the_services_refusal(cli, tmp_path: Path)
     assert not calls.uvicorn.called
 
 
-def test_target_in_server_mode_is_a_usage_error(cli, tmp_path: Path):
-    os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
+@pytest.fixture
+def server_mode(request, cli):
+    """Server mode from the environment or from a `.env` file, per `request.param`."""
+    if request.param == "env":
+        os.environ.update(PYPSA_APP_MODE="server", **BUCKET_ENV)
+    else:
+        request.getfixturevalue("dotenv_server")
+
+
+@pytest.mark.parametrize("server_mode", ["env", "dotenv"], indirect=True)
+def test_target_in_server_mode_is_a_usage_error(cli, server_mode, tmp_path: Path):
     workdir = tmp_path / "study"
     mark_checkout(workdir)
     calls = cli(workdir, exit_code=2)
@@ -430,17 +406,6 @@ def test_mode_from_dotenv_binds_all_interfaces_and_opens_no_browser(cli, dotenv_
     calls = cli()
     assert calls.uvicorn.call_args.kwargs["host"] == "0.0.0.0"
     assert not calls.thread.called
-
-
-def test_target_with_mode_from_dotenv_is_a_usage_error(
-    cli, dotenv_server, tmp_path: Path
-):
-    workdir = tmp_path / "study"
-    mark_checkout(workdir)
-    calls = cli(workdir, exit_code=2)
-    assert not calls.project.called
-    assert not calls.migrations.called
-    assert not calls.uvicorn.called
 
 
 def test_invalid_setting_fails_before_serving(cli):

@@ -34,11 +34,10 @@ from tests.support.timing import FakeClock, fast_timing
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+
 from tests.worker.jobs.run.helpers import (
-    _backend,
+    RunWorld,
     _execute,
-    _make_clone_dir,
-    _project,
     _queued_run,
 )
 
@@ -46,11 +45,9 @@ from tests.worker.jobs.run.helpers import (
 
 
 async def test_launch_polls_through_busy_503s_then_launches(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     busy = BackendBusyError("the exec host has no free slot")
     fake = FakeComputeBackend(
@@ -72,11 +69,9 @@ async def test_launch_polls_through_busy_503s_then_launches(
 
 
 async def test_launch_busy_poll_aborts_when_the_row_settles(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
 
     class _SettlingBusyBackend(FakeComputeBackend):
@@ -98,12 +93,10 @@ async def test_launch_busy_poll_aborts_when_the_row_settles(
 
 
 async def test_launch_does_not_poll_on_a_plain_transient_error(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
     """Only `BackendBusyError` polls, an `UnavailableError` takes the launch retry."""
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [
@@ -125,11 +118,9 @@ async def test_launch_does_not_poll_on_a_plain_transient_error(
 
 
 async def test_evidence_events_skip_the_hub_log_read_and_carry_the_cause(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
     failed = evidence.job_error_event(
         1,

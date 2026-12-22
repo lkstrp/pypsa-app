@@ -35,6 +35,7 @@ from runner.calls._envstore import EnvStore
 from runner.calls._executor import LocalExecutor
 from runner.calls._locks import WorkdirLocks
 from runner.pixi import PixiLayout
+from tests.runner.helpers import write_executable
 from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
 from tests.support.runner import wait_for_exit, wait_for_state
@@ -150,10 +151,7 @@ if [ "$cmd" = "snakemake" ]; then
 fi
 exit 1
 """
-    path = workdir / "pixi"
-    path.write_text(script)
-    path.chmod(0o755)
-    return path
+    return write_executable(workdir, "pixi", script)
 
 
 def _probe_pixi(workdir: Path, probes: Sequence[tuple[str, str]]) -> Path:

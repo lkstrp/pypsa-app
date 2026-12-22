@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def test_runners_hold_the_chat_agent() -> None:
+def test_runners_hold_the_chat_agent_and_a_job_runner() -> None:
     chat = runner_for("chat")
 
     assert isinstance(chat, ModelRunner)
@@ -38,6 +38,7 @@ def test_runners_hold_the_chat_agent() -> None:
         "bundle_review",
     }
     assert runners()[NodeKind.INTERACTIVE] is chat
+    assert isinstance(runners()[NodeKind.JOB], JobRunner)
 
 
 def test_a_node_gets_its_own_agent_per_kind(tmp_path: Path) -> None:
@@ -117,11 +118,6 @@ def test_a_job_node_without_a_callable_run_fails_the_build(tmp_path: Path) -> No
 
     with pytest.raises(NodeBuildError, match=r"^node 'side': .*run"):
         build_runners(graph)
-
-
-def test_the_chat_graph_has_a_job_runner_and_turns_still_get_a_step_runner() -> None:
-    assert isinstance(runners()[NodeKind.JOB], JobRunner)
-    assert isinstance(runner_for("chat"), ModelRunner)
 
 
 def test_a_build_error_is_a_tree_error() -> None:

@@ -144,32 +144,33 @@ def test_str_of_a_domain_error_is_its_detail() -> None:
     assert str(exc) == exc.detail == "nope"
 
 
-def test_sanitize_error_returns_the_unavailable_detail() -> None:
-    assert sanitize_error(UnavailableError("x")) == "x"
+@pytest.mark.parametrize(
+    ("exc", "expected"),
+    [
+        (UnavailableError("x"), "x"),
+        (NotFoundError("y"), "y"),
+        (StatisticsQueryError("bad grouper"), "bad grouper"),
+        (OSError("/secret"), "An unexpected error occurred"),
+        (ValueError("x"), "An unexpected error occurred"),
+    ],
+    ids=["unavailable", "not-found", "statistics-query", "os-error", "value-error"],
+)
+def test_sanitize_error_keeps_a_domain_detail_and_hides_the_rest(
+    exc: Exception, expected: str
+) -> None:
+    assert sanitize_error(exc) == expected
 
 
-def test_sanitize_error_returns_the_invalid_path_detail() -> None:
-    assert sanitize_error(NotFoundError("y")) == "y"
-
-
-def test_sanitize_error_hides_the_os_error_path() -> None:
-    assert sanitize_error(OSError("/secret")) == "An unexpected error occurred"
-
-
-def test_sanitize_error_hides_a_value_error() -> None:
-    assert sanitize_error(ValueError("x")) == "An unexpected error occurred"
-
-
-def test_sanitize_error_returns_the_statistics_query_error_detail() -> None:
-    assert sanitize_error(StatisticsQueryError("bad grouper")) == "bad grouper"
-
-
-def test_a_flat_record_refusal_maps_to_422() -> None:
-    assert recordstats_status(FlatRecordRequired()) == 422
-
-
-def test_a_missing_attribute_maps_to_404() -> None:
-    assert recordstats_status(AttributeNotFoundError("no such attribute")) == 404
+@pytest.mark.parametrize(
+    ("exc", "status"),
+    [
+        (FlatRecordRequired(), 422),
+        (AttributeNotFoundError("no such attribute"), 404),
+    ],
+    ids=["flat-record", "missing-attribute"],
+)
+def test_a_recordstats_refusal_maps_to_its_status(exc: Exception, status: int) -> None:
+    assert recordstats_status(exc) == status
 
 
 _STATUS = [401, 403, 404, 409, 410, 402, 413, 422, 429, 503, 502]
@@ -186,17 +187,12 @@ def test_each_kind_answers_its_status_with_a_detail_body(app: FastAPI, index) ->
         else "nope"
     )
     assert response.json() == {"detail": expected}
+    if KINDS[index] is TooManyRequestsError:
+        assert response.headers["Retry-After"] == "7"
 
 
 def test_too_many_requests_carries_retry_after() -> None:
     assert TooManyRequestsError(7).headers == {"Retry-After": "7"}
-
-
-def test_the_retry_after_header_reaches_the_response(app: FastAPI) -> None:
-    index = KINDS.index(TooManyRequestsError)
-    response = TestClient(app).get(f"/kind/{index}")
-
-    assert response.headers["Retry-After"] == "7"
 
 
 def test_a_coded_conflict_renders_its_code_beside_the_detail(app: FastAPI) -> None:

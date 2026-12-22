@@ -5,6 +5,7 @@ import type { ChartTheme } from "@/lib/registry/chart-tokens"
 import { mix } from "@/lib/registry/colour"
 import { formatQuantity } from "./format"
 import { radiusFor } from "./glyphs"
+import { chartStyle } from "./style"
 
 export type Bbox = [west: number, south: number, east: number, north: number]
 
@@ -22,12 +23,10 @@ export type GridPayload = PayloadOfKind<"grid">
 export type GeometryPayload = PayloadOfKind<"geometry">
 export type GeoPayload = PayloadOfKind<"geo">
 
-/** Stroke width in px of an ink mark. */
-export const MARK_STROKE_PX = 1.15
 /** The smallest radius a point is drawn with. */
-export const POINT_MIN_RADIUS_PX = 3
-export const PIE_MIN_RADIUS_PX = 6
-export const PIE_MAX_RADIUS_PX = 28
+export const POINT_MIN_RADIUS_PX = chartStyle(false).map.pointMinRadiusPx
+export const PIE_MIN_RADIUS_PX = chartStyle(false).map.pieMinRadiusPx
+export const PIE_MAX_RADIUS_PX = chartStyle(false).map.pieMaxRadiusPx
 
 const MIN_WIDTH = 1
 const MAX_WIDTH = 6

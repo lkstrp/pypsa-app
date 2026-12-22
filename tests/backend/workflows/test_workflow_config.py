@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from pypsa_app.backend.workflows.config import (
     MISSING,
     deep_get,
@@ -38,26 +40,29 @@ def test_merge_replaces_scalar_with_dict_and_dict_with_scalar() -> None:
     assert deep_merge({"a": {"b": 2}}, {"a": 1}) == {"a": 1}
 
 
-def test_get_returns_missing_for_absent_leaf_and_scalar_intermediate() -> None:
-    cfg = {"a": {"b": 1}}
-    assert deep_get(cfg, "a.c") is MISSING
-    assert deep_get(cfg, "x") is MISSING
-    assert deep_get(cfg, "a.b.c") is MISSING
-
-
-def test_get_returns_none_for_null_value() -> None:
-    assert deep_get({"a": {"b": None}}, "a.b") is None
-
-
-def test_get_resolves_int_keys() -> None:
-    cfg = {"co2_budget": {2030: 0.5}}
-    assert deep_get(cfg, "co2_budget.2030") == 0.5
-    assert deep_get(cfg, "co2_budget.2040") is MISSING
-
-
-def test_get_prefers_string_key_when_both_exist() -> None:
-    cfg = {"co2_budget": {"2030": "str", 2030: "int"}}
-    assert deep_get(cfg, "co2_budget.2030") == "str"
+@pytest.mark.parametrize(
+    ("cfg", "path", "expected"),
+    [
+        ({"a": {"b": 1}}, "a.c", MISSING),
+        ({"a": {"b": 1}}, "x", MISSING),
+        ({"a": {"b": 1}}, "a.b.c", MISSING),
+        ({"a": {"b": None}}, "a.b", None),
+        ({"co2_budget": {2030: 0.5}}, "co2_budget.2030", 0.5),
+        ({"co2_budget": {2030: 0.5}}, "co2_budget.2040", MISSING),
+        ({"co2_budget": {"2030": "str", 2030: "int"}}, "co2_budget.2030", "str"),
+    ],
+    ids=[
+        "absent-leaf",
+        "absent-root",
+        "scalar-intermediate",
+        "null-value",
+        "int-key",
+        "absent-int-key",
+        "string-key-wins-over-int-key",
+    ],
+)
+def test_get_resolves_a_dotted_path(cfg: dict, path: str, expected: Any) -> None:
+    assert deep_get(cfg, path) is expected or deep_get(cfg, path) == expected
 
 
 def test_set_creates_nested_dicts() -> None:

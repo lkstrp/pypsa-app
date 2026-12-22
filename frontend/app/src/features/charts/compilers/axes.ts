@@ -1,9 +1,8 @@
 /** Axes, grid margins, tick formatting and nice bounds shared by the cartesian compilers. */
 import type { GridComponentOption, XAXisComponentOption, YAXisComponentOption } from "echarts"
-import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import type { AxisScale } from "@/lib/chart-style"
+import type { AxisScale, ChartStyle } from "@/lib/chart-style"
 import { house, nameLabel, scaleLabel } from "./labels"
-import { categoryAxisChrome, FONT, valueAxisChrome } from "./theme"
+import { categoryAxisChrome, valueAxisChrome } from "./theme"
 
 /** An axis the compilers place on either side: the shape the x and y option types share. */
 export type CartesianAxis = XAXisComponentOption & YAXisComponentOption
@@ -26,7 +25,6 @@ export const TIME_LABELS_PX = 24
 export const PANEL_GAP_PX = 28
 export const MIN_HEIGHT = 240
 export const MAX_HEIGHT = 960
-const LABEL_FONT = FONT.text
 /** Estimated glyph width as a share of the font size. */
 const GLYPH_EM = 0.55
 /** The shared horizontal grid insets, so every form keeps the same margin to the canvas edge. */
@@ -90,10 +88,10 @@ export function breakAtHyphens(name: string, width: number | undefined, fontSize
 /** A value axis; the unit sits below a horizontal one and above a vertical one, left-aligned at the axis line. */
 export function valueAxis(
   scale: AxisScale,
-  theme: ChartTheme,
+  style: ChartStyle,
   opts: { horizontal?: boolean } = {},
 ): CartesianAxis {
-  const chrome = valueAxisChrome(theme)
+  const chrome = valueAxisChrome(style)
   const base: CartesianAxis = {
     type: "value",
     name: scale.unit,
@@ -131,16 +129,16 @@ function slotRoom(categories: string[], plotWidth = 640): number {
 }
 
 /** The extra left room a single-panel vertical category axis needs when it tilts, so the first label's leftward overhang stays on the canvas; 0 when the labels sit flat. */
-export function tiltInset(categories: string[], plotWidth?: number): number {
+export function tiltInset(style: ChartStyle, categories: string[], plotWidth?: number): number {
   if (slotRoom(categories, plotWidth) >= MIN_SLOT) return 0
   const firstSlot = (plotWidth ?? 640) / Math.max(1, categories.length)
-  const firstWidth = Math.min(TILT_WIDTH, (categories[0]?.length ?? 0) * LABEL_FONT * GLYPH_EM)
+  const firstWidth = Math.min(TILT_WIDTH, (categories[0]?.length ?? 0) * style.font.text * GLYPH_EM)
   return Math.max(0, Math.ceil(Math.cos((TILT * Math.PI) / 180) * firstWidth - firstSlot / 2))
 }
 
 /** The widest label of `categories` in px, with the gap that keeps two of them apart. */
-const labelRoom = (categories: string[]) =>
-  Math.max(...categories.map((c) => c.length)) * LABEL_FONT * GLYPH_EM + 12
+const labelRoom = (style: ChartStyle, categories: string[]) =>
+  Math.max(...categories.map((c) => c.length)) * style.font.text * GLYPH_EM + 12
 
 /**
  * Which of the numeric categories (hours, years) print their label so the labels fit `plotWidth`:
@@ -149,12 +147,13 @@ const labelRoom = (categories: string[]) =>
  * are not all numbers.
  */
 export function numericLabels(
+  style: ChartStyle,
   categories: string[],
   plotWidth = 640,
 ): ((index: number) => boolean) | undefined {
   const values = categories.map((c) => (c.trim() === "" ? Number.NaN : Number(c)))
   if (values.length < 2 || !values.every(Number.isFinite)) return undefined
-  const fit = Math.max(1, Math.floor(plotWidth / labelRoom(categories)))
+  const fit = Math.max(1, Math.floor(plotWidth / labelRoom(style, categories)))
   const raw = (Math.max(...values) - Math.min(...values)) / fit
   if (!(raw > 0)) return undefined
   const power = 10 ** Math.floor(Math.log10(raw))
@@ -168,10 +167,10 @@ export function numericLabels(
 /** A category axis; horizontal lists the first category at the top, vertical gives each label a slot and breaks hyphens. */
 export function categoryAxis(
   categories: string[],
-  theme: ChartTheme,
+  style: ChartStyle,
   opts: CategoryLabels,
 ): CartesianAxis {
-  const chrome = categoryAxisChrome(theme)
+  const chrome = categoryAxisChrome(style)
   const cols = opts.cols ?? 1
   const base: CartesianAxis = {
     type: "category",
@@ -192,7 +191,7 @@ export function categoryAxis(
     }
   }
   const room = slotRoom(categories, opts.plotWidth)
-  const printed = room < MIN_SLOT ? numericLabels(categories, opts.plotWidth) : undefined
+  const printed = room < MIN_SLOT ? numericLabels(style, categories, opts.plotWidth) : undefined
   if (printed) {
     // Numbers too many to print each: flat labels at round values, as a value axis would tick.
     return { ...base, axisLabel: { ...chrome.axisLabel, interval: printed, formatter } }
@@ -234,15 +233,15 @@ export function categoryAxis(
       interval: 0,
       width: slot,
       overflow: "break",
-      lineHeight: 14,
-      formatter: house((value: string) => breakAtHyphens(opts.label(value), slot, LABEL_FONT)),
+      lineHeight: style.marks.axes.lineHeight,
+      formatter: house((value: string) => breakAtHyphens(opts.label(value), slot, style.font.text)),
     },
   }
 }
 
 /** A time axis whose labels say only what the zoom level needs. */
-export function timeAxis(theme: ChartTheme): CartesianAxis {
-  const chrome = categoryAxisChrome(theme)
+export function timeAxis(style: ChartStyle): CartesianAxis {
+  const chrome = categoryAxisChrome(style)
   return {
     type: "time",
     axisLine: chrome.axisLine,

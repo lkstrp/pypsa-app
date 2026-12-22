@@ -19,6 +19,8 @@ import {
   radiusFor,
   type ColorScale,
   type Colormap,
+  chartStyle,
+  type MapStyle,
   type Rgb,
 } from "@/lib/chart-style"
 import type { MapGeoResponse } from "@/lib/api/types"
@@ -56,9 +58,6 @@ export interface SceneInput {
   theme: "light" | "dark"
 }
 
-/** The one grey fallback: a colour nothing parses, a value nothing maps. */
-const GREY: Rgb = [128, 128, 128]
-
 /** The line layer key the engine filters hidden layers on. */
 function layerKeyOf(component: string, carrier: string | null): string {
   return `${component}:${carrier ?? ""}`
@@ -81,16 +80,13 @@ export function branchKeys(geo: MapGeoResponse): BranchLayer[] {
   return [...seen.values()]
 }
 
-/** Opacity of a glyph outside the selection while one exists. */
-const DIM_ALPHA = 0.35
-
 /** A bus without a total draws as a dot of this radius, larger when it carries a by-value colour. */
 const DOT_PX = 2
 const COLOURED_DOT_PX = 5
 
 /** `css` as RGB bytes, grey for anything the parser rejects. */
-function rgbOf(css: string): Rgb {
-  return parseColor(css) ?? GREY
+function rgbOf(css: string, map: MapStyle): Rgb {
+  return parseColor(css) ?? map.neutral
 }
 
 /** A branch's colour: fixed per component, except a carrier-carrying Link takes its carrier's colour. */
@@ -98,12 +94,13 @@ function branchColor(
   component: string,
   carrier: string | null,
   colorFor: (c: string) => string,
+  map: MapStyle,
 ): Rgb {
-  if (component === "Line") return rgbOf("rosybrown")
-  if (component === "Transformer") return rgbOf("orange")
+  if (component === "Line") return rgbOf(map.branch.line, map)
+  if (component === "Transformer") return rgbOf(map.branch.transformer, map)
   if (component === "Link" && (carrier === null || carrier === "" || carrier === "DC"))
-    return rgbOf("darkseagreen")
-  return rgbOf(colorFor(carrier ?? ""))
+    return rgbOf(map.branch.link, map)
+  return rgbOf(colorFor(carrier ?? ""), map)
 }
 
 /** The largest magnitude in a signed-or-null column, 0 when every entry is null. */
@@ -164,6 +161,7 @@ export function buildScene(input: SceneInput): Scene {
     theme,
   } = input
   const { scale, splitActive, mono } = encoding
+  const map = chartStyle(theme === "dark").map
   const foreground = themeForeground(theme)
   const dimOthers = selection.size > 0
   const { maxTotal, maxBranch } = sizeDomain(glyphs, viewBounds)
@@ -177,11 +175,11 @@ export function buildScene(input: SceneInput): Scene {
 
   const points: ScenePoint[] = glyphs.buses.map((g) => {
     const selected = selection.has(g.id)
-    const alpha = dimOthers && !selected ? DIM_ALPHA : 1
-    const fill = busRgb ? (busRgb[g.index] ?? GREY) : foreground
+    const alpha = dimOthers && !selected ? map.dimAlpha : 1
+    const fill = busRgb ? (busRgb[g.index] ?? map.neutral) : foreground
     const toWedge = (w: Wedge): SceneWedge => ({
       value: w.value,
-      color: mono ? fill : rgbOf(colorFor(w.carrier)),
+      color: mono ? fill : rgbOf(colorFor(w.carrier), map),
     })
     if (glyphSize(g) <= 0) {
       return {
@@ -229,8 +227,8 @@ export function buildScene(input: SceneInput): Scene {
       layer: layerKeyOf(component, carrier),
       path: shape ? shape.map(([x, y]) => [x, y]) : endpoints,
       widthPx: branchWidth(value === null ? null : Math.abs(value), maxBranch, maxWidthPx),
-      color: edgeRgb ? (edgeRgb[i] ?? GREY) : branchColor(component, carrier, colorFor),
-      alpha: dimOthers && !touches && !ring ? DIM_ALPHA : 1,
+      color: edgeRgb ? (edgeRgb[i] ?? map.neutral) : branchColor(component, carrier, colorFor, map),
+      alpha: dimOthers && !touches && !ring ? map.dimAlpha : 1,
       ring,
     }
     const flow = glyphs.flowValues?.[i] ?? null

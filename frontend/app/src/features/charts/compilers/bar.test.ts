@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { EChartsOption, ScatterSeriesOption } from "echarts"
 import type { ChartRenderResponse } from "@/lib/api/types"
 import { carrierColor } from "@/lib/registry/carriers"
-import { chartTheme } from "@/lib/registry/chart-tokens"
+import { chartStyle } from "@/lib/chart-style"
 import { barLayout, compileBar } from "./bar"
 import { houseViolations } from "@chart-gallery/invariants"
 import { BASE, stackedPayload } from "@/test/fixtures/charts/compare-fixtures"
@@ -98,7 +98,7 @@ describe("compileBar", () => {
     const payload = fixture("statistics.bar.multi_network")
     const { option } = compileChart(payload, compileOptions(payload, false))
     expect(legendLabels(legendOf(option))).toEqual(["Network A", "Network B"])
-    const palette = chartTheme(false).categorical
+    const palette = chartStyle(false).colors.categorical
     const colours = seriesOf(option).map((series) =>
       series.type === "bar" ? series.itemStyle?.color : undefined,
     )
@@ -121,7 +121,7 @@ describe("compileBar", () => {
   })
 
   it("gives unstacked bars an ink border at 1.5 with radius 2 and stacked segments a surface seam", () => {
-    const theme = chartTheme(false)
+    const theme = chartStyle(false).colors
     const plain = tableFixture("statistics.bar")
     const [bar] = seriesOf(compileBar(plain, compileOptions(plain, false)).option)
     if (bar.type !== "bar") throw new Error("expected a bar series")
@@ -152,7 +152,7 @@ describe("compileBar", () => {
     expect(all.length).toBeGreaterThan(1)
     all.forEach((series, i) => {
       if (series.type !== "bar") throw new Error("expected a bar series")
-      if (i === 0) expect(series.markLine).toEqual(groundStrip(chartTheme(false), false))
+      if (i === 0) expect(series.markLine).toEqual(groundStrip(chartStyle(false), false))
       else expect(series.markLine).toBeUndefined()
     })
     const axis = one(option.xAxis, "xAxis")
@@ -170,7 +170,7 @@ describe("compileBar", () => {
     const { option } = compileBar(payload, compileOptions(payload, false))
     const [series] = seriesOf(option)
     if (series.type !== "bar") throw new Error("expected a bar series")
-    const theme = chartTheme(false)
+    const theme = chartStyle(false).colors
     expect(series.labelLayout).toEqual({ hideOverlap: true })
     expect(series.label).toMatchObject({
       show: true,
@@ -212,7 +212,7 @@ describe("compileBar", () => {
     const [series] = seriesOf(option)
     if (series.type !== "bar") throw new Error("expected a bar series")
     expect(series.colorBy).toBeUndefined()
-    expect(series.itemStyle?.color).toBe(chartTheme(false).categorical[0])
+    expect(series.itemStyle?.color).toBe(chartStyle(false).colors.categorical[0])
     expect(objectItems(series.data)).toEqual([])
   })
 
@@ -363,7 +363,7 @@ describe("compileBar with totals", () => {
   it.each([false, true])("keeps the house style (dark: %s)", (isDark) => {
     const payload = stackedPayload()
     const { option } = compile(payload, { net: true, share: false }, isDark)
-    expect(houseViolations(option, chartTheme(isDark))).toEqual([])
+    expect(houseViolations(option, chartStyle(isDark).colors)).toEqual([])
   })
 })
 

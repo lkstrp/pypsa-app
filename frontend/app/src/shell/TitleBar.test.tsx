@@ -1,6 +1,6 @@
-/** The title bar: project switcher, command bar slot, undo and redo, On stage; on a global page just its title. */
+/** The title bar: project switcher, command bar slot, undo and redo once the stage has history, On stage; on a global page just its title. */
 import type { ReactNode } from "react"
-import { screen, waitFor } from "@testing-library/react"
+import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useDialogStore } from "@/lib/stores/dialogs"
@@ -57,10 +57,46 @@ describe("TitleBar on a project page", () => {
     expect(await screen.findByRole("button", { name: /project settings/i })).toBeInTheDocument()
   })
 
-  it("disables undo and redo on a fresh history", async () => {
+  it("hides undo and redo on a fresh history", async () => {
     renderBar(`/projects/${P}`)
-    expect(await screen.findByRole("button", { name: "Undo" })).toBeDisabled()
+    await screen.findByRole("button", { name: "Switch project" })
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Redo" })).not.toBeInTheDocument()
+  })
+
+  it("hides undo and redo on a fresh history on a phone", async () => {
+    mobile = true
+    renderBar(`/projects/${P}`)
+    expect(await screen.findByRole("button", { name: "On stage" })).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "Account" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Redo" })).not.toBeInTheDocument()
+  })
+
+  it("shows both after one layout change", async () => {
+    renderBar(`/projects/${P}`)
+    await screen.findByRole("button", { name: "Switch project" })
+    act(() => useLayoutStore.getState().open(home))
+    expect(await screen.findByRole("button", { name: "Undo" })).toBeEnabled()
     expect(screen.getByRole("button", { name: "Redo" })).toBeDisabled()
+  })
+
+  it("keeps both after a full undo, undo dimmed", async () => {
+    useLayoutStore.getState().open(home)
+    renderBar(`/projects/${P}`)
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }))
+    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Redo" })).toBeEnabled()
+  })
+
+  it("leaves both enabled after a partial undo", async () => {
+    const store = useLayoutStore.getState()
+    store.open(home)
+    store.open(library)
+    renderBar(`/projects/${P}`)
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }))
+    expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled()
+    expect(screen.getByRole("button", { name: "Redo" })).toBeEnabled()
   })
 
   it("undoes a new group and redoes it", async () => {

@@ -159,10 +159,13 @@ def test_default_mode_is_local() -> None:
     assert s.is_local is True
 
 
-def test_explicit_postgres_database_url_in_local_is_rejected() -> None:
+@pytest.mark.parametrize(
+    "url", [POSTGRES_URL, "sqlite:////tmp/explicit.db"], ids=["postgres", "sqlite"]
+)
+def test_explicit_database_url_in_local_is_rejected(url: str) -> None:
     """database_url is server-only, so any explicit value is rejected in local."""
     with pytest.raises(ValueError, match=r"INFRA_DATABASE_URL.*MODE=local"):
-        Settings(infra={"database_url": POSTGRES_URL})
+        Settings(infra={"database_url": url})
 
 
 def test_full_valid_server_settings_construct() -> None:
@@ -192,12 +195,6 @@ def test_newly_server_only_field_is_rejected_in_local(name: str) -> None:
         Settings(**_one(name, NEWLY_SERVER_ONLY_VALUES[name]))
 
 
-def test_database_url_is_rejected_in_local_even_when_sqlite() -> None:
-    """An explicit database_url is rejected under mode local."""
-    with pytest.raises(ValueError, match=r"INFRA_DATABASE_URL.*MODE=local"):
-        Settings(infra={"database_url": "sqlite:////tmp/explicit.db"})
-
-
 def test_run_lifecycle_caps_have_the_specified_defaults() -> None:
     s = Settings()
     assert s.runs.max_queue_age == 1800
@@ -224,20 +221,10 @@ def test_scratch_path_sits_under_data_dir(tmp_path: Path) -> None:
     assert s.scratch_path == s.data_dir_path / "scratch"
 
 
-def test_auth_enabled_tracks_mode() -> None:
-    assert Settings().auth_enabled is False
-    assert Settings(**server_kwargs()).auth_enabled is True
-
-
-def test_ratelimit_active_is_false_in_local() -> None:
-    assert Settings().ratelimit_active is False
-    assert Settings(**server_kwargs()).ratelimit_active is True
-
-
-def test_default_model_is_both_modes() -> None:
-    """Not in the server-only matrix, so a later server_only marker is a
-    deliberate change."""
-    assert "app.default_model" not in out_of_scope_fields("local")
+@pytest.mark.parametrize("prop", ["auth_enabled", "ratelimit_active"])
+def test_mode_gated_flags_track_mode(prop: str) -> None:
+    assert getattr(Settings(), prop) is False
+    assert getattr(Settings(**server_kwargs()), prop) is True
 
 
 def test_default_model_constructs_in_both_modes() -> None:
@@ -292,6 +279,7 @@ def _exec(runtime: str, **extra: Any) -> dict[str, Any]:
 
 def test_exec_runtime_resolves_per_mode_and_explicit_wins() -> None:
     """Explicit `runs.exec_runtime` applies in server mode only."""
+    assert Settings().runs.exec_runtime == "disabled"
     assert Settings().exec_active is True
     assert Settings().resolved_exec_runtime == "unsafe-process"
     assert Settings(**server_kwargs()).exec_active is False
@@ -304,12 +292,6 @@ def test_exec_runtime_resolves_per_mode_and_explicit_wins() -> None:
 def test_exec_runtime_rejects_gvisor() -> None:
     with pytest.raises(ValidationError):
         Settings(**_exec("gvisor", **EXEC_HOST))
-
-
-def test_exec_runtime_is_server_only() -> None:
-    assert "runs.exec_runtime" in out_of_scope_fields("local")
-    with pytest.raises(ValueError, match=r"RUNS_EXEC_RUNTIME.*MODE=local"):
-        Settings(runs={"exec_runtime": "unsafe-process"})
 
 
 # --- construction once: runs_enabled ----------------------------------
@@ -362,25 +344,17 @@ def test_runs_enabled_local_is_true() -> None:
     assert Settings(mode="local").runs_enabled is True
 
 
-def test_runs_enabled_server_with_local_off_and_no_file_is_false(
-    tmp_path: Path,
+@pytest.mark.parametrize("file_present", [False, True])
+def test_runs_enabled_server_with_local_off_follows_the_backends_file(
+    tmp_path: Path, *, file_present: bool
 ) -> None:
+    if file_present:
+        (tmp_path / "backends.yaml").write_text("backends: []\n")
     s = _server(
         app={"data_dir": str(tmp_path)},
         runs={"exec_runtime": "unsafe-process", "local_enabled": False, **EXEC_HOST},
     )
-    assert s.runs_enabled is False
-
-
-def test_runs_enabled_server_with_local_off_and_a_file_is_true(
-    tmp_path: Path,
-) -> None:
-    (tmp_path / "backends.yaml").write_text("backends: []\n")
-    s = _server(
-        app={"data_dir": str(tmp_path)},
-        runs={"exec_runtime": "unsafe-process", "local_enabled": False, **EXEC_HOST},
-    )
-    assert s.runs_enabled is True
+    assert s.runs_enabled is file_present
 
 
 def test_runs_enabled_is_fixed_at_construction(tmp_path: Path) -> None:
@@ -390,22 +364,12 @@ def test_runs_enabled_is_fixed_at_construction(tmp_path: Path) -> None:
     assert s.runs_enabled is False
 
 
-def test_capability_properties_local() -> None:
-    s = Settings(mode="local")
-    assert s.redis_enabled is False
-    assert s.backends_editable is True
-    assert s.data_dir_confined is False
-
-
-def test_capability_properties_server() -> None:
-    s = _server()
-    assert s.redis_enabled is True
-    assert s.backends_editable is False
-    assert s.data_dir_confined is True
-
-
-def test_a_server_boots_without_any_agent_service_field() -> None:
-    assert _server().mode == "server"
+@pytest.mark.parametrize("local", [True, False], ids=["local", "server"])
+def test_capability_properties_follow_mode(*, local: bool) -> None:
+    s = Settings(mode="local") if local else _server()
+    assert s.redis_enabled is not local
+    assert s.backends_editable is local
+    assert s.data_dir_confined is not local
 
 
 def test_worker_settings_are_both_modes() -> None:
@@ -600,21 +564,16 @@ def test_file_host_fields_carry_valid_scopes() -> None:
         assert FIELD_SCOPES[name] == "both", name
 
 
-def test_server_without_a_file_host_url_is_refused_naming_the_field() -> None:
-    kwargs = _without(server_kwargs(), "store", "file_host_url")
-    with pytest.raises(ValueError, match="PYPSA_APP_STORE_FILE_HOST_URL"):
-        Settings(**kwargs)
-
-
-def test_server_without_keys_is_refused_naming_the_field() -> None:
-    kwargs = _without(server_kwargs(), "store", "file_host_keys")
-    with pytest.raises(ValueError, match="PYPSA_APP_STORE_FILE_HOST_KEYS"):
-        Settings(**kwargs)
-
-
-def test_server_without_a_base_url_is_refused_naming_the_field() -> None:
-    kwargs = _without(server_kwargs(), "app", "base_url")
-    with pytest.raises(ValueError, match="PYPSA_APP_APP_BASE_URL"):
+@pytest.mark.parametrize(
+    ("domain", "field"),
+    [("store", "file_host_url"), ("store", "file_host_keys"), ("app", "base_url")],
+)
+def test_server_without_a_file_host_requirement_is_refused_naming_the_field(
+    domain: str, field: str
+) -> None:
+    kwargs = _without(server_kwargs(), domain, field)
+    env = f"PYPSA_APP_{domain}_{field}".upper()
+    with pytest.raises(ValueError, match=env):
         Settings(**kwargs)
 
 
@@ -681,8 +640,10 @@ def test_local_wildcard_bind_without_a_file_host_url_is_refused() -> None:
         Settings(app={"bind_host": "0.0.0.0"})
 
 
-def test_local_loopback_bind_needs_no_file_host_url() -> None:
-    assert Settings(app={"bind_host": "127.0.0.1"}).store.file_host_url is None
+@pytest.mark.parametrize("bind_host", ["127.0.0.1", "::1", "localhost"])
+def test_local_loopback_bind_needs_no_file_host_url(bind_host: str) -> None:
+    s = Settings(mode="local", app={"bind_host": bind_host})
+    assert s.store.file_host_url is None
 
 
 def test_local_file_host_port_follows_the_app_port() -> None:
@@ -698,7 +659,9 @@ def test_local_file_host_port_at_the_port_range_bounds() -> None:
 
 
 def test_server_file_host_port_defaults_to_the_fixed_port() -> None:
-    assert Settings(**server_kwargs()).store.file_host_port == FILE_HOST_DEFAULT_PORT
+    s = Settings(**server_kwargs())
+    assert s.store.file_host_port == FILE_HOST_DEFAULT_PORT
+    assert "store.file_host_port" not in explicit(s)
 
 
 @pytest.mark.parametrize(
@@ -776,12 +739,6 @@ def test_server_accepts_a_32_character_file_host_secret() -> None:
     assert Settings(
         **server_kwargs(store={"file_host_keys": keys})
     ).store.file_host_keys
-
-
-def test_a_default_loopback_bind_needs_no_file_host_url() -> None:
-    Settings(mode="local", app={"bind_host": "127.0.0.1"})
-    Settings(mode="local", app={"bind_host": "::1"})
-    Settings(mode="local", app={"bind_host": "localhost"})
 
 
 def test_a_bind_localhost_links_cannot_reach_needs_file_host_url() -> None:

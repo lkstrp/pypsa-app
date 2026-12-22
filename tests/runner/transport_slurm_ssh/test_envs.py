@@ -470,32 +470,28 @@ async def test_ensure_env_bounds_the_remote_install_with_timeout(
     assert any("timeout --kill-after=30 7 srun " in call for call in _ssh_calls(rig))
 
 
-async def test_ensure_env_a_remote_timeout_exit_names_the_timeout(
+@pytest.mark.parametrize(
+    ("code", "message", "timed_out"),
+    [(124, r"timed out after 3 s\)$", True), (137, r"\(exit 137\)", False)],
+    ids=["timeout-exit", "sigkilled"],
+)
+async def test_ensure_env_a_remote_exit_names_the_timeout_only_for_124(
     make_envs: Callable[..., RemoteEnvStore],
     rig: EnvRig,
     shim_dir: Path,
+    code: int,
+    message: str,
+    *,
+    timed_out: bool,
 ) -> None:
     rig.place_pixi()
-    (shim_dir / "srun").write_text("#!/bin/bash\nexit 124\n")
+    (shim_dir / "srun").write_text(f"#!/bin/bash\nexit {code}\n")
 
-    with pytest.raises(EnvInstallError, match=r"timed out after 3 s\)$"):
+    with pytest.raises(EnvInstallError, match=message) as excinfo:
         await make_envs(install_timeout=3).ensure_env(str(rig.workdir))
 
+    assert ("timed out" in str(excinfo.value)) is timed_out
     assert not rig.env_dir.exists()
-
-
-async def test_ensure_env_a_sigkilled_install_is_not_reported_as_a_timeout(
-    make_envs: Callable[..., RemoteEnvStore],
-    rig: EnvRig,
-    shim_dir: Path,
-) -> None:
-    rig.place_pixi()
-    (shim_dir / "srun").write_text("#!/bin/bash\nexit 137\n")
-
-    with pytest.raises(EnvInstallError, match=r"\(exit 137\)") as excinfo:
-        await make_envs(install_timeout=3).ensure_env(str(rig.workdir))
-
-    assert "timed out" not in str(excinfo.value)
 
 
 async def test_ensure_env_an_ssh_failure_mid_install_is_not_a_timeout(

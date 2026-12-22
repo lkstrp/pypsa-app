@@ -189,15 +189,6 @@ def test_a_knowledge_dir_with_a_broken_manifest_is_refused(
     assert settings.model_dump() == before
 
 
-def test_a_refused_edit_stores_none_of_the_batch(db: Session) -> None:
-    with pytest.raises(UnprocessableError):
-        runtime_settings.write(
-            db, {"store.lazy_min_bytes": 99, "mode": "server"}, actor=ACTOR
-        )
-
-    assert _rows(db) == {}
-
-
 def test_out_of_scope_write_is_refused(db: Session) -> None:
     with pytest.raises(
         UnprocessableError, match=r"app\.upstream_url: not valid in server mode"

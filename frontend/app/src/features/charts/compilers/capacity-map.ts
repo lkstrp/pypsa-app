@@ -6,7 +6,7 @@ import { pieExtent } from "@/lib/chart-style"
 import { encodeCapacityMap } from "@/lib/geo-core"
 import { houseLegend } from "./legend"
 import { frameMap, geoComponent, Z_MARK } from "./maps"
-import { applyTheme, INK } from "./theme"
+import { applyTheme } from "./theme"
 import { escapeHtml, formatValue, itemTooltip, numberAt } from "./tooltip"
 import type { Compiled, CompileOptions, PayloadOf } from "./types"
 
@@ -15,13 +15,14 @@ const HEIGHT = 480
 export function compileCapacityMap(payload: PayloadOf<"geo">, options: CompileOptions): Compiled {
   const { data, unit } = payload
   const { palette, width } = options
+  const { style } = palette
   const { largest, radii, carriers, bbox: busBbox } = encodeCapacityMap(data.pies)
   if (!(largest > 0)) throw new Error("every bus has zero capacity; nothing to draw")
   const legend = houseLegend(
     carriers,
     (carrier) => palette.nameFor(carrier, "carrier"),
     width,
-    palette.theme,
+    palette.style,
   )
   const series = data.pies.map((pie, i): PieSeriesOption => ({
     type: "pie",
@@ -38,15 +39,15 @@ export function compileCapacityMap(payload: PayloadOf<"geo">, options: CompileOp
       value: slice.value,
       itemStyle: {
         color: palette.colorFor(slice.carrier, "carrier"),
-        borderColor: palette.theme.ink,
-        borderWidth: INK.mark,
+        borderColor: style.colors.ink,
+        borderWidth: style.ink.mark,
       },
     })),
   }))
   const bbox = payload.ground?.bbox ?? busBbox
   const frame = frameMap(
     { bbox, extent: pieExtent(data.pies), ground: payload.ground },
-    palette.theme,
+    palette.style,
     legend.height,
   )
   const option = applyTheme(
@@ -55,19 +56,19 @@ export function compileCapacityMap(payload: PayloadOf<"geo">, options: CompileOp
       ...(legend.legend && {
         legend: {
           ...legend.legend,
-          backgroundColor: palette.theme.surface,
+          backgroundColor: palette.style.colors.surface,
         },
       }),
       tooltip: itemTooltip((p) => {
         const who = escapeHtml(`${p.seriesName ?? ""} · ${palette.nameFor(p.name, "carrier")}`)
         const share = p.percent == null ? "" : ` ${formatShare(p.percent)}`
         return `${who} ${formatValue(numberAt(p, 0), unit)}${share}`
-      }, palette.theme),
-      geo: geoComponent(bbox, frame.map, palette.theme, legend.height, 0, frame.regions),
+      }, palette.style),
+      geo: geoComponent(bbox, frame.map, palette.style, legend.height, 0, frame.regions),
       ...(frame.graphic && { graphic: frame.graphic }),
       series: [...frame.series, ...series],
     },
-    palette.theme,
+    palette.style,
   )
   const { maps, basemap } = frame
   return { option, height: options.height ?? clampHeight(HEIGHT) + legend.height, maps, basemap }

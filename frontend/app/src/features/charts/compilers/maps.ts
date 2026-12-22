@@ -10,11 +10,10 @@ import type {
 } from "echarts"
 import type { GeoJson } from "@/components/map"
 import type { Schemas } from "@/lib/api/types"
-import type { ChartTheme, MapTokens } from "@/lib/registry/chart-tokens"
-import { formatQuantity, type Colormap } from "@/lib/chart-style"
+import { formatQuantity, type ChartStyle, type Colormap } from "@/lib/chart-style"
 import { geoScale, type Bbox, type BandPiece, type ScaleLegend } from "@/lib/chart-style"
 import { quantityLabel } from "./labels"
-import { CHART_FONT, FONT, landStyle, textStyle } from "./theme"
+import { landStyle, textStyle } from "./theme"
 import type { Compiled } from "./types"
 
 const INSET = 8
@@ -54,32 +53,15 @@ const Z_OVER = 3
 const Z_PLACE = 4
 /** Data drawn as marks (pies, points) sits over the towns: it is the map's story. */
 export const Z_MARK = 5
-/** A road is cased: a wider stroke in the card colour under the road itself. */
-const LINES: readonly {
-  role: LineRole
-  token: keyof MapTokens
-  width: number
-  casing?: number
-  dash?: number[]
-  over?: boolean
-}[] = [
-  { role: "river", token: "river", width: 0.9 },
-  { role: "trunk", token: "trunk", width: 0.7, casing: 1.6 },
-  { role: "motorway", token: "motorway", width: 1.1, casing: 2.4 },
-  { role: "rail", token: "rail", width: 0.6, dash: [3, 2] },
-  { role: "coast", token: "coast", width: 0.6, over: true },
-  { role: "stateBorder", token: "border", width: 0.6, over: true },
-  { role: "countryBorder", token: "border", width: 0.9, over: true },
-]
 const BORDERS: ReadonlySet<LineRole> = new Set(["stateBorder", "countryBorder"])
 /** A region's borders are its story, a continent's a hairline between many. */
 const borderWeight = (zoom: number): number => (zoom >= 9 ? 1.6 : zoom >= 7 ? 1.2 : 0.9)
 /** Per tier (capital, major city, city, town): dot size, label size and weight, opacity. */
-const PLACES: readonly [number, number, number, number][] = [
+const placeTiers = (style: ChartStyle): readonly [number, number, number, number][] => [
   [6, 12, 700, 1],
-  [5, FONT.text, 600, 1],
-  [3.6, FONT.amount, 500, 0.9],
-  [2.6, FONT.credit, 400, 0.72],
+  [5, style.font.text, 600, 1],
+  [3.6, style.font.amount, style.font.emphasis, 0.9],
+  [2.6, style.font.credit, style.font.regular, 0.72],
 ]
 const CREDIT_INSET = 4
 
@@ -108,10 +90,10 @@ export function frameMap(
     key?: string
     ground?: MapContext | null
   },
-  theme: ChartTheme,
+  style: ChartStyle,
   bottom = 0,
 ): Frame {
-  if (frame.ground) return groundFrame(frame, frame.ground, theme, bottom)
+  if (frame.ground) return groundFrame(frame, frame.ground, style, bottom)
   if (frame.context && frame.context.length > 0) {
     const key = `ctx-${frame.key ?? hash(JSON.stringify(frame.context))}`
     return { map: key, maps: [{ key, geojson: featureCollection(frame.context) }], series: [] }
@@ -128,7 +110,7 @@ function feature(name: string, geometry: unknown) {
 function groundFrame(
   frame: { bbox: Bbox; context?: unknown[] | null; key?: string },
   ground: MapContext,
-  theme: ChartTheme,
+  style: ChartStyle,
   bottom: number,
 ): Frame {
   const [west, south, east, north] = frame.bbox
@@ -144,6 +126,7 @@ function groundFrame(
       ],
     ],
   }
+  const tiers = placeTiers(style)
   const areas = AREAS.filter((role) => ground.areas[role])
   const outlines = (frame.context ?? []).map((f, i) => ({
     ...(f as object),
@@ -156,48 +139,66 @@ function groundFrame(
   ]
   // by the window, not `frame.key`: one feature set can sit in two windows with two grounds
   const key = `osm-${hash(JSON.stringify([frame.bbox, ground.bbox, ground.zoom]))}`
-  const flat = (areaColor: string) => ({ areaColor, borderWidth: 0 })
+  const flat = (areaColor: string) => ({ areaColor, borderWidth: style.marks.osm.flatBorder })
   const regions: GeoComponentOption["regions"] = [
-    { name: LAND, itemStyle: flat(theme.land) },
-    ...areas.map((role) => ({ name: role, itemStyle: flat(theme.map[role]) })),
+    { name: LAND, itemStyle: flat(style.colors.land) },
+    ...areas.map((role) => ({ name: role, itemStyle: flat(style.colors.map[role]) })),
     ...outlines.map((_, i) => ({
       name: `context:${i}`,
-      itemStyle: { areaColor: "transparent", borderColor: theme.landBorder, borderWidth: 0.5 },
+      itemStyle: {
+        areaColor: style.colors.none,
+        borderColor: style.colors.landBorder,
+        borderWidth: style.marks.osm.landBorder,
+      },
     })),
   ]
   const silent = { silent: true, tooltip: { show: false }, legendHoverLink: false } as const
   const weight = borderWeight(ground.zoom)
-  const series: SeriesOption[] = LINES.flatMap(({ role, token, width, casing, dash, over }) => {
-    const coords = ground.lines[role]
-    if (!coords || coords.length === 0) return []
-    const scaled = BORDERS.has(role) ? width * weight : width
-    const line = (color: string, w: number, opacity = 1): LinesSeriesOption => ({
-      type: "lines",
-      name: role,
-      coordinateSystem: "geo",
-      polyline: true,
-      lineStyle: { color, width: Math.round(w * 100) / 100, opacity, ...(dash && { type: dash }) },
-      data: coords.map((c) => ({ coords: c })),
-      z: over ? Z_OVER : Z_LINE,
-      ...silent,
-    })
-    return casing
-      ? [line(theme.surface, casing, 0.8), line(theme.map[token], scaled)]
-      : [line(theme.map[token], scaled)]
-  })
+  const series: SeriesOption[] = style.marks.osm.lines.flatMap(
+    ({ role, token, width, casing, dash, over }) => {
+      const coords = ground.lines[role]
+      if (!coords || coords.length === 0) return []
+      const scaled = BORDERS.has(role) ? width * weight : width
+      const line = (color: string, w: number, opacity = 1): LinesSeriesOption => ({
+        type: "lines",
+        name: role,
+        coordinateSystem: "geo",
+        polyline: true,
+        lineStyle: {
+          color,
+          width: Math.round(w * 100) / 100,
+          opacity,
+          ...(dash && { type: dash }),
+        },
+        data: coords.map((c) => ({ coords: c })),
+        z: over ? Z_OVER : Z_LINE,
+        ...silent,
+      })
+      return casing
+        ? [
+            line(style.colors.surface, casing, style.marks.osm.casingOpacity),
+            line(style.colors.map[token], scaled),
+          ]
+        : [line(style.colors.map[token], scaled)]
+    },
+  )
   if (ground.places.length > 0) {
     const places: ScatterSeriesOption = {
       type: "scatter",
       name: "place",
       coordinateSystem: "geo",
-      itemStyle: { color: theme.map.place, borderColor: theme.surface, borderWidth: 1 },
+      itemStyle: {
+        color: style.colors.map.place,
+        borderColor: style.colors.surface,
+        borderWidth: style.marks.osm.border,
+      },
       label: {
         show: true,
         position: "right",
         distance: 4,
-        color: theme.map.place,
-        textBorderColor: theme.surface,
-        textBorderWidth: 2.5,
+        color: style.colors.map.place,
+        textBorderColor: style.colors.surface,
+        textBorderWidth: style.marks.osm.textBorder,
         formatter: "{b}",
       },
       labelLayout: { hideOverlap: true },
@@ -205,7 +206,7 @@ function groundFrame(
       data: [...ground.places]
         .sort((a, b) => a.tier - b.tier)
         .map((p) => {
-          const [size, font, weight, opacity] = PLACES[p.tier] ?? PLACES[3]!
+          const [size, font, weight, opacity] = tiers[p.tier] ?? tiers[3]!
           return {
             name: p.name,
             value: [p.lon, p.lat],
@@ -229,10 +230,10 @@ function groundFrame(
       z: 100,
       style: {
         text: ground.credit,
-        fill: theme.ink,
-        opacity: 0.6,
-        fontSize: FONT.credit,
-        fontFamily: CHART_FONT,
+        fill: style.colors.ink,
+        opacity: style.marks.osm.creditOpacity,
+        fontSize: style.font.credit,
+        fontFamily: style.font.family,
       },
     },
   ]
@@ -260,7 +261,7 @@ export function layoutBox(bottom: number, pad = 0) {
 export function geoComponent(
   bbox: Bbox,
   map: string,
-  theme: ChartTheme,
+  style: ChartStyle,
   bottom: number,
   /** Px of room on every side, for symbols and strokes that reach past their coordinates. */
   pad = 0,
@@ -275,7 +276,7 @@ export function geoComponent(
     emphasis: { disabled: true },
     select: { disabled: true },
     silent: true,
-    itemStyle: landStyle(theme),
+    itemStyle: landStyle(style),
   }
 }
 
@@ -286,7 +287,7 @@ export interface ScaleSpec {
   range?: [number, number] | null
   /** Overrides the automatic ramp; null keeps it. */
   colormap?: Colormap | null
-  theme: ChartTheme
+  style: ChartStyle
   /** The value dimension of the series the scale colours. */
   dimension?: number
 }
@@ -303,7 +304,7 @@ export interface Scale {
 /** A vertical piecewise legend in the bottom-left corner, and the room under the plot it takes. */
 export function pieceScale(
   pieces: PiecewiseVisualMapComponentOption["pieces"] & {},
-  theme: ChartTheme,
+  style: ChartStyle,
   dimension?: number,
 ): { visualMap: PiecewiseVisualMapComponentOption; reserve: number } {
   return {
@@ -313,10 +314,10 @@ export function pieceScale(
       left: INSET,
       bottom: INSET,
       padding: 0,
-      textStyle: textStyle(theme, FONT.text, theme.muted),
+      textStyle: textStyle(style, style.font.text, style.colors.muted),
       orient: "vertical",
       pieces,
-      itemWidth: 14,
+      itemWidth: style.marks.osm.itemWidth,
       itemHeight: PIECE_PX,
       itemGap: PIECE_GAP_PX,
       itemSymbol: "rect",
@@ -326,11 +327,11 @@ export function pieceScale(
 }
 
 export function valueScale(spec: ScaleSpec): Scale {
-  const { theme } = spec
+  const { style } = spec
   const scale = geoScale(spec)
   const { unit, low, high, colors, legend, colorOf } = scale
   if (scale.pieces) {
-    return { ...pieceScale(scale.pieces as BandPiece[], theme, spec.dimension), colorOf, legend }
+    return { ...pieceScale(scale.pieces as BandPiece[], style, spec.dimension), colorOf, legend }
   }
   const ends = [low, high].map((bound) => formatQuantity(bound, unit))
   return {
@@ -340,7 +341,7 @@ export function valueScale(spec: ScaleSpec): Scale {
       left: INSET,
       bottom: INSET,
       padding: 0,
-      textStyle: textStyle(theme, FONT.text, theme.muted),
+      textStyle: textStyle(style, style.font.text, style.colors.muted),
       orient: "horizontal",
       min: low,
       max: high,

@@ -36,7 +36,7 @@ export interface ChartTheme {
   map: MapTokens
 }
 
-export interface MapTokens {
+interface MapTokens {
   water: string
   forest: string
   builtUp: string

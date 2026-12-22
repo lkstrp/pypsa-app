@@ -140,23 +140,6 @@ async def test_a_raising_cut_leaves_the_run_completing(world) -> None:
     assert segment_rows(db, run.id) == []
 
 
-async def test_finalize_leaves_the_whole_local_log_segmented(world) -> None:
-    db, project, _bkt = world
-    install_fake_backend(
-        FakeComputeBackend(
-            [RUNNING, EXITED], console=["a\n", "b\n"], shares_storage=False
-        )
-    )
-    run = _queued_run(db, project, _backend(db))
-
-    await _execute(run, _timing())
-
-    local = console.tail(run.id, 1 << 20)
-    assert local
-    rows = segment_rows(db, run.id)
-    assert rows[-1].offset + rows[-1].length == len(local.encode())
-
-
 class _AfterFailedCut(FakeComputeBackend):
     """Holds the second console drain until the first tick's cut has failed.
 

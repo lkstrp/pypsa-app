@@ -302,31 +302,6 @@ async def test_a_backed_off_job_is_claimed_again_once_woken(engine_db) -> None:
     assert [c.attempts for c in spawner.children] == [1, 2]
 
 
-async def test_a_child_exiting_with_its_job_done_is_not_reclaimed(engine_db) -> None:
-    ref = _enqueue("run")
-    spawner = FakeSpawner()
-    worker = _worker(spawner, caps={"run": 1, "task": 0})
-
-    async with _running(worker):
-        await async_wait_for(
-            lambda: len(spawner.children) == 1 or None,
-            timeout=5.0,
-            interval=0.02,
-            message="claimed",
-        )
-        _mark_done("run", ref)
-        spawner.children[0].finish(0)
-        await async_wait_for(
-            lambda: worker.held == {"run": 0} or None,
-            timeout=5.0,
-            interval=0.02,
-            message="reaped",
-        )
-        await _passes(worker, 6)
-
-    assert len(spawner.children) == 1
-
-
 async def test_a_lease_reclaimed_elsewhere_terminates_the_child(engine_db) -> None:
     ref = _enqueue("run")
     spawner = FakeSpawner()
@@ -709,8 +684,10 @@ async def test_a_done_job_leaves_its_child_alone(engine_db) -> None:
             interval=0.02,
             message="the child exits by itself",
         )
+        await _passes(worker, 6)
 
     assert not child.terminated
+    assert len(spawner.children) == 1
 
 
 async def test_a_cancel_flag_on_a_run_child_is_left_to_the_child(engine_db) -> None:

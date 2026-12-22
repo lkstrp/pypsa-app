@@ -4,7 +4,7 @@ import { inkOn, mix } from "@/lib/registry/colour"
 import type { ChartPalette } from "@/lib/chart-style"
 import { clampHeight, GRID_LEFT } from "./axes"
 import { cellLabel, headerLabel } from "./labels"
-import { applyTheme, CHART_FONT, FONT, groundStyle, textStyle, titleStyle } from "./theme"
+import { applyTheme, groundStyle, textStyle, titleStyle } from "./theme"
 import { escapeHtml, formatValue, itemTooltip, numberAt } from "./tooltip"
 import type { Compiled, CompileOptions, PayloadOf } from "./types"
 
@@ -27,12 +27,6 @@ const GAP_PX = 16
 const EDGE_PX = 12
 /** Vertical inset of a panel title above its treemap. */
 const TITLE_INSET = 8
-/** How far a group is washed toward the surface. */
-const GROUP_WASH = 0.8
-const LEAF_RADIUS = 3
-const GROUP_RADIUS = 5
-const LABEL_DARK = "#0b0b0b"
-const LABEL_LIGHT = "#ffffff"
 
 interface Leaf {
   group: TreeNode
@@ -67,6 +61,8 @@ function panel(
   top: number,
   height: number,
 ): TreemapSeriesOption {
+  const { style } = palette
+  const mark = style.marks.treemap
   const total = items.reduce((sum, { value }) => sum + Math.abs(value), 0)
   const groups = new Map<
     string,
@@ -75,9 +71,9 @@ function panel(
   for (const { group, node, value } of items) {
     const color =
       node.name === OTHER
-        ? palette.theme.sectors.Other
+        ? palette.style.colors.sectors.Other
         : palette.colorFor(node.name, node.dimension)
-    const ink = inkOn(color, LABEL_DARK, LABEL_LIGHT)
+    const ink = inkOn(color, mark.labelDark, mark.labelLight)
     const small = Math.abs(value) < LABEL_SHARE * total
     const leaf: TreemapSeriesNodeItemOption = {
       name: node.name,
@@ -93,8 +89,8 @@ function panel(
         itemStyle: {
           color: mix(
             palette.colorFor(group.name, group.dimension),
-            palette.theme.surface,
-            GROUP_WASH,
+            palette.style.colors.surface,
+            mark.groupWash,
           ),
         },
         children: [leaf],
@@ -102,23 +98,27 @@ function panel(
   }
   const grouped = groups.size > 1
   const data = grouped ? [...groups.values()] : [...groups.values()][0].children
-  const ground = groundStyle(palette.theme)
+  const ground = groundStyle(palette.style)
   const rich = {
-    amount: { fontFamily: CHART_FONT, fontSize: FONT.amount, fontWeight: 400 },
+    amount: {
+      fontFamily: style.font.family,
+      fontSize: style.font.amount,
+      fontWeight: style.font.regular,
+    },
     share: {
-      fontFamily: CHART_FONT,
-      fontSize: FONT.credit,
-      color: palette.theme.muted,
+      fontFamily: style.font.family,
+      fontSize: style.font.credit,
+      color: palette.style.colors.muted,
     },
   }
   const labelChrome = {
-    ...textStyle(palette.theme),
-    fontWeight: FONT.emphasis,
+    ...textStyle(palette.style),
+    fontWeight: style.font.emphasis,
     rich,
   }
   const leafLevel = {
     upperLabel: { show: false },
-    itemStyle: { gapWidth: 0, borderWidth: 0, borderRadius: LEAF_RADIUS },
+    itemStyle: { gapWidth: mark.leafGap, borderWidth: mark.border, borderRadius: mark.leafRadius },
   }
   return {
     type: "treemap",
@@ -139,14 +139,14 @@ function panel(
       overflow: "truncate",
       formatter: cellLabel(nameOf, unit, total),
     },
-    // A group header is drawn on the page ground, so it keeps the theme ink.
+    // A group header is drawn on the page ground, so it keeps the style ink.
     upperLabel: {
       ...labelChrome,
       show: true,
       height: HEADER_PX,
       position: "insideLeft",
       overflow: "truncate",
-      color: palette.theme.ink,
+      color: palette.style.colors.ink,
       formatter: headerLabel(nameOf, total),
     },
     // The root has no header: the panel title names it.
@@ -155,17 +155,17 @@ function panel(
           {
             upperLabel: { show: false },
             itemStyle: {
-              gapWidth: 3,
-              borderWidth: 0,
-              borderRadius: GROUP_RADIUS,
+              gapWidth: mark.gapOuter,
+              borderWidth: mark.border,
+              borderRadius: mark.groupRadius,
               ...ground,
             },
           },
           {
             itemStyle: {
-              gapWidth: 1,
-              borderWidth: 0,
-              borderRadius: GROUP_RADIUS,
+              gapWidth: mark.gapInner,
+              borderWidth: mark.border,
+              borderRadius: mark.groupRadius,
               ...ground,
             },
           },
@@ -175,9 +175,9 @@ function panel(
           {
             upperLabel: { show: false },
             itemStyle: {
-              gapWidth: 1,
-              borderWidth: 0,
-              borderRadius: GROUP_RADIUS,
+              gapWidth: mark.gapInner,
+              borderWidth: mark.border,
+              borderRadius: mark.groupRadius,
               ...ground,
             },
           },
@@ -223,7 +223,7 @@ export function compileCostTreemap(payload: PayloadOf<"tree">, options: CompileO
       {
         tooltip: itemTooltip(
           (p) => `${escapeHtml(nameOf(p.name))} ${formatValue(numberAt(p, 0), unit)}`,
-          palette.theme,
+          palette.style,
         ),
         series: panel(
           only.title,
@@ -235,7 +235,7 @@ export function compileCostTreemap(payload: PayloadOf<"tree">, options: CompileO
           height - EDGE_PX - TITLE_INSET,
         ),
       },
-      palette.theme,
+      palette.style,
     )
     return { option, height }
   }
@@ -253,7 +253,7 @@ export function compileCostTreemap(payload: PayloadOf<"tree">, options: CompileO
       text: entry.title,
       left: GRID_LEFT,
       top: top + TITLE_INSET,
-      textStyle: titleStyle(palette.theme),
+      textStyle: titleStyle(palette.style),
     })
     top += TITLE_PX
     const panelHeight = Math.round(entry.wanted * scale)
@@ -266,11 +266,11 @@ export function compileCostTreemap(payload: PayloadOf<"tree">, options: CompileO
       tooltip: itemTooltip(
         (p) =>
           `${escapeHtml(`${p.seriesName ?? ""} · ${nameOf(p.name)}`)} ${formatValue(numberAt(p, 0), unit)}`,
-        palette.theme,
+        palette.style,
       ),
       series,
     },
-    palette.theme,
+    palette.style,
   )
   return { option, height }
 }

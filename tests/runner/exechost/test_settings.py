@@ -12,18 +12,15 @@ from runner.pixi import PixiLayout
 SECRET = "s3cret-s3cret-s3cret"
 
 
-def test_missing_secret_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("secret", [None, "short"])
+def test_a_missing_or_short_secret_is_refused(
+    monkeypatch: pytest.MonkeyPatch, secret: str | None
+) -> None:
     monkeypatch.delenv("EXEC_HOST_SECRET", raising=False)
+    given = {} if secret is None else {"secret": secret}
 
     with pytest.raises(ValidationError):
-        ExecHostSettings(projects_root="/work")
-
-
-def test_short_secret_is_refused() -> None:
-    with pytest.raises(ValidationError):
-        ExecHostSettings(
-            secret="short", projects_root="/work", EXEC_RUNTIME="unsafe-process"
-        )
+        ExecHostSettings(projects_root="/work", EXEC_RUNTIME="unsafe-process", **given)
 
 
 def test_relative_projects_root_is_refused() -> None:
@@ -70,16 +67,6 @@ def test_runner_config_roots_the_site_tier_in_the_store() -> None:
     assert config.default_snakemake_args == ["--cores", "all", "--keep-going"]
 
 
-def test_runner_config_site_tier_is_the_vm_store_tier() -> None:
-    settings = ExecHostSettings(
-        secret=SECRET, projects_root="/work", EXEC_RUNTIME="unsafe-process"
-    )
-
-    config = settings.runner_config(VmSettings(store_dir="/store"))
-
-    assert config.site_tier == "/store/tier"
-
-
 def test_runner_config_carries_the_vm_install_timeout() -> None:
     settings = ExecHostSettings(
         secret=SECRET, projects_root="/work", EXEC_RUNTIME="unsafe-process"
@@ -90,21 +77,16 @@ def test_runner_config_carries_the_vm_install_timeout() -> None:
     assert config.install_timeout == 900
 
 
-def test_runner_config_derives_the_pixi_layout_beneath_the_projects_root() -> None:
+@pytest.mark.parametrize(
+    ("vm_kwargs", "root"),
+    [({}, "/work/.pixi"), ({"pixi_dir": "/pixi"}, "/pixi")],
+    ids=["beneath-the-projects-root", "the-vm-layout-wins"],
+)
+def test_runner_config_pixi_layout(vm_kwargs: dict[str, str], root: str) -> None:
     settings = ExecHostSettings(
         secret=SECRET, projects_root="/work", EXEC_RUNTIME="unsafe-process"
     )
 
-    config = settings.runner_config(VmSettings())
-
-    assert config.pixi == PixiLayout.from_root("/work/.pixi")
-
-
-def test_runner_config_prefers_the_vm_pixi_layout() -> None:
-    settings = ExecHostSettings(
-        secret=SECRET, projects_root="/work", EXEC_RUNTIME="unsafe-process"
+    assert settings.runner_config(VmSettings(**vm_kwargs)).pixi == PixiLayout.from_root(
+        root
     )
-
-    config = settings.runner_config(VmSettings(pixi_dir="/pixi"))
-
-    assert config.pixi == PixiLayout.from_root("/pixi")
