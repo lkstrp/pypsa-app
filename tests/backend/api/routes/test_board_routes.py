@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
@@ -72,57 +73,6 @@ def test_an_unsolved_record_has_no_figures(app: FastAPI, db: Session) -> None:
     assert body["skipped"][0]["skipped"] == "UNSOLVED"
 
 
-def test_an_unknown_network_is_a_404(app: FastAPI, db: Session) -> None:
-    record = solved_record(db)
-
-    res = TestClient(app).get(board_url(record), params={"scope_id": "nope.record"})
-
-    assert res.status_code == 404
-
-
-def test_a_viewer_cannot_delete_an_entry(app: FastAPI, db: Session) -> None:
-    record = solved_record(db)
-    client = TestClient(app)
-    first = client.get(board_url(record), params={"scope_id": record.path}).json()[
-        "figures"
-    ][0]
-    viewer = add_user(db)
-    assert record.project is not None
-    add_member(db, record.project, viewer, ProjectRole.VIEWER)
-    authenticate_as(app, viewer)
-
-    res = client.delete(
-        board_url(record, f"/entries/{first['entry_id']}"),
-        params={"scope_id": record.path},
-    )
-
-    assert res.status_code == 403
-
-
-def test_delete_then_restore_round_trips_the_board(app: FastAPI, db: Session) -> None:
-    record = solved_record(db)
-    client = TestClient(app)
-    params = {"scope_id": record.path}
-    before = client.get(board_url(record), params=params).json()
-    slot = next(f for f in before["figures"] if f["slug"])
-
-    removed = client.delete(
-        board_url(record, f"/entries/{slot['entry_id']}"), params=params
-    )
-    assert removed.status_code == 200, removed.text
-    assert slot["slug"] in [h["slug"] for h in removed.json()["hidden"]]
-    assert slot["entry_id"] not in [f["entry_id"] for f in removed.json()["figures"]]
-
-    restored = client.post(
-        board_url(record, "/restore"), params={**params, "slug": slot["slug"]}
-    )
-    assert restored.status_code == 200, restored.text
-    assert restored.json()["hidden"] == before["hidden"]
-    assert [f["entry_id"] for f in restored.json()["figures"]] == [
-        f["entry_id"] for f in before["figures"]
-    ]
-
-
 def run_board(db: Session) -> tuple[str, str]:
     """A project with one run, as its id and the run's id."""
     project = add_project(db, admin_user(db))
@@ -150,30 +100,6 @@ def test_get_on_a_run_answers_its_empty_board(app: FastAPI, db: Session) -> None
     assert (body["scope_kind"], body["scope_id"]) == ("run", run_id)
     assert body["figures"] == []
     assert body["name"] == "config/test.yaml"
-
-
-def test_an_unknown_run_is_a_404(app: FastAPI, db: Session) -> None:
-    project_id, _ = run_board(db)
-
-    res = TestClient(app).get(
-        f"/projects/{project_id}/boards/run", params={"scope_id": str(uuid.uuid4())}
-    )
-
-    assert res.status_code == 404
-
-
-def test_a_viewer_cannot_delete_a_run_entry(app: FastAPI, db: Session) -> None:
-    project_id, run_id = run_board(db)
-    viewer = add_user(db)
-    add_member(db, db.get(Project, project_id), viewer, ProjectRole.VIEWER)
-    authenticate_as(app, viewer)
-
-    res = TestClient(app).delete(
-        f"/projects/{project_id}/boards/run/entries/anything",
-        params={"scope_id": run_id},
-    )
-
-    assert res.status_code == 403
 
 
 def test_restore_on_a_run_is_a_404(app: FastAPI, db: Session) -> None:
@@ -219,52 +145,118 @@ def test_get_on_a_compare_run_answers_its_catalogue(app: FastAPI, db: Session) -
     assert body["figures"]
 
 
-def test_an_unknown_compare_run_is_a_404(app: FastAPI, db: Session) -> None:
-    project_id, _ = compare_run(db)
+@dataclass(frozen=True)
+class Board:
+    """One board as the client sees it: its base url and its scope parameter."""
 
-    res = TestClient(app).get(
-        f"/projects/{project_id}/boards/compare",
-        params={"scope_id": str(uuid.uuid4())},
+    client: TestClient
+    project: Project
+    base: str
+    scope_id: str
+
+    @property
+    def params(self) -> dict[str, str]:
+        return {"scope_id": self.scope_id}
+
+
+def network_board(app: FastAPI, db: Session) -> Board:
+    record = solved_record(db)
+    assert record.project is not None
+    return Board(TestClient(app), record.project, board_url(record), record.path)
+
+
+def run_scope(app: FastAPI, db: Session) -> Board:
+    project_id, run_id = run_board(db)
+    return Board(
+        TestClient(app),
+        db.get(Project, project_id),
+        f"/projects/{project_id}/boards/run",
+        run_id,
     )
 
-    assert res.status_code == 404
 
-
-def test_remove_and_restore_on_a_compare_board(app: FastAPI, db: Session) -> None:
+def compare_scope(app: FastAPI, db: Session) -> Board:
     project_id, run_id = compare_run(db)
-    client = TestClient(app)
-    base = f"/projects/{project_id}/boards/compare"
-    params = {"scope_id": run_id}
-    before = client.get(base, params=params).json()
+    return Board(
+        TestClient(app),
+        db.get(Project, project_id),
+        f"/projects/{project_id}/boards/compare",
+        run_id,
+    )
+
+
+UNKNOWN_RUN = "3f7347ec-aad6-46d8-a3e4-0eb7d9069a9d"
+SCOPES = {"network": network_board, "run": run_scope, "compare": compare_scope}
+
+
+@pytest.mark.parametrize(
+    ("kind", "unknown", "detail"),
+    [
+        ("network", "nope.record", "Network not found"),
+        ("run", UNKNOWN_RUN, f"Run '{UNKNOWN_RUN}' not found"),
+        ("compare", UNKNOWN_RUN, f"Run '{UNKNOWN_RUN}' not found"),
+    ],
+)
+def test_an_unknown_scope_is_a_404(
+    app: FastAPI, db: Session, kind: str, unknown: str, detail: str
+) -> None:
+    board = SCOPES[kind](app, db)
+
+    res = board.client.get(board.base, params={"scope_id": unknown})
+
+    assert res.status_code == 404, res.text
+    assert detail in res.json()["detail"]
+
+
+@pytest.mark.parametrize("kind", ["network", "compare"])
+def test_remove_then_restore_round_trips_the_board(
+    app: FastAPI, db: Session, kind: str
+) -> None:
+    board = SCOPES[kind](app, db)
+    before = board.client.get(board.base, params=board.params).json()
     slot = next(f for f in before["figures"] if f["slug"])
 
-    removed = client.delete(f"{base}/entries/{slot['entry_id']}", params=params)
+    removed = board.client.delete(
+        f"{board.base}/entries/{slot['entry_id']}", params=board.params
+    )
     assert removed.status_code == 200, removed.text
-    assert [h["slug"] for h in removed.json()["hidden"]] == [slot["slug"]]
+    assert slot["slug"] in [h["slug"] for h in removed.json()["hidden"]]
+    assert len(removed.json()["hidden"]) == len(before["hidden"]) + 1
+    assert slot["entry_id"] not in [f["entry_id"] for f in removed.json()["figures"]]
 
-    restored = client.post(f"{base}/restore", params={**params, "slug": slot["slug"]})
+    restored = board.client.post(
+        f"{board.base}/restore", params={**board.params, "slug": slot["slug"]}
+    )
     assert restored.status_code == 200, restored.text
-    assert restored.json()["hidden"] == []
+    assert restored.json()["hidden"] == before["hidden"]
+    assert [f["entry_id"] for f in restored.json()["figures"]] == [
+        f["entry_id"] for f in before["figures"]
+    ]
 
 
-def test_a_viewer_cannot_remove_or_restore_on_a_compare_board(
-    app: FastAPI, db: Session
+@pytest.mark.parametrize(
+    ("kind", "method", "tail", "extra"),
+    [
+        ("network", "delete", "/entries/x", {}),
+        ("network", "post", "/restore", {"slug": "x"}),
+        ("run", "delete", "/entries/anything", {}),
+        ("compare", "delete", "/entries/x", {}),
+        ("compare", "post", "/restore", {"slug": "x"}),
+    ],
+)
+def test_a_viewer_can_read_a_board_but_not_change_it(
+    app: FastAPI, db: Session, kind: str, method: str, tail: str, extra: dict
 ) -> None:
-    project_id, run_id = compare_run(db)
+    board = SCOPES[kind](app, db)
     viewer = add_user(db)
-    add_member(db, db.get(Project, project_id), viewer, ProjectRole.VIEWER)
+    add_member(db, board.project, viewer, ProjectRole.VIEWER)
     authenticate_as(app, viewer)
-    client = TestClient(app)
-    base = f"/projects/{project_id}/boards/compare"
 
-    assert client.get(base, params={"scope_id": run_id}).status_code == 200
-    assert (
-        client.delete(f"{base}/entries/x", params={"scope_id": run_id}).status_code
-        == 403
+    read = board.client.get(board.base, params=board.params)
+    res = board.client.request(
+        method, f"{board.base}{tail}", params={**board.params, **extra}
     )
-    assert (
-        client.post(
-            f"{base}/restore", params={"scope_id": run_id, "slug": "x"}
-        ).status_code
-        == 403
-    )
+
+    assert read.status_code == 200, read.text
+    assert res.status_code == 403, res.text
+    assert "editor role" in res.text

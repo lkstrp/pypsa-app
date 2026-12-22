@@ -67,18 +67,14 @@ def _link_run(
 
 
 def test_session_monitors_empty_without_armed_monitors(
-    agent_client, db: Session
+    agent_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     assert _session_row(agent_client, session_id)["monitors"] == []
 
 
 def test_session_monitors_lists_run_and_task_ordered_by_arming_time(
-    agent_client, db: Session
+    agent_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     session = db.get(AgentSession, uuid.UUID(session_id))
     run = _link_run(agent_client.app, db, session_id, status=RunStatus.RUNNING)
     run_monitor = monitors_module.arm_monitor(
@@ -196,9 +192,9 @@ def test_post_message_delivers_a_fired_monitor_inline_and_clears_it(
         assert refreshed.delivered_message_id == prompt_row.id
 
 
-def test_session_monitors_drops_a_cleared_monitor(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_session_monitors_drops_a_cleared_monitor(
+    agent_client, db: Session, project, session_id
+) -> None:
     session = db.get(AgentSession, uuid.UUID(session_id))
     run = _link_run(agent_client.app, db, session_id, status=RunStatus.COMPLETED)
     monitor = monitors_module.arm_monitor(

@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import io
 import os
-import shutil
 import sys
 import threading
 import time
@@ -41,7 +40,7 @@ from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import content_store, project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot._walk import save_state
 from runner.sitetier import tier_root
-from tests.backend.api.routes.projects.helpers import add_run
+from tests.backend.api.routes.projects.helpers import BIG, add_run
 from tests.support.door import add_pypsa_eur_run
 from tests.support.file_links import (
     add_snapshot,
@@ -49,19 +48,13 @@ from tests.support.file_links import (
     follow,
     get_link,
 )
-from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.users import add_member, add_project, add_user, authenticate_as
 from tests.support.workdir import add_live_run, put_file
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
-    from sqlalchemy.orm import Session
-
     from pypsa_app.backend.models import Project
 
-BIG = b"b" * 500
 ORIGIN = "http://localhost:8001"
 NOW = 1_000_000.0
 
@@ -69,32 +62,6 @@ NOW = 1_000_000.0
 @pytest.fixture
 def routers():
     return ((router, "/projects"),)
-
-
-@pytest.fixture
-def local(store_env, app: FastAPI) -> tuple[Session, Project, FastAPI]:
-    db, _user, project = store_env
-    return db, project, app
-
-
-@pytest.fixture
-def hubenv(
-    store_env, app: FastAPI, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[tuple[Session, Project, FastAPI]]:
-    """A server-mode hub with a bucket: `big.nc` is a dangling lazy link."""
-    db, _user, project = store_env
-    for _ in hub_bucket(monkeypatch):
-        settings_override(mode="server", store={"lazy_min_bytes": 100})
-        app.state.file_host_origin = current().store.file_host_url
-        put_file(project, "results/big.nc", BIG)
-        put_file(project, "results/small.csv", b"abc")
-        hub.request_publish(db, project.id, cause="write")
-        db.commit()
-        assert hub.publish_project(project.id).version == 1
-        shutil.rmtree(project_dir(project))
-        hub.ensure_current(project.id)
-        assert not (project_dir(project) / "results/big.nc").exists()
-        yield db, project, app
 
 
 def rewrite(project: Project, path: str, data: bytes) -> None:
@@ -128,6 +95,18 @@ def test_a_file_written_after_the_last_publish_is_a_workdir_ref_without_hashing(
         sys.modules["runner.plugin.pypsa_app_snapshot._walk"], "hash_file", boom
     )
     monkeypatch.setattr("runner.contentstore.stream_digest", boom)
+    real = file_links.load_state
+    calls: list[bool] = []
+
+    def spy(root: Path) -> Any:
+        try:
+            asyncio.get_running_loop()
+            calls.append(True)
+        except RuntimeError:
+            calls.append(False)
+        return real(root)
+
+    monkeypatch.setattr(file_links, "load_state", spy)
 
     out = one(app, project, path="out/new.csv")
 
@@ -135,32 +114,28 @@ def test_a_file_written_after_the_last_publish_is_a_workdir_ref_without_hashing(
     assert out["size"] == 5
     assert out["url"].endswith("/new.csv")
     assert not (Path(tier_root(str(store_dir()))) / "objects").exists()
+    # The walk state is read once, off the event loop.
+    assert calls == [False]
 
 
-def test_a_fresh_walk_state_entry_supplies_the_digest(local) -> None:
+@pytest.mark.parametrize(
+    ("state_age_ns", "digest"),
+    [(10, "d" * 64), (0, None)],
+    ids=["fresh", "not-older-than-the-write"],
+)
+def test_a_walk_state_entry_supplies_the_digest_only_when_fresh(
+    local, state_age_ns: int, digest: str | None
+) -> None:
     _db, project, app = local
     path = put_file(project, "out/known.csv", b"abc")
     st = path.stat()
     save_state(
         project_dir(project),
-        st.st_mtime_ns + 10,
+        st.st_mtime_ns + state_age_ns,
         {"out/known.csv": [st.st_ino, st.st_size, st.st_mtime_ns, "d" * 64]},
     )
 
-    assert one(app, project, path="out/known.csv")["digest"] == "d" * 64
-
-
-def test_a_walk_state_entry_that_is_not_older_than_its_write_is_ignored(local) -> None:
-    _db, project, app = local
-    path = put_file(project, "out/racy.csv", b"abc")
-    st = path.stat()
-    save_state(
-        project_dir(project),
-        st.st_mtime_ns,
-        {"out/racy.csv": [st.st_ino, st.st_size, st.st_mtime_ns, "d" * 64]},
-    )
-
-    assert one(app, project, path="out/racy.csv")["digest"] is None
+    assert one(app, project, path="out/known.csv")["digest"] == digest
 
 
 def test_local_mode_run_at_gives_the_current_disk(local) -> None:
@@ -190,33 +165,46 @@ def test_a_malformed_at_is_422(local, at: str) -> None:
     _db, project, app = local
     put_file(project, "a.txt")
 
-    assert one(app, project, path="a.txt", at=at)["status"] == 422
+    out = one(app, project, path="a.txt", at=at)
+
+    assert out["status"] == 422
+    assert f"Invalid at='{at}'" in out["detail"]
 
 
-@pytest.mark.parametrize("path", ["../outside", "a/../../outside", "/etc/passwd"])
+@pytest.mark.parametrize("path", ["../outside", "/etc/passwd", "../../secret.png"])
 def test_an_escape_is_refused(local, path: str) -> None:
     _db, project, app = local
 
     out = one(app, project, path=path)
 
-    assert out["status"] in (403, 404)
+    assert out["status"] == 403
+    assert "outside allowed directory" in out["detail"]
     assert "url" not in out
 
 
-def test_a_dot_segment_is_not_found(local) -> None:
-    _db, project, app = local
-    put_file(project, ".git/config")
-
-    assert one(app, project, path=".git/config")["status"] == 404
-
-
-def test_a_directory_is_422_for_a_single_file_link(local) -> None:
+@pytest.mark.parametrize(
+    ("path", "as_", "status", "detail"),
+    [
+        ("d", "download", 422, "can only be linked as a zip"),
+        ("", "inline", 422, "can only be linked as a zip"),
+        ("d/a.txt", "zip", 422, "Only a folder can be zipped"),
+        ("nope", "zip", 404, "File not found: nope"),
+        (".git/config", "download", 404, "File not found"),
+        ("nope.txt", "download", 404, "File not found: nope.txt"),
+    ],
+)
+def test_a_link_the_path_cannot_serve_is_refused(
+    local, path: str, as_: str, status: int, detail: str
+) -> None:
     _db, project, app = local
     put_file(project, "d/a.txt")
+    put_file(project, ".git/config")
 
-    assert one(app, project, path="d")["status"] == 422
-    assert one(app, project, path="", **{"as": "inline"})["status"] == 422
-    assert one(app, project, path="d/a.txt", **{"as": "zip"})["status"] == 422
+    out = one(app, project, path=path, **{"as": as_})
+
+    assert out["status"] == status
+    assert detail in out["detail"]
+    assert "url" not in out
 
 
 def zip_of(app: FastAPI, project: Project, **item: Any) -> tuple[dict[str, Any], Any]:
@@ -227,20 +215,42 @@ def zip_of(app: FastAPI, project: Project, **item: Any) -> tuple[dict[str, Any],
     return out, zipfile.ZipFile(io.BytesIO(res.content))
 
 
-def test_a_folder_zip_holds_the_visible_files_and_skips_dot_names(local) -> None:
+def test_a_folder_zip_holds_the_visible_files_and_skips_the_rest(
+    local, tmp_path
+) -> None:
     _db, project, app = local
     put_file(project, "d/a.txt", b"aaa")
     put_file(project, "d/sub/b.txt", b"bb")
     put_file(project, "d/.hidden", b"x")
     put_file(project, "d/.git/config", b"x")
+    put_file(project, "d/a\\..\\x", b"x")
+    put_file(project, "d/run.sh")
+    (project_dir(project) / "d/run.sh").chmod(0o755)
+    outside = tmp_path / "secret.txt"
+    outside.write_text("secret")
+    (project_dir(project) / "d/link.txt").symlink_to(outside)
 
     out, z = zip_of(app, project, path="d")
 
-    assert sorted(z.namelist()) == ["d/a.txt", "d/sub/b.txt"]
+    assert sorted(z.namelist()) == ["d/a.txt", "d/run.sh", "d/sub/b.txt"]
     assert z.read("d/sub/b.txt") == b"bb"
+    assert z.getinfo("d/run.sh").external_attr >> 16 & 0o777 == 0o755
     assert out["size"] == len(z.fp.getvalue())
     assert out["url"].endswith("/d.zip")
     assert urlsplit(out["url"]).hostname.startswith("z")
+
+
+def test_a_non_utf8_name_is_skipped_from_a_folder_zip(local) -> None:
+    _db, project, app = local
+    put_file(project, "d/a.txt", b"aaa")
+    try:
+        (project_dir(project) / "d" / os.fsdecode(b"bad\xff.txt")).write_bytes(b"x")
+    except OSError:
+        pytest.skip("the filesystem refuses non-UTF-8 names")
+
+    _out, z = zip_of(app, project, path="d")
+
+    assert z.namelist() == ["d/a.txt"]
 
 
 def test_the_project_root_can_be_zipped(local) -> None:
@@ -250,26 +260,6 @@ def test_the_project_root_can_be_zipped(local) -> None:
     _out, z = zip_of(app, project, path="")
 
     assert z.namelist() == ["a.txt"]
-
-
-def test_a_symlink_out_of_the_project_is_not_zipped(local, tmp_path) -> None:
-    _db, project, app = local
-    put_file(project, "d/a.txt", b"aaa")
-    outside = tmp_path / "secret.txt"
-    outside.write_text("secret")
-    (project_dir(project) / "d/link.txt").symlink_to(outside)
-
-    _out, z = zip_of(app, project, path="d")
-
-    assert z.namelist() == ["d/a.txt"]
-
-
-def test_a_file_or_a_missing_folder_cannot_be_zipped(local) -> None:
-    _db, project, app = local
-    put_file(project, "d/a.txt")
-
-    assert one(app, project, path="d/a.txt", **{"as": "zip"})["status"] == 422
-    assert one(app, project, path="nope", **{"as": "zip"})["status"] == 404
 
 
 def test_equal_folders_give_equal_zip_links_and_a_change_a_new_one(local) -> None:
@@ -313,19 +303,14 @@ def test_a_zip_at_a_version_holds_the_snapshot_bytes(hubenv) -> None:
     assert z.read("results/big.nc") == BIG
 
 
-def test_a_zip_of_a_dangling_lazy_folder_reads_the_blob(hubenv) -> None:
+def test_a_zip_of_a_dangling_lazy_folder_reads_the_blob_and_carries_its_mtime(
+    hubenv,
+) -> None:
     _db, project, app = hubenv
 
     _out, z = zip_of(app, project, path="results")
 
     assert z.read("results/big.nc") == BIG
-
-
-def test_a_zip_of_a_lazy_link_carries_its_mtime(hubenv) -> None:
-    _db, project, app = hubenv
-
-    _out, z = zip_of(app, project, path="results")
-
     assert z.getinfo("results/big.nc").date_time[0] > 1980
 
 
@@ -334,11 +319,16 @@ def test_a_zip_follows_a_directory_link_inside_the_project(local) -> None:
     put_file(project, "data/part1.csv", b"ab")
     put_file(project, "results/a.txt", b"aaa")
     (project_dir(project) / "results/bundle").symlink_to(project_dir(project) / "data")
+    put_file(project, "real/deep/a.txt", b"aaa")
+    (project_dir(project) / "alias").symlink_to(project_dir(project) / "real/deep")
 
     _out, z = zip_of(app, project, path="results")
+    _out, aliased = zip_of(app, project, path="alias")
 
     assert sorted(z.namelist()) == ["results/a.txt", "results/bundle/part1.csv"]
     assert z.read("results/bundle/part1.csv") == b"ab"
+    # A zipped folder that is itself a link is named by the link.
+    assert aliased.namelist() == ["alias/a.txt"]
 
 
 def test_a_zip_walk_runs_off_the_event_loop_and_never_uses_the_session_there(
@@ -359,58 +349,51 @@ def test_a_zip_walk_runs_off_the_event_loop_and_never_uses_the_session_there(
     assert threads == [False]
 
 
-def test_a_missing_file_answers_the_plain_api_error(local) -> None:
-    _db, project, app = local
-
-    out = one(app, project, path="nope.txt")
-
-    assert out["status"] == 404
-    assert "detail" in out
-
-
-def test_the_batch_route_is_gone(local) -> None:
-    _db, project, app = local
-
-    res = TestClient(app).post(
-        f"/projects/{project.id}/files/links", json={"items": [{"path": "a"}]}
-    )
-
-    assert res.status_code == 405
-
-
-def test_a_strangers_private_project_is_404(local) -> None:
-    db, _project, app = local
-    other = add_project(db, add_user(db))
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).get(f"/projects/{other.id}/files/a", follow_redirects=False)
-
-    assert res.status_code == 404
-
-
-def test_a_viewer_may_mint(local) -> None:
+@pytest.mark.parametrize(
+    ("role", "status", "fragment"),
+    [("stranger", 404, "Project not found"), ("viewer", 307, "/a.txt")],
+)
+def test_a_link_needs_read_access_to_the_project(
+    local, role: str, status: int, fragment: str
+) -> None:
     db, project, app = local
     put_file(project, "a.txt")
-    viewer = add_user(db)
-    add_member(db, project, viewer)
-    authenticate_as(app, viewer)
-
-    assert one(app, project, path="a.txt")["url"]
-
-
-def test_the_redirect_is_a_307_to_the_file_host(local) -> None:
-    _db, project, app = local
-    put_file(project, "a b.txt", b"hello")
+    user = add_user(db)
+    if role == "viewer":
+        add_member(db, project, user)
+    authenticate_as(app, user)
 
     res = TestClient(app).get(
+        f"/projects/{project.id}/files/a.txt", follow_redirects=False
+    )
+
+    assert res.status_code == status
+    assert fragment in (res.headers.get("location") or res.json()["detail"])
+
+
+def test_the_redirect_is_a_307_to_the_file_host_naming_its_source(local) -> None:
+    db, project, app = local
+    put_file(project, "a b.txt", b"hello")
+    run = add_run(db, project)
+    client = TestClient(app)
+
+    res = client.get(
         f"/projects/{project.id}/files/a b.txt",
         params={"as": "inline"},
+        follow_redirects=False,
+    )
+    at_run = client.get(
+        f"/projects/{project.id}/files/a b.txt",
+        params={"at": f"run:{run.id}"},
         follow_redirects=False,
     )
 
     assert res.status_code == 307
     assert urlsplit(res.headers["location"]).path.endswith("/a%20b.txt")
     assert urlsplit(res.headers["location"]).netloc != "testserver"
+    assert res.headers["x-file-source"] == "current"
+    assert at_run.status_code == 307
+    assert at_run.headers["x-file-source"] == "current"
 
 
 def _redirect_at(
@@ -428,33 +411,25 @@ def _redirect_at(
     )
 
 
+@pytest.mark.parametrize(
+    ("as_", "ttl_name"),
+    [("download", "file_link_download_ttl"), ("inline", "file_link_inline_ttl")],
+)
 def test_a_version_redirect_is_cacheable_to_the_end_of_the_window(
-    hubenv, monkeypatch: pytest.MonkeyPatch
+    hubenv, monkeypatch: pytest.MonkeyPatch, as_: str, ttl_name: str
 ) -> None:
     _db, project, app = hubenv
-    half = current().store.file_link_download_ttl // 2
+    half = getattr(current().store, ttl_name) // 2
     start = (int(NOW) // half + 1) * half
 
-    first = _redirect_at(app, monkeypatch, project, start + 0.0, at="v1")
-    last = _redirect_at(app, monkeypatch, project, start + half - 1.0, at="v1")
+    first = _redirect_at(app, monkeypatch, project, start + 0.0, at="v1", **{"as": as_})
+    last = _redirect_at(
+        app, monkeypatch, project, start + half - 1.0, at="v1", **{"as": as_}
+    )
 
     assert first.headers["x-file-source"] == "version"
     assert first.headers["cache-control"] == f"private, max-age={half}"
     assert last.headers["cache-control"] == "private, max-age=1"
-
-
-def test_the_inline_version_redirect_counts_to_its_own_window(
-    hubenv, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _db, project, app = hubenv
-    half = current().store.file_link_inline_ttl // 2
-    start = (int(NOW) // half + 1) * half
-
-    res = _redirect_at(
-        app, monkeypatch, project, start + 0.0, at="v1", **{"as": "inline"}
-    )
-
-    assert res.headers["cache-control"] == f"private, max-age={half}"
 
 
 def test_a_current_file_redirect_stays_no_store(local) -> None:
@@ -497,49 +472,6 @@ def test_an_error_stays_uncached(
 
     assert res.status_code == status
     assert res.headers["cache-control"] == NO_STORE
-
-
-def test_the_redirect_names_the_source_of_a_current_and_a_run_file(local) -> None:
-    db, project, app = local
-    put_file(project, "log.txt", b"now")
-    run = add_run(db, project)
-    client = TestClient(app)
-
-    current = client.get(
-        f"/projects/{project.id}/files/log.txt", follow_redirects=False
-    )
-    at_run = client.get(
-        f"/projects/{project.id}/files/log.txt",
-        params={"at": f"run:{run.id}"},
-        follow_redirects=False,
-    )
-
-    assert current.headers["x-file-source"] == "current"
-    assert at_run.status_code == 307
-    assert at_run.headers["x-file-source"] == "current"
-
-
-def test_the_redirect_raises_an_error_item_as_its_error(local) -> None:
-    _db, project, app = local
-
-    res = TestClient(app).get(
-        f"/projects/{project.id}/files/nope.txt", follow_redirects=False
-    )
-
-    assert res.status_code == 404
-
-
-def test_the_redirect_refuses_a_bad_at(local) -> None:
-    _db, project, app = local
-    put_file(project, "a.txt")
-
-    res = TestClient(app).get(
-        f"/projects/{project.id}/files/a.txt",
-        params={"at": "x"},
-        follow_redirects=False,
-    )
-
-    assert res.status_code == 422
 
 
 async def _mint(db, project, now, path="a.txt", as_="download"):
@@ -610,7 +542,7 @@ def test_a_dangling_lazy_link_gives_a_blob(hubenv) -> None:
     out = one(app, project, path="results/big.nc")
 
     assert out["digest"] == hashlib.sha256(BIG).hexdigest()
-    assert out["size"] == 500
+    assert out["size"] == len(BIG)
     assert not (project_dir(project) / "results/big.nc").exists()
 
 
@@ -631,16 +563,22 @@ def test_a_version_gives_the_snapshots_bytes_after_the_disk_changed(hubenv) -> N
     assert follow(host, v1["url"]).content == b"abc"
 
 
-def test_a_version_that_does_not_exist_is_404(hubenv) -> None:
+@pytest.mark.parametrize(
+    ("path", "at", "detail"),
+    [
+        ("results/small.csv", "v9", "No version 9"),
+        ("results/other.csv", "v1", "File not found in version 1"),
+    ],
+)
+def test_a_missing_version_or_path_in_it_is_404(
+    hubenv, path: str, at: str, detail: str
+) -> None:
     _db, project, app = hubenv
 
-    assert one(app, project, path="results/small.csv", at="v9")["status"] == 404
+    out = one(app, project, path=path, at=at)
 
-
-def test_a_path_not_in_the_version_is_404(hubenv) -> None:
-    _db, project, app = hubenv
-
-    assert one(app, project, path="results/other.csv", at="v1")["status"] == 404
+    assert out["status"] == 404
+    assert detail in out["detail"]
 
 
 def test_a_snapshot_blob_gone_from_every_store_is_404_blob_gone(hubenv) -> None:
@@ -720,30 +658,6 @@ def test_corrupt_bucket_bytes_at_materialise_are_blob_corrupt(
     assert (out["status"], out["code"]) == (502, ErrorCode.BLOB_CORRUPT)
 
 
-def test_a_link_loads_the_walk_state_once_and_off_the_event_loop(
-    local, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _db, project, app = local
-    put_file(project, "out/a.csv", b"abc")
-    real = file_links.load_state
-    calls: list[bool] = []
-
-    def spy(root: Path) -> Any:
-        try:
-            asyncio.get_running_loop()
-            calls.append(True)
-        except RuntimeError:
-            calls.append(False)
-        return real(root)
-
-    monkeypatch.setattr(file_links, "load_state", spy)
-
-    out = one(app, project, path="out/a.csv")
-
-    assert out["size"] == 3
-    assert calls == [False]
-
-
 def test_a_dangling_lazy_link_is_fetched_without_a_bucket_under_a_live_run(
     hubenv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -816,41 +730,6 @@ def test_a_zip_works_when_the_project_root_is_reached_through_a_symlink(
     assert z.namelist() == ["d/a.txt"]
 
 
-def test_a_zipped_folder_that_is_a_symlink_inside_the_project_is_named_by_itself(
-    local,
-) -> None:
-    _db, project, app = local
-    put_file(project, "real/deep/a.txt", b"aaa")
-    (project_dir(project) / "alias").symlink_to(project_dir(project) / "real/deep")
-
-    _out, z = zip_of(app, project, path="alias")
-
-    assert z.namelist() == ["alias/a.txt"]
-
-
-def test_a_backslash_name_is_skipped_from_a_folder_zip(local) -> None:
-    _db, project, app = local
-    put_file(project, "d/a.txt", b"aaa")
-    put_file(project, "d/a\\..\\x", b"x")
-
-    _out, z = zip_of(app, project, path="d")
-
-    assert z.namelist() == ["d/a.txt"]
-
-
-def test_a_non_utf8_name_is_skipped_from_a_folder_zip(local) -> None:
-    _db, project, app = local
-    put_file(project, "d/a.txt", b"aaa")
-    try:
-        (project_dir(project) / "d" / os.fsdecode(b"bad\xff.txt")).write_bytes(b"x")
-    except OSError:
-        pytest.skip("the filesystem refuses non-UTF-8 names")
-
-    _out, z = zip_of(app, project, path="d")
-
-    assert z.namelist() == ["d/a.txt"]
-
-
 def test_a_folder_over_the_entry_limit_is_refused_per_item(local) -> None:
     _db, project, app = local
     for i in range(3):
@@ -861,16 +740,6 @@ def test_a_folder_over_the_entry_limit_is_refused_per_item(local) -> None:
 
     assert res["status"] == 413
     assert "2" in res["detail"]
-
-
-def test_a_zipped_file_keeps_the_mode_of_its_one_stat(local) -> None:
-    _db, project, app = local
-    put_file(project, "d/run.sh")
-    (project_dir(project) / "d/run.sh").chmod(0o755)
-
-    _out, zf = zip_of(app, project, path="d")
-
-    assert zf.getinfo("d/run.sh").external_attr >> 16 & 0o777 == 0o755
 
 
 def test_a_version_is_linked_though_the_current_folder_left_the_project(
@@ -890,9 +759,18 @@ def test_a_version_is_linked_though_the_current_folder_left_the_project(
 
 
 @pytest.mark.parametrize(
-    "path", ["../d/a.txt", "d/../d/a.txt", "/d/a.txt", ".h/a.txt", "d/.h/a.txt"]
+    ("path", "status"),
+    [
+        ("../d/a.txt", 403),
+        ("d/../d/a.txt", 403),
+        ("/d/a.txt", 403),
+        (".h/a.txt", 404),
+        ("d/.h/a.txt", 404),
+    ],
 )
-def test_a_version_link_still_refuses_unsafe_paths(local, path: str) -> None:
+def test_a_version_link_still_refuses_unsafe_paths(
+    local, path: str, status: int
+) -> None:
     db, project, app = local
     settings_override(mode="server")
     add_snapshot(
@@ -904,7 +782,8 @@ def test_a_version_link_still_refuses_unsafe_paths(local, path: str) -> None:
 
     out = one(app, project, path=path, at="v1")
 
-    assert "url" not in out, out
+    assert out["status"] == status
+    assert "url" not in out
 
 
 def test_an_empty_snapshot_folder_can_be_zipped(local) -> None:

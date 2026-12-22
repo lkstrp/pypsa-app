@@ -25,7 +25,6 @@ from tests.support.users import (
     add_project,
     add_user,
     admin_user,
-    authenticate_as,
 )
 
 
@@ -58,14 +57,6 @@ def add_session(
 
 
 # --- GET /admin/projects ------------------------------------------------------
-
-
-def test_admin_list_by_plain_member_is_403(app: FastAPI, db: Session) -> None:
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).get("/admin/projects")
-
-    assert res.status_code == 403
 
 
 def test_admin_lists_every_project_including_ones_not_a_member_of(

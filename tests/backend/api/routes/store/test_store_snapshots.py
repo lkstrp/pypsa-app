@@ -3,19 +3,17 @@
 import hashlib
 import json
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 import boto3
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from moto import mock_aws
+from httpx import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.api.routes.store import router as store_router
-from pypsa_app.backend.bucket import client as bucket_client
 from pypsa_app.backend.bucket.client import Bucket, BucketUnavailableError
 from pypsa_app.backend.models import (
     Project,
@@ -34,41 +32,9 @@ from pypsa_app.backend.schemas.store import (
 from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import commit_proposal
+from tests.backend.api.routes.store.helpers import NAME
 from tests.support.hubstore import pending
 from tests.support.users import add_member, add_user, authenticate_as
-
-NAME = "store"
-
-
-@pytest.fixture
-def routers() -> tuple[tuple[APIRouter, str], ...]:
-    return ((store_router, "/store"),)
-
-
-@pytest.fixture
-def db(engine_db: Session) -> Session:
-    return engine_db
-
-
-@pytest.fixture
-def bkt() -> Iterator[Bucket]:
-    with mock_aws():
-        boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=NAME)
-        b = Bucket(
-            endpoint=None,
-            name=NAME,
-            access_key_id="k",
-            secret_access_key="s",
-            region="us-east-1",
-            presign_seconds=600,
-        )
-        bucket_client.install(b)
-        yield b
-
-
-@pytest.fixture
-def client(app: FastAPI, bkt: Bucket) -> TestClient:
-    return TestClient(app, follow_redirects=False)
 
 
 @pytest.fixture
@@ -192,29 +158,6 @@ def test_first_publish_creates_version_one_rows_and_index(
     assert sorted(f["path"] for f in current["files"]) == ["a.txt", "d/b.txt"]
 
 
-def test_second_writer_of_the_same_version_gets_409(
-    client: TestClient, project: Project, editor: dict[str, str]
-) -> None:
-    first = client.post(
-        _url(project), json=_body(1, [_entry("a", b"a")]), headers=editor
-    )
-    second = client.post(
-        _url(project), json=_body(1, [_entry("b", b"b")]), headers=editor
-    )
-
-    assert first.status_code == 200
-    assert second.status_code == 409
-    assert second.json()["code"] == "snapshot_conflict"
-
-
-def test_a_version_ahead_of_current_is_409(
-    client: TestClient, project: Project, editor: dict[str, str]
-) -> None:
-    res = client.post(_url(project), json=_body(3, [_entry("a", b"a")]), headers=editor)
-
-    assert res.status_code == 409
-
-
 def test_identical_republish_is_not_written(
     client: TestClient, project: Project, editor: dict[str, str]
 ) -> None:
@@ -241,105 +184,7 @@ def test_identical_republish_is_not_written(
     assert client.get(_url(project, "/2"), headers=editor).status_code == 404
 
 
-def test_a_missing_blob_is_422_naming_the_path(
-    client: TestClient, project: Project, editor: dict[str, str]
-) -> None:
-    ghost = {"path": "gone.txt", "hash": "b" * 64, "size": 3, "mtime_ns": 1, "mode": 1}
-
-    res = client.post(_url(project), json=_body(1, [ghost]), headers=editor)
-
-    assert res.status_code == 422
-    assert "gone.txt" in res.text
-
-
-def test_more_rows_than_the_cap_is_422_naming_the_limit(
-    client: TestClient,
-    project: Project,
-    editor: dict[str, str],
-    cap_files: Callable[[int], None],
-) -> None:
-    cap_files(2)
-    files = [_entry(f"f{i}.txt", b"same") for i in range(3)]
-
-    res = client.post(_url(project), json=_body(1, files), headers=editor)
-
-    assert res.status_code == 422
-    assert "2" in res.text
-
-    mixed = _with_entries(_body(1, [files[0]]), [_dir("d1"), _dir("d2")])
-    assert client.post(_url(project), json=mixed, headers=editor).status_code == 422
-
-
-@pytest.mark.parametrize(
-    "path", ["/abs", "../up", "a/../b", ".git/config", ".pixi/x", ".snakemake/conda/e"]
-)
-def test_bad_or_excluded_paths_are_422(
-    client: TestClient, project: Project, editor: dict[str, str], path: str
-) -> None:
-    res = client.post(
-        _url(project), json=_body(1, [_entry(path, b"a")]), headers=editor
-    )
-
-    assert res.status_code == 422
-
-
-def test_a_run_token_for_another_project_is_403(
-    client: TestClient, db: Session, project: Project
-) -> None:
-    other = Project(name="other", workflow_sha="sha1")
-    db.add(other)
-    db.commit()
-
-    res = client.post(
-        _url(project), json=_body(1, [_entry("a", b"a")]), headers=_token(db, other)[0]
-    )
-
-    assert res.status_code == 403
-
-
-@pytest.mark.parametrize("state", ["running", "grace"])
-def test_a_run_token_cannot_direct_publish(
-    client: TestClient, db: Session, project: Project, state: str
-) -> None:
-    now = utcnow()
-    if state == "grace":
-        auth, _ = _token(
-            db,
-            project,
-            status=RunStatus.COMPLETED,
-            published=True,
-            created_at=now - timedelta(minutes=5),
-            completed_at=now - timedelta(seconds=60),
-        )
-    else:
-        auth, _ = _token(db, project)
-
-    res = client.post(
-        _url(project), json=_body(1, [_entry("a", b"a")], cause="upload"), headers=auth
-    )
-
-    assert res.status_code == 403
-    db.expire_all()
-    assert db.get(Project, project.id).snapshot_version is None
-
-
-def test_a_viewer_reads_but_cannot_publish(
-    client: TestClient,
-    app: FastAPI,
-    db: Session,
-    project: Project,
-    editor: dict[str, str],
-) -> None:
-    client.post(_url(project), json=_body(1, [_entry("a", b"a")]), headers=editor)
-    viewer = add_user(db)
-    add_member(db, project, viewer, ProjectRole.VIEWER)
-    authenticate_as(app, viewer)
-
-    read = client.get(_url(project, "/1"))
-    write = client.post(_url(project), json=_body(2, [_entry("b", b"b")]))
-
-    assert read.status_code == 200
-    assert write.status_code == 403
+GHOST = "c" * 64
 
 
 def test_an_editor_session_publishes(
@@ -359,35 +204,6 @@ def test_an_editor_session_publishes(
     }
 
 
-@pytest.mark.parametrize("kind", ["publish", "proposal"])
-def test_an_editor_session_cannot_name_a_run(
-    client: TestClient,
-    db: Session,
-    project: Project,
-    editor: dict[str, str],
-    kind: str,
-) -> None:
-    run = Run(
-        id=uuid.uuid4(), project_id=project.id, workflow="wf", status=RunStatus.RUNNING
-    )
-    run.published = False
-    db.add(run)
-    db.commit()
-    files = [_entry("a", b"a")]
-    body = (
-        _proposal(0, run.id, files)
-        if kind == "proposal"
-        else _body(1, files, run_id=str(run.id))
-    )
-
-    res = client.post(_url(project), json=body, headers=editor)
-
-    assert res.status_code == 403
-    db.expire_all()
-    assert db.get(Run, run.id).published is False
-    assert db.get(Project, project.id).snapshot_version in (None, 0)
-
-
 def test_an_editor_session_uploads_with_a_body_project(
     client: TestClient, app: FastAPI, db: Session, project: Project
 ) -> None:
@@ -400,10 +216,8 @@ def test_an_editor_session_uploads_with_a_body_project(
         "/store/uploads",
         json={"hash": digest, "size": 1, "project_id": str(project.id)},
     )
-    bare = client.post("/store/uploads", json={"hash": digest, "size": 1})
 
     assert ok.json()["state"] == "single"
-    assert bare.status_code == 422
 
 
 def test_a_snapshot_blob_is_downloadable_through_objects(
@@ -432,20 +246,6 @@ def test_a_snapshot_bundle_is_downloadable_through_objects(
     assert res.status_code == 307
 
 
-def test_a_missing_bundle_is_422_naming_the_bundle(
-    client: TestClient, project: Project, editor: dict[str, str]
-) -> None:
-    entry = _entry("a", b"payload")
-    ghost = "c" * 64
-
-    res = client.post(
-        _url(project), json=_body(1, [entry], bundle_hash=ghost), headers=editor
-    )
-
-    assert res.status_code == 422
-    assert ghost in res.text
-
-
 def test_an_unreachable_bucket_during_blob_checks_is_503(
     client: TestClient,
     project: Project,
@@ -463,6 +263,7 @@ def test_an_unreachable_bucket_during_blob_checks_is_503(
     res = client.post(_url(project), json=_body(1, [entry]), headers=editor)
 
     assert res.status_code == 503
+    assert "the store is unavailable" in res.json()["detail"]
 
 
 def _run_auth(db: Session, project: Project) -> tuple[dict[str, str], uuid.UUID]:
@@ -584,17 +385,6 @@ def test_a_deletion_of_an_untouched_path_is_dropped(
     assert set(_paths(client, project, auth)) == {"a", "c"}
 
 
-def test_a_proposal_with_a_missing_blob_is_422(
-    client: TestClient, db: Session, project: Project
-) -> None:
-    auth, run_id = _run_auth(db, project)
-    ghost = {"path": "g", "hash": "c" * 64, "size": 3, "mtime_ns": 1, "mode": 420}
-
-    res = client.post(_url(project), json=_proposal(0, run_id, [ghost]), headers=auth)
-
-    assert res.status_code == 422
-
-
 def test_a_replay_answers_not_written(
     client: TestClient, db: Session, project: Project
 ) -> None:
@@ -628,64 +418,6 @@ def test_a_noop_proposal_flips_published_without_a_version(
     db.expire_all()
     assert db.get(Run, run_id).published is True
     assert client.get(_url(project, "/2"), headers=auth).status_code == 404
-
-
-def test_a_base_ahead_of_current_is_422(
-    client: TestClient, db: Session, project: Project
-) -> None:
-    auth, run_id = _run_auth(db, project)
-
-    res = client.post(_url(project), json=_proposal(4, run_id, []), headers=auth)
-
-    assert res.status_code == 422
-
-
-def test_a_token_of_another_run_is_403(
-    client: TestClient, db: Session, project: Project
-) -> None:
-    auth, _ = _run_auth(db, project)
-
-    res = client.post(_url(project), json=_proposal(0, uuid.uuid4(), []), headers=auth)
-
-    assert res.status_code == 403
-
-
-def test_both_version_and_base_version_is_422(
-    client: TestClient, project: Project, auth: dict[str, str]
-) -> None:
-    res = client.post(
-        _url(project), json={**_body(1, []), "base_version": 0}, headers=auth
-    )
-
-    assert res.status_code == 422
-
-
-@pytest.mark.parametrize("version", ["99999999999999999999", str(2**31), "-1", "0"])
-def test_an_out_of_range_version_read_is_422(
-    app: FastAPI,
-    bkt: Bucket,
-    project: Project,
-    editor: dict[str, str],
-    version: str,
-) -> None:
-    client = TestClient(app, raise_server_exceptions=False)
-
-    res = client.get(_url(project, f"/{version}"), headers=editor)
-
-    assert res.status_code == 422
-
-
-@pytest.mark.parametrize("field", ["version", "base_version"])
-def test_an_oversized_publish_version_is_422(
-    app: FastAPI, bkt: Bucket, project: Project, editor: dict[str, str], field: str
-) -> None:
-    client = TestClient(app, raise_server_exceptions=False)
-    body = _body(1, [])
-    del body["version"]
-
-    res = client.post(_url(project), json={**body, field: 2**70}, headers=editor)
-
-    assert res.status_code == 422
 
 
 def test_a_proposal_does_not_flag_a_run_of_another_project(
@@ -784,47 +516,6 @@ def test_an_older_pending_run_lands_after_a_newer_one(
         "merged": True,
         "conflicts": [],
     }
-
-
-def test_a_published_run_inside_its_grace_is_403(
-    client: TestClient, db: Session, project: Project
-) -> None:
-    now = utcnow()
-    auth, run_id = _token(
-        db,
-        project,
-        status=RunStatus.COMPLETED,
-        published=True,
-        created_at=now - timedelta(minutes=5),
-        completed_at=now - timedelta(seconds=60),
-    )
-
-    res = client.post(
-        _url(project), json=_proposal(0, run_id, [_entry("a", b"a")]), headers=auth
-    )
-
-    assert res.status_code == 403
-    assert REFUSED in res.json()["detail"]
-
-
-def test_a_run_with_nothing_to_publish_inside_its_grace_is_403(
-    client: TestClient, db: Session, project: Project
-) -> None:
-    now = utcnow()
-    auth, run_id = _token(
-        db,
-        project,
-        status=RunStatus.FAILED,
-        published=None,
-        created_at=now - timedelta(minutes=5),
-        completed_at=now - timedelta(seconds=60),
-    )
-
-    res = client.post(
-        _url(project), json=_proposal(0, run_id, [_entry("a", b"a")]), headers=auth
-    )
-
-    assert res.status_code == 403
 
 
 def test_a_replay_from_a_published_run_answers_not_written(
@@ -1104,31 +795,6 @@ def test_a_run_folder_below_a_hub_file_drops_the_file(
     assert [e["path"] for e in current["entries"]] == ["d/x"]
 
 
-@pytest.mark.parametrize(
-    "target",
-    [
-        "/etc/hosts",
-        "../x",
-        "../../x",
-        ".git",
-        ".",
-        "a\\b",
-        "x/..",
-        "x/../a",
-        "a/./../a",
-        ".snakemake/conda",
-    ],
-)
-def test_a_bad_link_target_is_422(
-    client: TestClient, project: Project, editor: dict[str, str], target: str
-) -> None:
-    body = _with_entries(_body(1, [_entry("a", b"a")]), [_link("l", target)])
-
-    res = client.post(_url(project), json=body, headers=editor)
-
-    assert res.status_code == 422
-
-
 def test_a_link_to_a_folder_holding_an_excluded_path_is_published(
     client: TestClient, project: Project, editor: dict[str, str]
 ) -> None:
@@ -1136,66 +802,6 @@ def test_a_link_to_a_folder_holding_an_excluded_path_is_published(
     body = _with_entries(_body(1, files), [_link("engine", ".snakemake")])
 
     assert client.post(_url(project), json=body, headers=editor).status_code == 200
-
-
-def test_an_escaping_link_below_a_folder_is_422(
-    client: TestClient, project: Project, editor: dict[str, str]
-) -> None:
-    body = _with_entries(_body(1, [_entry("a", b"a")]), [_link("d/l", "../../a")])
-
-    assert client.post(_url(project), json=body, headers=editor).status_code == 422
-
-
-def test_a_row_beneath_a_link_or_file_is_422_on_a_direct_publish(
-    client: TestClient, project: Project, editor: dict[str, str]
-) -> None:
-    safe = _entry("safe/a", b"a")
-    for files, entries in (
-        ([safe], [_link("x", "safe"), _dir("x/y")]),
-        ([safe, _entry("x/f", b"f")], [_link("x", "safe")]),
-        ([safe, _entry("x", b"x")], [_dir("x/y")]),
-    ):
-        body = _with_entries(_body(1, files), entries)
-        assert client.post(_url(project), json=body, headers=editor).status_code == 422
-
-
-def test_a_row_beneath_a_link_is_422_on_a_current_base_proposal(
-    client: TestClient, db: Session, project: Project, editor: dict[str, str]
-) -> None:
-    auth, run_id = _run_auth(db, project)
-    a = _entry("safe/a", b"a")
-    _seed(client, project, editor, [a])
-    proposal = _with_entries(
-        _proposal(1, run_id, [a, _entry("x/f", b"f")]), [_link("x", "safe")]
-    )
-
-    assert client.post(_url(project), json=proposal, headers=auth).status_code == 422
-
-
-def test_a_link_without_target_or_a_dir_with_one_is_422(
-    client: TestClient, project: Project, editor: dict[str, str]
-) -> None:
-    files = [_entry("a", b"a")]
-    no_target = {"path": "l", "kind": "link"}
-    dir_target = {"path": "d", "kind": "dir", "target": "a"}
-
-    for bad in (no_target, dir_target):
-        res = client.post(
-            _url(project), json=_with_entries(_body(1, files), [bad]), headers=editor
-        )
-        assert res.status_code == 422
-
-
-def test_an_entry_path_clashing_with_a_file_or_an_excluded_path_is_422(
-    client: TestClient, project: Project, editor: dict[str, str]
-) -> None:
-    files = [_entry("a", b"a")]
-
-    for bad in (_dir("a"), _dir(".git/x"), _dir("/abs"), _link(".pypsa-app", "a")):
-        res = client.post(
-            _url(project), json=_with_entries(_body(1, files), [bad]), headers=editor
-        )
-        assert res.status_code == 422
 
 
 def test_a_proposal_adding_only_an_empty_dir_is_written(
@@ -1224,14 +830,6 @@ def test_a_version_without_entries_reads_back_empty(
     current = client.get(_url(project, "/current"), headers=editor).json()
 
     assert current["entries"] == []
-
-
-def test_an_empty_link_target_is_422(
-    client: TestClient, project: Project, editor: dict[str, str]
-) -> None:
-    body = _with_entries(_body(1, [_entry("d/a", b"a")]), [_link("d/l", "")])
-
-    assert client.post(_url(project), json=body, headers=editor).status_code == 422
 
 
 def _dir_row(path: str) -> SnapshotEntry:
@@ -1420,28 +1018,6 @@ def test_repro_merged_proposal_exceeds_the_file_cap(
         )
 
 
-def test_repro_a_merged_proposal_over_the_cap_is_refused(
-    client: TestClient,
-    db: Session,
-    project: Project,
-    editor: dict[str, str],
-    cap_files: Callable[[int], None],
-) -> None:
-    cap_files(2)
-    auth, run_id = _run_auth(db, project)
-    a = _entry("a", b"a")
-    _seed(client, project, editor, [a])
-    client.post(_url(project), json=_body(2, [a, _entry("h", b"h")]), headers=editor)
-
-    res = client.post(
-        _url(project),
-        json=_proposal(1, run_id, [a, _entry("n", b"n")]),
-        headers=auth,
-    )
-
-    assert res.status_code == 422, (res.status_code, _paths(client, project, auth))
-
-
 def test_repro_a_replay_of_a_committed_oversized_snapshot_is_acknowledged(
     client: TestClient,
     project: Project,
@@ -1609,40 +1185,6 @@ def test_a_held_path_keeps_the_hubs_concurrent_change(
     assert _current_rows(client, project, auth)["latest"]["target"] == "b"
 
 
-def test_an_invalid_held_path_is_a_422(
-    client: TestClient, db: Session, project: Project, editor: dict[str, str]
-) -> None:
-    auth, run_id = _run_auth(db, project)
-
-    res = client.post(
-        _url(project),
-        json={**_proposal(0, run_id, []), "held": ["../x"]},
-        headers=auth,
-    )
-
-    assert res.status_code == 422
-
-
-def test_a_held_row_the_merge_drops_exempts_no_blob(
-    client: TestClient, db: Session, project: Project, editor: dict[str, str]
-) -> None:
-    auth, run_id = _run_auth(db, project)
-    a, h = _entry("a", b"a"), _entry("h", b"gone")
-    client.post(_url(project), json=_body(1, [a, h]), headers=editor)
-    client.post(_url(project), json=_body(2, [a]), headers=editor)
-    boto3.client("s3", region_name="us-east-1").delete_object(
-        Bucket=NAME, Key=f"objects/{h['hash']}"
-    )
-
-    res = client.post(
-        _url(project),
-        json={**_proposal(1, run_id, [a, {**h, "path": "n"}]), "held": ["h"]},
-        headers=auth,
-    )
-
-    assert res.status_code == 422, res.json()
-
-
 def test_repro_a_link_beneath_an_ancestor_link_to_a_missing_path_is_dropped() -> None:
     f = SnapshotFile(path="d/f", hash="0" * 64, size=1, mtime_ns=1, mode=420)
     merged: dict[str, snapshots._Row] = {
@@ -1706,3 +1248,447 @@ def test_a_held_subtree_wins_over_a_proposed_file_above_it_on_a_stale_proposal(
 
     assert res.status_code == 200
     assert set(_current_rows(client, project, auth)) == {"a", "b", "d/empty"}
+
+
+def test_a_viewer_reads_a_version(
+    client: TestClient,
+    app: FastAPI,
+    db: Session,
+    project: Project,
+    editor: dict[str, str],
+) -> None:
+    client.post(_url(project), json=_body(1, [_entry("a", b"a")]), headers=editor)
+    viewer = add_user(db)
+    add_member(db, project, viewer, ProjectRole.VIEWER)
+    authenticate_as(app, viewer)
+
+    assert client.get(_url(project, "/1")).status_code == 200
+
+
+class Env:
+    """One project, an editor session, and the requests the error tables send."""
+
+    def __init__(
+        self,
+        client: TestClient,
+        app: FastAPI,
+        db: Session,
+        project: Project,
+        editor: dict[str, str],
+        cap_files: Callable[[int], None],
+    ) -> None:
+        self.client, self.app, self.db, self.project = client, app, db, project
+        self.editor, self.set_cap = editor, cap_files
+        self.version = 0
+        self.runs: dict[uuid.UUID, bool | None] = {}
+
+    def cap(self, limit: int) -> "Env":
+        self.set_cap(limit)
+        return self
+
+    def post(self, body: dict, auth: dict[str, str] | None = None) -> Response:
+        headers = self.editor if auth is None else auth
+        res = self.client.post(_url(self.project), json=body, headers=headers)
+        if res.status_code == 200:
+            self.version = max(self.version, res.json()["version"])
+        return res
+
+    def get(self, tail: str) -> Response:
+        return self.client.get(_url(self.project, tail), headers=self.editor)
+
+    def seed(self, files: list[dict[str, object]]) -> "Env":
+        assert self.post(_body(1, files)).json()["written"] is True
+        return self
+
+    def run(self, **kw: object) -> tuple[dict[str, str], uuid.UUID]:
+        kw.setdefault("published", False)
+        auth, run_id = _token(self.db, self.project, **kw)
+        self.runs[run_id] = kw["published"]
+        return auth, run_id
+
+    def propose(
+        self, base: int, files: list[dict[str, object]], **kw: object
+    ) -> Response:
+        auth, run_id = self.run()
+        return self.post(_proposal(base, run_id, files, **kw), auth)
+
+    def assert_unwritten(self) -> None:
+        self.db.expire_all()
+        project = self.db.get(Project, self.project.id)
+        assert (project.snapshot_version or 0) == self.version
+        for run_id, published in self.runs.items():
+            assert self.db.get(Run, run_id).published is published
+
+
+@pytest.fixture
+def env(
+    client: TestClient,
+    app: FastAPI,
+    db: Session,
+    project: Project,
+    editor: dict[str, str],
+    cap_files: Callable[[int], None],
+) -> Env:
+    return Env(client, app, db, project, editor, cap_files)
+
+
+def _grace(status: RunStatus, *, published: bool | None) -> dict[str, object]:
+    now = utcnow()
+    return {
+        "status": status,
+        "published": published,
+        "created_at": now - timedelta(minutes=5),
+        "completed_at": now - timedelta(seconds=60),
+    }
+
+
+GHOST_ROW = {"path": "g", "hash": GHOST, "size": 3, "mtime_ns": 1, "mode": 420}
+SAFE = "safe/a"
+
+
+def _merged_over_the_cap(e: Env) -> Response:
+    a = _entry("a", b"a")
+    e.cap(2).seed([a])
+    e.post(_body(2, [a, _entry("h", b"h")]))
+    return e.propose(1, [a, _entry("n", b"n")])
+
+
+def _held_row_the_merge_drops(e: Env) -> Response:
+    a, h = _entry("a", b"a"), _entry("h", b"gone")
+    e.post(_body(1, [a, h]))
+    e.post(_body(2, [a]))
+    boto3.client("s3", region_name="us-east-1").delete_object(
+        Bucket=NAME, Key=f"objects/{h['hash']}"
+    )
+    return e.propose(1, [a, {**h, "path": "n"}], held=["h"])
+
+
+def _row_beneath_a_link_on_a_proposal(e: Env) -> Response:
+    a = _entry(SAFE, b"a")
+    e.seed([a])
+    auth, run_id = e.run()
+    body = _with_entries(
+        _proposal(1, run_id, [a, _entry("x/f", b"f")]), [_link("x", "safe")]
+    )
+    return e.post(body, auth)
+
+
+def _publish_with_entries(
+    files: list[tuple[str, bytes]], entries: list[dict[str, object]]
+) -> Callable[[Env], Response]:
+    return lambda e: e.post(
+        _with_entries(_body(1, [_entry(p, d) for p, d in files]), entries)
+    )
+
+
+def _version_read(version: str) -> Callable[[Env], Response]:
+    return lambda e: e.get(f"/{version}")
+
+
+def _publish_path(path: str) -> Callable[[Env], Response]:
+    return lambda e: e.post(_body(1, [_entry(path, b"a")]))
+
+
+def _oversized(field: str) -> Callable[[Env], Response]:
+    def send(e: Env) -> Response:
+        body = _body(1, [])
+        del body["version"]
+        return e.post({**body, field: 2**70})
+
+    return send
+
+
+_BAD_LINK_TARGETS = [
+    ("/etc/hosts", "invalid link target"),
+    ("../x", "outside the project or excluded"),
+    ("../../x", "outside the project or excluded"),
+    (".git", "outside the project or excluded"),
+    (".", "outside the project or excluded"),
+    ("a\\b", "invalid link target"),
+    ("x/..", "invalid link target"),
+    ("x/../a", "invalid link target"),
+    ("a/./../a", "invalid link target"),
+    (".snakemake/conda", "outside the project or excluded"),
+]
+_BAD_ENTRIES = [
+    ("link-without-target", {"path": "l", "kind": "link"}, "a link needs a target"),
+    (
+        "dir-with-target",
+        {"path": "d", "kind": "dir", "target": "a"},
+        "a link needs a target and a dir has none",
+    ),
+    ("dir-over-a-file", _dir("a"), "duplicate paths"),
+    ("dir-in-git", _dir(".git/x"), "excluded snapshot path"),
+    ("dir-absolute", _dir("/abs"), "invalid snapshot path"),
+    ("link-named-pypsa-app", _link(".pypsa-app", "a"), "excluded snapshot path"),
+]
+
+
+@pytest.mark.parametrize(
+    ("send", "detail"),
+    [
+        pytest.param(
+            lambda e: e.post(_body(1, [GHOST_ROW])),
+            "the store lacks these blobs",
+            id="publish-missing-blob",
+        ),
+        pytest.param(
+            lambda e: e.post(_body(1, [_entry("a", b"payload")], bundle_hash=GHOST)),
+            GHOST,
+            id="publish-missing-bundle",
+        ),
+        pytest.param(
+            lambda e: e.post({**_body(1, []), "base_version": 0}),
+            "exactly one of version and base_version",
+            id="publish-both-versions",
+        ),
+        pytest.param(
+            lambda e: e.cap(2).post(
+                _body(1, [_entry(f"f{i}.txt", b"same") for i in range(3)])
+            ),
+            "at most 2 files",
+            id="publish-more-rows-than-the-cap",
+        ),
+        pytest.param(
+            lambda e: e.cap(2).post(
+                _with_entries(
+                    _body(1, [_entry("f.txt", b"same")]), [_dir("d1"), _dir("d2")]
+                )
+            ),
+            "at most 2 files",
+            id="publish-more-entries-than-the-cap",
+        ),
+        *[
+            pytest.param(
+                _publish_path(p), f"snapshot path {p!r}", id=f"publish-path-{p}"
+            )
+            for p in [
+                "/abs",
+                "../up",
+                "a/../b",
+                ".git/config",
+                ".pixi/x",
+                ".snakemake/conda/e",
+            ]
+        ],
+        pytest.param(
+            lambda e: e.propose(0, [GHOST_ROW]),
+            "the store lacks these blobs",
+            id="proposal-missing-blob",
+        ),
+        pytest.param(
+            lambda e: e.propose(4, []),
+            "base_version is ahead",
+            id="proposal-base-ahead",
+        ),
+        pytest.param(
+            lambda e: e.propose(0, [], held=["../x"]),
+            "snapshot path '../x'",
+            id="proposal-bad-held-path",
+        ),
+        pytest.param(
+            _merged_over_the_cap, "at most 2 files", id="proposal-merged-over-the-cap"
+        ),
+        pytest.param(
+            _held_row_the_merge_drops,
+            "the store lacks these blobs",
+            id="proposal-held-row-the-merge-drops",
+        ),
+        *[
+            pytest.param(_version_read(v), fragment, id=f"read-version-{v}")
+            for v, fragment in [
+                ("99999999999999999999", "less than or equal to 2147483647"),
+                (str(2**31), "less than or equal to 2147483647"),
+                ("-1", "greater than or equal to 1"),
+                ("0", "greater than or equal to 1"),
+            ]
+        ],
+        pytest.param(
+            _oversized("version"),
+            "less than or equal to 2147483647",
+            id="publish-oversized-version",
+        ),
+        pytest.param(
+            _oversized("base_version"),
+            "less than or equal to 2147483647",
+            id="publish-oversized-base-version",
+        ),
+        pytest.param(
+            lambda e: e.client.post(
+                "/store/uploads", json={"hash": GHOST, "size": 1}, headers=e.editor
+            ),
+            "names its project_id",
+            id="upload-without-a-project",
+        ),
+        *[
+            pytest.param(
+                _publish_with_entries([("a", b"a")], [_link("l", t)]),
+                fragment,
+                id=f"link-target-{t}",
+            )
+            for t, fragment in _BAD_LINK_TARGETS
+        ],
+        pytest.param(
+            _publish_with_entries([("a", b"a")], [_link("d/l", "../../a")]),
+            "outside the project or excluded",
+            id="link-escaping-below-a-folder",
+        ),
+        pytest.param(
+            _publish_with_entries([("d/a", b"a")], [_link("d/l", "")]),
+            "outside the project or excluded",
+            id="link-empty-target",
+        ),
+        *[
+            pytest.param(_publish_with_entries([("a", b"a")], [bad]), fragment, id=name)
+            for name, bad, fragment in _BAD_ENTRIES
+        ],
+        pytest.param(
+            _publish_with_entries([(SAFE, b"a")], [_link("x", "safe"), _dir("x/y")]),
+            "lies beneath a file or link",
+            id="row-beneath-a-link-in-entries",
+        ),
+        pytest.param(
+            _publish_with_entries([(SAFE, b"a"), ("x/f", b"f")], [_link("x", "safe")]),
+            "lies beneath a file or link",
+            id="file-beneath-a-link",
+        ),
+        pytest.param(
+            _publish_with_entries([(SAFE, b"a"), ("x", b"x")], [_dir("x/y")]),
+            "lies beneath a file or link",
+            id="dir-beneath-a-file",
+        ),
+        pytest.param(
+            _row_beneath_a_link_on_a_proposal,
+            "lies beneath a file or link",
+            id="proposal-row-beneath-a-link",
+        ),
+    ],
+)
+def test_a_refused_snapshot_request_is_422(
+    env: Env, send: Callable[[Env], Response], detail: str
+) -> None:
+    res = send(env)
+
+    assert res.status_code == 422
+    assert detail in res.text
+    env.assert_unwritten()
+
+
+def _other_project_token(e: Env) -> Response:
+    other = Project(name="other", workflow_sha="sha1")
+    e.db.add(other)
+    e.db.commit()
+    return e.post(_body(1, [_entry("a", b"a")]), _token(e.db, other)[0])
+
+
+def _viewer_publishes(e: Env) -> Response:
+    e.seed([_entry("a", b"a")])
+    viewer = add_user(e.db)
+    add_member(e.db, e.project, viewer, ProjectRole.VIEWER)
+    authenticate_as(e.app, viewer)
+    return e.client.post(_url(e.project), json=_body(2, [_entry("b", b"b")]))
+
+
+def _session_names_a_run(*, proposal: bool) -> Callable[[Env], Response]:
+    def send(e: Env) -> Response:
+        run_id = e.run()[1]
+        files = [_entry("a", b"a")]
+        if proposal:
+            return e.post(_proposal(0, run_id, files))
+        return e.post(_body(1, files, run_id=str(run_id)))
+
+    return send
+
+
+def _token_direct_publish(run: Callable[[], dict]) -> Callable[[Env], Response]:
+    return lambda e: e.post(
+        _body(1, [_entry("a", b"a")], cause="upload"), e.run(**run())[0]
+    )
+
+
+def _token_proposal(run: Callable[[], dict]) -> Callable[[Env], Response]:
+    def send(e: Env) -> Response:
+        auth, run_id = e.run(**run())
+        return e.post(_proposal(0, run_id, [_entry("a", b"a")]), auth)
+
+    return send
+
+
+@pytest.mark.parametrize(
+    ("send", "detail"),
+    [
+        pytest.param(
+            _other_project_token, "belongs to another project", id="token-other-project"
+        ),
+        pytest.param(
+            lambda e: e.post(_proposal(0, uuid.uuid4(), []), e.run()[0]),
+            "belongs to another run",
+            id="token-proposal-names-another-run",
+        ),
+        pytest.param(
+            _token_direct_publish(lambda: {"published": None}),
+            "a run token publishes only by proposal",
+            id="token-direct-publish-while-running",
+        ),
+        pytest.param(
+            _token_direct_publish(lambda: _grace(RunStatus.COMPLETED, published=True)),
+            "a run token publishes only by proposal",
+            id="token-direct-publish-in-grace",
+        ),
+        pytest.param(
+            _token_proposal(lambda: _grace(RunStatus.COMPLETED, published=True)),
+            REFUSED,
+            id="token-proposal-of-a-published-run",
+        ),
+        pytest.param(
+            _token_proposal(lambda: _grace(RunStatus.FAILED, published=None)),
+            REFUSED,
+            id="token-proposal-with-nothing-to-publish",
+        ),
+        pytest.param(
+            _viewer_publishes, "You need the editor role", id="viewer-publish"
+        ),
+        pytest.param(
+            _session_names_a_run(proposal=False),
+            "only a run token names a run",
+            id="session-publish-names-a-run",
+        ),
+        pytest.param(
+            _session_names_a_run(proposal=True),
+            "only a run token names a run",
+            id="session-proposal-names-a-run",
+        ),
+    ],
+)
+def test_a_refused_caller_is_403(
+    env: Env, send: Callable[[Env], Response], detail: str
+) -> None:
+    res = send(env)
+
+    assert res.status_code == 403
+    assert detail in res.json()["detail"]
+    env.assert_unwritten()
+
+
+@pytest.mark.parametrize(
+    "send",
+    [
+        pytest.param(
+            lambda e: e.seed([_entry("a", b"a")]).post(_body(1, [_entry("b", b"b")])),
+            id="second-writer-of-one-version",
+        ),
+        pytest.param(
+            lambda e: e.post(_body(3, [_entry("b", b"b")])),
+            id="version-ahead-of-current",
+        ),
+    ],
+)
+def test_a_publish_at_the_wrong_version_is_409(
+    env: Env, send: Callable[[Env], Response]
+) -> None:
+    res = send(env)
+
+    assert res.status_code == 409
+    assert res.json()["code"] == "snapshot_conflict"
+    assert "the version holds a different snapshot" in res.json()["detail"]
+    env.assert_unwritten()

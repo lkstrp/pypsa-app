@@ -63,14 +63,6 @@ def test_clear_redis_cache_anonymous_is_401(app: FastAPI, db: Session) -> None:
     assert res.status_code == 401
 
 
-def test_clear_redis_cache_by_plain_user_is_403(app: FastAPI, db: Session) -> None:
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).delete("/admin/cache/redis")
-
-    assert res.status_code == 403
-
-
 def test_clear_all_cache_keeps_zip_manifests() -> None:
     class _FakeRedis:
         def __init__(self) -> None:

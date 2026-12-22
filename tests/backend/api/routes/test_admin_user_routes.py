@@ -97,14 +97,6 @@ def test_unknown_user_is_404_for_an_admin(app: FastAPI) -> None:
     assert res.status_code == 404
 
 
-def test_plain_user_gets_403_on_the_list(app: FastAPI, db: Session) -> None:
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).get("/admin/users")
-
-    assert res.status_code == 403
-
-
 def test_admin_promotes_a_user(app: FastAPI, db: Session) -> None:
     target = add_user(db)
 

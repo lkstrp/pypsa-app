@@ -46,7 +46,7 @@ def uploaded(sample_network: pypsa.Network, db: Session) -> RecordedNetwork:
     )
 
 
-def test_export_round_trips_the_uploaded_fixture(
+def test_export_round_trips_the_uploaded_fixture_and_names_the_download(
     app: FastAPI,
     sample_network: pypsa.Network,
     uploaded: RecordedNetwork,
@@ -58,6 +58,12 @@ def test_export_round_trips_the_uploaded_fixture(
 
     assert res.status_code == 200, res.text
     assert res.headers["content-type"] == "application/x-netcdf"
+    assert res.headers["content-disposition"] == 'attachment; filename="grid.nc"'
+    assert res.headers["x-content-type-options"] == "nosniff"
+    # TestClient runs the response's background tasks synchronously, so the
+    # temp file the export streamed from is already unlinked.
+    assert settings.scratch_path.is_dir()
+    assert list(settings.scratch_path.glob("*.nc")) == []
 
     out = tmp_path / "exported.nc"
     out.write_bytes(res.content)
@@ -96,21 +102,6 @@ def test_export_round_trips_meta_and_the_objective(
     assert exported.objective_constant == pytest.approx(network.objective_constant)
 
 
-def test_export_content_disposition_names_the_file(
-    app: FastAPI, uploaded: RecordedNetwork
-) -> None:
-    client = TestClient(app)
-
-    res = uploaded.get(client, "export")
-
-    assert res.status_code == 200, res.text
-    disposition = res.headers["content-disposition"]
-    assert disposition.startswith("attachment;")
-    assert "filename=" in disposition
-    assert disposition == 'attachment; filename="grid.nc"'
-    assert res.headers["x-content-type-options"] == "nosniff"
-
-
 @pytest.mark.parametrize(
     ("stem", "expected_filename"),
     [
@@ -145,22 +136,6 @@ def test_export_of_a_non_ascii_named_record_uses_an_ascii_filename(
     assert disposition == f'attachment; filename="{expected_filename}"'
 
 
-def test_export_leaves_no_temp_file_behind_after_a_successful_response(
-    app: FastAPI, uploaded: RecordedNetwork
-) -> None:
-    """The temp file export writes to is gone once the response has streamed.
-
-    TestClient runs starlette BackgroundTasks synchronously, so the unlink
-    the export route schedules has already happened by the time this
-    assertion runs.
-    """
-    res = uploaded.get(TestClient(app), "export")
-
-    assert res.status_code == 200, res.text
-    assert settings.scratch_path.is_dir()
-    assert list(settings.scratch_path.glob("*.nc")) == []
-
-
 def test_export_of_a_removed_record_is_404(
     app: FastAPI, uploaded: RecordedNetwork
 ) -> None:
@@ -169,6 +144,7 @@ def test_export_of_a_removed_record_is_404(
     res = uploaded.get(TestClient(app), "export")
 
     assert res.status_code == 404
+    assert res.json()["detail"] == "Network not found"
 
 
 @pytest.mark.parametrize("path", ["../grid.record", ".pypsa-app/grid.record", "/etc"])
