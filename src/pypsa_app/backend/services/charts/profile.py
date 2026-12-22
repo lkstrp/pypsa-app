@@ -13,7 +13,7 @@ from pypsa_app.backend.schemas.catalogue import (
     RecordProfile,
 )
 from pypsa_app.backend.schemas.charts import StatisticsChart
-from pypsa_app.backend.services.charts.catalogue import catalogue
+from pypsa_app.backend.services.charts.recipes import NetworkSubject, outcomes
 from pypsa_app.backend.workdir.record import record_version
 from recordstats import (
     StatisticsParams,
@@ -109,7 +109,7 @@ def network_catalogue(record: Path, network: str) -> NetworkCatalogue:
     This is for `network`.
     """
     profile = record_profile(record)
-    entries = catalogue(profile, network)
+    entries = outcomes(NetworkSubject(network, profile))
     for entry in entries:
         definition = entry.definition
         # The weights include branch withdrawals from AC into low voltage,

@@ -28,7 +28,7 @@ deliverables:
   shows: 'the level: load-weighted mean price per bus carrier, one bar per network'
   quantities:
   - electricity-price
-  preset: marginal_prices
+  recipe: marginal-prices
 - id: price_duration
   kind: figure
   title: Price duration curve
@@ -36,7 +36,7 @@ deliverables:
     of snapshots'
   quantities:
   - electricity-price
-  preset: price_duration
+  recipe: bus-price-duration
 - id: price_heatmap
   kind: figure
   title: Daily price heatmap
@@ -44,12 +44,12 @@ deliverables:
     curve destroys'
   quantities:
   - electricity-price
-  preset: price_heatmap
+  recipe: price-heatmap
 - id: dispatch_weeks
   kind: figure
   title: Hourly balance
   shows: why the price is what it is — the hourly balance behind the priced hours
   quantities:
   - energy-balance
-  preset: dispatch_weeks
+  recipe: dispatch-weeks
 ---

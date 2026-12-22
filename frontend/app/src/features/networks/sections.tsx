@@ -13,7 +13,7 @@ export function ResultsSection({ entity }: { entity: NetworkDescriptor }) {
   return (
     <BoardView
       projectId={entity.projectId}
-      kind="network"
+      kind="results"
       scopeId={entity.path}
       renderAdjust={(figure, board) => (
         <AdjustPrompt

@@ -36,7 +36,7 @@ deliverables:
     value'
   quantities:
   - energy-balance
-  preset: dispatch_weeks
+  recipe: dispatch-weeks
 - id: price_duration
   kind: figure
   title: Price duration curve
@@ -44,26 +44,26 @@ deliverables:
     share of snapshots'
   quantities:
   - electricity-price
-  preset: price_duration
+  recipe: bus-price-duration
 - id: marginal_prices
   kind: figure
   title: Mean price by bus carrier
   shows: 'the level: load-weighted mean price per bus carrier, one bar per network'
   quantities:
   - electricity-price
-  preset: marginal_prices
+  recipe: marginal-prices
 - id: capacity_mix
   kind: figure
   title: Capacity by carrier
   shows: 'how much and of what: optimal storage power and energy beside generation'
   quantities:
   - optimal-capacity
-  preset: capacity_mix
+  recipe: capacity-mix
 - id: compare_system_cost
   kind: figure
   title: System cost by carrier
   shows: 'what storage saves the system: total cost across variants or with/without'
   quantities:
   - system-cost
-  preset: compare_system_cost
+  recipe: compare-system-cost
 ---

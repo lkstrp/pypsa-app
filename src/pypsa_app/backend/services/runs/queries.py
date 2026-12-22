@@ -64,6 +64,7 @@ from pypsa_app.backend.services.access.policy import (
 from pypsa_app.backend.services.metering import Cost, run_core_seconds, run_cost
 from pypsa_app.backend.services.monitor_subjects import armed_subject_ids
 from pypsa_app.backend.services.runs import record
+from pypsa_app.backend.services.runs.folder import run_folder_of
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
 from pypsa_app.backend.settings import settings
 
@@ -196,6 +197,7 @@ def run_response(
                 )
             )
         ),
+        run_folder=run_folder_of(run),
         work=_run_work(db, run),
     )
 

@@ -28,5 +28,6 @@ for the model come before any "yes we can model that". Retrieval discipline:
    is cited as `[data_quality/<ISO2>]`.
 4. If the knowledge base has no card for the question, say that plainly and
    name the nearest topic instead of improvising.
-5. `get_input_figures` lists the input files of the model worth drawing, with
-   the query for each; read it before placing input figures on a run board.
+5. `get_input_figures` takes a run folder and lists the input files of the model
+   worth drawing, with the filled path and query for each; read it before
+   placing input figures on a run folder's Inputs board.

@@ -8,10 +8,10 @@ import { boardKeys, useBoard } from "./boards"
 import { useProjectNetworks } from "./networks"
 
 const LIST = "/api/v1/projects/p1/networks"
-const BOARD = "/api/v1/projects/p1/boards/network"
+const BOARD = "/api/v1/projects/p1/boards/results"
 const PATH = NETWORK_ENTRY.path
 const board = (version: string): Board => ({
-  scope_kind: "network",
+  scope_kind: "results",
   scope_id: PATH,
   name: "base",
   version,
@@ -27,16 +27,16 @@ describe("useBoard", () => {
     http.route(LIST, () => ({ data: [{ ...NETWORK_ENTRY, version }] }))
     http.route(BOARD, () => board(version))
     const { result, client } = renderAppHook(
-      () => ({ board: useBoard("p1", "network", PATH), listing: useProjectNetworks("p1") }),
+      () => ({ board: useBoard("p1", "results", PATH), listing: useProjectNetworks("p1") }),
       { stub: http },
     )
     await waitFor(() => expect(result.current.board.data?.version).toBe("v1"))
-    expect(client.getQueryData(boardKeys.board("p1", "network", PATH, "v1"))).toBeDefined()
+    expect(client.getQueryData(boardKeys.board("p1", "results", PATH, "v1"))).toBeDefined()
 
     version = "v2"
     await act(() => result.current.listing.refetch())
     await waitFor(() => expect(result.current.board.data?.version).toBe("v2"))
-    expect(client.getQueryData(boardKeys.board("p1", "network", PATH, "v2"))).toBeDefined()
+    expect(client.getQueryData(boardKeys.board("p1", "results", PATH, "v2"))).toBeDefined()
   })
 
   it("refetches the board on window focus while other queries stay off", async () => {
@@ -44,7 +44,7 @@ describe("useBoard", () => {
     http.route(LIST, { data: [NETWORK_ENTRY] })
     http.route(BOARD, board("v1"))
     const { result } = renderAppHook(
-      () => ({ board: useBoard("p1", "network", PATH), listing: useProjectNetworks("p1") }),
+      () => ({ board: useBoard("p1", "results", PATH), listing: useProjectNetworks("p1") }),
       { stub: http },
     )
     await waitFor(() => expect(result.current.board.isSuccess).toBe(true))

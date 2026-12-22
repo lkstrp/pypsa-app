@@ -11,12 +11,7 @@ from fastapi.testclient import TestClient
 from pypsa_app.backend.api.routes.boards import router as boards_router
 from pypsa_app.backend.models import Project, ProjectRole, Run, RunStatus
 from tests.support.agent_monitors import add_run
-from tests.support.networks import (
-    add_project_record,
-    example_network,
-    solved,
-    stamp_run_record,
-)
+from tests.support.networks import add_example_project, stamp_run_record
 from tests.support.users import (
     add_member,
     add_project,
@@ -38,13 +33,11 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 
 
 def board_url(record: RecordedNetwork, tail: str = "") -> str:
-    return f"/projects/{record.project_id}/boards/network{tail}"
+    return f"/projects/{record.project_id}/boards/results{tail}"
 
 
 def solved_record(db: Session) -> RecordedNetwork:
-    return add_project_record(
-        db, admin_user(db), solved(example_network("ac_dc_meshed"))
-    )
+    return add_example_project(db, admin_user(db))
 
 
 def test_get_returns_the_catalogue_figures_of_a_solved_record(
@@ -62,7 +55,7 @@ def test_get_returns_the_catalogue_figures_of_a_solved_record(
 
 
 def test_an_unsolved_record_has_no_figures(app: FastAPI, db: Session) -> None:
-    record = add_project_record(db, admin_user(db), example_network("ac_dc_meshed"))
+    record = add_example_project(db, admin_user(db), done=False)
 
     res = TestClient(app).get(board_url(record), params={"scope_id": record.path})
 
@@ -138,49 +131,36 @@ def run_board(db: Session) -> tuple[str, str]:
     return project.id, str(run.id)
 
 
-def test_get_on_a_run_answers_its_empty_board(app: FastAPI, db: Session) -> None:
+@pytest.mark.parametrize("kind", ["network", "run"])
+def test_the_old_kind_words_are_refused(app: FastAPI, db: Session, kind: str) -> None:
     project_id, run_id = run_board(db)
 
     res = TestClient(app).get(
-        f"/projects/{project_id}/boards/run", params={"scope_id": run_id}
+        f"/projects/{project_id}/boards/{kind}", params={"scope_id": run_id}
     )
 
-    assert res.status_code == 200, res.text
-    body = res.json()
-    assert (body["scope_kind"], body["scope_id"]) == ("run", run_id)
-    assert body["figures"] == []
-    assert body["name"] == "config/test.yaml"
+    assert res.status_code == 422
 
 
-def test_an_unknown_run_is_a_404(app: FastAPI, db: Session) -> None:
-    project_id, _ = run_board(db)
-
-    res = TestClient(app).get(
-        f"/projects/{project_id}/boards/run", params={"scope_id": str(uuid.uuid4())}
-    )
-
-    assert res.status_code == 404
-
-
-def test_a_viewer_cannot_delete_a_run_entry(app: FastAPI, db: Session) -> None:
+def test_a_viewer_cannot_delete_a_compare_entry(app: FastAPI, db: Session) -> None:
     project_id, run_id = run_board(db)
     viewer = add_user(db)
     add_member(db, db.get(Project, project_id), viewer, ProjectRole.VIEWER)
     authenticate_as(app, viewer)
 
     res = TestClient(app).delete(
-        f"/projects/{project_id}/boards/run/entries/anything",
+        f"/projects/{project_id}/boards/compare/entries/anything",
         params={"scope_id": run_id},
     )
 
     assert res.status_code == 403
 
 
-def test_restore_on_a_run_is_a_404(app: FastAPI, db: Session) -> None:
+def test_restore_on_a_compare_board_is_a_404(app: FastAPI, db: Session) -> None:
     project_id, run_id = run_board(db)
 
     res = TestClient(app).post(
-        f"/projects/{project_id}/boards/run/restore",
+        f"/projects/{project_id}/boards/compare/restore",
         params={"scope_id": run_id, "slug": "anything"},
     )
 

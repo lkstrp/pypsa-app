@@ -26,10 +26,10 @@ const PATH = NETWORK_ENTRY.path
 const DESC: TabDescriptor = { kind: "network", path: PATH, projectId: "p1" }
 const KEY = tabKey(DESC)
 const LIST = "/api/v1/projects/p1/networks"
-const BOARD = "/api/v1/projects/p1/boards/network"
+const BOARD = "/api/v1/projects/p1/boards/results"
 
 const board = (ids: string[], version = "v1"): Board => ({
-  scope_kind: "network",
+  scope_kind: "results",
   scope_id: PATH,
   name: "base",
   version,
@@ -112,7 +112,7 @@ describe("board watchers", () => {
   it("does not flag the first fetch, flags a new id while the tab is off screen", async () => {
     const { client } = setup("map")
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "network", PATH, "v1"))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "results", PATH, "v1"))).toBeDefined(),
     )
     expect(flags()).toBe("")
     ids = ["e1", "e2"]
@@ -123,7 +123,7 @@ describe("board watchers", () => {
   it("flags an inactive tab with no pane at all", async () => {
     const { client } = setup()
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "network", PATH, "v1"))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "results", PATH, "v1"))).toBeDefined(),
     )
     ids = ["e1", "e2"]
     await refetch(client)
@@ -133,7 +133,7 @@ describe("board watchers", () => {
   it("does not flag while the Results section is on screen", async () => {
     const { client } = setup("results")
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "network", PATH, "v1"))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "results", PATH, "v1"))).toBeDefined(),
     )
     ids = ["e1", "e2"]
     await refetch(client)
@@ -144,7 +144,7 @@ describe("board watchers", () => {
   it("does not re-run a watcher on a field write that leaves the open tabs alone", async () => {
     const { client } = setup()
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "network", PATH, "v1"))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "results", PATH, "v1"))).toBeDefined(),
     )
     await waitFor(() => expect(useAttention.getState().baselines[KEY]).toBeDefined())
     const before = useAttention.getState()
@@ -155,12 +155,12 @@ describe("board watchers", () => {
   it("does not flag a re-convert under a new version with the same ids", async () => {
     const { client } = setup()
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "network", PATH, "v1"))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "results", PATH, "v1"))).toBeDefined(),
     )
     version = "v2"
     await act(() => client.invalidateQueries({ queryKey: networkKeys.list("p1") }))
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "network", PATH, "v2"))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "results", PATH, "v2"))).toBeDefined(),
     )
     expect(flags()).toBe("")
   })
@@ -168,7 +168,7 @@ describe("board watchers", () => {
   it("drops the flag of a closed tab and starts a fresh baseline on reopen", async () => {
     const { client } = setup()
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "network", PATH, "v1"))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "results", PATH, "v1"))).toBeDefined(),
     )
     ids = ["e1", "e2"]
     await refetch(client)
@@ -186,7 +186,7 @@ describe("board watchers", () => {
   it("keeps the flag of a tab in project A across a switch to project B and back", async () => {
     const { client } = setup()
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "network", PATH, "v1"))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "results", PATH, "v1"))).toBeDefined(),
     )
     ids = ["e1", "e2"]
     await refetch(client)
@@ -203,15 +203,21 @@ describe("run board watcher", () => {
   it("flags Compare on a new compare entry while the section is off screen", async () => {
     const run: TabDescriptor = { kind: "run", runId: "r1", projectId: "p1" }
     const runKey = tabKey(run)
-    http.route("/api/v1/projects/p1/boards/run", () => ({
+    http.route("/api/v1/projects/p1/boards/inputs", () => ({
       ...board([]),
-      scope_kind: "run",
-      scope_id: "r1",
+      scope_kind: "inputs",
+      scope_id: "test",
     }))
     http.route("/api/v1/projects/p1/boards/compare", () => ({
       ...board(ids),
       scope_kind: "compare",
       scope_id: "r1",
+    }))
+    http.route("/api/v1/runs/r1", () => ({
+      id: "r1",
+      project_id: "p1",
+      status: "COMPLETED",
+      run_folder: "test",
     }))
     open(run)
     const { client } = renderApp(<TabWatchers />, { stub: http })
@@ -227,15 +233,21 @@ describe("run board watcher", () => {
   it("flags Inputs on a new entry id while the section is off screen", async () => {
     const run: TabDescriptor = { kind: "run", runId: "r1", projectId: "p1" }
     const runKey = tabKey(run)
-    http.route("/api/v1/projects/p1/boards/run", () => ({
+    http.route("/api/v1/projects/p1/boards/inputs", () => ({
       ...board(ids),
-      scope_kind: "run",
-      scope_id: "r1",
+      scope_kind: "inputs",
+      scope_id: "test",
+    }))
+    http.route("/api/v1/runs/r1", () => ({
+      id: "r1",
+      project_id: "p1",
+      status: "COMPLETED",
+      run_folder: "test",
     }))
     open(run)
     const { client } = renderApp(<TabWatchers />, { stub: http })
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "run", "r1", null))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "inputs", "test", null))).toBeDefined(),
     )
     expect(useAttention.getState().unseen[runKey] ?? []).toEqual([])
     ids = ["e1", "e2"]
@@ -246,10 +258,16 @@ describe("run board watcher", () => {
   it("does not flag Inputs while the section is on screen", async () => {
     const run: TabDescriptor = { kind: "run", runId: "r1", projectId: "p1" }
     const runKey = tabKey(run)
-    http.route("/api/v1/projects/p1/boards/run", () => ({
+    http.route("/api/v1/projects/p1/boards/inputs", () => ({
       ...board(ids),
-      scope_kind: "run",
-      scope_id: "r1",
+      scope_kind: "inputs",
+      scope_id: "test",
+    }))
+    http.route("/api/v1/runs/r1", () => ({
+      id: "r1",
+      project_id: "p1",
+      status: "COMPLETED",
+      run_folder: "test",
     }))
     open(run)
     const inputsKind = {
@@ -275,7 +293,7 @@ describe("run board watcher", () => {
       { stub: http },
     )
     await waitFor(() =>
-      expect(client.getQueryData(boardKeys.board("p1", "run", "r1", null))).toBeDefined(),
+      expect(client.getQueryData(boardKeys.board("p1", "inputs", "test", null))).toBeDefined(),
     )
     ids = ["e1", "e2"]
     await refetch(client)

@@ -26,12 +26,12 @@ deliverables:
     per scenario
   quantities:
   - optimal-capacity
-  preset: capacity_mix
+  recipe: capacity-mix
 - id: compare_system_cost
   kind: figure
   title: System cost by carrier
   shows: route pathways against each other on system cost by carrier
   quantities:
   - system-cost
-  preset: compare_system_cost
+  recipe: compare-system-cost
 ---

@@ -442,7 +442,7 @@ describe("inline reference chips in text", () => {
         {
           type: "chart-ref",
           project_id: "p1",
-          scope_kind: "network",
+          scope_kind: "results",
           scope_id: "results/networks/base.record",
           entry_id: "e1",
           title: "Capacity",

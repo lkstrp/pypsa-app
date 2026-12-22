@@ -20,7 +20,7 @@ from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant import chart_readback
 from pypsa_app.backend.services.reports import document
 from tests.support.agent_monitors import add_session
-from tests.support.networks import add_record_network, example_network, solved
+from tests.support.networks import add_example_record
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
@@ -232,19 +232,17 @@ def test_a_malformed_report_directive_names_the_attr(turn: _Turn) -> None:
 
 def _board_entry(turn: _Turn) -> tuple[str, ChartDefinition]:
     """A chart placed on a network's board, and its entry id."""
-    rel = add_record_network(
-        turn.project, NETWORK, solved(example_network("ac_dc_meshed"))
-    )
+    rel = add_example_record(turn.project, NETWORK)
     definition = _definition()
     [placed] = boards.place_charts(
         turn.db,
         turn.access,
-        "network",
+        "results",
         rel,
         [PlaceDefinition(definition=definition, caption="Cap")],
         None,
     )
-    figure = boards.figure(turn.db, turn.access, "network", rel, placed.entry_id)
+    figure = boards.figure(turn.db, turn.access, "results", rel, placed.entry_id)
     return figure.entry_id, figure.definition
 
 
@@ -252,19 +250,19 @@ def test_a_board_entry_reads_back_by_id(turn: _Turn) -> None:
     entry_id, definition = _board_entry(turn)
 
     result = turn.read(
-        BoardChartRef(surface="board", board="network", scope=NETWORK, entry=entry_id)
+        BoardChartRef(surface="board", board="results", scope=NETWORK, entry=entry_id)
     )
 
     assert result["surface"] == "board"
-    assert result["board"] == "network"
+    assert result["board"] == "results"
     assert result["scope"] == NETWORK
     assert result["entry_id"] == entry_id
     assert result["definition"] == definition_payload(definition)
 
 
 def test_an_unknown_board_entry_is_not_found(turn: _Turn) -> None:
-    add_record_network(turn.project, NETWORK, solved(example_network("ac_dc_meshed")))
+    add_example_record(turn.project, NETWORK)
     with pytest.raises(NotFoundError, match="not on this board"):
         turn.read(
-            BoardChartRef(surface="board", board="network", scope=NETWORK, entry="nope")
+            BoardChartRef(surface="board", board="results", scope=NETWORK, entry="nope")
         )

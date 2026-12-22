@@ -21,5 +21,5 @@ deliverables:
   shows: 'the cost of not building: total cost across cap values or with/without'
   quantities:
   - system-cost
-  preset: compare_system_cost
+  recipe: compare-system-cost
 ---

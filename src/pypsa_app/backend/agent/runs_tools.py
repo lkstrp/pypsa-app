@@ -10,12 +10,14 @@ from pydantic_ai.toolsets import FunctionToolset
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError, CallRefusal
 from pypsa_app.backend.agent.deps import TurnDeps, halt_turn
-from pypsa_app.backend.errors import ErrorCode
+from pypsa_app.backend.errors import ErrorCode, NotFoundError
 from pypsa_app.backend.schemas.turn import ArmedMonitor, MonitorContext
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.monitors import WORKFLOW_CLONE_NAME
 from pypsa_app.backend.services.assistant.turn_sink import MonitorsChanged
+from pypsa_app.backend.services.boards.kinds import project_run
+from pypsa_app.backend.services.runs.folder import run_folder_of
 from runner.snakemake_args import SnakemakeArgsError, parse_client_args
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="runs")
@@ -43,6 +45,20 @@ def _compare_section(db: Any, access: Any, run_id: str) -> dict[str, Any]:
         ],
         "board": [{"entry_id": f.entry_id, "title": f.title} for f in board.figures],
     }
+
+
+def _inputs_section(db: Any, access: Any, run_id: str) -> list[dict[str, Any]]:
+    run = project_run(db, access.project, run_id)
+    folder = run_folder_of(run)
+    if folder is None:
+        return []
+    try:
+        figures = boards.board(db, access, "inputs", folder).figures
+    except NotFoundError:
+        return []
+    return [
+        {"entry_id": f.entry_id, "title": f.title, "origin": f.origin} for f in figures
+    ]
 
 
 async def get_run_status_impl(
@@ -76,20 +92,16 @@ async def get_run_status_impl(
         return await calls.error_result(deps, e)
     body = view.model_dump(mode="json")
     try:
-        board = await calls.call(
+        body["board"] = await calls.call(
             deps,
-            lambda db, access: boards.board(
-                db, access, "run", str(calls.uuid_arg(run_id, "run_id"))
+            lambda db, access: _inputs_section(
+                db, access, str(calls.uuid_arg(run_id, "run_id"))
             ),
             action="get_run_status",
             write=False,
         )
     except CallError as e:
         return await calls.error_result(deps, e)
-    body["board"] = [
-        {"entry_id": f.entry_id, "title": f.title, "origin": f.origin}
-        for f in board.figures
-    ]
     if body.get("status") in _TERMINAL_RUN_STATUSES:
         try:
             body["compare"] = await calls.call(
@@ -276,8 +288,9 @@ async def get_run_status(
     """Fetch the status of a dispatched run by its id.
 
     A failed run lists every failed job's exception and traceback. A live run
-    also lists its running and recent jobs. `board` lists the run's Inputs
-    board as entry_id, title, origin. `log_lines` (0-200) adds the
+    also lists its running and recent jobs. `board` lists the inputs board of
+    the run's folder as entry_id, title, origin, empty when the run has no
+    folder. `log_lines` (0-200) adds the
     console tail. `job` (a snakemake job id) adds `job_log`, that job's last
     200 console lines, empty when it has none. A watched live run allows one
     read per turn.

@@ -39,7 +39,7 @@ test("a Results figure is added to a new report with its gist as caption", async
     .toBe("ready")
 
   // The board the page will show, read to learn the first figure's gist.
-  const boardResponse = await request.get(`/api/v1/projects/${projectId}/boards/network`, {
+  const boardResponse = await request.get(`/api/v1/projects/${projectId}/boards/results`, {
     params: { scope_id: recordPath },
   })
   expect(boardResponse.status(), await boardResponse.text()).toBe(200)

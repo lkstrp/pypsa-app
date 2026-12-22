@@ -1776,7 +1776,7 @@ def test_a_chart_written_in_the_branch_is_absent_from_the_parent(
     db.add(
         BoardEntry(
             project_id=project.id,
-            scope_kind="network",
+            scope_kind="results",
             scope_id="n",
             position=0,
             origin=EntryOrigin.ADDED,
@@ -1797,7 +1797,7 @@ def test_a_chart_written_in_the_branch_is_absent_from_the_parent(
     db.add(
         BoardEntry(
             project_id=branch_id,
-            scope_kind="network",
+            scope_kind="results",
             scope_id="n",
             position=1,
             origin=EntryOrigin.ADDED,
@@ -1829,7 +1829,7 @@ def test_fork_relinks_board_entries_to_the_copied_messages(
         db.add(
             BoardEntry(
                 project_id=project.id,
-                scope_kind="network",
+                scope_kind="results",
                 scope_id="n",
                 position=position,
                 origin=EntryOrigin.ADDED,

@@ -756,7 +756,7 @@ describe("AssistantColumn", () => {
         entry_id: "e1",
         project_id: ALPHA,
         scope_id: "n1",
-        scope_kind: "network",
+        scope_kind: "results",
         title: "Chart",
       },
     })

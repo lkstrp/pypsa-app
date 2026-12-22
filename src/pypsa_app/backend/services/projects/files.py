@@ -20,6 +20,7 @@ from pypsa_app.backend.services.projects.file_state import FileState
 from pypsa_app.backend.services.runs.live import current_run_id
 from pypsa_app.backend.workdir.tree import (
     is_lazy_link,
+    list_workdir,
     resolve_visible,
     resolve_workdir_file,
     visible_stat,
@@ -84,6 +85,18 @@ def raise_unless_servable(state: FileState) -> None:
 def normalize(path: str) -> str:
     normalized = posixpath.normpath(path)
     return "" if normalized == "." else normalized
+
+
+def file_names(project: Project, folder: str) -> list[str]:
+    """Return the names of the visible files directly in `folder`.
+
+    Empty when `folder` is no visible directory of the project.
+    """
+    try:
+        entries = list_workdir(project, normalize(folder))
+    except (NotFoundError, ForbiddenError):
+        return []
+    return [e.name for e in entries if e.kind == "file"]
 
 
 def _lookup(project: Project, path: str) -> Path | None:

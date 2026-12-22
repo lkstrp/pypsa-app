@@ -190,7 +190,7 @@ class ChartSpec(_Card):
 class Deliverable(_Card):
     """A figure or table a topic's answer consists of.
 
-    A figure is drawn from networks by a chart `preset`, or from a CSV `file`
+    A figure is drawn from networks by a chart `recipe`, or from a CSV `file`
     under `analysis/` by its `chart`. A table is the `columns` of a `file`.
     """
 
@@ -199,7 +199,7 @@ class Deliverable(_Card):
     title: str
     shows: str
     quantities: list[str] = []
-    preset: str | None = None
+    recipe: str | None = None
     file: str | None = None
     chart: ChartSpec | None = None
     columns: list[str] = []
@@ -209,13 +209,13 @@ class Deliverable(_Card):
         if self.kind == "figure":
             from_file = self.file is not None and self.chart is not None
             partial = (self.file is None) != (self.chart is None)
-            if partial or from_file == (self.preset is not None) or self.columns:
+            if partial or from_file == (self.recipe is not None) or self.columns:
                 msg = (
-                    f"figure '{self.id}' needs exactly one of `preset` or "
+                    f"figure '{self.id}' needs exactly one of `recipe` or "
                     "`file` with `chart`, and no `columns`"
                 )
                 raise ValueError(msg)
-        elif self.file is None or not self.columns or self.preset or self.chart:
+        elif self.file is None or not self.columns or self.recipe or self.chart:
             msg = f"table '{self.id}' needs `file` and `columns`, and nothing else"
             raise ValueError(msg)
         return self

@@ -157,11 +157,11 @@ deliverables:
   chart:
     form: line
     query: {x: year, value: total}
-- id: capacity_mix
+- id: capacity-mix
   kind: figure
   title: Capacity
   shows: what was built
-  preset: capacity_mix
+  recipe: capacity-mix
 when_to_use:"""
 
 
@@ -183,11 +183,11 @@ def test_a_topic_carries_the_quantities_inputs_and_deliverables_of_its_answer(
 @pytest.mark.parametrize(
     ("old", "new", "message"),
     [
-        ("  preset: capacity_mix", "  columns: [a]", "exactly one of `preset`"),
+        ("  recipe: capacity-mix", "  columns: [a]", "exactly one of `recipe`"),
         (
-            "  preset: capacity_mix",
-            "  preset: capacity_mix\n  file: analysis/x.csv",
-            "exactly one of `preset`",
+            "  recipe: capacity-mix",
+            "  recipe: capacity-mix\n  file: analysis/x.csv",
+            "exactly one of `recipe`",
         ),
         ("  columns: [metric, value]\n", "", "needs `file` and `columns`"),
         ("- id: cash\n", "- id: verdict\n", "deliverable listed twice: verdict"),

@@ -27,6 +27,14 @@ class EntryOrigin(enum.StrEnum):
     ADDED = "added"
 
 
+class BoardKindName(enum.StrEnum):
+    """The board kinds, stored as a string and named the way the UI does."""
+
+    RESULTS = "results"
+    INPUTS = "inputs"
+    COMPARE = "compare"
+
+
 class BoardEntry(Base):
     """One stored change to a board: an added, adjusted or hidden figure.
 
@@ -65,7 +73,9 @@ class BoardEntry(Base):
         index=True,
         nullable=False,
     )
-    scope_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    scope_kind: Mapped[BoardKindName] = mapped_column(
+        str_enum(BoardKindName), nullable=False
+    )
     scope_id: Mapped[str] = mapped_column(Text, nullable=False)
     position: Mapped[int] = mapped_column(nullable=False)
     slug: Mapped[str | None] = mapped_column(String, nullable=True)

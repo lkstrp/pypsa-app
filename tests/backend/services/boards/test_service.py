@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import uuid
 from typing import TYPE_CHECKING
@@ -12,7 +11,7 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError, UnprocessableError
-from pypsa_app.backend.models import BoardEntry, ProjectRole, Run, RunStatus
+from pypsa_app.backend.models import BoardEntry, ProjectRole
 from pypsa_app.backend.schemas.boards import (
     PlaceDefinition,
     PlaceEntry,
@@ -20,18 +19,11 @@ from pypsa_app.backend.schemas.boards import (
 )
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.boards.merge import fingerprint
-from pypsa_app.backend.services.charts.catalogue import ENTRIES
 from pypsa_app.backend.services.charts.definition import parse_definition
+from pypsa_app.backend.services.charts.recipes import recipes
 from pypsa_app.backend.workdir.paths import project_dir
-from tests.support.door import add_pypsa_eur_run
-from tests.support.networks import (
-    add_project_record,
-    example_network,
-    solved,
-    stamp_record,
-)
-from tests.support.users import add_project, admin_user, editor_access
-from tests.support.workdir import put_file
+from tests.support.networks import add_example_project, stamp_example_record
+from tests.support.users import admin_user, editor_access
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -41,15 +33,15 @@ if TYPE_CHECKING:
     from pypsa_app.backend.services.access.policy import Access
     from tests.support.networks import RecordedNetwork
 
+NETWORK_RECIPES = recipes("network")
+
 
 class Scope:
     """A solved record with an editor and a viewer on its project."""
 
     def __init__(self, db: Session) -> None:
         self.db = db
-        self.record: RecordedNetwork = add_project_record(
-            db, admin_user(db), solved(example_network("ac_dc_meshed"))
-        )
+        self.record: RecordedNetwork = add_example_project(db, admin_user(db))
         assert self.record.project is not None
         self.editor: Access = editor_access(self.record.project)
         self.viewer: Access = editor_access(
@@ -58,28 +50,28 @@ class Scope:
         self.path = self.record.path
 
     def board(self) -> Board:
-        return boards.board(self.db, self.editor, "network", self.path)
+        return boards.board(self.db, self.editor, "results", self.path)
 
     def figure(self, entry_id: str) -> BoardFigure:
         return next(f for f in self.board().figures if f.entry_id == entry_id)
 
     def place(self, *items: PlaceItem) -> list[boards.PlacedEntry]:
         return boards.place_charts(
-            self.db, self.editor, "network", self.path, list(items), None
+            self.db, self.editor, "results", self.path, list(items), None
         )
 
     def remove(self, entry_id: str) -> Board:
-        return boards.remove_entry(self.db, self.editor, "network", self.path, entry_id)
+        return boards.remove_entry(self.db, self.editor, "results", self.path, entry_id)
 
     def restore(self, entry_id: str) -> Board:
         return boards.restore_entry(
-            self.db, self.editor, "network", self.path, entry_id
+            self.db, self.editor, "results", self.path, entry_id
         )
 
     def new_row_for_test(self, definition: ChartDefinition) -> uuid.UUID:
         row = BoardEntry(
             project_id=self.editor.project.id,
-            scope_kind="network",
+            scope_kind="results",
             scope_id=self.path,
             position=0,
             slug="gone",
@@ -111,7 +103,9 @@ def waiting(board: Board, *also: str) -> list[str]:
     starts without, and `also`."""
     on = {f.slug for f in board.figures} | {h.slug for h in board.hidden}
     return [
-        e.slug for e in ENTRIES if e.slug in on and (not e.first_look or e.slug in also)
+        e.slug
+        for e in NETWORK_RECIPES
+        if e.slug in on and (not e.first_look or e.slug in also)
     ]
 
 
@@ -184,7 +178,7 @@ def test_a_board_opens_on_its_first_look_entries_in_catalogue_order(
     board = scope.board()
 
     slugs = [f.slug for f in board.figures]
-    order = [e.slug for e in ENTRIES]
+    order = [e.slug for e in NETWORK_RECIPES]
     assert slugs == [s for s in order if s in slugs]
     assert slugs
     assert all(f.origin == "catalogue" for f in board.figures)
@@ -192,7 +186,7 @@ def test_a_board_opens_on_its_first_look_entries_in_catalogue_order(
     assert board.name
     assert scope.rows() == []
 
-    picked = {e.slug for e in ENTRIES if e.first_look}
+    picked = {e.slug for e in NETWORK_RECIPES if e.first_look}
     assert {f.slug for f in board.figures} <= picked
     assert {h.slug for h in board.hidden}.isdisjoint(picked)
     assert "emissions" in hidden(board)
@@ -202,12 +196,7 @@ def test_the_network_board_version_follows_its_record(scope: Scope) -> None:
     before = scope.board().version
     assert scope.board().version == before
 
-    stamp_record(
-        scope.editor.project,
-        scope.path,
-        name="rewritten",
-        network=solved(example_network("ac_dc_meshed")),
-    )
+    stamp_example_record(scope.editor.project, scope.path, name="rewritten")
 
     assert scope.board().version != before
 
@@ -216,12 +205,7 @@ def test_a_placed_entry_whose_network_was_deleted_still_reads(
     scope: Scope, db: Session
 ) -> None:
     other = "networks/other.record"
-    stamp_record(
-        scope.editor.project,
-        other,
-        name="other",
-        network=solved(example_network("ac_dc_meshed")),
-    )
+    stamp_example_record(scope.editor.project, other, name="other")
     scope.place(PlaceDefinition(definition=variant(scope)))
     row = scope.rows()[0]
     row.definition = {**row.definition, "networks": [other]}
@@ -235,10 +219,10 @@ def test_a_placed_entry_whose_network_was_deleted_still_reads(
 
 
 def test_skipped_entries_list_unsolved_first(db: Session) -> None:
-    record = add_project_record(db, admin_user(db), example_network("ac_dc_meshed"))
+    record = add_example_project(db, admin_user(db), done=False)
     assert record.project is not None
 
-    board = boards.board(db, editor_access(record.project), "network", record.path)
+    board = boards.board(db, editor_access(record.project), "results", record.path)
 
     assert board.skipped
     assert board.skipped[0].skipped == "UNSOLVED"
@@ -246,7 +230,7 @@ def test_skipped_entries_list_unsolved_first(db: Session) -> None:
 
 def test_an_unknown_network_is_a_404(scope: Scope) -> None:
     with pytest.raises(NotFoundError):
-        boards.board(scope.db, scope.editor, "network", "nope.record")
+        boards.board(scope.db, scope.editor, "results", "nope.record")
 
 
 def test_a_placement_appends(scope: Scope) -> None:
@@ -405,13 +389,13 @@ def test_a_viewer_gets_403_on_every_write(scope: Scope) -> None:
     item = PlaceDefinition(definition=variant(scope))
     calls = [
         lambda: boards.place_charts(
-            scope.db, scope.viewer, "network", scope.path, [item], None
+            scope.db, scope.viewer, "results", scope.path, [item], None
         ),
         lambda: boards.remove_entry(
-            scope.db, scope.viewer, "network", scope.path, SHOWN
+            scope.db, scope.viewer, "results", scope.path, SHOWN
         ),
         lambda: boards.restore_entry(
-            scope.db, scope.viewer, "network", scope.path, SHOWN
+            scope.db, scope.viewer, "results", scope.path, SHOWN
         ),
     ]
     for call in calls:
@@ -420,193 +404,19 @@ def test_a_viewer_gets_403_on_every_write(scope: Scope) -> None:
     assert scope.rows() == []
 
 
-class RunScope:
-    """A finished run on a project with small input files in its workdir."""
-
-    def __init__(self, db: Session) -> None:
-        self.db = db
-        self.project = add_project(db, admin_user(db))
-        self.editor: Access = editor_access(self.project)
-        self.viewer: Access = editor_access(self.project, role=ProjectRole.VIEWER)
-        run = Run(
-            id=uuid.uuid4(),
-            project_id=self.project.id,
-            workflow="wf",
-            configfile="config/test.yaml",
-            status=RunStatus.COMPLETED,
-        )
-        db.add(run)
-        db.commit()
-        self.run_id = str(run.id)
-
-    def board(self, access: Access | None = None, run_id: str | None = None) -> Board:
-        return boards.board(
-            self.db, access or self.editor, "run", run_id or self.run_id
-        )
-
-    def place(self, *items: PlaceItem) -> list[boards.PlacedEntry]:
-        return boards.place_charts(
-            self.db, self.editor, "run", self.run_id, list(items), None
-        )
-
-    def rows(self) -> list[BoardEntry]:
-        self.db.expire_all()
-        return list(self.db.scalars(select(BoardEntry).order_by(BoardEntry.position)))
-
-
-@pytest.fixture
-def run_scope(db: Session) -> RunScope:
-    return RunScope(db)
-
-
 def grid(path: str = "data/buses.csv") -> ChartDefinition:
     return parse_definition({"source": "grid", "query": {}, "files": [path]})
 
 
-def test_an_empty_run_board(run_scope: RunScope) -> None:
-    board = run_scope.board()
-
-    assert (board.scope_kind, board.scope_id) == ("run", run_scope.run_id)
-    assert board.name == "config/test.yaml"
-    assert board.figures == []
-    assert board.hidden == []
-    assert board.skipped == []
-
-
-def test_a_run_placement_appends_in_position_order(run_scope: RunScope) -> None:
-    put_file(run_scope.project, "data/a.csv")
-    put_file(run_scope.project, "data/b.csv")
-
-    run_scope.place(PlaceDefinition(definition=grid("data/a.csv")))
-    run_scope.place(PlaceDefinition(definition=grid("data/b.csv")))
-
-    figures = run_scope.board().figures
-    assert [f.definition.model_dump()["files"] for f in figures] == [
-        ["data/a.csv"],
-        ["data/b.csv"],
-    ]
-    assert {f.origin for f in figures} == {"asked"}
-
-
-def test_a_network_bound_item_on_a_run_is_refused_with_nothing_written(
-    run_scope: RunScope, scope: Scope
-) -> None:
-    put_file(run_scope.project, "data/a.csv")
-    network_item = PlaceDefinition(definition=variant(scope))
-
-    with pytest.raises(UnprocessableError, match="file-bound"):
-        run_scope.place(PlaceDefinition(definition=grid("data/a.csv")), network_item)
-
-    assert run_scope.rows() == []
-
-
-def test_a_file_bound_item_on_a_network_is_refused_pointing_at_run(
+def test_a_file_bound_item_on_a_network_is_refused_pointing_at_inputs(
     scope: Scope,
 ) -> None:
     item = PlaceDefinition(definition=grid())
 
-    with pytest.raises(UnprocessableError, match="run="):
+    with pytest.raises(UnprocessableError, match="inputs="):
         scope.place(PlaceDefinition(definition=variant(scope)), item)
 
     assert scope.rows() == []
-
-
-def test_a_missing_file_is_a_404_naming_item_and_path_and_writes_nothing(
-    run_scope: RunScope,
-) -> None:
-    put_file(run_scope.project, "data/a.csv")
-
-    with pytest.raises(NotFoundError, match=r"Item 1.*data/none\.csv"):
-        run_scope.place(
-            PlaceDefinition(definition=grid("data/a.csv")),
-            PlaceDefinition(definition=grid("data/none.csv")),
-        )
-
-    assert run_scope.rows() == []
-
-
-def test_a_file_a_live_run_may_still_write_is_accepted(run_scope: RunScope) -> None:
-    add_pypsa_eur_run(run_scope.db, run_scope.project)
-
-    run_scope.place(PlaceDefinition(definition=grid("far/x.nc")))
-
-    assert len(run_scope.board().figures) == 1
-
-
-def test_replacing_by_row_id_keeps_the_position(run_scope: RunScope) -> None:
-    for name in ("a", "b"):
-        put_file(run_scope.project, f"data/{name}.csv")
-        run_scope.place(PlaceDefinition(definition=grid(f"data/{name}.csv")))
-    first = run_scope.board().figures[0]
-    put_file(run_scope.project, "data/c.csv")
-
-    run_scope.place(
-        PlaceDefinition(definition=grid("data/c.csv"), replace=first.entry_id)
-    )
-
-    figures = run_scope.board().figures
-    assert [f.definition.model_dump()["files"] for f in figures] == [
-        ["data/c.csv"],
-        ["data/b.csv"],
-    ]
-    assert figures[0].entry_id == first.entry_id
-    assert figures[0].origin == "adjusted"
-
-
-def test_remove_deletes_the_row_and_restore_is_a_404(run_scope: RunScope) -> None:
-    put_file(run_scope.project, "data/a.csv")
-    [placed] = run_scope.place(PlaceDefinition(definition=grid("data/a.csv")))
-
-    after = boards.remove_entry(
-        run_scope.db, run_scope.editor, "run", run_scope.run_id, placed.entry_id
-    )
-
-    assert after.figures == []
-    assert run_scope.rows() == []
-    with pytest.raises(NotFoundError):
-        boards.restore_entry(
-            run_scope.db, run_scope.editor, "run", run_scope.run_id, "anything"
-        )
-
-
-def test_the_run_version_follows_a_bound_file_bytes(run_scope: RunScope) -> None:
-    path = put_file(run_scope.project, "data/a.csv", b"one")
-    run_scope.place(PlaceDefinition(definition=grid("data/a.csv")))
-    before = run_scope.board().version
-    assert run_scope.board().version == before
-
-    os.utime(path, ns=(1, 1))
-    same_bytes = run_scope.board().version
-    path.write_bytes(b"three")
-    after = run_scope.board().version
-
-    assert same_bytes == before
-    assert after != before
-
-
-def test_a_run_the_project_does_not_have_is_a_404(
-    run_scope: RunScope, db: Session
-) -> None:
-    other = RunScope(db)
-
-    with pytest.raises(NotFoundError):
-        run_scope.board(run_id=other.run_id)
-    with pytest.raises(NotFoundError):
-        run_scope.board(run_id="not-a-uuid")
-
-
-def test_a_viewer_reads_a_run_board_but_cannot_write(run_scope: RunScope) -> None:
-    run_scope.board(run_scope.viewer)
-
-    with pytest.raises(ForbiddenError):
-        boards.place_charts(
-            run_scope.db,
-            run_scope.viewer,
-            "run",
-            run_scope.run_id,
-            [PlaceDefinition(definition=grid())],
-            None,
-        )
 
 
 @pytest.mark.parametrize("by", ["entry", "definition"])
@@ -650,15 +460,15 @@ def test_pointing_at_an_adjusted_slot_answers_adjusted(scope: Scope) -> None:
 
 
 def test_pointing_at_a_skipped_slug_is_a_422_that_writes_nothing(db: Session) -> None:
-    record = add_project_record(db, admin_user(db), example_network("ac_dc_meshed"))
+    record = add_example_project(db, admin_user(db), done=False)
     assert record.project is not None
     access = editor_access(record.project)
-    [skipped, *_] = boards.board(db, access, "network", record.path).skipped
+    [skipped, *_] = boards.board(db, access, "results", record.path).skipped
     assert skipped.skipped == "UNSOLVED"
 
     with pytest.raises(UnprocessableError, match=f"Item 0.*{skipped.slug}.*UNSOLVED"):
         boards.place_charts(
-            db, access, "network", record.path, [PlaceEntry(entry=skipped.slug)], None
+            db, access, "results", record.path, [PlaceEntry(entry=skipped.slug)], None
         )
 
     assert db.scalars(select(BoardEntry)).all() == []
@@ -706,23 +516,8 @@ def test_an_item_with_both_a_definition_and_an_entry_is_rejected(
         adapter.validate_python({"entry": ""})
 
 
-def test_on_a_run_board_a_row_id_resolves_and_a_slug_is_a_404(
-    run_scope: RunScope,
-) -> None:
-    put_file(run_scope.project, "data/a.csv")
-    [placed] = run_scope.place(PlaceDefinition(definition=grid("data/a.csv")))
-
-    [pointed] = run_scope.place(PlaceEntry(entry=placed.entry_id))
-
-    assert pointed.existing is True
-    assert pointed.entry_id == placed.entry_id
-    with pytest.raises(NotFoundError):
-        run_scope.place(PlaceEntry(entry=FOLDED))
-    assert len(run_scope.rows()) == 1
-
-
 def test_figure_reads_a_catalogue_slot_by_slug(scope: Scope) -> None:
-    found = boards.figure(scope.db, scope.editor, "network", scope.path, FOLDED)
+    found = boards.figure(scope.db, scope.editor, "results", scope.path, FOLDED)
 
     assert found == scope.figure(FOLDED)
 
@@ -731,7 +526,7 @@ def test_figure_reads_a_placed_entry_by_its_id(scope: Scope) -> None:
     [placed] = scope.place(PlaceDefinition(definition=variant(scope, fold=5)))
 
     found = boards.figure(
-        scope.db, scope.editor, "network", scope.path, placed.entry_id
+        scope.db, scope.editor, "results", scope.path, placed.entry_id
     )
 
     assert found.entry_id == placed.entry_id
@@ -740,4 +535,4 @@ def test_figure_reads_a_placed_entry_by_its_id(scope: Scope) -> None:
 
 def test_figure_of_an_unknown_entry_is_not_found(scope: Scope) -> None:
     with pytest.raises(NotFoundError):
-        boards.figure(scope.db, scope.editor, "network", scope.path, "nope")
+        boards.figure(scope.db, scope.editor, "results", scope.path, "nope")

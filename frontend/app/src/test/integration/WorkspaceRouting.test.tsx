@@ -109,8 +109,8 @@ beforeEach(() => {
     effective_role: "owner",
   })
   // The network tab opens on Results: an empty board for it to read.
-  fetchStub.route("/api/v1/projects/A/boards/network", {
-    scope_kind: "network",
+  fetchStub.route("/api/v1/projects/A/boards/results", {
+    scope_kind: "results",
     scope_id: "results/networks/base.record",
     name: "base",
     version: "v1",
@@ -133,7 +133,7 @@ beforeEach(() => {
   })
   fetchStub.route("/api/v1/projects/", { data: [], meta: LIST_META })
   // Project Z does not exist: everything under it answers the way the server does.
-  for (const sub of ["", "/networks", "/contents", "/boards/network"]) {
+  for (const sub of ["", "/networks", "/contents", "/boards/results"]) {
     fetchStub.route(`/api/v1/projects/Z${sub}`, { detail: "Project not found" }, 404)
   }
   useLayoutStore.setState(useLayoutStore.getInitialState(), true)
