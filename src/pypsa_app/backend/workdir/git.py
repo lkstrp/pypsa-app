@@ -25,6 +25,8 @@ from pypsa_app.backend.workdir.paths import has_workflow, project_dir
 from pypsa_app.backend.workdir.tree import top_level_symlinks
 
 if TYPE_CHECKING:
+    import uuid
+
     from pypsa_app.backend.models import Project
     from pypsa_app.backend.process.command import CommandResult
 
@@ -249,6 +251,11 @@ def anchor_ref(project: Project, name: str, obj_sha: str) -> None:
     _git(project, "update-ref", f"refs/pypsa-app/{name}", obj_sha)
 
 
+def turn_base_ref(message_id: uuid.UUID) -> str:
+    """Return the anchor name of the tree a turn's changes are diffed from."""
+    return f"turn-bases/{message_id}"
+
+
 def anchored(project: Project, name: str) -> str | None:
     """Return the object refs/pypsa-app/{name} points at, or None without that ref."""
     result = _git(
@@ -264,13 +271,15 @@ def anchored(project: Project, name: str) -> str | None:
     return result.stdout.strip() or None
 
 
-def head_sha_at(path: Path) -> str | None:
+def head_sha_at(path: Path, *, trusted: bool = False) -> str | None:
     """HEAD commit SHA of a repo at a path, or None when it is not readable.
 
     Path-based because registration inspects a directory before any Project row
-    exists to resolve it from.
+    exists to resolve it from. `trusted` reads a repo another uid owns, such as
+    an operator-mounted tree, which git otherwise refuses as dubious ownership.
     """
-    result = run_git(["rev-parse", "HEAD"], cwd=path, check=False)
+    trust = ["-c", f"safe.directory={path}"] if trusted else []
+    result = run_git([*trust, "rev-parse", "HEAD"], cwd=path, check=False)
     if result.returncode != 0:
         return None
     return result.stdout.strip() or None

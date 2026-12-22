@@ -7016,7 +7016,7 @@ export interface components {
              * Cause
              * @enum {string}
              */
-            cause: "run" | "turn" | "upload" | "write" | "backfill";
+            cause: "run" | "turn" | "upload" | "write" | "backfill" | "template";
             /**
              * Entries
              * @default []
@@ -7072,7 +7072,7 @@ export interface components {
              * Cause
              * @enum {string}
              */
-            cause: "run" | "turn" | "upload" | "write" | "backfill";
+            cause: "run" | "turn" | "upload" | "write" | "backfill" | "template";
             /**
              * Created At
              * Format: date-time
@@ -8008,7 +8008,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "absent" | "cloning" | "ready" | "failed";
+            status: "absent" | "cloning" | "unfilled" | "ready" | "failed";
             /** Workflow Sha */
             workflow_sha?: string | null;
             /** Workflow Url */

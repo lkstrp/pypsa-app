@@ -14,6 +14,7 @@ from pypsa_app.backend.agent import (
     backends_tools,
     bundle_review_tools,
     charts_tools,
+    clone_tools,
     diagnosis_tools,
     exec_tools,
     feedback_tools,
@@ -40,6 +41,7 @@ from pypsa_app.backend.agent.instructions import (
 FAMILIES: tuple[ModuleType, ...] = (
     exec_tools,
     runs_tools,
+    clone_tools,
     reports_tools,
     charts_tools,
     networks_tools,

@@ -53,6 +53,7 @@ from pypsa_app.backend.services.assistant.titles import apply_title
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.assistant.turn_open import queue_handover
 from pypsa_app.backend.services.projects.publish import request_publish
+from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.workdir.git import (
     anchor_ref,
     anchored,
@@ -60,6 +61,7 @@ from pypsa_app.backend.workdir.git import (
     diff_summary,
     graft_paths,
     snapshot_tree,
+    turn_base_ref,
 )
 from pypsa_app.backend.workdir.paths import has_workflow
 
@@ -188,10 +190,6 @@ def place(parts: Sequence[MessagePart], part: MessagePart) -> int:
     return len(parts)
 
 
-def _base_ref(message_id: uuid.UUID) -> str:
-    return f"turn-bases/{message_id}"
-
-
 def snapshot_turn_base(project_id: uuid.UUID, message_id: uuid.UUID) -> None:
     """Snapshot the workflow tree as the turn starts, the base its card diffs from.
 
@@ -202,16 +200,28 @@ def snapshot_turn_base(project_id: uuid.UUID, message_id: uuid.UUID) -> None:
         project = db.get(Project, project_id)
         if project is None or not has_workflow(project):
             return
-        anchor_ref(project, _base_ref(message_id), snapshot_tree(project))
+        anchor_ref(project, turn_base_ref(message_id), snapshot_tree(project))
 
 
 def workdir_tree(project_id: uuid.UUID) -> str | None:
-    """Snapshot the workflow tree, None for a project without one."""
+    """Snapshot the workflow tree, None for a project without one.
+
+    An unfilled project has none, though a failed fill can leave a checkout.
+    """
     with new_session() as db:
         project = db.get(Project, project_id)
-        if project is None or not has_workflow(project):
+        if project is None or is_unfilled(project) or not has_workflow(project):
             return None
         return snapshot_tree(project)
+
+
+def turn_base(project_id: uuid.UUID, message_id: uuid.UUID) -> str | None:
+    """Return the tree the turn is diffed from, None while it has none."""
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        if project is None or is_unfilled(project) or not has_workflow(project):
+            return None
+        return anchored(project, turn_base_ref(message_id))
 
 
 def paths_since(project_id: uuid.UUID, before: str) -> set[str]:
@@ -309,7 +319,7 @@ def _start_tree(
     attempt's start. Every other path is this attempt's own start, so edits
     made between the attempts are not the reply's.
     """
-    tree = anchored(project, _base_ref(message_id))
+    tree = anchored(project, turn_base_ref(message_id))
     if tree is None:
         return None
     if message is None or message.prompt_id is None:
@@ -327,7 +337,7 @@ def _start_tree(
     taken: set[str] = set()
     # Newest first, so where attempts share a path the first one's start wins.
     for attempt_id, end, record in earlier:
-        start = anchored(project, _base_ref(attempt_id))
+        start = anchored(project, turn_base_ref(attempt_id))
         if start is None or start == end:
             continue
         paths = _diff_paths(project, start, end)

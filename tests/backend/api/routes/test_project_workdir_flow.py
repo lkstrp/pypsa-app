@@ -47,6 +47,7 @@ from tests.support.flows import create_project, create_project_full, local_git_o
 from tests.support.git import mark_checkout
 from tests.support.jobs import drain_jobs
 from tests.support.settings import settings_override
+from tests.support.template import downloads_fail, source_state
 from tests.support.users import editor_access
 from tests.support.workdir import add_live_run, poll_run_status
 from tests.support.worker import IdleWorker
@@ -511,3 +512,45 @@ def test_the_refresh_route_is_gone(local_app: TestClient) -> None:
     )
 
     assert res.status_code in (404, 405)
+
+
+def test_a_write_fills_an_unfilled_project(unfilled_env) -> None:
+    db, _user, project = unfilled_env
+
+    write_workdir_file(db, editor_access(project), "notes.txt", "mine")
+
+    assert source_state(db, project) == "filled"
+    root = project_dir(project)
+    assert (root / "Snakefile").exists()
+    assert (root / "notes.txt").read_text() == "mine"
+
+
+def _upload_to(client: TestClient, project) -> object:
+    return client.post(
+        f"/projects/{project.id}/workdir/files",
+        headers=JSON,
+        data={"path": "notes.txt"},
+        files={"file": ("notes.txt", b"mine", "text/plain")},
+    )
+
+
+def test_an_upload_fills_an_unfilled_project(app: FastAPI, unfilled_env) -> None:
+    db, _user, project = unfilled_env
+
+    res = _upload_to(TestClient(app), project)
+
+    assert res.status_code == 201, res.text
+    assert source_state(db, project) == "filled"
+    assert (project_dir(project) / "Snakefile").exists()
+
+
+def test_an_upload_is_a_503_when_the_fill_fails(
+    app: FastAPI, unfilled_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _user, project = unfilled_env
+
+    with downloads_fail(monkeypatch):
+        res = _upload_to(TestClient(app), project)
+
+    assert res.status_code == 503, res.text
+    assert source_state(db, project) == "unfilled"

@@ -30,6 +30,7 @@ node = Interactive(
         "networks",
         "exec",
         "runs",
+        "clone",
         "backends",
         "stage",
         "feedback",

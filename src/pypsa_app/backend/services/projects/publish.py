@@ -42,6 +42,7 @@ from pypsa_app.backend.schemas.store import (
     UploadPresent,
     UploadRequest,
 )
+from pypsa_app.backend.services.projects.template import template_holder_ids
 from pypsa_app.backend.services.runs.compute import fetch_from_sites
 from pypsa_app.backend.services.runs.live import live_run
 from pypsa_app.backend.services.store import snapshots, uploads
@@ -327,8 +328,6 @@ def publish_project(
                 .order_by(StorePublishRequest.created_at, StorePublishRequest.id)
             )
         )
-        consumed = [r.id for r in requests]
-        run_ids = [r.run_id for r in requests if r.run_id is not None]
         run_id = next((r.run_id for r in reversed(requests) if r.run_id), None)
         message_id = next(
             (r.message_id for r in reversed(requests) if r.message_id), None
@@ -354,14 +353,20 @@ def publish_project(
     else:
         result = PublishResult(None, written=False, uploaded=0)
 
+    spend_requests(requests)
+    return result
+
+
+def spend_requests(requests: Sequence[StorePublishRequest]) -> None:
+    """Delete the requests a publish covered and mark their runs published."""
+    run_ids = [r.run_id for r in requests if r.run_id is not None]
     with new_session() as db:
         db.query(StorePublishRequest).filter(
-            StorePublishRequest.id.in_(consumed)
+            StorePublishRequest.id.in_([r.id for r in requests])
         ).delete(synchronize_session=False)
         if run_ids:
             db.execute(update(Run).where(Run.id.in_(run_ids)).values(published=True))
         db.commit()
-    return result
 
 
 def _publish(
@@ -596,7 +601,7 @@ def plan_sync(  # noqa: PLR0913 keyword-only facts of one pure decision
     )
 
 
-def _materialise_locked(
+def _materialise_locked(  # noqa: PLR0913 the options are keyword-only
     project_id: uuid.UUID,
     tier: BlobTier,
     workdir: Path,
@@ -605,10 +610,13 @@ def _materialise_locked(
     *,
     eager: bool = False,
     started_only: bool = False,
+    filling: bool = False,
 ) -> tuple[Materialised | None, bool]:
     """Materialise under the workdir lock.
 
-    The flag is whether a hold left the workdir below the snapshot.
+    The flag is whether a hold left the workdir below the snapshot. `filling` is the
+    fill of a template source: no publish request holds it, and every path that is
+    unpublished or edited since the last walk stays for a later publish.
     """
     with new_session() as db:
         project = db.get(Project, project_id)
@@ -633,7 +641,7 @@ def _materialise_locked(
         version=version,
         eager=eager,
         busy=busy,
-        pending=pending is not None,
+        pending=pending is not None and not filling,
         workdir_exists=workdir.is_dir(),
         registered=registered,
         bucket_enabled=settings.store_bucket_enabled,
@@ -693,8 +701,8 @@ def _materialise_locked(
         lazy=lazy,
         copy_if=copy_if,
         optional=optional,
-        prune="none" if plan.copies_only else "all",
-        keep_local=plan.copies_only,
+        prune="none" if plan.copies_only else ("known" if filling else "all"),
+        keep_local=plan.copies_only or filling,
     )
     # The rest of the snapshot is in place, so the marker moves on, naming the refused
     # paths for the publish to hold instead of reading them as deleted.
@@ -785,7 +793,12 @@ def materialise_all() -> int:
     """
     with new_session() as db:
         ids = list(
-            db.scalars(select(Project.id).where(Project.snapshot_version.is_not(None)))
+            db.scalars(
+                select(Project.id).where(
+                    Project.snapshot_version.is_not(None),
+                    Project.id.not_in(template_holder_ids()),
+                )
+            )
         )
     rebuilt = 0
     for project_id in ids:

@@ -15,7 +15,7 @@ from pypsa_app.backend.agent.calls import CallFailure, CallRefusal
 from pypsa_app.backend.errors import DomainError, ErrorCode, UnavailableError
 from pypsa_app.backend.models import ProjectRole, User, UserRole, UserStatus
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
-from pypsa_app.backend.schemas.turn import ArmedMonitor, MonitorContext
+from pypsa_app.backend.schemas.turn import ArmedMonitor, MonitorContext, ProjectDirInfo
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.monitors import WORKFLOW_CLONE_NAME
@@ -333,6 +333,22 @@ async def test_workflow_not_ready_reads_the_status_in_process(
 
     assert await calls.workflow_not_ready(deps) == {"error": message}
     assert deps.halt is None
+
+
+@pytest.mark.parametrize("state", ["unfilled", "filled"])
+async def test_workflow_not_ready_names_the_fill_for_a_template_bound_project(
+    engine_db: Session, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    deps = deps_for(
+        engine_db,
+        project=ProjectDirInfo(project_id="p1", workdir="/x", source_state=state),
+    )
+    _status(monkeypatch, status="unfilled")
+
+    out = await calls.workflow_not_ready(deps)
+
+    assert "clone" not in out["error"]
+    assert "read or change a workflow file" in out["error"]
 
 
 async def test_a_not_ready_refusal_becomes_the_not_ready_result(

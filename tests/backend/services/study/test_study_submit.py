@@ -38,6 +38,7 @@ from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding
 from pypsa_app.backend.services.assistant.turn_actions import submit_session_bundle
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_run
+from pypsa_app.backend.services.study.gate import gate
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.review import bundle_hash, fold_for_review
 from pypsa_app.backend.services.study.submit import submit_bundle
@@ -776,3 +777,40 @@ async def test_a_current_review_or_no_exec_submits_and_the_run_carries_the_revie
     row = db.get(StudyRun, submitted.run.id)
     assert row is not None
     assert row.review == (study.review if advisory else None)
+
+
+def _unfilled_study(db: Session, user: User, project: Project) -> Study:
+    session = AgentSession(user_id=user.id, project_id=project.id)
+    db.add(session)
+    db.commit()
+    study = settle_all(db, study_for(db, session), GOOD_SPECS)
+    study.bundle = bundle_doc()
+    db.commit()
+    return study
+
+
+def test_the_study_gate_fills_an_unfilled_project(
+    unfilled_env,
+) -> None:
+    db, user, project = unfilled_env
+    study = _unfilled_study(db, user, project)
+
+    gate(db, study, project)
+
+    db.refresh(project)
+    assert project.source_state == "filled"
+    assert (project_dir(project) / "config" / "config.yaml").exists()
+
+
+def test_the_study_gate_leaves_a_draft_without_a_bundle_unfilled(
+    unfilled_env,
+) -> None:
+    db, user, project = unfilled_env
+    study = _unfilled_study(db, user, project)
+    study.bundle = None
+    db.commit()
+
+    gate(db, study, project)
+
+    db.refresh(project)
+    assert project.source_state == "unfilled"

@@ -35,6 +35,7 @@ from pypsa_app.backend.services.access.policy import (
     visible_projects_clause,
 )
 from pypsa_app.backend.services.projects.project import project_response
+from pypsa_app.backend.services.projects.template import template_holder_ids
 from pypsa_app.backend.settings import settings
 
 if TYPE_CHECKING:
@@ -136,7 +137,7 @@ def list_all_projects_page(
         _count_subquery(Run, Run.project_id).label("run_count"),
         _count_subquery(Report, Report.project_id).label("report_count"),
         _count_subquery(AgentSession, AgentSession.project_id).label("session_count"),
-    )
+    ).where(Project.id.not_in(template_holder_ids()))
 
     query = apply_filter_to_query(
         query,

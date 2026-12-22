@@ -37,6 +37,7 @@ from runner.plugin.pypsa_app_snapshot._walk import (
     tier_object,
 )
 from tests.support.snapshot_tree import link_tree
+from tests.support.xattr import plant_guest_stat
 
 if TYPE_CHECKING:
     from runner.plugin.pypsa_app_snapshot import HttpStore
@@ -449,6 +450,32 @@ def test_prune_known_keeps_an_unknown_file_and_drops_a_known_one(
         "mirror/cutout.nc"
         not in json.loads((work / ".pypsa-app/state/walk.json").read_text())["entries"]
     )
+
+
+@pytest.mark.parametrize("guest", [False, True])
+def test_prune_known_replaces_an_outside_link_above_a_row(
+    published: Path, tmp_path: Path, store: HttpStore, *, guest: bool
+) -> None:
+    snap = store.snapshot(None)
+    assert snap is not None
+    row = next(r for r in snap.files if "/" in r.path)
+    folder = row.path.split("/")[0]
+    work, tier, outside = tmp_path / "dst", tmp_path / "dst-tier", tmp_path / "outside"
+    work.mkdir()
+    outside.mkdir()
+    if guest:
+        (work / folder).write_text(str(outside))
+        plant_guest_stat(work / folder, uid=1000, gid=1000, mode=0o120777)
+    else:
+        (work / folder).symlink_to(outside)
+    walk(work, tier)
+
+    materialise(snap, work, tier, store, prune="known")
+
+    assert (work / folder).is_dir()
+    assert not (work / folder).is_symlink()
+    assert (work / row.path).exists()
+    assert list(outside.iterdir()) == []
 
 
 def _publish_executables(tmp_path: Path, store: HttpStore, n: int = 5) -> Path:

@@ -81,7 +81,7 @@ class UploadComplete(BaseModel):
     project_id: uuid.UUID | None = None
 
 
-SnapshotCauseName = Literal["run", "turn", "upload", "write", "backfill"]
+SnapshotCauseName = Literal["run", "turn", "upload", "write", "backfill", "template"]
 
 
 class SnapshotFile(BaseModel):

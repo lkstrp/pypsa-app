@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0108
+Revision ID: 0110
 Revises:
-Create Date: 2026-12-22 16:05:39.029354
+Create Date: 2026-12-22 22:22:38.346121
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0108"
+revision: str = "0110"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -175,6 +175,14 @@ def upgrade() -> None:
         sa.Column("workflow_ref", sa.Text(), nullable=True),
         sa.Column("workflow_error", sa.Text(), nullable=True),
         sa.Column("workflow_sha", sa.String(length=40), nullable=True),
+        sa.Column("template_id", sa.Uuid(), nullable=True),
+        sa.Column(
+            "source_state",
+            sa.Enum(
+                "unfilled", "filled", name="sourcestate", native_enum=False, length=32
+            ),
+            nullable=True,
+        ),
         sa.Column("snapshot_version", sa.Integer(), nullable=True),
         sa.Column(
             "instance_visible", sa.Boolean(), server_default=sa.false(), nullable=False
@@ -197,6 +205,13 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["forked_from_id"], ["projects.id"], ondelete="SET NULL"
         ),
+        sa.ForeignKeyConstraint(
+            ["template_id"],
+            ["workflow_templates.id"],
+            name="fk_projects_template_id",
+            ondelete="SET NULL",
+            use_alter=True,
+        ),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("path"),
     )
@@ -208,6 +223,9 @@ def upgrade() -> None:
             batch_op.f("ix_projects_instance_visible"),
             ["instance_visible"],
             unique=False,
+        )
+        batch_op.create_index(
+            batch_op.f("ix_projects_template_id"), ["template_id"], unique=False
         )
 
     op.create_table(
@@ -582,6 +600,27 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("user_id"),
+    )
+    op.create_table(
+        "workflow_templates",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("model_id", sa.String(length=255), nullable=False),
+        sa.Column("commit", sa.String(length=40), nullable=False),
+        sa.Column("pinned_ref", sa.Text(), nullable=False),
+        sa.Column("project_id", sa.Uuid(), nullable=False),
+        sa.Column("version", sa.Integer(), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(),
+            server_default=sa.text("(CURRENT_TIMESTAMP)"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint(
+            "model_id", "commit", name="uq_workflow_templates_model_commit"
+        ),
+        sa.UniqueConstraint("project_id"),
     )
     op.create_table(
         "agent_messages",
@@ -1072,6 +1111,7 @@ def upgrade() -> None:
                 "upload",
                 "write",
                 "backfill",
+                "template",
                 name="snapshotcause",
                 native_enum=False,
                 length=32,
@@ -1117,6 +1157,7 @@ def upgrade() -> None:
                 "upload",
                 "write",
                 "backfill",
+                "template",
                 name="snapshotcause",
                 native_enum=False,
                 length=32,
@@ -1253,6 +1294,16 @@ def upgrade() -> None:
             "snapshot_id", "path", name="uq_store_snapshot_entries_path"
         ),
     )
+
+    if op.get_bind().dialect.name != "sqlite":
+        op.create_foreign_key(
+            "fk_projects_template_id",
+            "projects",
+            "workflow_templates",
+            ["template_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
 
     if op.get_bind().dialect.name != "sqlite":
         op.create_foreign_key(

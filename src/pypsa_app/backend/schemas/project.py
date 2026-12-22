@@ -132,7 +132,7 @@ class WorkflowStatusResponse(BaseModel):
     `failed` carries the last clone's error, `branch` is null before `ready`.
     """
 
-    status: Literal["absent", "cloning", "ready", "failed"]
+    status: Literal["absent", "cloning", "unfilled", "ready", "failed"]
     error: str | None = None
     workflow_url: str | None = None
     workflow_sha: str | None = None

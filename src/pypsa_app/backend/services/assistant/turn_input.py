@@ -212,6 +212,12 @@ def build_turn_input(
                 "project_id": str(session.project_id),
                 "workflow_url": workflow_url,
                 "model_id": project.model_id if project is not None else None,
+                "source_state": (
+                    project.source_state.value
+                    if project is not None and project.source_state is not None
+                    else None
+                ),
+                "workflow_sha": project.workflow_sha if project is not None else None,
                 "workdir": str(project_dir(project)) if project is not None else "",
                 "networks": networks,
                 # A study step's first turn runs before any write opens the row.

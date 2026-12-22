@@ -1,6 +1,7 @@
 """`stream_nodes` tags child events and the turn stream owns its run's tasks."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.agent import effects
+from pypsa_app.backend.agent import effects, exec_tools
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.effects import Effects
 from pypsa_app.backend.agent.events import (
@@ -20,6 +21,7 @@ from pypsa_app.backend.agent.events import (
     TreeBudgetExceeded,
     stream_nodes,
 )
+from pypsa_app.backend.models import AgentSession, MessageStatus, Project, User
 from pypsa_app.backend.schemas.agent import ChangeCardPart, ToolCallPart
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.assistant.turn_sink import (
@@ -28,12 +30,16 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     TextDelta,
     ToolResult,
     TurnSignal,
+    snapshot_turn,
 )
+from pypsa_app.backend.workdir.git import restore_paths
+from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.agent import bare_deps, deps_for
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_monitors import add_run
 from tests.support.git import clone_seeded
 from tests.support.settings import settings_override
+from tests.support.turns import add_prompt, add_reply
 from tests.support.users import add_project, admin_user
 
 
@@ -266,3 +272,49 @@ async def test_a_workdir_tool_records_the_paths_it_changed_and_no_others(
     assert deps.turn_changes.paths == {"config.yaml"}
     recorded = [e.record for e in events if isinstance(e, ChangesRecorded)]
     assert [r["paths"] for r in recorded] == [["config.yaml"]]
+
+
+async def test_undo_reverts_the_edits_of_the_turn_that_filled_the_project(
+    unfilled_deps: TurnDeps, unfilled_env: tuple[Session, User, Project]
+) -> None:
+    db, _user, project = unfilled_env
+    wd = project_dir(project)
+    # Written before the fill, so it is no edit of the filled tree.
+    (wd / "notes.md").write_text("mine\n")
+    session = db.get_one(AgentSession, unfilled_deps.session_id)
+    row = add_reply(db, add_prompt(db, session), None, status=MessageStatus.STREAMING)
+    unfilled_deps.message_id = row.id
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        # The first edit fills, the second runs on the filled tree.
+        edits = [("Snakefile", "rule"), ("config/config.yaml", "run")]
+        done = len(messages) // 2
+        if done == len(edits):
+            yield "done"
+            return
+        path, old = edits[done]
+        args = {"path": path, "old_string": old, "new_string": f"# agent\n{old}"}
+        yield {0: DeltaToolCall(name="edit_file", json_args=json.dumps(args))}
+
+    agent: Agent[TurnDeps, str] = Agent(
+        FunctionModel(stream_function=stream),
+        toolsets=[exec_tools.toolset],
+        deps_type=TurnDeps,
+    )
+    async with agent.iter("hi", deps=unfilled_deps) as run:
+        _ = [e async for e in stream_nodes(run, budget=TreeBudget(10))]
+    row.turn_changes = unfilled_deps.turn_changes.to_record()
+    db.commit()
+    db.refresh(project)
+
+    card = snapshot_turn(db, session.id, row.id)
+
+    assert card is not None
+    assert card.restorable
+    assert [f.path for f in card.files] == ["Snakefile", "config/config.yaml"]
+    restore_paths(project, card.from_tree, card.to_tree)
+    assert (wd / "Snakefile").read_text() == "rule all:\n    input: []\n"
+    assert (wd / "config" / "config.yaml").read_text() == "run: {}\n"
+    assert (wd / "notes.md").read_text() == "mine\n"

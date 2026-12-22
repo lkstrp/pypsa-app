@@ -50,6 +50,10 @@ class ProjectDirInfo(ExecProject):
     workflow_url: str | None = None
     # The registry model the project is bound to, `None` for an unbound project.
     model_id: str | None = None
+    # A template-bound project's source state, None outside the template scheme.
+    source_state: Literal["unfilled", "filled"] | None = None
+    # The commit the binding pinned.
+    workflow_sha: str | None = None
     # The open study's key vocabulary and settled specs, None without one.
     specs_block: str | None = None
 

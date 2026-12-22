@@ -121,6 +121,7 @@ def post_upload_complete(
 
 PROPOSALS_ONLY_MSG = "a run token publishes only by proposal"
 SESSION_RUN_MSG = "only a run token names a run in a snapshot publish"
+TEMPLATE_CAUSE_MSG = "only the hub publishes a snapshot with cause template"
 
 
 @router.post("/projects/{project_id}/snapshots")
@@ -135,6 +136,9 @@ def post_snapshot(
     # session must not pick one: only the run's own token or the hub may.
     if caller.run_id is None and body.run_id is not None:
         raise ForbiddenError(SESSION_RUN_MSG)
+    # A fill reads a template snapshot as its own earlier attempt.
+    if body.cause == "template":
+        raise ForbiddenError(TEMPLATE_CAUSE_MSG)
     if body.base_version is not None:
         return store.commit_proposal(
             db,

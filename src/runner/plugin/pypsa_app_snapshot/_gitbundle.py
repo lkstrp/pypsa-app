@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import subprocess
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
 
@@ -30,6 +32,41 @@ def git(
     return proc
 
 
+_SHALLOW_REF = "refs/pypsa-app/shallow/"
+
+
+def _shallow_shas(workdir: Path) -> list[str]:
+    """Return the boundary commits `.git/shallow` names, sorted."""
+    try:
+        text = (workdir / ".git" / "shallow").read_text()
+    except FileNotFoundError:
+        return []
+    return sorted(line.strip() for line in text.splitlines() if line.strip())
+
+
+def _drop_shallow_refs(workdir: Path) -> None:
+    refs = git(workdir, "for-each-ref", "--format=%(refname)", _SHALLOW_REF).stdout
+    for ref in refs.split():
+        git(workdir, "update-ref", "-d", ref)
+
+
+@contextlib.contextmanager
+def _shallow_refs(workdir: Path) -> Generator[None]:
+    """Hold `refs/pypsa-app/shallow/<sha>` for each boundary commit of a shallow repo.
+
+    A bundle of a shallow repo lists HEAD as complete, so a fetch of it fails
+    unless the receiver knows the boundary. The refs carry it in the bundle and go
+    afterwards, as `workdir` may be the user's own repository.
+    """
+    _drop_shallow_refs(workdir)
+    try:
+        for sha in _shallow_shas(workdir):
+            git(workdir, "update-ref", f"{_SHALLOW_REF}{sha}", sha)
+        yield
+    finally:
+        _drop_shallow_refs(workdir)
+
+
 def refs_digest(workdir: Path) -> str | None:
     """Return the sha256 of the bundled refs (HEAD, its branch, `refs/pypsa-app/*`).
 
@@ -44,7 +81,10 @@ def refs_digest(workdir: Path) -> str | None:
     anchors = git(
         workdir, "for-each-ref", "--format=%(objectname) %(refname)", "refs/pypsa-app/"
     ).stdout
-    text = f"HEAD {head.stdout.strip()}\nbranch {branch}\n{anchors}"
+    # The `shallow` lines below already hash the boundary.
+    anchors = "".join(f"{a}\n" for a in anchors.splitlines() if _SHALLOW_REF not in a)
+    shallow = "".join(f"shallow {sha}\n" for sha in _shallow_shas(workdir))
+    text = f"HEAD {head.stdout.strip()}\nbranch {branch}\n{anchors}{shallow}"
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -54,15 +94,16 @@ def create_bundle(workdir: Path, dest: Path) -> None:
     tmp = dest.with_suffix(".tmp")
     # The branch rides along so a restore can put HEAD back on it.
     branch = git(workdir, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
-    git(
-        workdir,
-        "bundle",
-        "create",
-        str(tmp),
-        "HEAD",
-        *([branch] if branch else []),
-        "--glob=refs/pypsa-app/*",
-    )
+    with _shallow_refs(workdir):
+        git(
+            workdir,
+            "bundle",
+            "create",
+            str(tmp),
+            "HEAD",
+            *([branch] if branch else []),
+            "--glob=refs/pypsa-app/*",
+        )
     tmp.replace(dest)
 
 
@@ -85,8 +126,21 @@ def restore(
     pinned_ref: str | None,
 ) -> set[str]:
     """Rebuild the repository from `bundle` and return the paths HEAD tracks."""
-    if not (workdir / ".git").exists():
+    # A tool VM leaves an empty `.git` mountpoint, which is no repository yet.
+    if not (workdir / ".git" / "HEAD").exists():
         git(workdir, "init", "-q")
+    shallow = sorted(
+        ref.removeprefix(_SHALLOW_REF)
+        for ref in _bundle_heads(bundle)
+        if ref.startswith(_SHALLOW_REF)
+    )
+    if shallow:
+        # The boundary must be known before the fetch, or it rejects the bundle.
+        (workdir / ".git" / "shallow").write_text("".join(f"{s}\n" for s in shallow))
+    elif (workdir / ".git" / "shallow").exists():
+        # The fetch skips commits it already has, so take the missing parents first.
+        git(workdir, "bundle", "unbundle", str(bundle))
+        (workdir / ".git" / "shallow").unlink()
     # HEAD too, as a detached HEAD names no ref.
     git(
         workdir,

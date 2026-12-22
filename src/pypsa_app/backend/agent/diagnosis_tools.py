@@ -49,7 +49,7 @@ async def edit_file(
     return await exec_tools.edit_file_impl(ctx.deps, path, old_string, new_string)
 
 
-@effects.tool(toolset, touches=frozenset())
+@effects.tool(toolset, touches=frozenset({"workdir"}))
 async def dry_run(
     ctx: RunContext[TurnDeps],
     targets: list[str] | None = None,

@@ -11,6 +11,7 @@ repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 src_dir="$repo_root/tests/integration/fixtures/workflow"
 out_dir="$repo_root/data/fixture-repo"
 bare_repo="$out_dir/workflow.git"
+out_root="$repo_root/data"
 
 # Rebuild the bare repo only, never out_dir itself. gitserver bind-mounts
 # out_dir, so removing it invalidates the container's mount (stale inode, 404s
@@ -53,4 +54,75 @@ git -C "$bare_repo" update-server-info
 mv "$bare_repo/hooks/post-update.sample" "$bare_repo/hooks/post-update"
 chmod +x "$bare_repo/hooks/post-update"
 
-echo "fixture repo -> $bare_repo"
+# The template tree and knowledge dir the app mounts read-only: a depth-1 detached
+# checkout of the fixture commit (what the image packs for a registered model) and a
+# knowledge tree that registers `fixture-workflow` pinned to that commit. Rebuilt
+# in place, like the bare repo, so the bind mounts stay valid.
+fixture_sha=$(git -C "$bare_repo" rev-parse refs/heads/main)
+
+template_dir="$out_root/fixture-templates/fixture-workflow"
+mkdir -p "$(dirname "$template_dir")"
+rm -rf "$template_dir"
+git init --quiet "$template_dir"
+git -C "$template_dir" fetch --quiet --depth 1 "file://$bare_repo" "$fixture_sha"
+git -C "$template_dir" checkout --quiet --detach FETCH_HEAD
+
+knowledge_dir="$out_root/fixture-knowledge"
+# Emptied, never removed: the app bind-mounts this directory itself.
+mkdir -p "$knowledge_dir"
+find "$knowledge_dir" -mindepth 1 -delete
+cp -R "$repo_root/src/knowledge/base/." "$knowledge_dir/"
+model_dir="$knowledge_dir/models/fixture-workflow"
+mkdir -p "$model_dir"
+cat > "$model_dir/model.yaml" <<YAML
+schema: 1
+id: fixture-workflow
+display_name: Fixture workflow
+status: curated
+card:
+  description: The integration fixture workflow, bound to a packed template.
+  repository: http://gitserver/workflow.git
+  documentation: http://gitserver/workflow.git
+  license: MIT
+  model_class: capacity expansion
+  scope: Europe
+  resolution: national
+  sectors:
+  - power
+  currency: EUR
+  maintainers:
+  - pypsa-app fixtures
+workflow:
+  repository: http://gitserver/workflow.git
+  pinned_ref: $fixture_sha
+  retrieved_inputs:
+  - data/
+  config:
+    defaults:
+    - config/config.default.yaml
+    installed:
+    - config/config.yaml
+    schema_file: config/schema.default.json
+  run:
+    targets:
+    - results/output.txt
+    verify:
+      prepared: results/output.txt
+      solved: results/output.txt
+    base_config: {}
+    run_dir:
+    - run.name
+  specs:
+    keys:
+    - countries
+    min_nodes_all_countries: 40
+    single_horizon_overnight: true
+    sectors:
+    - power
+    config_paths:
+      sectors: sector
+YAML
+
+echo "fixture repo -> $bare_repo ($fixture_sha)"
+echo "fixture template -> $template_dir"
+echo "fixture knowledge -> $knowledge_dir"

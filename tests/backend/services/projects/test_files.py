@@ -13,7 +13,8 @@ from pypsa_app.backend.errors import BlobGoneError, NotFoundError
 from pypsa_app.backend.models import StorePublishRequest
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
-from pypsa_app.backend.services.projects.file_links import list_files
+from pypsa_app.backend.services.projects.file_links import list_files, mint_url
+from pypsa_app.backend.services.projects.source import SourceUnavailableError
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot._walk import tier_object
@@ -21,6 +22,7 @@ from runner.sitetier import tier_root
 from tests.support.door import add_pypsa_eur_run
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
+from tests.support.template import downloads_fail, source_state
 from tests.support.workdir import put_file
 
 if TYPE_CHECKING:
@@ -206,3 +208,64 @@ def test_peek_under_a_live_run_blocks_a_path_not_on_the_hub(door) -> None:
         ("results/small.csv", "present"),
         ("nope", "live"),
     ]
+
+
+async def test_a_read_of_a_template_path_fills_the_project(unfilled_env) -> None:
+    db, _user, project = unfilled_env
+
+    states = await files.materialize(db, project, ["Snakefile"])
+
+    assert [(s.path, s.state) for s in states] == [("Snakefile", "present")]
+    assert source_state(db, project) == "filled"
+    assert (project_dir(project) / "config" / "config.yaml").exists()
+
+
+async def test_a_read_of_a_directory_of_the_template_fills_the_project(
+    unfilled_env,
+) -> None:
+    db, _user, project = unfilled_env
+
+    await files.materialize(db, project, ["config"])
+
+    assert source_state(db, project) == "filled"
+
+
+async def test_a_read_of_a_path_outside_the_template_leaves_it_unfilled(
+    unfilled_env,
+) -> None:
+    db, _user, project = unfilled_env
+
+    await files.materialize(db, project, ["results/out.nc"])
+
+    assert source_state(db, project) == "unfilled"
+    assert not (project_dir(project) / "Snakefile").exists()
+
+
+async def test_minting_a_link_to_a_template_path_fills_the_project(
+    unfilled_env,
+) -> None:
+    db, _user, project = unfilled_env
+
+    link = await mint_url(
+        db,
+        _Grant(project),
+        "Snakefile",
+        at="",
+        as_="download",
+        origin="http://localhost:8001",
+        now=1_000_000.0,
+    )
+
+    assert link.source == "current"
+    assert source_state(db, project) == "filled"
+
+
+async def test_a_failing_fill_on_a_read_is_a_source_unavailable_error(
+    unfilled_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _user, project = unfilled_env
+
+    with downloads_fail(monkeypatch), pytest.raises(SourceUnavailableError):
+        await files.materialize(db, project, ["Snakefile"])
+
+    assert source_state(db, project) == "unfilled"

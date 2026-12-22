@@ -32,6 +32,8 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.metering import admit, meter_spec
 from pypsa_app.backend.services.projects.publish import ensure_current
+from pypsa_app.backend.services.projects.source import aensure_source
+from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.runs.backends import (
     get_user_backends,
     select_backend,
@@ -112,7 +114,7 @@ def resolve_run_target(
         return backend, project.path
 
     # A snapshot is the source of truth, so a cold workdir is rebuilt before the run.
-    restorable = (
+    restorable = is_unfilled(project) or (
         project.snapshot_version is not None and project.workflow_sha is not None
     )
     if project.workflow_url is None or not (restorable or has_workflow(project)):
@@ -163,8 +165,11 @@ def _insert_run(
     return run
 
 
-async def ensure_workdir(project: Project) -> None:
-    """Restore a cold workdir from its snapshot before anything reads it."""
+async def ensure_workdir(db: Session, project: Project) -> None:
+    """Fill an unfilled project, then restore a cold workdir for readers."""
+    if is_unfilled(project):
+        await aensure_source(project.id)
+        db.refresh(project)
     if has_workflow(project):
         return
     try:
@@ -197,7 +202,7 @@ async def dispatch_run(
     except SnakemakeArgsError as e:
         raise UnprocessableError(str(e)) from e
     # The layout and config snapshot below read the workdir, which may be cold.
-    await ensure_workdir(project)
+    await ensure_workdir(db, project)
     # Read before the row exists, so a malformed file refuses the create.
     layout = await run_in_threadpool(read_workflow_layout, project)
     keep = layout.keep if layout is not None else []

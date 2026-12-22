@@ -3,6 +3,8 @@
 import shutil
 from pathlib import Path
 
+import yaml
+
 from knowledge import Knowledge, Policy, Registry, default_root
 
 FIXTURE_TREE = Path(__file__).parent.parent / "fixtures" / "knowledge"
@@ -39,6 +41,17 @@ def two_model_tree(tmp_path: Path) -> Path:
         .replace("alpha.git", "beta.git")
     )
     return root
+
+
+def pin_model(root: Path, model: str, repository: str, commit: str) -> None:
+    """Write alpha's manifest into the tree `root` as `model`, pinned to `commit`."""
+    alpha = FIXTURE_TREE / "models" / "alpha" / "model.yaml"
+    data = yaml.safe_load(alpha.read_text())
+    data["id"] = model
+    data["workflow"] |= {"repository": repository, "pinned_ref": commit}
+    dest = root / "models" / model / "model.yaml"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(yaml.safe_dump(data))
 
 
 def broken_manifest_tree(tmp_path: Path, kind: str) -> Path:

@@ -37,6 +37,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     ToolResult,
     TurnSignal,
     paths_since,
+    turn_base,
     workdir_tree,
 )
 
@@ -210,13 +211,19 @@ class _Window:
         if self._opened:
             return
         self._opened = True
-        if self._deps.project.workflow_url is None:
+        project = self._deps.project
+        if project.workflow_url is None and project.source_state is None:
             return
         self._before = await self._snapshot(workdir_tree, self._deps.project_id)
 
     async def close(self) -> list[ChangesRecorded | NewPart]:
         if not self._opened:
             return []
+        if self._before is None and self._deps.project.source_state == "unfilled":
+            # A fill inside the window anchored the filled tree as the turn's base.
+            self._before = await self._snapshot(
+                turn_base, self._deps.project_id, self._deps.message_id
+            )
         if self._before is not None:
             paths = await self._snapshot(
                 paths_since, self._deps.project_id, self._before

@@ -11,7 +11,8 @@ condition holds, so the list a session sees depends on the mode and the project.
 | Family | Tools | Available when |
 | --- | --- | --- |
 | `exec` | run Python and shell, read, write and edit files, copy a knowledge card's analysis code into the project, fetch cluster files, dry-run a workflow, bring a registered run's files into the project | execution is active |
-| `runs` | start a run from a config, cancel a run, clone the workflow, read a run's status, monitor a run or clone | always |
+| `runs` | start a run from a config, cancel a run, read a run's status, monitor a run or clone | always |
+| `clone` | clone the workflow | until the project's template has filled its source |
 | `reports` | read, edit and save a report | always |
 | `charts` | create a chart, read what a chart kind accepts, place figures on a board, read a chart back | always |
 | `networks` | list the project's networks | always |
@@ -91,8 +92,14 @@ counts and which one is the default, so the assistant can say which models exist
 
 ### How a project's model is chosen
 
-A new project's directory is empty until the assistant clones a workflow into it, and the clone
-settles the model:
+In server mode a new project whose model has a published template is bound to it. Its
+directory stays empty until something needs the source, such as a read or change of a workflow
+file, a dry run or a run, and the template then fills it without a clone. Before that, you can
+ask for a different source, and the assistant clones it instead. Once the template has filled
+the project, its model and source are fixed.
+
+Any other new project's directory is empty until the assistant clones a workflow into it, and
+the clone settles the model:
 
 - **In chat.** With one registered model the assistant clones it at once. With several, it clones
   at once when your message names a registered model or the bound default clearly fits; otherwise

@@ -32,6 +32,7 @@ from pypsa_app.backend.services.projects.attach import (
     SolvedFile,
     attach_registered_run,
 )
+from pypsa_app.backend.services.projects.source import prepare_source
 from pypsa_app.backend.services.projects.workdir import write_workdir_file
 from pypsa_app.backend.utils.text_edit import Ambiguous, NotFound, replace_once
 from pypsa_app.backend.utils.uploads import max_upload_bytes
@@ -146,6 +147,13 @@ async def dry_run_impl(
     except SnakemakeArgsError as e:
         return {"error": str(e)}
     surface, root = await _require_project_dir(deps)
+    if deps.project.source_state == "unfilled":
+        try:
+            await calls.call(deps, prepare_source, action="prepare_source")
+        except CallRefusal as e:
+            return await calls.error_result(deps, e)
+        except CallError as e:
+            raise ModelRetry(str(e)) from e
     # Targets join the positionals, rendering in one `--` group after any nargs flag.
     parsed = replace(parsed, positionals=(*parsed.positionals, *(targets or ())))
     try:
@@ -347,7 +355,7 @@ def _live_run_error(e: CallRefusal) -> str | None:
 async def _write(deps: TurnDeps, path: str, content: str, action: str) -> str | None:
     """Write through the workdir service: None on success, else the live-run error.
 
-    Any other refusal is a `ModelRetry`, so the model picks a different path.
+    Any other refusal or a failure is a `ModelRetry`, so the model can act on it.
     """
     try:
         await calls.call(
@@ -362,6 +370,9 @@ async def _write(deps: TurnDeps, path: str, content: str, action: str) -> str | 
         if live is None:
             raise ModelRetry(e.detail) from e
         return live
+    except CallError as e:
+        msg = f"Could not write {path!r}: {e}"
+        raise ModelRetry(msg) from e
     return None
 
 
@@ -429,7 +440,7 @@ async def run_shell(ctx: RunContext[TurnDeps], command: str) -> dict[str, Any]:
     return await run_shell_impl(ctx.deps, command)
 
 
-@effects.tool(toolset, touches=frozenset())
+@effects.tool(toolset, touches=frozenset({"workdir"}))
 async def dry_run(
     ctx: RunContext[TurnDeps],
     targets: list[str] | None = None,

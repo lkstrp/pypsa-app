@@ -469,3 +469,18 @@ def find_user_id(api: httpx.Client, email: str) -> str:
     matches = [u for u in response.json()["data"] if u["email"] == email]
     assert len(matches) == 1, f"expected one user with email {email!r}: {matches}"
     return matches[0]["id"]
+
+
+def fixture_workflow_sha() -> str:
+    """The fixture commit, as `build_fixture_repo.sh` pinned it for the template.
+
+    Read from the bare repo the script builds: the commit date is fixed, so the sha is
+    the same on every rebuild.
+    """
+    repo = Path(__file__).resolve().parents[2] / "data/fixture-repo/workflow.git"
+    return subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "refs/heads/main"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()

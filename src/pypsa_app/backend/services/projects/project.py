@@ -34,6 +34,7 @@ from pypsa_app.backend.services.access.policy import (
     resolved_role,
 )
 from pypsa_app.backend.services.projects.members import ensure_owner
+from pypsa_app.backend.services.projects.template import bind_template
 from pypsa_app.backend.services.reports.document import report_network_paths
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import (
@@ -218,6 +219,8 @@ def create_project(
         model_id=model_id,
     )
     ensure_owner(project, owner.id)
+    if path is None and model_id is not None and settings.store_bucket_enabled:
+        bind_template(db, project)
     db.add(project)
     db.commit()
     db.refresh(project)
@@ -242,11 +245,26 @@ def add_fork_project(db: Session, source: Project, owner: User) -> Project:
         workflow_ref=source.workflow_ref,
         workflow_sha=source.workflow_sha,
         workflow_error=source.workflow_error,
+        template_id=source.template_id,
+        source_state=source.source_state,
         forked_from_id=source.id,
         path=None,
         instance_visible=False,
     )
     ensure_owner(project, owner.id)
+    db.add(project)
+    db.flush()
+    return project
+
+
+def add_template_holder(db: Session, model_id: str, commit: str) -> Project:
+    """Return the memberless project that holds a model's template, flushed."""
+    project = Project(
+        name=f"template:{model_id}@{commit[:12]}",
+        model_id=model_id,
+        instance_visible=False,
+        path=None,
+    )
     db.add(project)
     db.flush()
     return project

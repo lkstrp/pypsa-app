@@ -59,13 +59,17 @@ def project_instructions(ctx: RunContext[TurnDeps]) -> str:
     root = Path(deps.project.workdir)
     workflow = deps.project.workflow_url
     model_id = deps.project.model_id
-    checkout = (
-        TREE.render("checkout", workflow=workflow, model=model_id or workflow)
-        if workflow
-        else TREE.render("no-checkout")
-    )
+    bound = deps.project.source_state is not None
+    commit = deps.project.workflow_sha
+    source = workflow or (model_id if bound else None)
+    if deps.project.source_state == "unfilled" and model_id and commit:
+        checkout = TREE.render("template-source", model=model_id, commit=commit)
+    elif source:
+        checkout = TREE.render("checkout", workflow=source, model=model_id or source)
+    else:
+        checkout = TREE.render("no-checkout")
     project_context = TREE.render("project", root=str(root), checkout=checkout)
-    if not workflow:
+    if not workflow and not bound:
         return f"{project_context} {_choosing_rule(model_id)}"
     text = project_context
     if model_id is None:

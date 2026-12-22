@@ -36,6 +36,9 @@ from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.models import Project, User, UserRole, UserStatus
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
+from pypsa_app.backend.services.projects import template_publish as tpl
+from pypsa_app.backend.services.projects.project import create_project
+from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.record import write_network_record
 from tests.support import backends, s3
@@ -50,6 +53,7 @@ from tests.support.git import mark_checkout
 from tests.support.mail import smtp
 from tests.support.settings import merged, settings_override
 from tests.support.study import add_backend
+from tests.support.template import MODEL, pinned_world
 from tests.support.users import add_project, add_user, admin_user
 from tests.support.workdir import materialize
 
@@ -79,6 +83,8 @@ __all__ = [
     "settings_overrides",
     "smtp",
     "store_env",
+    "unfilled_deps",
+    "unfilled_env",
 ]
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -395,6 +401,39 @@ def store_env(engine_db: Session) -> tuple[Session, User, Project]:
     engine_db.refresh(project)
     materialize(project)
     return engine_db, user, project
+
+
+@pytest.fixture
+def unfilled_env(
+    engine_db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Session, User, Project]]:
+    """The seeded admin and a project bound to a published template, still unfilled."""
+    for _commit in pinned_world(tmp_path, monkeypatch):
+        assert tpl.publish_template(MODEL) is not None
+        user = engine_db.scalars(sa.select(User)).one()
+        project = create_project(engine_db, user, None, model_id=MODEL)
+        assert is_unfilled(project)
+        yield engine_db, user, project
+
+
+@pytest.fixture
+def unfilled_deps(unfilled_env: tuple[Session, User, Project]) -> TurnDeps:
+    """Turn deps for an unfilled template-bound project, on a local exec."""
+    db, user, project = unfilled_env
+    info = ProjectDirInfo(
+        project_id=str(project.id),
+        workdir=str(project_dir(project)),
+        model_id=project.model_id,
+        source_state="unfilled",
+        workflow_sha=project.workflow_sha,
+    )
+    return deps_for(
+        db,
+        user=user,
+        project_row=project,
+        exec=local_exec(EXEC_CONFIG.model_copy(), envs=FakeEnvs()),
+        project=info,
+    )
 
 
 @pytest.fixture
