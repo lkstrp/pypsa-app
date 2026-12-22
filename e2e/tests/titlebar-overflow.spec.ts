@@ -30,7 +30,7 @@ const commandBar = (page: Page) => page.locator('[data-slot="command-bar"]')
 /** "Open Project" from the palette: one layout change, so the stage gains history. */
 async function openProject(page: Page) {
   await page.getByRole("button", { name: "Type a command or search…" }).click()
-  await page.getByPlaceholder("Search commands…").fill("Open Project")
+  await page.getByPlaceholder("Search commands").fill("Open Project")
   await page.getByRole("option", { name: "Open Project" }).click()
 }
 

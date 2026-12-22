@@ -161,23 +161,10 @@ export function UsersTab() {
                   )}
                   {u.role === "admin" ? "Make member" : "Make admin"}
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
                 {u.status === "pending" && (
-                  <>
-                    <DropdownMenuItem onClick={() => approveUser.mutate(u.id)}>
-                      <Check className="size-4" />
-                      Approve
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => disableUser.mutate(u.id)}>
-                      <X className="size-4" />
-                      Reject
-                    </DropdownMenuItem>
-                  </>
-                )}
-                {u.status === "active" && (
-                  <DropdownMenuItem onClick={() => disableUser.mutate(u.id)}>
-                    <Ban className="size-4" />
-                    Disable
+                  <DropdownMenuItem onClick={() => approveUser.mutate(u.id)}>
+                    <Check className="size-4" />
+                    Approve
                   </DropdownMenuItem>
                 )}
                 {u.status === "disabled" && (
@@ -186,7 +173,6 @@ export function UsersTab() {
                     Enable
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuSeparator />
                 {billing && (
                   <DropdownMenuItem
                     onClick={() => showDialog({ kind: "user-wallet", id: u.id, label: u.username })}
@@ -203,6 +189,19 @@ export function UsersTab() {
                   <KeyRound className="size-4" />
                   Reset password
                 </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {u.status === "pending" && (
+                  <DropdownMenuItem variant="destructive" onClick={() => disableUser.mutate(u.id)}>
+                    <X className="size-4" />
+                    Reject
+                  </DropdownMenuItem>
+                )}
+                {u.status === "active" && (
+                  <DropdownMenuItem variant="destructive" onClick={() => disableUser.mutate(u.id)}>
+                    <Ban className="size-4" />
+                    Disable
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuItem
                   variant="destructive"
                   onClick={() => showDialog({ kind: "delete-user", id: u.id, label: u.username })}

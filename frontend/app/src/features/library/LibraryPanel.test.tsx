@@ -153,6 +153,18 @@ describe("LibraryPanel", () => {
     expect(useDialogStore.getState().open).toMatchObject({ kind: "delete-network", path: "n1" })
   })
 
+  it("sets the destructive Delete apart, last, under a separator", async () => {
+    await renderPanel()
+    const row = await screen.findByRole("button", { name: /r1/i })
+    await userEvent.click(within(row).getByRole("button", { name: "Row actions" }))
+    const menu = await screen.findByRole("menu")
+    const items = within(menu).getAllByRole("menuitem")
+    const del = within(menu).getByRole("menuitem", { name: "Delete" })
+    expect(del).toHaveAttribute("data-variant", "destructive")
+    expect(items[items.length - 1]).toBe(del)
+    expect(del.previousElementSibling).toHaveAttribute("role", "separator")
+  })
+
   it("folds older run groups under a header that shows the run and opens it", async () => {
     stub.route("/api/v1/projects/A/networks", {
       data: [

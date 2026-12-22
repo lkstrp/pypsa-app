@@ -5,6 +5,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { showDialog } from "@/lib/stores/dialogs"
@@ -27,16 +28,18 @@ export function SessionMenu({
       <DropdownMenuTrigger render={trigger} />
       <DropdownMenuContent align="end" onClick={(e) => e.stopPropagation()}>
         <DropdownMenuItem onClick={onRename}>
-          <Pencil className="size-4" />
+          <Pencil />
           Rename
         </DropdownMenuItem>
+        <DropdownMenuSeparator />
         <DropdownMenuItem
+          variant="destructive"
           onClick={() => {
             showDialog({ kind: "delete-session", id: session.id, label: session.name })
             onDeleted?.()
           }}
         >
-          <Trash2 className="size-4" />
+          <Trash2 />
           Delete
         </DropdownMenuItem>
       </DropdownMenuContent>

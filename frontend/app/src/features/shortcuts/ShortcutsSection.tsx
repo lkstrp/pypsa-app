@@ -1,6 +1,7 @@
 /** Settings section to rebind each shortcut: one row per id with inline refusal and conflict handling. */
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { isMac } from "@/lib/keys"
 import {
   bindingOf,
@@ -18,7 +19,13 @@ import { shortcutGroups } from "./groups"
 type Notice =
   | { id: ShortcutId; kind: "reserved" }
   | { id: ShortcutId; kind: "types" }
-  | { id: ShortcutId; kind: "conflict"; binding: string; other: ShortcutId; reset?: boolean }
+  | {
+      id: ShortcutId
+      kind: "conflict"
+      binding: string
+      other: ShortcutId
+      reset?: boolean
+    }
 
 const EDITING_KEYS = new Set(["Tab", "Enter", "Backspace", "Delete", "Home", "End"])
 
@@ -84,7 +91,7 @@ export function ShortcutsSection() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       {shortcutGroups().map(({ group, ids }) => {
         const headingId = `shortcuts-${group.toLowerCase().replace(/\s+/g, "-")}`
         return (
@@ -92,85 +99,87 @@ export function ShortcutsSection() {
             <h4 id={headingId} className="text-xs font-medium text-muted-foreground">
               {group}
             </h4>
-            {ids.map((id) => {
-              const mine = notice?.id === id ? notice : null
-              const recording = recordingId === id
-              return (
-                <div key={id} data-shortcut={id} className="flex flex-col gap-1">
-                  <div className="flex items-center justify-between gap-3 text-sm">
-                    <span>{DEFS[id].label}</span>
-                    <div className="flex items-center gap-1.5">
-                      {overrides && id in overrides && (
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          aria-label={`Reset ${DEFS[id].label} to its default`}
-                          onClick={() => resetOne(id)}
-                        >
-                          Reset
-                        </Button>
-                      )}
-                      <Button
-                        variant="outline"
-                        size="xs"
-                        className="min-w-24"
-                        aria-label={`Rebind ${DEFS[id].label}`}
-                        onClick={() => {
-                          setNotice(null)
-                          setRecordingId(recording ? null : id)
-                        }}
-                      >
-                        {recording ? (
-                          "Press a key…"
-                        ) : mine?.kind === "conflict" ? (
-                          <span className="font-sans font-medium tabular-nums">
-                            {formatBinding(mine.binding)}
-                          </span>
-                        ) : bindings[id] ? (
-                          <span className="font-sans font-medium tabular-nums">
-                            {formatBinding(bindings[id])}
-                          </span>
-                        ) : (
-                          <span className="text-muted-foreground">Not set</span>
+            <Card variant="settings">
+              {ids.map((id) => {
+                const mine = notice?.id === id ? notice : null
+                const recording = recordingId === id
+                return (
+                  <div key={id} data-shortcut={id} className="flex flex-col gap-1 px-4 py-3">
+                    <div className="flex items-center justify-between gap-5 text-sm">
+                      <span>{DEFS[id].label}</span>
+                      <div className="flex items-center gap-1.5">
+                        {overrides && id in overrides && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            aria-label={`Reset ${DEFS[id].label} to its default`}
+                            onClick={() => resetOne(id)}
+                          >
+                            Reset
+                          </Button>
                         )}
-                      </Button>
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          className="min-w-24"
+                          aria-label={`Rebind ${DEFS[id].label}`}
+                          onClick={() => {
+                            setNotice(null)
+                            setRecordingId(recording ? null : id)
+                          }}
+                        >
+                          {recording ? (
+                            "Press a key…"
+                          ) : mine?.kind === "conflict" ? (
+                            <span className="font-sans font-medium tabular-nums">
+                              {formatBinding(mine.binding)}
+                            </span>
+                          ) : bindings[id] ? (
+                            <span className="font-sans font-medium tabular-nums">
+                              {formatBinding(bindings[id])}
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">Not set</span>
+                          )}
+                        </Button>
+                      </div>
                     </div>
+                    {recording && (
+                      <p role="status" className="text-xs text-muted-foreground">
+                        Esc cancels.
+                      </p>
+                    )}
+                    {mine?.kind === "reserved" && (
+                      <p role="alert" className="text-xs text-destructive">
+                        Reserved by the browser
+                      </p>
+                    )}
+                    {mine?.kind === "types" && (
+                      <p role="alert" className="text-xs text-destructive">
+                        Works in text fields, so it needs a modifier
+                      </p>
+                    )}
+                    {mine?.kind === "conflict" && (
+                      <div
+                        role="alert"
+                        ref={(el) => el?.scrollIntoView({ block: "nearest" })}
+                        className="flex items-center gap-2 text-xs"
+                      >
+                        <span className="text-destructive">
+                          {formatBinding(mine.binding)} is already used by {DEFS[mine.other].label}
+                        </span>
+                        <Button variant="outline" size="xs" onClick={() => replace(mine)}>
+                          Replace
+                        </Button>
+                        <Button variant="ghost" size="xs" onClick={() => setNotice(null)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    )}
                   </div>
-                  {recording && (
-                    <p role="status" className="text-xs text-muted-foreground">
-                      Esc cancels.
-                    </p>
-                  )}
-                  {mine?.kind === "reserved" && (
-                    <p role="alert" className="text-xs text-destructive">
-                      Reserved by the browser
-                    </p>
-                  )}
-                  {mine?.kind === "types" && (
-                    <p role="alert" className="text-xs text-destructive">
-                      Works in text fields, so it needs a modifier
-                    </p>
-                  )}
-                  {mine?.kind === "conflict" && (
-                    <div
-                      role="alert"
-                      ref={(el) => el?.scrollIntoView({ block: "nearest" })}
-                      className="flex items-center gap-2 text-xs"
-                    >
-                      <span className="text-destructive">
-                        {formatBinding(mine.binding)} is already used by {DEFS[mine.other].label}
-                      </span>
-                      <Button variant="outline" size="xs" onClick={() => replace(mine)}>
-                        Replace
-                      </Button>
-                      <Button variant="ghost" size="xs" onClick={() => setNotice(null)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+                )
+              })}
+            </Card>
           </section>
         )
       })}

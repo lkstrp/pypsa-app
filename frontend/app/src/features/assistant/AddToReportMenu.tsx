@@ -2,7 +2,7 @@
 import { useState } from "react"
 import { useNavigate } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
-import { FilePlus2 } from "lucide-react"
+import { FilePlus2, FileText } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import {
   DropdownMenu,
@@ -56,11 +56,15 @@ function ReportItems({
     <>
       {orderReports(reports, projectId).map((r) => (
         <DropdownMenuItem key={r.id} onClick={() => onPick(r.id)}>
-          {r.name}
+          <FileText />
+          <span className="min-w-0 truncate">{r.name}</span>
         </DropdownMenuItem>
       ))}
       {reports.length > 0 && <DropdownMenuSeparator />}
-      <DropdownMenuItem onClick={onNew}>Create report…</DropdownMenuItem>
+      <DropdownMenuItem onClick={onNew}>
+        <FilePlus2 />
+        Create report…
+      </DropdownMenuItem>
     </>
   )
 }

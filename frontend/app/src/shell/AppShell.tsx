@@ -48,7 +48,10 @@ export function AppShell() {
     const { open, show, close } = useDialogStore.getState()
     if (open?.kind === "shortcuts") close()
     // Another open dialog keeps its unsaved input, so the list waits until it closes.
-    else if (!open) show({ kind: "shortcuts" })
+    else if (!open) {
+      useShellStore.getState().setPaletteOpen(false)
+      show({ kind: "shortcuts" })
+    }
   })
 
   return (

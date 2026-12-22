@@ -101,7 +101,7 @@ export function RegionSelector({ onDone }: { onDone: (rect: CaptureRect | null) 
           </Badge>
         </>
       ) : (
-        <div className="pointer-events-none absolute inset-0 bg-(--scrim)" />
+        <div className="pointer-events-none absolute inset-0 bg-(--capture-dim)" />
       )}
       <Badge
         variant="tag"

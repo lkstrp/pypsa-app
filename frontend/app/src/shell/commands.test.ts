@@ -20,6 +20,7 @@ import {
   tabCommands,
   TAB_ACTIONS,
   type CommandCtx,
+  enterActionLabel,
 } from "./commands"
 import { LIBRARY_KINDS } from "@/features/library"
 
@@ -684,5 +685,17 @@ describe("tabCommands", () => {
   it("no longer carries the global view commands", () => {
     expect(commands.some((c) => c.id.startsWith("view.") && c.id !== "view.chat")).toBe(false)
     expect(commands.find((c) => c.id === "view.map")).toBeUndefined()
+  })
+})
+
+describe("enterActionLabel", () => {
+  it("names what Enter does for each group", () => {
+    expect(enterActionLabel("On stage")).toBe("Go to tab")
+    expect(enterActionLabel("Open report")).toBe("Open report")
+    expect(enterActionLabel("Open chat")).toBe("Open chat")
+    expect(enterActionLabel("Open project")).toBe("Open project")
+    expect(enterActionLabel("Compare with…")).toBe("Compare")
+    for (const g of ["Actions", "Create", "Navigation", "View", "Editor", "Chat", "Help", "Theme"])
+      expect(enterActionLabel(g)).toBe("Run command")
   })
 })

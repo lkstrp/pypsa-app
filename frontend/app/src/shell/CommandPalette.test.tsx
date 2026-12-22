@@ -23,9 +23,14 @@ import {
   routeProject,
   stubFetch,
 } from "@/test/query-harness"
+const mobile = vi.hoisted(() => ({ value: false }))
+vi.mock("@/lib/hooks/use-mobile", () => ({
+  useIsMobile: () => mobile.value,
+  isMobileViewport: () => mobile.value,
+}))
 import * as commandsModule from "./commands"
 import { ShortcutHost } from "@/lib/shortcuts/dispatch"
-import { formatBinding } from "@/lib/shortcuts/registry"
+import { formatBinding, UNBOUND } from "@/lib/shortcuts/registry"
 import { useShortcutStore } from "@/lib/shortcuts/store"
 import { CommandPalette } from "./CommandPalette"
 import { useShellStore } from "./store"
@@ -79,6 +84,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  mobile.value = false
   resetLayoutStore()
   useLayoutStore.setState({ activeProjectId: null })
 })
@@ -94,6 +100,13 @@ describe("CommandPalette", () => {
     await waitFor(() =>
       expect(screen.queryByPlaceholderText(/search commands/i)).not.toBeInTheDocument(),
     )
+  })
+
+  it("has its heading on the page only while open", async () => {
+    setup()
+    expect(screen.queryByRole("heading", { name: "Command Palette" })).not.toBeInTheDocument()
+    await userEvent.setup().keyboard("{Control>}k{/Control}")
+    expect(screen.getByRole("heading", { name: "Command Palette" })).toBeInTheDocument()
   })
 
   it("shows an entry's key as the user has rebound it", async () => {
@@ -147,7 +160,35 @@ describe("CommandPalette", () => {
     )
   })
 
-  it("names both shortcuts in a footer that goes away when nothing matches", async () => {
+  it("opens as a dialog on desktop and on mobile", async () => {
+    for (const isMobile of [false, true]) {
+      mobile.value = isMobile
+      const user = userEvent.setup()
+      const http = stubFetch()
+      http.route("/api/v1/projects/", { data: [], meta: LIST_META })
+      const { unmount } = renderApp(
+        <>
+          <ShortcutHost />
+          <CommandPalette />
+        </>,
+        { stub: http },
+      )
+      await user.keyboard("{Control>}k{/Control}")
+      expect(await screen.findByRole("dialog")).toBeInTheDocument()
+      unmount()
+      useShellStore.getState().setPaletteOpen(false)
+    }
+  })
+
+  it("names what it searches in its placeholder", async () => {
+    const user = userEvent.setup()
+    setup()
+    await user.keyboard("{Control>}k{/Control}")
+    const input = await screen.findByPlaceholderText(/search commands/i)
+    expect(input).toHaveAttribute("placeholder", "Search commands, networks, reports and chats…")
+  })
+
+  it("names what Enter does in a footer that goes away when nothing matches", async () => {
     const user = userEvent.setup()
     setup()
     await user.keyboard("{Control>}k{/Control}")
@@ -156,11 +197,25 @@ describe("CommandPalette", () => {
       expect(el).not.toBeNull()
       return el as HTMLElement
     })
-    expect(footer).toHaveTextContent("↵ open")
     expect(footer).toHaveTextContent("↵ open in new group")
+    expect(footer).toHaveTextContent("shortcuts")
+    await user.type(screen.getByPlaceholderText(/search commands/i), "theme:")
+    await waitFor(() => expect(footer).toHaveTextContent("↵ Run command"))
     await user.type(screen.getByPlaceholderText(/search commands/i), "zzzzqqqq")
     expect(screen.getByText("No results found.")).toBeInTheDocument()
     expect(document.querySelector("[data-slot=command-footer]")).toBeNull()
+  })
+
+  it("drops the shortcut-list hint from the footer when that key is unbound", async () => {
+    const user = userEvent.setup()
+    useShortcutStore.getState().setBinding(ME.id, "shortcuts.list", UNBOUND)
+    setup()
+    await user.keyboard("{Control>}k{/Control}")
+    await screen.findByRole("option", { name: /Show keyboard shortcuts/ })
+    const footer = document.querySelector("[data-slot=command-footer]")
+    expect(footer).toHaveTextContent("open in new group")
+    expect(footer).not.toHaveTextContent("shortcuts")
+    useShortcutStore.setState({ overrides: {} })
   })
 
   it("shows the empty state when nothing matches", async () => {
@@ -404,6 +459,24 @@ describe("Project-scoped palette", () => {
     expect(screen.getByTestId("path")).toHaveTextContent(/^\/$/)
   })
 
+  it("names the open action in the footer after arrowing to a report", async () => {
+    setupScoped()
+    useLayoutStore.setState({ activeProjectId: "A" })
+
+    const user = await search("Alpha")
+    const report = await screen.findByRole("option", { name: "Alpha summary" })
+    const footer = () => document.querySelector("[data-slot=command-footer]")
+    await waitFor(() => expect(report).toHaveAttribute("data-highlighted"))
+
+    await user.keyboard("{ArrowDown}")
+    await waitFor(() => expect(report).not.toHaveAttribute("data-highlighted"))
+    expect(footer()).not.toHaveTextContent("↵ Open report")
+
+    await user.keyboard("{ArrowUp}")
+    await waitFor(() => expect(report).toHaveAttribute("data-highlighted"))
+    expect(footer()).toHaveTextContent("↵ Open report")
+  })
+
   it("groups entities as Open report, Open network, Open run, Open map, Open chat", async () => {
     setupScoped()
     useLayoutStore.setState({ activeProjectId: "A" })
@@ -411,7 +484,10 @@ describe("Project-scoped palette", () => {
     const user = userEvent.setup()
     await user.keyboard("{Control>}k{/Control}")
     await screen.findByRole("option", { name: "alpha-1.yaml" })
-    const headings = screen.getAllByText(/^Open [a-z]+$/).map((e) => e.textContent)
+    const headings = Array.from(
+      document.querySelectorAll("[data-slot=command-group-heading]"),
+      (e) => e.textContent,
+    ).filter((t) => t?.startsWith("Open "))
     expect(headings).toEqual(["Open report", "Open network", "Open run", "Open map", "Open chat"])
   })
 
@@ -471,6 +547,15 @@ describe("Command bar", () => {
     expect(screen.getByRole("option", { name: "Settings" })).toBeInTheDocument()
   })
 
+  it("announces the dialog it opens and whether it is open", async () => {
+    setupScoped()
+    const bar = screen.getByRole("button", { name: /type a command or search/i })
+    expect(bar).toHaveAttribute("aria-haspopup", "dialog")
+    expect(bar).toHaveAttribute("aria-expanded", "false")
+    await openBar()
+    expect(bar).toHaveAttribute("aria-expanded", "true")
+  })
+
   it("lists the open surfaces first on an empty query", async () => {
     setupScoped()
     seedTabs([home, activity])
@@ -479,6 +564,7 @@ describe("Command bar", () => {
     const groups = document.querySelectorAll<HTMLElement>("[data-slot=command-group]")
     expect(within(groups[0]).getByText("On stage")).toBeInTheDocument()
     expect(within(groups[0]).getAllByRole("option")).toHaveLength(2)
+    expect(document.querySelector("[data-slot=command-footer]")).toHaveTextContent("↵ Go to tab")
   })
 
   it("activates an open surface from On stage and targets its group", async () => {

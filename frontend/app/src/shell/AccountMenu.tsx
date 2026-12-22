@@ -5,6 +5,7 @@ import {
   MessageSquare,
   Monitor,
   Moon,
+  SunMoon,
   Settings,
   Shield,
   Sun,
@@ -20,7 +21,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Item } from "@/components/ui/item"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useLogout } from "@/lib/api/queries"
@@ -36,15 +36,6 @@ const THEMES = [
   { value: "system", label: "System", icon: Monitor },
 ] as const
 
-// A dropdown zeroes an Item's padding, so the rows restate the menu's 12px inset.
-const ROW = (
-  <Item
-    variant="row"
-    size="xs"
-    className="in-data-[slot=dropdown-menu-content]:px-3 in-data-[slot=dropdown-menu-content]:py-1.25"
-  />
-)
-
 /** Admin, the theme switch and Sign out, in the account menu. */
 function AccountMenuItems() {
   const { canAdminister, user } = useAuth()
@@ -54,15 +45,18 @@ function AccountMenuItems() {
   return (
     <>
       {canAdminister && (
-        <div className="pt-1">
-          <DropdownMenuItem render={ROW} onClick={() => navigate("/admin")}>
+        <div className="px-1 pt-1">
+          <DropdownMenuItem tier="panel" onClick={() => navigate("/admin")}>
             <Shield className="size-4" />
             Admin
           </DropdownMenuItem>
         </div>
       )}
-      <div className="flex items-center justify-between px-3 py-2 text-sm">
-        <span>Theme</span>
+      <div className="flex items-center justify-between gap-2.5 px-3.5 py-2 text-sm">
+        <span className="flex items-center gap-2.5">
+          <SunMoon className="size-4 text-muted-foreground" />
+          Theme
+        </span>
         <ToggleGroup
           aria-label="Theme"
           variant="segmented"
@@ -81,8 +75,8 @@ function AccountMenuItems() {
       {user && (
         <>
           <DropdownMenuSeparator className="my-0" />
-          <div className="pt-1 pb-1.5">
-            <DropdownMenuItem render={ROW} onClick={() => logout.mutate()}>
+          <div className="px-1 pt-1 pb-1.5">
+            <DropdownMenuItem tier="panel" onClick={() => logout.mutate()}>
               <LogOut className="size-4" />
               Sign out
             </DropdownMenuItem>
@@ -137,7 +131,7 @@ export function AccountMenu() {
           {[user?.username ?? "Account", warning].filter(Boolean).join(" · ")}
         </TooltipContent>
       </Tooltip>
-      <DropdownMenuContent variant="pop" side="bottom" align="end" className="w-59">
+      <DropdownMenuContent variant="panel" side="bottom" align="end" className="w-59">
         {user && (
           <>
             <div className="flex items-center gap-2.5 px-3 py-2.5">
@@ -153,19 +147,19 @@ export function AccountMenu() {
             <DropdownMenuSeparator className="my-0" />
           </>
         )}
-        <div className="pt-1 pb-1">
-          <DropdownMenuItem render={ROW} onClick={() => openSettings()}>
+        <div className="px-1 py-1">
+          <DropdownMenuItem tier="panel" onClick={() => openSettings()}>
             <Settings className="size-4" />
             Settings
           </DropdownMenuItem>
           {balance && (
-            <DropdownMenuItem render={ROW} onClick={() => openSettings("usage")}>
+            <DropdownMenuItem tier="panel" onClick={() => openSettings("usage")}>
               <Wallet className={cn("size-4", balance.tone)} />
               {balance.label}
             </DropdownMenuItem>
           )}
           {feedbackEnabled && (
-            <DropdownMenuItem render={ROW} onClick={() => showDialog({ kind: "feedback" })}>
+            <DropdownMenuItem tier="panel" onClick={() => showDialog({ kind: "feedback" })}>
               <MessageSquare className="size-4" />
               Send feedback
             </DropdownMenuItem>

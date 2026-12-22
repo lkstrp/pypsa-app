@@ -72,8 +72,10 @@ export function MapPalette(props: {
               onCheckedChange={() => layers.onToggle(k.key)}
               closeOnClick={false}
             >
-              {k.component}
-              {k.carrier ? ` · ${k.carrier}` : ""}
+              <span className="min-w-0 truncate">
+                {k.component}
+                {k.carrier ? ` · ${k.carrier}` : ""}
+              </span>
             </DropdownMenuCheckboxItem>
           ))}
           {layers.hasGeometry && (

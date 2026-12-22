@@ -1,5 +1,6 @@
 /** Every shortcut by group with its current binding, opened by the shortcut that lists them. */
 import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { DialogBody } from "@/components/DialogBody"
 import {
   Dialog,
@@ -21,28 +22,32 @@ export function ShortcutListDialog({ onOpenChange }: DialogProps<"shortcuts">) {
   const bindings = useBindings()
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent size="md">
+      <DialogContent size="md" tone="ground">
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogDescription>What each key does while you work.</DialogDescription>
         </DialogHeader>
         <DialogBody>
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-3">
             {shortcutGroups().map(({ group, ids }) => (
               <section key={group} className="flex flex-col gap-1.5">
                 <h3 className="text-xs font-medium text-muted-foreground">{group}</h3>
-                <ul className="flex flex-col gap-1.5">
+                <Card variant="settings" role="list">
                   {ids.map((id) => (
-                    <li key={id} className="flex items-center justify-between gap-4 text-sm">
+                    <div
+                      key={id}
+                      role="listitem"
+                      className="flex items-center justify-between gap-5 px-4 py-1.5 text-sm"
+                    >
                       <span>{DEFS[id].label}</span>
                       {bindings[id] ? (
                         <Kbd>{formatBinding(bindings[id])}</Kbd>
                       ) : (
                         <span className="text-xs text-muted-foreground">Not set</span>
                       )}
-                    </li>
+                    </div>
                   ))}
-                </ul>
+                </Card>
               </section>
             ))}
           </div>

@@ -8,7 +8,7 @@ export const cardVariants = cva(
         default: "overflow-hidden rounded-2xl bg-card ring-1 ring-foreground/10",
         stat: "overflow-hidden rounded-(--radius-surface) bg-card ring-1 ring-foreground/10",
         list: "gap-0 overflow-hidden rounded-(--radius-surface) border bg-card py-0",
-        pop: "rounded-(--radius-surface) bg-card shadow-pop",
+        settings: "gap-0 rounded-(--radius-surface) bg-card py-0 shadow-pane *:not-first:border-t",
         outline: "gap-0 rounded-lg border py-0",
         embed: "gap-0 rounded-lg border border-border bg-card py-0",
         well: "gap-0 rounded-md bg-muted py-0",

@@ -78,7 +78,7 @@ export function ProjectSwitcher({ projectId }: { projectId: string }) {
         </span>
         <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
       </PopoverTrigger>
-      <PopoverContent variant="pop" align="start" className="w-85">
+      <PopoverContent variant="panel" align="start" className="w-85">
         <div className="p-2">
           <SearchInput
             type="search"
@@ -92,50 +92,54 @@ export function ProjectSwitcher({ projectId }: { projectId: string }) {
         {!needle && rows.length > 0 && (
           <div className="px-3 py-0.5 text-xs text-muted-foreground">Recent</div>
         )}
-        {rows.map((p) => {
-          const current = p.id === projectId
-          return (
-            <Item
-              key={p.id}
-              variant="row"
-              render={rowButton}
-              aria-current={current ? "true" : undefined}
-              className="flex-nowrap text-left"
-              onClick={() => go(`/projects/${p.id}`)}
-            >
-              <span className="size-2 shrink-0 rounded-full bg-muted-foreground" />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate">{p.name}</span>
-                <span className="truncate text-xs text-muted-foreground">
-                  {ROLE_LABEL[p.effective_role]}
+        <div className="flex flex-col px-1 pb-1">
+          {rows.map((p) => {
+            const current = p.id === projectId
+            return (
+              <Item
+                key={p.id}
+                variant="panel"
+                render={rowButton}
+                aria-current={current ? "true" : undefined}
+                className="flex-nowrap text-left"
+                onClick={() => go(`/projects/${p.id}`)}
+              >
+                <span className="flex size-3.5 shrink-0 items-center justify-center">
+                  <span className="size-2 rounded-full bg-muted-foreground" />
                 </span>
-              </span>
-              {current ? (
-                <Check className="size-3.5 shrink-0" />
-              ) : (
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {formatRelativeShort(p.updated_at)}
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate">{p.name}</span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {ROLE_LABEL[p.effective_role]}
+                  </span>
                 </span>
-              )}
-            </Item>
-          )
-        })}
+                {current ? (
+                  <Check className="size-3.5 shrink-0" />
+                ) : (
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {formatRelativeShort(p.updated_at)}
+                  </span>
+                )}
+              </Item>
+            )
+          })}
+        </div>
         {needle && rows.length === 0 && (
           <div className="px-3 py-1.5 text-muted-foreground">No projects match</div>
         )}
         <Separator className="mt-1" />
         <div className="py-1">
-          <Item variant="row" render={rowButton} onClick={() => go("/projects")}>
+          <Item variant="panel" render={rowButton} onClick={() => go("/projects")}>
             <img src={pypsaLogo} alt="" className="size-3.5" />
             All projects
           </Item>
-          <Item variant="row" render={rowButton} onClick={() => go("/projects/new")}>
+          <Item variant="panel" render={rowButton} onClick={() => go("/projects/new")}>
             <FolderPlus className="size-3.5" />
             New project
           </Item>
           {projectId && (
             <Item
-              variant="row"
+              variant="panel"
               render={rowButton}
               onClick={() => {
                 close()

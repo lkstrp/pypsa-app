@@ -12,6 +12,17 @@ import { Skeleton } from "./skeleton"
 import { Surface } from "./surface"
 import { Swatch } from "./swatch"
 import { Tabs, TabsList, TabsTrigger } from "./tabs"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./dropdown-menu"
+import { MenuShortcut } from "@/lib/shortcuts/ShortcutKbd"
+import { formatBinding } from "@/lib/shortcuts/registry"
+import { useShortcutStore } from "@/lib/shortcuts/store"
+import { act } from "@testing-library/react"
+import { SearchIcon, TrashIcon } from "lucide-react"
 
 describe("variants", () => {
   it("renders a Badge with no variant as the secondary badge", () => {
@@ -24,13 +35,13 @@ describe("variants", () => {
     expect(screen.getByText("plain").className).toBe(screen.getByText("secondary").className)
   })
 
-  it("renders card content in the pop variant", () => {
+  it("renders card content in the settings variant", () => {
     render(
-      <Card variant="pop">
-        <CardContent>pop body</CardContent>
+      <Card variant="settings">
+        <CardContent>settings body</CardContent>
       </Card>,
     )
-    expect(screen.getByText("pop body")).toBeVisible()
+    expect(screen.getByText("settings body")).toBeVisible()
   })
 
   it("renders the dock avatar with its initials", () => {
@@ -46,11 +57,11 @@ describe("variants", () => {
     render(
       <>
         <Card data-testid="default" />
-        <Card data-testid="pop" variant="pop" />
+        <Card data-testid="settings" variant="settings" />
       </>,
     )
     expect(screen.getByTestId("default")).toHaveClass("rounded-2xl")
-    expect(screen.getByTestId("pop")).not.toHaveClass("rounded-2xl")
+    expect(screen.getByTestId("settings")).not.toHaveClass("rounded-2xl")
   })
 
   it.each(["pill", "nav"] as const)("switches tabs in the %s list", async (variant) => {
@@ -114,6 +125,66 @@ describe("variants", () => {
     )
     expect(screen.getByTestId("glyph")).toBeInTheDocument()
     expect(screen.getByTestId("glyph").parentElement).toHaveAttribute("data-variant", "round")
+  })
+
+  it.each(["menu", "panel"] as const)(
+    "renders a %s-tier item with its icon, label and shortcut",
+    async (tier) => {
+      const user = userEvent.setup()
+      render(
+        <DropdownMenu>
+          <DropdownMenuTrigger>open</DropdownMenuTrigger>
+          <DropdownMenuContent>
+            <DropdownMenuItem tier={tier}>
+              <SearchIcon data-testid="icon" />
+              Find
+              <MenuShortcut id="palette.open" />
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>,
+      )
+      await user.click(screen.getByText("open"))
+      expect(await screen.findByRole("menuitem", { name: /Find/ })).toBeVisible()
+      expect(screen.getByTestId("icon")).toBeVisible()
+      expect(screen.getByText(formatBinding("Mod+K"))).toBeVisible()
+    },
+  )
+
+  it("keeps a destructive item clickable", async () => {
+    const user = userEvent.setup()
+    let hit = false
+    render(
+      <DropdownMenu>
+        <DropdownMenuTrigger>open</DropdownMenuTrigger>
+        <DropdownMenuContent variant="panel">
+          <DropdownMenuItem variant="destructive" onClick={() => (hit = true)}>
+            <TrashIcon />
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>,
+    )
+    await user.click(screen.getByText("open"))
+    await user.click(await screen.findByRole("menuitem", { name: "Delete" }))
+    expect(hit).toBe(true)
+  })
+
+  it("shows the rebound shortcut label and nothing when unbound", () => {
+    render(<MenuShortcut id="palette.open" />)
+    expect(screen.getByText(formatBinding("Mod+K"))).toBeVisible()
+    act(() => useShortcutStore.getState().setBinding("local", "palette.open", "Mod+Shift+K"))
+    expect(screen.getByText(formatBinding("Mod+Shift+K"))).toBeVisible()
+    act(() => useShortcutStore.getState().setBinding("local", "palette.open", ""))
+    expect(document.querySelector('[data-slot="menu-shortcut"]')).toBeNull()
+  })
+
+  it("marks the current panel item with aria-current", () => {
+    render(
+      <Item variant="panel" aria-current="true">
+        here
+      </Item>,
+    )
+    expect(screen.getByText("here")).toHaveAttribute("aria-current", "true")
   })
 
   it.each(["float", "float-pill", "hit"] as const)(
