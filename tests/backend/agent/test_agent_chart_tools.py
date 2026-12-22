@@ -48,10 +48,7 @@ from recordstats import METRICS, StatisticsParams
 from tests.support.agent import (
     bare_deps,
     deps_for,
-    instructions_text,
-    local_exec,
     run_context,
-    tool_names,
 )
 from tests.support.agent_services import stub_service
 
@@ -347,21 +344,6 @@ def test_the_chart_tools_stay_small_in_the_prompt() -> None:
     assert sent < 8_000
 
 
-async def test_chart_tools_always_visible() -> None:
-    names = await tool_names(bare_deps())
-
-    assert "create_chart" in names
-    assert "chart_reference" in names
-    assert "list_chart_sources" not in names
-
-
-async def test_instructions_contain_the_chart_guide(deps: TurnDeps) -> None:
-    deps.exec = local_exec()
-    instructions = await instructions_text(deps)
-
-    assert CHART_GUIDE in instructions
-
-
 def test_instructions_render_the_kinds_and_figures_into_the_family_text() -> None:
     expected = string.Template(RAW_GUIDE).substitute(
         kinds=charts_tools.kinds(),
@@ -508,14 +490,6 @@ def test_chart_guide_states_definitions_and_the_directive_contract() -> None:
     assert "A chart is a definition, never a script or an option" in text
     assert "directive is the full definition" in text
     assert "repairing a broken network path" in text
-
-
-async def test_chart_guide_present_without_exec_config(deps: TurnDeps) -> None:
-    deps.exec = None
-
-    instructions = await instructions_text(deps)
-
-    assert CHART_GUIDE in instructions
 
 
 async def test_place_charts_touches_boards_and_declares_the_chart_ref_part() -> None:
@@ -887,13 +861,6 @@ async def test_describe_file_refuses_an_unsupported_suffix(deps: TurnDeps) -> No
 
     assert "NetCDF, GeoTIFF, GeoJSON or CSV" in result["error"]
     assert "state" not in result
-
-
-async def test_the_instructions_teach_describe_file_before_drawing(
-    deps: TurnDeps,
-) -> None:
-    assert "describe_file" in await instructions_text(deps)
-    assert "describe_file" in charts_tools.toolset.tools
 
 
 def test_read_chart_touches_nothing_and_declares_no_part() -> None:

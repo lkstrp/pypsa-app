@@ -204,6 +204,16 @@
   --text-section: 14px;
   --text-section--line-height: 20px;
   --text-section--font-weight: 600;
+  --text-report-title: 32px;
+  --text-report-h1: 24px;
+  --text-report-h1--line-height: 1.3;
+  --text-report-h2: 20px;
+  --text-report-h2--line-height: 1.3;
+  --text-report-h3: 16px;
+  --text-report-h3--line-height: 1.4;
+  --text-report: 15px;
+  --text-report--line-height: 1.6;
+  --text-report-caption: 13px;
   --shadow-pane: var(--pane-shadow);
   --shadow-pop: var(--pop-shadow);
   --radius-sm: calc(var(--radius) - 4px);

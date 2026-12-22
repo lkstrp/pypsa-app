@@ -109,100 +109,43 @@ def test_happy_path_yields_identity(
     assert discovery_route.call_count == 1
 
 
-@respx.mock
-def test_wrong_nonce_rejected(
-    rsa_key: Any, jwks: dict[str, Any], fake_session_store: FakeSessionStore
-) -> None:
-    _mock_discovery()
-    _mock_jwks(jwks)
-
-    client = get_oidc_client()
-    state, _flow = _start_login(client, fake_session_store)
-
-    id_token = _sign(rsa_key, _id_token_claims(nonce="not-the-real-nonce"))
-    _mock_token(id_token)
-
-    with pytest.raises(OIDCError):
-        client.complete_login(code="auth-code", state=state, redirect_uri=REDIRECT_URI)
-
-
-@respx.mock
-def test_wrong_audience_rejected(
-    rsa_key: Any, jwks: dict[str, Any], fake_session_store: FakeSessionStore
-) -> None:
-    _mock_discovery()
-    _mock_jwks(jwks)
-
-    client = get_oidc_client()
-    state, flow = _start_login(client, fake_session_store)
-
-    id_token = _sign(
-        rsa_key, _id_token_claims(nonce=flow["nonce"], aud="someone-elses-client")
-    )
-    _mock_token(id_token)
-
-    with pytest.raises(OIDCError):
-        client.complete_login(code="auth-code", state=state, redirect_uri=REDIRECT_URI)
-
-
-@respx.mock
-def test_expired_token_rejected(
-    rsa_key: Any, jwks: dict[str, Any], fake_session_store: FakeSessionStore
-) -> None:
-    _mock_discovery()
-    _mock_jwks(jwks)
-
-    client = get_oidc_client()
-    state, flow = _start_login(client, fake_session_store)
-
-    id_token = _sign(
-        rsa_key,
-        _id_token_claims(nonce=flow["nonce"], exp=int(time.time()) - 100),
-    )
-    _mock_token(id_token)
-
-    with pytest.raises(OIDCError):
-        client.complete_login(code="auth-code", state=state, redirect_uri=REDIRECT_URI)
-
-
-@respx.mock
-def test_tampered_signature_rejected(
-    rsa_key: Any, jwks: dict[str, Any], fake_session_store: FakeSessionStore
-) -> None:
-    _mock_discovery()
-    _mock_jwks(jwks)
-
-    client = get_oidc_client()
-    state, flow = _start_login(client, fake_session_store)
-
-    id_token = _sign(rsa_key, _id_token_claims(nonce=flow["nonce"]))
+def _tampered(rsa_key: Any, nonce: str) -> str:
+    id_token = _sign(rsa_key, _id_token_claims(nonce=nonce))
     header, payload, signature = id_token.split(".")
     tampered_signature = ("A" if signature[0] != "A" else "B") + signature[1:]
-    tampered_token = f"{header}.{payload}.{tampered_signature}"
-    _mock_token(tampered_token)
+    return f"{header}.{payload}.{tampered_signature}"
 
-    with pytest.raises(OIDCError):
-        client.complete_login(code="auth-code", state=state, redirect_uri=REDIRECT_URI)
+
+# An unknown kid raises a plain ValueError, not a JoseError, so it guards that split.
+BAD_TOKENS = {
+    "wrong-nonce": lambda key, _nonce: _sign(
+        key, _id_token_claims(nonce="not-the-real-nonce")
+    ),
+    "wrong-audience": lambda key, nonce: _sign(
+        key, _id_token_claims(nonce=nonce, aud="someone-elses-client")
+    ),
+    "expired": lambda key, nonce: _sign(
+        key, _id_token_claims(nonce=nonce, exp=int(time.time()) - 100)
+    ),
+    "tampered-signature": _tampered,
+    "unknown-kid": lambda key, nonce: _sign(
+        key, _id_token_claims(nonce=nonce), kid="unknown-kid"
+    ),
+}
 
 
 @respx.mock
-def test_unknown_kid_rejected(
-    rsa_key: Any, jwks: dict[str, Any], fake_session_store: FakeSessionStore
+@pytest.mark.parametrize("bad", BAD_TOKENS)
+def test_a_bad_id_token_is_rejected(
+    rsa_key: Any, jwks: dict[str, Any], fake_session_store: FakeSessionStore, bad: str
 ) -> None:
-    """A kid absent from the JWKS (key-rotation race, or an alg-confusion probe).
-
-    authlib's joserfc-backed jwt.decode raises a plain ValueError here
-    ("Invalid JSON Web Key Set"), not a JoseError, regression coverage for
-    that split.
-    """
     _mock_discovery()
     _mock_jwks(jwks)
 
     client = get_oidc_client()
     state, flow = _start_login(client, fake_session_store)
 
-    id_token = _sign(rsa_key, _id_token_claims(nonce=flow["nonce"]), kid="unknown-kid")
-    _mock_token(id_token)
+    _mock_token(BAD_TOKENS[bad](rsa_key, flow["nonce"]))
 
     with pytest.raises(OIDCError):
         client.complete_login(code="auth-code", state=state, redirect_uri=REDIRECT_URI)

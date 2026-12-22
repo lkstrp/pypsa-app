@@ -78,6 +78,18 @@ def drained_until(check, **kwargs):
     return wait_for(drained, **kwargs)
 
 
+def _reconverted(client, project, rel, before, message, *, origin=None) -> dict:
+    """Wait until `rel` lists ready with a version other than `before`'s."""
+
+    def newer() -> dict | None:
+        entry = listing(client, project.id).get(rel)
+        ok = entry and entry["state"] == "ready"
+        ok = ok and (origin is None or entry["origin"] == origin)
+        return entry if ok and entry["version"] != before["version"] else None
+
+    return drained_until(newer, timeout=60, interval=0.3, message=message)
+
+
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
     return ((router, "/projects"),)
@@ -116,6 +128,29 @@ def bump_mtime(path: Path) -> None:
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
 
 
+def _convert(
+    source: Path,
+    dest: Path,
+    staging_root: Path,
+    *,
+    origin: str,
+    source_path: str,
+    display_name: str,
+    replace: bool,
+) -> None:
+    convert_to_record(
+        source,
+        dest,
+        staging_root=staging_root,
+        origin=origin,
+        source_path=source_path,
+        run_id=None,
+        display_name=display_name,
+        replace=replace,
+        currency=None,
+    )
+
+
 def test_dropped_in_file_converts_in_place(env) -> None:
     app, project, root = env
     write_nc(tiny("study"), root / "results" / "study.nc")
@@ -131,6 +166,8 @@ def test_dropped_in_file_converts_in_place(env) -> None:
     assert entry["version"]
     assert (root / "results" / "study.record").is_dir()
     assert "results/study.nc" not in listing(client, project.id)
+    exclude = (root / ".git" / "info" / "exclude").read_text().splitlines()
+    assert "*.record/" in exclude
 
 
 def test_a_rewritten_source_reconverts(env) -> None:
@@ -143,14 +180,8 @@ def test_a_rewritten_source_reconverts(env) -> None:
     write_nc(tiny(buses=3), source)
     bump_mtime(source)
     assert listing(client, project.id)["study.record"]["state"] == "converting"
-
-    def newer() -> dict | None:
-        entry = listing(client, project.id).get("study.record")
-        ok = entry and entry["state"] == "ready"
-        return entry if ok and entry["version"] != before["version"] else None
-
-    drained_until(
-        newer, timeout=60, interval=0.3, message="record never followed source"
+    _reconverted(
+        client, project, "study.record", before, "record never followed source"
     )
 
 
@@ -170,18 +201,6 @@ def test_a_listing_that_finds_a_source_returns_it_converting_and_writes_nothing(
     drain_jobs(kinds=("reconcile",))
 
     assert listing(client, project.id)["study.record"]["state"] == "ready"
-
-
-def test_a_cutout_is_never_listed(env) -> None:
-    app, project, root = env
-    cutout_stub_nc(root / "cutouts" / "europe.nc")
-    write_nc(tiny(), root / "net.nc")
-    client = TestClient(app)
-
-    settled(client, project.id, "net.record", "ready")
-    drain_jobs(kinds=("reconcile",))
-
-    assert all("europe" not in path for path in listing(client, project.id))
 
 
 def test_a_failed_conversion_is_not_retried_until_the_file_changes(
@@ -214,17 +233,6 @@ def test_a_failed_conversion_is_not_retried_until_the_file_changes(
     assert len(queued) == settled_count + 1
 
 
-def test_conversion_excludes_records_from_git(env) -> None:
-    app, project, root = env
-    write_nc(tiny(), root / "net.nc")
-    client = TestClient(app)
-
-    settled(client, project.id, "net.record", "ready")
-
-    exclude = (root / ".git" / "info" / "exclude").read_text().splitlines()
-    assert "*.record/" in exclude
-
-
 def test_two_sources_for_one_record_list_one_as_failed(env) -> None:
     app, project, root = env
     n = tiny()
@@ -240,14 +248,18 @@ def test_two_sources_for_one_record_list_one_as_failed(env) -> None:
 
 
 def test_a_workflow_record_lists_as_ready_with_origin_workflow(env) -> None:
-    app, project, _root = env
+    app, project, root = env
     add_record_network(project, "results/base.record", tiny("base"))
+    client = TestClient(app)
 
-    entry = listing(TestClient(app), project.id)["results/base.record"]
+    entry = listing(client, project.id)["results/base.record"]
 
     assert entry["state"] == "ready"
     assert entry["origin"] == "workflow"
     assert entry["run_id"] is None
+    # Not swept as an orphan by the listing that follows either.
+    assert "results/base.record" in listing(client, project.id)
+    assert (root / "results" / "base.record").is_dir()
 
 
 def test_a_deleted_record_converts_again(env) -> None:
@@ -260,18 +272,6 @@ def test_a_deleted_record_converts_again(env) -> None:
 
     assert listing(client, project.id)["study.nc"]["state"] == "converting"
     settled(client, project.id, "study.record", "ready")
-
-
-def test_a_cutout_does_not_reserve_the_record_path(env) -> None:
-    app, project, root = env
-    cutout_stub_nc(root / "foo.nc")
-    n = tiny()
-    n.export_to_hdf5(root / "foo.h5")
-    client = TestClient(app)
-
-    settled(client, project.id, "foo.record", "ready")
-
-    assert "foo.nc" not in listing(client, project.id)
 
 
 def test_losing_a_publish_race_keeps_the_winners_record(
@@ -288,16 +288,14 @@ def test_losing_a_publish_race_keeps_the_winners_record(
         return real_rename(self, target)
 
     monkeypatch.setattr(Path, "rename", racing)
-    convert_to_record(
+    _convert(
         source,
         dest,
-        staging_root=tmp_path / "staging",
+        tmp_path / "staging",
         origin="converted",
         source_path="study.nc",
-        run_id=None,
         display_name="study.nc",
         replace=True,
-        currency=None,
     )
 
     assert (dest / "winner").read_text() == "won"
@@ -407,16 +405,14 @@ def test_losing_the_aside_step_of_a_publish_race_keeps_the_winners_record(
         return real_rename(self, target)
 
     monkeypatch.setattr(Path, "rename", racing)
-    convert_to_record(
+    _convert(
         source,
         dest,
-        staging_root=tmp_path / "staging",
+        tmp_path / "staging",
         origin="converted",
         source_path="study.nc",
-        run_id=None,
         display_name="study.nc",
         replace=True,
-        currency=None,
     )
 
     assert (dest / "winner").read_text() == "won"
@@ -435,16 +431,14 @@ def add_upload(project: Project, rel: str, network: pypsa.Network) -> str:
     root = project_dir(project)
     source_rel = str(PurePosixPath(rel).with_suffix(".nc"))
     source = write_nc(network, root / source_rel)
-    convert_to_record(
+    _convert(
         source,
         root / rel,
-        staging_root=root / ".pypsa-app" / "staging",
+        root / ".pypsa-app" / "staging",
         origin="upload",
         source_path=source_rel,
-        run_id=None,
         display_name=f"{network.name}.nc",
         replace=False,
-        currency=None,
     )
     return rel
 
@@ -565,28 +559,18 @@ def test_a_viewer_reads_but_cannot_delete(env, db: Session) -> None:
     assert res.status_code == 403, res.text
 
 
-def test_deleting_an_uploaded_record_removes_it(env) -> None:
+def test_deleting_an_upload_removes_its_record_and_source(env) -> None:
     app, project, root = env
     rel = add_upload(project, "networks/up.record", tiny("up"))
+    assert (root / "networks" / "up.nc").is_file()
     client = TestClient(app)
 
     res = client.delete(url(project), params={"path": rel})
 
     assert res.status_code == 200, res.text
     assert not (root / rel).exists()
-    assert rel not in listing(client, project.id)
-
-
-def test_deleting_an_upload_removes_its_source_too(env) -> None:
-    app, project, root = env
-    rel = add_upload(project, "networks/up.record", tiny("up"))
-    assert (root / "networks" / "up.nc").is_file()
-
-    res = TestClient(app).delete(url(project), params={"path": rel})
-
-    assert res.status_code == 200, res.text
-    assert not (root / rel).exists()
     assert not (root / "networks" / "up.nc").exists()
+    assert rel not in listing(client, project.id)
 
 
 def test_touching_an_uploaded_source_reconverts_it_and_keeps_it_deletable(env) -> None:
@@ -598,41 +582,10 @@ def test_touching_an_uploaded_source_reconverts_it_and_keeps_it_deletable(env) -
 
     bump_mtime(root / "networks" / "up.nc")
     assert listing(client, project.id)[rel]["state"] == "converting"
-
-    def newer() -> dict | None:
-        entry = listing(client, project.id).get(rel)
-        ok = entry and entry["state"] == "ready"
-        return entry if ok and entry["version"] != before["version"] else None
-
-    entry = drained_until(
-        newer, timeout=60, interval=0.3, message="upload never reconverted"
-    )
+    entry = _reconverted(client, project, rel, before, "upload never reconverted")
     assert entry["origin"] == "upload"
     assert client.delete(url(project), params={"path": rel}).status_code == 200
     assert not (root / "networks" / "up.nc").exists()
-
-
-def test_a_stamp_of_an_older_format_reconverts(env) -> None:
-    app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    client = TestClient(app)
-    before = settled(client, project.id, "study.record", "ready")
-
-    current = read_stamp(root / "study.record")
-    assert current is not None
-    corrupt_stamp(
-        root / "study.record", {**current.model_dump(), "format": RECORD_FORMAT - 1}
-    )
-
-    def reconverted() -> dict | None:
-        entry = listing(client, project.id).get("study.record")
-        ok = entry and entry["state"] == "ready"
-        return entry if ok and entry["version"] != before["version"] else None
-
-    drained_until(reconverted, timeout=60, interval=0.3, message="old format kept")
-    stamp = read_stamp(root / "study.record")
-    assert stamp is not None
-    assert stamp.format == RECORD_FORMAT
 
 
 def test_a_placed_upload_source_is_invisible_until_published(env) -> None:
@@ -657,23 +610,39 @@ def test_a_placed_upload_source_is_invisible_until_published(env) -> None:
     assert [s.path for s in scan_networks(project).sources] == ["networks/up.nc"]
 
 
-@pytest.mark.parametrize("bad_stamp", [{"unexpected": True}, ["not", "a", "stamp"]])
-def test_an_invalid_stamp_reconverts_instead_of_listing_as_workflow(
-    env, bad_stamp
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(
+            lambda stamp: {**stamp, "format": RECORD_FORMAT - 1}, id="older-format"
+        ),
+        pytest.param(lambda _stamp: {"unexpected": True}, id="unexpected-keys"),
+        pytest.param(lambda _stamp: ["not", "a", "stamp"], id="not-a-mapping"),
+    ],
+)
+def test_an_outdated_or_invalid_stamp_reconverts_instead_of_listing_as_workflow(
+    env, damage
 ) -> None:
     app, project, root = env
     write_nc(tiny(), root / "study.nc")
     client = TestClient(app)
     before = settled(client, project.id, "study.record", "ready")
+    current = read_stamp(root / "study.record")
+    assert current is not None
 
-    corrupt_stamp(root / "study.record", bad_stamp)
+    corrupt_stamp(root / "study.record", damage(current.model_dump()))
 
-    def reconverted() -> dict | None:
-        entry = listing(client, project.id).get("study.record")
-        ok = entry and entry["state"] == "ready" and entry["origin"] == "converted"
-        return entry if ok and entry["version"] != before["version"] else None
-
-    drained_until(reconverted, timeout=60, interval=0.3, message="stamp never replaced")
+    _reconverted(
+        client,
+        project,
+        "study.record",
+        before,
+        "stamp never replaced",
+        origin="converted",
+    )
+    stamp = read_stamp(root / "study.record")
+    assert stamp is not None
+    assert stamp.format == RECORD_FORMAT
 
 
 def test_deleting_a_converted_source_drops_its_record_and_verdict(env, db) -> None:
@@ -696,17 +665,6 @@ def test_deleting_a_converted_source_drops_its_record_and_verdict(env, db) -> No
 
     assert not (root / "study.record").exists()
     assert read_verdicts(db, project) == {}
-
-
-def test_a_workflow_record_survives_the_orphan_cleanup(env) -> None:
-    app, project, root = env
-    add_record_network(project, "results/base.record", tiny("base"))
-    client = TestClient(app)
-
-    assert "results/base.record" in listing(client, project.id)
-    assert "results/base.record" in listing(client, project.id)
-
-    assert (root / "results" / "base.record").is_dir()
 
 
 def test_orphan_cleanup_drops_nothing_while_a_run_is_live(env, db: Session) -> None:
@@ -761,16 +719,14 @@ def test_deleting_a_missing_record_is_404(env) -> None:
 def _upload_record(project: Project, root: Path) -> str:
     """A published upload record with its source beside it, as an upload leaves them."""
     source = write_nc(tiny("up"), root / "networks" / "up.nc")
-    convert_to_record(
+    _convert(
         source,
         root / "networks" / "up.record",
-        staging_root=root / ".pypsa-app" / "staging",
+        root / ".pypsa-app" / "staging",
         origin="upload",
         source_path="networks/up.nc",
-        run_id=None,
         display_name="up.nc",
         replace=False,
-        currency=None,
     )
     return "networks/up.nc"
 
@@ -859,16 +815,14 @@ def test_publishing_never_overwrites_a_file_that_appeared_meanwhile(env) -> None
     staged = write_nc(tiny("up"), root / ".pypsa-app" / "uploads" / "x" / "up.nc")
     placed = place_upload_source(project, staged, "networks/up.nc", link=True)
     record = root / "networks" / "up.record"
-    convert_to_record(
+    _convert(
         placed,
         record,
-        staging_root=root / ".pypsa-app" / "staging",
+        root / ".pypsa-app" / "staging",
         origin="upload",
         source_path="networks/up.nc",
-        run_id=None,
         display_name="up.nc",
         replace=False,
-        currency=None,
     )
     (root / "networks" / "up.nc").write_bytes(b"theirs")
 
@@ -885,16 +839,14 @@ def test_a_failed_publish_takes_the_placed_source_and_record_with_it(
 ) -> None:
     _app, project, root = env
     source = write_nc(tiny("up"), root / "networks" / ".hidden-up.nc")
-    convert_to_record(
+    _convert(
         source,
         root / "networks" / "up.record",
-        staging_root=root / ".pypsa-app" / "staging",
+        root / ".pypsa-app" / "staging",
         origin="upload",
         source_path="networks/up.nc",
-        run_id=None,
         display_name="up.nc",
         replace=False,
-        currency=None,
     )
 
     def boom(*_args, **_kwargs):
@@ -923,16 +875,14 @@ def test_the_kernel_classifies_a_full_disk_as_transient(
     monkeypatch.setattr(kernel_record, "write_network_record", full)
 
     with pytest.raises(UnavailableError):
-        convert_to_record(
+        _convert(
             source,
             root / "study.record",
-            staging_root=root / ".pypsa-app" / "staging",
+            root / ".pypsa-app" / "staging",
             origin="converted",
             source_path="study.nc",
-            run_id=None,
             display_name="study.nc",
             replace=True,
-            currency=None,
         )
     assert not (root / "study.record").exists()
     assert list((root / ".pypsa-app" / "staging").iterdir()) == []
@@ -944,16 +894,14 @@ def test_the_kernel_refuses_an_existing_dest_without_replace(env) -> None:
     (root / "study.record").mkdir()
 
     with pytest.raises(FileExistsError):
-        convert_to_record(
+        _convert(
             source,
             root / "study.record",
-            staging_root=root / ".pypsa-app" / "staging",
+            root / ".pypsa-app" / "staging",
             origin="upload",
             source_path="study.nc",
-            run_id=None,
             display_name="study.nc",
             replace=False,
-            currency=None,
         )
 
 

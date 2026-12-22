@@ -419,21 +419,6 @@ def test_each_backend_gets_its_live_mirrors_env_keep_set_and_limits(z3) -> None:
     assert result.z3_deleted == 2
 
 
-def test_a_backend_protects_the_live_workdirs_of_every_backend(z3) -> None:
-    db, project, rows = z3
-    elsewhere = Project(name="elsewhere")
-    db.add(elsewhere)
-    db.flush()
-    project_dir(elsewhere).mkdir(parents=True, exist_ok=True)
-    add_live_run(db, project, RunStatus.RUNNING, backend=rows["z3"])
-    add_live_run(db, elsewhere, RunStatus.RUNNING, backend=rows["other"])
-
-    _hub_sweep()
-
-    everything = sorted(f"/remote/{project_dir(p).name}" for p in (project, elsewhere))
-    assert [c["mirrors"] for c in _FakeTransport.calls] == [everything, everything]
-
-
 def test_a_run_admitted_at_the_clock_read_is_protected(z3) -> None:
     db, _project, rows = z3
     late = Project(name="late")

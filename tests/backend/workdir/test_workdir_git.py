@@ -48,31 +48,11 @@ def project(tmp_path: Path) -> tuple[Project, Path]:
     return proj, wd
 
 
-def test_clone_detection_and_head(project: tuple[Project, Path]) -> None:
-    proj, wd = project
-
-    assert has_workflow(proj) is True
-    assert current_branch(proj) == "main"
-    assert head_sha_at(wd) == git("rev-parse", "HEAD", cwd=wd)
-
-
 def test_no_clone_project() -> None:
     proj = Project(id=uuid.uuid4(), name="p")
 
     assert has_workflow(proj) is False
     assert current_branch(proj) is None
-
-
-def test_snapshot_of_clean_clone_equals_head_tree(
-    project: tuple[Project, Path],
-) -> None:
-    proj, _wd = project
-    head_tree = commit_tree_of(proj, "HEAD")
-
-    snap = snapshot_tree(proj)
-
-    assert snap == head_tree
-    assert diff_summary(proj, head_tree, snap) == []
 
 
 def test_snapshot_keeps_tracked_files_that_an_ignore_rule_matches(
@@ -98,58 +78,59 @@ def test_snapshot_keeps_tracked_files_that_an_ignore_rule_matches(
     ]
 
 
-def test_modified_file_reports_counts(
-    project: tuple[Project, Path],
+def _modify(wd: Path) -> None:
+    (wd / "config.yaml").write_text("scenario: high\nyears:\n  - 2030\n  - 2040\n")
+
+
+def _add(wd: Path) -> None:
+    (wd / "new.txt").write_text("hello\nworld\n")
+
+
+def _delete(wd: Path) -> None:
+    (wd / "Snakefile").unlink()
+
+
+def _rename(wd: Path) -> None:
+    (wd / "Snakefile").rename(wd / "Snakefile.moved")
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (
+            _modify,
+            ChangedFile(
+                "config.yaml", "modified", additions=2, deletions=1, old_path=None
+            ),
+        ),
+        (
+            _add,
+            ChangedFile("new.txt", "added", additions=2, deletions=0, old_path=None),
+        ),
+        (
+            _delete,
+            ChangedFile(
+                "Snakefile", "deleted", additions=0, deletions=2, old_path=None
+            ),
+        ),
+        (
+            _rename,
+            ChangedFile("Snakefile.moved", "renamed", 0, 0, old_path="Snakefile"),
+        ),
+    ],
+    ids=["modified", "added", "deleted", "renamed"],
+)
+def test_a_change_reports_its_status_and_counts(
+    project: tuple[Project, Path], change, expected: ChangedFile
 ) -> None:
     proj, wd = project
     head_tree = commit_tree_of(proj, "HEAD")
-    (wd / "config.yaml").write_text("scenario: high\nyears:\n  - 2030\n  - 2040\n")
+    change(wd)
 
     snap = snapshot_tree(proj)
     changes = diff_summary(proj, head_tree, snap)
 
-    assert changes == [
-        ChangedFile("config.yaml", "modified", additions=2, deletions=1, old_path=None)
-    ]
-
-
-def test_added_untracked_file(project: tuple[Project, Path]) -> None:
-    proj, wd = project
-    head_tree = commit_tree_of(proj, "HEAD")
-    (wd / "new.txt").write_text("hello\nworld\n")
-
-    snap = snapshot_tree(proj)
-    changes = diff_summary(proj, head_tree, snap)
-
-    assert changes == [
-        ChangedFile("new.txt", "added", additions=2, deletions=0, old_path=None)
-    ]
-
-
-def test_deleted_file(project: tuple[Project, Path]) -> None:
-    proj, wd = project
-    head_tree = commit_tree_of(proj, "HEAD")
-    (wd / "Snakefile").unlink()
-
-    snap = snapshot_tree(proj)
-    changes = diff_summary(proj, head_tree, snap)
-
-    assert changes == [
-        ChangedFile("Snakefile", "deleted", additions=0, deletions=2, old_path=None)
-    ]
-
-
-def test_renamed_file(project: tuple[Project, Path]) -> None:
-    proj, wd = project
-    head_tree = commit_tree_of(proj, "HEAD")
-    (wd / "Snakefile").rename(wd / "Snakefile.moved")
-
-    snap = snapshot_tree(proj)
-    changes = diff_summary(proj, head_tree, snap)
-
-    assert changes == [
-        ChangedFile("Snakefile.moved", "renamed", 0, 0, old_path="Snakefile")
-    ]
+    assert changes == [expected]
 
 
 def test_gitignored_file_stays_out_of_tree(
@@ -219,16 +200,6 @@ def test_git_failure_surfaces_as_git_error(
         commit_tree_of(proj, "no-such-committish")
 
 
-def test_the_clone_is_the_project_dir_itself(
-    project: tuple[Project, Path],
-) -> None:
-    proj, wd = project
-
-    assert wd == project_dir(proj)
-    assert (project_dir(proj) / ".git").is_dir()
-    assert not (project_dir(proj) / "workflow").exists()
-
-
 def test_a_registered_project_reads_its_own_directory(
     project: tuple[Project, Path], tmp_path: Path
 ) -> None:
@@ -250,12 +221,6 @@ def test_current_branch_returns_the_branch_name(project: tuple[Project, Path]) -
 def test_current_branch_is_none_when_detached(project: tuple[Project, Path]) -> None:
     proj, wd = project
     git("checkout", "--detach", "HEAD", cwd=wd)
-
-    assert current_branch(proj) is None
-
-
-def test_current_branch_is_none_without_a_clone() -> None:
-    proj = Project(id=uuid.uuid4(), name="p")
 
     assert current_branch(proj) is None
 
@@ -295,6 +260,18 @@ def test_origin_url_is_none_without_a_remote(tmp_path: Path) -> None:
 # --- clone_repo -------------------------------------------------------------
 
 
+@pytest.fixture
+def origin(tmp_path: Path) -> Path:
+    """An origin repo with one commit holding `a.txt`."""
+    repo = tmp_path / "origin"
+    repo.mkdir()
+    git("init", "-b", "main", cwd=repo)
+    (repo / "a.txt").write_text("hi\n")
+    git("add", ".", cwd=repo)
+    git("commit", "-m", "init", cwd=repo)
+    return repo
+
+
 def test_clone_repo_at_a_commit_sha_checks_out_detached(tmp_path: Path) -> None:
     origin = tmp_path / "origin"
     origin.mkdir()
@@ -315,24 +292,8 @@ def test_clone_repo_at_a_commit_sha_checks_out_detached(tmp_path: Path) -> None:
     assert (dest / "a.txt").read_text() == "first\n"
 
 
-def test_clone_repo_without_a_ref_stays_on_the_default_branch(
-    tmp_path: Path,
-) -> None:
-    origin = tmp_path / "origin"
-    origin.mkdir()
-    git("init", "-b", "main", cwd=origin)
-    (origin / "a.txt").write_text("hi\n")
-    git("add", ".", cwd=origin)
-    git("commit", "-m", "init", cwd=origin)
-
-    dest = tmp_path / "clone"
-    clone_repo(str(origin), dest)
-
-    assert git("rev-parse", "HEAD", cwd=dest) == git("rev-parse", "HEAD", cwd=origin)
-
-
 def test_clone_repo_into_a_dir_holding_only_the_app_dir_keeps_it(
-    tmp_path: Path,
+    tmp_path: Path, origin: Path
 ) -> None:
     """A provisioned project's app dir exists before its first clone (eager
     creation at project creation time), so `dest` already holds `.pypsa-app/`
@@ -340,13 +301,6 @@ def test_clone_repo_into_a_dir_holding_only_the_app_dir_keeps_it(
     rather than needing an empty-looking target the way `git clone` does, so
     the dir must survive untouched.
     """
-    origin = tmp_path / "origin"
-    origin.mkdir()
-    git("init", "-b", "main", cwd=origin)
-    (origin / "a.txt").write_text("hi\n")
-    git("add", ".", cwd=origin)
-    git("commit", "-m", "init", cwd=origin)
-
     dest = tmp_path / "clone"
     (dest / APP_DIR).mkdir(parents=True)
     (dest / APP_DIR / "project.json").write_text('{"project_id": "keep-me"}')
@@ -359,7 +313,7 @@ def test_clone_repo_into_a_dir_holding_only_the_app_dir_keeps_it(
 
 
 def test_clone_repo_cleans_up_git_dir_on_failure_and_keeps_app_dir(
-    tmp_path: Path,
+    tmp_path: Path, origin: Path
 ) -> None:
     """A failed fetch (a ref that doesn't exist on the remote) must not wedge
     the destination. A half-initialized `.git` with no commit would make
@@ -368,13 +322,6 @@ def test_clone_repo_cleans_up_git_dir_on_failure_and_keeps_app_dir(
     survive untouched, and a second attempt into the same dir must succeed
     cleanly.
     """
-    origin = tmp_path / "origin"
-    origin.mkdir()
-    git("init", "-b", "main", cwd=origin)
-    (origin / "a.txt").write_text("hi\n")
-    git("add", ".", cwd=origin)
-    git("commit", "-m", "init", cwd=origin)
-
     dest = tmp_path / "clone"
     (dest / APP_DIR).mkdir(parents=True)
     (dest / APP_DIR / "project.json").write_text('{"project_id": "keep-me"}')

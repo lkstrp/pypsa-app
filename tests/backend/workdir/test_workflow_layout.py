@@ -16,16 +16,16 @@ from pypsa_app.backend.workdir.tree import read_workflow_layout
 from tests.support.settings import settings_override
 
 
-def test_empty_file_is_a_declared_empty_layout() -> None:
-    layout = parse_layout("")
-
-    assert layout.keep == []
-
-
-def test_keep_is_read() -> None:
-    layout = parse_layout("keep:\n  - /resources/\n  - /cutouts/\n")
-
-    assert layout.keep == ["/resources/", "/cutouts/"]
+@pytest.mark.parametrize(
+    ("text", "keep"),
+    [
+        ("", []),
+        ("keep:\n  - /resources/\n  - /cutouts/\n", ["/resources/", "/cutouts/"]),
+    ],
+    ids=["empty-file", "keep"],
+)
+def test_keep_is_read(text: str, keep: list[str]) -> None:
+    assert parse_layout(text).keep == keep
 
 
 @pytest.mark.parametrize(
@@ -73,26 +73,33 @@ def test_present_layout_file_is_parsed(workdir: tuple[Project, Path]) -> None:
     assert layout.keep == ["a"]
 
 
-def test_non_utf8_layout_file_is_a_422(workdir: tuple[Project, Path]) -> None:
-    project, root = workdir
+def _plant_non_utf8(root: Path) -> None:
     (root / LAYOUT_FILE).write_bytes(b"\xff\xfe\x00bad")
 
-    with pytest.raises(UnprocessableError) as exc:
-        read_workflow_layout(project)
 
-    assert exc.value.status_code == 422
-    assert exc.value.detail == "workdir-layout.yaml is not valid UTF-8"
-
-
-def test_layout_file_as_a_directory_is_a_422(workdir: tuple[Project, Path]) -> None:
-    project, root = workdir
+def _plant_directory(root: Path) -> None:
     (root / LAYOUT_FILE).mkdir()
 
+
+@pytest.mark.parametrize(
+    ("plant", "detail"),
+    [
+        (_plant_non_utf8, "workdir-layout.yaml is not valid UTF-8"),
+        (_plant_directory, "workdir-layout.yaml cannot be read"),
+    ],
+    ids=["non-utf8", "directory"],
+)
+def test_an_unreadable_layout_file_is_a_422(
+    workdir: tuple[Project, Path], plant, detail: str
+) -> None:
+    project, root = workdir
+    plant(root)
+
     with pytest.raises(UnprocessableError) as exc:
         read_workflow_layout(project)
 
     assert exc.value.status_code == 422
-    assert exc.value.detail == "workdir-layout.yaml cannot be read"
+    assert exc.value.detail == detail
 
 
 def test_layout_symlink_escaping_the_workdir_is_a_422_and_not_read(

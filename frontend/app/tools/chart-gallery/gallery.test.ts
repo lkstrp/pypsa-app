@@ -3,14 +3,14 @@ import { describe, expect, it } from "vitest"
 import type { ChartDefinition, ChartRenderResponse } from "@/lib/api/types"
 import { chartTheme } from "@/lib/registry/chart-tokens"
 import { liftForDark, mix } from "@/lib/registry/colour"
-import { CHART_FONT } from "@/features/charts/compilers/theme"
 import { compileChart, compileStyled } from "@/features/charts/compilers"
-import { REPEAT_SHADE } from "@/features/charts/compilers/line"
-import { LABEL_INK_MIX } from "@/features/charts/compilers/reference-lines"
 import { formatQuantity } from "@/lib/chart-style"
 import { GRAPH_SECTORS_ID } from "@/features/charts/compilers/graph-sectors"
 import { SANKEY_RETURNS_ID } from "@/features/charts/compilers/sankey-returns"
-import { chartPalette } from "@/lib/chart-style"
+import { chartPalette, chartStyle } from "@/lib/chart-style"
+
+const { colors, marks, font } = chartStyle(false)
+const CHART_FONT = font.family
 import { basemapViolations, colourViolations, houseViolations } from "./invariants"
 import { seriesOf, xAxesOf, yAxesOf } from "@/test/fixtures/charts/test-fixtures"
 import { renderFixture, renderFixtureSvg } from "./ssr"
@@ -66,7 +66,6 @@ describe("gallery fixtures", () => {
       // The invariants hold the pre-patch option.
       const compiled = compileStyled(payload, {
         width: 900,
-        isDark,
         palette: chartPalette(payload, isDark),
       })
       const { option } = compiled
@@ -89,7 +88,7 @@ describe("gallery fixtures", () => {
           chartPalette(payload, isDark).colorFor(id, "carrier"),
         )
         // A line's label is its muted line colour stepped toward the ink.
-        const label = mix(theme.muted, theme.ink, LABEL_INK_MIX)
+        const label = mix(theme.muted, theme.ink, marks.referenceLines.labelInkMix)
         expect(colourViolations(option, theme, [...overrides, ...carriers, label])).toEqual([])
       }
       if (payload.definition.source === "dispatch") {
@@ -99,8 +98,8 @@ describe("gallery fixtures", () => {
         )
         // A carrier's repeat areas and reference labels are its colour stepped toward black or the ink.
         const derived = carriers.flatMap((colour) => [
-          mix(colour, "#000000", REPEAT_SHADE),
-          mix(colour, theme.ink, LABEL_INK_MIX),
+          mix(colour, colors.black, marks.line.repeatShade),
+          mix(colour, theme.ink, marks.referenceLines.labelInkMix),
         ])
         expect(colourViolations(option, theme, [...carriers, ...derived])).toEqual([])
       }
@@ -122,7 +121,6 @@ describe("the styled bar fixture", () => {
   const compile = (isDark: boolean) =>
     compileStyled(payload, {
       width: 900,
-      isDark,
       palette: chartPalette(payload, isDark),
     })
 
@@ -211,7 +209,6 @@ describe("the compare bridge fixture", () => {
     const total = rows.reduce((sum, row) => sum + Number(row[value]), 0)
     const { option } = compileChart(payload, {
       width: 900,
-      isDark: false,
       palette: chartPalette(payload, false),
     })
     const series = (Array.isArray(option.series) ? option.series : []) as {
@@ -237,7 +234,6 @@ describe("gallery categories", () => {
       if (data.kind !== "grid") throw new Error("not a grid")
       const { option } = compileChart(payload, {
         width: 900,
-        isDark: false,
         palette: chartPalette(payload, false),
       })
       const map = [option.visualMap].flat()[0] as {

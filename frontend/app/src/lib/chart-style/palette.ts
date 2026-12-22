@@ -1,11 +1,12 @@
 /** The colours and display names one rendered chart draws with. */
 import type { ChartRenderResponse } from "@/lib/api/types"
 import { carrierColor, carrierName } from "@/lib/registry/carriers"
-import { chartTheme, type ChartTheme, type SectorName } from "@/lib/registry/chart-tokens"
+import type { SectorName } from "@/lib/registry/chart-tokens"
 import { liftForDark } from "@/lib/registry/colour"
+import { chartStyle, type ChartStyle } from "./style"
 
 export interface ChartPalette {
-  theme: ChartTheme
+  style: ChartStyle
   /** The colour for a raw id of `dimension` (`carrier`, `network`, `member`, `total`, ...). */
   colorFor(id: string, dimension: string): string
   /** The display name for a raw id of `dimension`; the id itself when nothing names it better. */
@@ -31,7 +32,8 @@ export function chartPalette(
     Partial<Pick<ChartRenderResponse, "ordinal" | "definition">>,
   isDark: boolean,
 ): ChartPalette {
-  const theme = chartTheme(isDark)
+  const style = chartStyle(isDark)
+  const theme = style.colors
   const records = payload.carriers ?? {}
   const overrides = payload.definition?.style?.colors ?? {}
   const palette = theme.categorical
@@ -42,7 +44,7 @@ export function chartPalette(
     return palette[slots.get(key)! % palette.length]
   }
   return {
-    theme,
+    style,
     colorFor(id, dimension) {
       if (Object.hasOwn(overrides, id)) return isDark ? liftForDark(overrides[id]) : overrides[id]
       if (isCarrierDimension(dimension)) return carrierColor(id, records, isDark)

@@ -48,7 +48,7 @@ describe("cn() custom tokens", () => {
 
   it("registers every --text-* token in tokens.css", () => {
     const css = readFileSync(join(dirname(INDEX_CSS), "tokens.css"), "utf8")
-    const names = [...css.matchAll(/--text-([\w]+):/g)].map((m) => m[1])
+    const names = [...css.matchAll(/--text-([a-z0-9]+(?:-[a-z0-9]+)*):/g)].map((m) => m[1])
     expect(new Set(names)).toEqual(new Set(FONT_SIZE_TOKENS))
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { chartTheme } from "@/lib/registry/chart-tokens"
+import { chartStyle } from "@/lib/chart-style"
 import { houseViolations } from "@chart-gallery/invariants"
 import type { CompareKnobs } from "./compare"
 import { scorecardPayload } from "@/test/fixtures/charts/compare-fixtures"
@@ -65,7 +65,7 @@ describe("compileCompareScorecard", () => {
   it("fills indicators with no better side with the muted grey, outside the ramp", () => {
     const { option } = compile()
     const [, none] = seriesOf(option)
-    const theme = chartTheme(false)
+    const theme = chartStyle(false).colors
     const items = none.data as { itemStyle: { color: string }; label: { color: string } }[]
     expect(items).toHaveLength(2)
     items.forEach((item) => {
@@ -75,12 +75,13 @@ describe("compileCompareScorecard", () => {
   })
 
   it.each([false, true])("picks each cell's text from its fill (dark: %s)", (isDark) => {
-    const theme = chartTheme(isDark)
+    const style = chartStyle(isDark)
+    const theme = style.colors
     const ramp = [...theme.diverging].reverse()
     const [scored] = seriesOf(compile(isDark).option)
     const items = scored.data as { value: number[]; label: { color: string } }[]
     items.forEach((item) =>
-      expect(item.label.color).toBe(textOn(rampAt(ramp, item.value[2]), theme)),
+      expect(item.label.color).toBe(textOn(rampAt(ramp, item.value[2]), style)),
     )
     // Light text on the darkest fills, dark text on the palest, in either mode.
     const lum = (hex: string) => {
@@ -88,10 +89,10 @@ describe("compileCompareScorecard", () => {
       return ((n >> 16) & 255) + ((n >> 8) & 255) + (n & 255)
     }
     for (const end of [ramp[0], ramp[ramp.length - 1]]) {
-      const text = textOn(end, theme)
+      const text = textOn(end, style)
       expect(Math.abs(lum(text) - lum(end))).toBeGreaterThan(300)
     }
-    expect(lum(textOn(ramp[3], theme)) - lum(ramp[3])).not.toBe(0)
+    expect(lum(textOn(ramp[3], style)) - lum(ramp[3])).not.toBe(0)
     const first = (scored as { label: { fontWeight?: string } }).label
     expect(first.fontWeight).toBe("normal")
   })
@@ -111,6 +112,6 @@ describe("compileCompareScorecard", () => {
   })
 
   it.each([false, true])("keeps the house style (dark: %s)", (isDark) => {
-    expect(houseViolations(compile(isDark).option, chartTheme(isDark))).toEqual([])
+    expect(houseViolations(compile(isDark).option, chartStyle(isDark).colors)).toEqual([])
   })
 })

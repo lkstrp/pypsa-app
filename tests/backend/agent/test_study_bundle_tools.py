@@ -103,31 +103,41 @@ async def test_submit_bundle_halts_the_turn_on_the_monitor(
     assert deps.turn_changes.to_record()["runs"] == [str(RUN_ID)]
 
 
-async def test_submit_bundle_passes_the_named_backend(
-    env, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("call", "exec_on", "expected"),
+    [
+        pytest.param(
+            {"backend": "hpc"},
+            False,
+            {"backend": "hpc", "require_review": False},
+            id="named-backend",
+        ),
+        pytest.param(
+            {},
+            True,
+            {"backend": None, "require_review": True},
+            id="exec-on-requires-review",
+        ),
+    ],
+)
+async def test_submit_bundle_passes_its_backend_and_review_flag(
+    env,
+    monkeypatch: pytest.MonkeyPatch,
+    call: dict[str, str],
+    *,
+    exec_on: bool,
+    expected: dict[str, object],
 ) -> None:
     *_rest, deps = env
+    if exec_on:
+        deps.exec = local_exec()
     submit = stub_service(
         monkeypatch, turn_actions, "submit_session_bundle", returns=SUCCESS
     )
 
-    await study_bundle_tools.submit_bundle(run_context(deps), backend="hpc")
+    await study_bundle_tools.submit_bundle(run_context(deps), **call)
 
-    assert submit.kwargs == {"backend": "hpc", "require_review": False}
-
-
-async def test_submit_bundle_requires_review_when_exec_is_on(
-    env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    *_rest, deps = env
-    deps.exec = local_exec()
-    submit = stub_service(
-        monkeypatch, turn_actions, "submit_session_bundle", returns=SUCCESS
-    )
-
-    await study_bundle_tools.submit_bundle(run_context(deps))
-
-    assert submit.kwargs == {"backend": None, "require_review": True}
+    assert submit.kwargs == expected
 
 
 async def test_submit_bundle_refusal_is_an_error_result_and_does_not_halt(

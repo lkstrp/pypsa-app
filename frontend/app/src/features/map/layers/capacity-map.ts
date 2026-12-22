@@ -12,8 +12,6 @@ import { emptyScene, hoverValue } from "./geo-parts"
 import type { LegendItem } from "./presentation"
 import { networkSource } from "./source"
 
-const WHITE: Rgb = [255, 255, 255]
-
 export const capacityMapQuery = z.strictObject({
   bus_carrier: z.string().nullish(),
   carrier: z.array(z.string()).nullish(),
@@ -32,8 +30,8 @@ function buildCapacityMap(payload: GeoPayload, palette: ChartPalette): BuiltLaye
   const { data } = payload
   const unit = visibleUnit(payload.unit)
   const { totals, radii, carriers, bbox } = encodeCapacityMap(data.pies)
-  const rgb = (color: string): Rgb => parseColor(color) ?? WHITE
-  const surface = rgb(palette.theme.surface)
+  const rgb = (color: string): Rgb => parseColor(color) ?? palette.style.map.outline
+  const surface = rgb(palette.style.colors.surface)
   const item = (carrier: string): LegendItem => ({
     color: palette.colorFor(carrier, "carrier"),
     label: palette.nameFor(carrier, "carrier"),

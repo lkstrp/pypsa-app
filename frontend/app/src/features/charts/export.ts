@@ -1,6 +1,6 @@
 /** PNG and CSV downloads of a live chart and the table it draws. */
 import type { ECharts } from "echarts"
-import { chartTheme } from "@/lib/registry/chart-tokens"
+import { chartStyle } from "@/lib/chart-style"
 import { useThemeStore } from "@/lib/theme"
 
 const filename = (title: string) =>
@@ -45,9 +45,10 @@ export function downloadCsv(
 /** A dark chart draws light ink, so its export sits on the dark surface token rather than white. */
 export function downloadEChartPng(chart: ECharts, title: string) {
   const { isDark } = useThemeStore.getState()
+  const style = chartStyle(isDark)
   const url = chart.getDataURL({
     pixelRatio: 2,
-    backgroundColor: isDark ? chartTheme(true).surface : "#ffffff",
+    backgroundColor: isDark ? style.colors.dark : style.colors.light,
   })
   const link = document.createElement("a")
   link.href = url

@@ -1,4 +1,4 @@
-/** Heatmaps: time steps on x, one row per series value, colour by value through the theme ramp. */
+/** Heatmaps: time steps on x, one row per series value, colour by value through the style ramp. */
 import type { ContinuousVisualMapComponentOption, HeatmapSeriesOption } from "echarts"
 import { clampHeight, GRID_LEFT, GRID_RIGHT, type CartesianAxis } from "./axes"
 import {
@@ -12,7 +12,7 @@ import {
   VALUE,
   type Cell,
 } from "./series"
-import { applyTheme, categoryAxisChrome, FONT, ramp, textStyle } from "./theme"
+import { applyTheme, categoryAxisChrome, ramp, textStyle } from "./theme"
 import { formatQuantity } from "@/lib/chart-style"
 import { nameLabel, quantityLabel } from "./labels"
 import { escapeHtml, formatValue, itemTooltip, numberAt } from "./tooltip"
@@ -50,6 +50,7 @@ export function compileHeatmap(payload: TablePayload, options: CompileOptions): 
   const { data, unit } = payload
   const enc: Encoding = data.encoding
   const { palette } = options
+  const { style } = palette
   if (!enc.x) throw new Error("a heatmap needs an x column")
   const x = columnIndex(data, enc.x)
   const values = columnIndex(data, VALUE)
@@ -88,7 +89,7 @@ export function compileHeatmap(payload: TablePayload, options: CompileOptions): 
   // Centred under the plot, shifted left only as far as keeps the whole box on the canvas.
   const centred = Math.round(gridLeft + plotWidth / 2 - barWidth / 2)
   const barLeft = Math.max(GRID_LEFT, Math.min(centred, options.width - GRID_RIGHT - barWidth))
-  const colors = ramp(palette.theme, diverging)
+  const colors = ramp(style, diverging)
   const visualMap: ContinuousVisualMapComponentOption = {
     type: "continuous",
     min: low,
@@ -105,10 +106,10 @@ export function compileHeatmap(payload: TablePayload, options: CompileOptions): 
     inRange: { color: colors },
     // The colourbar reads the controller's range: pin it to the same ramp as the cells.
     controller: { inRange: { color: colors } },
-    textStyle: textStyle(palette.theme, FONT.text, palette.theme.muted),
+    textStyle: textStyle(style, style.font.text, style.colors.muted),
     formatter: quantityLabel(unit),
   }
-  const chrome = categoryAxisChrome(palette.theme)
+  const chrome = categoryAxisChrome(style)
   const xAxis: CartesianAxis = {
     type: "category",
     data: shown,
@@ -140,13 +141,13 @@ export function compileHeatmap(payload: TablePayload, options: CompileOptions): 
         const at = typeof step === "number" ? shown[step] : ""
         const who = typeof member === "number" ? palette.nameFor(members[member], seriesDim) : ""
         return `${escapeHtml([who, at].filter(Boolean).join(" · "))} ${formatValue(numberAt(p, 2), unit)}`
-      }, palette.theme),
+      }, style),
       xAxis,
       yAxis,
       visualMap,
       series: heatmap,
     },
-    palette.theme,
+    style,
   )
   return { option, height: options.height ?? clampHeight(CHROME_PX + ROW_PX * members.length) }
 }

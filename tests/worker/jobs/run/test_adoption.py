@@ -44,12 +44,11 @@ from tests.support.settings import settings_override
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+
 from tests.worker.jobs.run.helpers import (
+    RunWorld,
     _adopt,
-    _backend,
     _CancelsThenReports,
-    _make_clone_dir,
-    _project,
     _running_run,
 )
 
@@ -57,11 +56,9 @@ from tests.worker.jobs.run.helpers import (
 
 
 async def test_adoption_of_live_job_resumes_console_from_log_size_and_events_from_zero(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _running_run(db, project, backend_row)
     already_copied = "already-copied\n"
     console.append(run.id, already_copied)
@@ -99,14 +96,12 @@ async def test_adoption_of_live_job_resumes_console_from_log_size_and_events_fro
 
 
 async def test_adoption_replaying_already_applied_events_leaves_no_duplicate_job_rows(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
     from pypsa_app.backend.services.runs.record import apply_events
     from runner._events import parse_events
 
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _running_run(db, project, backend_row)
     event_text = jsonl(
         job_info(1), job_started(1), job_finished(1, ts=TS + timedelta(seconds=5))
@@ -133,11 +128,9 @@ async def test_adoption_replaying_already_applied_events_leaves_no_duplicate_job
 
 
 async def test_adoption_of_already_exited_job_finalizes_normally(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _running_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [JobStatusResponse(job_id="x", state="exited", exit_code=1)]
@@ -157,11 +150,9 @@ async def test_adoption_of_already_exited_job_finalizes_normally(
 
 
 async def test_adoption_of_an_already_terminal_row_leaves_one_archive_log(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _running_run(db, project, backend_row)
     transition(db, run.id, RunStatus.CANCELLED, reason="cancelled")
     db.commit()
@@ -178,11 +169,9 @@ async def test_adoption_of_an_already_terminal_row_leaves_one_archive_log(
 
 
 async def test_adoption_of_unknown_job_marks_row_crashed(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _running_run(db, project, backend_row)
     fake = FakeComputeBackend([NotFoundError("gone")])
     install_fake_backend(fake)
@@ -197,11 +186,9 @@ async def test_adoption_of_unknown_job_marks_row_crashed(
 
 
 async def test_adoption_whose_status_poll_raises_settles_failed_and_cancels_the_job(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     run = _running_run(db, project, backend_row)
     fake = FakeComputeBackend([RuntimeError("status poll broke")])
     install_fake_backend(fake)
@@ -220,15 +207,13 @@ async def test_adoption_whose_status_poll_raises_settles_failed_and_cancels_the_
 
 
 async def test_adoption_of_a_cancelled_local_run_in_server_mode_stops_the_job_once(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
     """In server mode the API skips the local sentinel's stop, so the run's monitor is
     the only thing that ends the job.
     """
     settings_override(mode="server")
-    project = _project(db)
-    _make_clone_dir(project)
-    backend_row = _backend(db)
+    project, backend_row = run_world
     backend_row.type = "local"
     db.commit()
     run = _running_run(db, project, backend_row)

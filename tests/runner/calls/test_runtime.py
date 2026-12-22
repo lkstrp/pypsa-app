@@ -1,5 +1,7 @@
 """The runtime seam: build_runtime, ProcessRuntime and the exec host."""
 
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -91,13 +93,13 @@ def test_process_runtime_without_pixi_has_disabled_envs() -> None:
     assert isinstance(ProcessRuntime().surface().envs, DisabledEnvs)
 
 
-def test_process_runtime_with_pixi_returns_an_env_store() -> None:
-    runtime = ProcessRuntime(pixi=PixiLayout.from_root("/p"))
-    assert isinstance(runtime.surface().envs, EnvStore)
-
-
-def test_build_runtime_forwards_pixi_to_the_process_runtime() -> None:
-    runtime = build_runtime("unsafe-process", pixi=PixiLayout.from_root("/p"))
+@pytest.mark.parametrize(
+    "build", [ProcessRuntime, partial(build_runtime, "unsafe-process")]
+)
+def test_a_runtime_with_pixi_returns_an_env_store(
+    build: Callable[..., ProcessRuntime],
+) -> None:
+    runtime = build(pixi=PixiLayout.from_root("/p"))
     assert isinstance(runtime.surface().envs, EnvStore)
 
 

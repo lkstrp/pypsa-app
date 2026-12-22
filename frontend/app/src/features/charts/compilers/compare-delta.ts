@@ -22,7 +22,7 @@ import { compileFacets } from "./facets"
 import { axisScale } from "@/lib/chart-style"
 import { quantityLabel } from "./labels"
 import { columnIndex, finite, label, TOTAL, VALUE, type Row } from "./series"
-import { applyTheme, FONT, groundStrip, INK, textStyle } from "./theme"
+import { applyTheme, groundStrip, textStyle } from "./theme"
 import { escapeHtml, formatValue, itemTooltip } from "./tooltip"
 import type { Compiled, CompileOptions, TablePayload } from "./types"
 
@@ -92,7 +92,7 @@ function compileWaterfall(
   options: CompileOptions,
 ): Compiled {
   const { palette, width } = options
-  const theme = palette.theme
+  const { style } = palette
   const { unit } = payload
   const member = label(payload.data.rows[0][columnIndex(payload.data, NETWORK)])
   const reference = payload.reference
@@ -117,16 +117,16 @@ function compileWaterfall(
   stepBars.push(null)
   const ends = [bridge.start, ...bridge.steps.map(() => null), bridge.end]
   const border = {
-    borderColor: theme.surface,
-    borderWidth: INK.seam,
-    borderRadius: 0,
+    borderColor: style.colors.surface,
+    borderWidth: style.ink.seam,
+    borderRadius: style.marks.compare.borderRadius,
   }
   const lettered = (
     valueAt: (i: number) => number | null | undefined,
     signed = false,
   ): BarSeriesOption["label"] => ({
     show: true,
-    ...textStyle(theme, FONT.amount, theme.muted),
+    ...textStyle(style, style.font.amount, style.colors.muted),
     position: negative ? "bottom" : "top",
     formatter: quantityLabel<{ dataIndex: number }>(unit, (p) => valueAt(p.dataIndex), { signed }),
   })
@@ -140,21 +140,23 @@ function compileWaterfall(
       ...common,
       name: "_base",
       silent: true,
-      itemStyle: { ...border, color: "transparent" },
+      itemStyle: { ...border, color: style.colors.none },
       data: base,
-      markLine: groundStrip(theme),
+      markLine: groundStrip(style),
     },
     {
       ...common,
       name: "_steps",
-      barMaxWidth: 40,
+      barMaxWidth: style.marks.compare.barMaxWidth,
       itemStyle: { ...border },
       data: stepBars.map((v, i) => ({
         value: v,
         itemStyle: {
           ...border,
           color:
-            (bridge.steps[i - 1]?.change ?? 0) >= 0 ? theme.categorical[0] : theme.categorical[1],
+            (bridge.steps[i - 1]?.change ?? 0) >= 0
+              ? style.colors.categorical[0]
+              : style.colors.categorical[1],
         },
       })),
       label: lettered((i) => bridge.steps[i - 1]?.change, true),
@@ -163,8 +165,8 @@ function compileWaterfall(
     {
       ...common,
       name: "_totals",
-      barMaxWidth: 40,
-      itemStyle: { ...border, color: theme.steel },
+      barMaxWidth: style.marks.compare.barMaxWidth,
+      itemStyle: { ...border, color: style.colors.steel },
       data: ends,
       label: lettered((i) => ends[i]),
     },
@@ -182,27 +184,27 @@ function compileWaterfall(
       grid: grid({
         horizontal: false,
         legendHeight: 0,
-        leftInset: tiltInset(categories, plotWidth),
+        leftInset: tiltInset(style, categories, plotWidth),
       }),
       xAxis: {
-        ...categoryAxis(categories, theme, {
+        ...categoryAxis(categories, style, {
           horizontal: false,
           plotWidth,
           label: (id) => name(id, categories.indexOf(id)),
         }),
         axisLine: { show: false },
       },
-      yAxis: valueAxis(scale, theme),
+      yAxis: valueAxis(scale, style),
       tooltip: itemTooltip((p) => {
         const i = p.dataIndex
         const step = bridge.steps[i - 1]
         const shown = step ? step.change : ends[i]
         const title = name(categories[i], i)
         return `${escapeHtml(title)} ${formatValue(shown ?? null, unit)}`
-      }, theme),
+      }, style),
       series,
     },
-    theme,
+    style,
   )
   return { option, height: options.height ?? DEFAULT_HEIGHT }
 }

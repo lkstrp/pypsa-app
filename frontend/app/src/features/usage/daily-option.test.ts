@@ -62,7 +62,7 @@ describe("dailyUsageOption", () => {
       dailyUsageOption([day("2026-12-02", "compute", 1)], "2026-12", "EUR", palette),
     )
     expect(noLlm[0]).toEqual(full[1])
-    expect(noLlm[0][1]).toBe(palette.theme.categorical[1])
+    expect(noLlm[0][1]).toBe(palette.style.colors.categorical[1])
   })
 
   it("draws bars only, with no value axis, and formats the tooltip as money", () => {

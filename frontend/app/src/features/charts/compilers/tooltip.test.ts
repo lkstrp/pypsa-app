@@ -4,7 +4,7 @@ import type {
   TooltipComponentFormatterCallbackParams,
 } from "echarts"
 import { SERIES_ROW_ATTRIBUTE } from "@/components/chart/hover-row"
-import { chartTheme } from "@/lib/registry/chart-tokens"
+import { chartStyle } from "@/lib/chart-style"
 import { tooltipCard } from "./theme"
 import { axisTooltip, changeLine, formatValue, itemTooltip, numberAt } from "./tooltip"
 
@@ -56,9 +56,9 @@ describe("axisTooltip", () => {
     onwind: "Onshore Wind",
     solar: "Solar",
   }
-  const theme = chartTheme(false)
+  const style = chartStyle(false)
   const tooltip = axisTooltip({
-    theme,
+    style,
     pointer: "shadow",
     header: (first) => names[first.name] ?? first.name,
     series: (p) => names[p.seriesName ?? ""] ?? p.seriesName ?? "",
@@ -89,12 +89,12 @@ describe("axisTooltip", () => {
   })
 
   it("sits on the house card", () => {
-    expect(tooltip).toMatchObject(tooltipCard(theme))
+    expect(tooltip).toMatchObject(tooltipCard(style))
   })
 
   it("drops the series label when the series has no name to show", () => {
     const bare = axisTooltip({
-      theme,
+      style,
       pointer: "cross",
       header: () => "h",
       series: () => "",
@@ -113,10 +113,10 @@ describe("itemTooltip", () => {
   it("renders one item through its line", () => {
     const tooltip = itemTooltip(
       (p) => `${p.name} ${formatValue(numberAt(p, 1), "MW")}`,
-      chartTheme(false),
+      chartStyle(false),
     )
     expect(tooltip.trigger).toBe("item")
-    expect(tooltip).toMatchObject(tooltipCard(chartTheme(false)))
+    expect(tooltip).toMatchObject(tooltipCard(chartStyle(false)))
     expect(render(tooltip.formatter, point({ name: "gas", value: 7 }))).toBe("gas <b>7</b> MW")
     expect(render(tooltip.formatter, [point({ name: "gas", value: 7 })])).toBe("gas <b>7</b> MW")
   })

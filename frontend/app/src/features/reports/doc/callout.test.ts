@@ -42,6 +42,37 @@ describe("calloutNode rendering", () => {
     },
   )
 
+  it.each([
+    ["note", "info", "Note"],
+    ["tip", "success", "Tip"],
+    ["warning", "warning", "Warning"],
+    ["caution", "destructive", "Caution"],
+    ["important", "neutral", "Important"],
+  ])("renders a %s callout with tone %s and the label %s", (kind, tone, label) => {
+    const editor = newReportEditor({
+      content: `> [!${kind.toUpperCase()}]\n> Body.`,
+      editable: true,
+    })
+    const el = editor.view.dom.querySelector('[data-type="calloutNode"]')
+    expect(el?.getAttribute("data-tone")).toBe(tone)
+    expect(el?.querySelector(".report-callout-label")?.textContent).toBe(label)
+    editor.destroy()
+  })
+
+  it("gives no two kinds the same icon", () => {
+    const icons = CALLOUT_KINDS.map((kind) => {
+      const editor = newReportEditor({
+        content: `> [!${kind.toUpperCase()}]\n> Body.`,
+        editable: true,
+      })
+      const svg = editor.view.dom.querySelector(".report-callout-label svg")?.innerHTML
+      editor.destroy()
+      return svg
+    })
+    expect(icons.every(Boolean)).toBe(true)
+    expect(new Set(icons).size).toBe(CALLOUT_KINDS.length)
+  })
+
   it("does not touch a plain blockquote", () => {
     const editor = newReportEditor({ content: "> Just a quote.", editable: true })
     expect(editor.view.dom.querySelector('[data-type="calloutNode"]')).toBeNull()

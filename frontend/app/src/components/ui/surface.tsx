@@ -4,6 +4,9 @@ import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/lib/utils"
 
+const FLOAT =
+  "border border-border bg-popover text-popover-foreground shadow-sm ring-1 ring-foreground/10"
+
 const surfaceVariants = cva("", {
   variants: {
     variant: {
@@ -21,6 +24,9 @@ const surfaceVariants = cva("", {
       inline: "rounded-sm",
       rail: "border-l",
       rule: "border-b",
+      float: `rounded-lg ${FLOAT}`,
+      "float-pill": `rounded-full p-1 ${FLOAT}`,
+      hit: "rounded-md hover:bg-muted",
       tile: "rounded-sm border border-transparent hover:not-aria-pressed:bg-list-item-hover aria-pressed:border-ring aria-pressed:bg-accent aria-pressed:text-accent-foreground",
     },
   },

@@ -25,7 +25,7 @@ export const compileGrid: Compiler<"grid"> = (payload, options) => {
   } = encodeGrid(payload, {
     query,
     colormap: definition.style?.colormap,
-    theme: palette.theme,
+    theme: palette.style.colors,
   })
   const [west, south, east, north] = data.bbox
   // Fit the view to the cell edges: a raster's cells can reach past its window bbox.
@@ -42,10 +42,10 @@ export const compileGrid: Compiler<"grid"> = (payload, options) => {
   const scale: { visualMap: VisualMapComponentOption; reserve: number } = classes
     ? pieceScale(
         classes.map(({ label, color }, i) => ({ value: i, label, color })),
-        palette.theme,
+        palette.style,
         2,
       )
-    : valueScale({ ...scaleSpec!, theme: palette.theme, dimension: 2 })
+    : valueScale({ ...scaleSpec!, style: palette.style, dimension: 2 })
   const renderItem: CustomSeriesRenderItem = (_params, api) => {
     const x = api.value(0) as number
     const y = api.value(1) as number
@@ -64,7 +64,7 @@ export const compileGrid: Compiler<"grid"> = (payload, options) => {
   }
   const frame = frameMap(
     { bbox: fit.bbox, extent: data.bbox, context: data.context, ground: payload.ground },
-    palette.theme,
+    palette.style,
     scale.reserve,
   )
   const series: CustomSeriesOption = {
@@ -78,7 +78,7 @@ export const compileGrid: Compiler<"grid"> = (payload, options) => {
   }
   const option = applyTheme(
     {
-      geo: geoComponent(fit.bbox, frame.map, palette.theme, scale.reserve, 0, frame.regions),
+      geo: geoComponent(fit.bbox, frame.map, palette.style, scale.reserve, 0, frame.regions),
       ...(frame.graphic && { graphic: frame.graphic }),
       visualMap: { ...scale.visualMap, seriesIndex: frame.series.length },
       tooltip: itemTooltip((p) => {
@@ -91,10 +91,10 @@ export const compileGrid: Compiler<"grid"> = (payload, options) => {
           return `${escapeHtml(where)} ${escapeHtml(category.label)}`
         }
         return `${escapeHtml(where)} ${formatValue(numberAt(p, 2), unit)}`
-      }, palette.theme),
+      }, palette.style),
       series: [...frame.series, series],
     },
-    palette.theme,
+    palette.style,
   )
   return {
     option,

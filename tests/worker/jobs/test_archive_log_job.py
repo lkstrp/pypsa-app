@@ -76,7 +76,7 @@ def test_the_delay_outlasts_the_monitors_grace_and_kill(db: Session) -> None:
     assert REAL.done_grace + REAL.kill_after < ARCHIVE_LOG_DELAY.total_seconds()
 
 
-def test_the_job_archives_the_console_and_closes_its_row(
+def test_the_job_archives_the_console_and_a_second_run_is_a_no_op(
     db: Session, bucket: Bucket
 ) -> None:
     run = _settled(db)
@@ -89,13 +89,7 @@ def test_the_job_archives_the_console_and_closes_its_row(
     assert row.log_hash is not None
     assert bucket.head_blob(row.log_hash) == len(b"hello\n")
     assert not _open(run)
-
-
-def test_a_second_run_is_a_no_op(db: Session, bucket: Bucket) -> None:
-    run = _settled(db)
-    install_fake_backend(_exited("hello\n"))
-    assert job.entry(run.id) == Outcome.SETTLED
-    digest = _state(db, run).log_hash
+    digest = row.log_hash
 
     assert job.entry(run.id) == Outcome.SETTLED
 

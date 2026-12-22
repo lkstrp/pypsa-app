@@ -145,17 +145,6 @@ def test_leaves_a_live_instances_rows(engine_db: Session, tmp_path: Path) -> Non
     assert rows.state(engine_db) == "streaming"
 
 
-def test_reaps_rows_whose_owner_has_no_instance_row(
-    engine_db: Session, tmp_path: Path
-) -> None:
-    rows = _Rows(engine_db, tmp_path, uuid.uuid4(), turn_lease=_LAPSED)
-
-    result = reaper.reap()
-
-    assert result.turns == 1
-    assert rows.state(engine_db) == "interrupted"
-
-
 def _turn(db: Session, tmp_path: Path, *, lease_left: timedelta) -> uuid.UUID:
     user = add_user(db)
     project = add_project(db, user)

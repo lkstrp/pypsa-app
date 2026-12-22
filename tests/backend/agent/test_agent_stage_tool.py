@@ -23,25 +23,15 @@ from pypsa_app.backend.schemas.agent import (
 from pypsa_app.backend.services.reports import document
 from tests.support.agent import deps_for, run_context
 from tests.support.agent_monitors import add_run
-from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project, User
 
 RUN_A = "4f2a0000-0000-4000-8000-000000000001"
 RUN_B = "9c1b0000-0000-4000-8000-000000000002"
-
-
-@pytest.fixture
-def project(engine_db: Session, tmp_path: Path) -> tuple[User, Project]:
-    settings_override(mode="server", app={"data_dir": str(tmp_path)})
-    user = add_user(engine_db)
-    return user, add_project(engine_db, user)
 
 
 def _pane(*tabs: tuple[str, str], active: int = 0) -> StagePane:
@@ -88,9 +78,9 @@ def test_arrange_stage_is_gone_from_the_toolset() -> None:
 
 
 async def test_main_goes_to_the_widest_group_as_the_active_tab(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     report = document.create_report(engine_db, editor_access(proj, user), "Q3", "")
 
     result = await show_on_stage(
@@ -116,9 +106,9 @@ async def test_main_goes_to_the_widest_group_as_the_active_tab(
 
 
 async def test_main_skips_a_pinned_group(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     pinned = StagePane(
         type="pane", tabs=[StageTab(kind="library", id="", pinned=True)], active=0
     )
@@ -134,9 +124,9 @@ async def test_main_skips_a_pinned_group(
 
 
 async def test_main_goes_to_the_leftmost_of_equal_groups(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     stage = _row((_pane(("home", "home")), 50), (_pane(("run", RUN_A)), 50))
 
     result = await show_on_stage(
@@ -148,9 +138,9 @@ async def test_main_goes_to_the_leftmost_of_equal_groups(
 
 
 async def test_side_goes_to_the_second_group(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
 
     result = await show_on_stage(
         _ctx(engine_db, user, proj), surface="map:europe", slot="side"
@@ -173,9 +163,9 @@ async def test_side_goes_to_the_second_group(
 
 
 async def test_side_with_one_group_falls_back_to_main_and_says_so(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     stage = _pane(("home", "home"))
 
     result = await show_on_stage(
@@ -195,9 +185,9 @@ async def test_side_with_one_group_falls_back_to_main_and_says_so(
 
 
 async def test_a_two_group_stage_stays_at_two_whatever_the_calls(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     ctx = _ctx(engine_db, user, proj)
 
     await show_on_stage(ctx, surface="map:a")
@@ -211,9 +201,9 @@ async def test_a_two_group_stage_stays_at_two_whatever_the_calls(
 
 
 async def test_an_empty_stage_creates_exactly_one_group(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     ctx = _ctx(engine_db, user, proj, stage=None)
 
     await show_on_stage(ctx, surface="map:a")
@@ -232,9 +222,9 @@ async def test_an_empty_stage_creates_exactly_one_group(
 
 
 async def test_a_surface_on_the_stage_activates_in_place(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     ctx = _ctx(engine_db, user, proj)
 
     result = await show_on_stage(ctx, surface="home:home", slot="side")
@@ -252,9 +242,9 @@ async def test_a_surface_on_the_stage_activates_in_place(
 
 
 async def test_a_kind_without_an_id_is_addressed_by_its_kind(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     stage = _row((_pane(("library", "")), 50), (_pane(("home", "")), 50))
 
     result = await show_on_stage(
@@ -268,9 +258,9 @@ async def test_a_kind_without_an_id_is_addressed_by_its_kind(
 
 
 async def test_compare_with_places_one_compare_surface(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     report = document.create_report(engine_db, editor_access(proj, user), "Q3", "")
 
     result = await show_on_stage(
@@ -288,25 +278,10 @@ async def test_compare_with_places_one_compare_surface(
     assert [t.kind for t in _groups(part)[0].tabs] == ["map", "home", "compare"]
 
 
-async def test_a_compare_of_a_foreign_run_errors(
-    engine_db: Session, project: tuple[User, Project]
-) -> None:
-    user, proj = project
-    other = add_project(engine_db, add_user(engine_db), name="other")
-    add_run(engine_db, project=other, run_id=uuid.UUID(RUN_B))
-
-    result = await show_on_stage(
-        _ctx(engine_db, user, proj), surface="map:a", compare_with=f"run:{RUN_B}"
-    )
-
-    assert result["error"] == f"No run {RUN_B!r} in this project."
-    assert _parts("show_on_stage", result) == []
-
-
 async def test_a_compare_of_two_spellings_of_one_report_errors(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     report = document.create_report(engine_db, editor_access(proj, user), "Q3", "")
 
     result = await show_on_stage(
@@ -320,9 +295,9 @@ async def test_a_compare_of_two_spellings_of_one_report_errors(
 
 
 async def test_comparing_a_compare_errors(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
 
     result = await show_on_stage(
         _ctx(engine_db, user, proj),
@@ -335,9 +310,9 @@ async def test_comparing_a_compare_errors(
 
 
 async def test_an_unknown_slug_errors_and_emits_no_part(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
 
     result = await show_on_stage(_ctx(engine_db, user, proj), surface="report:nope")
 
@@ -345,23 +320,32 @@ async def test_an_unknown_slug_errors_and_emits_no_part(
     assert _parts("show_on_stage", result) == []
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param({"surface": f"run:{RUN_B}"}, id="surface"),
+        pytest.param(
+            {"surface": "map:a", "compare_with": f"run:{RUN_B}"}, id="compare-with"
+        ),
+    ],
+)
 async def test_a_run_outside_the_project_errors(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project], call: dict[str, str]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     other = add_project(engine_db, add_user(engine_db), name="other")
     add_run(engine_db, project=other, run_id=uuid.UUID(RUN_B))
 
-    result = await show_on_stage(_ctx(engine_db, user, proj), surface=f"run:{RUN_B}")
+    result = await show_on_stage(_ctx(engine_db, user, proj), **call)
 
     assert result["error"] == f"No run {RUN_B!r} in this project."
     assert _parts("show_on_stage", result) == []
 
 
 async def test_what_the_tool_placed_lands_in_the_turn_record(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     report = document.create_report(engine_db, editor_access(proj, user), "Q3", "")
     ctx = _ctx(engine_db, user, proj)
 

@@ -18,6 +18,7 @@ from runner import _control as control
 from runner._errors import TransportError
 from runner._transports.local_files import LocalFiles
 from runner._transports.process import ProcessTransport
+from tests.runner.helpers import write_executable
 from tests.support.procs import group_alive
 from tests.support.waiting import async_wait_for
 
@@ -30,14 +31,11 @@ def transport() -> ProcessTransport:
 
 
 class TestRun:
-    async def test_captures_stdout_and_nonzero_exit(self, transport):
-        result = await transport.run("echo hello; exit 3")
+    async def test_captures_stdout_stderr_and_nonzero_exit(self, transport):
+        result = await transport.run("echo hello; echo oops 1>&2; exit 3")
         assert result.stdout == "hello\n"
-        assert result.exit_status == 3
-
-    async def test_captures_stderr(self, transport):
-        result = await transport.run("echo oops 1>&2")
         assert result.stderr == "oops\n"
+        assert result.exit_status == 3
 
     async def test_timeout_raises_transport_error(self, transport):
         with pytest.raises(TransportError):
@@ -50,16 +48,16 @@ class TestUsage:
 
 
 class TestWriteFile:
-    async def test_creates_parents_and_sets_executable_bit(self, transport, tmp_path):
+    @pytest.mark.parametrize(
+        "kwargs", [{"executable": True}, {}], ids=["executable", "default"]
+    )
+    async def test_creates_parents_and_sets_the_executable_bit(
+        self, transport, tmp_path, kwargs
+    ):
         path = tmp_path / "nested" / "dir" / "script.sh"
-        await transport.write_file(str(path), "#!/bin/bash\necho hi\n", executable=True)
+        await transport.write_file(str(path), "#!/bin/bash\necho hi\n", **kwargs)
         assert path.read_text() == "#!/bin/bash\necho hi\n"
-        assert path.stat().st_mode & stat.S_IXUSR
-
-    async def test_not_executable_by_default(self, transport, tmp_path):
-        path = tmp_path / "plain.txt"
-        await transport.write_file(str(path), "content")
-        assert not path.stat().st_mode & stat.S_IXUSR
+        assert bool(path.stat().st_mode & stat.S_IXUSR) is bool(kwargs)
 
 
 class TestSpawnDetachedIsAliveAndTerminate:
@@ -70,9 +68,9 @@ class TestSpawnDetachedIsAliveAndTerminate:
         workdir.mkdir()
         pid_path = Path(control.control_dir(str(workdir), JOB_ID)) / control.PID_FILE
         pid_path.parent.mkdir(parents=True)
-        script = tmp_path / "run.sh"
-        script.write_text(f'#!/bin/bash\necho $$ > "{pid_path}"\nsleep 30\n')
-        script.chmod(0o755)
+        script = write_executable(
+            tmp_path, "run.sh", f'#!/bin/bash\necho $$ > "{pid_path}"\nsleep 30\n'
+        )
 
         start = time.monotonic()
         await transport.spawn_detached(str(script), job_id=JOB_ID, workdir=str(workdir))
@@ -113,21 +111,19 @@ class TestIsAliveWithoutPidFile:
         Path(script).write_text("#!/bin/bash\n")
         return Path(script)
 
-    async def test_fresh_run_script_reads_as_alive(self, transport, tmp_path):
-        self._run_script(tmp_path)
-
-        assert await transport.is_alive(JOB_ID, str(tmp_path / "work")) is True
-
-    async def test_run_script_older_than_launch_timeout_reads_as_dead(self, tmp_path):
+    @pytest.mark.parametrize(
+        ("age", "alive"),
+        [(0, True), (60, False), (None, False)],
+        ids=["fresh", "older-than-launch-timeout", "missing"],
+    )
+    async def test_run_script_age_decides_liveness(self, tmp_path, age, alive):
         transport = ProcessTransport(launch_timeout=10.0)
-        script = self._run_script(tmp_path)
-        past = time.time() - 60
-        os.utime(script, (past, past))
+        if age is not None:
+            script = self._run_script(tmp_path)
+            past = time.time() - age
+            os.utime(script, (past, past))
 
-        assert await transport.is_alive(JOB_ID, str(tmp_path / "work")) is False
-
-    async def test_missing_run_script_reads_as_dead(self, transport, tmp_path):
-        assert await transport.is_alive(JOB_ID, str(tmp_path / "work")) is False
+        assert await transport.is_alive(JOB_ID, str(tmp_path / "work")) is alive
 
     async def test_dead_pid_reads_as_dead(self, transport, tmp_path):
         script = self._run_script(tmp_path)
@@ -162,9 +158,9 @@ async def _spawn(transport, tmp_path, body: str, **kwargs) -> tuple[Path, str]:
     workdir.mkdir(exist_ok=True)
     pid_path = Path(control.control_dir(str(workdir), JOB_ID)) / control.PID_FILE
     pid_path.parent.mkdir(parents=True, exist_ok=True)
-    script = tmp_path / "run.sh"
-    script.write_text(f'#!/bin/bash\necho $$ > "{pid_path}"\n{body}\n')
-    script.chmod(0o755)
+    script = write_executable(
+        tmp_path, "run.sh", f'#!/bin/bash\necho $$ > "{pid_path}"\n{body}\n'
+    )
     await transport.spawn_detached(
         str(script), job_id=JOB_ID, workdir=str(workdir), **kwargs
     )

@@ -9,7 +9,7 @@ import { clampHeight } from "./axes"
 import { formatQuantity } from "@/lib/chart-style"
 import { stackedAmountLabel, wrapLabel } from "./labels"
 import { SANKEY_SERIES_ID, sankeyReturnsHook } from "./sankey-returns"
-import { applyTheme, FONT, INK, textStyle } from "./theme"
+import { applyTheme, textStyle } from "./theme"
 import { escapeHtml, formatValue, itemTooltip, numberAt } from "./tooltip"
 import type { Compiled, CompileOptions, PayloadOf } from "./types"
 
@@ -94,6 +94,7 @@ export function nodeDisplayName(name: string, id: string, nameFor: (id: string) 
 export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOptions): Compiled {
   const { data, unit } = payload
   const { palette } = options
+  const { style } = palette
   const display = distinctNames(
     new Map(
       data.nodes.map((node) => [
@@ -124,7 +125,7 @@ export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOpti
   const fitted = Number.isFinite(room) && room >= LABEL_MIN
   const shapeTo = (width: number) =>
     width >= LABEL_MIN
-      ? (name: string) => wrapLabel(name, width, width < THREE_LINES ? 3 : 2, FONT.text)
+      ? (name: string) => wrapLabel(name, width, width < THREE_LINES ? 3 : 2, style.font.text)
       : clipName
   const shape = fitted ? shapeTo(room) : clipName
   // The last gap holds the sinks' labels facing left and the column before's facing right, so each gets half.
@@ -166,9 +167,9 @@ export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOpti
         : {}),
       itemStyle: {
         color: palette.colorFor(node.id, node.dimension),
-        borderColor: palette.theme.ink,
-        borderWidth: INK.mark,
-        borderRadius: INK.radius,
+        borderColor: style.colors.ink,
+        borderWidth: style.ink.mark,
+        borderRadius: style.ink.radius,
       },
     })),
     links: data.links.map((link) => ({
@@ -177,17 +178,17 @@ export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOpti
       value: link.value,
       lineStyle: { color: palette.colorFor(link.carrier, "carrier") },
     })),
-    lineStyle: { curveness: 0.5, opacity: 0.55 },
+    lineStyle: { curveness: style.marks.sankey.curveness, opacity: style.marks.sankey.opacity },
     labelLayout: { hideOverlap: true },
     label: {
-      ...textStyle(palette.theme),
-      textBorderColor: palette.theme.surface,
-      textBorderWidth: INK.halo,
-      lineHeight: 13,
+      ...textStyle(style),
+      textBorderColor: style.colors.surface,
+      textBorderWidth: style.ink.halo,
+      lineHeight: style.marks.sankey.lineHeight,
       formatter: stackedAmountLabel(nameOf, unit, shape),
       ...(fitted && { width: room, overflow: "truncate" as const }),
       rich: {
-        amount: textStyle(palette.theme, FONT.amount, palette.theme.muted),
+        amount: textStyle(style, style.font.amount, style.colors.muted),
       },
     },
     emphasis: {
@@ -198,10 +199,10 @@ export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOpti
       ...(!fitted && {
         label: {
           formatter: stackedAmountLabel(nameOf, unit),
-          backgroundColor: palette.theme.surface,
-          borderColor: palette.theme.ink,
-          borderWidth: 1,
-          padding: [2, 5],
+          backgroundColor: style.colors.surface,
+          borderColor: style.colors.ink,
+          borderWidth: style.marks.sankey.border,
+          padding: style.marks.sankey.padding,
         },
       }),
     },
@@ -215,10 +216,10 @@ export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOpti
         const through = p.dataType === "edge" ? undefined : via.get(p.name)
         const line = `${escapeHtml(who)} ${formatValue(numberAt(p, 0), unit)}`
         return through ? `${line}<br>${escapeHtml(`via ${through}`)}` : line
-      }, palette.theme),
+      }, style),
       series,
     },
-    palette.theme,
+    style,
   )
   return {
     option,
@@ -231,9 +232,7 @@ export function compileSankey(payload: PayloadOf<"sankey">, options: CompileOpti
       ),
     ...(returns.length > 0
       ? {
-          afterRender: sankeyReturnsHook(returns, palette, palette.theme, (value) =>
-            formatQuantity(value, unit),
-          ),
+          afterRender: sankeyReturnsHook(returns, palette, (value) => formatQuantity(value, unit)),
         }
       : {}),
   }

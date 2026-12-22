@@ -185,7 +185,7 @@ GRANDFATHERED: dict[tuple[str, str], int] = {
     ("runner._vm.host", "Image"): 1,
     ("runner._vm.host", "Sandbox"): 2,
     ("runner._vm.host", "_read_meminfo"): 2,
-    ("runner._vm.host", "check_vm_host"): 3,
+    ("runner._vm.host", "check_vm_host"): 2,
     ("runner._vm.host", "host_memory_mib"): 2,
     ("runner._vm.host", "kernel_version"): 1,
     ("runner._vm.host", "live_vm_names"): 2,

@@ -2,8 +2,7 @@
 import type { BarSeriesOption, ECharts, EChartsOption, LineSeriesOption } from "echarts"
 import type { Schemas } from "@/lib/api/types"
 import type { GeoJson } from "@/components/map"
-import type { ChartPayload } from "@/lib/chart-style"
-import type { ChartPalette } from "@/lib/chart-style"
+import type { ChartPalette, ChartPayload } from "@/lib/chart-style"
 import type { CartesianAxis } from "./axes"
 
 export interface CompileOptions {
@@ -11,7 +10,6 @@ export interface CompileOptions {
   width: number
   /** A height to lay out into (fullscreen); absent, the data and the legend give the natural one. */
   height?: number
-  isDark: boolean
   palette: ChartPalette
 }
 

@@ -146,7 +146,6 @@ describe("ChartView", () => {
     await waitFor(() => expect(setOption).toHaveBeenCalled())
     const { basemap } = compileChart(GEO, {
       width: 900,
-      isDark: false,
       palette: chartPalette(GEO, false),
     })
     expect(basemap).toBe("europe_countries")

@@ -88,23 +88,29 @@ def _view(monkeypatch: pytest.MonkeyPatch, **fields: object) -> Stub:
     return stub
 
 
-def _arm(deps: TurnDeps, *run_ids: str) -> None:
+def _arm(
+    deps: TurnDeps,
+    *subject_ids: str,
+    kind: str = "run",
+    name: str = "config.yaml",
+) -> None:
     deps.monitors = MonitorContext(
         armed=[
             ArmedMonitor(
                 id=f"mon-{i}",
-                kind="run",
-                subject_id=run_id,
-                name=f"config-{i}.yaml",
-                started_at="2026-01-01T00:00:00",
+                kind=kind,
+                subject_id=subject_id,
+                name=name,
+                started_at=STARTED,
             )
-            for i, run_id in enumerate(run_ids)
+            for i, subject_id in enumerate(subject_ids)
         ]
     )
 
 
+@pytest.mark.parametrize("exec_on", [True, False], ids=["with-exec", "without-exec"])
 async def test_run_config_dispatches_and_returns_reference(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch, *, exec_on: bool
 ) -> None:
     run_id = RUN_ID
     dispatch = stub_service(
@@ -118,6 +124,8 @@ async def test_run_config_dispatches_and_returns_reference(
             monitor_id=MONITOR_ID,
         ),
     )
+    if not exec_on:
+        deps.exec = None
 
     result = await runs_tools.run_config(
         run_context(deps),
@@ -172,31 +180,6 @@ async def test_run_config_refuses_listed_flag_before_dispatch(
 
     assert flag in result["error"]
     assert not dispatch.called
-
-
-async def test_run_config_dispatches_targets_and_args_without_exec(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    dispatch = stub_service(
-        monkeypatch,
-        turn_actions,
-        "start_session_run",
-        returns=AgentRunCreatedResponse(
-            run_id=uuid.uuid4(), status="queued", name="run-x", monitor_id=MONITOR_ID
-        ),
-    )
-    deps.exec = None
-
-    result = await runs_tools.run_config(
-        run_context(deps),
-        configfile="config.yaml",
-        targets=["all"],
-        extra_args=["--cores", "2"],
-    )
-
-    assert dispatch.kwargs["targets"] == ["all"]
-    assert dispatch.kwargs["snakemake_args"] == ["--cores", "2"]
-    assert result["name"] == "run-x"
 
 
 async def test_get_run_status_passes_through_fields(
@@ -305,26 +288,22 @@ async def test_get_run_status_fails_when_the_board_read_fails(
     assert "board" not in result
 
 
+@pytest.mark.parametrize(
+    "read_as",
+    [
+        pytest.param(RUN_ID, id="canonical"),
+        pytest.param(RUN_ID.upper(), id="uppercase"),
+    ],
+)
 async def test_get_run_status_monitored_and_running_halts(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch, read_as: str
 ) -> None:
     """A monitored running run halts instead of reporting, so the model won't poll."""
-    run_id = RUN_ID
-    deps.monitors = MonitorContext(
-        armed=[
-            ArmedMonitor(
-                id="mon-1",
-                kind="run",
-                subject_id=run_id,
-                name="config.yaml",
-                started_at=STARTED,
-            )
-        ]
-    )
+    _arm(deps, RUN_ID)
     _view(monkeypatch, status="RUNNING")
 
-    await runs_tools.get_run_status(run_context(deps), run_id)
-    await runs_tools.get_run_status(run_context(deps), run_id)
+    await runs_tools.get_run_status(run_context(deps), read_as)
+    await runs_tools.get_run_status(run_context(deps), read_as)
 
     assert deps.halt == "run config.yaml"
 
@@ -345,7 +324,7 @@ async def test_get_run_status_first_watched_read_is_free_then_halts(
 
     await runs_tools.get_run_status(run_context(deps), run_id)
 
-    assert deps.halt == "run config-0.yaml"
+    assert deps.halt == "run config.yaml"
 
 
 async def test_get_run_status_each_watched_run_gets_one_free_read(
@@ -367,50 +346,24 @@ async def test_get_run_status_each_watched_run_gets_one_free_read(
     assert deps.run_reads == {a, b}
 
 
-async def test_get_run_status_forwards_log_lines(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("forwarded", "expected"),
+    [
+        pytest.param({"log_lines": 40}, {"log_lines": 40, "job": None}, id="log-lines"),
+        pytest.param({"job": 7}, {"log_lines": 0, "job": 7}, id="job"),
+    ],
+)
+async def test_get_run_status_forwards_log_lines_and_job(
+    deps: TurnDeps,
+    monkeypatch: pytest.MonkeyPatch,
+    forwarded: dict,
+    expected: dict,
 ) -> None:
-    run_id = RUN_ID
     view = _view(monkeypatch, status="FAILED")
 
-    await runs_tools.get_run_status(run_context(deps), run_id, log_lines=40)
+    await runs_tools.get_run_status(run_context(deps), RUN_ID, **forwarded)
 
-    assert view.kwargs == {"log_lines": 40, "job": None}
-
-
-async def test_get_run_status_forwards_job(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    view = _view(monkeypatch, status="FAILED")
-
-    await runs_tools.get_run_status(run_context(deps), RUN_ID, job=7)
-
-    assert view.kwargs == {"log_lines": 0, "job": 7}
-
-
-async def test_get_run_status_noncanonical_id_still_matches_the_monitor(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The match keys off the run's own id, so a differently-cased id still halts."""
-    run_id = RUN_ID
-    noncanonical = run_id.upper()
-    deps.monitors = MonitorContext(
-        armed=[
-            ArmedMonitor(
-                id="mon-1",
-                kind="run",
-                subject_id=run_id,
-                name="config.yaml",
-                started_at=STARTED,
-            )
-        ]
-    )
-    _view(monkeypatch, status="RUNNING")
-
-    await runs_tools.get_run_status(run_context(deps), noncanonical)
-    await runs_tools.get_run_status(run_context(deps), noncanonical)
-
-    assert deps.halt == "run config.yaml"
+    assert view.kwargs == expected
 
 
 async def test_get_run_status_unmonitored_and_running_hints_without_halting(
@@ -431,17 +384,7 @@ async def test_get_run_status_passive_never_halts_or_points_at_monitor(
 ) -> None:
     """A subagent's read of a monitored running run neither halts nor hints."""
     run_id = RUN_ID
-    deps.monitors = MonitorContext(
-        armed=[
-            ArmedMonitor(
-                id="mon-1",
-                kind="run",
-                subject_id=run_id,
-                name="config.yaml",
-                started_at=STARTED,
-            )
-        ]
-    )
+    _arm(deps, run_id)
     _view(monkeypatch, status="RUNNING")
 
     result = await runs_tools.get_run_status_impl(deps, run_id, passive=True)
@@ -454,17 +397,7 @@ async def test_get_run_status_terminal_neither_halts_nor_hints(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run_id = RUN_ID
-    deps.monitors = MonitorContext(
-        armed=[
-            ArmedMonitor(
-                id="mon-1",
-                kind="run",
-                subject_id=run_id,
-                name="config.yaml",
-                started_at=STARTED,
-            )
-        ]
-    )
+    _arm(deps, run_id)
     _view(monkeypatch, status="COMPLETED")
 
     result = await runs_tools.get_run_status(run_context(deps), run_id)
@@ -496,54 +429,40 @@ async def test_get_run_status_with_a_bad_run_id_is_an_error(deps: TurnDeps) -> N
     assert "run_id" in result["error"]
 
 
-async def test_monitor_arms_the_subject_with_its_timeout_and_halts(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("kind", "name", "wait", "halt"),
+    [
+        pytest.param(
+            "run", "config.yaml", 600, "run config.yaml", id="run-with-timeout"
+        ),
+        pytest.param(
+            "clone", "workflow clone", None, "the workflow clone", id="workflow-clone"
+        ),
+    ],
+)
+async def test_monitor_arms_the_subject_and_halts_naming_it(
+    deps: TurnDeps,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    name: str,
+    wait: int | None,
+    halt: str,
 ) -> None:
     subject = uuid.uuid4()
     arm = stub_service(
         monkeypatch,
         turn_actions,
         "arm_session_monitor",
-        returns=_monitor(subject=subject),
+        returns=_monitor(kind, name, subject),
     )
 
-    result = await runs_tools.monitor(run_context(deps), str(subject), timeout=600)
+    result = await runs_tools.monitor(
+        run_context(deps), str(subject), **({"timeout": wait} if wait else {})
+    )
 
-    assert arm.kwargs == {"subject_id": subject, "timeout": 600}
+    assert arm.kwargs == {"subject_id": subject, "timeout": wait}
     assert result["id"] == str(MONITOR_ID)
-    assert deps.halt == "run config.yaml"
-
-
-async def test_monitor_omits_timeout_by_default(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    subject = uuid.uuid4()
-    arm = stub_service(
-        monkeypatch,
-        turn_actions,
-        "arm_session_monitor",
-        returns=_monitor("clone", "workflow clone", subject),
-    )
-
-    await runs_tools.monitor(run_context(deps), str(subject))
-
-    assert arm.kwargs == {"subject_id": subject, "timeout": None}
-
-
-async def test_monitor_on_the_workflow_clone_halts_naming_the_clone(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    subject = uuid.uuid4()
-    stub_service(
-        monkeypatch,
-        turn_actions,
-        "arm_session_monitor",
-        returns=_monitor("clone", "workflow clone", subject),
-    )
-
-    await runs_tools.monitor(run_context(deps), str(subject))
-
-    assert deps.halt == "the workflow clone"
+    assert deps.halt == halt
 
 
 async def test_monitor_surfaces_error(
@@ -631,17 +550,7 @@ async def test_clone_workflow_already_in_progress_halts_on_the_armed_monitor(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A clone already running defers to workflow_not_ready and halts on its monitor."""
-    deps.monitors = MonitorContext(
-        armed=[
-            ArmedMonitor(
-                id="mon-1",
-                kind="clone",
-                subject_id="project-1",
-                name="workflow clone",
-                started_at=STARTED,
-            )
-        ]
-    )
+    _arm(deps, "project-1", kind="clone", name="workflow clone")
     stub_service(
         monkeypatch,
         turn_actions,
@@ -675,68 +584,57 @@ async def test_clone_workflow_already_in_progress_then_landed_says_retry(
     assert deps.halt is None
 
 
-async def test_clone_workflow_surfaces_refusal(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("exc", "message"),
+    [
+        pytest.param(
+            ConflictError("a clone is already running"),
+            "a clone is already running",
+            id="conflict",
+        ),
+        pytest.param(
+            UnprocessableError("workflow must be an http(s) git URL"),
+            "workflow must be an http(s) git URL",
+            id="unprocessable",
+        ),
+    ],
+)
+async def test_clone_workflow_returns_a_refusal_as_an_error(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch, exc: Exception, message: str
 ) -> None:
-    stub_service(
-        monkeypatch,
-        turn_actions,
-        "clone_session_workflow",
-        raises=ConflictError("a clone is already running"),
-    )
+    stub_service(monkeypatch, turn_actions, "clone_session_workflow", raises=exc)
 
     result = await runs_tools.clone_workflow(run_context(deps), url="http://repo")
 
-    assert result == {"error": "a clone is already running"}
+    assert result == {"error": message}
 
 
-async def test_clone_workflow_422_returns_the_detail_as_an_error(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    stub_service(
-        monkeypatch,
-        turn_actions,
-        "clone_session_workflow",
-        raises=UnprocessableError("workflow must be an http(s) git URL"),
-    )
-
-    result = await runs_tools.clone_workflow(run_context(deps), url="bad")
-
-    assert result == {"error": "workflow must be an http(s) git URL"}
-
-
-async def test_clone_workflow_model_is_the_workflow(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    clone = stub_service(
-        monkeypatch, turn_actions, "clone_session_workflow", returns=_cloned()
-    )
-
-    result = await runs_tools.clone_workflow(run_context(deps), model="pypsa-eur")
-
-    assert clone.kwargs == {"workflow": "pypsa-eur", "ref": None}
-    assert result == {
-        "status": "cloning",
-        "monitor_id": str(MONITOR_ID),
-    }
-
-
-async def test_clone_workflow_url_is_the_workflow(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("kwargs", "workflow", "ref"),
+    [
+        pytest.param({"model": "pypsa-eur"}, "pypsa-eur", None, id="model"),
+        pytest.param({"model": "pypsa-brand-new"}, "pypsa-brand-new", None, id="new"),
+        pytest.param(
+            {"url": "http://repo", "ref": "main"}, "http://repo", "main", id="url"
+        ),
+        pytest.param({}, None, None, id="default"),
+    ],
+)
+async def test_clone_workflow_forwards_the_model_or_url_as_the_workflow(
+    deps: TurnDeps,
+    monkeypatch: pytest.MonkeyPatch,
+    kwargs: dict,
+    workflow: str | None,
+    ref: str | None,
 ) -> None:
     clone = stub_service(
         monkeypatch, turn_actions, "clone_session_workflow", returns=_cloned()
     )
 
-    result = await runs_tools.clone_workflow(
-        run_context(deps), url="http://repo", ref="main"
-    )
+    result = await runs_tools.clone_workflow(run_context(deps), **kwargs)
 
-    assert clone.kwargs == {"workflow": "http://repo", "ref": "main"}
-    assert result == {
-        "status": "cloning",
-        "monitor_id": str(MONITOR_ID),
-    }
+    assert clone.kwargs == {"workflow": workflow, "ref": ref}
+    assert result == {"status": "cloning", "monitor_id": str(MONITOR_ID)}
 
 
 async def test_clone_workflow_model_and_url_both_set_errors_without_a_call(
@@ -750,22 +648,6 @@ async def test_clone_workflow_model_and_url_both_set_errors_without_a_call(
 
     assert result == {"error": "pass model or url, not both"}
     assert not clone.called
-
-
-async def test_clone_workflow_neither_set_clones_the_default_workflow(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    clone = stub_service(
-        monkeypatch, turn_actions, "clone_session_workflow", returns=_cloned()
-    )
-
-    result = await runs_tools.clone_workflow(run_context(deps))
-
-    assert clone.kwargs == {"workflow": None, "ref": None}
-    assert result == {
-        "status": "cloning",
-        "monitor_id": str(MONITOR_ID),
-    }
 
 
 async def test_clone_workflow_visible_without_exec_config(deps: TurnDeps) -> None:
@@ -819,15 +701,3 @@ async def test_cancel_run_refusal_comes_back_as_an_error(
 
     assert result == {"error": "not yours"}
     assert deps.halt is None
-
-
-async def test_clone_workflow_forwards_an_arbitrary_model_id(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    clone = stub_service(
-        monkeypatch, turn_actions, "clone_session_workflow", returns=_cloned()
-    )
-
-    await runs_tools.clone_workflow(run_context(deps), model="pypsa-brand-new")
-
-    assert clone.kwargs == {"workflow": "pypsa-brand-new", "ref": None}

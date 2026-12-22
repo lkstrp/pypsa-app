@@ -89,15 +89,6 @@ async def test_a_listing_during_a_live_run_is_stale(door) -> None:
     assert (result.stale, result.run_id) == (True, str(run.id))
 
 
-async def test_materialize_of_a_lazy_link_fetches_it(door) -> None:
-    db, project = door
-
-    (state,) = await files.materialize(db, project, ["results/big.nc"])
-
-    assert (state.path, state.state, state.size) == ("results/big.nc", "present", 500)
-    assert (project_dir(project) / "results/big.nc").read_bytes() == BIG
-
-
 async def test_materialize_of_a_directory_fetches_each_file_beneath_it(door) -> None:
     db, project = door
 
@@ -107,7 +98,7 @@ async def test_materialize_of_a_directory_fetches_each_file_beneath_it(door) -> 
         "results/big.nc": ("present", 500),
         "results/small.csv": ("present", 3),
     }
-    assert (project_dir(project) / "results/big.nc").exists()
+    assert (project_dir(project) / "results/big.nc").read_bytes() == BIG
 
 
 async def test_a_fetched_lazy_link_requests_no_publish(door) -> None:

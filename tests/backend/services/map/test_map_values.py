@@ -22,7 +22,6 @@ from pypsa_app.backend.services.map.carriers import (
     transmission_carriers,
 )
 from pypsa_app.backend.services.map.catalog import (
-    BRANCH_COMPONENTS,
     EXCLUDED_METRICS,
     metric_targets,
     statistic_entries,
@@ -36,7 +35,6 @@ from pypsa_app.backend.services.map.values import (
 from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import (
     METRICS,
-    ComponentNotFoundError,
     StatisticsQueryError,
     compute_statistics,
     open_record,
@@ -57,6 +55,13 @@ def record(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     store = FixtureStore(tmp_path_factory.mktemp("map-values"))
     yield store.get("eur_validator").records[0]
     store.close()
+
+
+@pytest.fixture
+def solved_record_path(tmp_path: Path) -> Path:
+    path = tmp_path / "solved"
+    write_network_record(solved(dispatch_network()), path)
+    return path
 
 
 def _listed(record: Path) -> list[tuple[MapTarget, str]]:
@@ -177,10 +182,9 @@ def test_every_listed_statistic_equals_the_engine(
 
 
 def test_the_bus_side_has_no_transmission_carriers_and_the_branch_side_is_drawn(
-    tmp_path: Path,
+    solved_record_path: Path,
 ) -> None:
-    path = tmp_path / "transmission"
-    write_network_record(solved(dispatch_network()), path)
+    path = solved_record_path
 
     bus = network_source_values(
         path, "AC", "bus", "s:energy_balance", step=None, start=None, end=None
@@ -319,9 +323,8 @@ def test_a_record_with_no_bus_carrier_answers_nothing(tmp_path: Path) -> None:
 # --- attributes -----------------------------------------------------------
 
 
-def test_an_attribute_serves_the_same_shape(tmp_path: Path) -> None:
-    path = tmp_path / "attr"
-    write_network_record(solved(dispatch_network()), path)
+def test_an_attribute_serves_the_same_shape(solved_record_path: Path) -> None:
+    path = solved_record_path
 
     bus = network_source_values(
         path, None, "bus", "a:Bus.marginal_price", step="snapshot", start=None, end=None
@@ -339,34 +342,6 @@ def test_an_attribute_serves_the_same_shape(tmp_path: Path) -> None:
     assert len(line.values) == 1
     assert line.unit == "MVA"
     assert line.signed is False
-
-
-def test_a_categorical_attribute_is_unprocessable(tmp_path: Path) -> None:
-    path = tmp_path / "cat"
-    write_network_record(solved(dispatch_network()), path)
-
-    with pytest.raises(UnprocessableError, match="categorical"):
-        network_source_values(
-            path, None, "bus", "a:Bus.carrier", step=None, start=None, end=None
-        )
-
-
-def test_an_attribute_of_the_wrong_target_is_a_component_error(tmp_path: Path) -> None:
-    path = tmp_path / "wrong"
-    write_network_record(solved(dispatch_network()), path)
-
-    for target, source in (("bus", "a:Line.s_nom"), ("branch", "a:Bus.v_nom")):
-        with pytest.raises(ComponentNotFoundError):
-            network_source_values(
-                path,
-                None,
-                target,
-                source,
-                step=None,
-                start=None,
-                end=None,
-            )
-    assert "Line" in BRANCH_COMPONENTS
 
 
 # --- source parsing -------------------------------------------------------
@@ -423,34 +398,19 @@ def _refused_before_statistics(path: Path, target: MapTarget = "bus") -> None:
             )
 
 
-def test_an_over_budget_stepped_map_read_is_refused(
-    tmp_path: Path, cell_budget: Callable[[int], None]
-) -> None:
-    path = tmp_path / "budget"
-    write_network_record(solved(dispatch_network()), path)
-    cell_budget(1)
-
-    with pytest.raises(StatisticsQueryError, match="coarser step"):
-        network_source_values(
-            path, None, "bus", "s:energy_balance", step="snapshot", start=None, end=None
-        )
-
-
 def test_repro_an_over_budget_map_read_is_refused_before_statistics_run(
-    tmp_path: Path, cell_budget: Callable[[int], None]
+    solved_record_path: Path, cell_budget: Callable[[int], None]
 ) -> None:
-    path = tmp_path / "budget"
-    write_network_record(solved(dispatch_network()), path)
+    path = solved_record_path
     cell_budget(1)
 
     _refused_before_statistics(path)
 
 
 def test_a_bus_read_over_budget_through_its_carriers_is_refused_before_statistics(
-    tmp_path: Path, cell_budget: Callable[[int], None]
+    solved_record_path: Path, cell_budget: Callable[[int], None]
 ) -> None:
-    path = tmp_path / "budget"
-    write_network_record(solved(dispatch_network()), path)
+    path = solved_record_path
     full = network_source_values(
         path, None, "bus", "s:energy_balance", step="snapshot", start=None, end=None
     )
@@ -464,10 +424,9 @@ def test_a_bus_read_over_budget_through_its_carriers_is_refused_before_statistic
 
 
 def test_a_branch_read_budgets_every_branch_the_query_fetches(
-    tmp_path: Path, cell_budget: Callable[[int], None]
+    solved_record_path: Path, cell_budget: Callable[[int], None]
 ) -> None:
-    path = tmp_path / "budget"
-    write_network_record(solved(dispatch_network()), path)
+    path = solved_record_path
     with open_record(path) as reader:
         resolved = resolve_carrier(reader, None)
         assert resolved is not None

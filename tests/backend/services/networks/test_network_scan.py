@@ -41,6 +41,7 @@ from tests.support.networks import (
     age_partial,
     age_verdict,
     cutout_stub_nc,
+    record_verdict,
     staged,
     tiny,
     write_nc,
@@ -106,21 +107,17 @@ def open_reconcile_jobs(db: Session, project: Project) -> list[Job]:
 
 def seed_every_kind_of_work(db: Session, project: Project, root: Path) -> None:
     write_nc(root / "unsniffed.nc")
-    failed = write_nc(root / "failed.nc")
-    stat = failed.stat()
-    set_verdict(
+    write_nc(root / "failed.nc")
+    record_verdict(
         db,
         project,
+        root,
         "failed.nc",
-        NetworkSourceVerdict(
-            size=stat.st_size,
-            mtime_ns=stat.st_mtime_ns,
-            kind=VerdictKind.FAILED,
-            detail="disk full; it will be retried",
-            transient=True,
-            attempts=1,
-            retry_at=db_now(timedelta(seconds=-5)),
-        ),
+        kind=VerdictKind.FAILED,
+        detail="disk full; it will be retried",
+        transient=True,
+        attempts=1,
+        retry_at=db_now(timedelta(seconds=-5)),
     )
     add_network(project, rel="networks/orphan.record")
     staged(project, "up.nc")
@@ -257,20 +254,16 @@ def test_an_unsniffed_source_and_a_failed_one_before_retry_list_as_expected(
 ) -> None:
     db, project, root = env
     write_nc(root / "study.nc")
-    stat = (root / "study.nc").stat()
-    set_verdict(
+    record_verdict(
         db,
         project,
+        root,
         "study.nc",
-        NetworkSourceVerdict(
-            size=stat.st_size,
-            mtime_ns=stat.st_mtime_ns,
-            kind=VerdictKind.FAILED,
-            detail="disk full; it will be retried",
-            transient=True,
-            attempts=1,
-            retry_at=db_now(timedelta(seconds=300)),
-        ),
+        kind=VerdictKind.FAILED,
+        detail="disk full; it will be retried",
+        transient=True,
+        attempts=1,
+        retry_at=db_now(timedelta(seconds=300)),
     )
 
     early = scan(db, project, live=False)
@@ -285,17 +278,8 @@ def test_an_unsniffed_source_and_a_failed_one_before_retry_list_as_expected(
 def test_a_permanent_failure_lists_failed_with_its_detail(env) -> None:
     db, project, root = env
     write_nc(root / "study.nc")
-    stat = (root / "study.nc").stat()
-    set_verdict(
-        db,
-        project,
-        "study.nc",
-        NetworkSourceVerdict(
-            size=stat.st_size,
-            mtime_ns=stat.st_mtime_ns,
-            kind=VerdictKind.FAILED,
-            detail="unreadable",
-        ),
+    record_verdict(
+        db, project, root, "study.nc", kind=VerdictKind.FAILED, detail="unreadable"
     )
 
     listing = scan(db, project, live=False)
@@ -321,15 +305,7 @@ def test_a_second_source_for_a_claimed_record_fails(env) -> None:
 def test_a_not_network_verdict_hides_the_cutout_and_frees_the_record_path(env) -> None:
     db, project, root = env
     cutout_stub_nc(root / "foo.nc")
-    stat = (root / "foo.nc").stat()
-    set_verdict(
-        db,
-        project,
-        "foo.nc",
-        NetworkSourceVerdict(
-            size=stat.st_size, mtime_ns=stat.st_mtime_ns, kind=VerdictKind.NOT_NETWORK
-        ),
-    )
+    record_verdict(db, project, root, "foo.nc", kind=VerdictKind.NOT_NETWORK)
     tiny().export_to_hdf5(root / "foo.h5")
 
     entries = {e.path: e for e in scan(db, project, live=False).entries}

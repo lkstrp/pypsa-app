@@ -63,7 +63,19 @@ def composed(rel: str, model: str = "alpha", root: Path = FIXTURE_TREE) -> str:
     return general + ("\n" if general.endswith("\n") else "\n\n") + own
 
 
-def bind(deps: TurnDeps, tmp_path: Path, model: str) -> TurnDeps:
+def tree_copy(tmp_path: Path, name: str = "registry") -> Path:
+    """A writable copy of the fixture tree."""
+    root = tmp_path / name
+    shutil.copytree(FIXTURE_TREE, root)
+    return root
+
+
+def open_tree(deps: TurnDeps, root: Path, model: str | None = "alpha") -> TurnDeps:
+    deps.knowledge = Registry.open(root).knowledge(model)
+    return deps
+
+
+def bind(deps: TurnDeps, tmp_path: Path, model: str | None) -> TurnDeps:
     """`deps` bound to `model` of the fixture registry plus a second model `beta`
     that covers the topics `alpha` and `beta` and the wind carrier only."""
     root = tmp_path / "registry"
@@ -139,33 +151,22 @@ async def test_list_topics_returns_summary_rows(deps: TurnDeps) -> None:
     assert set(rows[0]) == {"id", "title", "question", "covered"}
 
 
+@pytest.mark.parametrize(
+    ("model", "covered"),
+    [
+        pytest.param("beta", [True, True], id="model-with-both-sections"),
+        pytest.param("alpha", [True, False], id="model-without-a-section"),
+        pytest.param(None, [False, False], id="general-tree-only"),
+    ],
+)
 async def test_list_topics_flags_the_topics_the_model_has_no_section_for(
-    deps: TurnDeps, tmp_path: Path
+    deps: TurnDeps, tmp_path: Path, model: str | None, covered: list[bool]
 ) -> None:
-    both = await knowledge_tools.list_topics(run_context(bind(deps, tmp_path, "beta")))
-    own = await knowledge_tools.list_topics(run_context(bind(deps, tmp_path, "alpha")))
+    rows = await knowledge_tools.list_topics(run_context(bind(deps, tmp_path, model)))
 
-    assert [(row["id"], row["covered"]) for row in both] == [
-        ("alpha", True),
-        ("beta", True),
-    ]
-    assert [(row["id"], row["covered"]) for row in own] == [
-        ("alpha", True),
-        ("beta", False),
-    ]
-
-
-async def test_list_topics_without_a_model_lists_the_general_tree(
-    deps: TurnDeps,
-) -> None:
-    deps.knowledge = fixture_knowledge(None)
-
-    rows = await knowledge_tools.list_topics(run_context(deps))
-
-    assert [(row["id"], row["covered"]) for row in rows] == [
-        ("alpha", False),
-        ("beta", False),
-    ]
+    assert [(row["id"], row["covered"]) for row in rows] == list(
+        zip(["alpha", "beta"], covered, strict=True)
+    )
 
 
 GENERAL_ALPHA = FIXTURE_TREE / "general" / "topics" / "alpha.md"
@@ -258,34 +259,22 @@ deliverables:
 """
 
 
-def with_answer(deps: TurnDeps, tmp_path: Path) -> TurnDeps:
-    root = tmp_path / "registry"
-    shutil.copytree(FIXTURE_TREE, root)
+@pytest.fixture
+def answered(deps: TurnDeps, tmp_path: Path) -> TurnDeps:
+    """`deps` bound to a tree whose topic `beta` has answer blocks."""
+    root = tree_copy(tmp_path)
     path = root / "general" / "topics" / "beta.md"
     path.write_text(path.read_text().replace("when_to_use:", f"{ANSWER}when_to_use:"))
-    deps.knowledge = Registry.open(root).knowledge("alpha")
-    return deps
+    return open_tree(deps, root)
 
 
-async def test_topic_card_text_leaves_out_what_comes_as_data(
-    deps: TurnDeps, tmp_path: Path
+async def test_topic_card_turns_what_an_answer_consists_of_into_data(
+    answered: TurnDeps,
 ) -> None:
-    card = await knowledge_tools.get_topic_card(
-        run_context(with_answer(deps, tmp_path)), "beta"
-    )
+    card = await knowledge_tools.get_topic_card(run_context(answered), "beta")
 
+    # the text leaves out what comes as data beside it
     assert card["card"] == (FIXTURE_TREE / "general" / "topics" / "beta.md").read_text()
-    assert len(card["asks"]) == 5
-    assert len(card["deliverables"]) == 2
-
-
-async def test_topic_card_turns_user_inputs_into_question_drafts(
-    deps: TurnDeps, tmp_path: Path
-) -> None:
-    card = await knowledge_tools.get_topic_card(
-        run_context(with_answer(deps, tmp_path)), "beta"
-    )
-
     assert card["asks"] == [
         {
             "kind": "number",
@@ -334,15 +323,7 @@ async def test_topic_card_turns_user_inputs_into_question_drafts(
     adapter: TypeAdapter[QuestionDraft] = TypeAdapter(QuestionDraft)
     for ask in card["asks"]:
         _check_draft(adapter.validate_python(ask))
-
-
-async def test_topic_card_gives_a_file_deliverable_as_a_chart_definition_or_a_table(
-    deps: TurnDeps, tmp_path: Path
-) -> None:
-    card = await knowledge_tools.get_topic_card(
-        run_context(with_answer(deps, tmp_path)), "beta"
-    )
-
+    # a file deliverable is a chart definition (figure) or a table
     assert card["deliverables"] == [
         {
             "id": "verdict",
@@ -449,8 +430,7 @@ async def test_find_runs_lists_each_config_with_its_runs(deps: TurnDeps) -> None
 async def test_find_runs_ranks_by_the_quantities_a_topic_needs(
     deps: TurnDeps, tmp_path: Path
 ) -> None:
-    root = tmp_path / "registry"
-    shutil.copytree(FIXTURE_TREE, root)
+    root = tree_copy(tmp_path)
     topic = root / "general" / "topics" / "alpha.md"
     topic.write_text(
         topic.read_text().replace(
@@ -459,7 +439,7 @@ async def test_find_runs_ranks_by_the_quantities_a_topic_needs(
     )
     variant = root / "models" / "alpha" / "configs" / "alpha-variant.yaml"
     variant.write_text(variant.read_text() + "provides: [system-cost, wind-share]\n")
-    deps.knowledge = Registry.open(root).knowledge("alpha")
+    open_tree(deps, root)
 
     rows = await knowledge_tools.find_runs(run_context(deps), "alpha")
 
@@ -472,8 +452,7 @@ async def test_find_runs_ranks_by_the_quantities_a_topic_needs(
 async def test_find_runs_sees_the_files_a_project_holds_and_a_stale_ref(
     deps: TurnDeps, tmp_path: Path
 ) -> None:
-    root = tmp_path / "registry"
-    shutil.copytree(FIXTURE_TREE, root)
+    root = tree_copy(tmp_path)
     run = root / "models" / "alpha" / "runs" / "alpha-base.yaml"
     run.write_text(
         run.read_text().replace(
@@ -481,7 +460,7 @@ async def test_find_runs_sees_the_files_a_project_holds_and_a_stale_ref(
             "workflow_ref: 0123456789abcdef0123456789abcdef01234567",
         )
     )
-    deps.knowledge = Registry.open(root).knowledge("alpha")
+    open_tree(deps, root)
     workdir = tmp_path / "project"
     solved = workdir / "results" / "alpha-base" / "networks" / "solved_2030.nc"
     solved.parent.mkdir(parents=True)
@@ -511,53 +490,37 @@ def _registered(data_dir: Path, content: bytes) -> Path:
     return root
 
 
-async def test_find_runs_points_at_the_shared_folder_when_the_project_has_no_files(
-    deps: TurnDeps, tmp_path: Path
+@pytest.mark.parametrize(
+    ("shared", "held", "mode", "files_in"),
+    [
+        pytest.param(b"abc", None, "local", "instance", id="shared-folder"),
+        pytest.param(b"abc", b"abc", "local", "project", id="project-wins"),
+        pytest.param(b"ab", None, "local", None, id="shared-file-of-another-size"),
+        pytest.param(b"abc", None, "server", None, id="server-mode-never-sees-it"),
+    ],
+)
+async def test_find_runs_says_where_the_solved_files_are(
+    deps: TurnDeps,
+    tmp_path: Path,
+    shared: bytes,
+    held: bytes | None,
+    mode: str,
+    files_in: str | None,
 ) -> None:
-    _registered(tmp_path / "data", b"abc")
+    _registered(tmp_path / "data", shared)
+    settings_override(mode=mode, app={"data_dir": str(tmp_path / "data")})
+    if held is not None:
+        workdir = tmp_path / "project"
+        solved = workdir / "results" / "alpha-base" / "networks" / "solved_2030.nc"
+        solved.parent.mkdir(parents=True)
+        solved.write_bytes(held)
+        deps.project = ProjectDirInfo(
+            project_id=deps.project.project_id, workdir=str(workdir)
+        )
 
     rows = await knowledge_tools.find_runs(run_context(deps))
 
-    assert rows[0]["runs"][0]["files_in"] == "instance"
-
-
-async def test_find_runs_prefers_the_files_the_project_holds(
-    deps: TurnDeps, tmp_path: Path
-) -> None:
-    _registered(tmp_path / "data", b"abc")
-    workdir = tmp_path / "project"
-    solved = workdir / "results" / "alpha-base" / "networks" / "solved_2030.nc"
-    solved.parent.mkdir(parents=True)
-    solved.write_bytes(b"abc")
-    deps.project = ProjectDirInfo(
-        project_id=deps.project.project_id, workdir=str(workdir)
-    )
-
-    rows = await knowledge_tools.find_runs(run_context(deps))
-
-    assert rows[0]["runs"][0]["files_in"] == "project"
-
-
-async def test_find_runs_passes_over_a_shared_file_of_another_size(
-    deps: TurnDeps, tmp_path: Path
-) -> None:
-    _registered(tmp_path / "data", b"ab")
-
-    rows = await knowledge_tools.find_runs(run_context(deps))
-
-    assert rows[0]["runs"][0]["files_in"] is None
-
-
-async def test_find_runs_leaves_the_shared_folder_to_local_mode(
-    deps: TurnDeps, tmp_path: Path
-) -> None:
-    # A server-mode sandbox does not see the instance's data dir.
-    _registered(tmp_path / "data", b"abc")
-    settings_override(mode="server", app={"data_dir": str(tmp_path / "data")})
-
-    rows = await knowledge_tools.find_runs(run_context(deps))
-
-    assert rows[0]["runs"][0]["files_in"] is None
+    assert rows[0]["runs"][0]["files_in"] == files_in
 
 
 # --- carriers ---------------------------------------------------------------
@@ -621,14 +584,18 @@ async def test_carrier_without_a_section_returns_the_concept_and_a_note(
     assert card["note"].startswith("beta has no section for this card")
 
 
-async def test_carrier_unknown_slug_is_retryable(deps: TurnDeps) -> None:
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(("solar",), id="unknown-slug"),
+        pytest.param(("wind", "demand"), id="wrong-book"),
+    ],
+)
+async def test_a_carrier_miss_is_retryable(
+    deps: TurnDeps, args: tuple[str, ...]
+) -> None:
     with pytest.raises(ModelRetry, match="call list_carriers"):
-        await knowledge_tools.get_carrier(run_context(deps), "solar")
-
-
-async def test_carrier_in_the_wrong_book_is_a_miss(deps: TurnDeps) -> None:
-    with pytest.raises(ModelRetry, match="call list_carriers"):
-        await knowledge_tools.get_carrier(run_context(deps), "wind", "demand")
+        await knowledge_tools.get_carrier(run_context(deps), *args)
 
 
 # --- methods ----------------------------------------------------------------
@@ -643,10 +610,9 @@ async def test_method_returns_the_file_text(deps: TurnDeps) -> None:
 async def test_method_with_a_program_says_what_it_reads_and_writes(
     deps: TurnDeps, tmp_path: Path
 ) -> None:
-    root = tmp_path / "registry"
-    shutil.copytree(FIXTURE_TREE, root)
+    root = tree_copy(tmp_path)
     add_method_script(root)
-    deps.knowledge = Registry.open(root).knowledge("alpha")
+    open_tree(deps, root)
 
     method = await knowledge_tools.get_method(run_context(deps), "flat")
 
@@ -719,21 +685,19 @@ fleet_evidence: {plants: 10}
 """
 
 
-def _graded(deps: TurnDeps, tmp_path: Path) -> TurnDeps:
-    root = tmp_path / "knowledge"
-    shutil.copytree(FIXTURE_TREE, root)
+@pytest.fixture
+def graded(deps: TurnDeps, tmp_path: Path) -> TurnDeps:
+    root = tree_copy(tmp_path, "knowledge")
     card = root / "models" / "alpha" / "data_quality" / "countries" / "DE.yaml"
     card.write_text(_GRADED_DE)
-    deps.knowledge = Registry.open(root).knowledge("alpha")
+    open_tree(deps, root)
     return deps
 
 
 async def test_data_quality_lists_family_grades_and_the_absent_datasets(
-    deps: TurnDeps, tmp_path: Path
+    graded: TurnDeps,
 ) -> None:
-    card = await knowledge_tools.get_data_quality(
-        run_context(_graded(deps, tmp_path)), "DE"
-    )
+    card = await knowledge_tools.get_data_quality(run_context(graded), "DE")
 
     assert card == {
         "country": "DE",
@@ -750,11 +714,9 @@ async def test_data_quality_lists_family_grades_and_the_absent_datasets(
     }
 
 
-async def test_data_quality_drills_down_into_one_family(
-    deps: TurnDeps, tmp_path: Path
-) -> None:
+async def test_data_quality_drills_down_into_one_family(graded: TurnDeps) -> None:
     card = await knowledge_tools.get_data_quality(
-        run_context(_graded(deps, tmp_path)), "DE", "demand-balances"
+        run_context(graded), "DE", "demand-balances"
     )
 
     assert card == {
@@ -769,13 +731,9 @@ async def test_data_quality_drills_down_into_one_family(
     }
 
 
-async def test_data_quality_unknown_family_names_the_families(
-    deps: TurnDeps, tmp_path: Path
-) -> None:
+async def test_data_quality_unknown_family_names_the_families(graded: TurnDeps) -> None:
     with pytest.raises(ModelRetry, match="demand-balances, gas-h2-co2"):
-        await knowledge_tools.get_data_quality(
-            run_context(_graded(deps, tmp_path)), "DE", "grid"
-        )
+        await knowledge_tools.get_data_quality(run_context(graded), "DE", "grid")
 
 
 @pytest.mark.parametrize("code", ["deu", "d", "", "Germany"])
@@ -803,24 +761,32 @@ async def test_get_quantity_returns_the_quantity_and_the_models_recipe(
     assert "note" not in found
 
 
-async def test_get_quantity_notes_a_quantity_the_model_has_no_recipe_for(
-    deps: TurnDeps,
+@pytest.mark.parametrize(
+    ("model", "quantity", "note"),
+    [
+        pytest.param(
+            "alpha",
+            "wind-share",
+            "alpha has no recipe for this quantity.",
+            id="model-without-a-recipe",
+        ),
+        pytest.param(
+            None,
+            "system-cost",
+            "No model is bound, so there is no recipe.",
+            id="no-model",
+        ),
+    ],
+)
+async def test_get_quantity_without_a_recipe_gives_the_quantity_and_a_note(
+    deps: TurnDeps, model: str | None, quantity: str, note: str
 ) -> None:
-    found = await knowledge_tools.get_quantity(run_context(deps), "wind-share")
+    deps.knowledge = fixture_knowledge(model)
+
+    found = await knowledge_tools.get_quantity(run_context(deps), quantity)
 
     assert found["recipe"] is None
-    assert found["note"] == "alpha has no recipe for this quantity."
-
-
-async def test_get_quantity_without_a_model_gives_the_quantity_only(
-    deps: TurnDeps,
-) -> None:
-    deps.knowledge = fixture_knowledge(None)
-
-    found = await knowledge_tools.get_quantity(run_context(deps), "system-cost")
-
-    assert found["recipe"] is None
-    assert found["note"] == "No model is bound, so there is no recipe."
+    assert found["note"] == note
 
 
 async def test_get_quantity_unknown_id_is_retryable(deps: TurnDeps) -> None:
@@ -834,15 +800,14 @@ async def test_get_quantity_unknown_id_is_retryable(deps: TurnDeps) -> None:
 async def test_get_input_figures_returns_the_models_files(
     deps: TurnDeps, tmp_path: Path
 ) -> None:
-    root = tmp_path / "knowledge"
-    shutil.copytree(FIXTURE_TREE, root)
+    root = tree_copy(tmp_path, "knowledge")
     (root / "models" / "alpha" / "inputs" / "grids.yaml").write_text(
         "id: grids\ntitle: Grids\nfiles:\n"
         "  - path: resources/{run}/base.csv\n    source: grid\n"
         "    shows: The grid\n    question: Where?\n"
         "    query: {variable: s_nom}\n"
     )
-    deps.knowledge = Registry.open(root).knowledge("alpha")
+    open_tree(deps, root)
 
     rows = await knowledge_tools.get_input_figures(run_context(deps))
 
@@ -916,8 +881,7 @@ def test_card_index_marks_the_cards_the_model_does_not_cover(
 
 
 def test_card_index_points_a_pointer_card_at_its_target(tmp_path: Path) -> None:
-    root = tmp_path / "knowledge"
-    shutil.copytree(FIXTURE_TREE, root)
+    root = tree_copy(tmp_path, "knowledge")
     hydro = root / "models/alpha/carriers/generation_conversion/hydro.md"
     hydro.write_text("---\npart_of: wind\n---\n")
 
@@ -946,13 +910,19 @@ def test_card_index_without_a_model_is_the_general_tree() -> None:
     assert "[no " not in text
 
 
-def test_trigger_cuts_at_the_first_sentence_end() -> None:
-    assert knowledge_tools._trigger("First one.  Second\n one.") == "First one."
-
-
-def test_trigger_keeps_an_abbreviation_inside_the_sentence() -> None:
-    text = "Scales demand, e.g. the heat load. Then more."
-    assert knowledge_tools._trigger(text) == "Scales demand, e.g. the heat load."
+@pytest.mark.parametrize(
+    ("text", "trigger"),
+    [
+        pytest.param("First one.  Second\n one.", "First one.", id="first-sentence"),
+        pytest.param(
+            "Scales demand, e.g. the heat load. Then more.",
+            "Scales demand, e.g. the heat load.",
+            id="abbreviation-stays-inside",
+        ),
+    ],
+)
+def test_trigger_cuts_at_the_first_sentence_end(text: str, trigger: str) -> None:
+    assert knowledge_tools._trigger(text) == trigger
 
 
 def test_trigger_caps_an_overlong_sentence_at_a_word_boundary() -> None:
@@ -971,10 +941,9 @@ def test_index_instructions_absent_without_a_handle() -> None:
 async def test_index_drops_with_a_warning_on_a_malformed_card(
     deps: TurnDeps, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    root = tmp_path / "knowledge"
-    shutil.copytree(FIXTURE_TREE, root)
+    root = tree_copy(tmp_path, "knowledge")
     (root / "general" / "topics" / "broken.md").write_text("---\nid: broken\n---\n")
-    deps.knowledge = Registry.open(root).knowledge("alpha")
+    open_tree(deps, root)
 
     assert knowledge_tools.index_instructions(run_context(deps)) is None
     assert "card index" in caplog.text
