@@ -341,51 +341,57 @@ def _host(
     return VmHost(vm_settings(**overrides), VmCap(max_vms, 0.0))
 
 
-async def test_start_names_kvm_when_the_device_is_missing(
+@pytest.mark.parametrize(
+    ("message", "match"),
+    [
+        pytest.param(
+            "KVM device /dev/kvm is missing or not accessible",
+            "KVM device",
+            id="kvm-missing",
+        ),
+        pytest.param(
+            "kernel 5.4 is older than 5.6", r"kernel 5\.4", id="kernel-too-old"
+        ),
+    ],
+)
+async def test_start_names_the_failing_host_check(
     monkeypatch: pytest.MonkeyPatch,
     fake_sdk: FakeSandboxSDK,
     vm_settings: Callable[..., VmSettings],
+    message: str,
+    match: str,
 ) -> None:
     def refuse() -> None:
-        msg = "KVM device /dev/kvm is missing or not accessible"
-        raise VmHostError(msg)
+        raise VmHostError(message)
 
     monkeypatch.setattr(host, "check_vm_host", refuse)
 
-    with pytest.raises(VmHostError, match="KVM device"):
+    with pytest.raises(VmHostError, match=match):
         await _host(vm_settings).start()
     assert fake_sdk.create_calls == []
 
 
-async def test_start_names_the_kernel_when_it_is_too_old(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("overrides", "error", "match"),
+    [
+        pytest.param(
+            {"pixi_dir": None, "image": None},
+            VmHostError,
+            "VM_PIXI_DIR is required",
+            id="pixi-checked-before-the-image",
+        ),
+        pytest.param({"image": None}, VmImageError, "VM_IMAGE is required", id="image"),
+    ],
+)
+async def test_start_refuses_a_missing_setting(
     fake_sdk: FakeSandboxSDK,
     vm_settings: Callable[..., VmSettings],
+    overrides: dict[str, None],
+    error: type[Exception],
+    match: str,
 ) -> None:
-    def refuse() -> None:
-        msg = "kernel 5.4 is older than 5.6"
-        raise VmHostError(msg)
-
-    monkeypatch.setattr(host, "check_vm_host", refuse)
-
-    with pytest.raises(VmHostError, match=r"kernel 5\.4"):
-        await _host(vm_settings).start()
-    assert fake_sdk.create_calls == []
-
-
-async def test_start_checks_pixi_before_the_image(
-    fake_sdk: FakeSandboxSDK, vm_settings: Callable[..., VmSettings]
-) -> None:
-    with pytest.raises(VmHostError, match="VM_PIXI_DIR is required"):
-        await _host(vm_settings, pixi_dir=None, image=None).start()
-    assert fake_sdk.create_calls == []
-
-
-async def test_start_refuses_a_missing_image(
-    fake_sdk: FakeSandboxSDK, vm_settings: Callable[..., VmSettings]
-) -> None:
-    with pytest.raises(VmImageError, match="VM_IMAGE is required"):
-        await _host(vm_settings, image=None).start()
+    with pytest.raises(error, match=match):
+        await _host(vm_settings, **overrides).start()
     assert fake_sdk.create_calls == []
 
 
@@ -448,21 +454,20 @@ async def test_start_reads_a_registry_digest_after_the_probe(
     assert fake_image.get_calls == [BOOT_REF]
 
 
-async def test_start_names_the_ref_when_the_probe_create_fails(
-    fake_sdk: FakeSandboxSDK, vm_settings: Callable[..., VmSettings]
+@pytest.mark.parametrize(
+    ("attr", "error"),
+    [
+        pytest.param("create_error", MicrosandboxError, id="create"),
+        pytest.param("exec_error", MicrosandboxError("boom"), id="exec"),
+    ],
+)
+async def test_start_names_the_ref_when_the_probe_fails(
+    fake_sdk: FakeSandboxSDK,
+    vm_settings: Callable[..., VmSettings],
+    attr: str,
+    error: object,
 ) -> None:
-    fake_sdk.create_error = MicrosandboxError
-
-    with pytest.raises(
-        VmImageError, match=f"guest image {BOOT_REF} could not be booted"
-    ):
-        await _host(vm_settings).start()
-
-
-async def test_start_names_the_ref_when_the_probe_exec_fails(
-    fake_sdk: FakeSandboxSDK, vm_settings: Callable[..., VmSettings]
-) -> None:
-    fake_sdk.exec_error = MicrosandboxError("boom")
+    setattr(fake_sdk, attr, error)
 
     with pytest.raises(
         VmImageError, match=f"guest image {BOOT_REF} could not be booted"

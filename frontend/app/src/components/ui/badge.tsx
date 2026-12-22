@@ -7,7 +7,7 @@ import { badgeVariants } from "@/components/ui/badge-variants"
 
 function Badge({
   className,
-  variant = "default",
+  variant = "secondary",
   size = "default",
   render,
   ...props

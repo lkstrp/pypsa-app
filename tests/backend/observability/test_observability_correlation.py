@@ -71,24 +71,14 @@ def test_a_valid_incoming_request_id_is_echoed_back_unchanged() -> None:
     assert response.headers[REQUEST_ID_HEADER] == "my-trace-id-123"
 
 
-def test_an_oversized_incoming_request_id_is_replaced() -> None:
-    oversized = "x" * 129
-    response = TestClient(build()).get(
-        "/health", headers={REQUEST_ID_HEADER: oversized}
-    )
+@pytest.mark.parametrize(
+    "bad", ["x" * 129, "\x01bad"], ids=["oversized", "non-printable"]
+)
+def test_an_invalid_incoming_request_id_is_replaced(bad: str) -> None:
+    response = TestClient(build()).get("/health", headers={REQUEST_ID_HEADER: bad})
 
     request_id = response.headers[REQUEST_ID_HEADER]
-    assert request_id != oversized
-    assert len(request_id) == 32
-
-
-def test_a_non_printable_incoming_request_id_is_replaced() -> None:
-    response = TestClient(build()).get(
-        "/health", headers={REQUEST_ID_HEADER: "\x01bad"}
-    )
-
-    request_id = response.headers[REQUEST_ID_HEADER]
-    assert request_id != "\x01bad"
+    assert request_id != bad
     assert len(request_id) == 32
 
 

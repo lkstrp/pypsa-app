@@ -1,14 +1,7 @@
 /** The geometry layer type: a vector input file as choropleth polygons, points or lines. */
 import { z } from "zod"
 import type { Bounds, GeoJsonGeometry, SceneShape } from "@/components/map"
-import {
-  MARK_STROKE_PX,
-  geoScale,
-  lineWidths,
-  type Feature,
-  type GeometryPayload,
-  type Rgb,
-} from "@/lib/chart-style"
+import { geoScale, lineWidths, type Feature, type GeometryPayload } from "@/lib/chart-style"
 import { TOTAL, categoriesOf, categoryKey, encodeGeometry, pointSizing } from "@/lib/geo-core"
 import { chartPalette, type ChartPalette } from "@/lib/chart-style"
 import { parseColor } from "@/lib/registry/colour"
@@ -20,11 +13,7 @@ import { emptyScene, geoWindow, hoverValue, legendScale } from "./geo-parts"
 import type { LayerLegend, LegendItem } from "./presentation"
 import { fileSource } from "./source"
 
-const POLYGON_OPACITY = 0.75
 const POINT_RADIUS_PX = 4
-const POINT_MAX_RADIUS_PX = 16
-const CHOROPLETH_BORDER_PX = 0.5
-const WHITE: Rgb = [255, 255, 255]
 
 const filters = z.record(
   z.string(),
@@ -92,7 +81,7 @@ function buildGeometry(
   let defaultOpacity = 1
 
   if (data.geometry === "polygon") {
-    defaultOpacity = POLYGON_OPACITY
+    defaultOpacity = palette.style.map.polygonOpacity
     if (scaleSpec) {
       const scale = geoScale(scaleSpec)
       const colorOf = scale.colorOf
@@ -101,26 +90,26 @@ function buildGeometry(
         return color === null ? null : parseColor(color)
       }
       legendItems = legendScale(scale, unit)
-      const border = parseColor(palette.theme.landBorder)
+      const border = parseColor(palette.style.colors.landBorder)
       shapeOf = (_, value) => ({
         fill: fillOf(value),
         stroke: border,
-        widthPx: CHOROPLETH_BORDER_PX,
+        widthPx: palette.style.map.choroplethBorderPx,
         radiusPx: 0,
       })
     } else {
-      const ink = parseColor(palette.theme.ink)
+      const ink = parseColor(palette.style.colors.ink)
       shapeOf = () => ({
         fill: null,
         stroke: ink,
-        widthPx: MARK_STROKE_PX,
+        widthPx: palette.style.map.strokePx,
         radiusPx: 0,
       })
     }
   } else if (data.geometry === "point") {
     const sizing = pointSizing(values, {
       hasValue: Boolean(data.value),
-      maxRadiusPx: POINT_MAX_RADIUS_PX,
+      maxRadiusPx: palette.style.map.pointMaxRadiusPx,
       fallbackRadiusPx: POINT_RADIUS_PX,
     })
     if (data.category) {
@@ -128,7 +117,7 @@ function buildGeometry(
     }
     shapeOf = (feature, value) => ({
       fill: parseColor(palette.colorFor(categoryOf(feature) ?? TOTAL, dimension)),
-      stroke: WHITE,
+      stroke: palette.style.map.outline,
       widthPx: 1,
       radiusPx: sizing.radiusOf(value),
     })

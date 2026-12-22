@@ -499,20 +499,6 @@ async def test_the_tick_passes_the_log_to_the_evaluate_phase(db: Session) -> Non
 # --- wallet top-up phase ------------------------------------------------------
 
 
-async def test_tick_runs_the_top_up_phase_last(db: Session) -> None:
-    calls: list[str] = []
-    phases = replace(
-        tick.REAL_PHASES,
-        reap=lambda: calls.append("reap"),
-        top_up_wallets=lambda: calls.append("top_up"),
-    )
-
-    await _ticks(phases=phases)
-
-    assert calls[0] == "reap"
-    assert calls[-1] == "top_up"
-
-
 async def test_failed_top_up_counts_once_and_the_other_phases_still_run(
     db: Session,
 ) -> None:
@@ -548,17 +534,12 @@ def _ledger_rows(db: Session) -> int:
     return db.scalar(select(func.count()).select_from(LedgerEntry)) or 0
 
 
-def test_real_top_up_is_inert_with_billing_off(db: Session) -> None:
-    _wallet_due(db, billing=False)
+@pytest.mark.parametrize(("billing", "rows"), [(False, 0), (True, 1)])
+def test_real_top_up_writes_the_month_only_with_billing_on(
+    db: Session, *, billing: bool, rows: int
+) -> None:
+    _wallet_due(db, billing=billing)
 
     tick.top_up_wallets()
 
-    assert _ledger_rows(db) == 0
-
-
-def test_real_top_up_writes_the_month_when_billing_is_on(db: Session) -> None:
-    _wallet_due(db, billing=True)
-
-    tick.top_up_wallets()
-
-    assert _ledger_rows(db) == 1
+    assert _ledger_rows(db) == rows

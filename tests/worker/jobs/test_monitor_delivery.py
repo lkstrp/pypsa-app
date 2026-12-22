@@ -146,21 +146,25 @@ async def test_two_fired_monitors_make_one_event_one_reply_and_one_turn_job(
     session, run_a, run_b, monitor_a, monitor_b = _settled_pair(db)
 
     await evaluate_monitors(MemorySessionLog())
+    assert len(monitors_module.active_monitors(db, [session.id])[session.id]) == 2
     assert drain_jobs(kinds=("delivery",)) == 1
 
     event, reply = session_rows(db, session)
     assert (event.role, reply.role, reply.status) == ("event", "assistant", "queued")
-    parts = event.parts["parts"]
-    assert [p["type"] for p in parts] == ["text", "run-ref", "run-ref"]
-    assert {p["run_id"] for p in parts[1:]} == {str(run_a.id), str(run_b.id)}
-    text = _event_text(event)
-    assert str(run_a.id) in text
-    assert str(run_b.id) in text
-    assert len(turns) == 1
-    assert turns[0].message_id == reply.id
     for monitor in (monitor_a, monitor_b):
         db.refresh(monitor)
         assert monitor.delivered_message_id == event.id
+    notes = [outcomes_module.outcome_text(db, m) for m in (monitor_a, monitor_b)]
+    assert event.parts["parts"] == [
+        {"type": "text", "text": "\n\n".join(notes)},
+        {"type": "run-ref", "run_id": str(run_a.id), "name": monitor_a.name},
+        {"type": "run-ref", "run_id": str(run_b.id), "name": monitor_b.name},
+    ]
+    assert str(run_a.id) in _event_text(event)
+    assert str(run_b.id) in _event_text(event)
+    assert len(turns) == 1
+    assert turns[0].message_id == reply.id
+    assert monitors_module.active_monitors(db, [session.id]) == {}
     assert queue.open_job(db, "delivery", session.id) is None
     assert turn_jobs(db) == 1
 
@@ -460,38 +464,6 @@ async def test_an_unexpected_failure_rolls_back_and_leaves_the_job_open(
     db.refresh(monitor_a)
     assert monitor_a.delivered_message_id is None
     assert queue.open_job(db, "delivery", session.id) is not None
-
-
-async def test_a_delivered_monitor_leaves_the_active_list(
-    app: FastAPI, db: Session
-) -> None:
-    session, _, _, _, _ = _settled_pair(db)
-    await evaluate_monitors(MemorySessionLog())
-    assert len(monitors_module.active_monitors(db, [session.id])[session.id]) == 2
-
-    drain_jobs(kinds=("delivery",))
-
-    assert monitors_module.active_monitors(db, [session.id]) == {}
-
-
-async def test_a_plain_delivery_notes_every_pending_wake_in_order(
-    app: FastAPI, db: Session
-) -> None:
-    session, run_a, run_b, monitor_a, monitor_b = _settled_pair(db)
-    await evaluate_monitors(MemorySessionLog())
-
-    event_id, _reply_id = resume_module.deliver(session.id).ids
-
-    event = db.get(AgentMessage, event_id)
-    assert event is not None
-    db.refresh(monitor_a)
-    db.refresh(monitor_b)
-    notes = [outcomes_module.outcome_text(db, m) for m in (monitor_a, monitor_b)]
-    assert event.parts["parts"] == [
-        {"type": "text", "text": "\n\n".join(notes)},
-        {"type": "run-ref", "run_id": str(run_a.id), "name": monitor_a.name},
-        {"type": "run-ref", "run_id": str(run_b.id), "name": monitor_b.name},
-    ]
 
 
 async def test_a_delivery_skips_a_wake_another_writer_stamped_after_its_read(

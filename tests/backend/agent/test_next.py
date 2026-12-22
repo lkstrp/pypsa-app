@@ -284,17 +284,17 @@ async def test_the_b_step_instructions_carry_the_handover(world: World) -> None:
     )
 
 
-async def test_an_empty_handover_renders_nothing(world: World) -> None:
-    await world.run(world.turn())
-
-    first = PROBE.requests[0][0]
-    assert isinstance(first, ModelRequest)
-    assert first.instructions is not None
-    assert "You were handed this" not in first.instructions
-
-
-async def test_a_handover_of_only_null_fields_renders_nothing(world: World) -> None:
-    await world.run(world.turn(received={"topic": None}))
+@pytest.mark.parametrize(
+    "turn_fields",
+    [
+        pytest.param({}, id="empty"),
+        pytest.param({"received": {"topic": None}}, id="only-null-fields"),
+    ],
+)
+async def test_a_handover_without_fields_renders_nothing(
+    world: World, turn_fields: dict[str, Any]
+) -> None:
+    await world.run(world.turn(**turn_fields))
 
     first = PROBE.requests[0][0]
     assert isinstance(first, ModelRequest)

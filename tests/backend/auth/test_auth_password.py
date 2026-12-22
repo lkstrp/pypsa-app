@@ -1,5 +1,7 @@
 """Tests for argon2id password hashing."""
 
+import pytest
+
 from pypsa_app.backend.auth.password import (
     hash_password,
     verify_password,
@@ -21,14 +23,16 @@ def test_hash_is_salted_so_two_hashes_of_one_password_differ() -> None:
     assert hash_password("same-password") != hash_password("same-password")
 
 
-def test_verify_roundtrip_accepts_the_right_password() -> None:
+@pytest.mark.parametrize(
+    ("attempt", "accepted"),
+    [("s3cret-password", True), ("wrong-password", False)],
+    ids=["right", "wrong"],
+)
+def test_verify_accepts_only_the_right_password(
+    *, attempt: str, accepted: bool
+) -> None:
     digest = hash_password("s3cret-password")
-    assert verify_password("s3cret-password", digest) is True
-
-
-def test_verify_rejects_the_wrong_password() -> None:
-    digest = hash_password("s3cret-password")
-    assert verify_password("wrong-password", digest) is False
+    assert verify_password(attempt, digest) is accepted
 
 
 def test_verify_returns_false_on_a_malformed_hash_and_never_raises() -> None:

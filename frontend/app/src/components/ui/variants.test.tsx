@@ -1,16 +1,29 @@
 /** The new variants of Card, Tabs, InputGroup and Item keep each component working. */
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import { Badge } from "./badge"
 import { Avatar, AvatarFallback } from "./avatar"
 import { Card, CardContent } from "./card"
 import { InputGroup, InputGroupTextarea } from "./input-group"
-import { EmptyMedia } from "./empty"
+import { Empty, EmptyMedia, EmptyTitle } from "./empty"
 import { Item } from "./item"
 import { Skeleton } from "./skeleton"
+import { Surface } from "./surface"
+import { Swatch } from "./swatch"
 import { Tabs, TabsList, TabsTrigger } from "./tabs"
 
 describe("variants", () => {
+  it("renders a Badge with no variant as the secondary badge", () => {
+    render(
+      <>
+        <Badge>plain</Badge>
+        <Badge variant="secondary">secondary</Badge>
+      </>,
+    )
+    expect(screen.getByText("plain").className).toBe(screen.getByText("secondary").className)
+  })
+
   it("renders card content in the pop variant", () => {
     render(
       <Card variant="pop">
@@ -101,5 +114,41 @@ describe("variants", () => {
     )
     expect(screen.getByTestId("glyph")).toBeInTheDocument()
     expect(screen.getByTestId("glyph").parentElement).toHaveAttribute("data-variant", "round")
+  })
+
+  it.each(["float", "float-pill", "hit"] as const)(
+    "renders content in the %s surface",
+    (variant) => {
+      render(<Surface variant={variant}>content</Surface>)
+      expect(screen.getByText("content")).toBeVisible()
+      expect(screen.getByText("content")).toHaveAttribute("data-variant", variant)
+    },
+  )
+
+  it("renders a button as a hit row that can be clicked", async () => {
+    const onClick = vi.fn()
+    render(
+      <Surface variant="hit" render={<button type="button" />} onClick={onClick}>
+        Bus 1
+      </Surface>,
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Bus 1" }))
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
+  it("renders an empty state inside the float surface", () => {
+    render(
+      <Surface variant="float" render={<Empty variant="float" />}>
+        <EmptyTitle>No layers yet</EmptyTitle>
+      </Surface>,
+    )
+    expect(screen.getByText("No layers yet")).toBeVisible()
+  })
+
+  it("renders the ramp swatch with its gradient", () => {
+    render(<Swatch variant="ramp" color="linear-gradient(red, blue)" data-testid="ramp" />)
+    expect(screen.getByTestId("ramp").style.getPropertyValue("--ramp")).toBe(
+      "linear-gradient(red, blue)",
+    )
   })
 })

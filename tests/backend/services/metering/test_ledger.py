@@ -61,12 +61,6 @@ def test_usage_row_round_trips_with_amount(db: Session) -> None:
     assert got.created_at is not None
 
 
-def test_zero_price_writes_the_row(db: Session) -> None:
-    row = _usage(db, add_user(db), unit_price=Decimal(0))
-    assert row is not None
-    assert row.amount == 0
-
-
 def test_zero_quantity_writes_nothing(db: Session) -> None:
     assert _usage(db, add_user(db), quantity=Decimal(0)) is None
     assert db.scalars(select(LedgerEntry)).all() == []

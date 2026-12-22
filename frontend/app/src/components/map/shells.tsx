@@ -7,20 +7,22 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Surface } from "@/components/ui/surface"
 import { cn } from "@/lib/utils"
 import { useBasemap } from "./basemap"
 import { BasemapItems } from "./BasemapItems"
 
 export function PaletteShell({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div
+    <Surface
+      variant="float-pill"
       className={cn(
-        "absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-border bg-popover p-1 text-popover-foreground shadow-sm ring-1 ring-foreground/10 @max-3xl:bottom-9",
+        "absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-0.5 @max-3xl:bottom-9",
         className,
       )}
     >
       {children}
-    </div>
+    </Surface>
   )
 }
 
@@ -70,10 +72,11 @@ export function HoverShell({
   /** The card shrinks to the room on its side of the cursor (less its offset and an edge gap) instead of running off the map. */
   const room = left ? x : frame.width - x
   return (
-    <div
+    <Surface
+      variant="float"
       data-testid="map-hover"
       className={cn(
-        "pointer-events-none absolute top-(--y) left-(--x) z-sticky rounded-lg border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-sm ring-1 ring-foreground/10",
+        "pointer-events-none absolute top-(--y) left-(--x) z-sticky px-2.5 py-1.5 text-xs",
         left ? "-ml-3 -translate-x-full" : "ml-3",
         top ? "-mt-3 -translate-y-full" : "mt-3",
         className,
@@ -89,6 +92,6 @@ export function HoverShell({
       }
     >
       {children}
-    </div>
+    </Surface>
   )
 }

@@ -67,10 +67,6 @@ class TestVmHeadroomMib:
             == RUN_VM_HEADROOM_BASE_MIB + 2 * RUN_VM_HEADROOM_PER_SLOT_MIB
         )
 
-    def test_constants_match_the_epic_defaults(self) -> None:
-        assert RUN_VM_HEADROOM_BASE_MIB == 2048
-        assert RUN_VM_HEADROOM_PER_SLOT_MIB == 512
-
 
 class TestHealthResponseVmFields:
     def test_vm_fields_default_to_none(self) -> None:

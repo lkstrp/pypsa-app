@@ -40,10 +40,11 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
+
 from tests.worker.jobs.run.helpers import (
+    RunWorld,
     _backend,
     _execute,
-    _make_clone_dir,
     _project,
     _queued_run,
 )
@@ -58,11 +59,10 @@ def _flag_cancel(run_id: uuid.UUID) -> None:
 
 
 async def test_terminal_write_marks_the_job_done(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
     )
@@ -131,11 +131,10 @@ class _CancelFlagAfterFirstTick(FakeComputeBackend):
 
 
 async def test_cancel_flag_mid_monitor_stops_the_job_pulls_and_settles_cancelled_once(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
     fake = _CancelFlagAfterFirstTick(
         [
             JobStatusResponse(job_id="x", state="running"),
@@ -161,11 +160,10 @@ async def test_cancel_flag_mid_monitor_stops_the_job_pulls_and_settles_cancelled
 
 
 async def test_cancel_flag_during_the_busy_poll_settles_cancelled_without_stop_or_pull(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
 
     class _FlagsOnBusy(FakeComputeBackend):
         async def create(self, job_id, spec):
@@ -187,11 +185,10 @@ async def test_cancel_flag_during_the_busy_poll_settles_cancelled_without_stop_o
 
 
 async def test_cancel_flag_between_claim_and_launch_settles_cancelled_creating_nothing(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
     )
@@ -227,11 +224,10 @@ def _assert_untouched_after_worker_stopping(
 
 
 async def test_worker_stopping_during_create_leaves_the_row_and_job_untouched(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
 
     class _StopsOnCreate(FakeComputeBackend):
         async def create(self, job_id, spec):
@@ -247,11 +243,10 @@ async def test_worker_stopping_during_create_leaves_the_row_and_job_untouched(
 
 
 async def test_worker_stopping_during_the_busy_poll_leaves_the_row_and_job_untouched(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend([BackendBusyError("the exec host has no free slot")])
     install_fake_backend(fake)
 
@@ -265,11 +260,10 @@ async def test_worker_stopping_during_the_busy_poll_leaves_the_row_and_job_untou
 
 
 async def test_worker_stopping_during_the_proposal_leaves_the_run_running_and_job_live(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend(
         [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
         shares_storage=False,
@@ -294,11 +288,10 @@ async def test_worker_stopping_during_the_proposal_leaves_the_run_running_and_jo
 
 
 async def test_keyboard_interrupt_mid_monitor_settles_cancelled_cancelling_before_pull(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
     order: list[str] = []
 
     class _Interrupted(_StoppingFake):
@@ -328,11 +321,10 @@ async def test_keyboard_interrupt_mid_monitor_settles_cancelled_cancelling_befor
 
 
 async def test_worker_stopping_mid_monitor_writes_nothing_and_leaves_the_job_live(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
     fake = _StoppingFake(stop_after=3)
     install_fake_backend(fake)
 
@@ -359,11 +351,10 @@ async def _cancel_with_stop_set() -> None:
 
 
 async def test_a_stop_cancel_mid_monitor_becomes_worker_stopping_with_no_epilogue(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
 
     class _Cancelled(FakeComputeBackend):
         async def status(self, job_id, workdir):
@@ -381,11 +372,10 @@ async def test_a_stop_cancel_mid_monitor_becomes_worker_stopping_with_no_epilogu
 
 
 async def test_a_stop_cancel_during_the_epilogue_proposal_becomes_worker_stopping(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
 
     class _CancelledInProposal(FakeComputeBackend):
         async def deliver_proposal(self, job_id, workdir):
@@ -409,11 +399,10 @@ async def test_a_stop_cancel_during_the_epilogue_proposal_becomes_worker_stoppin
 
 
 async def test_cancelled_error_without_a_stop_request_settles_cancelled(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
 
     class _Cancelled(FakeComputeBackend):
         async def status(self, job_id, workdir):
@@ -430,11 +419,10 @@ async def test_cancelled_error_without_a_stop_request_settles_cancelled(
 
 
 async def test_a_fourth_transient_launch_failure_settles_failed_submit_failed(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
     fake = FakeComputeBackend([UnavailableError("backend restarting")])
     install_fake_backend(fake)
 
@@ -450,11 +438,10 @@ async def test_a_fourth_transient_launch_failure_settles_failed_submit_failed(
 
 
 def test_drain_jobs_runs_a_queued_run_job_to_completion(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
 ) -> None:
-    project = _project(db)
-    _make_clone_dir(project)
-    run = _queued_run(db, project, _backend(db))
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
     install_fake_backend(
         FakeComputeBackend(
             [JobStatusResponse(job_id="x", state="exited", exit_code=0)]

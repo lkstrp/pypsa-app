@@ -77,19 +77,12 @@ def test_explicit_projects_root_wins(engine_db, tmp_path: Path) -> None:
     assert settings.projects_path == tmp_path / "proot"
 
 
-def test_app_dir_is_dot_hidden_inside_the_workdir(store_env) -> None:
-    _db, _user, project = store_env
-
-    assert app_dir(project) == project_dir(project) / ".pypsa-app"
-    assert not app_dir(project).exists()
-
-
-def test_ensure_app_dir_writes_the_project_identity(store_env) -> None:
-    _db, _user, project = store_env
+def test_ensure_app_dir_writes_the_project_identity(either_env) -> None:
+    _db, _user, project = either_env
 
     path = ensure_app_dir(project)
 
-    assert path == app_dir(project)
+    assert path == project_dir(project) / ".pypsa-app"
     assert json.loads((path / "project.json").read_text()) == {
         "project_id": str(project.id)
     }
@@ -105,29 +98,6 @@ def test_ensure_app_dir_leaves_an_existing_identity_alone(store_env) -> None:
     assert json.loads((app_dir(project) / "project.json").read_text()) == {
         "project_id": "kept"
     }
-
-
-def test_ensure_app_dir_stamps_a_registered_directory(registered_env) -> None:
-    _db, _user, project = registered_env
-
-    path = ensure_app_dir(project)
-
-    assert path == Path(project.path) / ".pypsa-app"
-    assert json.loads((path / "project.json").read_text()) == {
-        "project_id": str(project.id)
-    }
-
-
-def test_exclude_app_dir_hides_the_app_dir_and_script_temp_files(
-    tmp_path: Path,
-) -> None:
-    mark_checkout(tmp_path)
-
-    exclude_app_dir(tmp_path)
-
-    lines = (tmp_path / ".git" / "info" / "exclude").read_text().splitlines()
-    assert ".pypsa-app/" in lines
-    assert ".script-*" in lines
 
 
 def test_exclude_app_dir_is_idempotent(tmp_path: Path) -> None:
@@ -162,8 +132,8 @@ def test_session_dir_sits_under_the_app_dir(store_env) -> None:
     assert not path.exists()
 
 
-def test_create_session_dir_creates_it(store_env) -> None:
-    _db, _user, project = store_env
+def test_create_session_dir_creates_it(either_env) -> None:
+    _db, _user, project = either_env
     sid = uuid.uuid4()
 
     path = create_session_dir(project, sid)
@@ -186,16 +156,6 @@ def test_create_session_dir_needs_no_checkout_for_a_provisioned_project(
 
         assert path.is_dir()
         assert not (project_dir(project) / ".git").exists()
-
-
-def test_create_session_dir_works_on_a_registered_directory(registered_env) -> None:
-    _db, _user, project = registered_env
-    sid = uuid.uuid4()
-
-    path = create_session_dir(project, sid)
-
-    assert path == Path(project.path) / ".pypsa-app" / "sessions" / str(sid)
-    assert path.is_dir()
 
 
 # --- study runs --------------------------------------------------------------

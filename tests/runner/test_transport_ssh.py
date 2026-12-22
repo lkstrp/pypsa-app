@@ -13,17 +13,11 @@ import pytest
 
 from runner._errors import TransportError
 from runner._transports.ssh import SshSession, SshTarget, ssh_control_root
+from tests.runner.helpers import prepend_path, write_executable
 from tests.support.slurm_shim import write_slurm_shims
 from tests.support.waiting import async_wait_for
 
 _MUX_NAME_RE = r"m[0-9a-f]{12}"
-
-
-def _write_ssh_shim(path: Path, script: str) -> None:
-    path.mkdir(parents=True, exist_ok=True)
-    ssh_script = path / "ssh"
-    ssh_script.write_text(script)
-    ssh_script.chmod(0o755)
 
 
 def make_target(**overrides: object) -> SshTarget:
@@ -44,15 +38,14 @@ def alias_target() -> SshTarget:
 
 
 def _failing_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str) -> None:
-    shim_dir = tmp_path / "one-off-shim"
-    _write_ssh_shim(shim_dir, script)
-    monkeypatch.setenv("PATH", f"{shim_dir}:{os.environ['PATH']}")
+    write_executable(tmp_path / "one-off-shim", "ssh", script)
+    prepend_path(monkeypatch, tmp_path / "one-off-shim")
 
 
 @pytest.fixture
 def shimmed_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     shim_dir = write_slurm_shims(tmp_path / "shims")
-    monkeypatch.setenv("PATH", f"{shim_dir}:{os.environ['PATH']}")
+    prepend_path(monkeypatch, shim_dir)
     return shim_dir
 
 
@@ -71,11 +64,16 @@ def _mux_name(session: SshSession) -> str:
 
 
 class TestTarget:
-    def test_login_is_user_at_host(self) -> None:
-        assert make_target().login == "runner@hpc.example.com"
-
-    def test_login_without_user_is_bare_host(self) -> None:
-        assert alias_target().login == "hpc.example.com"
+    @pytest.mark.parametrize(
+        ("target", "login"),
+        [
+            (make_target(), "runner@hpc.example.com"),
+            (alias_target(), "hpc.example.com"),
+        ],
+        ids=["user-at-host", "bare-host"],
+    )
+    def test_login(self, target: SshTarget, login: str) -> None:
+        assert target.login == login
 
 
 class TestOptions:
@@ -122,16 +120,13 @@ class TestOptions:
             "ControlPersist=600",
         ]
 
-    def test_mux_name_is_m_plus_12_hex(self, tmp_path: Path) -> None:
-        session = SshSession(make_target(), tmp_path / "control")
-        assert re.fullmatch(_MUX_NAME_RE, _mux_name(session))
-
-    def test_mux_name_is_stable_and_keyed_by_name_and_login(
+    def test_mux_name_is_hex_stable_and_keyed_by_name_and_login(
         self, tmp_path: Path
     ) -> None:
         def name(**overrides: object) -> str:
             return _mux_name(SshSession(make_target(**overrides), tmp_path / "control"))
 
+        assert re.fullmatch(_MUX_NAME_RE, name())
         assert name() == name()
         assert name() != name(host="other")
         assert name() != name(name="hpc-b")
@@ -159,26 +154,28 @@ class TestRun:
         assert result.stdout.strip() == "hello-from-remote"
         assert result.exit_status == 0
 
-    async def test_exit_255_raises_transport_error_with_stderr(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("script", "message"),
+        [
+            (
+                "#!/bin/bash\necho 'Host key verification failed.' >&2\nexit 255\n",
+                r"Host key verification failed\.",
+            ),
+            ("#!/bin/bash\nexit 255\n", r"ssh failed \(exit 255\)"),
+        ],
+        ids=["stderr", "silent"],
+    )
+    async def test_exit_255_raises_transport_error(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        script: str,
+        message: str,
     ) -> None:
-        _failing_path(
-            tmp_path,
-            monkeypatch,
-            "#!/bin/bash\necho 'Host key verification failed.' >&2\nexit 255\n",
-        )
+        _failing_path(tmp_path, monkeypatch, script)
         session = SshSession(make_target(), tmp_path / "control")
 
-        with pytest.raises(TransportError, match=r"Host key verification failed\."):
-            await session.run("true")
-
-    async def test_silent_exit_255_names_the_command(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _failing_path(tmp_path, monkeypatch, "#!/bin/bash\nexit 255\n")
-        session = SshSession(make_target(), tmp_path / "control")
-
-        with pytest.raises(TransportError, match=r"ssh failed \(exit 255\)"):
+        with pytest.raises(TransportError, match=message):
             await session.run("true")
 
     async def test_silent_nonzero_exit_names_the_command(
@@ -219,10 +216,6 @@ class TestRun:
         result = await session.run("exit 7", check=False)
         assert result.exit_status == 7
 
-    async def test_check_raises_on_nonzero_exit(self, session: SshSession) -> None:
-        with pytest.raises(TransportError):
-            await session.run("exit 7")
-
     async def test_stdin_reaches_the_remote_command(self, session: SshSession) -> None:
         result = await session.run("cat", stdin=b"piped-in")
         assert result.stdout == "piped-in"
@@ -243,13 +236,11 @@ class TestFileSize:
 
         assert await session.file_size(str(remote_file)) == len(b"hello world")
 
-    async def test_missing_file_is_none(
-        self, session: SshSession, tmp_path: Path
+    @pytest.mark.parametrize("name", ["nope.txt", ""], ids=["missing", "directory"])
+    async def test_missing_or_directory_is_none(
+        self, session: SshSession, tmp_path: Path, name: str
     ) -> None:
-        assert await session.file_size(str(tmp_path / "nope.txt")) is None
-
-    async def test_directory_is_none(self, session: SshSession, tmp_path: Path) -> None:
-        assert await session.file_size(str(tmp_path)) is None
+        assert await session.file_size(str(tmp_path / name)) is None
 
     async def test_transport_failure_raises(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -287,16 +278,17 @@ class TestReadRange:
 
         assert result == content[offset : offset + 5]
 
-    async def test_past_end_is_empty(self, session: SshSession, tmp_path: Path) -> None:
-        remote_file = tmp_path / "remote.txt"
-        remote_file.write_text("short")
-
-        assert await session.read_range(str(remote_file), 1000, 10) == b""
-
-    async def test_missing_file_is_empty(
-        self, session: SshSession, tmp_path: Path
+    @pytest.mark.parametrize(
+        ("name", "offset"),
+        [("remote.txt", 1000), ("nope.txt", 0)],
+        ids=["past-end", "missing"],
+    )
+    async def test_past_end_or_missing_is_empty(
+        self, session: SshSession, tmp_path: Path, name: str, offset: int
     ) -> None:
-        assert await session.read_range(str(tmp_path / "nope.txt"), 0, 10) == b""
+        (tmp_path / "remote.txt").write_text("short")
+
+        assert await session.read_range(str(tmp_path / name), offset, 10) == b""
 
     async def test_transport_failure_raises(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

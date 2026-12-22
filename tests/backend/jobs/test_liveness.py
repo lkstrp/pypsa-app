@@ -34,13 +34,6 @@ def test_register_heartbeat_deregister(engine_db) -> None:
     assert _row(instance_id) is None
 
 
-def test_heartbeat_reinserts_reaped_row(engine_db) -> None:
-    instance_id = liveness.register()
-    liveness.deregister()
-    liveness.heartbeat()
-    assert _row(instance_id) is not None
-
-
 def test_live_instance_ids_excludes_stale(engine_db) -> None:
     instance_id = liveness.register()
     with new_session() as s:

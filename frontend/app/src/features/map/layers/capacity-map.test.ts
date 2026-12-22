@@ -39,7 +39,7 @@ describe("capacity map layer", () => {
         position: [pie.lon, pie.lat],
         alpha: 1,
         ring: false,
-        fill: parseColor(palette.theme.surface),
+        fill: parseColor(palette.style.colors.surface),
       })
       expect(point.wedges).toEqual(
         pie.slices.map((s) => ({

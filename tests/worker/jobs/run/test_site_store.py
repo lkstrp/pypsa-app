@@ -82,6 +82,7 @@ async def test_store_mode_finalize_delivers_the_proposal(
     assert fake.created[0][1].site_store is not None
     assert fake.created[0][1].site_store.project_id == str(project.id)
     assert fake.created[0][1].site_store.exclude == settings.store.exclude_patterns
+    assert fake.created[0][1].site_store.courier == "bucket"
 
 
 async def test_a_delivered_proposal_settles_the_run(world) -> None:
@@ -237,15 +238,6 @@ def test_a_local_run_publishes_before_launch(local_hub) -> None:
     run_job.entry(run.id)
 
     assert published_at_create == [True]
-
-
-async def test_a_server_run_couriers_over_the_bucket(world) -> None:
-    db, project, _bkt = world
-    fake, run = _cluster(db, project, "delivered")
-
-    await _execute(run)
-
-    assert fake.created[0][1].site_store.courier == "bucket"
 
 
 async def test_a_refused_pull_leaves_the_run_unpublished_with_a_proposal_job(

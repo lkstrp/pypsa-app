@@ -123,23 +123,22 @@ def test_api_responses_are_not_cacheable(
     assert "no-store" not in asset.headers.get("cache-control", "")
 
 
-def test_oidc_router_is_absent_when_oidc_unconfigured() -> None:
+@pytest.mark.parametrize("configured", [False, True])
+def test_oidc_router_needs_the_oidc_settings(*, configured: bool) -> None:
     """auth_enabled alone is not enough, oidc also needs issuer/client/secret."""
-    app = build_authenticated()
-
-    assert not any(p.startswith(f"{API_V1_PREFIX}/auth/oidc") for p in paths(app))
-
-
-def test_oidc_router_is_present_once_oidc_is_configured() -> None:
-    app = build_authenticated(
-        auth={
+    auth = (
+        {
             "oidc_issuer_url": "https://idp.example.com",
             "oidc_client_id": "client",
             "oidc_client_secret": "secret",
         }
+        if configured
+        else {}
     )
+    app = build_authenticated(auth=auth)
 
-    assert any(p.startswith(f"{API_V1_PREFIX}/auth/oidc") for p in paths(app))
+    mounted = any(p.startswith(f"{API_V1_PREFIX}/auth/oidc") for p in paths(app))
+    assert mounted is configured
 
 
 def test_runs_are_absent_without_a_configured_backend() -> None:
@@ -230,6 +229,7 @@ def _migrate(tmp_path: Path, mode: str = "local", **overrides: object) -> None:
 def test_version_reports_local_mode_without_auth(
     tmp_path: Path,
 ) -> None:
+    """A plain local install always carries runs, no extra gates it."""
     _migrate(tmp_path)
 
     body = TestClient(build(), base_url=LOCAL_BASE_URL).get(VERSION_PATH).json()
@@ -237,28 +237,8 @@ def test_version_reports_local_mode_without_auth(
     assert body["mode"] == "local"
     assert body["auth_enabled"] is False
     assert "exec_enabled" not in body
-
-
-def test_version_reports_runs_enabled_in_local_mode(
-    tmp_path: Path,
-) -> None:
-    """A plain local install always carries runs, no extra gates it."""
-    _migrate(tmp_path)
-
-    body = TestClient(build(), base_url=LOCAL_BASE_URL).get(VERSION_PATH).json()
-
     assert body["runs_enabled"] is True
-
-
-def test_version_reports_server_mode_with_auth(
-    tmp_path: Path,
-) -> None:
-    _migrate(tmp_path, mode="server")
-
-    body = TestClient(build_authenticated()).get(VERSION_PATH).json()
-
-    assert body["mode"] == "server"
-    assert body["auth_enabled"] is True
+    assert body["sharing"] == {"instance_visible": False, "member_lookup": False}
 
 
 def test_version_agent_flags_flip_after_a_settings_put(
@@ -297,7 +277,10 @@ def test_version_reports_agent_state_in_server_mode(
     _migrate(tmp_path, mode="server")
     client = TestClient(build_authenticated())
 
-    assert client.get(VERSION_PATH).json()["agent"] == "unconfigured"
+    first = client.get(VERSION_PATH).json()
+    assert first["mode"] == "server"
+    assert first["auth_enabled"] is True
+    assert first["agent"] == "unconfigured"
 
     with new_session() as db:
         seed_agent_models(db, "gpt-4o")
@@ -324,17 +307,15 @@ BROWSE_PATH = f"{API_V1_PREFIX}/projects/browse"
 OPEN_FILE_PATH = f"{API_V1_PREFIX}/projects/open-file"
 
 
-def test_local_mode_mounts_the_registration_routes() -> None:
-    """Registration adopts what is on this machine, so it is local-only."""
-    assert {REGISTER_PATH, BROWSE_PATH, OPEN_FILE_PATH} <= paths(build())
+@pytest.mark.parametrize("local", [True, False], ids=["local", "server"])
+def test_registration_and_admin_routes_follow_the_mode(*, local: bool) -> None:
+    """Registration is local-only, and local mode has no one to admin."""
+    mounted = paths(build() if local else build_authenticated())
 
-
-def test_server_mode_omits_the_registration_routes() -> None:
-    server_paths = paths(build_authenticated())
-
-    assert REGISTER_PATH not in server_paths
-    assert BROWSE_PATH not in server_paths
-    assert OPEN_FILE_PATH not in server_paths
+    registration = {REGISTER_PATH, BROWSE_PATH, OPEN_FILE_PATH}
+    assert (registration <= mounted) if local else not registration & mounted
+    has_admin = any(p.startswith(f"{API_V1_PREFIX}/admin") for p in mounted)
+    assert has_admin is not local
 
 
 @pytest.mark.parametrize("app_builder", [build, build_authenticated])
@@ -347,17 +328,6 @@ def test_networks_are_read_by_project_and_path_only(app_builder) -> None:
     assert not any(p.startswith(f"{API_V1_PREFIX}/admin/networks") for p in mounted)
     assert not any(p.startswith(f"{API_V1_PREFIX}/networks") for p in mounted)
     assert not any(p.endswith("/promote") for p in mounted)
-
-
-def test_local_mode_omits_the_admin_router() -> None:
-    """Local mode has one user, the synthetic admin, so there is no one to admin."""
-    assert not any(p.startswith(f"{API_V1_PREFIX}/admin") for p in paths(build()))
-
-
-def test_server_mode_mounts_the_admin_router() -> None:
-    assert any(
-        p.startswith(f"{API_V1_PREFIX}/admin") for p in paths(build_authenticated())
-    )
 
 
 def test_browse_is_mounted_before_the_project_id_route() -> None:
@@ -377,16 +347,6 @@ def test_create_app_installs_the_settings_it_was_given() -> None:
     create_app(given)
 
     assert settings_module.current() is given
-
-
-def test_version_in_local_mode_reports_both_sharing_flags_false(
-    tmp_path: Path,
-) -> None:
-    _migrate(tmp_path)
-
-    body = TestClient(build(), base_url=LOCAL_BASE_URL).get(VERSION_PATH).json()
-
-    assert body["sharing"] == {"instance_visible": False, "member_lookup": False}
 
 
 def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
@@ -416,6 +376,21 @@ def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
         assert checks["worker"]["status"] == "healthy"
         assert checks["reconcile"]["status"] == "healthy"
         assert "prefect" not in checks
+
+        job_nudge = app.state.job_nudge
+        assert isinstance(job_nudge, MemoryJobNudge)
+        assert nudge.current() is job_nudge
+        assert app.state.worker._nudge is job_nudge
+
+        # The in-process worker claims as this instance, so its row carries the kinds.
+        with new_session() as db:
+            row = db.get(Instance, liveness.current_instance_id())
+            assert row is not None
+            kinds = sorted(app.state.worker.capped)
+            assert row.kinds == "," + "".join(f"{k}," for k in kinds)
+            for kind in ("run", "task", "turn", "io"):
+                assert liveness.live_worker_exists(db, kind)
+            assert kinds == ["io", "run", "task", "turn"]
 
     assert task.done()
     assert task.exception() is None
@@ -452,18 +427,6 @@ def test_lifespan_seeds_the_catalogue_from_an_env_connection(
     assert fakellm_endpoint.calls["n"] == 1
 
 
-def test_local_lifespan_installs_a_memory_nudge_and_hands_it_to_the_worker(
-    engine_db,
-) -> None:
-    app = create_app()
-
-    with TestClient(app):
-        job_nudge = app.state.job_nudge
-        assert isinstance(job_nudge, MemoryJobNudge)
-        assert nudge.current() is job_nudge
-        assert app.state.worker._nudge is job_nudge
-
-
 def test_server_mode_api_import_leaves_agent_and_worker_loop_unloaded(
     tmp_path: Path,
 ) -> None:
@@ -494,23 +457,6 @@ def test_server_mode_api_import_leaves_agent_and_worker_loop_unloaded(
     )
 
     assert result.returncode == 0, result.stderr
-
-
-def test_local_lifespan_registers_the_worker_kinds(engine_db) -> None:
-    """The in-process worker claims as this instance, so its row must carry the kinds or
-    the sweep reads no live run worker.
-    """
-    app = create_app()
-
-    with TestClient(app):
-        with new_session() as db:
-            row = db.get(Instance, liveness.current_instance_id())
-            assert row is not None
-            kinds = sorted(app.state.worker.capped)
-            assert row.kinds == "," + "".join(f"{k}," for k in kinds)
-            for kind in ("run", "task", "turn", "io"):
-                assert liveness.live_worker_exists(db, kind)
-            assert kinds == ["io", "run", "task", "turn"]
 
 
 def test_local_lifespan_builds_a_fresh_worker_per_entry(engine_db) -> None:

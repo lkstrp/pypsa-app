@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from runner._transports.site_sweep import parse_report, plan_text, sweep_command
+from tests.runner.helpers import write_executable
 from tests.support.sweep import sha, tier_blob
 from tests.support.waiting import fs_clock_past
 
@@ -72,10 +73,7 @@ def _run(
 
 def _shim(directory: Path, name: str, body: str) -> Path:
     """A fake `name` in `directory` running `body` (it can `exec` the real tool)."""
-    directory.mkdir(exist_ok=True)
-    path = directory / name
-    path.write_text(f"#!/bin/sh\n{body}\n")
-    path.chmod(0o755)
+    write_executable(directory, name, f"#!/bin/sh\n{body}\n")
     return directory
 
 

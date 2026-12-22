@@ -18,6 +18,7 @@ from runner.calls._envstore import DisabledEnvs, EnvStore
 from runner.calls._executor import LocalExecutor
 from runner.calls._locks import WorkdirLocks
 from runner.pixi import ENV_READY_FILE, REASON_NO_LOCKFILE, PixiLayout, lock_hash
+from tests.runner.helpers import write_executable
 from tests.support.fakes.executor import RecordingExecutor
 from tests.support.pixi import write_fake_pixi
 from tests.support.waiting import async_wait_for
@@ -414,9 +415,7 @@ def _dep_project(root: Path, manifest: str) -> Path:
     )
     (d / "vendor" / "x" / "src").mkdir(parents=True)
     (d / "vendor" / "x" / "src" / "x.py").write_bytes(b"a = 1\n")
-    script = d / "vendor" / "x" / "run.sh"
-    script.write_bytes(b"#!/bin/sh\n")
-    script.chmod(0o755)
+    write_executable(d / "vendor" / "x", "run.sh", "#!/bin/sh\n")
     (d / "vendor" / "y.whl").write_bytes(b"\x00wheel\xff")
     return d
 

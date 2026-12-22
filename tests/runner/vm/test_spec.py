@@ -38,38 +38,44 @@ def test_public_network_allows_only_public_egress_and_fails_denied_connections()
     assert network.http.deny_response is False
 
 
-def test_tool_row(vm_settings: Callable[..., VmSettings]) -> None:
-    settings = vm_settings(tool_cpus=3, tool_memory_mib=1536, tool_rootfs_mib=3000)
+@pytest.mark.parametrize(
+    ("job", "prefix", "sizing", "network", "env"),
+    [
+        pytest.param(
+            "tool", "tool", (3, 1536, 3000), Network.none(), tool_env(), id="tool"
+        ),
+        pytest.param(
+            "dryrun", "dryrun", (2, 768, 2500), PUBLIC, guest_env(), id="dryrun"
+        ),
+        pytest.param(
+            "install", "install", (4, 6144, 4000), PUBLIC, guest_env(), id="install"
+        ),
+    ],
+)
+def test_job_class_rows(
+    vm_settings: Callable[..., VmSettings],
+    job: str,
+    prefix: str,
+    sizing: tuple[int, int, int],
+    network: Network,
+    env: dict[str, str],
+) -> None:
+    cpus, memory_mib, rootfs_mib = sizing
+    settings = vm_settings(
+        **{
+            f"{prefix}_cpus": cpus,
+            f"{prefix}_memory_mib": memory_mib,
+            f"{prefix}_rootfs_mib": rootfs_mib,
+        }
+    )
     image = fake_prepared_image()
 
-    spec = vm_spec(settings, "tool", image, max_vms=4)
+    spec = vm_spec(settings, job, image, max_vms=4)
 
     assert spec.image is image
-    assert (spec.cpus, spec.memory_mib, spec.rootfs_mib) == (3, 1536, 3000)
-    assert spec.network == Network.none()
-    assert spec.env == tool_env()
-
-
-def test_dryrun_row(vm_settings: Callable[..., VmSettings]) -> None:
-    settings = vm_settings(dryrun_cpus=2, dryrun_memory_mib=768, dryrun_rootfs_mib=2500)
-
-    spec = vm_spec(settings, "dryrun", fake_prepared_image(), max_vms=4)
-
-    assert (spec.cpus, spec.memory_mib, spec.rootfs_mib) == (2, 768, 2500)
-    assert spec.network == PUBLIC
-    assert spec.env == guest_env()
-
-
-def test_install_row(vm_settings: Callable[..., VmSettings]) -> None:
-    settings = vm_settings(
-        install_cpus=4, install_memory_mib=6144, install_rootfs_mib=4000
-    )
-
-    spec = vm_spec(settings, "install", fake_prepared_image(), max_vms=4)
-
-    assert (spec.cpus, spec.memory_mib, spec.rootfs_mib) == (4, 6144, 4000)
-    assert spec.network == PUBLIC
-    assert spec.env == guest_env()
+    assert (spec.cpus, spec.memory_mib, spec.rootfs_mib) == sizing
+    assert spec.network == network
+    assert spec.env == env
 
 
 def test_run_row(vm_settings: Callable[..., VmSettings]) -> None:

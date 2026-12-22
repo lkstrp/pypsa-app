@@ -5,6 +5,7 @@ import { IconButton } from "@/components/icon-button"
 import { FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Surface } from "@/components/ui/surface"
 import type { SearchHit } from "./layers/contract"
 import type { MapMode } from "./selection/use-map-selection"
 
@@ -87,14 +88,15 @@ export function MapTools({
             {hits.length > 0 && (
               <div className="flex flex-col">
                 {hits.map((hit) => (
-                  <button
+                  <Surface
                     key={hit.id}
-                    type="button"
-                    className="rounded-md px-1.5 py-1 text-left text-sm hover:bg-muted"
+                    variant="hit"
+                    render={<button type="button" />}
+                    className="px-1.5 py-1 text-left text-sm"
                     onClick={() => search.onPick(hit.id)}
                   >
                     {hit.label}
-                  </button>
+                  </Surface>
                 ))}
               </div>
             )}

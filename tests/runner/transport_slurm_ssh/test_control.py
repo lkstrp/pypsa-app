@@ -25,6 +25,7 @@ from runner._transports.slurm_ssh import (
     parse_profile_resources,
 )
 from runner._transports.ssh import SshTarget
+from tests.runner.helpers import write_executable
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
 from tests.support.slurm_shim import write_slurm_profile
 
@@ -153,23 +154,33 @@ async def test_soft_terminate_leaves_a_lingering_group_to_the_caller(
     assert term_proof_group.poll() is None
 
 
-async def test_terminate_under_a_remote_root_with_a_space_scancels_the_runs_allocations(
+@pytest.mark.parametrize(
+    ("force", "group", "exit_code"),
+    [(False, "live_group", None), (True, "term_proof_group", -9)],
+    ids=["soft", "force"],
+)
+async def test_terminate_under_a_remote_root_with_a_space_scancels_and_kills_the_group(
     make_transport: Callable[..., SlurmSshTransport],
     workdir: Path,
     shim_dir: Path,
     tmp_path: Path,
-    live_group: subprocess.Popen[bytes],
+    request: pytest.FixtureRequest,
+    *,
+    force: bool,
+    group: str,
+    exit_code: int | None,
 ) -> None:
+    proc: subprocess.Popen[bytes] = request.getfixturevalue(group)
     root = tmp_path / "my scratch"
     root.mkdir()
     transport = make_transport(remote_root=str(root))
     await transport.write_file(
-        str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)
+        str(control.control_file(str(workdir), JOB_ID, "pid")), str(proc.pid)
     )
     await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
     (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
 
-    assert await transport.terminate(JOB_ID, str(workdir)) is True
+    assert await transport.terminate(JOB_ID, str(workdir), force=force) is True
 
     scancels = [
         line
@@ -177,35 +188,8 @@ async def test_terminate_under_a_remote_root_with_a_space_scancels_the_runs_allo
         if line.startswith("scancel ")
     ]
     assert scancels == ["scancel 12345"]
-    assert live_group.wait(timeout=5) != 0
-
-
-async def test_terminate_force_under_a_remote_root_with_a_space_kills_the_group(
-    make_transport: Callable[..., SlurmSshTransport],
-    workdir: Path,
-    shim_dir: Path,
-    tmp_path: Path,
-    term_proof_group: subprocess.Popen[bytes],
-) -> None:
-    root = tmp_path / "my scratch"
-    root.mkdir()
-    transport = make_transport(remote_root=str(root))
-    await transport.write_file(
-        str(control.control_file(str(workdir), JOB_ID, "pid")),
-        str(term_proof_group.pid),
-    )
-    await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
-    (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
-
-    assert await transport.terminate(JOB_ID, str(workdir), force=True) is True
-
-    scancels = [
-        line
-        for line in (shim_dir / "calls.log").read_text().splitlines()
-        if line.startswith("scancel ")
-    ]
-    assert scancels == ["scancel 12345"]
-    assert term_proof_group.wait(timeout=5) == -9
+    code = proc.wait(timeout=5)
+    assert code == exit_code if exit_code is not None else code != 0
 
 
 async def test_terminate_without_a_user_asks_for_the_login_nodes_user(
@@ -260,9 +244,9 @@ async def test_terminate_raises_when_an_allocation_survives_the_readback(
 ) -> None:
     # The readback sleeps 1 s between rounds; a no-op for that keeps all rounds
     # instant and leaves `timeout`'s own watchdog sleep real.
-    sleep = shim_dir / "sleep"
-    sleep.write_text('#!/bin/sh\n[ "$1" = 1 ] || exec /bin/sleep "$@"\n')
-    sleep.chmod(0o755)
+    write_executable(
+        shim_dir, "sleep", '#!/bin/sh\n[ "$1" = 1 ] || exec /bin/sleep "$@"\n'
+    )
     transport = make_transport()
     await _record_runs(transport, workdir, JOB_ID, RUN_UUID)
     (shim_dir / "squeue.txt").write_text(f"12345 RUNNING {RUN_UUID}\n")
@@ -298,22 +282,24 @@ async def test_probe_is_none_over_the_shim(
     assert await make_transport().probe() is None
 
 
-async def test_probe_carries_sinfos_stderr(
-    make_transport: Callable[..., SlurmSshTransport], shim_dir: Path
+@pytest.mark.parametrize(
+    ("shim", "script", "expected"),
+    [
+        ("sinfo", "echo 'slurmctld unreachable' >&2\nexit 1", "slurmctld unreachable"),
+        ("ssh", "echo 'connection refused' >&2\nexit 255", "connection refused"),
+    ],
+    ids=["sinfo-stderr", "ssh-error"],
+)
+async def test_probe_carries_the_failing_commands_stderr(
+    make_transport: Callable[..., SlurmSshTransport],
+    shim_dir: Path,
+    shim: str,
+    script: str,
+    expected: str,
 ) -> None:
-    sinfo = shim_dir / "sinfo"
-    sinfo.write_text("#!/bin/bash\necho 'slurmctld unreachable' >&2\nexit 1\n")
+    (shim_dir / shim).write_text(f"#!/bin/bash\n{script}\n")
 
-    assert await make_transport().probe() == "slurmctld unreachable"
-
-
-async def test_probe_carries_the_ssh_error(
-    make_transport: Callable[..., SlurmSshTransport], shim_dir: Path
-) -> None:
-    ssh = shim_dir / "ssh"
-    ssh.write_text("#!/bin/bash\necho 'connection refused' >&2\nexit 255\n")
-
-    assert await make_transport().probe() == "connection refused"
+    assert await make_transport().probe() == expected
 
 
 async def test_probe_carries_the_timeout_text(
@@ -435,12 +421,12 @@ async def test_soft_terminate_stays_within_the_cancel_budget(
     shim_dir: Path,
     term_proof_group: subprocess.Popen[bytes],
 ) -> None:
-    sleep = shim_dir / "sleep"
-    sleep.write_text(
+    write_executable(
+        shim_dir,
+        "sleep",
         '#!/bin/sh\n[ "$1" = 1 ] || exec /bin/sleep "$@"\n'
-        f'echo "sleep $*" >> {shim_dir / "calls.log"}\n'
+        f'echo "sleep $*" >> {shim_dir / "calls.log"}\n',
     )
-    sleep.chmod(0o755)
     transport = make_transport()
     await transport.write_file(
         str(control.control_file(str(workdir), JOB_ID, "pid")),
@@ -499,8 +485,7 @@ async def test_forced_terminate_reports_a_group_that_outlives_kill(
     live_group: subprocess.Popen[bytes],
 ) -> None:
     for name, body in (("sleep", "exit 0"), ("ps", f'echo "{live_group.pid} D"')):
-        (shim_dir / name).write_text(f"#!/bin/sh\n{body}\n")
-        (shim_dir / name).chmod(0o755)
+        write_executable(shim_dir, name, f"#!/bin/sh\n{body}\n")
     transport = make_transport()
     await transport.write_file(
         str(control.control_file(str(workdir), JOB_ID, "pid")), str(live_group.pid)

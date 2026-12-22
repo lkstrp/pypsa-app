@@ -109,7 +109,7 @@ describe("classed grid layer", () => {
 
   it("paints each class colour, the palette for a missing one, and nothing for null", () => {
     const { payload, layer } = classed()
-    const theme = paletteFor(payload).theme
+    const theme = paletteFor(payload).style.colors
     const raster = layer.scene.rasters[0]!
     // The fixture's y runs south to north, so its first row is the bottom pixel row,
     // which holds only the lone Forest cell; the row above it is the first full one.
@@ -122,7 +122,7 @@ describe("classed grid layer", () => {
 
   it("shows a category legend of the classes", () => {
     const { payload, layer } = classed()
-    const theme = paletteFor(payload).theme
+    const theme = paletteFor(payload).style.colors
     expect(layer.legend!.scale).toEqual({
       kind: "categories",
       items: [

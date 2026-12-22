@@ -1,4 +1,5 @@
 import { Check, X } from "lucide-react"
+import { isNumericDtype } from "@/lib/dtype"
 import { formatNumber } from "@/lib/format"
 import { Swatch } from "@/components/ui/swatch"
 
@@ -37,7 +38,7 @@ export function ComponentValue({
       </span>
     )
   }
-  if (typeof value === "number" || dtype?.startsWith("float") || dtype?.startsWith("int")) {
+  if (typeof value === "number" || isNumericDtype(dtype)) {
     return <span className="tabular-nums">{formatNumber(value)}</span>
   }
   return <span className="break-all">{String(value)}</span>

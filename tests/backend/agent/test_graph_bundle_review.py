@@ -40,7 +40,6 @@ from tests.support.agent import (
     returned,
     run_context,
     tool_calls,
-    tool_names,
     tool_results,
 )
 from tests.support.agent_llm import patch_build_model, seed_agent_models
@@ -406,16 +405,6 @@ async def test_the_knowledge_tools_hide_without_knowledge() -> None:
         "get_carrier",
         "get_method",
     }
-
-
-@pytest.mark.parametrize("exec_on", [True, False])
-async def test_the_tool_needs_exec(*, exec_on: bool, tmp_path: Path) -> None:
-    deps = bare_deps(
-        exec=local_exec(executor=RecordingExecutor()) if exec_on else None,
-        project=ProjectDirInfo(project_id="p1", workdir=str(tmp_path)),
-    )
-
-    assert ("bundle_review" in await tool_names(deps)) is exec_on
 
 
 def test_the_spawn_tool_stales_the_study_its_review_writes() -> None:

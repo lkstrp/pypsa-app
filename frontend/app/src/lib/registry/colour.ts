@@ -97,6 +97,13 @@ export function mix(a: string, b: string, t: number): string {
   return toHex(from.map((v, i) => Math.round(v + (to[i]! - v) * t)) as Rgb)
 }
 
+/** `color` at `alpha` as the rgba string ECharts reads; throws for a colour that is not solid. */
+export function withAlpha(color: string, alpha: number): string {
+  const rgb = parseColor(color)
+  if (!rgb) throw new Error(`not a solid colour: ${color}`)
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`
+}
+
 /** WCAG relative luminance, 0 (black) to 1 (white). */
 export function luminance(rgb: Rgb): number {
   const [r, g, b] = rgb.map((v) => {

@@ -3,24 +3,32 @@
 import asyncio
 
 import httpx
+import pytest
 
 from pypsa_app.backend.agent import model as agent_model
 from pypsa_app.backend.agent.model import LLM_REQUEST_TIMEOUT, build_model
 from pypsa_app.backend.schemas.turn import ModelConfig
 
 
-async def test_model_uses_base_url() -> None:
-    config = ModelConfig(model="llama3", base_url="http://localhost:11434/v1")
-    model = build_model(config)
-    assert model.model_name == "llama3"
-
-
-async def test_missing_api_key_uses_placeholder() -> None:
-    config = ModelConfig(
-        model="claude-sonnet-4-5", base_url="https://api.anthropic.com/v1/"
-    )
-    model = build_model(config)
-    assert "claude" in model.model_name
+@pytest.mark.parametrize(
+    ("config", "name"),
+    [
+        pytest.param(
+            ModelConfig(model="llama3", base_url="http://localhost:11434/v1"),
+            "llama3",
+            id="base-url",
+        ),
+        pytest.param(
+            ModelConfig(
+                model="claude-sonnet-4-5", base_url="https://api.anthropic.com/v1/"
+            ),
+            "claude-sonnet-4-5",
+            id="no-api-key",
+        ),
+    ],
+)
+async def test_a_model_is_built_from_its_config(config: ModelConfig, name: str) -> None:
+    assert build_model(config).model_name == name
 
 
 def test_the_request_timeout_bounds_a_stalled_provider() -> None:

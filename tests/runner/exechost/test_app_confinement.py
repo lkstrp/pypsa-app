@@ -24,24 +24,19 @@ def _call(cwd: str) -> dict[str, object]:
     return {"argv": ["echo", "hi"], "cwd": cwd, "timeout": 10, "output_cap": 1000}
 
 
-async def test_run_cwd_outside_root_is_403(tmp_path: Path) -> None:
+@pytest.mark.parametrize("cwd", ["{tmp}", "{root}/..", ".", "{root}/escape"])
+async def test_a_stream_cwd_outside_the_root_is_403(cwd: str, tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()
+    (root / "escape").symlink_to(tmp_path)
     async with exec_host_http(projects_root=root) as http:
-        response = await http.post("/calls/stream", json=_call(str(tmp_path)))
+        response = await http.post(
+            "/calls/stream", json=_call(cwd.format(tmp=tmp_path, root=root))
+        )
 
     assert response.status_code == 403
     assert response.json()["error"] == "PathOutsideRootError"
     assert str(root) not in response.json()["detail"]
-
-
-async def test_run_cwd_dotdot_escape_is_403(tmp_path: Path) -> None:
-    root = tmp_path / "root"
-    root.mkdir()
-    async with exec_host_http(projects_root=root) as http:
-        response = await http.post("/calls/stream", json=_call(f"{root}/.."))
-
-    assert response.status_code == 403
 
 
 async def test_run_cwd_inside_root_works(tmp_path: Path) -> None:
@@ -52,23 +47,12 @@ async def test_run_cwd_inside_root_works(tmp_path: Path) -> None:
     assert response.status_code == 200
 
 
-async def test_relative_cwd_is_403(tmp_path: Path) -> None:
+@pytest.mark.parametrize("workdir_param", ["project", "/etc"])
+async def test_a_workdir_query_outside_the_root_is_403(
+    workdir_param: str, tmp_path: Path
+) -> None:
     async with exec_host_http(projects_root=tmp_path) as http:
-        response = await http.post("/calls/stream", json=_call("."))
-
-    assert response.status_code == 403
-
-
-async def test_relative_workdir_query_is_403(tmp_path: Path) -> None:
-    async with exec_host_http(projects_root=tmp_path) as http:
-        response = await http.get("/jobs/job-1", params={"workdir": "project"})
-
-    assert response.status_code == 403
-
-
-async def test_workdir_query_outside_root_is_403(tmp_path: Path) -> None:
-    async with exec_host_http(projects_root=tmp_path) as http:
-        response = await http.get("/jobs/job-1", params={"workdir": "/etc"})
+        response = await http.get("/jobs/job-1", params={"workdir": workdir_param})
 
     assert response.status_code == 403
 
@@ -88,16 +72,6 @@ async def test_workdir_inside_root_reaches_the_shell(tmp_path: Path) -> None:
         response = await http.get("/jobs/nope", params={"workdir": workdir(tmp_path)})
 
     assert response.status_code == 404
-
-
-async def test_symlink_inside_root_pointing_out_is_403(tmp_path: Path) -> None:
-    root = tmp_path / "root"
-    root.mkdir()
-    (root / "escape").symlink_to(tmp_path)
-    async with exec_host_http(projects_root=root) as http:
-        response = await http.post("/calls/stream", json=_call(str(root / "escape")))
-
-    assert response.status_code == 403
 
 
 @pytest.mark.parametrize("suffix", ["", "/", "/p/.."])

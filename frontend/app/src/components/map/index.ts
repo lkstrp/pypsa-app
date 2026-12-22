@@ -1,9 +1,8 @@
 /** The domain-free map engine. */
 export { useBasemap } from "./basemap"
 export { BasemapItems } from "./BasemapItems"
-export { ColormapBar } from "./ColormapBar"
 export { boundsOf, lassoHits, unionBounds } from "./geometry"
-export { LadderLegend } from "./LadderLegend"
+export { Legend, type LegendProps } from "./Legend"
 export { themeForeground } from "./layers"
 export { MapCanvas, type MapCanvasHandle, type MapCanvasProps } from "./MapCanvas"
 export { liveMaps, registerMap } from "./registry"

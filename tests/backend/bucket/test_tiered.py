@@ -9,11 +9,8 @@ import threading
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-import boto3
 import pytest
-from moto import mock_aws
 
-from pypsa_app.backend.bucket.client import Bucket
 from pypsa_app.backend.bucket.tiered import TieredStore
 from pypsa_app.backend.errors import BlobCorruptError
 from runner.contentstore import BUSY, DirectoryStore, Fill
@@ -23,23 +20,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+    from pypsa_app.backend.bucket.client import Bucket
+
 NAME = "store"
 DATA = b"hello bucket"
 DIGEST = hashlib.sha256(DATA).hexdigest()
-
-
-@pytest.fixture
-def bucket() -> Iterator[Bucket]:
-    with mock_aws():
-        boto3.client("s3", region_name="us-east-1").create_bucket(Bucket=NAME)
-        yield Bucket(
-            endpoint=None,
-            name=NAME,
-            access_key_id="k",
-            secret_access_key="s",
-            region="us-east-1",
-            presign_seconds=600,
-        )
 
 
 @pytest.fixture
@@ -129,19 +114,28 @@ def test_open_refuses_a_blob_that_does_not_hash_to_its_key(
     assert not list(local.tmp_dir().glob("*"))
 
 
-def test_local_path_and_open_materialize_a_bucket_blob(
-    tiered: TieredStore, local: DirectoryStore, bucket: Bucket
-) -> None:
-    publish(bucket)
+def _read_through_local_path(tiered: TieredStore, local: DirectoryStore) -> bytes:
     path = tiered.local_path(DIGEST)
     assert path == local.local_path(DIGEST)
-    assert path.read_bytes() == DATA
+    return path.read_bytes()
 
 
-def test_open_materializes_a_bucket_blob(tiered: TieredStore, bucket: Bucket) -> None:
-    publish(bucket)
+def _read_through_open(tiered: TieredStore, _local: DirectoryStore) -> bytes:
     with tiered.open(DIGEST) as f:
-        assert f.read() == DATA
+        return f.read()
+
+
+@pytest.mark.parametrize(
+    "read",
+    [_read_through_local_path, _read_through_open],
+    ids=["local_path", "open"],
+)
+def test_a_bucket_blob_is_materialized_on_access(
+    tiered: TieredStore, local: DirectoryStore, bucket: Bucket, read
+) -> None:
+    publish(bucket)
+    assert read(tiered, local) == DATA
+    assert local.has(DIGEST)
 
 
 def test_put_stays_local(

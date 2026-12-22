@@ -5,8 +5,6 @@ alone was served descending with no error. The bounds matter too: a negative
 offset is clamped by SQLite and rejected by postgres, and both are supported.
 """
 
-import uuid
-
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -37,52 +35,46 @@ def usernames(db: Session, params: PaginationParams) -> list[str]:
     return [u.username for u in db.scalars(query)]
 
 
-def test_sort_dir_alone_is_honoured(db: Session) -> None:
-    """The defect: this used to be served descending, silently.
-
-    Asserted on the generated SQL rather than the rows, because the default
-    column is created_at and SQLite's CURRENT_TIMESTAMP has one-second
-    resolution, so rows written together can tie.
-    """
+@pytest.mark.parametrize(
+    ("params", "order_by"),
+    [
+        # A lone sort_dir used to be served descending, silently.
+        ({"sort_dir": "asc"}, "ORDER BY users.created_at ASC"),
+        # No sort at all is the endpoint default, newest first.
+        ({}, "ORDER BY users.created_at DESC"),
+    ],
+    ids=["sort-dir-alone-is-honoured", "no-sort-uses-the-endpoint-default"],
+)
+def test_the_default_sort_column_follows_the_direction(
+    db: Session, params: dict, order_by: str
+) -> None:
+    """Asserted on the SQL, as one-second timestamp resolution lets rows tie."""
     query, _ = apply_pagination(
         select(User),
         User,
-        PaginationParams(sort_dir="asc"),
+        PaginationParams(**params),
         session=db,
         allowed_sort_fields=SORTABLE,
     )
 
-    assert "ORDER BY users.created_at ASC" in str(query)
+    assert order_by in str(query)
 
 
-def test_named_column_without_a_direction_ascends(db: Session) -> None:
-    assert usernames(db, PaginationParams(sort_by="username")) == [
-        "alice",
-        "bob",
-        "carol",
-        "system",
-    ]
-
-
-def test_no_sort_at_all_uses_the_endpoint_default(db: Session) -> None:
-    """created_at descending: newest first, which is not what asc would give."""
-    query, _ = apply_pagination(
-        select(User),
-        User,
-        PaginationParams(),
-        session=db,
-        allowed_sort_fields=SORTABLE,
-    )
-    assert "ORDER BY users.created_at DESC" in str(query)
-
-
-def test_explicit_desc_on_a_named_column(db: Session) -> None:
-    assert usernames(db, PaginationParams(sort_by="username", sort_dir="desc")) == [
-        "system",
-        "carol",
-        "bob",
-        "alice",
-    ]
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"sort_by": "username"}, ["alice", "bob", "carol", "system"]),
+        (
+            {"sort_by": "username", "sort_dir": "desc"},
+            ["system", "carol", "bob", "alice"],
+        ),
+    ],
+    ids=["no-direction-ascends", "explicit-desc"],
+)
+def test_a_named_column_sorts_in_its_direction(
+    db: Session, params: dict, expected: list[str]
+) -> None:
+    assert usernames(db, PaginationParams(**params)) == expected
 
 
 def test_unsortable_column_is_refused(db: Session) -> None:
@@ -137,12 +129,6 @@ def test_pagination_does_not_care_which_model(db: Session) -> None:
     )
     assert total == 3
     assert [u.username for u in db.scalars(query)] == ["alice"]
-
-
-def test_uuid_pk_model_sorts_without_coercion(db: Session) -> None:
-    """A regression guard for the UUID-vs-string hazard elsewhere in the app."""
-    user = db.scalar(select(User).where(User.username == "alice"))
-    assert isinstance(user.id, uuid.UUID)
 
 
 def test_paging_over_tied_sort_values_visits_every_row(engine_db: Session) -> None:

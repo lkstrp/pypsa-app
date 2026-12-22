@@ -6,6 +6,8 @@ import {
   MAX_WIDTH_PX,
   type LegendReferences,
 } from "@/lib/chart-style"
+import type { LegendProps } from "@/components/map"
+import { formatValue } from "./format"
 import { channelLabel, channelUnit } from "./model"
 import { colorScales, sizeDomain, type SceneInput } from "./scene"
 
@@ -133,5 +135,50 @@ export function buildLegend(input: LegendInput): Legend {
       references.circles.length > 0 ||
       references.line !== null ||
       colorbars.length > 0,
+  }
+}
+
+/** Entries beyond this many collapse into a `+N more` row. */
+const LEGEND_CAP = 12
+
+/** The props of the shared map legend for a network legend. */
+export function legendFromNetwork(
+  l: Legend,
+  onToggle: (carrier: string) => void,
+  note?: string,
+): LegendProps {
+  const { references, colorbars } = l
+  const hasReferences =
+    references.circles.length > 0 || references.line !== null || colorbars.length > 0
+  return {
+    name: l.title,
+    unit: l.busUnit,
+    note,
+    swatches: l.entries.map((e) => ({
+      id: e.carrier,
+      color: e.color,
+      label: e.name,
+      hidden: e.hidden,
+    })),
+    onToggle,
+    cap: LEGEND_CAP,
+    ramps: colorbars.map((b) => ({
+      label: b.label,
+      unit: b.unit,
+      gradient: b.gradient,
+      low: formatValue(b.min, b.unit),
+      high: formatValue(b.max, b.unit),
+    })),
+    ladder: hasReferences
+      ? {
+          circles: references.circles,
+          line: references.line,
+          split: l.split,
+          unit: l.busUnit,
+          lineUnit: l.branchUnit,
+          maxRadiusPx: l.maxRadiusPx,
+          format: formatValue,
+        }
+      : undefined,
   }
 }

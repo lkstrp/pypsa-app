@@ -18,8 +18,6 @@ import { emptyScene, geoWindow, hoverValue, legendScale } from "./geo-parts"
 import type { LegendItem } from "./presentation"
 import { fileSource } from "./source"
 
-const GRID_OPACITY = 0.8
-
 const bands = z.union([z.number(), z.array(z.number())]).nullish()
 const range = z
   .tuple([z.number(), z.number()])
@@ -83,7 +81,7 @@ function buildGrid(
     edges: bounds,
     classes,
     scale: scaleSpec,
-  } = encodeGrid(payload, { query, colormap, theme: palette.theme })
+  } = encodeGrid(payload, { query, colormap, theme: palette.style.colors })
   // Pixel column i is the i-th westmost x, pixel row j the j-th northmost y.
   const columns = data.x.map((_, i) => i).sort((a, b) => data.x[a]! - data.x[b]!)
   const rows = data.y.map((_, j) => j).sort((a, b) => data.y[b]! - data.y[a]!)
@@ -118,7 +116,9 @@ function buildGrid(
   return {
     scene: {
       ...emptyScene(),
-      rasters: [{ id: "grid", bounds, width, height, pixels, alpha: GRID_OPACITY }],
+      rasters: [
+        { id: "grid", bounds, width, height, pixels, alpha: palette.style.map.gridOpacity },
+      ],
     },
     bounds,
     legend: {
@@ -127,7 +127,7 @@ function buildGrid(
       scale: scale ? legendScale(scale, unit) : { kind: "categories", items },
       hint,
     },
-    defaultOpacity: GRID_OPACITY,
+    defaultOpacity: palette.style.map.gridOpacity,
     hover(pick) {
       if (pick.kind !== "cell") return null
       const value = valueAt(pick.column, pick.row)

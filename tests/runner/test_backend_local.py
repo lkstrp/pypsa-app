@@ -101,66 +101,60 @@ class TestCreate:
         assert status.git_sha == expected_sha
         assert status.git_dirty is False
 
-    async def test_run_sh_merges_sticky_args_per_key(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir)
-        backend = _backend(
-            pixi,
-            default_snakemake_args=[
-                "--cores",
-                "all",
-                "--keep-going",
+    @pytest.mark.parametrize(
+        ("defaults", "caller", "flag", "present", "absent"),
+        [
+            (
+                [
+                    "--cores",
+                    "all",
+                    "--keep-going",
+                    "--set-resources",
+                    "a:mem_mb=1",
+                    "b:mem_mb=1",
+                ],
+                ["--set-resources", "b:mem_mb=9"],
                 "--set-resources",
-                "a:mem_mb=1",
-                "b:mem_mb=1",
-            ],
-        )
-
-        await backend.create(
-            JOB_ID,
-            JobCreate(
-                workdir_path=str(workdir),
-                snakemake_args=["--set-resources", "b:mem_mb=9"],
+                ["--cores all --keep-going", "--set-resources a:mem_mb=1 b:mem_mb=9"],
+                None,
             ),
-        )
-
-        script = (_control_dir(workdir) / control.RUN_SCRIPT).read_text()
-        assert script.count("--set-resources") == 1
-        assert "--cores all --keep-going" in script
-        assert "--set-resources a:mem_mb=1 b:mem_mb=9" in script
-
-    async def test_run_sh_merges_abbreviated_sticky_args_per_key(
-        self, workdir: Path, pixi_dir: Path
+            (
+                ["--set-threads", "a=2", "b=3"],
+                ["--set-thr", "a=4"],
+                "--set-threads",
+                ["--set-threads a=4 b=3"],
+                "--set-thr ",
+            ),
+            (
+                ["--config", "b=2"],
+                ["-pC", "a=1"],
+                "--config ",
+                ["-p --config b=2 a=1"],
+                "-pC",
+            ),
+        ],
+        ids=["full-flag", "abbreviated", "clustered-short"],
+    )
+    async def test_run_sh_merges_sticky_args_per_key(
+        self,
+        workdir: Path,
+        pixi_dir: Path,
+        defaults: list[str],
+        caller: list[str],
+        flag: str,
+        present: list[str],
+        absent: str | None,
     ) -> None:
-        pixi = write_fake_pixi(pixi_dir)
-        backend = _backend(pixi, default_snakemake_args=["--set-threads", "a=2", "b=3"])
+        backend = _backend(write_fake_pixi(pixi_dir), default_snakemake_args=defaults)
 
         await backend.create(
-            JOB_ID,
-            JobCreate(workdir_path=str(workdir), snakemake_args=["--set-thr", "a=4"]),
+            JOB_ID, JobCreate(workdir_path=str(workdir), snakemake_args=caller)
         )
 
         script = (_control_dir(workdir) / control.RUN_SCRIPT).read_text()
-        assert script.count("--set-threads") == 1
-        assert "--set-threads a=4 b=3" in script
-        assert "--set-thr " not in script
-
-    async def test_run_sh_merges_clustered_short_config_per_key(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir)
-        backend = _backend(pixi, default_snakemake_args=["--config", "b=2"])
-
-        await backend.create(
-            JOB_ID,
-            JobCreate(workdir_path=str(workdir), snakemake_args=["-pC", "a=1"]),
-        )
-
-        script = (_control_dir(workdir) / control.RUN_SCRIPT).read_text()
-        assert script.count("--config ") == 1
-        assert "-p --config b=2 a=1" in script
-        assert "-pC" not in script
+        assert script.count(flag) == 1
+        assert all(fragment in script for fragment in present)
+        assert absent is None or absent not in script
 
     async def test_git_dirty_becomes_true_after_an_untracked_file(
         self, workdir: Path, pixi_dir: Path

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
+import { chartStyle } from "@/lib/chart-style"
 import { chartTheme } from "@/lib/registry/chart-tokens"
 import { luminance, mix, parseColor } from "@/lib/registry/colour"
 import { compileChart } from "./index"
 import { compileLine } from "./line"
-import { LABEL_INK_MIX } from "./reference-lines"
 import {
   compileOptions,
   fixture,
@@ -414,7 +414,13 @@ describe("compileLine", () => {
       label: { color: string; textBorderColor: string; textBorderWidth: number }
     }
     expect(mark.label.color).not.toBe(mark.lineStyle.color)
-    expect(mark.label.color).toBe(mix(mark.lineStyle.color, chartTheme(false).ink, LABEL_INK_MIX))
+    expect(mark.label.color).toBe(
+      mix(
+        mark.lineStyle.color,
+        chartTheme(false).ink,
+        chartStyle(false).marks.referenceLines.labelInkMix,
+      ),
+    )
     expect(mark.label.textBorderColor).toBe(chartTheme(false).surface)
     expect(mark.label.textBorderWidth).toBeGreaterThan(0)
   })

@@ -476,15 +476,16 @@ def stdin_at_exec(
     return seen
 
 
-async def test_a_stdin_call_writes_the_script_to_the_shadow_and_nothing_to_the_workdir(
+async def test_a_stdin_call_writes_the_script_to_the_shadow_and_redirects_it_into_the_argv(
     runtime: MicroVMRuntime,
     started_host: VmHost,
+    created: list[FakeSandbox],
     stdin_at_exec: list[tuple[str, list[str], str]],
     workdir: Path,
 ) -> None:
     result = await collect(
         runtime.surface().executor,
-        _call(["python3", "-"], workdir, stdin="print(1)\n"),
+        _call(["python3", "-", "--flag"], workdir, stdin="print(1)\n"),
     )
 
     assert result.exit_code == 0
@@ -492,16 +493,6 @@ async def test_a_stdin_call_writes_the_script_to_the_shadow_and_nothing_to_the_w
     assert stdin == "print(1)\n"
     assert list(workdir.iterdir()) == []
     _assert_clean(started_host)
-
-
-async def test_a_stdin_call_redirects_the_shadow_file_into_the_original_argv(
-    runtime: MicroVMRuntime, created: list[FakeSandbox], workdir: Path
-) -> None:
-    await collect(
-        runtime.surface().executor,
-        _call(["python3", "-", "--flag"], workdir, stdin="x"),
-    )
-
     [vm] = created
     [exec_call] = vm.exec_calls
     guest_path = shlex.quote(str(workdir / APP_DIR / ".stdin"))

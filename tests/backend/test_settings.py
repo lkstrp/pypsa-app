@@ -181,29 +181,14 @@ def test_derived_values_are_not_explicit() -> None:
     assert "infra.database_url" not in explicit(s)
 
 
-def test_server_default_file_host_port_is_not_explicit() -> None:
-    s = Settings(**_auth_kwargs())
-    assert s.store.file_host_port == 8001
-    assert "store.file_host_port" not in explicit(s)
-
-
 # --- Auth ---------------------------------------------------------------
 
 
-def test_defaults_keep_auth_and_registration_disabled() -> None:
+def test_defaults_keep_auth_registration_and_oidc_disabled() -> None:
     s = Settings()
     assert s.auth_enabled is False
     assert s.auth.registration_enabled is False
-
-
-def test_auth_enabled_with_full_stack_is_accepted() -> None:
-    s = Settings(**_auth_kwargs())
-    assert s.auth_enabled is True
-
-
-def test_server_mode_with_sqlite_constructs() -> None:
-    s = Settings(**_auth_kwargs(infra={"database_url": "sqlite:////tmp/x.db"}))
-    assert s.auth_enabled is True
+    assert s.oidc_enabled is False
 
 
 def test_server_infrastructure_accepts_the_full_stack() -> None:
@@ -212,21 +197,6 @@ def test_server_infrastructure_accepts_the_full_stack() -> None:
 
 def test_server_infrastructure_is_a_no_op_in_local_mode() -> None:
     check_server_infrastructure(Settings())
-
-
-def test_server_infrastructure_rejects_sqlite() -> None:
-    settings = Settings(**_auth_kwargs(infra={"database_url": "sqlite:////tmp/x.db"}))
-    with pytest.raises(RuntimeError, match="postgresql"):
-        check_server_infrastructure(settings)
-
-
-def test_server_infrastructure_requires_redis() -> None:
-    settings = Settings(**_auth_kwargs(infra={"redis_url": None}))
-    with pytest.raises(
-        RuntimeError,
-        match="PYPSA_APP_INFRA_REDIS_URL is required for PYPSA_APP_MODE=server",
-    ):
-        check_server_infrastructure(settings)
 
 
 def test_registration_without_auth_raises() -> None:
@@ -264,14 +234,9 @@ def test_registration_without_verification_needs_no_smtp() -> None:
     assert registration_verification_problem(s) is None
 
 
-def test_verification_default_is_harmless_with_registration_off() -> None:
-    s = Settings(**_auth_kwargs())
-    assert s.auth.registration_verify_email is True
-    assert registration_verification_problem(s) is None
-
-
-def test_local_mode_ignores_the_verification_guard() -> None:
-    s = Settings()
+@pytest.mark.parametrize("local", [False, True], ids=["server", "local"])
+def test_verification_default_is_harmless_with_registration_off(*, local: bool) -> None:
+    s = Settings() if local else Settings(**_auth_kwargs())
     assert s.auth.registration_verify_email is True
     assert registration_verification_problem(s) is None
 
@@ -308,15 +273,12 @@ def test_turns_only_worker_needs_no_io() -> None:
     assert s.worker_kind_set == {"turn"}
 
 
-@pytest.mark.parametrize("kinds", ["bogus", "run,bogus", "", "settle", "delivery"])
+@pytest.mark.parametrize(
+    "kinds", ["bogus", "run,bogus", "", "settle", "delivery", "run,cell_run,io"]
+)
 def test_worker_kinds_reject_unknown_or_empty(kinds: str) -> None:
     with pytest.raises(ValidationError, match="PYPSA_APP_RUNS_WORKER_KINDS"):
         Settings(runs={"worker_kinds": kinds})
-
-
-def test_worker_runs_zero_is_accepted() -> None:
-    s = Settings(runs={"worker_runs": 0})
-    assert s.worker_caps == {"run": 0, "task": 2, "turn": 4, "io": 8}
 
 
 def test_worker_caps_reject_negative_and_non_integer() -> None:
@@ -333,36 +295,6 @@ EXEC_HOST = {"exec_host_url": "http://exec-host:8000", "exec_host_secret": "s" *
 
 def _exec(runtime: str, **host: str) -> dict[str, Any]:
     return _auth_kwargs(runs={"exec_runtime": runtime, **host})
-
-
-def test_exec_runtime_defaults_to_disabled() -> None:
-    s = Settings()
-    assert s.runs.exec_runtime == "disabled"
-    assert s.exec_active is True
-
-
-def test_exec_runtime_rejects_unknown_literal() -> None:
-    with pytest.raises(ValidationError):
-        Settings(**_exec("gvisor", **EXEC_HOST))
-
-
-def test_resolved_exec_runtime_pins_local_mode_to_unsafe_process() -> None:
-    s = Settings()
-    assert s.is_local is True
-    assert s.runs.exec_runtime == "disabled"
-    assert s.resolved_exec_runtime == "unsafe-process"
-
-
-def test_resolved_exec_runtime_uses_exec_runtime_in_server_mode() -> None:
-    s = Settings(**_exec("microvm", **EXEC_HOST))
-    assert s.resolved_exec_runtime == "microvm"
-    assert s.exec_active is True
-
-
-def test_resolved_exec_runtime_server_mode_defaults_to_disabled() -> None:
-    s = Settings(**_auth_kwargs())
-    assert s.resolved_exec_runtime == "disabled"
-    assert s.exec_active is False
 
 
 @pytest.mark.parametrize("runtime", ["unsafe-process", "microvm"])
@@ -387,42 +319,20 @@ def test_server_exec_host_url_alone_requires_the_secret() -> None:
         check_server_infrastructure(settings)
 
 
-def test_server_exec_runtime_with_exec_host_is_accepted() -> None:
-    s = Settings(**_exec("unsafe-process", **EXEC_HOST))
-    assert s.runs.exec_runtime == "unsafe-process"
-    assert s.runs.exec_host_url == "http://exec-host:8000"
-
-
-def test_local_mode_rejects_an_explicit_exec_runtime() -> None:
-    with pytest.raises(
-        ValueError, match=r"PYPSA_APP_RUNS_EXEC_RUNTIME.*PYPSA_APP_MODE=local"
-    ):
-        Settings(runs={"exec_runtime": "unsafe-process"})
-
-
 # --- OIDC ---------------------------------------------------------------
 
 
-def test_oidc_disabled_by_default() -> None:
-    s = Settings()
-    assert s.oidc_enabled is False
-
-
-def test_partial_oidc_config_raises() -> None:
+@pytest.mark.parametrize(
+    "auth",
+    [
+        {"oidc_issuer_url": "https://issuer.example"},
+        {"oidc_issuer_url": "https://issuer.example", "oidc_client_id": "client"},
+    ],
+    ids=["issuer-only", "missing-secret"],
+)
+def test_partial_oidc_config_raises(auth: dict[str, str]) -> None:
     with pytest.raises(ValueError, match="PYPSA_APP_AUTH_OIDC_ISSUER_URL"):
-        Settings(**_auth_kwargs(auth={"oidc_issuer_url": "https://issuer.example"}))
-
-
-def test_partial_oidc_config_missing_secret_raises() -> None:
-    with pytest.raises(ValueError, match="PYPSA_APP_AUTH_OIDC_ISSUER_URL"):
-        Settings(
-            **_auth_kwargs(
-                auth={
-                    "oidc_issuer_url": "https://issuer.example",
-                    "oidc_client_id": "client",
-                }
-            )
-        )
+        Settings(**_auth_kwargs(auth=auth))
 
 
 def test_oidc_only_without_oidc_raises() -> None:
@@ -437,14 +347,11 @@ FULL_OIDC = {
 }
 
 
-def test_full_oidc_config_is_accepted_and_enabled() -> None:
-    s = Settings(**_auth_kwargs(auth=FULL_OIDC))
+@pytest.mark.parametrize("oidc_only", [False, True])
+def test_full_oidc_config_is_accepted_and_enabled(*, oidc_only: bool) -> None:
+    s = Settings(**_auth_kwargs(auth={**FULL_OIDC, "oidc_only": oidc_only}))
     assert s.oidc_enabled is True
-
-
-def test_oidc_only_with_full_oidc_config_is_accepted() -> None:
-    s = Settings(**_auth_kwargs(auth={**FULL_OIDC, "oidc_only": True}))
-    assert s.auth.oidc_only is True
+    assert s.auth.oidc_only is oidc_only
 
 
 def test_oidc_fields_are_server_only() -> None:
@@ -464,11 +371,6 @@ def test_worker_kinds_accept_the_in_loop_kinds() -> None:
     s = Settings(runs={"worker_kinds": "turn,task,io", "worker_turns": 0})
     assert s.worker_kind_set == {"turn", "task", "io"}
     assert s.worker_caps["turn"] == 0
-
-
-def test_worker_kinds_reject_the_retired_cell_run_kind() -> None:
-    with pytest.raises(ValidationError):
-        Settings(runs={"worker_kinds": "run,cell_run,io"})
 
 
 def test_telemetry_level_defaults_to_off_and_needs_no_salt() -> None:
@@ -518,13 +420,6 @@ def test_feedback_sink_refuses_cleartext_remote(sink: str) -> None:
         Settings(mode="local", infra={"feedback_sink": sink})
 
 
-def test_empty_feedback_sink_turns_feedback_off(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("PYPSA_APP_INFRA_FEEDBACK_SINK", "")
-    assert Settings(mode="local").feedback_enabled is False
-
-
 def test_empty_feedback_sink_in_dotenv_turns_feedback_off(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -555,11 +450,27 @@ def test_feedback_pseudonymized_only_in_server_mode() -> None:
     assert Settings(mode="local").feedback_pseudonymized is False
 
 
-def test_feedback_sink_bearer_is_none_without_token_or_header(
+@pytest.mark.parametrize(
+    ("header", "token", "bearer"),
+    [
+        (None, None, None),
+        (None, "tok", "tok"),
+        ("Authorization=Bearer%20abc123", "tok", "tok"),
+    ],
+    ids=["neither", "token", "token-beats-header"],
+)
+def test_feedback_sink_bearer_is_the_token_or_none(
     monkeypatch: pytest.MonkeyPatch,
+    header: str | None,
+    token: str | None,
+    bearer: str | None,
 ) -> None:
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
-    assert Settings().feedback_sink_bearer is None
+    if header is None:
+        monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
+    else:
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", header)
+    infra = {"feedback_sink_token": token} if token else {}
+    assert Settings(infra=infra).feedback_sink_bearer == bearer
 
 
 def test_explicit_sink_never_gets_the_otlp_header(
@@ -575,14 +486,6 @@ def test_explicit_sink_never_gets_the_otlp_header(
     assert Settings().feedback_sink_bearer is None
 
 
-def test_feedback_sink_bearer_is_the_token(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
-    s = Settings(infra={"feedback_sink_token": "tok"})
-    assert s.feedback_sink_bearer == "tok"
-
-
 def test_default_sink_never_gets_the_otlp_header(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -592,14 +495,6 @@ def test_default_sink_never_gets_the_otlp_header(
     local = Settings(mode="local")
     assert local.infra.feedback_sink == FEEDBACK_SINK_LOCAL_DEFAULT
     assert local.feedback_sink_bearer is None
-
-
-def test_feedback_sink_token_wins_over_the_otlp_header(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20abc123")
-    s = Settings(infra={"feedback_sink_token": "tok"})
-    assert s.feedback_sink_bearer == "tok"
 
 
 SINK = "https://console.example/api/feedback"

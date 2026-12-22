@@ -28,7 +28,7 @@ describe("chartPalette", () => {
       const lift = isDark ? liftForDark : (c: string) => c
       expect(palette.colorFor("onwind", "carrier")).toBe(lift(CARRIER_TOKENS.onwind.color))
       expect(palette.colorFor("solar", "bus_carrier")).toBe(lift(CARRIER_TOKENS.solar.color))
-      expect(palette.theme).toEqual(chartTheme(isDark))
+      expect(palette.style.colors).toMatchObject(chartTheme(isDark))
     },
   )
 

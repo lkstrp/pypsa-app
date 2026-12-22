@@ -295,14 +295,6 @@ async def test_the_helper_runs_tagged_and_its_report_is_the_tool_result(
     assert '\\"answer\\": \\"found it\\"' in json.dumps(history.messages)
 
 
-async def test_the_done_report_lands_on_the_chat_step(world: World) -> None:
-    await world.run()
-
-    (report,) = world.engine_session().step("s1").reports
-    assert report.outcome is Outcome.DONE
-    assert report.fields == {"answer": "found it", "sources": ["a", "b"]}
-
-
 async def test_the_side_row_holds_the_transcript_and_the_brief_stands_alone(
     world: World,
 ) -> None:
@@ -310,6 +302,8 @@ async def test_the_side_row_holds_the_transcript_and_the_brief_stands_alone(
 
     session = world.engine_session()
     (report,) = session.step("s1").reports
+    assert report.outcome is Outcome.DONE
+    assert report.fields == {"answer": "found it", "sources": ["a", "b"]}
     child = report.step_id
     rows = world.db.scalars(
         select(AgentMessage).where(AgentMessage.step_id == child)
@@ -459,22 +453,17 @@ async def test_cancelling_the_turn_mid_child_leaves_a_cancelled_report(
     assert world.db.scalars(select(AgentRun)).all() == []
 
 
-async def test_an_unavailable_family_offers_no_tool(world: World) -> None:
-    PROBE.available = False
+@pytest.mark.parametrize("available", [True, False], ids=["available", "unavailable"])
+async def test_a_family_offers_the_tool_only_while_it_is_available(
+    world: World, *, available: bool
+) -> None:
+    PROBE.available = available
     PROBE.fan = 0
 
     events = await world.run()
 
     assert not of(events, Failed)
-    assert "helper" not in PROBE.chat_tools[0]
-
-
-async def test_an_available_family_offers_the_tool(world: World) -> None:
-    PROBE.fan = 0
-
-    await world.run()
-
-    assert "helper" in PROBE.chat_tools[0]
+    assert ("helper" in PROBE.chat_tools[0]) is available
 
 
 async def test_a_session_override_picks_the_model_else_the_tier(

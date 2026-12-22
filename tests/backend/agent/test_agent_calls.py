@@ -95,30 +95,32 @@ async def test_an_unexpected_exception_is_a_failure(
     assert "Agent call failed" in caplog.text
 
 
-async def test_a_record_read_error_is_a_refusal_with_its_status(
-    engine_db: Session,
+def _invalid(_db: Session, _access: Access) -> _Body:
+    return _Body(value="x")
+
+
+@pytest.mark.parametrize(
+    ("fn", "status", "detail"),
+    [
+        pytest.param(
+            _raising(ComponentNotFoundError("no such bus")),
+            404,
+            "no such bus",
+            id="record-read-error",
+        ),
+        pytest.param(_invalid, 422, "", id="invalid-model-argument"),
+    ],
+)
+async def test_a_service_error_is_a_refusal_with_its_status(
+    engine_db: Session, fn: Any, status: int, detail: str
 ) -> None:
     deps = deps_for(engine_db)
 
     with pytest.raises(CallRefusal) as refused:
-        await calls.call(
-            deps, _raising(ComponentNotFoundError("no such bus")), action="probe"
-        )
+        await calls.call(deps, fn, action="probe")
 
-    assert refused.value.status == 404
-    assert "no such bus" in refused.value.detail
-
-
-async def test_an_invalid_model_argument_is_a_422_refusal(engine_db: Session) -> None:
-    deps = deps_for(engine_db)
-
-    def invalid(_db: Session, _access: Access) -> _Body:
-        return _Body(value="x")
-
-    with pytest.raises(CallRefusal) as refused:
-        await calls.call(deps, invalid, action="probe")
-
-    assert refused.value.status == 422
+    assert refused.value.status == status
+    assert detail in refused.value.detail
 
 
 def test_uuid_arg_refuses_a_bad_id() -> None:
@@ -130,7 +132,7 @@ def test_uuid_arg_refuses_a_bad_id() -> None:
     assert "run_id" in refused.value.detail
 
 
-async def test_call_hands_the_function_a_session_and_the_turns_access(
+async def test_call_hands_the_function_a_session_the_turns_access_and_its_session(
     engine_db: Session,
 ) -> None:
     deps = deps_for(engine_db)
@@ -146,14 +148,9 @@ async def test_call_hands_the_function_a_session_and_the_turns_access(
     assert access.project.id == deps.project_id
     assert access.role == ProjectRole.OWNER
 
-
-async def test_session_of_loads_the_turns_session(engine_db: Session) -> None:
-    deps = deps_for(engine_db)
-
     loaded = await calls.call(
         deps, lambda db, _access: calls.session_of(db, deps).id, action="p"
     )
-
     assert loaded == deps.session_id
 
 

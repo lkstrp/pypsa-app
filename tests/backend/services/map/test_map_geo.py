@@ -381,28 +381,43 @@ def _two_bus_line_network() -> pypsa.Network:
     return n
 
 
-def test_a_line_with_wkt_linestring_geometry_round_trips_as_vertex_pairs(
-    app: FastAPI, tmp_path: Path
+@pytest.mark.parametrize(
+    ("wkt", "expected"),
+    [
+        pytest.param(
+            "LINESTRING (0 0, 0.5 0.5, 1 1)",
+            [[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]],
+            id="linestring-round-trips-as-vertex-pairs",
+        ),
+        pytest.param("not a geometry", None, id="invalid-gives-null"),
+        pytest.param(
+            "LINESTRING Z (0 0 5, 1 1 6)",
+            [[0.0, 0.0], [1.0, 1.0]],
+            id="3d-drops-the-z-ordinate",
+        ),
+        pytest.param(
+            "MULTILINESTRING ((0 0, 0.5 0.5), (0.5 0.5, 1 1))",
+            [[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]],
+            id="mergeable-multilinestring-gives-coordinates",
+        ),
+        pytest.param(
+            "MULTILINESTRING ((0 0, 0.5 0.5), (5 5, 6 6))",
+            None,
+            id="unmergeable-multilinestring-gives-null",
+        ),
+    ],
+)
+def test_a_wkt_line_geometry_reads_as_vertex_pairs_or_null(
+    app: FastAPI, tmp_path: Path, wkt: str, expected: list[list[float]] | None
 ) -> None:
     n = _two_bus_line_network()
-    n.lines.loc["l0", "geometry"] = "LINESTRING (0 0, 0.5 0.5, 1 1)"
+    n.lines.loc["l0", "geometry"] = wkt
 
     client = _write(app, n, tmp_path)
     body = client.fetch()
 
     idx = body["edges"]["name"].index("l0")
-    assert body["edges"]["geometry"][idx] == [[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]]
-
-
-def test_invalid_wkt_geometry_gives_null(app: FastAPI, tmp_path: Path) -> None:
-    n = _two_bus_line_network()
-    n.lines.loc["l0", "geometry"] = "not a geometry"
-
-    client = _write(app, n, tmp_path)
-    body = client.fetch()
-
-    idx = body["edges"]["name"].index("l0")
-    assert body["edges"]["geometry"][idx] is None
+    assert body["edges"]["geometry"][idx] == expected
 
 
 def test_a_record_without_the_geometry_column_gives_all_null(
@@ -435,43 +450,6 @@ def test_an_empty_string_geometry_gives_null_without_logging_a_failure(
     idx = body["edges"]["name"].index("l0")
     assert body["edges"]["geometry"][idx] is None
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
-
-
-def test_3d_wkt_geometry_drops_the_z_ordinate(app: FastAPI, tmp_path: Path) -> None:
-    n = _two_bus_line_network()
-    n.lines.loc["l0", "geometry"] = "LINESTRING Z (0 0 5, 1 1 6)"
-
-    client = _write(app, n, tmp_path)
-    body = client.fetch()
-
-    idx = body["edges"]["name"].index("l0")
-    assert body["edges"]["geometry"][idx] == [[0.0, 0.0], [1.0, 1.0]]
-
-
-def test_a_mergeable_multilinestring_gives_coordinates(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    n = _two_bus_line_network()
-    n.lines.loc["l0", "geometry"] = "MULTILINESTRING ((0 0, 0.5 0.5), (0.5 0.5, 1 1))"
-
-    client = _write(app, n, tmp_path)
-    body = client.fetch()
-
-    idx = body["edges"]["name"].index("l0")
-    assert body["edges"]["geometry"][idx] == [[0.0, 0.0], [0.5, 0.5], [1.0, 1.0]]
-
-
-def test_an_unmergeable_multilinestring_gives_null(
-    app: FastAPI, tmp_path: Path
-) -> None:
-    n = _two_bus_line_network()
-    n.lines.loc["l0", "geometry"] = "MULTILINESTRING ((0 0, 0.5 0.5), (5 5, 6 6))"
-
-    client = _write(app, n, tmp_path)
-    body = client.fetch()
-
-    idx = body["edges"]["name"].index("l0")
-    assert body["edges"]["geometry"][idx] is None
 
 
 # --- multi-period and stochastic records are refused -----------------------

@@ -282,8 +282,18 @@ def test_a_windowed_request_matches_the_windows_resample(
             )
 
 
-def test_a_member_without_p_max_pu_overrides_reads_the_manifest_default(
-    dispatch_values_record_path: Path,
+@pytest.mark.parametrize(
+    ("member", "expected"),
+    [
+        pytest.param("lk_default", [1.0] * 6, id="no-override-reads-manifest-default"),
+        pytest.param("lk_scalar", [0.3] * 6, id="scalar-broadcast-reads-own-value"),
+        pytest.param(
+            "lk_series", [1.0, 0.4, 0.7, 0.6, 0.9, 0.3], id="series-matches-own-series"
+        ),
+    ],
+)
+def test_a_p_max_pu_member_reads_its_own_value_at_every_step(
+    dispatch_values_record_path: Path, member: str, expected: list[float]
 ) -> None:
     result = network_source_values(
         dispatch_values_record_path,
@@ -294,45 +304,9 @@ def test_a_member_without_p_max_pu_overrides_reads_the_manifest_default(
         start=None,
         end=None,
     )
-    index = result.members.index("lk_default")
+    index = result.members.index(member)
 
-    assert all(row[index] == pytest.approx(1.0) for row in result.values)
-
-
-def test_a_scalar_broadcast_member_reads_its_own_value_at_every_step(
-    dispatch_values_record_path: Path,
-) -> None:
-    result = network_source_values(
-        dispatch_values_record_path,
-        None,
-        "branch",
-        "a:Link.p_max_pu",
-        step="snapshot",
-        start=None,
-        end=None,
-    )
-    index = result.members.index("lk_scalar")
-
-    assert all(row[index] == pytest.approx(0.3) for row in result.values)
-
-
-def test_a_per_snapshot_series_member_matches_its_own_series(
-    dispatch_values_record_path: Path, dispatch_values_network: pypsa.Network
-) -> None:
-    result = network_source_values(
-        dispatch_values_record_path,
-        None,
-        "branch",
-        "a:Link.p_max_pu",
-        step="snapshot",
-        start=None,
-        end=None,
-    )
-    index = result.members.index("lk_series")
-    expected = list(dispatch_values_network.links_t.p_max_pu["lk_series"])
-
-    actual = [row[index] for row in result.values]
-    assert actual == pytest.approx(expected)
+    assert [row[index] for row in result.values] == pytest.approx(expected)
 
 
 # --- a member missing its output row entirely --------------------------
@@ -386,31 +360,6 @@ def output_sparse_record_path(tmp_path: Path) -> Path:
     return path
 
 
-def test_a_member_missing_its_output_row_reads_the_registry_default_not_zero(
-    output_sparse_record_path: Path,
-) -> None:
-    """`Link.mu_upper`'s registry default is NaN, never 0 - a member with no
-    row at all (`lk_plain`, surgically stripped) must read `None`
-    (`clean_float(nan)`), not silently fall back to a plain 0.
-    """
-    result = network_source_values(
-        output_sparse_record_path,
-        None,
-        "branch",
-        "a:Link.mu_upper",
-        step=None,
-        start=None,
-        end=None,
-    )
-    index = result.members.index("lk_plain")
-
-    assert all(row[index] is None for row in result.values)
-    # The fixture actually exercises the fallback: `lk_ext` kept its real,
-    # non-null rows.
-    kept_index = result.members.index("lk_ext")
-    assert all(row[kept_index] is not None for row in result.values)
-
-
 @pytest.fixture
 def all_nan_dual_record_path(tmp_path: Path) -> Path:
     """`lk_plain`'s `mu_upper` present at every snapshot, but NULL-valued.
@@ -432,18 +381,22 @@ def all_nan_dual_record_path(tmp_path: Path) -> Path:
     return path
 
 
-def test_a_member_with_an_all_nan_dual_reads_the_registry_default_not_zero(
-    all_nan_dual_record_path: Path,
+@pytest.mark.parametrize(
+    "fixture_name", ["output_sparse_record_path", "all_nan_dual_record_path"]
+)
+def test_a_member_without_a_dual_reads_the_registry_default_not_zero(
+    fixture_name: str, request: pytest.FixtureRequest
 ) -> None:
-    """A NULL-valued per-snapshot row must fall through the coalesce like a
-    genuinely absent one, not read as 0. `SUM` skips a NULL `value` while
-    `COUNT(*)` still counts the row as covered - without excluding NULLs from
-    the covered set, that zeroes the (step_weight - covered_count) fallback
-    term for a step that is actually fully uncovered, reading 0.0 instead of
-    `Link.mu_upper`'s NaN (-> `None`) registry default.
+    """`Link.mu_upper`'s registry default is NaN, never 0.
+
+    `lk_plain` has either no row at all (surgically stripped) or a NULL-valued
+    per-snapshot row. Both must fall through the coalesce to `None`
+    (`clean_float(nan)`), not read as 0: `SUM` skips a NULL `value` while
+    `COUNT(*)` still counts the row as covered, so NULLs must be excluded
+    from the covered set.
     """
     result = network_source_values(
-        all_nan_dual_record_path,
+        request.getfixturevalue(fixture_name),
         None,
         "branch",
         "a:Link.mu_upper",
@@ -454,6 +407,7 @@ def test_a_member_with_an_all_nan_dual_reads_the_registry_default_not_zero(
     index = result.members.index("lk_plain")
 
     assert all(row[index] is None for row in result.values)
+    # The fixture exercises the fallback: `lk_ext` kept its real, non-null rows.
     kept_index = result.members.index("lk_ext")
     assert all(row[kept_index] is not None for row in result.values)
 
@@ -473,40 +427,51 @@ def _values(record_path: Path, target: str, source: str) -> Any:
     )
 
 
-def test_an_absent_component_type_is_a_component_not_found_error(
-    record_path: Path,
+@pytest.mark.parametrize(
+    ("target", "source", "error"),
+    [
+        pytest.param(
+            "branch", "a:Transformer.s_nom", ComponentNotFoundError, id="absent-type"
+        ),
+        pytest.param(
+            "branch",
+            "a:Generator.p_nom",
+            ComponentNotFoundError,
+            id="outside-map-components",
+        ),
+        pytest.param(
+            "bus",
+            "a:Line.s_nom",
+            ComponentNotFoundError,
+            id="component-of-other-target",
+        ),
+        pytest.param(
+            "branch",
+            "a:Bus.v_nom",
+            ComponentNotFoundError,
+            id="bus-attribute-on-branch",
+        ),
+        pytest.param(
+            "bus", "a:Bus.nonesuch", AttributeNotFoundError, id="unknown-attribute"
+        ),
+        pytest.param(
+            "bus",
+            "a:Bus.installed_capacity",
+            AttributeNotFoundError,
+            id="statistics-name-is-no-attribute",
+        ),
+        pytest.param("bus", "s:nonesuch", NotFoundError, id="unknown-statistic"),
+        pytest.param("bus", "x:foo", UnprocessableError, id="neither-form"),
+        pytest.param(
+            "bus", "a:Bus.p", AttributeNotFoundError, id="output-on-unsolved-record"
+        ),
+    ],
+)
+def test_an_unresolvable_source_is_rejected(
+    record_path: Path, target: str, source: str, error: type[Exception]
 ) -> None:
-    with pytest.raises(ComponentNotFoundError):
-        _values(record_path, "branch", "a:Transformer.s_nom")
-
-
-def test_a_component_outside_map_components_is_a_component_not_found_error(
-    record_path: Path,
-) -> None:
-    with pytest.raises(ComponentNotFoundError):
-        _values(record_path, "branch", "a:Generator.p_nom")
-
-
-def test_an_unknown_attribute_name_is_an_attribute_not_found_error(
-    record_path: Path,
-) -> None:
-    with pytest.raises(AttributeNotFoundError):
-        _values(record_path, "bus", "a:Bus.nonesuch")
-
-
-def test_a_statistics_name_is_not_a_resolvable_attribute(record_path: Path) -> None:
-    with pytest.raises(AttributeNotFoundError):
-        _values(record_path, "bus", "a:Bus.installed_capacity")
-
-
-def test_an_unknown_statistic_is_not_found(record_path: Path) -> None:
-    with pytest.raises(NotFoundError):
-        _values(record_path, "bus", "s:nonesuch")
-
-
-def test_a_source_of_neither_form_is_unprocessable(record_path: Path) -> None:
-    with pytest.raises(UnprocessableError):
-        _values(record_path, "bus", "x:foo")
+    with pytest.raises(error):
+        _values(record_path, target, source)
 
 
 def test_an_injection_shaped_source_name_never_reaches_sql(
@@ -531,8 +496,3 @@ def test_an_injection_shaped_source_name_never_reaches_sql(
     # `resolve_source` checks names without `RecordReader.query`, so the spy sees no
     # traffic and the payload must never appear in it.
     assert not any(payload in sql for sql in executed)
-
-
-def test_an_output_source_on_an_unsolved_record_is_unknown(record_path: Path) -> None:
-    with pytest.raises(AttributeNotFoundError):
-        _values(record_path, "bus", "a:Bus.p")

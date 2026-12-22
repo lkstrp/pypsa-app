@@ -48,19 +48,6 @@ def _unpublished(db: Session, project: Project, state: object, **kwargs: object)
     return fake, run
 
 
-def test_the_job_settles_once_the_backend_reports_delivered(
-    world,
-) -> None:
-    db, project, _bkt = world
-    fake, run = _unpublished(db, project, "pending")
-
-    assert job.entry(run.id) == Outcome.FAILED
-
-    fake.proposal_state = "delivered"
-    assert job.entry(run.id) == Outcome.SETTLED
-    assert [p[0] for p in fake.proposals] == [str(run.id)] * 2
-
-
 def test_an_error_fails_the_job_for_the_workers_backoff(world) -> None:
     db, project, _bkt = world
     _fake, run = _unpublished(db, project, RuntimeError("ssh down"))
@@ -110,6 +97,7 @@ def test_closing_the_job_queues_the_deferred_study_settlement(
     fake.proposal_state = state
     assert job.entry(run.id) == Outcome.SETTLED
     assert _open_settles(db, run) == 1
+    assert [p[0] for p in fake.proposals] == [str(run.id)] * 2
 
 
 def test_a_run_without_a_study_queues_no_settlement(world) -> None:
@@ -258,19 +246,12 @@ def _held_by_a_queued_run(db: Session, project: Project, **kwargs: object):
     return fake, run, other, workdir
 
 
-def test_a_sync_held_by_a_queued_run_keeps_the_job_open(world) -> None:
-    db, project, _bkt = world
-    _fake, run, _other, workdir = _held_by_a_queued_run(db, project)
-
-    assert settle_run_version(run.id) is False
-    assert job.entry(run.id) == Outcome.FAILED
-    assert hub._marker_version(workdir) == 1
-
-
 def test_the_job_settles_once_the_held_sync_is_free(world) -> None:
     db, project, _bkt = world
     _fake, run, other, workdir = _held_by_a_queued_run(db, project)
+    assert settle_run_version(run.id) is False
     assert job.entry(run.id) == Outcome.FAILED
+    assert hub._marker_version(workdir) == 1
 
     other.status = RunStatus.COMPLETED
     run.published = True

@@ -166,6 +166,7 @@ async def test_unreachable_host_is_transport_error() -> None:
     )
     with pytest.raises(TransportError):
         await client.start()
+    assert client.image_digest is None
     with pytest.raises(TransportError):
         await client.status("j", "/w")
     with pytest.raises(TransportError):
@@ -252,17 +253,6 @@ async def test_early_aclose_closes_the_response() -> None:
     await client.stop()
 
     assert closed == [True]
-
-
-async def test_start_raises_transport_error_when_unreachable() -> None:
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused", request=request)
-
-    client = ExecHostClient("http://x", SECRET, transport=httpx.MockTransport(refuse))
-    with pytest.raises(TransportError):
-        await client.start()
-    assert client.image_digest is None
-    await client.stop()
 
 
 async def test_start_records_the_hosts_image_digest() -> None:

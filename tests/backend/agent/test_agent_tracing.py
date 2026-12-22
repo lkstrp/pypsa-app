@@ -438,11 +438,18 @@ async def _turn_attributes(
     return dict(_by_name(spans, telemetry.TURN_SPAN_NAME).attributes)
 
 
-async def test_content_turn_span_marks_a_user_prompt(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("fields", "kind"),
+    [
+        pytest.param({}, "user", id="user"),
+        pytest.param({"prompt_kind": "event"}, "event", id="event"),
+    ],
+)
+async def test_content_turn_span_marks_the_prompt_kind(
+    monkeypatch: pytest.MonkeyPatch, fields: dict, kind: str
 ) -> None:
-    attrs = await _turn_attributes(monkeypatch, "content")
-    assert attrs[telemetry.ATTR_PROMPT_KIND] == "user"
+    attrs = await _turn_attributes(monkeypatch, "content", **fields)
+    assert attrs[telemetry.ATTR_PROMPT_KIND] == kind
     assert json.loads(attrs[telemetry.ATTR_ANSWERS]) == []
 
 
@@ -462,13 +469,6 @@ async def test_content_turn_span_carries_answers_with_other(
     assert attrs[telemetry.ATTR_PROMPT_KIND] == "answers"
     assert json.loads(attrs[telemetry.ATTR_ANSWERS]) == answers
     assert attrs[telemetry.ATTR_OWN_WORDS] == "Use 2013."
-
-
-async def test_content_turn_span_marks_an_event_prompt(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    attrs = await _turn_attributes(monkeypatch, "content", prompt_kind="event")
-    assert attrs[telemetry.ATTR_PROMPT_KIND] == "event"
 
 
 async def test_metadata_turn_span_omits_prompt_kind_answers_and_own_words(

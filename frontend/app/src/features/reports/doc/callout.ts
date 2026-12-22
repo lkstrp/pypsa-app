@@ -22,6 +22,15 @@ const CALLOUT_LABELS: Record<CalloutKind, string> = {
   caution: "Caution",
 }
 
+/** The status tone each kind is painted in (`data-tone`, read by the callout CSS in `index.css`). */
+const CALLOUT_TONES: Record<CalloutKind, string> = {
+  note: "info",
+  tip: "success",
+  warning: "warning",
+  caution: "destructive",
+  important: "neutral",
+}
+
 /** `renderHTML` specs build elements with `document.createElement`, which always makes an
  *  HTML-namespace element, so a bare `"svg"`/`"path"` tag never paints. `"<namespace> <tag>"` is
  *  `prosemirror-model`'s syntax for a namespaced element, hence the `SVG_NS` prefix below. */
@@ -160,7 +169,10 @@ export const CalloutNode = Node.create({
     const kind = (node.attrs.kind as CalloutKind | undefined) ?? "note"
     return [
       "div",
-      mergeAttributes(HTMLAttributes, { "data-type": CALLOUT_NAME }),
+      mergeAttributes(HTMLAttributes, {
+        "data-type": CALLOUT_NAME,
+        "data-tone": CALLOUT_TONES[kind],
+      }),
       [
         "div",
         { class: "report-callout-label", contenteditable: "false" },
