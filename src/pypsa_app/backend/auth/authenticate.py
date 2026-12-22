@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.auth.session import STORE_TRANSIENT_ERRORS, get_session_store
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
-from pypsa_app.backend.models import User, UserRole, UserStatus
+from pypsa_app.backend.models import User, UserRole, UserStatus, username_matches
 from pypsa_app.backend.process_state import Holder
 from pypsa_app.backend.settings import settings
 
@@ -27,7 +27,7 @@ def _lookup_auth_disabled_user_id() -> UUID | None:
         return None
     db = new_session()
     try:
-        user = db.scalars(select(User).where(User.username == "system")).first()
+        user = db.scalars(select(User).where(username_matches("system"))).first()
         return user.id if user else None
     finally:
         db.close()
@@ -60,7 +60,7 @@ def ensure_system_user(db: Session) -> User:
     if settings.auth_enabled:
         msg = "Cannot create system user when authentication is enabled"
         raise RuntimeError(msg)
-    system_user = db.scalars(select(User).where(User.username == "system")).first()
+    system_user = db.scalars(select(User).where(username_matches("system"))).first()
     if not system_user:
         system_user = User(
             username="system", role=UserRole.ADMIN, status=UserStatus.ACTIVE

@@ -46,7 +46,7 @@ class User(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
 
     # User profile
-    username: Mapped[str] = mapped_column(String(255), unique=True)
+    username: Mapped[str] = mapped_column(String(255))
     email: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
     avatar_url: Mapped[str | None] = mapped_column(String(512))
 
@@ -75,7 +75,11 @@ class User(Base):
     )
 
     # Emails are one mailbox whatever their case, rows stored mixed-case included.
-    __table_args__ = (Index("uq_users_email_lower", func.lower(email), unique=True),)
+    # Usernames keep their typed case but are unique whatever it is.
+    __table_args__ = (
+        Index("uq_users_email_lower", func.lower(email), unique=True),
+        Index("uq_users_username_lower", func.lower(username), unique=True),
+    )
 
     def update_last_login(self) -> None:
         """Update last login timestamp to current time."""
@@ -85,6 +89,14 @@ class User(Base):
 def email_matches(email: str) -> ColumnElement[bool]:
     """Case-insensitive match on `User.email`, so mixed-case rows still match."""
     return func.lower(User.email) == email.lower()
+
+
+def username_matches(name: str) -> ColumnElement[bool]:
+    """Case-insensitive match on `User.username`, folded in SQL like its index.
+
+    SQLite's `lower()` folds ASCII only, so non-ASCII case variants differ there.
+    """
+    return func.lower(User.username) == func.lower(name)
 
 
 class FederatedIdentity(Base):
