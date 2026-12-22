@@ -121,6 +121,14 @@ export const ON_STAGE = "On stage"
 /** Group of the focused tab's own actions, listed right after On stage. */
 export const TAB_ACTIONS = "Actions"
 
+/** What Enter does on a row of this group, named in the palette's footer. */
+export function enterActionLabel(group: string): string {
+  if (group === ON_STAGE) return "Go to tab"
+  if (group.startsWith("Open ")) return group
+  if (group === COMPARE_WITH) return "Compare"
+  return "Run command"
+}
+
 export interface Command {
   id: string
   label: string

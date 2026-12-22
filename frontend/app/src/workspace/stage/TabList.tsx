@@ -29,7 +29,7 @@ function Row({
 }) {
   const kind = surface.desc ? (kindOf(surface.desc) as TabKind<TabDescriptor>) : null
   return (
-    <Item variant="row" className="h-7.5 flex-nowrap py-0 pr-1.5" data-tab-row={refKey(tab.ref)}>
+    <Item variant="panel" className="flex-nowrap pr-1.5" data-tab-row={refKey(tab.ref)}>
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-2.25 text-left"
@@ -79,7 +79,7 @@ export function TabListPill({
         {hidden.length} more
         <ChevronDown className="size-3" />
       </PopoverTrigger>
-      <PopoverContent variant="pop" align="start" sideOffset={8} className="w-59">
+      <PopoverContent variant="panel" align="start" sideOffset={8} className="w-59">
         <div className="flex flex-col p-1">
           {hidden.map((i) => (
             <Row
@@ -96,7 +96,7 @@ export function TabListPill({
           {assistant > 0 && <Separator className="my-1" />}
           {assistant > 0 && (
             <Item
-              variant="row"
+              variant="panel"
               render={<button type="button" />}
               className="text-left text-muted-foreground"
               onClick={() => {

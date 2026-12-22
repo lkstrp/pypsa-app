@@ -158,7 +158,7 @@ export function AddLayerPicker({
 
   return (
     <Popover open={!!picker} onOpenChange={(open) => !open && close()}>
-      <PopoverContent anchor={anchor} align="start" className="w-64 p-0">
+      <PopoverContent variant="panel" anchor={anchor} align="start" className="w-64">
         <Command items={groups} value={query} onValueChange={setQuery}>
           <CommandInput placeholder="Search sources…" />
           <CommandList>
@@ -174,6 +174,7 @@ export function AddLayerPicker({
                       key={`${entry.source.kind}:${entry.source.path}`}
                       value={entry}
                       onClick={() => pick(entry)}
+                      className="h-auto min-h-8 py-1"
                     >
                       <Icon className="size-4 shrink-0" />
                       <span className="flex min-w-0 flex-col">

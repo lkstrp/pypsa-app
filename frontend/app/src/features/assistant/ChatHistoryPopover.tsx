@@ -99,7 +99,7 @@ export function ChatHistoryPopover({
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger render={trigger} />
-      <PopoverContent align="start" className="w-80 gap-0 p-0">
+      <PopoverContent variant="panel" align="start" className="w-80">
         <div className="relative p-2 pb-1.5">
           <Search
             className="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 opacity-50"
@@ -122,7 +122,7 @@ export function ChatHistoryPopover({
         {canEdit && (
           <div className="px-1 pb-1">
             <Item
-              variant="row"
+              variant="panel"
               render={<button type="button" />}
               onClick={() => {
                 onNewChat()
@@ -191,7 +191,7 @@ function HistoryRow({
   // Keep the Actions menu mounted during rename, or Base UI's focus-restore races autoFocus and a spurious blur cancels it.
   return (
     <Item
-      variant="row"
+      variant="panel"
       render={<li />}
       id={optionId(session.id)}
       role="option"

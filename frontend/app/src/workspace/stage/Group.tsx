@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Ellipsis, House, PanelRight, Plus } from "lucide-react"
+import { Ellipsis, House, PanelRight, Pin, PinOff, Plus, X, XSquare } from "lucide-react"
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter"
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element"
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine"
@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils"
 import { IconButton } from "@/components/icon-button"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
+import { MenuShortcut } from "@/lib/shortcuts/ShortcutKbd"
 import { useShortcutLabel } from "@/lib/shortcuts/store"
 import { useShellStore } from "@/shell/store"
 import { EMPTY_LAYOUT, refKey, type Group as GroupModel } from "../layout/model"
@@ -116,24 +117,28 @@ export function Group({ group, projectId }: { group: GroupModel; projectId: stri
                   </TooltipTrigger>
                   <TooltipContent>More</TooltipContent>
                 </Tooltip>
-                <DropdownMenuContent variant="pop" align="end">
+                <DropdownMenuContent align="end">
                   {activeTab && (
                     <DropdownMenuItem
                       onClick={() =>
                         useLayoutStore.getState().pin(activeTab.ref, !activeTab.pinned)
                       }
                     >
+                      {activeTab.pinned ? <PinOff /> : <Pin />}
                       {activeTab.pinned ? "Unpin" : "Pin"}
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuSeparator />
+                  {activeTab && <DropdownMenuSeparator />}
                   <DropdownMenuItem disabled={!activeTab} onClick={() => closeAt(group.active)}>
+                    <X />
                     Close
+                    <MenuShortcut id="tab.close" />
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     disabled={group.tabs.length <= 1}
                     onClick={() => closeOthersAt(group.active)}
                   >
+                    <XSquare />
                     Close others
                   </DropdownMenuItem>
                 </DropdownMenuContent>

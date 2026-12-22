@@ -447,7 +447,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
 
   // The Runs panel opens as a tab of the group and is closed again after the shot.
   await page.getByRole("button", { name: "Type a command or search…" }).click()
-  await page.getByPlaceholder("Search commands…").fill("Open Runs")
+  await page.getByPlaceholder("Search commands").fill("Open Runs")
   await page.keyboard.press("Enter")
   await expect(page.locator('[data-pill^="activity:"]')).toBeVisible()
   await expect(page.getByRole("group", { name: "Filter by status" })).toBeVisible()
@@ -516,7 +516,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
   const openCommand = (query?: string) => async () => {
     await page.keyboard.press("Escape")
     await commandBar.click()
-    const input = page.getByPlaceholder("Search commands…")
+    const input = page.getByPlaceholder("Search commands")
     await input.waitFor()
     if (query) await input.fill(query)
   }
@@ -573,13 +573,41 @@ test("capture design reference screenshots", async ({ page, request }) => {
   }
   await expect(page.locator("[data-group-id]")).toHaveCount(1)
   await page.waitForLoadState("networkidle")
+
+  // Verb menus over the workspace, the chat's session menu, a tab pill's context menu and the group's More.
+  await captureAll(page, "session-menu", async () => {
+    await page.keyboard.press("Escape")
+    await page
+      .getByTestId("assistant-header")
+      .locator("button:has(svg.lucide-chevron-down)")
+      .click()
+    await page.getByRole("menu").waitFor()
+  })
+  await page.keyboard.press("Escape")
+  await captureAll(page, "tab-menu", async () => {
+    await page.keyboard.press("Escape")
+    await page.locator("[data-pill]").first().click({ button: "right" })
+    await page.getByRole("menu").waitFor()
+  })
+  await page.keyboard.press("Escape")
+  await captureAll(page, "group-more", async () => {
+    await page.keyboard.press("Escape")
+    await page
+      .locator("[data-group-id]")
+      .first()
+      .getByRole("button", { name: "More", exact: true })
+      .click()
+    await page.getByRole("menu").waitFor()
+  })
+  await page.keyboard.press("Escape")
+
   await captureAll(page, "single")
 
   for (const name of extraNames) {
     await page.getByRole("button", { name: "Add a tab to this group" }).click()
-    await page.getByPlaceholder("Search commands…").fill(name)
+    await page.getByPlaceholder("Search commands").fill(name)
     await page.keyboard.press("Enter")
-    await expect(page.getByPlaceholder("Search commands…")).toBeHidden()
+    await expect(page.getByPlaceholder("Search commands")).toBeHidden()
   }
   await page.waitForLoadState("networkidle")
   await captureAll(page, "tabs", async () => {

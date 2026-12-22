@@ -7,12 +7,7 @@ import { EmptyList } from "@/components/list-rows"
 import { SearchInput } from "@/components/list-controls"
 import { Item } from "@/components/ui/item"
 import { Toggle } from "@/components/ui/toggle"
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu"
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu"
 import { IconButton } from "@/components/icon-button"
 import {
   DropdownMenu,
@@ -32,7 +27,7 @@ import {
   type TabDescriptor,
   type TabKindId,
 } from "@/workspace"
-import { AttentionDot, LibraryRow } from "./LibraryRow"
+import { AttentionDot, LibraryRow, RowMenuItems } from "./LibraryRow"
 import {
   buildLibrary,
   LIBRARY_KINDS,
@@ -75,16 +70,7 @@ function GroupHeader({
     <ContextMenu>
       <ContextMenuTrigger render={<div />}>{button}</ContextMenuTrigger>
       <ContextMenuContent>
-        {group.menu.map((item) => (
-          <ContextMenuItem
-            key={item.label}
-            variant={item.destructive ? "destructive" : "default"}
-            onClick={item.onSelect}
-          >
-            <item.icon className="size-4" />
-            {item.label}
-          </ContextMenuItem>
-        ))}
+        <RowMenuItems menu={group.menu} kind="context" />
       </ContextMenuContent>
     </ContextMenu>
   )
@@ -249,7 +235,7 @@ function LibraryBody({
                   <DropdownMenuContent align="end">
                     {section.actions.map((a) => (
                       <DropdownMenuItem key={a.label} onClick={a.onSelect}>
-                        <a.icon className="size-4" />
+                        <a.icon />
                         {a.label}
                       </DropdownMenuItem>
                     ))}

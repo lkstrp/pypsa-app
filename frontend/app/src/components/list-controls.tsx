@@ -8,6 +8,7 @@ import {
   Columns3,
   Plus,
   Search,
+  X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -156,13 +157,16 @@ export function FacetFilter({
             onCheckedChange={() => toggle(o.value)}
             closeOnClick={false}
           >
-            {o.label}
+            <span className="min-w-0 truncate">{o.label}</span>
           </DropdownMenuCheckboxItem>
         ))}
         {selected.length > 0 && (
           <>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => onChange([])}>Clear filter</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => onChange([])}>
+              <X />
+              Clear filter
+            </DropdownMenuItem>
           </>
         )}
       </DropdownMenuContent>

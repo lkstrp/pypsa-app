@@ -255,6 +255,27 @@ describe("AppShell shortcut list", () => {
     expect(useDialogStore.getState().open).toBeNull()
   })
 
+  it("closes the palette when the list shortcut opens the shortcut dialog", async () => {
+    useLayoutStore.setState({ activeProjectId: null })
+    const stub = stubFetch()
+    stub.route("/api/v1/projects/", { data: [], meta: { ...LIST_META, count: 0, total: 0 } })
+    renderApp(
+      <Routes>
+        <Route element={<AppShell />}>
+          <Route path="/" element={<div>home</div>} />
+        </Route>
+      </Routes>,
+      { stub },
+    )
+    await userEvent.keyboard(isMac ? "{Meta>}k{/Meta}" : "{Control>}k{/Control}")
+    await screen.findByPlaceholderText(/search commands/i)
+    await userEvent.keyboard(isMac ? "{Meta>}/{/Meta}" : "{Control>}/{/Control}")
+    expect(useDialogStore.getState().open).toEqual({ kind: "shortcuts" })
+    await waitFor(() =>
+      expect(screen.queryByPlaceholderText(/search commands/i)).not.toBeInTheDocument(),
+    )
+  })
+
   it("leaves another open dialog in place on the list shortcut", async () => {
     useLayoutStore.setState({ activeProjectId: null })
     const stub = stubFetch()

@@ -6,11 +6,12 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu"
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { UnseenDot } from "@/components/unseen-dot"
-import { finishRename, useEntryDrag } from "@/workspace"
+import { finishRename, useEntryDrag, type RowMenuItem } from "@/workspace"
 import type { LibraryRow as RowModel } from "./model"
 
 const STATUS = {
@@ -18,6 +19,43 @@ const STATUS = {
   queued: { glyph: "QUEUED", label: "Queued" },
   failed: { glyph: "FAILED", label: "Failed" },
 } as const
+
+/** Row actions with the destructive ones last, set apart by a separator. */
+function orderMenu(menu: readonly RowMenuItem[]) {
+  const safe = menu.filter((i) => !i.destructive)
+  const destructive = menu.filter((i) => i.destructive)
+  return { safe, destructive }
+}
+
+/** A row's or group's actions as menu items, where `kind` picks the dropdown or context-menu parts. */
+export function RowMenuItems({
+  menu,
+  kind,
+}: {
+  menu: readonly RowMenuItem[]
+  kind: "dropdown" | "context"
+}) {
+  const { safe, destructive } = orderMenu(menu)
+  const Item = kind === "dropdown" ? DropdownMenuItem : ContextMenuItem
+  const Separator = kind === "dropdown" ? DropdownMenuSeparator : ContextMenuSeparator
+  const render = (item: RowMenuItem) => (
+    <Item
+      key={item.label}
+      variant={item.destructive ? "destructive" : "default"}
+      onClick={item.onSelect}
+    >
+      <item.icon />
+      {item.label}
+    </Item>
+  )
+  return (
+    <>
+      {safe.map(render)}
+      {safe.length > 0 && destructive.length > 0 && <Separator />}
+      {destructive.map(render)}
+    </>
+  )
+}
 
 /** The dot on a row that wants the user's eye. */
 export function AttentionDot() {
@@ -85,16 +123,7 @@ export function LibraryRow({
           ? {
               label: "Row actions",
               reveal: true,
-              content: row.menu.map((item) => (
-                <DropdownMenuItem
-                  key={item.label}
-                  variant={item.destructive ? "destructive" : "default"}
-                  onClick={item.onSelect}
-                >
-                  <item.icon className="size-4" />
-                  {item.label}
-                </DropdownMenuItem>
-              )),
+              content: <RowMenuItems menu={row.menu} kind="dropdown" />,
             }
           : undefined
       }
@@ -106,16 +135,7 @@ export function LibraryRow({
         <ContextMenu>
           <ContextMenuTrigger render={<div />}>{body}</ContextMenuTrigger>
           <ContextMenuContent>
-            {row.menu.map((item) => (
-              <ContextMenuItem
-                key={item.label}
-                variant={item.destructive ? "destructive" : "default"}
-                onClick={item.onSelect}
-              >
-                <item.icon className="size-4" />
-                {item.label}
-              </ContextMenuItem>
-            ))}
+            <RowMenuItems menu={row.menu} kind="context" />
           </ContextMenuContent>
         </ContextMenu>
       ) : (

@@ -15,7 +15,6 @@ import { IconButton } from "@/components/icon-button"
 import { Button } from "@/components/ui/button"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { Kbd } from "@/components/ui/kbd"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { Search } from "lucide-react"
 import { LIBRARY_KINDS } from "@/features/library"
@@ -27,6 +26,7 @@ import { useProjectContents, useProjects } from "@/lib/api/queries"
 import { isMac } from "@/lib/keys"
 import { useShortcut } from "@/lib/shortcuts/dispatch"
 import { ShortcutKbd } from "@/lib/shortcuts/ShortcutKbd"
+import { useShortcutLabel } from "@/lib/shortcuts/store"
 import { canEdit } from "@/lib/roles"
 import {
   beginPicking,
@@ -40,6 +40,7 @@ import {
 import { SurfaceName } from "@/workspace/stage/Pill"
 import {
   ON_STAGE,
+  enterActionLabel,
   entityCommands,
   groupedCommands,
   projectCommands,
@@ -52,8 +53,7 @@ import {
 } from "./commands"
 import { searchCommandGroups } from "./search"
 
-/** `palette` is the desktop popover form. */
-function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolean }) {
+function PaletteBody({ onDone }: { onDone: () => void }) {
   const selectSession = useActiveSessions((s) => s.setActiveSession)
   const focused = useFocusedDescriptor()
   const navigate = useNavigate()
@@ -74,7 +74,9 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
   // Editor predicates read live layout-store state, so it is a memo input.
   const layoutState = useLayoutStore()
   const groupId = useShellStore((s) => s.paletteTarget) ?? undefined
+  const shortcutsKey = useShortcutLabel("shortcuts.list")
   const [query, setQuery] = useState("")
+  const [highlighted, setHighlighted] = useState<CommandDef | undefined>()
 
   const canEditActiveProject = activeProjectRole !== undefined && canEdit(activeProjectRole)
   const ctx: CommandCtx = useMemo(
@@ -167,15 +169,24 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
       ?.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true }))
   }
 
+  // Autocomplete reports no highlight before one is set, so the first row stands in.
+  const current =
+    highlighted && groups.some((g) => g.items.includes(highlighted))
+      ? highlighted
+      : groups[0]?.items[0]
   return (
     <Command
       items={groups}
       value={query}
       onValueChange={setQuery}
-      variant={palette ? "palette" : undefined}
+      onItemHighlighted={(value) => setHighlighted(value as CommandDef | undefined)}
+      variant="palette"
     >
       <div onKeyDownCapture={onKeyDownCapture}>
-        <CommandInput placeholder="Search commands…" hint={palette ? <Kbd>esc</Kbd> : undefined} />
+        <CommandInput
+          placeholder="Search commands, networks, reports and chats…"
+          hint={<Kbd>esc</Kbd>}
+        />
         <CommandList>
           <CommandEmpty>No results found.</CommandEmpty>
           {groups.map((group) => (
@@ -183,21 +194,30 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
               {group.items.map((cmd) => (
                 <CommandItem key={cmd.id} value={cmd} onClick={(e) => run(cmd, e.altKey)}>
                   {cmd.icon && <cmd.icon />}
-                  {cmd.surface ? <SurfaceName surface={cmd.surface} /> : <span>{cmd.label}</span>}
+                  {cmd.surface ? (
+                    <SurfaceName surface={cmd.surface} />
+                  ) : (
+                    <span className="truncate">{cmd.label}</span>
+                  )}
                   {cmd.shortcutId && <ShortcutKbd id={cmd.shortcutId} className="ml-auto" />}
                 </CommandItem>
               ))}
             </CommandGroup>
           ))}
         </CommandList>
-        {palette && groups.length > 0 && (
+        {current && (
           <CommandFooter>
             <span>
-              <Kbd>↵</Kbd> open
+              <Kbd>↵</Kbd> {enterActionLabel(current.group)}
             </span>
             <span>
               <Kbd>{isMac ? "⌘↵" : "Ctrl+↵"}</Kbd> open in new group
             </span>
+            {shortcutsKey && (
+              <span className="ml-auto">
+                <Kbd>{shortcutsKey}</Kbd> shortcuts
+              </span>
+            )}
           </CommandFooter>
         )}
       </div>
@@ -205,17 +225,9 @@ function PaletteBody({ onDone, palette }: { onDone: () => void; palette?: boolea
   )
 }
 
-/** A point at the top centre of the stage, or the viewport centre before it mounts. */
-const stageTop = {
-  getBoundingClientRect: () => {
-    const stage = document.getElementById("editor-area")?.getBoundingClientRect()
-    return new DOMRect(stage ? stage.left + stage.width / 2 : window.innerWidth / 2, 6, 0, 0)
-  },
-}
-
 const ALL_CONTEXTS = ["outside", "composer", "field"] as const
 
-/** The title-bar field and its list, a popover under the field and a dialog below `md`. */
+/** The title-bar field and the centred dialog it opens, the same at every width. */
 export function CommandPalette() {
   const open = useShellStore((s) => s.paletteOpen)
   const setOpen = useShellStore((s) => s.setPaletteOpen)
@@ -231,46 +243,33 @@ export function CommandPalette() {
 
   useEffect(() => (open ? beginPicking() : undefined), [open])
 
-  const body = (palette: boolean) => (
-    <QueryBoundary>
-      <PaletteBody onDone={() => setOpen(false)} palette={palette} />
-    </QueryBoundary>
-  )
-
-  const trigger = (
-    <Button variant="command" aria-label="Type a command or search…">
+  // The bar would truncate to a stub on a phone's title bar, so it is a button there.
+  const trigger = isMobile ? (
+    <IconButton label="Type a command or search…" side="bottom" onClick={() => setOpen(!open)}>
+      <Search className="size-4" />
+    </IconButton>
+  ) : (
+    <Button
+      variant="command"
+      aria-label="Type a command or search…"
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      onClick={() => setOpen(!open)}
+    >
       <Search className="size-4 shrink-0" />
       <span className="min-w-0 truncate">Type a command or search…</span>
       <ShortcutKbd id="palette.open" />
     </Button>
   )
 
-  if (isMobile) {
-    // The bar would truncate to a stub on a phone's title bar, so it is a button there.
-    return (
-      <>
-        <IconButton label="Type a command or search…" side="bottom" onClick={() => setOpen(!open)}>
-          <Search className="size-4" />
-        </IconButton>
-        <CommandDialog open={open} onOpenChange={setOpen}>
-          {body(false)}
-        </CommandDialog>
-      </>
-    )
-  }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger render={trigger} />
-      <PopoverContent
-        variant="pop"
-        anchor={stageTop}
-        side="bottom"
-        align="center"
-        sideOffset={0}
-        className="w-130 max-w-full"
-      >
-        {body(true)}
-      </PopoverContent>
-    </Popover>
+    <>
+      {trigger}
+      <CommandDialog open={open} onOpenChange={setOpen}>
+        <QueryBoundary>
+          <PaletteBody onDone={() => setOpen(false)} />
+        </QueryBoundary>
+      </CommandDialog>
+    </>
   )
 }

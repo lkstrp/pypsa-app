@@ -41,6 +41,8 @@ const itemVariants = cva(
         muted: "border-transparent bg-muted/50",
         bubble: "rounded-[16px] border-transparent bg-muted",
         option: "rounded-sm border-transparent hover:bg-muted",
+        panel:
+          "border-transparent hover:bg-accent aria-disabled:hover:bg-transparent [&[aria-current]:not([aria-current=false])]:bg-accent [&[aria-current]:not([aria-current=false])]:text-accent-foreground data-current:bg-accent data-current:text-accent-foreground",
         row: "border-transparent hover:bg-list-item-hover aria-disabled:hover:bg-transparent data-[link=fill]:bg-list-item-hover [&[aria-current]:not([aria-current=false])]:bg-accent [&[aria-current]:not([aria-current=false])]:text-accent-foreground data-current:bg-accent data-current:text-accent-foreground data-[link=fill]:data-current:bg-accent",
       },
       size: {
@@ -53,6 +55,7 @@ const itemVariants = cva(
       // The size classes come after the variant's in the output, so a variant's own padding is restated here.
       { variant: "bubble", size: ["default", "sm", "xs"], class: "px-3 py-[7px]" },
       { variant: "row", size: ["default", "sm", "xs"], class: "gap-[9px] px-3 py-1.5" },
+      { variant: "panel", size: ["default", "sm", "xs"], class: "min-h-8 gap-2.5 px-2.5 py-1" },
       { variant: "option", size: ["default", "sm", "xs"], class: "gap-2 px-1.5 py-1" },
     ],
     defaultVariants: {

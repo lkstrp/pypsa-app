@@ -61,7 +61,7 @@ test("groups: edge drop, resize, share, undo and an old link", async ({
 
   await expect(page.locator("[data-empty-stage]")).toBeVisible()
   await page.getByRole("button", { name: "Type a command or search…" }).click()
-  await page.getByPlaceholder("Search commands…").fill("Open Project")
+  await page.getByPlaceholder("Search commands").fill("Open Project")
   await page.getByRole("option", { name: "Open Project" }).click()
   const library = page.locator('[data-pill^="library:"]')
   await expect(library).toBeVisible()
@@ -92,7 +92,7 @@ test("groups: edge drop, resize, share, undo and an old link", async ({
   expect((await workerScript).headers()["content-type"]).toContain("text/javascript")
 
   await page.getByRole("button", { name: "Type a command or search…" }).click()
-  await page.getByPlaceholder("Search commands…").fill("config.yaml")
+  await page.getByPlaceholder("Search commands").fill("config.yaml")
   await expect(page.getByRole("option", { name: /config\.yaml/ })).toBeVisible()
   await page.keyboard.press("ControlOrMeta+Enter")
   await expect(page.locator('[data-pill^="run:"]')).toBeVisible()

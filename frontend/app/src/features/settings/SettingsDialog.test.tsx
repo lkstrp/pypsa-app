@@ -7,7 +7,12 @@ import { AppDialogs } from "@/shell"
 import { useAuth } from "@/lib/stores/auth"
 import { openSettings, useDialogStore } from "@/lib/stores/dialogs"
 import { renderApp, stubFetch, VERSION, type FetchStub } from "@/test/query-harness"
-import { useLastSettingsSection } from "./sections"
+import {
+  groupSections,
+  SETTINGS_GROUPS,
+  SETTINGS_SECTIONS,
+  useLastSettingsSection,
+} from "./sections"
 import "@/test/jsdom-shims"
 
 const LOCAL = {
@@ -39,7 +44,11 @@ function Ready({ children }: { children: ReactNode }) {
 
 async function setup(version: typeof VERSION) {
   http.route("/api/v1/settings/instance", { categories: [], fields: [] })
-  http.route("/api/v1/settings/agent-models", { error: null, bootstrap_refusal: null, models: [] })
+  http.route("/api/v1/settings/agent-models", {
+    error: null,
+    bootstrap_refusal: null,
+    models: [],
+  })
   http.route("/api/v1/me/wallet", { currency: "EUR", gating: false })
   http.route("/api/v1/me/usage", {
     currency: "EUR",
@@ -79,9 +88,9 @@ describe("SettingsDialog sections", () => {
     expect(sectionLabels(await open())).toEqual([
       "General",
       "Shortcuts",
+      "Usage",
       "Instance",
       "Assistant model",
-      "Usage",
       "About",
     ])
   })
@@ -96,8 +105,8 @@ describe("SettingsDialog sections", () => {
     expect(sectionLabels(await open())).toEqual([
       "General",
       "Shortcuts",
-      "Assistant model",
       "Usage",
+      "Assistant model",
       "About",
     ])
   })
@@ -124,9 +133,9 @@ describe("SettingsDialog sections", () => {
     expect(sectionLabels(await open())).toEqual([
       "General",
       "Shortcuts",
-      "Assistant model",
       "Account",
       "Usage",
+      "Assistant model",
       "About",
     ])
   })
@@ -169,6 +178,54 @@ describe("SettingsDialog sections", () => {
     const dialog = await open()
     expect(within(dialog).queryByRole("tab", { name: "Assistant model" })).toBeNull()
     expect(within(dialog).queryByLabelText("Base URL")).toBeNull()
+  })
+})
+
+describe("SettingsDialog rail groups", () => {
+  const rail = (dialog: HTMLElement) =>
+    within(dialog).getByRole("tablist", { name: "Settings sections" })
+
+  it("shows You and This installation with their sections", async () => {
+    await setup({ ...LOCAL, instance_settings: "settings_dialog" as const })
+    const list = rail(await open())
+    expect(list).toHaveTextContent(
+      /^You\s*General\s*Shortcuts\s*Usage\s*This installation\s*Instance\s*Assistant model\s*About$/,
+    )
+  })
+
+  it("lists only About under This installation when instance settings and models are off", async () => {
+    await setup({ ...SERVER_NO_AUTH, model_management: null })
+    const list = rail(await open())
+    expect(list).toHaveTextContent(/This installation\s*About$/)
+    expect(list).not.toHaveTextContent("Instance")
+  })
+
+  it("renders no label for a group with no available section", () => {
+    const groups = groupSections(SETTINGS_SECTIONS.filter((s) => s.group === "you"))
+    expect(groups.map((g) => g.label)).toEqual(["You"])
+    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["You", "This installation"])
+  })
+
+  it("starts focus on the selected section", async () => {
+    await setup(LOCAL)
+    const dialog = await open("usage")
+    await waitFor(() => expect(within(dialog).getByRole("tab", { selected: true })).toHaveFocus())
+    expect(currentSection(dialog)).toBe("Usage")
+  })
+
+  it("keeps one arrow-key order across both groups", async () => {
+    await setup(LOCAL)
+    const dialog = await open("usage")
+    within(dialog).getByRole("tab", { selected: true }).focus()
+    await userEvent.keyboard("{ArrowDown}")
+    expect(document.activeElement).toHaveTextContent("Assistant model")
+  })
+
+  it("sets the theme from the General card", async () => {
+    await setup(LOCAL)
+    const dialog = await open()
+    await userEvent.click(within(dialog).getByRole("button", { name: "Dark" }))
+    expect(document.documentElement).toHaveClass("dark")
   })
 })
 

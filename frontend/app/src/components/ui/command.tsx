@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { InputGroup, InputGroupAddon } from "@/components/ui/input-group"
+import { overlayRowVariants } from "@/components/ui/overlay-variants"
 import { SearchIcon } from "lucide-react"
 
 /**
@@ -26,7 +27,7 @@ function Command({
   ...props
 }: React.ComponentProps<typeof Autocomplete.Root> & {
   className?: string
-  /** `palette` is the title-bar palette, on a Card `pop` surface with its own rows. */
+  /** `palette` is the title-bar palette, the body of a centred dialog with its own rows. */
   variant?: "default" | "palette"
 }) {
   return (
@@ -35,7 +36,7 @@ function Command({
         data-slot="command"
         data-variant={variant}
         className={cn(
-          "flex size-full flex-col overflow-hidden rounded-xl! bg-popover p-1 text-popover-foreground data-[variant=palette]:rounded-(--radius-surface)! data-[variant=palette]:bg-transparent data-[variant=palette]:p-0",
+          "flex size-full flex-col overflow-hidden rounded-xl! bg-popover p-1 text-popover-foreground data-[variant=palette]:rounded-(--radius-dialog)! data-[variant=palette]:bg-transparent data-[variant=palette]:p-0",
           className,
         )}
       >
@@ -61,14 +62,17 @@ function CommandDialog({
 }) {
   return (
     <Dialog {...props}>
-      <DialogHeader className="sr-only">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
-      </DialogHeader>
       <DialogContent
-        className={cn("top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0", className)}
+        className={cn(
+          "top-[12vh] w-160 max-w-[calc(100%-2rem)] translate-y-0 overflow-hidden p-0 sm:max-w-[calc(100%-2rem)]",
+          className,
+        )}
         showCloseButton={showCloseButton}
       >
+        <DialogHeader className="sr-only">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
         {children}
       </DialogContent>
     </Dialog>
@@ -88,11 +92,11 @@ function CommandInput({
       data-slot="command-input-wrapper"
       className="p-1 pb-0 in-data-[variant=palette]:border-b in-data-[variant=palette]:p-0"
     >
-      <InputGroup className="h-8! rounded-lg! border-input/30 bg-input/30 shadow-none! *:data-[slot=input-group-addon]:pl-2! in-data-[variant=palette]:h-[38px]! in-data-[variant=palette]:rounded-none! in-data-[variant=palette]:border-0! in-data-[variant=palette]:bg-transparent! in-data-[variant=palette]:px-1 in-data-[variant=palette]:has-[[data-slot=input-group-control]:focus-visible]:ring-0">
+      <InputGroup className="h-8! rounded-lg! border-input/30 bg-input/30 shadow-none! *:data-[slot=input-group-addon]:pl-2! in-data-[variant=palette]:h-11.5! in-data-[variant=palette]:rounded-none! in-data-[variant=palette]:border-0! in-data-[variant=palette]:bg-transparent! in-data-[variant=palette]:px-1 in-data-[variant=palette]:has-[[data-slot=input-group-control]:focus-visible]:ring-0">
         <Autocomplete.Input
           data-slot="command-input"
           className={cn(
-            "w-full text-sm outline-hidden disabled:cursor-not-allowed disabled:opacity-50",
+            "w-full text-sm outline-hidden in-data-[variant=palette]:text-panel disabled:cursor-not-allowed disabled:opacity-50",
             className,
           )}
           {...props}
@@ -106,12 +110,13 @@ function CommandInput({
   )
 }
 
+/** In the palette the list also stops short of the viewport, below the 12vh offset, the input and a two-line footer. */
 function CommandList({ className, ...props }: React.ComponentProps<typeof Autocomplete.List>) {
   return (
     <Autocomplete.List
       data-slot="command-list"
       className={cn(
-        "no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none in-data-[variant=palette]:max-h-[500px] in-data-[variant=palette]:pb-1.5 wide:in-data-[variant=palette]:max-h-[620px]",
+        "no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none in-data-[variant=palette]:max-h-[min(500px,calc(100dvh-12vh-7.5rem))] in-data-[variant=palette]:pb-1.5 wide:in-data-[variant=palette]:max-h-[min(620px,calc(100dvh-12vh-7.5rem))]",
         className,
       )}
       {...props}
@@ -161,10 +166,7 @@ function CommandItem({ className, ...props }: React.ComponentProps<typeof Autoco
   return (
     <Autocomplete.Item
       data-slot="command-item"
-      className={cn(
-        "group/command-item relative flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-hidden select-none in-data-[slot=dialog-content]:rounded-lg! data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-muted data-[highlighted]:text-foreground in-data-[variant=palette]:data-[highlighted]:bg-accent [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 data-[highlighted]:*:[svg]:text-foreground",
-        className,
-      )}
+      className={cn(overlayRowVariants({ tier: "panel" }), "group/command-item", className)}
       {...props}
     />
   )

@@ -88,6 +88,19 @@ describe("AccountMenu", SLOW, () => {
     expect(names).toEqual(["Settings", "Send feedback", "Admin", "Sign out"])
   })
 
+  it("shows an icon on each item and marks the avatar expanded while open", async () => {
+    routeSession(ADMIN, { feedback_enabled: true })
+    renderMenu()
+    const trigger = await account()
+    expect(trigger).toHaveAttribute("aria-expanded", "false")
+    await userEvent.click(trigger)
+    const menu = await screen.findByRole("menu")
+    expect(trigger).toHaveAttribute("aria-expanded", "true")
+    for (const item of within(menu).getAllByRole("menuitem")) {
+      expect(item.querySelector("svg"), item.textContent ?? "").not.toBeNull()
+    }
+  })
+
   it("opens Settings", async () => {
     renderMenu()
     await userEvent.click(await account())

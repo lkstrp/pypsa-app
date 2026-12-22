@@ -1,4 +1,5 @@
 /** "N more figures" with one Show menu listing them; editors only get the menu. */
+import { Eye } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -34,7 +35,8 @@ export function HiddenLine({
           <DropdownMenuContent align="start">
             {hidden.map((h) => (
               <DropdownMenuItem key={h.slug} onClick={() => onRestore(h.slug)}>
-                {h.title}
+                <Eye />
+                <span className="min-w-0 truncate">{h.title}</span>
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>

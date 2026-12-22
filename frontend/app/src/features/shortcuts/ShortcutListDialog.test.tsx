@@ -25,9 +25,9 @@ function setup() {
 describe("ShortcutListDialog", () => {
   it("lists every group and each shortcut's label", () => {
     setup()
-    for (const group of new Set(SHORTCUT_IDS.map((id) => DEFS[id].group))) {
-      expect(screen.getByRole("heading", { name: group })).toBeInTheDocument()
-    }
+    const groups = [...new Set(SHORTCUT_IDS.map((id) => DEFS[id].group))]
+    const headings = screen.getAllByRole("heading").map((h) => h.textContent)
+    expect(headings).toEqual(["Keyboard shortcuts", ...groups])
     for (const id of SHORTCUT_IDS) {
       expect(screen.getAllByText(DEFS[id].label).length).toBeGreaterThan(0)
     }
@@ -50,6 +50,9 @@ describe("ShortcutListDialog", () => {
     const user = userEvent.setup()
     setup()
     await user.click(screen.getByRole("button", { name: "Customize" }))
-    expect(useDialogStore.getState().open).toEqual({ kind: "settings", section: "shortcuts" })
+    expect(useDialogStore.getState().open).toEqual({
+      kind: "settings",
+      section: "shortcuts",
+    })
   })
 })

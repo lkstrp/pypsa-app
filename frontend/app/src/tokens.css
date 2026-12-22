@@ -71,6 +71,8 @@
 
   /* The hairline ring is part of the shadow so it reads in both themes. */
   --scrim: oklch(0 0 0 / 0.28);
+  /* The screen-capture cover, the same in both themes so the page stays readable. */
+  --capture-dim: oklch(0 0 0 / 0.28);
   --pane-shadow: 0 0 0 1px oklch(0.924 0.005 106.5), 0 1px 3px rgb(0 0 0 / 0.04);
   --pop-shadow: 0 12px 40px rgb(0 0 0 / 0.22), var(--pane-shadow);
 }
@@ -130,7 +132,7 @@
   --shadow-xl: 0 12px 28px -6px oklch(0 0 0 / 0.35), 0 4px 8px -4px oklch(0 0 0 / 0.17);
   --shadow-2xl: 0 24px 48px -12px oklch(0 0 0 / 0.45);
 
-  --scrim: oklch(0 0 0 / 0.28);
+  --scrim: oklch(0 0 0 / 0.6);
   --pane-shadow: 0 0 0 1px oklch(0.288 0.004 106.6), 0 1px 3px rgb(0 0 0 / 0.04);
   --pop-shadow: 0 12px 40px rgb(0 0 0 / 0.22), var(--pane-shadow);
 }

@@ -35,7 +35,7 @@ function Row({
   onClose: () => void
 }) {
   return (
-    <Item variant="row" className="group/surface-row flex-nowrap">
+    <Item variant="panel" className="group/surface-row flex-nowrap">
       <button
         type="button"
         className="flex min-w-0 flex-1 items-center gap-2.25 text-left"
@@ -128,7 +128,13 @@ export function OnStage() {
       <PopoverTrigger render={<IconButton label="On stage" variant="bar" side="bottom" />}>
         <Layers className="size-4" />
       </PopoverTrigger>
-      <PopoverContent variant="pop" align="end" sideOffset={0} anchor={stageEdge} className="w-75">
+      <PopoverContent
+        variant="panel"
+        align="end"
+        sideOffset={0}
+        anchor={stageEdge}
+        className="w-75"
+      >
         <div className="flex items-center justify-between px-3 pt-2.5 pb-1">
           <b className="font-semibold">On stage</b>
           <span className="text-xs text-muted-foreground">
@@ -137,8 +143,13 @@ export function OnStage() {
           </span>
         </div>
         {groups.map((group, i) => (
-          <div key={group.id} role="group" aria-label={`Group ${i + 1}`} className="flex flex-col">
-            <div className="px-3 pt-2 pb-0.5 text-xs text-muted-foreground">
+          <div
+            key={group.id}
+            role="group"
+            aria-label={`Group ${i + 1}`}
+            className="flex flex-col px-1"
+          >
+            <div className="px-2 pt-2 pb-0.5 text-xs text-muted-foreground">
               {titles[i]}
               {group.id === targetId && " · focused"}
             </div>

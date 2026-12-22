@@ -30,9 +30,8 @@ const bound = (id: ShortcutId) => effectiveBindings(ME)[id]
 describe("ShortcutsSection", () => {
   it("lists every shortcut under its group with its binding", () => {
     setup()
-    for (const group of ["General", "Agent and chat", "Tabs and groups", "Layout"]) {
-      expect(screen.getByRole("heading", { name: group })).toBeInTheDocument()
-    }
+    const groups = ["General", "Agent and chat", "Tabs and groups", "Layout"]
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(groups)
     expect(bindingButton("chat.toggle")).toHaveTextContent(formatBinding("Mod+J"))
   })
 
@@ -45,7 +44,12 @@ describe("ShortcutsSection", () => {
     // A lone modifier keeps listening.
     fireEvent.keyDown(window, { key: "Shift", shiftKey: true })
     expect(useShortcutStore.getState().recording).toBe(true)
-    fireEvent.keyDown(window, { key: "U", code: "KeyU", shiftKey: true, ...mod })
+    fireEvent.keyDown(window, {
+      key: "U",
+      code: "KeyU",
+      shiftKey: true,
+      ...mod,
+    })
     expect(bound("chat.toggle")).toBe("Mod+Shift+U")
     expect(useShortcutStore.getState().recording).toBe(false)
     expect(bindingButton("chat.toggle")).toHaveTextContent(formatBinding("Mod+Shift+U"))
@@ -109,7 +113,12 @@ describe("ShortcutsSection", () => {
     const user = userEvent.setup()
     setup()
     await user.click(bindingButton("chat.toggle"))
-    fireEvent.keyDown(window, { key: "@", code: "KeyQ", ctrlKey: true, altKey: true })
+    fireEvent.keyDown(window, {
+      key: "@",
+      code: "KeyQ",
+      ctrlKey: true,
+      altKey: true,
+    })
     expect(within(row("chat.toggle")).getByText(/needs a modifier/)).toBeInTheDocument()
     expect(bound("chat.toggle")).toBe("Mod+J")
 

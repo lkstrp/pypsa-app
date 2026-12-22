@@ -32,8 +32,8 @@ Three tiers, each built only from the one before:
   Page content `gap-8` (`features/projects/ProjectsListPage.tsx`), sections `gap-8`, inside a
   block `gap-2` to `gap-4`, toolbars `px-3 py-1` (`workspace/Toolbar.tsx`).
 - Radius: tokens in `src/tokens.css`: `--radius-control` 8px (button, input), `--radius-surface` 14px
-  (the card, popover), `--radius-dialog` 16px (settings dialog, composer), `--radius` 10px (base of the `rounded-*` scale). The
-  default Card is `rounded-2xl` (24px); `pop` cards take `--radius-surface`. Pill tabs are 9px. Badge and
+  (the card, and every menu, panel and popover through `overlaySurface`), `--radius-dialog` 16px (dialogs, the palette, composer), `--radius` 10px (base of the `rounded-*` scale). The
+  default Card is `rounded-2xl` (24px); `settings` cards take `--radius-surface`. Pill tabs are 9px. Badge and
   skeleton 6px, `kbd` 5px, chip 999px (plain values, not tokens). Only `ui/` uses the named tokens (`rounded-(--radius-*)`); the
   `radius-token` design-lint rule rejects them elsewhere. Nesting rule: outer = inner + padding.
 - Shadows, tokens in `src/tokens.css`: `--pane-shadow` is the card's soft shadow and edge, shared by the card, the
@@ -99,7 +99,7 @@ above its body. There is no second card surface. A card never holds another card
   layout mini-map. Library and Runs stay reachable through the project's own surface and the command palette.
   - Top bar (`shell/TitleBar.tsx`): 44px and borderless. Left: the logo, a `Button variant="dock"` linking to all projects
     (its tooltip shows the app and PyPSA versions), and the project switcher on a project. Centre: the command
-    field (`Button variant="command"`, `shell/CommandPalette.tsx`), which opens the existing palette (⌘K). Right: on a project, undo and redo as a
+    field (`Button variant="command"`, `shell/CommandPalette.tsx`), which opens the palette (⌘K). The palette is a 640px dialog at every width (`CommandDialog`, `ui/command.tsx`), fixed 12vh from the top so the input stays put while results shrink, with a footer that names what Enter does. Right: on a project, undo and redo as a
     pair once the stage has layout history, the one that cannot act dimmed; then the account menu, which sits flush right
     while there is no history. Equal side columns keep the field on the centre axis. On a global page the title bar is the same minus the project parts.
   - Account menu (`shell/AccountMenu.tsx`): the avatar `Button variant="dock"` with the accessible name Account, at every
@@ -107,6 +107,7 @@ above its body. There is no second card surface. A card never holds another card
     When the balance line warns (below 10% of the monthly credit, or zero), an 8px dot in its tone sits on the avatar's
     outer corner and the name and tooltip add the balance line, so the state is in words too. It is the one status dot
     besides `UnseenDot`, and only ever on the avatar.
+    Its open state is neutral (`--foreground` 8%, as for every dock button), not a primary ring.
     In local mode there is no user: the trigger is a `CircleUser` icon, and the menu drops the user header and Sign out.
   - Below `md`: no menu button (the logo goes to all projects, the command bar to Home), and the chat and the active tab swap, one at a time. `OnStage`
     (the list of open surfaces, `shell/OnStage.tsx`) and `ChatToggle` (the stage and assistant toggle) show only there.
@@ -141,9 +142,13 @@ above its body. There is no second card surface. A card never holds another card
   (`features/runs/detail/ConfigTab.tsx`), never a second bar; one item's detail is a sheet addressed in
   the URL (`features/runs/detail/JobSheet.tsx`); the tab strip names the entity, so no group repeats it.
 - Inspector (`workspace/stage/`): a right column inside the focused group's card, toggled by ⌘I and the Inspector `IconButton` at the right end of the tab row. It is hidden by default and its open state is remembered per tab. Its sections (labels in sentence case) come from the tab kind's `inspector` declaration, and a kind with none shows no button. A report has Outline, Properties and Linked; Versions is parked until the API has a version history. Anything not tied to one tab is a tab or a group, never a panel.
-- Settings is a dialog, not a page: a section list
-  in a 14rem column (`grid-cols-settings`) beside a scrolling pane (`features/settings/SettingsDialog.tsx`,
-  panes in `panes.tsx`). Its Shortcuts section (`features/shortcuts/ShortcutsSection.tsx`) has one row per shortcut under
+- Settings is a dialog, not a page, on the ground (`DialogContent tone="ground"`): a 200px section rail beside a scrolling
+  pane (`features/settings/SettingsDialog.tsx`, panes in `panes.tsx`). The rail is a `Tabs variant="nav"` list grouped
+  under the labels "You" and "This installation" (`features/settings/sections.ts`), each section with an icon, the active
+  one filled with `--foreground` at 10% (`--accent` is invisible on the ground). The labels are `aria-hidden` inside the one tablist, so arrow keys keep one order. The
+  pane holds the section's title and description over white `Card variant="settings"` cards (`--card`, `--pane-shadow`,
+  `--radius-surface`, rows ruled apart); a section that brings its own containers (`framing: "own"`: Shortcuts, Assistant
+  model) is left unwrapped. Size: 960x640, 1200x800 at `wide`, full screen on phones. Its Shortcuts section (`features/shortcuts/ShortcutsSection.tsx`) has one row per shortcut under
   the same four groups as the list dialog: a button that records the next key (Esc cancels), a Reset
   that appears only for an override, and Reset all. A reserved key is refused inline, a key another shortcut holds
   shows "Already used by <label>" with Replace and Cancel, and reset obeys the same check.
@@ -155,7 +160,7 @@ above its body. There is no second card surface. A card never holds another card
   (Ctrl+Alt off Mac), ⌘Z and ⇧⌘Z undo and redo outside text fields, ⌘J chat, ⌘I inspector. ⌘K, ⌘I and Esc also fire in
   the composer. Esc leaves an open dialog, menu or listbox alone. Rebinding refuses the browser-reserved list.
 - Shortcut list: ⌘/ opens a dialog (`features/shortcuts/ShortcutListDialog.tsx`, requested with `showDialog({ kind: "shortcuts" })`)
-  that lists every shortcut by group with its live binding, "Not set" when unbound.
+  that lists every shortcut by group with its live binding, "Not set" when unbound, in dense ~32px rows so all groups fit at 800px high.
 - Containers: white space groups, surfaces emphasize. A view is one `ShellCard` (a workspace holds one to three side by side); inside it a
   `Card` only around a table or a floating panel. No card inside a card, no bordered section wrappers.
 - Metadata: one `·`-separated `text-xs text-muted-foreground` line (`features/runs/detail/RunMetaLine.tsx`); it never wraps, it truncates with an ellipsis and the full text is its title on hover.
@@ -186,11 +191,12 @@ above its body. There is no second card surface. A card never holds another card
 
   | Component   | Variant                                        | Look                                                                                                                                                                                                                            |
   | ----------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-  | Card        | `pop`                                          | `--card`, `--pop-shadow`, `--radius-surface`. Popover-like content slots share its `--pop-shadow` and `--radius-surface` through the `[data-slot]` block in `src/index.css`; dialog radii are in §3 Overlays |
+  | Card        | `settings`                                     | `--card`, `--pane-shadow`, `--radius-surface`, no gap or padding, direct children ruled apart by a top border (a Settings section's card) |
+  | Item        | `panel`                                        | `min-h-8` (32px), `4px 10px`, gap 10, transparent border; its own `--accent` hover, and `--accent` when current (a row of a panel overlay) |
   | AuthPanel   | (one)                                          | `--muted` right half of the signed-out pages, hidden below `lg`; the large logo inset 96px, `object-contain`                                                                                                    |
   | AuthForm    | (one)                                          | Form column of the signed-out pages: 5px label gap, 10px input indent, page-coloured dark fills, `text-xs` hints |
   | Tabs        | `pill`                                         | 30px, `0 12px`, 9px radius, 13px. Inactive muted, active a filled pill on `--accent`, no dividers. `data-preview` is italic; `data-more` is the 11px "N more" pill, 18px high, radius 999, on `--accent`               |
-  | Tabs        | `nav` (vertical)                               | 30px. Active on `--background` with `--pane-shadow`; the list sits on `--ground`                                                                                                                     |
+  | Tabs        | `nav` (vertical)                               | 30px. Active filled with `--foreground` 10%, no border; the list sits on `--ground`                                                                                                                  |
   | Button      | `dock`                                         | 28x28, `--radius-control`. Idle muted. Hover foreground 8%; current (Home while the home or the empty stage shows) is primary 14% with primary text                                                                                                                        |
   | Button      | `solid`                                        | `--foreground` fill, `--background` text, fades to 85% on hover. The composer's Stop, a filled square in a 30px pill                                                                                          |
   | Button      | `send`                                         | the `default` primary fill that stays at full strength while disabled, so an empty composer's Send does not dim                                                                                                  |
@@ -314,14 +320,27 @@ above its body. There is no second card surface. A card never holds another card
   with partial failure (the map, a chart, the config tab) opt out too and render their own inline error.
 - Dialogs: requested via `showDialog({ kind })` (`src/stores/dialogs.ts`), hosted once in
   `shell/AppDialogs.tsx`. Confirms go through `ConfirmDialog.tsx`.
-- Overlays: dialogs, sheets, popovers and menus share one surface (`--pop-shadow`; 12px radius, dialogs 16px) and
-  the `--scrim` backdrop, set by the `[data-slot]` block in `src/index.css`. Dialogs have 24px padding and
-  no footer band. Width comes from `DialogContent size`: `sm` 384 (default, short forms and confirms),
-  `md` 480, `lg` 640, `xl` 896 (fixed 80vh height), `full` 85vw (viewers), never a `max-w-*` class. A body that can outgrow the viewport
-  goes in `DialogBody` (`components/DialogBody.tsx`), which scrolls and shows hairlines only on overflow.
+- Overlays: menus, panels and popovers share one surface, `overlaySurface` in `components/ui/overlay-variants.ts`
+  (`--card`, `--pop-shadow`, `--radius-surface`); dialogs and sheets sit on `--pop-shadow` too, dialogs at 16px, over the
+  `--scrim` backdrop. `DropdownMenuContent` and `PopoverContent` take `variant: "menu" | "panel"`,
+  which sets padding, not a second recipe. Menu rows never wrap (`whitespace-nowrap`) and a menu grows with its rows from 176px (or its trigger's width) to 320px, where a user-supplied name truncates; a menu shortcut keeps at least 16px from its label;
+  panel rows sit 4px in from the panel edge, as the palette's do. Dialogs have 24px padding and
+  no footer band. The dark `--scrim` is 60% black (28% in light), so the dialog body reads against the backdrop. Width comes from `DialogContent size`: `sm` 384 (default, short forms and confirms),
+  `md` 480, `lg` 640, `xl` 960x640 (Settings, 1200x800 at `wide`, full screen on phones), `full` 85vw (viewers), never a `max-w-*` class. A body that can outgrow the viewport
+  goes in `DialogBody` (`components/DialogBody.tsx`), which scrolls and shows hairlines only on overflow (Settings' pane too).
   Tabs in a dialog sit under the header with one footer below them (`features/projects/dialogs.tsx`).
   Sheets float inset from the edge, header ruled off, actions pinned at the bottom
   (`features/runs/detail/JobSheet.tsx`).
+- Overlay rows (`overlayRowVariants`, `components/ui/overlay-variants.ts`) come in two tiers. The `menu` tier is a 28px
+  row (`px-2`, gap 8) for a list of verbs: session, tab, group and row menus. The `panel` tier is a 32px row (`px-2.5`,
+  gap 10) for a list of places: the account menu, the project switcher, the tab list, On stage, the chat history, the layer
+  picker and the palette's results. A name that outgrows its row truncates. The fill is one `--accent` that follows `data-highlighted`, set for keyboard and pointer
+  alike, with no separate hover class. The switcher, tab list, On stage and chat history rows are `Item variant="panel"`
+  instead, not Base UI items, with the same measures and their own hover.
+  Content rules: every action has a leading icon (muted in an `overlayRowVariants` row, foreground when highlighted), while checkbox and radio
+  rows carry only their check at the right; a shortcut is read from the registry, never typed, as a `MenuShortcut` in a menu
+  and a `ShortcutKbd` key cap in the palette; a destructive item is red (`variant="destructive"`) and goes last under a
+  separator, and a menu whose only item is destructive has no separator.
 - Dialog footer: Cancel, then the verb + noun primary, right-aligned; stacked primary-on-top on phones.
   Escape hatches and status ("GitHub issue instead", "3 selected") sit left via `md:mr-auto`.
 

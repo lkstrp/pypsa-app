@@ -1,4 +1,5 @@
-import { Pin } from "lucide-react"
+import { Columns2, Pin, PinOff, X, XSquare } from "lucide-react"
+import { MenuShortcut } from "@/lib/shortcuts/ShortcutKbd"
 import { RenameInput } from "@/components/rename-input"
 import {
   ContextMenu,
@@ -152,10 +153,12 @@ export function Pill({
       <ContextMenuContent>
         {tab.pinned ? (
           <ContextMenuItem onClick={() => useLayoutStore.getState().pin(tab.ref, false)}>
+            <PinOff />
             Unpin
           </ContextMenuItem>
         ) : (
           <ContextMenuItem onClick={() => useLayoutStore.getState().pin(tab.ref, true)}>
+            <Pin />
             Pin
           </ContextMenuItem>
         )}
@@ -163,11 +166,18 @@ export function Pill({
           onClick={() => useLayoutStore.getState().newGroup(tab.ref, "right", groupId)}
           disabled={onlyTab || atCap}
         >
+          <Columns2 />
           Move to new group
+          <MenuShortcut id="group.new" />
         </ContextMenuItem>
         <ContextMenuSeparator />
-        <ContextMenuItem onClick={onClose}>Close</ContextMenuItem>
+        <ContextMenuItem onClick={onClose}>
+          <X />
+          Close
+          <MenuShortcut id="tab.close" />
+        </ContextMenuItem>
         <ContextMenuItem onClick={onCloseOthers} disabled={onlyTab}>
+          <XSquare />
           Close others
         </ContextMenuItem>
       </ContextMenuContent>

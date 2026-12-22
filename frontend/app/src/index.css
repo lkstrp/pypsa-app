@@ -99,7 +99,7 @@
 }
 /* Dims everything outside the element it sits on. */
 @utility shadow-capture-dim {
-  box-shadow: 0 0 0 100vmax var(--scrim);
+  box-shadow: 0 0 0 100vmax var(--capture-dim);
 }
 
 @layer base {
@@ -286,15 +286,7 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   background-color: var(--scrim);
   backdrop-filter: none;
 }
-:is(
-  [data-slot="sheet-content"][data-side="right"],
-  [data-slot="layer-sheet"],
-  [data-slot="popover-content"],
-  [data-slot="dropdown-menu-content"],
-  [data-slot="context-menu-content"],
-  [data-slot="select-content"],
-  [data-slot="hover-card-content"]
-) {
+:is([data-slot="sheet-content"][data-side="right"], [data-slot="layer-sheet"]) {
   border-radius: var(--radius-surface);
   box-shadow: var(--pop-shadow);
 }
@@ -337,7 +329,6 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   padding: 0;
   overflow: hidden;
   border-radius: 0;
-  background-color: var(--background);
 }
 @media (min-width: 48rem) {
   [data-slot="dialog-content"][data-size="xl"] {
@@ -357,10 +348,6 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
     width: min(1200px, calc(100vw - 2rem));
     height: min(800px, calc(100dvh - 2rem));
   }
-}
-/* The avatar wears a primary ring while its menu is open. */
-[aria-expanded="true"] > [data-slot="avatar"][data-size="dock"] {
-  box-shadow: 0 0 0 2px var(--primary);
 }
 /* The Settings close button: muted, at the content's inset. */
 [data-slot="dialog-content"]:has([data-slot="settings-nav"]) > [data-slot="dialog-close"] {
@@ -415,7 +402,9 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   font-weight: 600;
 }
 [data-slot="settings-content"] {
-  padding: 20px 26px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 [data-slot="settings-heading"] {
   font-size: 1rem;

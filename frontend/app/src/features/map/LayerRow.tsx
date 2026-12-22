@@ -19,7 +19,7 @@ import {
 } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import { Row } from "@/components/list-rows"
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { RenameInput } from "@/components/rename-input"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -114,6 +114,7 @@ export function LayerRow({
         Repair…
       </DropdownMenuItem>
     ),
+    <DropdownMenuSeparator key="remove-separator" />,
     <DropdownMenuItem key="remove" variant="destructive" onClick={edit.onRemove}>
       <Trash2 className="size-4" />
       Remove

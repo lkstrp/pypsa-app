@@ -5,6 +5,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import type { ListColumn } from "@/components/list-controls"
@@ -60,6 +61,7 @@ const projectRowMenu = (p: ProjectResponse) => (
             <Pencil className="size-4" />
             Settings
           </DropdownMenuItem>
+          <DropdownMenuSeparator />
           <DropdownMenuItem
             variant="destructive"
             onClick={() => showDialog({ kind: "delete-project", projectId: p.id })}
