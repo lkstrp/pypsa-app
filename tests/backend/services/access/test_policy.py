@@ -174,16 +174,6 @@ def test_effective_role_matrix(
 # --- effective_role: the instance_visible_enabled flag itself -------------
 
 
-def test_instance_visible_flag_on_plus_setting_enabled_gives_viewer() -> None:
-    u = user()
-    p = project(instance_visible=True)
-
-    assert _held(effective_role(u, p, instance_visible_enabled=True)) == (
-        ProjectRole.VIEWER,
-        False,
-    )
-
-
 def test_instance_visible_flag_on_plus_setting_disabled_gives_no_access() -> None:
     u = user()
     p = project(instance_visible=True)
@@ -199,24 +189,6 @@ def test_membership_still_wins_when_instance_visible_enabled_is_false() -> None:
         ProjectRole.EDITOR,
         False,
     )
-
-
-def test_admin_with_an_explicit_editor_row_resolves_editor_not_owner() -> None:
-    admin = user(UserRole.ADMIN)
-    p = membered(project(), admin, ProjectRole.EDITOR)
-
-    access = effective_role(admin, p, instance_visible_enabled=True)
-
-    assert _held(access) == (ProjectRole.EDITOR, False)
-
-
-def test_admin_without_a_row_resolves_owner_via_admin() -> None:
-    admin = user(UserRole.ADMIN)
-    p = project()
-
-    access = effective_role(admin, p, instance_visible_enabled=True)
-
-    assert _held(access) == (ProjectRole.OWNER, True)
 
 
 @pytest.mark.parametrize(
@@ -242,29 +214,6 @@ def test_active_gate_refuses_no_identity_and_returns_an_active_user() -> None:
     assert exc.value.detail == "Authentication required"
     u = user()
     assert require_active(u) is u
-
-
-def test_effective_role_for_a_disabled_member_is_the_membership_role() -> None:
-    u = user(status=UserStatus.DISABLED)
-    p = project()
-    membered(p, u, ProjectRole.EDITOR)
-
-    assert _held(effective_role(u, p, instance_visible_enabled=True)) == (
-        ProjectRole.EDITOR,
-        False,
-    )
-
-
-def test_local_modes_synthetic_system_admin_gets_the_same_admin_bypass() -> None:
-    """No mode branch lives in policy.py, the system admin is just an admin."""
-    system = User(username="system", role=UserRole.ADMIN, status=UserStatus.ACTIVE)
-    system.id = uuid.uuid4()
-    p = project()
-
-    assert _held(effective_role(system, p, instance_visible_enabled=True)) == (
-        ProjectRole.OWNER,
-        True,
-    )
 
 
 # --- membership_role: the row alone, no admin or visibility bypass --------

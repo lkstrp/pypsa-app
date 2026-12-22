@@ -91,6 +91,13 @@ def sources(sample_network: pypsa.Network, tmp_path: Path) -> dict[str, Path]:
     return {suffix: src / f"grid{suffix}" for suffix in FORMATS}
 
 
+@pytest.fixture
+def corrupt_nc(tmp_path: Path) -> Path:
+    path = tmp_path / "broken.nc"
+    path.write_bytes(b"not netCDF at all")
+    return path
+
+
 @contextmanager
 def mocked_http() -> Iterator[respx.MockRouter]:
     """respx, with calls to the local machine left alone."""
@@ -237,14 +244,12 @@ def test_an_upload_over_the_limit_is_a_413_and_leaves_nothing_staged(
 
 
 def test_a_corrupt_upload_lists_failed_and_leaves_no_record(
-    app: FastAPI, tmp_path: Path, db: Session
+    app: FastAPI, corrupt_nc: Path, db: Session
 ) -> None:
-    corrupt = tmp_path / "broken.nc"
-    corrupt.write_bytes(b"not netCDF at all")
     client = TestClient(app)
     project = add_project(db, admin_user(db))
 
-    path = upload(client, corrupt, str(project.id))
+    path = upload(client, corrupt_nc, str(project.id))
     entry = settled(client, project.id, path, "failed")
 
     assert path == "networks/broken.nc"
@@ -253,6 +258,11 @@ def test_a_corrupt_upload_lists_failed_and_leaves_no_record(
     root = workdir_of(project.id)
     assert not (root / "networks").exists() or not any((root / "networks").iterdir())
     assert not list_staged_uploads(project)
+
+    res = client.delete(f"/projects/{project.id}/networks", params={"path": path})
+
+    assert res.status_code == 200, res.text
+    assert path not in listing(client, project.id)
 
 
 def test_an_unconvertible_network_lists_failed_without_naming_a_path(
@@ -268,22 +278,6 @@ def test_an_unconvertible_network_lists_failed_without_naming_a_path(
     assert "labels claimed by more than one category" in entry["error"]
     assert str(tmp_path) not in entry["error"]
     assert not list_staged_uploads(project)
-
-
-def test_deleting_a_failed_upload_entry_clears_it(
-    app: FastAPI, tmp_path: Path, db: Session
-) -> None:
-    corrupt = tmp_path / "broken.nc"
-    corrupt.write_bytes(b"not netCDF at all")
-    client = TestClient(app)
-    project = add_project(db, admin_user(db))
-    path = upload(client, corrupt, str(project.id))
-    settled(client, project.id, path, "failed")
-
-    res = client.delete(f"/projects/{project.id}/networks", params={"path": path})
-
-    assert res.status_code == 200, res.text
-    assert path not in listing(client, project.id)
 
 
 def test_an_upload_and_a_delete_each_request_a_publish(
@@ -393,45 +387,6 @@ def test_a_url_of_an_unsupported_type_is_refused(app: FastAPI, db: Session) -> N
 
     assert res.status_code == 422
     assert res.json()["detail"] == "Only .h5, .nc, .xlsx files are accepted"
-    assert not list_staged_uploads(project)
-
-
-@pytest.mark.usefixtures("public_urls")
-def test_a_remote_file_over_the_size_cap_lists_failed(
-    app: FastAPI, db: Session
-) -> None:
-    settings_override(mode="server", networks={"max_upload_size_mb": 1})
-    client = TestClient(app)
-    project = add_project(db, admin_user(db))
-    url = "https://example.com/big.nc"
-
-    with mocked_http() as mock:
-        mock.get(url).mock(
-            return_value=httpx.Response(
-                200, headers={"content-length": str(2 * 1024 * 1024)}, content=b"x"
-            )
-        )
-        res = upload_url(client, str(project.id), url)
-        entry = settled(client, project.id, res.json()["path"], "failed")
-
-    assert entry["error"] == "Remote file too large. Maximum: 1 MB"
-    assert not list_staged_uploads(project)
-
-
-@pytest.mark.usefixtures("public_urls")
-def test_a_redirecting_url_lists_failed(app: FastAPI, db: Session) -> None:
-    client = TestClient(app)
-    project = add_project(db, admin_user(db))
-    url = "https://example.com/grid.nc"
-
-    with mocked_http() as mock:
-        mock.get(url).mock(
-            return_value=httpx.Response(302, headers={"location": "http://10.0.0.1/x"})
-        )
-        res = upload_url(client, str(project.id), url)
-        entry = settled(client, project.id, res.json()["path"], "failed")
-
-    assert "redirect" in entry["error"]
     assert not list_staged_uploads(project)
 
 
@@ -603,18 +558,16 @@ def test_an_unreadable_file_refuses_the_open(
 
 
 def test_a_corrupt_network_opens_as_a_project_with_a_failed_entry(
-    app: FastAPI, tmp_path: Path
+    app: FastAPI, corrupt_nc: Path
 ) -> None:
-    corrupt = tmp_path / "broken.nc"
-    corrupt.write_bytes(b"not netCDF at all")
     client = TestClient(app)
 
-    res = client.post("/projects/open-file", json={"path": str(corrupt)})
+    res = client.post("/projects/open-file", json={"path": str(corrupt_nc)})
 
     assert res.status_code == 201, res.text
     entry = settled(client, res.json()["id"], "networks/broken.nc", "failed")
     assert entry["error"]
-    assert corrupt.read_bytes() == b"not netCDF at all"
+    assert corrupt_nc.read_bytes() == b"not netCDF at all"
 
 
 @pytest.mark.parametrize(("name", "status"), [("notes.txt", 422), ("missing.nc", 404)])

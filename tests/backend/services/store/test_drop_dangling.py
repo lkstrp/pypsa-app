@@ -40,61 +40,62 @@ def test_a_dangling_link_chain_is_dropped_without_rescanning_per_drop() -> None:
     assert merged.scans <= 4, f"{merged.scans} scans for a {n}-link chain"
 
 
-def test_a_link_to_a_folder_whose_last_row_drops_is_dropped() -> None:
-    merged = {"x": _link("x", "d"), "d/l": _link("d/l", "../z")}
+def _file(path: str) -> SnapshotFile:
+    return SnapshotFile(path=path, hash="a" * 64, size=1)
+
+
+@pytest.mark.parametrize(
+    ("merged", "kept", "dropped"),
+    [
+        pytest.param(
+            {"x": _link("x", "d"), "d/l": _link("d/l", "../z")},
+            set(),
+            {"x", "d/l"},
+            id="a-link-to-a-folder-whose-last-row-drops",
+        ),
+        pytest.param(
+            {"y": _link("y", "m/f"), "m": _link("m", "gone")},
+            set(),
+            {"y", "m"},
+            id="a-link-through-a-dropped-link",
+        ),
+        pytest.param(
+            {"d/f": _file("d/f"), "x": _link("x", "d"), "y": _link("y", "x/f")},
+            {"d/f", "x", "y"},
+            set(),
+            id="links-with-a-destination-stay",
+        ),
+        pytest.param(
+            {
+                "d/g": _file("d/g"),
+                "d/f": _link("d/f", "../gone"),
+                "x": _link("x", "d"),
+                "z": _link("z", "x/f"),
+                "w": _link("w", "x/g"),
+            },
+            {"d/g", "x", "w"},
+            {"d/f", "z"},
+            id="a-link-through-a-link-to-a-dropped-row",
+        ),
+        pytest.param(
+            {"a": _link("a", "b"), "b": _link("b", "a"), "y": _link("y", "a/f")},
+            {"a", "b", "y"},
+            set(),
+            id="a-link-loop-beneath-a-destination-keeps-the-link",
+        ),
+    ],
+)
+def test_only_links_without_a_destination_are_dropped(
+    merged: dict[str, SnapshotEntry | SnapshotFile],
+    kept: set[str],
+    dropped: set[str],
+) -> None:
     conflicts: set[str] = set()
 
     snapshots._drop_dangling(merged, conflicts)
 
-    assert merged == {}
-    assert conflicts == {"x", "d/l"}
-
-
-def test_a_link_through_a_dropped_link_is_dropped() -> None:
-    merged = {"y": _link("y", "m/f"), "m": _link("m", "gone")}
-    conflicts: set[str] = set()
-
-    snapshots._drop_dangling(merged, conflicts)
-
-    assert merged == {}
-    assert conflicts == {"y", "m"}
-
-
-def test_links_with_a_destination_stay() -> None:
-    file = SnapshotFile(path="d/f", hash="a" * 64, size=1)
-    merged = {"d/f": file, "x": _link("x", "d"), "y": _link("y", "x/f")}
-    conflicts: set[str] = set()
-
-    snapshots._drop_dangling(merged, conflicts)
-
-    assert set(merged) == {"d/f", "x", "y"}
-    assert conflicts == set()
-
-
-def test_a_link_through_a_link_to_a_dropped_row_is_dropped() -> None:
-    file = SnapshotFile(path="d/g", hash="a" * 64, size=1)
-    merged = {
-        "d/g": file,
-        "d/f": _link("d/f", "../gone"),
-        "x": _link("x", "d"),
-        "z": _link("z", "x/f"),
-        "w": _link("w", "x/g"),
-    }
-    conflicts: set[str] = set()
-
-    snapshots._drop_dangling(merged, conflicts)
-
-    assert set(merged) == {"d/g", "x", "w"}
-    assert conflicts == {"d/f", "z"}
-
-
-def test_a_link_loop_beneath_a_destination_keeps_the_link() -> None:
-    merged = {"a": _link("a", "b"), "b": _link("b", "a"), "y": _link("y", "a/f")}
-    conflicts: set[str] = set()
-
-    snapshots._drop_dangling(merged, conflicts)
-
-    assert set(merged) == {"a", "b", "y"}
+    assert set(merged) == kept
+    assert conflicts == dropped
 
 
 def test_deep_link_destinations_index_in_bounded_memory() -> None:

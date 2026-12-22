@@ -243,26 +243,26 @@ def test_an_orphan_past_grace_is_dropped_and_its_verdict_pruned(env) -> None:
     assert verdicts(db, project) == {}
 
 
-def test_an_orphan_stays_while_a_run_is_live_and_goes_under_run(env) -> None:
+@pytest.mark.parametrize(
+    ("options", "dropped"),
+    [
+        pytest.param(lambda _run: {}, False, id="live-run-keeps-it"),
+        pytest.param(
+            lambda _run: {"quiet": True}, True, id="quiet-skips-the-live-check"
+        ),
+        pytest.param(lambda run: {"run": run}, True, id="under-the-run-drops-it"),
+    ],
+)
+def test_an_orphan_next_to_a_live_run_is_dropped_only_when_the_pass_allows_it(
+    env, options, *, dropped: bool
+) -> None:
     db, project, root = env
     rel = add_network(project, rel="networks/gone.record")
     run = add_live_run(db, project, RunStatus.RUNNING)
 
-    reconcile(project)
-    assert (root / rel).is_dir()
+    reconcile(project, **options(run))
 
-    reconcile(project, run=run)
-    assert not (root / rel).exists()
-
-
-def test_a_quiet_reconcile_skips_the_live_check(env) -> None:
-    db, project, root = env
-    rel = add_network(project, rel="networks/gone.record")
-    add_live_run(db, project, RunStatus.RUNNING)
-
-    reconcile(project, quiet=True)
-
-    assert not (root / rel).exists()
+    assert (root / rel).exists() is not dropped
 
 
 def test_a_staged_file_converts_beside_its_source_and_the_staging_goes(
@@ -316,8 +316,13 @@ def test_a_staged_url_downloads_then_converts(env, tmp_path: Path) -> None:
             "Remote file too large. Maximum: 1 MB",
         ),
         (httpx.Response(404), None, "The remote server answered 404"),
+        (
+            httpx.Response(200, content=iter([b"x" * (1024 * 1024)] * 2)),
+            1,
+            "File too large. Maximum: 1 MB",
+        ),
     ],
-    ids=["redirect", "oversize", "error-status"],
+    ids=["redirect", "oversize", "error-status", "chunked-oversize"],
 )
 def test_a_refused_download_writes_its_detail_and_drops_the_staging(
     env, response, limit_mb, detail
@@ -567,24 +572,6 @@ def test_deleting_a_failed_upload_clears_its_verdict(env) -> None:
     assert verdicts(db, project) == {}
     with pytest.raises(NotFoundError):
         delete_network(access, "networks/grid.nc")
-
-
-def test_a_chunked_oversize_download_fails_for_good_with_its_detail(env) -> None:
-    db, project, root = env
-    settings_override(mode="server", networks={"max_upload_size_mb": 1})
-    stage_url(project, "https://example.com/grid.nc")
-
-    with respx.mock as mock:
-        mock.get("https://example.com/grid.nc").mock(
-            return_value=httpx.Response(200, content=iter([b"x" * (1024 * 1024)] * 2))
-        )
-        reconcile(project)
-
-    verdict = verdicts(db, project)["networks/grid.nc"]
-    assert (verdict.kind, verdict.transient) == (VerdictKind.FAILED, False)
-    assert verdict.detail == "File too large. Maximum: 1 MB"
-    assert list_staged_uploads(project) == []
-    assert not (root / "networks" / "grid.record").exists()
 
 
 def test_a_slow_drip_download_fails_past_the_deadline_and_drops_the_partial(

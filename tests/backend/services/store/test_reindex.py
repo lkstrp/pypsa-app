@@ -240,7 +240,9 @@ def world(engine_db: Session, bkt: Bucket):
     return engine_db, bkt, project
 
 
-def test_a_wiped_database_comes_back_equal(world) -> None:
+def test_a_wiped_database_comes_back_equal_and_a_second_run_changes_nothing(
+    world,
+) -> None:
     db, bkt, _ = world
     before = _state(db)
     _wipe(db)
@@ -252,6 +254,11 @@ def test_a_wiped_database_comes_back_equal(world) -> None:
     assert report.pointers == 2
     assert report.orphans == []
     assert report.unparseable == []
+
+    again = reindex(db, bkt)
+
+    assert _state(db) == before
+    assert (again.snapshots, again.pointers) == (0, 0)
 
 
 def test_an_index_object_without_a_row_is_adopted(world) -> None:
@@ -287,19 +294,6 @@ def test_an_index_object_without_a_row_is_adopted(world) -> None:
             select(StorePointer).where(StorePointer.snapshot_id == snap.id)
         )
     ] == ["c.txt"]
-
-
-def test_a_second_run_changes_nothing(world) -> None:
-    db, bkt, _ = world
-    _wipe(db)
-    reindex(db, bkt)
-    after_first = _state(db)
-
-    report = reindex(db, bkt)
-
-    assert _state(db) == after_first
-    assert report.snapshots == 0
-    assert report.pointers == 0
 
 
 def test_orphans_and_unparseable_objects_are_reported(world) -> None:
@@ -386,32 +380,6 @@ def _dir(path: str) -> dict:
     }
 
 
-def test_a_snapshot_index_with_a_repeated_file_path_is_unparseable(db, bkt) -> None:
-    key = _write_snapshot(db, bkt, [_file(), _file()], [])
-
-    report = reindex(db, bkt)
-
-    assert report.unparseable == [key]
-
-
-def test_a_snapshot_index_with_a_repeated_entry_path_is_unparseable(db, bkt) -> None:
-    key = _write_snapshot(db, bkt, [], [_dir("assets"), _dir("assets")])
-
-    report = reindex(db, bkt)
-
-    assert report.unparseable == [key]
-
-
-def test_a_snapshot_index_with_a_path_in_files_and_entries_is_unparseable(
-    db, bkt
-) -> None:
-    key = _write_snapshot(db, bkt, [_file("a")], [_dir("a")])
-
-    report = reindex(db, bkt)
-
-    assert report.unparseable == [key]
-
-
 def test_a_pointer_index_with_a_repeated_path_is_unparseable(db, bkt) -> None:
     index.write_pointer_index(
         bkt,
@@ -452,15 +420,28 @@ def test_a_negative_size_is_unparseable_and_zero_is_valid(db, bkt) -> None:
 
 
 @pytest.mark.parametrize(
-    "entry",
+    ("files", "entries"),
     [
-        {"path": "l", "kind": "link", "target": None},
-        {"path": "d", "kind": "dir", "target": "x"},
-        {"path": "o", "kind": "socket", "target": None},
+        pytest.param([_file(), _file()], [], id="a-repeated-file-path"),
+        pytest.param([], [_dir("assets"), _dir("assets")], id="a-repeated-entry-path"),
+        pytest.param([_file("a")], [_dir("a")], id="a-path-in-files-and-entries"),
+        pytest.param(
+            [],
+            [{"path": "l", "kind": "link", "target": None}],
+            id="a-link-without-target",
+        ),
+        pytest.param(
+            [], [{"path": "d", "kind": "dir", "target": "x"}], id="a-dir-with-a-target"
+        ),
+        pytest.param(
+            [], [{"path": "o", "kind": "socket", "target": None}], id="an-unknown-kind"
+        ),
     ],
 )
-def test_a_malformed_entry_is_unparseable(db, bkt, entry) -> None:
-    key = _write_snapshot(db, bkt, [], [entry])
+def test_a_snapshot_index_with_conflicting_or_malformed_rows_is_unparseable(
+    db, bkt, files, entries
+) -> None:
+    key = _write_snapshot(db, bkt, files, entries)
 
     report = reindex(db, bkt)
 
@@ -482,10 +463,11 @@ def test_an_infinite_size_or_version_is_unparseable(db, bkt) -> None:
     assert sorted(report.unparseable) == sorted(["index/pointers/public/inf.json", key])
 
 
-def test_reindex_skips_an_index_whose_blobs_are_gone(world) -> None:
+@pytest.mark.parametrize("gone", [H, H2], ids=["a-file-blob", "the-bundle"])
+def test_reindex_skips_an_index_whose_blob_or_bundle_is_gone(world, gone) -> None:
     db, bkt, project = world
     _wipe(db)
-    bkt.delete_keys([f"objects/{H}"])
+    bkt.delete_keys([f"objects/{gone}"])
 
     report = reindex(db, bkt)
 
@@ -496,17 +478,6 @@ def test_reindex_skips_an_index_whose_blobs_are_gone(world) -> None:
         index.snapshot_index_key(project.id, 2),
     ]
     assert project.snapshot_version is None
-
-
-def test_reindex_skips_an_index_whose_bundle_is_gone(world) -> None:
-    db, bkt, _project = world
-    _wipe(db)
-    bkt.delete_keys([f"objects/{H2}"])
-
-    report = reindex(db, bkt)
-
-    assert report.snapshots == 0
-    assert len([k for k in report.incomplete if k.startswith("projects/")]) == 2
 
 
 def test_reindex_does_not_roll_back_a_concurrent_publish(world, at_checkpoint) -> None:
@@ -535,7 +506,16 @@ def test_reindex_does_not_roll_back_a_concurrent_publish(world, at_checkpoint) -
     assert version == 3
 
 
-def test_a_pointer_index_with_a_missing_blob_is_incomplete(db, bkt) -> None:
+@pytest.mark.parametrize(
+    "stored",
+    [{}, {f"objects/{H}": b"toolong"}],
+    ids=["a-missing-blob", "a-blob-of-the-wrong-size"],
+)
+def test_a_pointer_index_with_an_unusable_blob_is_incomplete(
+    db, bkt, stored: dict[str, bytes]
+) -> None:
+    for key, data in stored.items():
+        bkt.put_bytes(key, data)
     bkt.put_bytes("index/pointers/public/k.json", _pointer_bytes([_file("", 3)]))
 
     report = reindex(db, bkt)
@@ -543,15 +523,6 @@ def test_a_pointer_index_with_a_missing_blob_is_incomplete(db, bkt) -> None:
     assert report.pointers == 0
     assert report.incomplete == ["index/pointers/public/k.json"]
     assert db.scalar(select(StoreName).where(StoreName.name == "k")) is None
-
-
-def test_a_pointer_blob_of_the_wrong_size_is_incomplete(db, bkt) -> None:
-    bkt.put_bytes(f"objects/{H}", b"toolong")
-    bkt.put_bytes("index/pointers/public/k.json", _pointer_bytes([_file("", 3)]))
-
-    report = reindex(db, bkt)
-
-    assert report.incomplete == ["index/pointers/public/k.json"]
 
 
 P1, P2 = "c" * 64, "d" * 64

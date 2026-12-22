@@ -67,21 +67,19 @@ def dispatched(app: FastAPI, tmp_path: Path) -> Dispatched:
     return Dispatched(solved=SnapshotsClient(client, solved_id), network=solved_network)
 
 
-def test_a_timestamp_axis_reports_datetime_and_every_snapshot(
+def test_the_snapshot_body_is_the_services_axis_horizon_and_offered_steps(
     dispatched: Dispatched,
 ) -> None:
     body = dispatched.solved.fetch()
-
-    assert body["datetime"] is True
-    assert body["snapshots"] == [ts.isoformat() for ts in dispatched.network.snapshots]
-
-
-def test_the_horizon_matches_the_readers(dispatched: Dispatched) -> None:
-    body = dispatched.solved.fetch()
-    with open_record(dispatched.solved.record.record_dir) as reader:
+    path = dispatched.solved.record.record_dir
+    with open_record(path) as reader:
         horizon = reader.horizon()
 
+    assert body == network_map_snapshots(path).model_dump(mode="json")
+    assert body["datetime"] is True
+    assert body["snapshots"] == [ts.isoformat() for ts in dispatched.network.snapshots]
     assert body["horizon"] == horizon
+    assert body["offered"] == ["all", "M", "W", "D", "snapshot"]
 
 
 def test_a_missing_record_is_a_404(dispatched: Dispatched) -> None:
@@ -107,10 +105,6 @@ def test_the_bucket_starts_match_the_values_read(
     assert snapshots.steps[step] == values.steps.start
 
 
-def test_an_hourly_axis_offers_every_step(dispatched: Dispatched) -> None:
-    assert dispatched.solved.fetch()["offered"] == ["all", "M", "W", "D", "snapshot"]
-
-
 def test_a_daily_axis_drops_the_day_step(app: FastAPI, tmp_path: Path) -> None:
     network = solved(
         dispatch_network(snapshots=pd.date_range("2024-01-01", periods=6, freq="D"))
@@ -118,9 +112,3 @@ def test_a_daily_axis_drops_the_day_step(app: FastAPI, tmp_path: Path) -> None:
     client = SnapshotsClient(TestClient(app), write_record_network(network, tmp_path))
 
     assert client.fetch()["offered"] == ["all", "M", "W", "snapshot"]
-
-
-def test_the_route_body_equals_the_service_return(dispatched: Dispatched) -> None:
-    expected = network_map_snapshots(dispatched.solved.record.record_dir)
-
-    assert dispatched.solved.fetch() == expected.model_dump(mode="json")

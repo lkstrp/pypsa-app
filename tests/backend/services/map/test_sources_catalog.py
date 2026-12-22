@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 import pypsa
+import pytest
 
 from pypsa_app.backend.services.map.catalog import (
     BRANCH_COMPONENTS,
@@ -39,25 +40,28 @@ if TYPE_CHECKING:
 # --- catalog section: network_map_sources -----------------------------------
 
 
-def test_country_is_listed_as_categorical_static_without_a_unit(
-    record_path: Path,
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        pytest.param(
+            "country",
+            {"location": "static", "dtype": "categorical", "unit": None},
+            id="country-is-categorical-static-without-a-unit",
+        ),
+        pytest.param(
+            "v_nom",
+            {"dtype": "numeric", "signed": False},
+            id="static-column-without-negatives-is-unsigned",
+        ),
+    ],
+)
+def test_a_bus_static_column_is_described(
+    record_path: Path, name: str, expected: dict[str, object]
 ) -> None:
     sources = network_map_sources(record_path, None)
-    country = next(e for e in sources.attributes["Bus"] if e.name == "country")
+    entry = next(e for e in sources.attributes["Bus"] if e.name == name)
 
-    assert country.location == "static"
-    assert country.dtype == "categorical"
-    assert country.unit is None
-
-
-def test_a_static_column_with_no_negative_default_or_value_is_unsigned(
-    record_path: Path,
-) -> None:
-    sources = network_map_sources(record_path, None)
-    v_nom = next(e for e in sources.attributes["Bus"] if e.name == "v_nom")
-
-    assert v_nom.dtype == "numeric"
-    assert v_nom.signed is False
+    assert {key: getattr(entry, key) for key in expected} == expected
 
 
 def test_the_bus_topology_attribute_never_appears_as_a_column(

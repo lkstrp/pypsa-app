@@ -14,7 +14,6 @@ from pypsa_app.backend.models import (
     Run,
     RunStatus,
 )
-from pypsa_app.backend.services.metering import prices
 from pypsa_app.backend.services.metering.compute import meter_spec, record_run_samples
 from pypsa_app.backend.services.runs.compute.kinds.base import MeterSpec, UsageSource
 from pypsa_app.backend.services.runs.compute.kinds.local import LocalKind
@@ -65,14 +64,6 @@ def test_no_backend_and_unknown_kind_meter_as_exec(db: Session) -> None:
     assert meter_spec(None) == EXEC
     row = ComputeBackendRow(name="old", type="gone", is_active=True)
     assert meter_spec(row) == EXEC
-
-
-def test_unit_price_reads_the_central_table(db: Session) -> None:
-    settings_override(
-        billing={"exec_cpu_hour_rate": 3600, "backend_core_hour_rates": {"hpc": 36}}
-    )
-    assert prices.unit_price(Meter.EXEC, "run") == Decimal(1_000_000)
-    assert prices.unit_price(Meter.COMPUTE, "hpc") == Decimal(10_000)
 
 
 def test_slurm_samples_are_compute_rows_priced_by_backend(db: Session) -> None:

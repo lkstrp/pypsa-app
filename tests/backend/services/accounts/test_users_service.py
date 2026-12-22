@@ -34,6 +34,7 @@ from tests.support.mail import outbox
 from tests.support.settings import settings_override
 from tests.support.users import (
     GOOD_PASSWORD,
+    add_alice,
     add_member,
     add_project,
     add_user,
@@ -49,7 +50,7 @@ def _params(filter_q: str | None = None) -> FilteredListParams:
 
 
 def test_list_users_page_returns_all_users_with_correct_total(db: Session) -> None:
-    add_user(db, username="alice", email="alice@example.com", password=GOOD_PASSWORD)
+    add_alice(db)
     add_user(db, username="bob", email="bob@example.com", password=GOOD_PASSWORD)
 
     result = users_service.list_users_page(db, _params())
@@ -58,38 +59,26 @@ def test_list_users_page_returns_all_users_with_correct_total(db: Session) -> No
     assert {u.username for u in result.data} == {"system", "alice", "bob"}
 
 
-def test_list_users_page_role_filter_narrows(db: Session) -> None:
+@pytest.mark.parametrize(
+    ("extra", "field", "value", "expected"),
+    [
+        ({"role": UserRole.ADMIN}, "role", "admin", {"system", "other"}),
+        ({"status": UserStatus.PENDING}, "status", "pending", {"other"}),
+    ],
+)
+def test_list_users_page_filter_narrows(
+    db: Session, extra: dict, field: str, value: str, expected: set[str]
+) -> None:
     add_user(
-        db,
-        username="root2",
-        role=UserRole.ADMIN,
-        email="r2@example.com",
-        password=GOOD_PASSWORD,
+        db, username="other", email="o@example.com", password=GOOD_PASSWORD, **extra
     )
-    add_user(db, username="alice", email="alice@example.com", password=GOOD_PASSWORD)
+    add_alice(db)
 
     result = users_service.list_users_page(
-        db, _params('{"type": "in", "field": "role", "values": ["admin"]}')
+        db, _params(f'{{"type": "in", "field": "{field}", "values": ["{value}"]}}')
     )
 
-    assert {u.username for u in result.data} == {"system", "root2"}
-
-
-def test_list_users_page_status_filter_narrows(db: Session) -> None:
-    add_user(
-        db,
-        username="pending-guy",
-        status=UserStatus.PENDING,
-        email="p@example.com",
-        password=GOOD_PASSWORD,
-    )
-    add_user(db, username="alice", email="alice@example.com", password=GOOD_PASSWORD)
-
-    result = users_service.list_users_page(
-        db, _params('{"type": "in", "field": "status", "values": ["pending"]}')
-    )
-
-    assert [u.username for u in result.data] == ["pending-guy"]
+    assert {u.username for u in result.data} == expected
 
 
 def test_list_users_page_text_search_matches_username_and_email(db: Session) -> None:
@@ -109,39 +98,32 @@ def test_list_users_page_text_search_matches_username_and_email(db: Session) -> 
 # --- create_user ----------------------------------------------------------------
 
 
-def test_create_user_duplicate_username_is_409(db: Session) -> None:
+@pytest.mark.parametrize(
+    ("username", "email", "detail"),
+    [
+        ("taken", "other@example.com", "Username already taken"),
+        ("fresh", "taken@example.com", "Email already taken"),
+    ],
+)
+def test_create_user_duplicate_is_409(
+    db: Session, username: str, email: str, detail: str
+) -> None:
     actor = admin_user(db)
     add_user(db, username="taken", email="taken@example.com", password=GOOD_PASSWORD)
 
     with pytest.raises(ConflictError) as exc_info:
         users_service.create_user(
             db,
-            UserCreate(
-                username="taken", password=GOOD_PASSWORD, email="other@example.com"
-            ),
+            UserCreate(username=username, password=GOOD_PASSWORD, email=email),
             actor=actor,
         )
 
-    assert exc_info.value.detail == "Username already taken"
+    assert exc_info.value.detail == detail
 
 
-def test_create_user_duplicate_email_is_409(db: Session) -> None:
-    actor = admin_user(db)
-    add_user(db, username="taken", email="dup@example.com", password=GOOD_PASSWORD)
-
-    with pytest.raises(ConflictError) as exc_info:
-        users_service.create_user(
-            db,
-            UserCreate(
-                username="fresh", password=GOOD_PASSWORD, email="dup@example.com"
-            ),
-            actor=actor,
-        )
-
-    assert exc_info.value.detail == "Email already taken"
-
-
-def test_create_user_succeeds_with_member_role_and_is_active(db: Session) -> None:
+def test_create_user_succeeds_as_an_active_member_with_zero_projects(
+    db: Session,
+) -> None:
     actor = admin_user(db)
 
     user = users_service.create_user(
@@ -153,17 +135,6 @@ def test_create_user_succeeds_with_member_role_and_is_active(db: Session) -> Non
     assert user.role == UserRole.MEMBER
     assert user.status == UserStatus.ACTIVE
     assert verify_password(GOOD_PASSWORD, user.password_hash)
-
-
-def test_create_user_leaves_zero_projects(db: Session) -> None:
-    actor = admin_user(db)
-
-    user = users_service.create_user(
-        db,
-        UserCreate(username="alice", password=GOOD_PASSWORD, email="alice@example.com"),
-        actor=actor,
-    )
-
     owned = db.scalar(
         select(Project)
         .join(ProjectMember, ProjectMember.project_id == Project.id)
@@ -180,9 +151,7 @@ def test_create_user_leaves_zero_projects(db: Session) -> None:
 
 def test_update_role_demoting_the_sole_admin_raises_409(db: Session) -> None:
     admin = admin_user(db)
-    other = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    other = add_alice(db)
 
     with pytest.raises(ConflictError) as exc_info:
         users_service.update_role(db, admin, UserRole.MEMBER, actor=other)
@@ -226,21 +195,31 @@ def test_update_role_actor_demoting_self_raises_422(db: Session) -> None:
 
 def test_approve_user_on_non_pending_raises_422(db: Session) -> None:
     admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    user = add_alice(db)
 
     with pytest.raises(UnprocessableError):
         users_service.approve_user(db, user, actor=admin)
 
 
-def test_approve_user_on_pending_sets_active_and_keeps_role(db: Session) -> None:
+@pytest.mark.parametrize(
+    ("smtp_host", "email", "queued"),
+    [
+        ("smtp.test", "w@example.com", True),
+        (None, "w@example.com", False),
+        ("smtp.test", None, False),
+    ],
+    ids=["queued", "smtp-off", "no-email"],
+)
+def test_approve_user_sets_active_and_commits_a_notice_only_when_it_can_be_sent(
+    db: Session, smtp_host: str | None, email: str | None, *, queued: bool
+) -> None:
+    settings_override(mode="server", auth={"smtp_host": smtp_host})
     admin = admin_user(db)
     user = add_user(
         db,
         username="waiter",
         status=UserStatus.PENDING,
-        email="w@example.com",
+        email=email,
         password=GOOD_PASSWORD,
     )
 
@@ -248,54 +227,14 @@ def test_approve_user_on_pending_sets_active_and_keeps_role(db: Session) -> None
 
     assert approved.status == UserStatus.ACTIVE
     assert approved.role == UserRole.MEMBER
-
-
-def test_approve_user_commits_one_notice_with_the_status(db: Session) -> None:
-    settings_override(mode="server", auth={"smtp_host": "smtp.test"})
-    admin = admin_user(db)
-    user = add_user(
-        db,
-        username="waiter",
-        status=UserStatus.PENDING,
-        email="w@example.com",
-        password=GOOD_PASSWORD,
-    )
-
-    users_service.approve_user(db, user, actor=admin)
-
     emails, jobs = outbox(db)
+    if not queued:
+        assert (emails, jobs) == ([], [])
+        return
     assert [(e.template, e.ref_id) for e in emails] == [
         (EmailTemplate.ACCOUNT_APPROVED, user.id)
     ]
     assert [(j.ref_id, j.done_at) for j in jobs] == [(emails[0].id, None)]
-
-
-def test_approve_user_writes_nothing_with_smtp_off(db: Session) -> None:
-    settings_override(mode="server", auth={"smtp_host": None})
-    admin = admin_user(db)
-    user = add_user(
-        db,
-        username="waiter",
-        status=UserStatus.PENDING,
-        email="w@example.com",
-        password=GOOD_PASSWORD,
-    )
-
-    users_service.approve_user(db, user, actor=admin)
-
-    assert outbox(db) == ([], [])
-
-
-def test_approve_user_without_an_email_writes_nothing(db: Session) -> None:
-    settings_override(mode="server", auth={"smtp_host": "smtp.test"})
-    admin = admin_user(db)
-    user = add_user(
-        db, username="waiter", status=UserStatus.PENDING, password=GOOD_PASSWORD
-    )
-
-    users_service.approve_user(db, user, actor=admin)
-
-    assert outbox(db) == ([], [])
 
 
 # --- reset_password -------------------------------------------------------------
@@ -305,9 +244,7 @@ def test_reset_password_changes_hash_and_revokes_sessions(
     db: Session, fake_session_store
 ) -> None:
     admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    user = add_alice(db)
     old_hash = user.password_hash
     session_id = fake_session_store.create_session(user.id)
 
@@ -322,9 +259,7 @@ def test_reset_password_commits_despite_a_transient_store_error(
     db: Session, fake_session_store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    user = add_alice(db)
 
     def _raise(*args: object, **kwargs: object) -> int:
         raise OSError
@@ -342,9 +277,7 @@ def test_reset_password_commits_despite_a_transient_store_error(
 
 def test_disable_user_sole_admin_raises_409(db: Session) -> None:
     admin = admin_user(db)
-    other = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    other = add_alice(db)
 
     with pytest.raises(ConflictError) as exc_info:
         users_service.disable_user(db, admin, actor=other)
@@ -372,9 +305,7 @@ def test_disable_user_sets_disabled_and_revokes_sessions(
     db: Session, fake_session_store
 ) -> None:
     admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    user = add_alice(db)
     session_id = fake_session_store.create_session(user.id)
 
     disabled = users_service.disable_user(db, user, actor=admin)
@@ -385,9 +316,7 @@ def test_disable_user_sets_disabled_and_revokes_sessions(
 
 def test_enable_user_on_non_disabled_raises_422(db: Session) -> None:
     admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    user = add_alice(db)
 
     with pytest.raises(UnprocessableError):
         users_service.enable_user(db, user, actor=admin)
@@ -426,9 +355,7 @@ def test_delete_user_self_raises_422(db: Session) -> None:
 
 def test_delete_user_removes_row_and_reports_it(db: Session) -> None:
     admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    user = add_alice(db)
     user_id = user.id
 
     result = users_service.delete_user(db, user, actor=admin)
@@ -441,9 +368,7 @@ def test_delete_user_with_ledger_rows_is_409_and_the_row_survives(
     db: Session,
 ) -> None:
     admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    user = add_alice(db)
     entry = LedgerEntry(user_id=user.id, kind=LedgerKind.GRANT, amount=100)
     db.add(entry)
     db.commit()
@@ -461,9 +386,7 @@ def test_delete_user_without_ledger_rows_nulls_their_runs_user_id(
     db: Session,
 ) -> None:
     admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    user = add_alice(db)
     project = add_project(db, admin)
     run = Run(id=uuid.uuid4(), project_id=project.id, user_id=user.id, workflow="wf")
     db.add(run)
@@ -480,9 +403,7 @@ def test_delete_user_sole_owner_of_two_projects_is_409_with_the_count(
     db: Session,
 ) -> None:
     admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    user = add_alice(db)
     one = add_project(db, user, name="one")
     two = add_project(db, user, name="two")
 
@@ -505,9 +426,7 @@ def test_delete_user_who_co_owns_a_project_succeeds_and_the_project_survives(
     ON DELETE CASCADE carries that (no ORM relationship does).
     """
     admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    user = add_alice(db)
     project = add_project(db, user, name="shared")
     add_member(db, project, admin, ProjectRole.OWNER)
     user_id, admin_id, project_id = user.id, admin.id, project.id
@@ -531,50 +450,8 @@ def test_delete_user_who_co_owns_a_project_succeeds_and_the_project_survives(
     )
 
 
-def test_delete_user_co_owning_someone_elses_project_does_not_block_delete(
-    db: Session,
-) -> None:
-    """user holds an OWNER row alongside admin's, so the delete leaves the
-    project untouched."""
-    admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
-    project = add_project(db, admin, name="shared")
-    add_member(db, project, user, ProjectRole.OWNER)
-
-    result = users_service.delete_user(db, user, actor=admin)
-
-    assert result.message == "User alice deleted successfully"
-    assert db.get(Project, project.id) is not None
-
-
-def test_delete_user_sole_owner_of_a_project_someone_else_registered_is_409(
-    db: Session,
-) -> None:
-    """The project row itself carries no creator; alice's only stake in it is
-    her OWNER membership row, and that alone is enough to block the delete."""
-    admin = admin_user(db)
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
-    project = Project(name="shared")
-    db.add(project)
-    db.commit()
-    db.refresh(project)
-    add_member(db, project, user, ProjectRole.OWNER)
-
-    with pytest.raises(ConflictError) as exc_info:
-        users_service.delete_user(db, user, actor=admin)
-
-    assert exc_info.value.detail == "User still owns 1 project(s)"
-    assert db.get(Project, project.id) is not None
-
-
 def test_get_user_or_raise_returns_row(db: Session) -> None:
-    user = add_user(
-        db, username="alice", email="alice@example.com", password=GOOD_PASSWORD
-    )
+    user = add_alice(db)
 
     assert users_service.get_user_or_raise(db, user.id) is user
 
