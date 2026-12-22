@@ -182,6 +182,7 @@ async def test_the_final_sample_is_taken_before_finalize(db: Session) -> None:
 
     assert fake.usage_calls[-1][2] is True
     assert at_proposal == [["usage", "usage-final"]]
+    assert not _meter_job_open(run)
 
 
 async def test_the_final_sample_is_taken_on_cancel(db: Session) -> None:
@@ -249,15 +250,6 @@ async def test_a_failed_final_sample_hands_the_run_to_a_meter_job(
     assert _meter_job_open(run)
 
 
-async def test_a_taken_final_sample_opens_no_meter_job(db: Session) -> None:
-    run = _run(db)
-    install_fake_backend(FakeComputeBackend([EXITED], usage_samples=[[_sample(7)]]))
-
-    await _execute(run)
-
-    assert not _meter_job_open(run)
-
-
 def _overdraw_setup(db: Session, *, hard: bool) -> tuple[Run, Run, FakeComputeBackend]:
     """A running and a queued run of one user whose first sample overdraws."""
     settings_override(
@@ -282,7 +274,7 @@ def _overdraw_setup(db: Session, *, hard: bool) -> tuple[Run, Run, FakeComputeBa
 async def test_a_hard_wallet_overdrawn_by_a_sample_cancels_the_users_runs(
     db: Session,
 ) -> None:
-    run, sibling, _ = _overdraw_setup(db, hard=True)
+    run, sibling, fake = _overdraw_setup(db, hard=True)
 
     await _execute(run)
 
@@ -290,15 +282,6 @@ async def test_a_hard_wallet_overdrawn_by_a_sample_cancels_the_users_runs(
     for row in (db.get(Run, run.id), db.get(Run, sibling.id)):
         assert row.status is RunStatus.CANCELLED
         assert row.status_reason == REASON_BUDGET
-
-
-async def test_a_budget_cancel_stops_the_backend_job_of_a_settled_run(
-    db: Session,
-) -> None:
-    run, sibling, fake = _overdraw_setup(db, hard=True)
-
-    await _execute(run)
-
     assert str(sibling.id) in fake.cancelled
 
 
@@ -607,6 +590,8 @@ async def test_a_confirmed_cancel_fixes_the_cutoff(db: Session) -> None:
     row = _reload(db, run)
     assert cancelled_at
     assert row.stopped_at == cancelled_at[0]
+    with new_session() as peek:
+        assert queue.open_job(peek, "stop", run.id) is None
 
 
 def _unreachable_monitor_fake(run: Run) -> tuple[FakeComputeBackend, list[object]]:
@@ -716,55 +701,9 @@ async def test_the_stop_job_opens_with_the_final_sample_not_before(
         assert queue.open_job(peek, "stop", run.id) is not None
 
 
-async def test_a_confirmed_cancel_opens_no_stop_job(db: Session) -> None:
-    run = _run(db, backend_type="local")
-    clock = FakeClock()
-    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
-    install_fake_backend(fake)
-
-    await _execute(run, fast_timing(clock, monitor_interval=10.0))
-
-    assert fake.cancelled == [str(run.id)]
-    with new_session() as peek:
-        assert queue.open_job(peek, "stop", run.id) is None
-
-
-async def test_a_stop_during_the_final_sample_keeps_the_handover(db: Session) -> None:
-    run = _run(db)
-    clock = FakeClock()
-    fake = _RouteCancelsAfterFirstTick([RUNNING], run.id)
-
-    async def unreachable_cancel(job_id: str, workdir: str) -> JobStatusResponse:
-        fake.cancelled.append(job_id)
-        raise UnavailableError("exec host unreachable")
-
-    fake.cancel = unreachable_cancel
-    sampled = fake.usage
-
-    async def interrupted_usage(
-        job_id: str, workdir: str, *, final: bool = False
-    ) -> list[UsageSample]:
-        if final:
-            # The duration sweep settled the row, then SIGTERM lands mid-sample.
-            with new_session() as s:
-                s.get(Run, run.id).status = RunStatus.CANCELLED
-                s.commit()
-            request_stop(asyncio.current_task())
-            await asyncio.sleep(0)
-        return await sampled(job_id, workdir, final=final)
-
-    fake.usage = interrupted_usage
-    install_fake_backend(fake)
-
-    with pytest.raises(WorkerStopping):
-        await _execute(run, fast_timing(clock, monitor_interval=10.0))
-
-    with new_session() as peek:
-        assert queue.open_job(peek, "stop", run.id) is not None
-
-
-async def test_a_direct_worker_stopping_in_the_final_sample_keeps_the_handover(
-    db: Session,
+@pytest.mark.parametrize("stop_arrives_as", ["cancellation", "direct_worker_stopping"])
+async def test_a_stop_during_the_final_sample_keeps_the_handover(
+    db: Session, stop_arrives_as: str
 ) -> None:
     run = _run(db)
     clock = FakeClock()
@@ -785,7 +724,10 @@ async def test_a_direct_worker_stopping_in_the_final_sample_keeps_the_handover(
             with new_session() as s:
                 s.get(Run, run.id).status = RunStatus.CANCELLED
                 s.commit()
-            raise WorkerStopping
+            if stop_arrives_as == "direct_worker_stopping":
+                raise WorkerStopping
+            request_stop(asyncio.current_task())
+            await asyncio.sleep(0)
         return await sampled(job_id, workdir, final=final)
 
     fake.usage = interrupted_usage
