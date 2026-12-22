@@ -171,7 +171,7 @@ function ReportEditorBody({
           <textarea
             ref={titleRef}
             rows={1}
-            className="report-title w-full resize-none overflow-hidden border-none bg-transparent leading-tight font-semibold text-foreground placeholder:text-muted-foreground/50"
+            className="w-full text-report-title resize-none overflow-hidden border-none bg-transparent leading-tight font-semibold text-foreground placeholder:text-muted-foreground/50"
             value={titleDraft}
             placeholder="Untitled report"
             readOnly={!editable}

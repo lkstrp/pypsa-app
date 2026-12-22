@@ -1,8 +1,11 @@
 /** The glyph ladder: area-true radii, sqrt-scaled widths, and the 1-2-5 reference values a legend draws. */
 
-export const MAX_RADIUS_PX = 36
-export const MAX_WIDTH_PX = 8
-export const MAX_ARROW_PX = 24
+import { chartStyle } from "./style"
+
+const { glyph } = chartStyle(false).map
+export const MAX_RADIUS_PX = glyph.maxRadiusPx
+export const MAX_WIDTH_PX = glyph.maxWidthPx
+export const MAX_ARROW_PX = glyph.maxArrowPx
 
 /** Area-true radius in pixels: 0 when either total is 0, otherwise scales with sqrt(total). */
 export function radiusFor(total: number, maxTotal: number, maxRadiusPx: number): number {

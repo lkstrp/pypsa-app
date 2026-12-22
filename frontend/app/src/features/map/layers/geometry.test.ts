@@ -2,9 +2,9 @@ import { describe, expect, expectTypeOf, it } from "vitest"
 import type { z } from "zod"
 import type { MapPayload } from "@/lib/geo-core"
 import {
-  MARK_STROKE_PX,
   POINT_MIN_RADIUS_PX,
   chartPalette,
+  chartStyle,
   geoScale,
   lineWidths,
   type GeometryPayload,
@@ -37,7 +37,7 @@ function geometry(name: string, edit?: (d: GeometryData) => GeometryData) {
 describe("geometry layer", () => {
   it("colours a choropleth by the scale under a land border, outline-only without a value", () => {
     const { payload, layer } = geometry("geometry.choropleth")
-    const theme = paletteFor(payload).theme
+    const theme = paletteFor(payload).style.colors
     const values = payload.data.features.map((f) => (f.properties as { mw: number }).mw)
     const scale = geoScale({ values, unit: payload.unit })
     layer.scene.shapes.forEach((shape, i) => {
@@ -52,7 +52,7 @@ describe("geometry layer", () => {
     expect(bare.layer.scene.shapes[0]).toMatchObject({
       fill: null,
       stroke: parseColor(theme.ink),
-      widthPx: MARK_STROKE_PX,
+      widthPx: chartStyle(false).map.strokePx,
     })
   })
 

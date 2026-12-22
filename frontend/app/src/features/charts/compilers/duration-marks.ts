@@ -2,7 +2,7 @@
 import type { LineSeriesOption } from "echarts"
 import type { ChartPalette } from "@/lib/chart-style"
 import { formatNumber, formatQuantity } from "@/lib/chart-style"
-import { FONT, INK, textStyle } from "./theme"
+import { textStyle } from "./theme"
 import type { ReferenceLine } from "./types"
 
 /** One series' values sorted descending, under the name its curve carries. */
@@ -88,9 +88,9 @@ export function applyMarks(
   palette: ChartPalette,
   seriesDim: string,
 ): void {
-  const { theme } = palette
+  const { style } = palette
   const geometry = markGeometry(curves, lines)
-  const halo = { textBorderColor: theme.surface, textBorderWidth: INK.halo }
+  const halo = { textBorderColor: style.colors.surface, textBorderWidth: style.ink.halo }
   series.forEach((entry, index) => {
     const color = palette.colorFor(curves[index].name, seriesDim)
     const lines: NonNullable<LineSeriesOption["markLine"]>["data"] = []
@@ -98,12 +98,12 @@ export function applyMarks(
     if (mine)
       lines.push({
         yAxis: mine.y,
-        lineStyle: { color, width: INK.edge, type: "dashed" },
+        lineStyle: { color, width: style.ink.edge, type: style.marks.durationMarks.dash },
         label: {
           show: true,
           formatter: formatQuantity(mine.y, unit),
           position: "insideEndTop",
-          ...textStyle(theme, FONT.text, color),
+          ...textStyle(style, style.font.text, color),
           ...halo,
         },
       })
@@ -118,7 +118,7 @@ export function applyMarks(
     const sample = 100 / Math.max(curves[index].values.length, 1)
     entry.markPoint = {
       symbol: "circle",
-      symbolSize: 0,
+      symbolSize: style.marks.durationMarks.anchorSymbol,
       silent: true,
       animation: false,
       data: geometry.thresholds.map((t) => {
@@ -140,7 +140,7 @@ export function applyMarks(
               label.x > 50 ? -LABEL_GAP : LABEL_GAP,
               -LABEL_GAP - (rank + index) * LABEL_STEP,
             ],
-            ...textStyle(theme, FONT.text, color),
+            ...textStyle(style, style.font.text, color),
             ...halo,
           },
         }
@@ -153,8 +153,8 @@ export function applyMarks(
     .map((t) => ({
       yAxis: t.value,
       lineStyle: {
-        color: theme.muted,
-        width: INK.seam,
+        color: style.colors.muted,
+        width: style.ink.seam,
         type: "solid" as const,
       },
       label: { show: false },

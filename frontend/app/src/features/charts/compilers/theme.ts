@@ -2,41 +2,20 @@
  * The theme's chrome on the option, applied by every compiler through `applyTheme`; no ECharts theme is registered.
  */
 import type { EChartsOption, MarkLineComponentOption, TooltipComponentOption } from "echarts"
-import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import { MARK_STROKE_PX } from "@/lib/chart-style"
-
-/** The chart face, single-quoted because the SSR gallery writes it into a double-quoted SVG attribute. */
-export const CHART_FONT = "'IBM Plex Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif"
-
-/** Font sizes in px and the emphasis weight. */
-export const FONT = { text: 11, amount: 9.5, credit: 8.5, emphasis: 500 } as const
-
-/** The ink chrome: stroke widths and lengths in px, the corner radius, and the stack fill opacity. */
-export const INK = {
-  outline: 1.4,
-  mark: MARK_STROKE_PX,
-  seam: 0.86,
-  edge: 1.5,
-  radius: 2,
-  halo: 2.5,
-  stackOpacity: 0.88,
-  tick: 3.6,
-  groundInk: 6,
-  groundCore: 3.4,
-} as const
+import type { ChartStyle } from "@/lib/chart-style"
 
 /** Every text style: the chart font at `size` in `color`, the ink by default. */
 export function textStyle(
-  theme: ChartTheme,
-  size: number = FONT.text,
-  color: string = theme.ink,
+  style: ChartStyle,
+  size: number = style.font.text,
+  color: string = style.colors.ink,
 ): { fontFamily: string; fontSize: number; color: string } {
-  return { fontFamily: CHART_FONT, fontSize: size, color }
+  return { fontFamily: style.font.family, fontSize: size, color }
 }
 
 /** The option on a transparent ground (the card shows through) with the house text style for every text the parts do not style. */
-export function applyTheme(option: EChartsOption, theme: ChartTheme): EChartsOption {
-  return { backgroundColor: "transparent", textStyle: textStyle(theme), ...option }
+export function applyTheme(option: EChartsOption, style: ChartStyle): EChartsOption {
+  return { backgroundColor: style.colors.none, textStyle: textStyle(style), ...option }
 }
 
 export interface AxisChrome {
@@ -48,56 +27,63 @@ export interface AxisChrome {
 }
 
 /** A category or time axis: the ink spine with steel ticks, no grid, muted labels and name. */
-export function categoryAxisChrome(theme: ChartTheme): AxisChrome {
+export function categoryAxisChrome(style: ChartStyle): AxisChrome {
   return {
-    axisLabel: textStyle(theme, FONT.text, theme.muted),
-    nameTextStyle: textStyle(theme, FONT.text, theme.muted),
-    axisLine: { show: true, lineStyle: { color: theme.ink, width: INK.outline } },
-    axisTick: { show: true, length: INK.tick, lineStyle: { color: theme.steel, width: INK.seam } },
+    axisLabel: textStyle(style, style.font.text, style.colors.muted),
+    nameTextStyle: textStyle(style, style.font.text, style.colors.muted),
+    axisLine: { show: true, lineStyle: { color: style.colors.ink, width: style.ink.outline } },
+    axisTick: {
+      show: true,
+      length: style.ink.tick,
+      lineStyle: { color: style.colors.steel, width: style.ink.seam },
+    },
     splitLine: { show: false },
   }
 }
 
 /** A value or log axis: the pale solid grid, no line or ticks, muted labels and name. */
-export function valueAxisChrome(theme: ChartTheme): AxisChrome {
+export function valueAxisChrome(style: ChartStyle): AxisChrome {
   return {
-    axisLabel: textStyle(theme, FONT.text, theme.muted),
-    nameTextStyle: textStyle(theme, FONT.text, theme.muted),
+    axisLabel: textStyle(style, style.font.text, style.colors.muted),
+    nameTextStyle: textStyle(style, style.font.text, style.colors.muted),
     axisLine: { show: false },
     axisTick: { show: false },
-    splitLine: { show: true, lineStyle: { color: theme.pale, width: INK.seam, type: "solid" } },
+    splitLine: {
+      show: true,
+      lineStyle: { color: style.colors.pale, width: style.ink.seam, type: "solid" },
+    },
   }
 }
 
 /** The card a tooltip is drawn on: the surface, a steel-light border, the house text. */
-export function tooltipCard(theme: ChartTheme): TooltipComponentOption {
+export function tooltipCard(style: ChartStyle): TooltipComponentOption {
   return {
-    backgroundColor: theme.surface,
-    borderColor: theme.steelLight,
-    borderWidth: 1,
-    padding: [6, 9],
-    textStyle: textStyle(theme),
+    backgroundColor: style.colors.surface,
+    borderColor: style.colors.steelLight,
+    borderWidth: style.marks.tooltip.border,
+    padding: [...style.marks.tooltip.padding],
+    textStyle: textStyle(style),
   }
 }
 
 /** A reference line: no symbols, silent, unanimated, muted end label over a surface halo. */
-export function markLineStyle(theme: ChartTheme): MarkLineComponentOption {
+export function markLineStyle(style: ChartStyle): MarkLineComponentOption {
   return {
     symbol: "none",
     silent: true,
     animation: false,
-    lineStyle: { color: theme.muted, width: INK.mark, type: "solid" },
+    lineStyle: { color: style.colors.muted, width: style.ink.mark, type: "solid" },
     label: {
-      ...textStyle(theme, FONT.text, theme.muted),
+      ...textStyle(style, style.font.text, style.colors.muted),
       position: "insideEndTop",
-      textBorderColor: theme.surface,
-      textBorderWidth: INK.halo,
+      textBorderColor: style.colors.surface,
+      textBorderWidth: style.ink.halo,
     },
   }
 }
 
 /** The strip under a bar chart's baseline, two mark lines, `horizontal` putting zero on the x axis. */
-export function groundStrip(theme: ChartTheme, horizontal = false): MarkLineComponentOption {
+export function groundStrip(style: ChartStyle, horizontal = false): MarkLineComponentOption {
   const zero = horizontal ? { xAxis: 0 } : { yAxis: 0 }
   const line = (color: string, width: number) => ({
     ...zero,
@@ -108,35 +94,42 @@ export function groundStrip(theme: ChartTheme, horizontal = false): MarkLineComp
     silent: true,
     animation: false,
     label: { show: false },
-    data: [line(theme.ink, INK.groundInk), line(theme.steelLight, INK.groundCore)],
+    data: [
+      line(style.colors.ink, style.ink.groundInk),
+      line(style.colors.steelLight, style.ink.groundCore),
+    ],
   }
 }
 
 /** A panel title: the house text, medium weight. */
-export function titleStyle(theme: ChartTheme): {
+export function titleStyle(style: ChartStyle): {
   fontFamily: string
   fontSize: number
   fontWeight: number
   color: string
 } {
-  return { ...textStyle(theme), fontWeight: FONT.emphasis }
+  return { ...textStyle(style), fontWeight: style.font.emphasis }
 }
 
 /** Land a step off the ground, not ECharts' mid-grey, and a hairline border. */
-export function landStyle(theme: ChartTheme): {
+export function landStyle(style: ChartStyle): {
   areaColor: string
   borderColor: string
   borderWidth: number
 } {
-  return { areaColor: theme.land, borderColor: theme.landBorder, borderWidth: 0.5 }
+  return {
+    areaColor: style.colors.land,
+    borderColor: style.colors.landBorder,
+    borderWidth: style.ink.hairline,
+  }
 }
 
 /** The card ground a treemap's level bands and the gaps between cells take. */
-export function groundStyle(theme: ChartTheme): { color: string; borderColor: string } {
-  return { color: theme.surface, borderColor: theme.surface }
+export function groundStyle(style: ChartStyle): { color: string; borderColor: string } {
+  return { color: style.colors.surface, borderColor: style.colors.surface }
 }
 
 /** The ramp a heatmap's visualMap colours by: sequential, or diverging once the data crosses zero. */
-export function ramp(theme: ChartTheme, diverging: boolean): string[] {
-  return diverging ? theme.diverging : theme.sequential
+export function ramp(style: ChartStyle, diverging: boolean): string[] {
+  return diverging ? style.colors.diverging : style.colors.sequential
 }

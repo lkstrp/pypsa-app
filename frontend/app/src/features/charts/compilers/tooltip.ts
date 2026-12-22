@@ -5,8 +5,7 @@ import type {
   TooltipComponentOption,
 } from "echarts"
 import { SERIES_ROW_ATTRIBUTE } from "@/components/chart/hover-row"
-import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import type { ChartPalette } from "@/lib/chart-style"
+import type { ChartPalette, ChartStyle } from "@/lib/chart-style"
 import { CHANGE, NETWORK, PERCENT } from "./compare"
 import { quantityParts } from "@/lib/chart-style"
 import { house } from "./labels"
@@ -40,7 +39,7 @@ export function numberAt(p: TooltipParams, index: number): number | null {
 const marker = (p: TooltipParams): string => (typeof p.marker === "string" ? p.marker : "")
 
 export interface AxisTooltipSpec {
-  theme: ChartTheme
+  style: ChartStyle
   pointer: "shadow" | "cross"
   /** The header line from the first point under the pointer. */
   header: (first: TooltipParams) => string
@@ -67,7 +66,7 @@ export function axisTooltip(spec: AxisTooltipSpec): TooltipComponentOption {
   const row = (p: TooltipParams) =>
     `<div ${SERIES_ROW_ATTRIBUTE}="${p.seriesIndex}">${text(p)}</div>`
   return {
-    ...tooltipCard(spec.theme),
+    ...tooltipCard(spec.style),
     trigger: "axis",
     axisPointer:
       spec.pointer === "cross" ? { type: "cross", animation: false } : { type: "shadow" },
@@ -82,10 +81,10 @@ export function axisTooltip(spec: AxisTooltipSpec): TooltipComponentOption {
 
 export function itemTooltip(
   line: (p: TooltipParams) => string,
-  theme: ChartTheme,
+  style: ChartStyle,
 ): TooltipComponentOption {
   return {
-    ...tooltipCard(theme),
+    ...tooltipCard(style),
     trigger: "item",
     formatter: house((params: TooltipComponentFormatterCallbackParams) => {
       const p = Array.isArray(params) ? params[0] : params
@@ -198,7 +197,7 @@ export function tableTooltip(
   const series = seriesDimension(enc)
   const memberFirst = enc.x === NETWORK
   return axisTooltip({
-    theme: palette.theme,
+    style: palette.style,
     pointer,
     header: header ?? ((first) => (enc.time ? timeLabel(first) : palette.nameFor(first.name, x))),
     series: (p) => (enc.series ? palette.nameFor(p.seriesName ?? "", series) : ""),

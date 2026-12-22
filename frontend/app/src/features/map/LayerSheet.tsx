@@ -1,5 +1,6 @@
 /** The properties sheet of the selected layer. */
 import { X } from "lucide-react"
+import { Legend } from "@/components/map"
 import { IconButton } from "@/components/icon-button"
 import { Button } from "@/components/ui/button"
 import {
@@ -16,8 +17,8 @@ import { cn } from "@/lib/utils"
 import { useMapDoc } from "./doc"
 import type { LayerState } from "./layers/contract"
 import { Field, Section } from "./layers/controls/parts"
+import { legendFromLayer } from "./layers/presentation"
 import { LAYER_TYPES } from "./layers/registry"
-import { LegendBody } from "./LegendBody"
 import type { LayerRowModel } from "./model"
 import { patchLayer } from "./spec"
 import { useSourceActions } from "./source-actions"
@@ -72,7 +73,7 @@ export function LayerSheet({
             {row.legend && (
               <Section title="Legend">
                 <div className="flex flex-col gap-1.5">
-                  <LegendBody legend={row.legend} />
+                  <Legend {...legendFromLayer(row.legend)} />
                 </div>
               </Section>
             )}

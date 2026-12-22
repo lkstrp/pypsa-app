@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
+import { chartStyle } from "@/lib/chart-style"
 import { compileChart } from "./index"
-import { INK } from "./theme"
 import { compileOptions, fixture, one, seriesOf } from "@/test/fixtures/charts/test-fixtures"
 
 function compiled(name: string) {
@@ -62,11 +62,14 @@ describe("compileGeometry", () => {
         if (series.type !== "scatter") throw new Error("expected scatter")
         return series.itemStyle
       })
-      return { styles, theme: options.palette.theme }
+      return { styles, theme: options.palette.style.colors }
     }
     const few = rims(300)
     for (const style of few.styles) {
-      expect(style).toMatchObject({ borderColor: few.theme.ink, borderWidth: INK.mark })
+      expect(style).toMatchObject({
+        borderColor: few.theme.ink,
+        borderWidth: chartStyle(false).ink.mark,
+      })
     }
     const many = rims(301)
     for (const style of many.styles) {
@@ -106,7 +109,7 @@ describe("compileGeometry", () => {
   it("pads the geo box by the largest symbol radius for points and half the widest line", () => {
     const edge = (name: string) => one(compiled(name).option.geo, "geo")
     const points = edge("geometry.points")
-    expect(points.left).toBe(8 + Math.ceil(28 + INK.mark))
+    expect(points.left).toBe(8 + Math.ceil(28 + chartStyle(false).ink.mark))
     expect(points.right).toBe(points.left)
     expect(points.top).toBe(points.left)
     const lines = edge("geometry.lines")

@@ -50,6 +50,7 @@ import { ChartDirective } from "./chart-node"
 import { CodeHighlight } from "./highlight"
 import { ReportHighlight } from "./highlight-mark"
 import { reportMathExtensions } from "./math-node"
+import { numericColumns } from "./numeric-columns"
 import { OpaqueBlock } from "./opaque-block"
 import { keepMarkedOpaqueWhole, OpaqueInline } from "./opaque-inline"
 import { RowContainer } from "./row-node"
@@ -83,6 +84,7 @@ export function reportExtensions(
     CodeHighlight,
     ReportHighlight,
     TableKit,
+    numericColumns(),
     TaskList,
     // The library's node view never sets `data-type` on the `li`, which the CSS and e2e selectors need.
     TaskItem.configure({ nested: true, HTMLAttributes: { "data-type": "taskItem" } }),

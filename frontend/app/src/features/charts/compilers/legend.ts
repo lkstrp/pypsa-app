@@ -2,20 +2,12 @@
  * The house legend below the chart, with the rows it wraps into at a width, estimated high so it never overlaps the axis.
  */
 import type { LegendComponentOption } from "echarts"
-import type { ChartTheme } from "@/lib/registry/chart-tokens"
-import type { ChartPalette } from "@/lib/chart-style"
+import type { ChartPalette, ChartStyle } from "@/lib/chart-style"
 import { nameLabel } from "./labels"
 import { seriesDimension } from "./series"
-import { FONT, textStyle } from "./theme"
+import { textStyle } from "./theme"
 import type { Encoding, Panel } from "./types"
 
-const FONT_SIZE = FONT.text
-const ITEM_WIDTH = 10
-const ITEM_HEIGHT = 10
-const ITEM_GAP = 12
-const PADDING = 5
-/** ECharts' fixed gap between a swatch and its label. */
-const ICON_TEXT_GAP = 5
 /** Advance widths in em by glyph class, set above measured averages so the estimate errs high. */
 const GLYPH_EM: [RegExp, number][] = [
   [/[A-Z]/, 0.74],
@@ -35,14 +27,15 @@ function textWidth(text: string, fontSize: number): number {
 }
 
 /** The rows the house legend wraps `labels` into at `width`. */
-export function legendRows(labels: string[], width: number): number {
+export function legendRows(labels: string[], width: number, style: ChartStyle): number {
   if (labels.length === 0) return 0
-  const usable = Math.max(1, width - 2 * PADDING)
+  const { item: size, gap, padding, iconGap } = style.marks.legend
+  const usable = Math.max(1, width - 2 * padding)
   let rows = 1
   let used = 0
   for (const label of labels) {
-    const item = ITEM_WIDTH + ICON_TEXT_GAP + textWidth(label, FONT_SIZE)
-    const next = used === 0 ? item : used + ITEM_GAP + item
+    const item = size + iconGap + textWidth(label, style.font.text)
+    const next = used === 0 ? item : used + gap + item
     if (used > 0 && next > usable) {
       rows += 1
       used = item
@@ -54,18 +47,20 @@ export function legendRows(labels: string[], width: number): number {
 }
 
 /** The px width of the widest entry of a legend stacked in one column, padding included. */
-export function legendWidth(labels: string[]): number {
+export function legendWidth(labels: string[], style: ChartStyle): number {
+  const { item, iconGap, padding } = style.marks.legend
   const widest = Math.max(
     0,
-    ...labels.map((label) => ITEM_WIDTH + ICON_TEXT_GAP + textWidth(label, FONT_SIZE)),
+    ...labels.map((label) => item + iconGap + textWidth(label, style.font.text)),
   )
-  return widest + 2 * PADDING
+  return widest + 2 * padding
 }
 
 /** The height in px the house legend takes over `rows` rows, padding included. */
-export function legendHeight(rows: number): number {
+export function legendHeight(rows: number, style: ChartStyle): number {
   if (rows === 0) return 0
-  return rows * Math.max(ITEM_HEIGHT, FONT_SIZE) + (rows - 1) * ITEM_GAP + 2 * PADDING
+  const { item, gap, padding } = style.marks.legend
+  return rows * Math.max(item, style.font.text) + (rows - 1) * gap + 2 * padding
 }
 
 export interface LegendBlock {
@@ -79,25 +74,26 @@ export function houseLegend(
   names: string[],
   nameFor: (name: string) => string,
   width: number,
-  theme: ChartTheme,
+  style: ChartStyle,
 ): LegendBlock {
   if (names.length === 0) return { legend: undefined, height: 0 }
+  const { item, gap, padding, border } = style.marks.legend
   return {
     legend: {
       type: "plain",
       icon: "rect",
-      itemWidth: ITEM_WIDTH,
-      itemHeight: ITEM_HEIGHT,
-      itemGap: ITEM_GAP,
-      padding: PADDING,
+      itemWidth: item,
+      itemHeight: item,
+      itemGap: gap,
+      padding,
       bottom: 0,
       left: 0,
       data: names,
       formatter: nameLabel(nameFor),
-      itemStyle: { borderColor: theme.ink, borderWidth: 1 },
-      textStyle: textStyle(theme),
+      itemStyle: { borderColor: style.colors.ink, borderWidth: border },
+      textStyle: textStyle(style),
     },
-    height: legendHeight(legendRows(names.map(nameFor), width)),
+    height: legendHeight(legendRows(names.map(nameFor), width, style), style),
   }
 }
 
@@ -112,6 +108,6 @@ export function houseLegendFor(
     panel.legend,
     (name) => palette.nameFor(name, seriesDimension(enc)),
     width,
-    palette.theme,
+    palette.style,
   )
 }

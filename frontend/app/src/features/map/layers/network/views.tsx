@@ -1,10 +1,12 @@
 /** The network type's Legend, Hover and Inspector, over what its `build` left in `built.detail`. */
+import { Legend } from "@/components/map"
+import { Surface } from "@/components/ui/surface"
 import { useIsDark } from "@/lib/theme"
 import type { HoverProps, InspectorProps, LayerView } from "../contract"
 import { BUS_PREFIX, selectionOf, type NetworkLayerDetail } from "./derive"
 import { BusCard, EdgeCard } from "./hover"
 import { MapInspector } from "./inspector"
-import { MapLegend } from "./legend-card"
+import { legendFromNetwork } from "./legend"
 import type { NetworkParams } from "./params"
 import { inspectorTargetOf, parseBranch } from "./selection"
 import type { NetworkData } from "./type"
@@ -26,7 +28,15 @@ export function NetworkLegend(view: View) {
     if (!hidden.delete(carrier)) hidden.add(carrier)
     onParams({ ...params, hiddenCarriers: [...hidden] })
   }
-  return <MapLegend legend={legend} onToggle={toggle} note={noteOf(view)} />
+  if (!legend.hasContent) return null
+  return (
+    <Surface
+      variant="float"
+      className="absolute top-2 left-2 flex max-h-50p w-48 flex-col gap-1.5 p-2.5"
+    >
+      <Legend {...legendFromNetwork(legend, toggle, noteOf(view))} />
+    </Surface>
+  )
 }
 
 export function NetworkHover(props: HoverProps<NetworkParams, NetworkData, SourceValuesResponse>) {

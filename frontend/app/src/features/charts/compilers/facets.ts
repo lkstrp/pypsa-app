@@ -28,7 +28,7 @@ import {
   xLabels,
   type Frame,
 } from "./series"
-import { applyTheme, FONT, titleStyle } from "./theme"
+import { applyTheme, titleStyle } from "./theme"
 import { nonZero, tableTooltip } from "./tooltip"
 import type {
   CartesianSeries,
@@ -155,11 +155,12 @@ export function compileFacets(
   const facet = enc.facet
   if (!facet) throw new Error("facets need a facet column")
   const { palette, width } = options
+  const { style } = palette
   const order =
     facet === "network"
       ? payload.networks.map((network) => network.id)
       : facet === "sector"
-        ? Object.keys(palette.theme.sectors)
+        ? Object.keys(style.colors.sectors)
         : undefined
   const values = panelValues(data, facet, order)
   const own = enc.facet_axes === "own"
@@ -182,11 +183,11 @@ export function compileFacets(
     legendNames,
     (name) => palette.nameFor(name, seriesDimension(enc)),
     width,
-    palette.theme,
+    style,
   )
   // A panel name too long for its column takes a second line, and every panel makes room for it.
   const titles = values.map((value) =>
-    wrapLabel(palette.nameFor(value, facet), width / cols - MARGIN_PX, 2, FONT.text),
+    wrapLabel(palette.nameFor(value, facet), width / cols - MARGIN_PX, 2, style.font.text),
   )
   const wrapped = titles.some((text) => text.includes("\n"))
   const titlePx = TITLE_PX + (wrapped ? TITLE_LINE_PX : 0)
@@ -279,7 +280,8 @@ export function compileFacets(
     const col = i % cols
     const left = pct((100 * col) / cols)
     const top = Math.round(row * cell)
-    const inset = cols === 1 && !horizontal && categories ? tiltInset(categories, plotWidth) : 0
+    const inset =
+      cols === 1 && !horizontal && categories ? tiltInset(style, categories, plotWidth) : 0
     grids.push({
       left: inset ? Math.max(inset, GRID_LEFT) : col === 0 ? MARGIN_PX : left,
       width: pct(100 / cols - RIGHT_PCT),
@@ -292,7 +294,7 @@ export function compileFacets(
       left,
       top,
       textStyle: {
-        ...titleStyle(palette.theme),
+        ...titleStyle(style),
         ...(wrapped && { lineHeight: TITLE_LINE_PX }),
       },
     })
@@ -343,7 +345,7 @@ export function compileFacets(
       ),
       series,
     },
-    palette.theme,
+    style,
   )
   return { option, height }
 }

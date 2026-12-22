@@ -66,7 +66,8 @@ export function compileOptions(
   isDark: boolean,
   extra: Partial<CompileOptions> = {},
 ): CompileOptions {
-  return { width: WIDTH, isDark, palette: chartPalette(payload, isDark), ...extra }
+  const palette = chartPalette(payload, isDark)
+  return { width: WIDTH, palette, ...extra }
 }
 
 /** A component given as one entry; throws on a list or nothing. */

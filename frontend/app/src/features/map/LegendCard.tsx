@@ -1,7 +1,8 @@
 /** The selected layer's legend as one collapsible card on the canvas. */
 import { ChevronDown, ChevronRight } from "lucide-react"
-import type { LayerLegend } from "./layers/presentation"
-import { LegendBody } from "./LegendBody"
+import { Legend } from "@/components/map"
+import { Surface } from "@/components/ui/surface"
+import { legendFromLayer, type LayerLegend } from "./layers/presentation"
 
 export function LegendCard({
   name,
@@ -16,9 +17,11 @@ export function LegendCard({
 }) {
   const Chevron = open ? ChevronDown : ChevronRight
   return (
-    <section
+    <Surface
+      variant="float"
+      render={<section />}
       aria-label="Legend card"
-      className="pointer-events-auto flex max-h-64 w-52 flex-col gap-1.5 rounded-lg border border-border bg-popover p-2 text-popover-foreground shadow-sm ring-1 ring-foreground/10"
+      className="pointer-events-auto flex max-h-64 w-52 flex-col gap-1.5 p-2"
     >
       <button
         type="button"
@@ -30,7 +33,7 @@ export function LegendCard({
         <span className="truncate">{name}</span>
         <Chevron className="size-3.5 shrink-0" />
       </button>
-      {open && <LegendBody legend={legend} />}
-    </section>
+      {open && <Legend {...legendFromLayer(legend)} />}
+    </Surface>
   )
 }

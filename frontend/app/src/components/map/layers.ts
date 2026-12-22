@@ -9,14 +9,14 @@ import {
   ScatterplotLayer,
   SolidPolygonLayer,
 } from "@deck.gl/layers"
-import type { Rgb } from "@/lib/chart-style"
+import { chartStyle, type Rgb } from "@/lib/chart-style"
 import type { LngLat, Scene, SceneLine, SceneRaster, SceneShape, SceneWedge } from "./scene"
 
 type Rgba = [number, number, number, number]
 
 /** The theme's ink: the selection ring's colour here, and the one neutral a caller may paint its own glyphs in. */
 export function themeForeground(theme: "light" | "dark"): Rgb {
-  return theme === "dark" ? [245, 245, 245] : [10, 10, 10]
+  return chartStyle(theme === "dark").map.foreground
 }
 
 const withAlpha = ([r, g, b]: Rgb, alpha: number): Rgba => [r, g, b, Math.round(alpha * 255)]
@@ -171,7 +171,7 @@ function register<L extends Layer>(
   return make(id)
 }
 
-const CLEAR: Rgba = [0, 0, 0, 0]
+const CLEAR: Rgba = [...chartStyle(false).map.clear]
 
 // An opacity change copies a raster or shape but shares its buffers and geometry, so the
 // image and the feature collection are cached on those to keep deck from re-uploading or re-tessellating.

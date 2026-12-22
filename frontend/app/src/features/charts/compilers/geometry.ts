@@ -21,19 +21,18 @@ import {
   valueScale,
   Z_MARK,
 } from "./maps"
-import { applyTheme, INK } from "./theme"
+import { applyTheme } from "./theme"
 import { escapeHtml, formatValue, itemTooltip, numberAt } from "./tooltip"
 import type { Compiled, Compiler } from "./types"
 
 const HEIGHT = 480
-const POINT_PX = 8
 /** Above this many points an ink rim on each turns the map dark; they get a hairline in the card's ground instead. */
 const DENSE_POINTS = 300
-const DENSE_RIM_PX = 0.5
 
 export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
   const { data, definition } = payload
   const { palette } = options
+  const { style } = palette
   const query = definition.source === "geometry" ? definition.query : null
   const {
     unit,
@@ -50,14 +49,14 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
 
   if (data.geometry === "polygon") {
     const outline = {
-      areaColor: "transparent",
-      borderColor: palette.theme.ink,
-      borderWidth: INK.mark,
+      areaColor: palette.style.colors.none,
+      borderColor: palette.style.colors.ink,
+      borderWidth: style.ink.mark,
     }
     const rows = featureValues.flatMap((value, i) =>
       value === null ? [] : [{ name: names[i]!, value }],
     )
-    const scale = scaleSpec ? valueScale({ ...scaleSpec, theme: palette.theme }) : null
+    const scale = scaleSpec ? valueScale({ ...scaleSpec, style: palette.style }) : null
     reserve = scale?.reserve ?? 0
     const layer: MapSeriesOption = {
       type: "map",
@@ -70,14 +69,18 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
       emphasis: { disabled: true },
       select: { disabled: true },
       itemStyle: scale
-        ? { areaColor: "transparent", borderColor: palette.theme.landBorder, borderWidth: 0.5 }
+        ? {
+            areaColor: palette.style.colors.none,
+            borderColor: palette.style.colors.landBorder,
+            borderWidth: style.ink.hairline,
+          }
         : outline,
     }
     series = [layer]
     if (scale) extra = { visualMap: scale.visualMap }
     extra.tooltip = itemTooltip(
       (p) => `${tooltipName(p.name)} ${formatValue(numberAt(p, 0), unit)}`,
-      palette.theme,
+      palette.style,
     )
   } else if (data.geometry === "point") {
     const located = features.flatMap((feature, index) =>
@@ -87,7 +90,7 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
     const sizing = pointSizing(values, {
       hasValue: Boolean(data.value),
       maxRadiusPx: PIE_MAX_RADIUS_PX,
-      fallbackRadiusPx: POINT_PX / 2,
+      fallbackRadiusPx: style.marks.geometry.point / 2,
     })
     const byCategory = new Map<string, number[]>()
     located.forEach(({ feature }, i) => {
@@ -108,11 +111,11 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
           categories,
           (c) => palette.nameFor(c, data.category!),
           options.width,
-          palette.theme,
+          palette.style,
         )
       : undefined
     reserve = legendBlock?.height ?? 0
-    pad = Math.ceil(sizing.maxRadiusPx + INK.mark)
+    pad = Math.ceil(sizing.maxRadiusPx + style.ink.mark)
     series = categories.map((category): ScatterSeriesOption => ({
       type: "scatter",
       name: category,
@@ -122,8 +125,11 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
       itemStyle: {
         color: palette.colorFor(category, data.category ?? TOTAL),
         ...(dense
-          ? { borderColor: palette.theme.surface, borderWidth: DENSE_RIM_PX }
-          : { borderColor: palette.theme.ink, borderWidth: INK.mark }),
+          ? {
+              borderColor: palette.style.colors.surface,
+              borderWidth: style.marks.geometry.denseRim,
+            }
+          : { borderColor: palette.style.colors.ink, borderWidth: style.ink.mark }),
       },
       emphasis: { disabled: true },
       data: (byCategory.get(category) ?? []).map((i) => {
@@ -134,11 +140,11 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
     extra.tooltip = itemTooltip((p) => {
       const value = data.value ? ` ${formatValue(numberAt(p, 2), unit)}` : ""
       return `${tooltipName(p.name)}${value}`
-    }, palette.theme)
+    }, palette.style)
     if (legendBlock?.legend)
       extra.legend = {
         ...legendBlock.legend,
-        backgroundColor: palette.theme.surface,
+        backgroundColor: palette.style.colors.surface,
       }
   } else {
     const values = featureValues
@@ -149,7 +155,7 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
       polyline: true,
       silent: false,
       emphasis: { disabled: true },
-      lineStyle: { color: palette.colorFor(TOTAL, TOTAL), opacity: 0.9 },
+      lineStyle: { color: palette.colorFor(TOTAL, TOTAL), opacity: style.marks.geometry.opacity },
       data: features.flatMap((feature, i) =>
         linesOf(feature).map((coords) => ({
           name: names[i]!,
@@ -164,12 +170,12 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
     extra.tooltip = itemTooltip((p) => {
       const value = numberAt(p, 0)
       return `${tooltipName(p.name)}${value === null ? "" : ` ${formatValue(value, unit)}`}`
-    }, palette.theme)
+    }, palette.style)
   }
 
   const frame = frameMap(
     { bbox: data.bbox, context: data.context, key: data.key, ground: payload.ground },
-    palette.theme,
+    palette.style,
     reserve,
   )
   const maps: NonNullable<Compiled["maps"]> = [
@@ -178,7 +184,7 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
   ]
   const option = applyTheme(
     {
-      geo: geoComponent(data.bbox, frame.map, palette.theme, reserve, pad, frame.regions),
+      geo: geoComponent(data.bbox, frame.map, palette.style, reserve, pad, frame.regions),
       ...(frame.graphic && { graphic: frame.graphic }),
       ...extra,
       // the scale colours the data layer only, never the ground series before it
@@ -187,7 +193,7 @@ export const compileGeometry: Compiler<"geometry"> = (payload, options) => {
         : {}),
       series: [...frame.series, ...series],
     },
-    palette.theme,
+    palette.style,
   )
   return {
     option,

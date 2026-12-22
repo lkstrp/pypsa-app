@@ -1,11 +1,8 @@
-/**
- * Draws the server's sector ellipses under the conversion graph's nodes and, on a dense graph,
- * shows component labels from `LABEL_ZOOM`. Compiler-owned so the SSR gallery draws the same.
- */
+/** Draws the server's sector ellipses under the conversion graph's nodes and, on a dense graph, component labels from the style's label zoom. */
 import type { ECharts, GraphicComponentOption } from "echarts"
-import type { ChartTheme, SectorName } from "@/lib/registry/chart-tokens"
+import type { ChartStyle } from "@/lib/chart-style"
+import type { SectorName } from "@/lib/registry/chart-tokens"
 import { graphicGroup } from "./graphic-group"
-import { CHART_FONT, FONT } from "./theme"
 import type { AfterRender } from "./types"
 
 export const GRAPH_SECTORS_ID = "graph-sectors"
@@ -13,14 +10,7 @@ export const GRAPH_SECTORS_ID = "graph-sectors"
 export const GRAPH_SERIES_ID = "graph"
 /** Above this many nodes the component labels hide at rest. */
 export const DENSE_NODES = 60
-/** A dense graph's component labels show from this roam zoom on. */
-const LABEL_ZOOM = 1.5
-
-const FILL_OPACITY = 0.09
-const STROKE_OPACITY = 0.45
 const LABEL_GAP = 3
-/** Width of the surface halo that keeps an edge under the label from cutting it. */
-const LABEL_HALO = 3
 
 export interface Ellipse {
   cx: number
@@ -31,7 +21,7 @@ export interface Ellipse {
 
 export interface GraphSectorsInput {
   sectors: (Ellipse & { name: SectorName })[]
-  theme: ChartTheme
+  style: ChartStyle
   /** The non-bus nodes, whose labels a dense graph hides at rest. */
   componentNames: string[]
   dense: boolean
@@ -91,7 +81,7 @@ function graphData(chart: ECharts): DataItem[] | undefined {
 
 export function graphSectorsHook({
   sectors,
-  theme,
+  style,
   componentNames,
   dense,
 }: GraphSectorsInput): AfterRender {
@@ -106,7 +96,7 @@ export function graphSectorsHook({
       group.draw((groupId) =>
         sectors.flatMap((sector, i): GraphicComponentOption[] => {
           const placed = ellipsePixels(sector, toPixel)
-          const hue = theme.sectors[sector.name]
+          const hue = style.colors.sectors[sector.name]
           const { x, y } = labelAnchor(placed)
           return [
             {
@@ -117,10 +107,10 @@ export function graphSectorsHook({
               shape: placed,
               style: {
                 fill: hue,
-                fillOpacity: FILL_OPACITY,
+                fillOpacity: style.marks.sectors.fill,
                 stroke: hue,
-                strokeOpacity: STROKE_OPACITY,
-                lineWidth: 1,
+                strokeOpacity: style.marks.sectors.stroke,
+                lineWidth: style.marks.sectors.line,
               },
             },
             {
@@ -132,12 +122,12 @@ export function graphSectorsHook({
               y,
               style: {
                 text: sector.name,
-                fill: theme.ink,
-                stroke: theme.surface,
-                lineWidth: LABEL_HALO,
-                fontFamily: CHART_FONT,
-                fontSize: FONT.text,
-                fontWeight: FONT.emphasis,
+                fill: style.colors.ink,
+                stroke: style.colors.surface,
+                lineWidth: style.marks.sectors.labelHalo,
+                fontFamily: style.font.family,
+                fontSize: style.font.text,
+                fontWeight: style.font.emphasis,
                 align: "right",
                 verticalAlign: "bottom",
               },
@@ -150,7 +140,7 @@ export function graphSectorsHook({
     let shown = false
     const syncLabels = () => {
       if (!dense) return
-      const show = roamZoom(chart) >= LABEL_ZOOM
+      const show = roamZoom(chart) >= style.marks.sectors.labelZoom
       if (show === shown) return
       const data = graphData(chart)
       if (!data) throw new Error(`no data on series ${GRAPH_SERIES_ID}`)
