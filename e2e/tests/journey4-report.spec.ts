@@ -53,7 +53,8 @@ test("a report's paragraph and chart render, an edit saves, and the chart pill a
   const { id: reportId } = (await report.json()) as { id: string }
 
   await page.goto(`/projects/${projectId}/reports/${reportId}`)
-  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/reports/${reportId}`))
+  // Once it settles, the stage rewrites the single-entity link to the layout form.
+  await expect(page).toHaveURL(new RegExp(`/projects/${projectId}#v2/report\\.${reportId}$`))
 
   // The paragraph renders as its own block in the document.
   const paragraph = page.locator(".report-doc .ProseMirror p", { hasText: paragraphText })
