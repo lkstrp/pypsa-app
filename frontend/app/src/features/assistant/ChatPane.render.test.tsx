@@ -141,18 +141,19 @@ describe("ChatPane render cost", () => {
     const source = ScriptedEventSource.instances[0]
     for (let i = 0; i < 5; i++) {
       act(() => source.emit({ event: "text-delta", message_id: "live-1", delta: `chunk${i} ` }))
-      // One flush-timer tick (100ms) so the live row actually re-renders.
+      // One flush-timer tick (100ms) so the live row re-renders per chunk.
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 120))
       })
     }
 
+    // Await the last chunk explicitly: React Query notifies observers on a
+    // follow-up setTimeout(0), which can lose to the 120ms wait above when the
+    // event loop stalls. Checking render counts after this covers the final flush.
+    await waitFor(() => expect(partsText(lastViews.get("live-1")?.parts ?? [])).toContain("chunk4"))
     // The live row keeps re-rendering every flush - proof the test would
     // have caught a memoization that silently stopped updating anything.
     expect(renderCounts.get("live-1")).toBeGreaterThan(1)
-    // ...and actually carries the last chunk streamed in, not a stale snapshot.
-    const liveText = partsText(lastViews.get("live-1")?.parts ?? [])
-    expect(liveText).toContain("chunk4")
     // The persisted messages, untouched by the stream, must not have re-rendered.
     expect(renderCounts.get("u1")).toBe(before.u1)
     expect(renderCounts.get("a1")).toBe(before.a1)
