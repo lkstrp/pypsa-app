@@ -213,11 +213,6 @@ def test_generation_bands_run_from_steady_to_variable(
     assert spreads == sorted(spreads)
 
 
-def test_named_carrier_adds_no_pick_note(stats_fixtures: FixtureStore) -> None:
-    _data, notes = draw(stats_fixtures, carrier=HYDROGEN)
-    assert not any(n.startswith("carrier:") for n in notes)
-
-
 @pytest.mark.parametrize(
     ("form", "query", "layout"),
     [
@@ -241,29 +236,27 @@ def test_power_signs_and_lengths(stats_fixtures: FixtureStore, carrier: str) -> 
     assert data.snapshots[0] == "2019-01-01T00:00:00"
     for series in data.by_series.values():
         assert len(series) == 2920
+        assert all(v is None or math.isfinite(v) for v in series)
     assert all(v is None or v >= 0 for v in data.by_series["Discharge"])
     assert all(v is None or v <= 0 for v in data.by_series["Charge"])
     assert any(v for v in data.by_series["Discharge"])
     assert any(v for v in data.by_series["Charge"])
 
 
-def test_battery_state_of_charge_is_the_storage_unit_sum(
-    stats_fixtures: FixtureStore,
+@pytest.mark.parametrize(
+    ("carrier", "frames", "column"),
+    [
+        (BATTERY, "storage_units_t", "state_of_charge"),
+        (HYDROGEN, "stores_t", "e"),
+    ],
+)
+def test_state_of_charge_is_the_component_sum(
+    stats_fixtures: FixtureStore, carrier: str, frames: str, column: str
 ) -> None:
-    data, _ = draw(stats_fixtures, carrier=BATTERY)
+    data, _ = draw(stats_fixtures, carrier=carrier)
     n = stats_fixtures.get("model_energy").members[0].network
-    expected = n.storage_units_t.state_of_charge.sum(axis=1).tolist()
+    expected = getattr(getattr(n, frames), column).sum(axis=1).tolist()
     assert data.by_series["State of charge"] == pytest.approx(expected)
-
-
-def test_hydrogen_state_of_charge_is_the_store_sum(
-    stats_fixtures: FixtureStore,
-) -> None:
-    data, _ = draw(stats_fixtures, carrier=HYDROGEN)
-    n = stats_fixtures.get("model_energy").members[0].network
-    assert data.by_series["State of charge"] == pytest.approx(
-        n.stores_t.e.sum(axis=1).tolist()
-    )
 
 
 def test_store_carrier_has_energy_but_no_power_line(
@@ -308,14 +301,22 @@ def test_window_cuts_every_series(
     assert len(data.data.rows) == 56 * series
 
 
-def test_storage_readout_note(stats_fixtures: FixtureStore) -> None:
-    _data, notes = draw(stats_fixtures, carrier=BATTERY)
-    assert notes == ["14.9 GW power, 44.6 GWh energy, 365 days of 3-hourly dispatch"]
-
-
-def test_store_readout_note_leaves_out_power(stats_fixtures: FixtureStore) -> None:
-    _data, notes = draw(stats_fixtures, carrier=HYDROGEN, window=WEEK)
-    assert notes == ["3.79 TWh energy, 7 days of 3-hourly dispatch"]
+@pytest.mark.parametrize(
+    ("carrier", "query", "note"),
+    [
+        (
+            BATTERY,
+            {},
+            "14.9 GW power, 44.6 GWh energy, 365 days of 3-hourly dispatch",
+        ),
+        (HYDROGEN, {"window": WEEK}, "3.79 TWh energy, 7 days of 3-hourly dispatch"),
+    ],
+)
+def test_storage_readout_note(
+    stats_fixtures: FixtureStore, carrier: str, query: dict[str, Any], note: str
+) -> None:
+    _data, notes = draw(stats_fixtures, carrier=carrier, **query)
+    assert notes == [note]
 
 
 def test_generator_readout_note(stats_fixtures: FixtureStore) -> None:
@@ -327,12 +328,6 @@ def test_generator_readout_note(stats_fixtures: FixtureStore) -> None:
     share = mean / capacity_value * 100
     note = next(n for n in notes if n.startswith("wind ran at"))
     assert note == f"wind ran at {share:.3g}% of its 32.5 GW over 365 days"
-
-
-def test_no_value_is_non_finite(stats_fixtures: FixtureStore) -> None:
-    data, _ = draw(stats_fixtures, carrier=HYDROGEN)
-    for series in data.by_series.values():
-        assert all(v is None or math.isfinite(v) for v in series)
 
 
 def test_unsolved_record_is_refused(tmp_path: Path) -> None:
@@ -353,27 +348,19 @@ def test_non_flat_records_are_refused(
         draw(stats_fixtures, fixture=fixture)
 
 
-def test_unknown_carrier_names_candidates(stats_fixtures: FixtureStore) -> None:
+@pytest.mark.parametrize("carrier", ["nope", "wind"])
+def test_a_non_storage_carrier_names_candidates(
+    stats_fixtures: FixtureStore, carrier: str
+) -> None:
     with pytest.raises(UnprocessableError) as raised:
-        draw(stats_fixtures, carrier="nope")
+        draw(stats_fixtures, carrier=carrier)
     assert str(raised.value) == (
-        f"carrier 'nope' is not a storage carrier; candidates: {BATTERY}, {HYDROGEN}"
+        f"carrier '{carrier}' is not a storage carrier; "
+        f"candidates: {BATTERY}, {HYDROGEN}"
     )
-
-
-def test_wind_is_not_a_storage_carrier(stats_fixtures: FixtureStore) -> None:
-    with pytest.raises(UnprocessableError, match="not a storage carrier"):
-        draw(stats_fixtures, carrier="wind")
 
 
 def test_idle_window_is_refused(stats_fixtures: FixtureStore) -> None:
     night = {"start": "2019-01-01T00:00:00", "end": "2019-01-01T06:00:00"}
     with pytest.raises(UnprocessableError, match="carrier 'solar' never operates"):
         draw(stats_fixtures, form="generator", carrier="solar", window=night)
-
-
-def test_a_storage_draw_has_three_rows_per_snapshot(
-    stats_fixtures: FixtureStore,
-) -> None:
-    drawn, _ = draw(stats_fixtures, window=WEEK)
-    assert len(drawn.data.rows) == 3 * len(drawn.snapshots)

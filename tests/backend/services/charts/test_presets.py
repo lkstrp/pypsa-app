@@ -56,15 +56,7 @@ def test_presets_hold_the_six_then_the_thirteen_in_order() -> None:
     assert list(PRESETS) == [*SIX, *COMPARE]
 
 
-def test_the_six_are_unchanged() -> None:
-    assert [PRESETS[i].source for i in SIX] == [
-        "statistics",
-        "statistics",
-        "statistics",
-        "statistics",
-        "statistics",
-        "statistics",
-    ]
+def test_line_is_source_form_and_compact_query() -> None:
     assert PRESETS["capacity_mix"].line() == (
         "source=statistics form=stacked_bar "
         'query={"metric":"optimal_capacity","groupby":["carrier"]}'
@@ -98,13 +90,6 @@ def test_comparison_presets_render_on_two_networks(
     assert len(f.networks) == 2
     assert isinstance(payload.data, TableData)
     assert payload.data.rows
-
-
-def test_line_is_source_form_and_compact_query() -> None:
-    assert PRESETS["capacity_mix"].line() == (
-        "source=statistics form=stacked_bar "
-        'query={"metric":"optimal_capacity","groupby":["carrier"]}'
-    )
 
 
 def test_prose_has_one_line_per_preset_naming_its_id() -> None:

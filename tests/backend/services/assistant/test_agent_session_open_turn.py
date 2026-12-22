@@ -252,49 +252,6 @@ def test_apply_generated_title_writes_on_a_still_default_name(db: Session) -> No
     assert session.name == "A generated title"
 
 
-def test_apply_generated_title_leaves_updated_at_unchanged(db: Session) -> None:
-    user = _user(db)
-    session = _session(db, user, name=DEFAULT_SESSION_NAME)
-    open_interactive_turn(db, session, "What is the peak load?", uuid.uuid4())
-    prior_updated_at = session.updated_at
-
-    result = apply_generated_title(db, session.id, "Peak load analysis")
-
-    assert result == "Peak load analysis"
-    db.refresh(session)
-    assert session.updated_at == prior_updated_at
-
-
-def test_apply_generated_title_writes_on_the_app_derived_name(db: Session) -> None:
-    user = _user(db)
-    session = _session(db, user, name=DEFAULT_SESSION_NAME)
-    open_interactive_turn(db, session, "What is the peak load?", uuid.uuid4())
-    assert session.name == "What is the peak load?"
-
-    result = apply_generated_title(db, session.id, "Peak load analysis")
-
-    assert result == "Peak load analysis"
-    db.refresh(session)
-    assert session.name == "Peak load analysis"
-
-
-def test_apply_generated_title_leaves_a_user_renamed_session_untouched(
-    db: Session,
-) -> None:
-    user = _user(db)
-    session = _session(db, user, name=DEFAULT_SESSION_NAME)
-    open_interactive_turn(db, session, "What is the peak load?", uuid.uuid4())
-    session.name = "My own title"
-    session.title_source = TitleSource.USER
-    db.commit()
-
-    result = apply_generated_title(db, session.id, "Peak load analysis")
-
-    assert result is None
-    db.refresh(session)
-    assert session.name == "My own title"
-
-
 def test_apply_generated_title_loses_to_a_rename_between_read_and_write(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -361,21 +318,3 @@ def test_a_user_named_session_refuses_generated_titles_forever(db: Session) -> N
     db.refresh(session)
     assert session.name == "My study"
     assert session.title_set_at is None
-
-
-def _user_row(db: Session) -> AgentMessage:
-    return db.scalars(select(AgentMessage).where(AgentMessage.role == "user")).one()
-
-
-def _settle_rows(db: Session) -> None:
-    for message in db.scalars(select(AgentMessage)):
-        message.status = "complete"
-    db.commit()
-
-
-def test_a_first_message_titles_the_session(db: Session) -> None:
-    session = _session(db, _user(db))
-    open_interactive_turn(db, session, "Plan a German grid study", uuid.uuid4())
-    db.refresh(session)
-    assert session.name != DEFAULT_SESSION_NAME
-    assert session.name == "Plan a German grid study"

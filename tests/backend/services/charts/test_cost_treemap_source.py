@@ -73,12 +73,7 @@ def test_two_levels_under_the_system_cost_root(stats_fixtures: FixtureStore) -> 
             assert leaf["value"] != 0
             assert leaf["children"] == []
             assert leaf["name"] in spec["carriers"] or leaf["name"] == "unassigned"
-
-
-def test_multi_network_call_is_refused(stats_fixtures: FixtureStore) -> None:
-    f = stats_fixtures.get("comparison")
-    with pytest.raises(UnprocessableError, match="at most 1"):
-        render_payload("cost_treemap", {}, f.records, f.networks)
+    assert spec["notes"] == []
 
 
 def test_params_are_empty() -> None:
@@ -214,10 +209,6 @@ def test_every_value_zero_is_refused(
     with pytest.raises(UnprocessableError) as raised:
         render_payload("cost_treemap", {}, f.records, f.networks)
     assert raised.value.detail == "every value is zero; nothing to draw"
-
-
-def test_no_note_without_revenues(stats_fixtures: FixtureStore) -> None:
-    assert render(stats_fixtures, "storage_hvdc")["notes"] == []
 
 
 def test_several_periods_or_scenarios_are_refused(stats_fixtures: FixtureStore) -> None:

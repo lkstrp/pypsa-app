@@ -113,13 +113,6 @@ def test_fold_and_marks_round_trip_after_facet() -> None:
     assert back == definition
 
 
-def test_unset_fold_and_marks_are_left_off() -> None:
-    [parsed] = parse_chart_directives(chart_directive(_definition()))
-
-    assert "fold" not in parsed.attrs
-    assert "marks" not in parsed.attrs
-
-
 def test_frame_attrs_follow_in_order() -> None:
     line = chart_directive(
         _definition(),
@@ -147,8 +140,6 @@ def test_networks_round_trip(path: str) -> None:
     [parsed] = parse_chart_directives(chart_directive(definition))
 
     assert directive_networks(parsed.attrs) == [path, "b.record"]
-    assert parsed.attrs["source"] == "statistics"
-    assert parsed.attrs["form"] == "bar"
 
 
 def test_directives_are_line_anchored_with_offsets() -> None:

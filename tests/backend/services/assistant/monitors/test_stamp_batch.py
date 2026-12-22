@@ -9,22 +9,21 @@ from typing import TYPE_CHECKING
 from pypsa_app.backend.models import AgentMonitor, MonitorKind, MonitorState
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.services.assistant import resume as resume_module
-from tests.support.agent_monitors import add_session
-from tests.support.users import add_project, add_user
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from tests.backend.services.assistant.monitors.helpers import MonitorWorld
 
-def test_the_settled_stamp_takes_a_thousand_pending_wakes(db: Session) -> None:
-    user = add_user(db)
-    project = add_project(db, user)
-    session = add_session(db, user, project)
+
+def test_the_settled_stamp_takes_a_thousand_pending_wakes(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
     base = utcnow()
     rows = [
         AgentMonitor(
             id=uuid.uuid4(),
-            session_id=session.id,
+            session_id=monitor_world.session.id,
             subject_id=uuid.uuid4(),
             kind=MonitorKind.RUN,
             name="w",

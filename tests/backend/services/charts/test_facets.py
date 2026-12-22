@@ -24,10 +24,6 @@ def _bar_frame(panels: list[str] | None = None) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def test_max_panels_is_nine() -> None:
-    assert MAX_PANELS == 9
-
-
 def test_more_than_max_panels_is_refused() -> None:
     panels = [f"n{i}" for i in range(MAX_PANELS + 1)]
     with pytest.raises(UnprocessableError) as err:

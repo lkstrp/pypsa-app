@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -15,9 +16,20 @@ from pypsa_app.backend.models import (
     AgentSession,
     MonitorKind,
     MonitorState,
+    Project,
     Run,
+    User,
 )
 from pypsa_app.backend.services.assistant import monitors as monitors_module
+
+
+@dataclass(frozen=True)
+class MonitorWorld:
+    """The user, project and agent session every monitor test starts from."""
+
+    user: User
+    project: Project
+    session: AgentSession
 
 
 def _monitor(

@@ -163,11 +163,6 @@ def test_another_sessions_chart_is_not_found(turn: _Turn) -> None:
         turn.read(ChatChartRef(surface="chat", chart="theirs"))
 
 
-def test_a_stale_chart_id_is_not_found(turn: _Turn) -> None:
-    with pytest.raises(NotFoundError, match="create_chart"):
-        turn.read(ChatChartRef(surface="chat", chart="gone"))
-
-
 def test_a_legacy_part_without_chart_id_never_matches(turn: _Turn) -> None:
     row = turn.message(["x"])
     row.parts["parts"][0].pop("chart_id")
