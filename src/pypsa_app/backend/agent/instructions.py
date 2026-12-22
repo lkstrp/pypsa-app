@@ -47,6 +47,12 @@ def _choosing_rule(bound: str | None) -> str:
     )
 
 
+def writing_instructions(ctx: RunContext[TurnDeps]) -> str:
+    """Return how a chat reply is written, the same text on every interactive node."""
+    del ctx
+    return TREE.render("writing")
+
+
 def project_instructions(ctx: RunContext[TurnDeps]) -> str:
     """Tell the model about the session's project working tree."""
     deps = ctx.deps

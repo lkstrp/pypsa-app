@@ -73,6 +73,7 @@ CHARTS_TEXT = Template(TREE.family("charts")).substitute(
     kinds=charts_tools.kinds(),
     figures=charts_tools.figures(),
 )
+WRITING_TEXT = TREE.render("writing")
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 
 STUDY_NODES = ("study_scope", "study_bundle", "study_results")
@@ -284,6 +285,7 @@ async def test_a_real_turn_orders_the_parts_stable_first(
 
     parts = [
         chat_prose(),
+        WRITING_TEXT,
         TREE.family("exec"),
         TREE.family("runs"),
         TREE.family("reports"),
@@ -303,7 +305,8 @@ async def test_a_real_turn_orders_the_parts_stable_first(
     assert positions == sorted(positions)
     # one blank line between consecutive parts
     for earlier, later in [
-        (chat_prose(), TREE.family("exec")),
+        (chat_prose(), WRITING_TEXT),
+        (WRITING_TEXT, TREE.family("exec")),
         (TREE.family("exec"), TREE.family("runs")),
         (CHARTS_TEXT, TREE.family("networks")),
         (TREE.family_off("feedback"), card_index(fixture_knowledge())),
