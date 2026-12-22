@@ -23,6 +23,7 @@ from pypsa_app.backend.api.routes.project_networks import router as networks_rou
 from tests.support.networks import RecordedNetwork, solved, write_record_network
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     import httpx
@@ -95,24 +96,8 @@ def test_the_default_page_carries_the_whole_table_shape(tables: Tables) -> None:
     assert set(body["dtypes"]) == set(body["columns"])
     assert "v_nom" in body["columns"]
     assert body["dtypes"]["v_nom"].startswith("float")
-
-
-def test_the_name_and_the_records_bookkeeping_are_not_columns(tables: Tables) -> None:
-    body = tables.page("Bus")
-
     # The name is the index, and the rest is how the record files itself.
     assert not {"name", "scenario", "order_key"} & set(body["columns"])
-
-
-def test_a_missing_record_reads_as_gone_not_as_an_unknown_component(
-    tables: Tables,
-) -> None:
-    shutil.rmtree(tables.record.record_dir)
-
-    res = tables.get("Bus")
-
-    assert res.status_code == 404, res.text
-    assert res.json()["detail"] == "Network not found"
 
 
 def test_a_second_component_type_reads_from_the_same_record(tables: Tables) -> None:
@@ -133,72 +118,56 @@ def test_offset_and_limit_walk_the_table_without_overlap(tables: Tables) -> None
     walked = [name for one_page in pages for name in one_page]
     assert walked == [f"b{i:02d}" for i in range(BUS_COUNT)]
 
-
-def test_an_offset_past_the_end_is_an_empty_page_of_a_full_table(
-    tables: Tables,
-) -> None:
-    body = tables.page("Bus", offset=BUS_COUNT + 5)
-
-    assert body["data"] == []
-    assert body["index"] == []
-    assert body["total"] == BUS_COUNT
+    past_the_end = tables.page("Bus", offset=BUS_COUNT + 5)
+    assert past_the_end["data"] == []
+    assert past_the_end["index"] == []
+    assert past_the_end["total"] == BUS_COUNT
 
 
-def test_sorting_runs_both_ways_on_a_real_column(tables: Tables) -> None:
-    ascending = tables.page("Bus", sort_by="v_nom", sort_dir="asc")
-    descending = tables.page("Bus", sort_by="v_nom", sort_dir="desc")
-
-    assert ascending["index"] == [f"b{i:02d}" for i in range(BUS_COUNT)]
-    assert descending["index"] == list(reversed(ascending["index"]))
-
-
-def test_sorting_by_a_column_that_is_not_there_changes_nothing(
+def test_sorting_runs_both_ways_on_a_real_column_and_ignores_a_missing_one(
     tables: Tables,
 ) -> None:
     unsorted = tables.page("Bus")
+    ascending = tables.page("Bus", sort_by="v_nom", sort_dir="asc")
+    descending = tables.page("Bus", sort_by="v_nom", sort_dir="desc")
+    unknown = tables.page("Bus", sort_by="not_a_column", sort_dir="desc")
 
-    body = tables.page("Bus", sort_by="not_a_column", sort_dir="desc")
-
-    assert body["index"] == unsorted["index"]
-
-
-def test_search_matches_any_column_whatever_its_case(tables: Tables) -> None:
-    lower = tables.page("Bus", search="dc")
-    upper = tables.page("Bus", search="DC")
-
-    assert lower["index"] == upper["index"]
-    assert len(lower["index"]) == DC_BUS_COUNT
-    assert lower["total"] == DC_BUS_COUNT
+    assert ascending["index"] == [f"b{i:02d}" for i in range(BUS_COUNT)]
+    assert descending["index"] == list(reversed(ascending["index"]))
+    assert unknown["index"] == unsorted["index"]
 
 
-def test_search_reads_numbers_as_text_too(tables: Tables) -> None:
-    body = tables.page("Bus", search="380")
-
-    assert body["index"] == ["b00"]
-    assert body["total"] == 1
+_DC_BUSES = [f"b{i:02d}" for i in range(BUS_COUNT) if i % 2]
 
 
-def test_search_narrows_the_total_it_reports(tables: Tables) -> None:
-    body = tables.page("Bus", search="dc", limit=2)
+@pytest.mark.parametrize(
+    ("params", "index", "total"),
+    [
+        ({"search": "dc"}, _DC_BUSES, DC_BUS_COUNT),
+        ({"search": "DC"}, _DC_BUSES, DC_BUS_COUNT),
+        ({"search": "380"}, ["b00"], 1),
+        # The total is the filtered count, not the page and not the whole table.
+        ({"search": "dc", "limit": 2}, _DC_BUSES[:2], DC_BUS_COUNT),
+        ({"name_eq": "b07"}, ["b07"], 1),
+        ({"name_eq": "nothing"}, [], 0),
+    ],
+    ids=[
+        "search-lower-case",
+        "search-upper-case",
+        "search-reads-numbers-as-text",
+        "search-total-ignores-the-page",
+        "name-eq-single-row",
+        "name-eq-no-match",
+    ],
+)
+def test_search_and_name_filter_narrow_the_page_and_its_total(
+    tables: Tables, params: dict[str, Any], index: list[str], total: int
+) -> None:
+    body = tables.page("Bus", **params)
 
-    # The total is the filtered count, not the page and not the whole table.
-    assert len(body["index"]) == 2
-    assert body["total"] == DC_BUS_COUNT
-
-
-def test_name_eq_picks_out_the_single_row(tables: Tables) -> None:
-    body = tables.page("Bus", name_eq="b07")
-
-    assert body["index"] == ["b07"]
-    assert body["total"] == 1
-    assert len(body["data"]) == 1
-
-
-def test_name_eq_on_a_name_no_component_has_is_an_empty_page(tables: Tables) -> None:
-    body = tables.page("Bus", name_eq="nothing")
-
-    assert body["index"] == []
-    assert body["total"] == 0
+    assert body["index"] == index
+    assert body["total"] == total
+    assert len(body["data"]) == len(index)
 
 
 def test_reading_a_page_never_builds_the_network(
@@ -220,40 +189,55 @@ def test_reading_a_page_never_builds_the_network(
     tables.page("Bus")
 
 
-def test_a_manifest_without_schema_meta_attributes_is_corrupt(
-    tables: Tables,
-) -> None:
-    """A manifest without `schema.meta.attributes` is a corrupt record, a 422."""
-    manifest = tables.record.record_dir / "manifest.json"
+def _remove_the_record(record: RecordedNetwork) -> None:
+    shutil.rmtree(record.record_dir)
+
+
+def _drop_the_schema_attributes(record: RecordedNetwork) -> None:
+    manifest = record.record_dir / "manifest.json"
     body = json.loads(manifest.read_text())
     body["schema"]["meta"].pop("attributes")
     manifest.write_text(json.dumps(body))
 
-    res = tables.get("Bus")
 
-    assert res.status_code == 422, res.text
+@pytest.mark.parametrize(
+    ("component", "damage", "status", "fragment"),
+    [
+        # A missing record reads as gone, not as an unknown component.
+        ("Bus", _remove_the_record, 404, "Network not found"),
+        ("Nonesuch", None, 404, "Nonesuch"),
+        # A manifest without `schema.meta.attributes` is a corrupt record.
+        ("Bus", _drop_the_schema_attributes, 422, "attributes"),
+    ],
+    ids=["missing-record", "unknown-component", "corrupt-manifest"],
+)
+def test_a_table_that_cannot_be_read_answers_its_status(
+    tables: Tables,
+    component: str,
+    damage: Callable[[RecordedNetwork], None] | None,
+    status: int,
+    fragment: str,
+) -> None:
+    if damage is not None:
+        damage(tables.record)
 
+    res = tables.get(component)
 
-def test_an_unknown_component_is_a_404(tables: Tables) -> None:
-    res = tables.get("Nonesuch")
-
-    assert res.status_code == 404, res.text
-    assert "Nonesuch" in res.json()["detail"]
-
-
-def test_the_table_carries_the_component_description(tables: Tables) -> None:
-    assert tables.page("Generator")["description"]
+    assert res.status_code == status, res.text
+    assert fragment in res.json()["detail"]
 
 
 def test_an_input_column_carries_its_unit_description_and_default(
     tables: Tables,
 ) -> None:
-    attributes = tables.page("Generator")["attributes"]
+    body = tables.page("Generator")
+    attributes = body["attributes"]
 
+    assert body["description"]
     assert attributes["p_nom"]["unit"] == "MW"
     assert attributes["p_nom"]["description"]
     assert attributes["p_nom"]["default"] == 0.0
-    assert set(attributes) <= set(tables.page("Generator")["columns"])
+    assert set(attributes) <= set(body["columns"])
 
 
 def test_a_solved_tables_output_columns_carry_no_description(

@@ -2,36 +2,26 @@
 
 from __future__ import annotations
 
-import shutil
 from typing import TYPE_CHECKING
 
 import pytest
 
 from pypsa_app.backend.api.routes.project_files import router
 from pypsa_app.backend.models import RunStatus
-from pypsa_app.backend.services.projects import publish as hub
-from pypsa_app.backend.settings import current
 from pypsa_app.backend.workdir.paths import project_dir
-from tests.backend.api.routes.projects.helpers import add_run
+from tests.backend.api.routes.projects.helpers import BIG, add_run
 from tests.support.file_links import (
     add_snapshot,
     file_host_client,
     follow,
     get_link,
 )
-from tests.support.hubstore import hub_bucket
-from tests.support.settings import settings_override
 from tests.support.workdir import add_live_run, put_file
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from fastapi import FastAPI
-    from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
-
-BIG = bytes(range(256)) * 4
 
 
 @pytest.fixture
@@ -84,24 +74,6 @@ def test_a_workdir_file_changed_after_mint_is_cut_not_served(
     res = follow(file_host_client(app.state.file_host_origin), out["url"])
 
     assert res.status_code in (404, 410)
-
-
-@pytest.fixture
-def hubenv(
-    store_env, app: FastAPI, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[tuple[Session, Project, FastAPI]]:
-    db, _user, project = store_env
-    for _ in hub_bucket(monkeypatch):
-        settings_override(mode="server", store={"lazy_min_bytes": 100})
-        app.state.file_host_origin = current().store.file_host_url
-        put_file(project, "results/big.nc", BIG)
-        put_file(project, "results/small.csv", b"abc")
-        hub.request_publish(db, project.id, cause="write")
-        db.commit()
-        assert hub.publish_project(project.id).version == 1
-        shutil.rmtree(project_dir(project))
-        hub.ensure_current(project.id)
-        yield db, project, app
 
 
 def test_server_mode_serves_every_kind_of_source(hubenv) -> None:

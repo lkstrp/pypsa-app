@@ -132,49 +132,53 @@ def test_a_missing_network_is_404_naming_it(app: FastAPI, db: Session) -> None:
     assert "networks/gone.record" in res.json()["detail"]
 
 
-def test_a_bad_form_is_422(app: FastAPI, db: Session) -> None:
+@pytest.mark.parametrize(
+    ("extra", "loc", "fragments"),
+    [
+        (
+            {"form": "pie"},
+            ["body", "definition", "statistics", "form"],
+            ("bar", "stacked_bar", "heatmap"),
+        ),
+        (
+            {"source": "nope"},
+            ["body", "definition"],
+            ("statistics", "attribute", "sankey", "conversion_graph"),
+        ),
+        (
+            {"query": {"metric": "x"}},
+            ["body", "definition", "statistics", "query", "metric"],
+            ("system_cost", "optimal_capacity"),
+        ),
+        (
+            {"form": "heatmap", "facet": "network"},
+            None,
+            ("draws no facets",),
+        ),
+    ],
+    ids=["bad-form", "unknown-source", "invalid-query", "facet-on-non-faceting-form"],
+)
+def test_an_invalid_definition_is_422_naming_the_field(
+    app: FastAPI,
+    db: Session,
+    extra: dict,
+    loc: list[str] | None,
+    fragments: tuple[str, ...],
+) -> None:
     owner = add_user(db)
     project = add_project(db, owner)
     authenticate_as(app, owner)
 
     res = TestClient(app).post(
-        "/charts/render", json=_body(project, ["a.record"], form="pie")
+        "/charts/render", json=_body(project, ["a.record"], **extra)
     )
 
     assert res.status_code == 422, res.text
     [error] = res.json()["detail"]
-    assert error["loc"] == ["body", "definition", "statistics", "form"]
-    assert error["input"] == "pie"
-    for form in ("bar", "stacked_bar", "heatmap"):
-        assert form in error["msg"]
-
-
-def test_an_unknown_source_lists_the_known_ones(app: FastAPI, db: Session) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    authenticate_as(app, owner)
-
-    res = TestClient(app).post(
-        "/charts/render", json=_body(project, ["a.record"], source="nope")
-    )
-
-    assert res.status_code == 422, res.text
-    [error] = res.json()["detail"]
-    assert error["loc"] == ["body", "definition"]
-    for source in ("statistics", "attribute", "sankey", "conversion_graph"):
-        assert source in error["msg"]
-
-
-def test_an_invalid_query_is_422(app: FastAPI, db: Session) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    authenticate_as(app, owner)
-
-    res = TestClient(app).post(
-        "/charts/render", json=_body(project, ["a.record"], query={"metric": "x"})
-    )
-
-    assert res.status_code == 422, res.text
+    if loc is not None:
+        assert error["loc"] == loc
+    for fragment in fragments:
+        assert fragment in error["msg"]
 
 
 def test_a_rate_limited_render_is_429(app: FastAPI, db: Session) -> None:
@@ -219,22 +223,6 @@ def test_a_facet_returns_two_panels_the_lint_and_the_directive(
     assert body["title"] == "Optimal capacity by network"
     [parsed] = parse_chart_directives(body["directive"])
     assert parsed.attrs["facet"] == "network"
-
-
-def test_a_facet_on_a_non_faceting_form_is_422(
-    app: FastAPI, db: Session, solved_network
-) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    path = _row(project, solved_network)
-    authenticate_as(app, owner)
-
-    res = TestClient(app).post(
-        "/charts/render", json=_body(project, [path], form="heatmap", facet="network")
-    )
-
-    assert res.status_code == 422, res.text
-    assert "draws no facets" in res.text
 
 
 def test_a_facet_on_a_special_is_an_unknown_field(

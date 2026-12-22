@@ -7,8 +7,14 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.api.routes.agent import router as agent_router
 from pypsa_app.backend.api.routes.version import router as version_router
+from pypsa_app.backend.models import Project
 from pypsa_app.backend.settings import API_V1_PREFIX
-from tests.backend.api.routes.agent.helpers import AGENT_PREFIX
+from tests.backend.api.routes.agent.helpers import (
+    AGENT_PREFIX,
+    _add_project,
+    _caller,
+    _create_session,
+)
 from tests.support.agent_llm import seed_agent_models
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 
@@ -47,3 +53,15 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 @pytest.fixture
 def agent_client(app: FastAPI) -> TestClient:
     return TestClient(app)
+
+
+@pytest.fixture
+def project(db: Session) -> Project:
+    """A project the authenticated caller owns."""
+    return _add_project(db, _caller(db))
+
+
+@pytest.fixture
+def session_id(agent_client: TestClient, project: Project) -> str:
+    """A fresh session in `project`, created through the route."""
+    return _create_session(agent_client, str(project.id))

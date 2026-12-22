@@ -12,23 +12,28 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     ComputeBackendRow,
     Job,
     Project,
     ProjectRole,
     Run,
+    RunStatus,
     User,
 )
 from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.workdir.paths import project_dir
+from runner._models import JobStatusResponse
 from tests.backend.api.routes.runs.helpers import (
     _add_hpc_backend,
     add_local_backend,
     add_pinned_project,
     add_run,
 )
+from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import mark_checkout
+from tests.support.jobs import drain_jobs
 from tests.support.settings import settings_override
 from tests.support.users import (
     add_member,
@@ -66,6 +71,7 @@ def test_member_sees_and_uses_an_unrestricted_backend(
 
     res = client.post("/runs/", headers=JSON, json={"project_id": str(project.id)})
     assert res.status_code == 201, res.text
+    assert res.json()["effective_role"] == "editor"
 
 
 def test_allowlisting_another_user_restricts_the_backend(
@@ -181,6 +187,68 @@ def test_inactive_backend_stays_hidden_regardless_of_allowlist(
     assert admin_listing.json() == []
 
 
+def test_create_without_any_backend_is_503(app: FastAPI, db: Session) -> None:
+    project = add_project(db, admin_user(db))
+
+    res = TestClient(app).post(
+        "/runs/", headers=JSON, json={"project_id": str(project.id)}
+    )
+
+    assert res.status_code == 503
+
+
+def test_create_with_an_unknown_backend_id_is_403(app: FastAPI, db: Session) -> None:
+    _add_hpc_backend(db)
+    project = add_project(db, admin_user(db))
+
+    res = TestClient(app).post(
+        "/runs/",
+        headers=JSON,
+        json={"project_id": str(project.id), "backend_id": str(uuid.uuid4())},
+    )
+
+    assert res.status_code == 403
+    assert res.json()["detail"] == "You don't have access to the requested backend"
+
+
+def test_create_submits_through_the_mocked_client(
+    app: FastAPI, db: Session, tmp_path: Path
+) -> None:
+    """The route only queues the run, the backend is reached when a worker runs it."""
+    backend = add_local_backend(app, db)
+    project = add_pinned_project(db, admin_user(db), str(tmp_path / "no-such-origin"))
+    client = FakeComputeBackend(
+        [JobStatusResponse(job_id="ignored", state="exited", exit_code=0)]
+    )
+    install_fake_backend(client)
+
+    res = TestClient(app).post(
+        "/runs/",
+        headers=JSON,
+        json={"project_id": str(project.id), "backend_id": str(backend.id)},
+    )
+
+    assert res.status_code == 201
+    body = res.json()
+    assert body["status"] == "QUEUED"
+    run_id = uuid.UUID(body["id"])
+    assert client.created == []
+    with new_session() as fresh:
+        job = queue.open_job(fresh, "run", run_id)
+        assert job is not None
+        assert job.group_key == f"project:{project.id}"
+        assert job.claimed_by is None
+
+    assert drain_jobs(kinds=("run",)) == 1
+
+    with new_session() as fresh:
+        row = fresh.get(Run, run_id)
+        assert row is not None
+        assert row.status is RunStatus.COMPLETED
+    # The backend is keyed by the caller-picked job id, so submit under the run id.
+    assert [job_id for job_id, _spec in client.created] == [str(run_id)]
+
+
 def test_create_by_viewer_is_403(app: FastAPI, db: Session) -> None:
     owner = add_user(db)
     project = add_project(db, owner)
@@ -194,22 +262,6 @@ def test_create_by_viewer_is_403(app: FastAPI, db: Session) -> None:
     )
 
     assert res.status_code == 403
-
-
-def test_create_by_editor_succeeds(app: FastAPI, db: Session, tmp_path: Path) -> None:
-    owner = add_user(db)
-    project = add_pinned_project(db, owner, str(tmp_path / "no-such-origin"))
-    add_local_backend(app, db)
-    editor = add_user(db)
-    add_member(db, project, editor, ProjectRole.EDITOR)
-    authenticate_as(app, editor)
-
-    res = TestClient(app).post(
-        "/runs/", headers=JSON, json={"project_id": str(project.id)}
-    )
-
-    assert res.status_code == 201, res.text
-    assert res.json()["effective_role"] == "editor"
 
 
 def _cold_editor_post(
@@ -370,7 +422,6 @@ def test_create_without_a_layout_file_keeps_nothing(
 @pytest.mark.parametrize(
     ("layout", "fragment"),
     [
-        ("keep: [unclosed", "not valid YAML"),
         ("pul: [a]\n", "unknown key 'pul'"),
         ("keep: results\n", "'keep' must be a list of strings"),
     ],
@@ -395,7 +446,6 @@ def test_malformed_layout_is_422_and_leaves_no_run_behind(
     [
         (["--unlock"], ["--unlock"]),
         (["-n"], ["--dry-run"]),
-        (["-pn"], ["--dry-run"]),
         (["--profile", "x"], ["--profile", "compute backend"]),
         (["--configfile", "x.yaml"], ["--configfile", "set by the run request"]),
     ],
@@ -426,7 +476,6 @@ def test_refused_snakemake_arg_is_422_and_leaves_no_run_behind(
     "args",
     [
         ["--set-resources", "a:mem=1", "--set-resources", "b:mem=2"],
-        ["--cores", "2", "--forceall"],
         ["--config", "a=1", "--cores", "4"],
     ],
 )

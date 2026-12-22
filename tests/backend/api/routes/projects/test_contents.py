@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -22,10 +23,17 @@ from tests.support.users import (
 )
 
 
-def test_contents_lists_runs_reports_and_sessions(app: FastAPI, db: Session) -> None:
+def test_contents_lists_runs_reports_and_sessions_newest_first(
+    app: FastAPI, db: Session
+) -> None:
     owner = admin_user(db)
     project = add_project(db, owner)
     other = add_project(db, owner, name="other")
+    older_run = add_run(db, project, workflow="older-wf")
+    older_run.created_at = utcnow() - timedelta(minutes=10)
+    older_report = add_report(db, project, name="older-rep")
+    older_report.created_at = utcnow() - timedelta(minutes=10)
+    db.commit()
     run = add_run(db, project, workflow="in-wf")
     report = add_report(db, project, name="in-rep")
     session = add_session(db, owner, project, name="in-sess")
@@ -36,7 +44,7 @@ def test_contents_lists_runs_reports_and_sessions(app: FastAPI, db: Session) -> 
     assert res.status_code == 200
     body = res.json()
     assert "networks" not in body
-    assert len(body["runs"]) == 1
+    assert [r["id"] for r in body["runs"]] == [str(run.id), str(older_run.id)]
     run_body = body["runs"][0]
     assert run_body["created_at"]
     assert {k: v for k, v in run_body.items() if k != "created_at"} == {
@@ -45,7 +53,7 @@ def test_contents_lists_runs_reports_and_sessions(app: FastAPI, db: Session) -> 
         "configfile": None,
         "status": "QUEUED",
     }
-    assert len(body["reports"]) == 1
+    assert [r["id"] for r in body["reports"]] == [str(report.id), str(older_report.id)]
     report_body = body["reports"][0]
     assert report_body["created_at"]
     assert report_body["updated_at"]
@@ -63,64 +71,27 @@ def test_contents_lists_runs_reports_and_sessions(app: FastAPI, db: Session) -> 
     assert "monitors" not in body["sessions"][0]
 
 
-def test_contents_hides_other_users_sessions(app: FastAPI, db: Session) -> None:
-    owner = add_user(db)
-    viewer = add_user(db)
-    project = add_project(db, owner, instance_visible=True)
-    add_session(db, owner, project, name="private-chat")
-    mine = add_session(db, viewer, project, name="my-chat")
-    authenticate_as(app, viewer)
-
-    res = TestClient(app).get(f"/projects/{project.id}/contents")
-
-    assert res.status_code == 200
-    assert [(x["id"], x["name"]) for x in res.json()["sessions"]] == [
-        (str(mine.id), "my-chat")
-    ]
-
-
-def test_contents_counts_other_users_sessions_without_naming_them(
-    app: FastAPI, db: Session
+@pytest.mark.parametrize(
+    ("viewer", "names", "others"),
+    [("owner", ["private-chat"], 2), ("member", ["theirs-1", "theirs-2"], 1)],
+)
+def test_contents_names_only_the_callers_sessions_and_counts_the_rest(
+    app: FastAPI, db: Session, viewer: str, names: list[str], others: int
 ) -> None:
     owner = add_user(db)
     member = add_user(db)
     project = add_project(db, owner, instance_visible=True)
-    add_session(db, owner, project, name="mine")
+    add_session(db, owner, project, name="private-chat")
     add_session(db, member, project, name="theirs-1")
     add_session(db, member, project, name="theirs-2")
-    authenticate_as(app, owner)
-
-    body = TestClient(app).get(f"/projects/{project.id}/contents").json()
-
-    assert [x["name"] for x in body["sessions"]] == ["mine"]
-    assert body["other_session_count"] == 2
-
-
-def test_contents_lists_runs_and_reports_newest_first(
-    app: FastAPI, db: Session
-) -> None:
-    owner = admin_user(db)
-    project = add_project(db, owner)
-    older_run = add_run(db, project, workflow="older-wf")
-    older_run.created_at = utcnow() - timedelta(minutes=10)
-    older_report = add_report(db, project, name="older-rep")
-    older_report.created_at = utcnow() - timedelta(minutes=10)
-    db.commit()
-    newer_run = add_run(db, project, workflow="newer-wf")
-    newer_report = add_report(db, project, name="newer-rep")
+    authenticate_as(app, owner if viewer == "owner" else member)
 
     res = TestClient(app).get(f"/projects/{project.id}/contents")
 
     assert res.status_code == 200
     body = res.json()
-    assert [entry["id"] for entry in body["runs"]] == [
-        str(newer_run.id),
-        str(older_run.id),
-    ]
-    assert [entry["id"] for entry in body["reports"]] == [
-        str(newer_report.id),
-        str(older_report.id),
-    ]
+    assert sorted(x["name"] for x in body["sessions"]) == names
+    assert body["other_session_count"] == others
 
 
 def _chart(networks: list[str]) -> str:
@@ -156,92 +127,57 @@ def _report_network_paths(app: FastAPI, project: Project, report: Report) -> lis
     return entry["network_paths"]
 
 
-def test_contents_report_lists_the_networks_of_its_charts(
-    app: FastAPI, db: Session
+@pytest.mark.parametrize(
+    ("markdown", "paths"),
+    [
+        (
+            _chart(["networks/b.record", "networks/a.record"]) + "\n",
+            ["networks/b.record", "networks/a.record"],
+        ),
+        ('See :network{id="networks/a.record"} here.', ["networks/a.record"]),
+        (
+            (
+                f"{_chart(['a.record'])}\n\n"
+                ':network{id="a.record"} and :network{id="b.record"} '
+                ':network{id="b.record"}\n'
+            ),
+            ["a.record", "b.record"],
+        ),
+        (
+            (
+                "::chart{source=\"statistics\" networks='not json'}\n\n"
+                '::chart{source="statistics" networks=\'{"a":1}\'}\n\n'
+                '::chart{source="statistics"}\n\n'
+                f"{_chart(['ok.record'])}\n"
+            ),
+            ["ok.record"],
+        ),
+        (
+            _chart(["networks/it's, {odd}.record"]) + "\n",
+            ["networks/it's, {odd}.record"],
+        ),
+        (':network{id="gone.record"}', ["gone.record"]),
+        ("just prose\n", []),
+        (
+            f':network{{id="inline.record"}}\n\n{_chart(["figured.record"])}\n',
+            ["inline.record", "figured.record"],
+        ),
+    ],
+    ids=[
+        "chart-networks",
+        "inline-refs",
+        "union-without-duplicates",
+        "malformed-directives-skipped",
+        "json-punctuation",
+        "ref-whose-record-is-gone",
+        "no-networks",
+        "document-order",
+    ],
+)
+def test_contents_report_network_paths(
+    app: FastAPI, db: Session, markdown: str, paths: list[str]
 ) -> None:
     project = add_project(db, admin_user(db))
-    report = _report_with(
-        db, project, _chart(["networks/b.record", "networks/a.record"]) + "\n"
-    )
+    report = _report_with(db, project, markdown)
 
-    assert _report_network_paths(app, project, report) == [
-        "networks/b.record",
-        "networks/a.record",
-    ]
-
-
-def test_contents_report_lists_inline_network_refs(app: FastAPI, db: Session) -> None:
-    project = add_project(db, admin_user(db))
-    report = _report_with(db, project, 'See :network{id="networks/a.record"} here.')
-
-    assert _report_network_paths(app, project, report) == ["networks/a.record"]
-
-
-def test_contents_report_unions_chart_and_inline_networks_without_duplicates(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    body = (
-        f"{_chart(['a.record'])}\n\n"
-        ':network{id="a.record"} and :network{id="b.record"} '
-        ':network{id="b.record"}\n'
-    )
-    report = _report_with(db, project, body)
-
-    assert _report_network_paths(app, project, report) == ["a.record", "b.record"]
-
-
-def test_contents_report_skips_malformed_chart_directives(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    body = (
-        "::chart{source=\"statistics\" networks='not json'}\n\n"
-        '::chart{source="statistics" networks=\'{"a":1}\'}\n\n'
-        '::chart{source="statistics"}\n\n'
-        f"{_chart(['ok.record'])}\n"
-    )
-    report = _report_with(db, project, body)
-
-    assert _report_network_paths(app, project, report) == ["ok.record"]
-
-
-def test_contents_report_reads_paths_with_json_punctuation(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    path = "networks/it's, {odd}.record"
-    report = _report_with(db, project, _chart([path]) + "\n")
-
-    assert _report_network_paths(app, project, report) == [path]
-
-
-def test_contents_report_keeps_refs_whose_record_is_gone(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    report = _report_with(db, project, ':network{id="gone.record"}')
-
-    assert _report_network_paths(app, project, report) == ["gone.record"]
-
-
-def test_contents_report_without_charts_or_refs_has_no_networks(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    report = _report_with(db, project, "just prose\n")
-
-    assert _report_network_paths(app, project, report) == []
-
-
-def test_contents_report_network_paths_follow_document_order(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    body = f':network{{id="inline.record"}}\n\n{_chart(["figured.record"])}\n'
-    report = _report_with(db, project, body)
-
-    assert _report_network_paths(app, project, report) == [
-        "inline.record",
-        "figured.record",
-    ]
+    assert _report_network_paths(app, project, report) == paths

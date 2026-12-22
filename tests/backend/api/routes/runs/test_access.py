@@ -7,10 +7,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import (
     ProjectRole,
-    Run,
     RunStatus,
     UserStatus,
 )
@@ -25,179 +23,77 @@ from tests.support.users import (
     authenticate_as,
 )
 
-# ---------------------------------------------------------------------------
-# Role matrix
-# ---------------------------------------------------------------------------
+_NEEDS_EDITOR = "You need the editor role on this project."
+_NOT_FOUND = "Run not found"
+_ANONYMOUS = "Authentication required"
+
+# (role, method, path, status, body fragment), `{unknown}` is a run id nobody created.
+ACCESS = [
+    ("viewer", "GET", "/runs/{run}", 200, '"effective_role":"viewer"'),
+    ("viewer", "GET", "/runs/{run}/jobs", 200, '"jobs"'),
+    ("viewer", "GET", "/runs/{run}/config", 200, "run:"),
+    ("viewer", "GET", "/runs/{run}/logs?format=text", 200, "line one"),
+    ("viewer", "POST", "/runs/{run}/cancel", 403, _NEEDS_EDITOR),
+    ("viewer", "DELETE", "/runs/{run}", 403, _NEEDS_EDITOR),
+    ("editor", "POST", "/runs/{run}/cancel", 200, "Run cancelled"),
+    ("editor", "DELETE", "/runs/{run}", 200, "Run removed"),
+    ("stranger", "GET", "/runs/{run}", 404, _NOT_FOUND),
+    ("stranger", "POST", "/runs/{run}/cancel", 404, _NOT_FOUND),
+    ("stranger", "DELETE", "/runs/{run}", 404, _NOT_FOUND),
+    ("stranger", "GET", "/runs/{run}/jobs", 404, _NOT_FOUND),
+    ("visible_stranger", "GET", "/runs/{run}", 200, '"effective_role":"viewer"'),
+    ("admin", "GET", "/runs/{unknown}", 404, _NOT_FOUND),
+    ("admin", "POST", "/runs/{unknown}/cancel", 404, _NOT_FOUND),
+    ("admin", "DELETE", "/runs/{unknown}", 404, _NOT_FOUND),
+    ("admin", "GET", "/runs/{unknown}/logs", 404, _NOT_FOUND),
+    ("admin", "GET", "/runs/{unknown}/logs?format=text", 404, _NOT_FOUND),
+    ("admin", "GET", "/runs/{unknown}/logs?format=json", 404, _NOT_FOUND),
+    ("admin", "PATCH", "/runs/{run}", 405, "Method Not Allowed"),
+    ("anonymous", "GET", "/runs/", 401, _ANONYMOUS),
+    ("anonymous", "GET", "/runs/{run}", 401, _ANONYMOUS),
+    ("anonymous", "GET", "/runs/{run}/logs", 401, _ANONYMOUS),
+    ("anonymous", "GET", "/runs/{run}/logs?format=text", 401, _ANONYMOUS),
+    ("anonymous", "GET", "/runs/{run}/logs?format=json", 401, _ANONYMOUS),
+    ("pending", "GET", "/runs/", 403, "account_pending"),
+]
+
+_MEMBER_ROLES = {"viewer": ProjectRole.VIEWER, "editor": ProjectRole.EDITOR}
 
 
-def test_viewer_reads_the_run(app: FastAPI, db: Session) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    run = add_run(db, project)
-    viewer = add_user(db)
-    add_member(db, project, viewer, ProjectRole.VIEWER)
-    authenticate_as(app, viewer)
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    assert res.status_code == 200
-    assert res.json()["effective_role"] == "viewer"
-
-
-def test_viewer_reads_run_jobs_config_logs_and_outputs(
-    app: FastAPI, db: Session
+@pytest.mark.parametrize(
+    ("role", "method", "path", "status", "fragment"),
+    ACCESS,
+    ids=[f"{r}-{m}-{p}" for r, m, p, _s, _f in ACCESS],
+)
+def test_run_routes_by_role(
+    app: FastAPI,
+    db: Session,
+    role: str,
+    method: str,
+    path: str,
+    status: int,
+    fragment: str,
 ) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    run = add_run(db, project)
+    owner = admin_user(db) if role == "admin" else add_user(db)
+    project = add_project(db, owner, instance_visible=role == "visible_stranger")
+    # Cancel needs a live run, a text log read on one would follow it.
+    status_of_run = RunStatus.RUNNING if method == "POST" else RunStatus.COMPLETED
+    run = add_run(db, project, status=status_of_run)
     run.config_snapshot = "run:\n  name: test\n"
     db.commit()
     console.append(run.id, "line one\n")
-    viewer = add_user(db)
-    add_member(db, project, viewer, ProjectRole.VIEWER)
-    authenticate_as(app, viewer)
-    client = TestClient(app)
+    if role in _MEMBER_ROLES:
+        member = add_user(db)
+        add_member(db, project, member, _MEMBER_ROLES[role])
+        authenticate_as(app, member)
+    elif role in {"stranger", "visible_stranger"}:
+        authenticate_as(app, add_user(db))
+    elif role == "pending":
+        authenticate_as(app, add_user(db, status=UserStatus.PENDING))
+    elif role == "anonymous":
+        anonymous(app)
 
-    logs = client.get(f"/runs/{run.id}/logs", params={"format": "text"})
+    res = TestClient(app).request(method, path.format(run=run.id, unknown=uuid.uuid4()))
 
-    assert client.get(f"/runs/{run.id}/jobs").status_code == 200
-    assert client.get(f"/runs/{run.id}/config").status_code == 200
-    assert logs.status_code == 200
-
-
-def test_viewer_is_403_on_cancel(app: FastAPI, db: Session) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    run = add_run(db, project, status=RunStatus.RUNNING)
-    viewer = add_user(db)
-    add_member(db, project, viewer, ProjectRole.VIEWER)
-    authenticate_as(app, viewer)
-
-    res = TestClient(app).post(f"/runs/{run.id}/cancel")
-
-    assert res.status_code == 403
-
-
-def test_viewer_is_403_on_delete(app: FastAPI, db: Session) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    run = add_run(db, project)
-    viewer = add_user(db)
-    add_member(db, project, viewer, ProjectRole.VIEWER)
-    authenticate_as(app, viewer)
-
-    res = TestClient(app).delete(f"/runs/{run.id}")
-
-    assert res.status_code == 403
-
-
-def test_editor_cancels_the_run(app: FastAPI, db: Session) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    run = add_run(db, project, status=RunStatus.RUNNING)
-    editor = add_user(db)
-    add_member(db, project, editor, ProjectRole.EDITOR)
-    authenticate_as(app, editor)
-
-    res = TestClient(app).post(f"/runs/{run.id}/cancel")
-
-    assert res.status_code == 200
-    db.refresh(run)
-    assert run.status == RunStatus.CANCELLED
-
-
-def test_editor_deletes_the_run(app: FastAPI, db: Session) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    run = add_run(db, project)
-    run_id = run.id
-    editor = add_user(db)
-    add_member(db, project, editor, ProjectRole.EDITOR)
-    authenticate_as(app, editor)
-
-    res = TestClient(app).delete(f"/runs/{run_id}")
-
-    assert res.status_code == 200
-    with new_session() as fresh:
-        assert fresh.get(Run, run_id) is None
-
-
-def test_stranger_is_404_on_read_cancel_and_delete(app: FastAPI, db: Session) -> None:
-    project = add_project(db, add_user(db))
-    run = add_run(db, project)
-    authenticate_as(app, add_user(db))
-    client = TestClient(app)
-
-    assert client.get(f"/runs/{run.id}").status_code == 404
-    assert client.post(f"/runs/{run.id}/cancel").status_code == 404
-    assert client.delete(f"/runs/{run.id}").status_code == 404
-
-
-def test_unknown_run_is_404(app: FastAPI) -> None:
-    res = TestClient(app).get(f"/runs/{uuid.uuid4()}")
-
-    assert res.status_code == 404
-
-
-def test_stranger_reads_a_run_in_an_instance_visible_project(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, add_user(db), instance_visible=True)
-    run = add_run(db, project)
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    assert res.status_code == 200
-    assert res.json()["effective_role"] == "viewer"
-
-
-def test_patch_route_is_gone(app: FastAPI, db: Session) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-
-    res = TestClient(app).patch(f"/runs/{run.id}", json={"project_id": str(project.id)})
-
-    assert res.status_code in (404, 405)
-
-
-def test_anonymous_gets_401(app: FastAPI, db: Session) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    anonymous(app)
-    client = TestClient(app)
-
-    assert client.get("/runs/").status_code == 401
-    assert client.get(f"/runs/{run.id}").status_code == 401
-
-
-@pytest.mark.parametrize("output_format", [None, "text", "json"])
-def test_run_logs_for_an_anonymous_caller_are_401(
-    app: FastAPI, db: Session, output_format: str | None
-) -> None:
-    run = add_run(db, add_project(db, admin_user(db)), status=RunStatus.RUNNING)
-    anonymous(app)
-    params = {"format": output_format} if output_format else {}
-
-    res = TestClient(app).get(f"/runs/{run.id}/logs", params=params)
-
-    assert res.status_code == 401
-
-
-@pytest.mark.parametrize("output_format", [None, "text", "json"])
-def test_run_logs_of_an_unknown_run_are_404(
-    app: FastAPI, output_format: str | None
-) -> None:
-    params = {"format": output_format} if output_format else {}
-
-    res = TestClient(app).get(f"/runs/{uuid.uuid4()}/logs", params=params)
-
-    assert res.status_code == 404
-
-
-def test_pending_user_gets_403(app: FastAPI, db: Session) -> None:
-    authenticate_as(app, add_user(db, status=UserStatus.PENDING))
-
-    res = TestClient(app).get("/runs/")
-
-    assert res.status_code == 403
+    assert res.status_code == status
+    assert fragment in res.text

@@ -71,70 +71,62 @@ def create(client: TestClient, project: Project, **body) -> dict:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("markdown", "stored"),
+    [("# Overview\nSome prose.", "# Overview\nSome prose."), (None, "")],
+    ids=["with-body", "without-body"],
+)
 def test_create_stores_the_body_on_the_row(
-    client: TestClient, db: Session, project: Project
+    client: TestClient,
+    db: Session,
+    project: Project,
+    markdown: str | None,
+    stored: str,
 ) -> None:
-    report = create(client, project, markdown="# Overview\nSome prose.")
+    body = {} if markdown is None else {"markdown": markdown}
+    report = create(client, project, **body)
 
-    assert report["markdown"] == "# Overview\nSome prose."
+    assert report["markdown"] == stored
     assert report["project_id"] == str(project.id)
     assert report["effective_role"] == "owner"
 
     row = db.get(Report, uuid.UUID(report["id"]))
     assert row is not None
-    assert row.markdown == "# Overview\nSome prose."
+    assert row.markdown == stored
 
 
-def test_create_without_markdown_stores_an_empty_body(
-    client: TestClient, db: Session, project: Project
+@pytest.mark.parametrize(
+    ("scenario", "status", "fragment"),
+    [
+        ("no-project", 422, "project_id"),
+        ("unknown-project", 404, "Project not found"),
+        ("no-role", 404, "Project not found"),
+        ("viewer-only", 403, "editor role"),
+    ],
+)
+def test_a_create_that_is_refused_answers_its_status(
+    app: FastAPI,
+    client: TestClient,
+    db: Session,
+    scenario: str,
+    status: int,
+    fragment: str,
 ) -> None:
-    report = create(client, project)
+    body: dict[str, str] = {"name": "Nope"}
+    if scenario == "unknown-project":
+        body["project_id"] = str(uuid.uuid4())
+    elif scenario in {"no-role", "viewer-only"}:
+        project = add_project(db, add_user(db))
+        body["project_id"] = str(project.id)
+        caller_user = add_user(db)
+        if scenario == "viewer-only":
+            add_member(db, project, caller_user, ProjectRole.VIEWER)
+        authenticate_as(app, caller_user)
 
-    assert report["markdown"] == ""
-    row = db.get(Report, uuid.UUID(report["id"]))
-    assert row is not None
-    assert row.markdown == ""
+    res = client.post("/reports/", json=body)
 
-
-def test_creating_without_a_project_is_422(client: TestClient) -> None:
-    res = client.post("/reports/", json={"name": "Loose"})
-
-    assert res.status_code == 422
-
-
-def test_creating_in_a_project_the_caller_has_no_role_on_is_404(
-    app: FastAPI, client: TestClient, db: Session
-) -> None:
-    stranger_project = add_project(db, add_user(db))
-    authenticate_as(app, add_user(db))
-
-    res = client.post(
-        "/reports/", json={"name": "Nope", "project_id": str(stranger_project.id)}
-    )
-
-    assert res.status_code == 404
-
-
-def test_creating_in_a_project_the_caller_can_only_view_is_403(
-    app: FastAPI, client: TestClient, db: Session
-) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    viewer = add_user(db)
-    add_member(db, project, viewer, ProjectRole.VIEWER)
-    authenticate_as(app, viewer)
-
-    res = client.post("/reports/", json={"name": "Nope", "project_id": str(project.id)})
-
-    assert res.status_code == 403
-
-
-def test_creating_in_an_unknown_project_is_404(client: TestClient) -> None:
-    res = client.post(
-        "/reports/", json={"name": "Nope", "project_id": str(uuid.uuid4())}
-    )
-
-    assert res.status_code == 404
+    assert res.status_code == status, res.text
+    assert fragment in res.text
 
 
 # ---------------------------------------------------------------------------
@@ -148,39 +140,16 @@ def test_the_unscoped_list_shows_every_readable_report(
     owner = add_user(db)
     authenticate_as(app, owner)
     open_project = add_project(db, owner, instance_visible=True)
-    public = create(client, open_project)
-    private = create(client, add_project(db, owner))
+    public = create(client, open_project, markdown="# Body")
+    create(client, add_project(db, owner))
 
     authenticate_as(app, add_user(db))
-    visible = {r["id"] for r in client.get("/reports/").json()}
-
-    assert public["id"] in visible
-    assert private["id"] not in visible
-
-
-def test_list_items_carry_no_markdown(
-    client: TestClient, db: Session, project: Project
-) -> None:
-    create(client, project, markdown="# Body")
-
     res = client.get("/reports/")
 
     assert res.status_code == 200
     items = res.json()
-    assert items
+    assert {r["id"] for r in items} == {public["id"]}
     assert all("markdown" not in item for item in items)
-
-
-def test_a_report_is_readable_by_its_owner_but_not_a_stranger(
-    app: FastAPI, client: TestClient, db: Session
-) -> None:
-    owner = add_user(db)
-    authenticate_as(app, owner)
-    report = create(client, add_project(db, owner), name="Mine")
-
-    assert client.get(f"/reports/{report['id']}").status_code == 200
-    authenticate_as(app, add_user(db))
-    assert client.get(f"/reports/{report['id']}").status_code == 404
 
 
 def test_a_stranger_cannot_read_a_report_in_a_private_project(
@@ -190,6 +159,7 @@ def test_a_stranger_cannot_read_a_report_in_a_private_project(
     authenticate_as(app, owner)
     project = add_project(db, owner)
     report = create(client, project)
+    assert client.get(f"/reports/{report['id']}").status_code == 200
 
     authenticate_as(app, add_user(db))
     assert client.get(f"/reports/{report['id']}").status_code == 404
@@ -208,23 +178,44 @@ def test_anyone_can_read_a_report_in_an_instance_visible_project(
     assert client.get(f"/reports/{report['id']}").status_code == 200
 
 
-def test_a_viewer_can_read_but_not_write(
-    app: FastAPI, client: TestClient, db: Session
+@pytest.mark.parametrize("caller_role", ["viewer", "stranger"])
+@pytest.mark.parametrize(
+    ("method", "suffix", "body"),
+    [
+        ("put", "", {"name": "Hijacked"}),
+        ("delete", "", None),
+        ("post", "/append", {"markdown": "x"}),
+    ],
+)
+def test_a_reader_without_the_editor_role_cannot_write(
+    app: FastAPI,
+    client: TestClient,
+    db: Session,
+    caller_role: str,
+    method: str,
+    suffix: str,
+    body: dict | None,
 ) -> None:
     owner = add_user(db)
-    project = add_project(db, owner)
+    project = add_project(db, owner, instance_visible=caller_role == "stranger")
     authenticate_as(app, owner)
-    report = create(client, project, name="Viewable")
-    viewer = add_user(db)
-    add_member(db, project, viewer, ProjectRole.VIEWER)
-
-    authenticate_as(app, viewer)
+    report = create(client, project, markdown="body")
+    reader = add_user(db)
+    if caller_role == "viewer":
+        add_member(db, project, reader, ProjectRole.VIEWER)
+    authenticate_as(app, reader)
     assert client.get(f"/reports/{report['id']}").status_code == 200
-    res = client.put(
-        f"/reports/{report['id']}",
-        json={"updated_at": report["updated_at"], "name": "Hijacked"},
-    )
-    assert res.status_code == 403
+    if method == "put":
+        body = {**(body or {}), "updated_at": report["updated_at"]}
+
+    res = client.request(method, f"/reports/{report['id']}{suffix}", json=body)
+
+    assert res.status_code == 403, res.text
+    assert "editor role" in res.text
+    row = db.get(Report, uuid.UUID(report["id"]))
+    assert row is not None
+    assert row.markdown == "body"
+    assert row.name == "Overview"
 
 
 def test_an_unknown_report_is_404(client: TestClient) -> None:
@@ -236,21 +227,23 @@ def test_an_unknown_report_is_404(client: TestClient) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("zone", ["", "+00:00"], ids=["naive-token", "aware-token"])
 def test_a_save_carrying_the_current_token_wins(
-    client: TestClient, db: Session, project: Project
+    client: TestClient, db: Session, project: Project, zone: str
 ) -> None:
+    """A client echoing the naive UTC token back with a zone must still match."""
     report = create(client, project, markdown="old")
 
     res = client.put(
         f"/reports/{report['id']}",
         json={
-            "updated_at": report["updated_at"],
+            "updated_at": f"{report['updated_at']}{zone}",
             "name": "Renamed",
             "markdown": "new body",
         },
     )
 
-    assert res.status_code == 200
+    assert res.status_code == 200, res.text
     saved = res.json()
     assert saved["name"] == "Renamed"
     assert saved["markdown"] == "new body"
@@ -259,23 +252,6 @@ def test_a_save_carrying_the_current_token_wins(
     row = db.get(Report, uuid.UUID(report["id"]))
     assert row is not None
     assert row.markdown == "new body"
-
-
-def test_a_save_carrying_an_aware_current_token_wins(
-    client: TestClient, db: Session, project: Project
-) -> None:
-    """The stored token is naive UTC; a client that echoes it back with a
-    zone must still match, or every save from such a client would 409."""
-    report = create(client, project, markdown="old")
-    aware_token = f"{report['updated_at']}+00:00"
-
-    res = client.put(
-        f"/reports/{report['id']}",
-        json={"updated_at": aware_token, "name": "Renamed"},
-    )
-
-    assert res.status_code == 200, res.text
-    assert res.json()["name"] == "Renamed"
 
 
 def _row(db: Session, project: Project) -> Report:
@@ -322,19 +298,14 @@ def test_an_edit_on_a_report_deleted_under_it_is_not_found(
         report_service.edit_report(db, editor_access(project), report, "", "text")
 
 
-def test_is_current_treats_an_aware_token_as_the_naive_stored_value(
+def test_is_current_matches_an_aware_token_and_rejects_a_stale_one(
     db: Session, project: Project
 ) -> None:
     report = _row(db, project)
     aware = report.updated_at.replace(tzinfo=UTC)
-
-    assert report_service.is_current(report, aware)
-
-
-def test_is_current_rejects_a_mismatched_token(db: Session, project: Project) -> None:
-    report = _row(db, project)
     stale = report.updated_at - timedelta(seconds=1)
 
+    assert report_service.is_current(report, aware)
     assert not report_service.is_current(report, stale)
 
 
@@ -431,23 +402,6 @@ def test_a_save_omitting_markdown_leaves_the_body_alone(
     assert res.json()["markdown"] == "kept"
 
 
-def test_a_stranger_cannot_write_a_report_they_can_read(
-    app: FastAPI, client: TestClient, db: Session
-) -> None:
-    owner = add_user(db)
-    authenticate_as(app, owner)
-    open_project = add_project(db, owner, instance_visible=True)
-    report = create(client, open_project)
-
-    authenticate_as(app, add_user(db))
-    res = client.put(
-        f"/reports/{report['id']}",
-        json={"updated_at": report["updated_at"], "name": "Hijacked"},
-    )
-
-    assert res.status_code == 403
-
-
 def test_a_save_cannot_move_a_report_between_projects(
     client: TestClient, db: Session, project: Project
 ) -> None:
@@ -517,102 +471,51 @@ def test_the_cell_routes_are_gone(
     assert res.status_code == 404
 
 
-def test_a_stranger_cannot_delete_someone_elses_report(
-    app: FastAPI, client: TestClient, db: Session
-) -> None:
-    owner = add_user(db)
-    authenticate_as(app, owner)
-    open_project = add_project(db, owner, instance_visible=True)
-    report = create(client, open_project)
-
-    authenticate_as(app, add_user(db))
-    assert client.delete(f"/reports/{report['id']}").status_code == 403
-
-
 # ---------------------------------------------------------------------------
 # Append
 # ---------------------------------------------------------------------------
 
 
-def test_append_to_an_empty_report_stores_the_text_as_is(
-    client: TestClient, project: Project
+@pytest.mark.parametrize(
+    ("body", "text", "appended", "expected"),
+    [
+        ("", "hello", True, "hello"),
+        ("intro\n\n\n", "more", True, "intro\n\nmore"),
+        (
+            "# Introduction\n\nResults follow.",
+            "Intro",
+            True,
+            "# Introduction\n\nResults follow.\n\nIntro",
+        ),
+        ("::chart", "\n::chart  \n", False, "::chart"),
+        ("a\n\n::chart\n\n\nb", "::chart", False, "a\n\n::chart\n\n\nb"),
+    ],
+    ids=[
+        "empty-report",
+        "after-prose",
+        "substring-only",
+        "repeated-block",
+        "block-between-others",
+    ],
+)
+def test_append_joins_new_blocks_and_skips_a_block_already_present(
+    client: TestClient,
+    project: Project,
+    *,
+    body: str,
+    text: str,
+    appended: bool,
+    expected: str,
 ) -> None:
-    report = create(client, project)
+    report = create(client, project, markdown=body)
 
-    res = client.post(f"/reports/{report['id']}/append", json={"markdown": "hello"})
+    res = client.post(f"/reports/{report['id']}/append", json={"markdown": text})
 
     assert res.status_code == 200
-    assert res.json()["appended"] is True
-    assert res.json()["report"]["markdown"] == "hello"
-    assert res.json()["report"]["updated_at"] != report["updated_at"]
-
-
-def test_append_to_prose_separates_with_one_blank_line(
-    client: TestClient, project: Project
-) -> None:
-    report = create(client, project, markdown="intro\n\n\n")
-
-    res = client.post(f"/reports/{report['id']}/append", json={"markdown": "more"})
-
-    assert res.json()["report"]["markdown"] == "intro\n\nmore"
-
-
-def test_a_repeated_block_is_not_appended_again(
-    client: TestClient, project: Project
-) -> None:
-    report = create(client, project)
-    first = client.post(f"/reports/{report['id']}/append", json={"markdown": "::chart"})
-    assert first.json()["appended"] is True
-
-    second = client.post(
-        f"/reports/{report['id']}/append", json={"markdown": "\n::chart  \n"}
-    )
-
-    assert second.status_code == 200
-    assert second.json()["appended"] is False
-    assert second.json()["report"]["markdown"] == "::chart"
-    assert second.json()["report"]["updated_at"] == first.json()["report"]["updated_at"]
-
-
-def test_a_block_found_only_inside_other_text_is_appended(
-    client: TestClient, project: Project
-) -> None:
-    report = create(client, project, markdown="# Introduction\n\nResults follow.")
-
-    res = client.post(f"/reports/{report['id']}/append", json={"markdown": "Intro"})
-
-    assert res.json()["appended"] is True
-    assert (
-        res.json()["report"]["markdown"] == "# Introduction\n\nResults follow.\n\nIntro"
-    )
-
-
-def test_a_block_between_others_is_not_appended_again(
-    client: TestClient, project: Project
-) -> None:
-    report = create(client, project, markdown="a\n\n::chart\n\n\nb")
-
-    res = client.post(f"/reports/{report['id']}/append", json={"markdown": "::chart"})
-
-    assert res.json()["appended"] is False
-    assert res.json()["report"]["markdown"] == "a\n\n::chart\n\n\nb"
-
-
-def test_a_viewer_cannot_append(app: FastAPI, client: TestClient, db: Session) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    authenticate_as(app, owner)
-    report = create(client, project, markdown="body")
-    viewer = add_user(db)
-    add_member(db, project, viewer, ProjectRole.VIEWER)
-
-    authenticate_as(app, viewer)
-    res = client.post(f"/reports/{report['id']}/append", json={"markdown": "x"})
-
-    assert res.status_code == 403
-    row = db.get(Report, uuid.UUID(report["id"]))
-    assert row is not None
-    assert row.markdown == "body"
+    assert res.json()["appended"] is appended
+    assert res.json()["report"]["markdown"] == expected
+    moved = res.json()["report"]["updated_at"] != report["updated_at"]
+    assert moved is appended
 
 
 def test_an_append_past_the_text_limit_is_422_and_writes_nothing(
@@ -651,23 +554,16 @@ def test_a_save_with_the_pre_append_token_conflicts(
 # ---------------------------------------------------------------------------
 
 
-def test_same_name_in_one_project_gets_a_numbered_slug(
-    client: TestClient, project: Project
+def test_a_same_name_gets_a_numbered_slug_within_a_project_only(
+    client: TestClient, db: Session, project: Project
 ) -> None:
     first = create(client, project, name="Scenario notes")
     second = create(client, project, name="Scenario notes")
+    elsewhere = create(client, add_project(db, caller(db)), name="Scenario notes")
 
     assert first["slug"] == "scenario-notes"
     assert second["slug"] == "scenario-notes-2"
-
-
-def test_same_name_in_another_project_keeps_the_plain_slug(
-    client: TestClient, db: Session, project: Project
-) -> None:
-    create(client, project, name="Scenario notes")
-    other = add_project(db, caller(db))
-
-    assert create(client, other, name="Scenario notes")["slug"] == "scenario-notes"
+    assert elsewhere["slug"] == "scenario-notes"
 
 
 def test_a_rename_keeps_the_slug(client: TestClient, project: Project) -> None:
@@ -766,12 +662,22 @@ def _stored(db: Session, report: Report) -> str:
     return row.markdown
 
 
-def test_an_edit_rewrites_the_unique_match(db: Session, project: Project) -> None:
-    report = _report_with(db, project, "alpha beta gamma")
+@pytest.mark.parametrize(
+    ("markdown", "old", "new", "expected"),
+    [
+        ("alpha beta gamma", "beta", "delta", "alpha delta gamma"),
+        ("", "", "first", "first"),
+    ],
+    ids=["unique-match", "empty-old-on-empty-report"],
+)
+def test_an_edit_rewrites_the_unique_match(
+    db: Session, project: Project, markdown: str, old: str, new: str, expected: str
+) -> None:
+    report = _report_with(db, project, markdown)
 
-    report_service.edit_report(db, editor_access(project), report, "beta", "delta")
+    report_service.edit_report(db, editor_access(project), report, old, new)
 
-    assert _stored(db, report) == "alpha delta gamma"
+    assert _stored(db, report) == expected
 
 
 @pytest.mark.parametrize(
@@ -792,13 +698,3 @@ def test_an_edit_without_a_single_match_writes_nothing(
         report_service.edit_report(db, editor_access(project), report, old, "x")
 
     assert _stored(db, report) == markdown
-
-
-def test_an_edit_with_empty_old_writes_an_empty_report(
-    db: Session, project: Project
-) -> None:
-    report = _report_with(db, project, "")
-
-    report_service.edit_report(db, editor_access(project), report, "", "first")
-
-    assert _stored(db, report) == "first"

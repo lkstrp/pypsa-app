@@ -97,6 +97,13 @@ def test_editor_post_is_403_owner_post_is_201_and_listed(
     listed = client.get(f"/projects/{project.id}/members")
     assert newcomer.username in [r["user"]["username"] for r in listed.json()["data"]]
 
+    second_owner = client.post(
+        f"/projects/{project.id}/members",
+        json={"user_id": str(add_user(db).id), "role": "owner"},
+    )
+    assert second_owner.status_code == 201
+    assert second_owner.json()["role"] == "owner"
+
 
 def test_admin_without_membership_posts_and_both_events_are_logged(
     app: FastAPI, db: Session, caplog: pytest.LogCaptureFixture
@@ -148,35 +155,48 @@ def test_adding_an_existing_member_is_409_unknown_user_is_404(
     assert missing.json()["detail"] == "User not found"
 
 
-def test_patch_demoting_only_owner_is_409_then_second_owner_allows_it(
-    app: FastAPI, db: Session
+@pytest.mark.parametrize(
+    ("other_role", "target", "new_role", "status", "fragment"),
+    [
+        (ProjectRole.EDITOR, "owner", "viewer", 409, "at least one owner"),
+        (ProjectRole.EDITOR, "other", "owner", 200, "owner"),
+        (ProjectRole.OWNER, "owner", "viewer", 200, "viewer"),
+        (None, "other", "viewer", 404, "Not a member"),
+    ],
+    ids=[
+        "only-owner-demoted",
+        "promote-to-owner",
+        "demote-with-second-owner",
+        "non-member",
+    ],
+)
+def test_patch_role_change(
+    app: FastAPI,
+    db: Session,
+    other_role: ProjectRole | None,
+    target: str,
+    new_role: str,
+    status: int,
+    fragment: str,
 ) -> None:
     owner = add_user(db)
     project = add_project(db, owner)
     other = add_user(db)
-    add_member(db, project, other, ProjectRole.EDITOR)
+    if other_role is not None:
+        add_member(db, project, other, other_role)
     authenticate_as(app, owner)
-    client = TestClient(app)
+    subject = {"owner": owner, "other": other}[target]
 
-    res = client.patch(
-        f"/projects/{project.id}/members/{owner.id}", json={"role": "viewer"}
+    res = TestClient(app).patch(
+        f"/projects/{project.id}/members/{subject.id}", json={"role": new_role}
     )
-    assert res.status_code == 409
-    assert res.json()["detail"] == "A project needs at least one owner"
 
-    promote = client.patch(
-        f"/projects/{project.id}/members/{other.id}", json={"role": "owner"}
-    )
-    assert promote.status_code == 200
-
-    demote = client.patch(
-        f"/projects/{project.id}/members/{owner.id}", json={"role": "viewer"}
-    )
-    assert demote.status_code == 200
-    assert demote.json()["role"] == "viewer"
+    assert res.status_code == status, res.text
+    body = res.json()
+    assert fragment in (body.get("detail") or body["role"])
 
 
-def test_delete_only_owner_is_409_viewer_is_204_and_then_404_on_get(
+def test_delete_only_owner_is_409_viewer_is_204_and_a_non_member_is_404(
     app: FastAPI, db: Session
 ) -> None:
     owner = add_user(db)
@@ -193,60 +213,13 @@ def test_delete_only_owner_is_409_viewer_is_204_and_then_404_on_get(
     res = client.delete(f"/projects/{project.id}/members/{viewer.id}")
     assert res.status_code == 204
 
+    res = client.delete(f"/projects/{project.id}/members/{viewer.id}")
+    assert res.status_code == 404
+    assert res.json()["detail"] == "Not a member"
+
     authenticate_as(app, viewer)
     res = client.get(f"/projects/{project.id}")
     assert res.status_code == 404
-
-
-def test_patch_or_delete_on_a_non_member_is_404(app: FastAPI, db: Session) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    stranger = add_user(db)
-    authenticate_as(app, owner)
-    client = TestClient(app)
-
-    patched = client.patch(
-        f"/projects/{project.id}/members/{stranger.id}", json={"role": "viewer"}
-    )
-    assert patched.status_code == 404
-    assert patched.json()["detail"] == "Not a member"
-
-    deleted = client.delete(f"/projects/{project.id}/members/{stranger.id}")
-    assert deleted.status_code == 404
-    assert deleted.json()["detail"] == "Not a member"
-
-
-def test_adding_a_second_owner_succeeds_on_any_project(
-    app: FastAPI, db: Session
-) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    other = add_user(db)
-    authenticate_as(app, owner)
-    client = TestClient(app)
-
-    res = client.post(
-        f"/projects/{project.id}/members",
-        json={"user_id": str(other.id), "role": "owner"},
-    )
-    assert res.status_code == 201
-    assert res.json()["role"] == "owner"
-
-
-def test_promoting_a_member_to_owner_succeeds_on_any_project(
-    app: FastAPI, db: Session
-) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    other = add_user(db)
-    add_member(db, project, other, ProjectRole.EDITOR)
-    authenticate_as(app, owner)
-
-    res = TestClient(app).patch(
-        f"/projects/{project.id}/members/{other.id}", json={"role": "owner"}
-    )
-    assert res.status_code == 200
-    assert res.json()["role"] == "owner"
 
 
 def test_lookup_exact_email_and_exact_username_case_insensitive(

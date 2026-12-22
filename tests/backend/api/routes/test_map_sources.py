@@ -80,11 +80,6 @@ def http_client(app: FastAPI, tmp_path: Path) -> SourcesClient:
     return SourcesClient(TestClient(app), record)
 
 
-def test_an_unknown_carrier_is_a_404_through_http(http_client: SourcesClient) -> None:
-    assert http_client.sources(carrier="nonesuch").status_code == 404
-    assert http_client.sources(carrier="AC").status_code == 200
-
-
 def test_the_sources_endpoint_returns_the_service_catalog(
     http_client: SourcesClient,
 ) -> None:
@@ -146,48 +141,54 @@ def test_the_values_endpoint_passes_through_step_and_window(
     assert expected.steps.start == [start.isoformat()]
 
 
-def test_a_missing_record_is_a_404_on_sources(http_client: SourcesClient) -> None:
-    shutil.rmtree(http_client.record.record_dir)
-
-    res = http_client.sources()
-
-    assert res.status_code == 404, res.text
-    assert res.json()["detail"] == "Network not found"
-
-
-def test_a_missing_record_is_a_404_on_values(http_client: SourcesClient) -> None:
-    shutil.rmtree(http_client.record.record_dir)
-
-    res = http_client.values(target="bus", source="a:Bus.p")
-
-    assert res.status_code == 404, res.text
-    assert res.json()["detail"] == "Network not found"
-
-
-def test_an_unknown_component_is_a_404_through_http(
+@pytest.mark.parametrize(
+    ("endpoint", "params", "status", "fragment"),
+    [
+        ("sources", {"carrier": "nonesuch"}, 404, "nonesuch"),
+        (
+            "values",
+            {"target": "branch", "source": "a:Generator.p_nom"},
+            404,
+            "Generator",
+        ),
+        ("values", {"target": "bus", "source": "s:nonesuch"}, 404, "nonesuch"),
+        ("values", {"target": "bus", "source": "x:foo"}, 422, "source must be"),
+        ("values", {"target": "bus", "source": "a:Bus.carrier"}, 422, "categorical"),
+    ],
+    ids=[
+        "unknown-carrier",
+        "unknown-component",
+        "unknown-source",
+        "malformed-source",
+        "categorical-source",
+    ],
+)
+def test_a_bad_map_query_answers_its_status_through_http(
     http_client: SourcesClient,
+    endpoint: str,
+    params: dict[str, str],
+    status: int,
+    fragment: str,
 ) -> None:
-    res = http_client.values(target="branch", source="a:Generator.p_nom")
+    res = getattr(http_client, endpoint)(**params)
+
+    assert res.status_code == status, res.text
+    assert fragment in res.text
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "params"),
+    [("sources", {}), ("values", {"target": "bus", "source": "a:Bus.p"})],
+)
+def test_a_missing_record_is_a_404(
+    http_client: SourcesClient, endpoint: str, params: dict[str, str]
+) -> None:
+    shutil.rmtree(http_client.record.record_dir)
+
+    res = getattr(http_client, endpoint)(**params)
 
     assert res.status_code == 404, res.text
-
-
-def test_an_unknown_source_is_a_404_through_http(http_client: SourcesClient) -> None:
-    res = http_client.values(target="bus", source="s:nonesuch")
-
-    assert res.status_code == 404, res.text
-
-
-def test_a_malformed_source_is_a_422_through_http(http_client: SourcesClient) -> None:
-    res = http_client.values(target="bus", source="x:foo")
-
-    assert res.status_code == 422, res.text
-
-
-def test_a_categorical_source_is_a_422_through_http(http_client: SourcesClient) -> None:
-    res = http_client.values(target="bus", source="a:Bus.carrier")
-
-    assert res.status_code == 422, res.text
+    assert res.json()["detail"] == "Network not found"
 
 
 def test_the_values_endpoint_accepts_a_catalog_ref(http_client: SourcesClient) -> None:
@@ -196,30 +197,16 @@ def test_the_values_endpoint_accepts_a_catalog_ref(http_client: SourcesClient) -
     attribute = next(
         e for e in sources["attributes"]["Bus"] if e["name"] == "marginal_price"
     )
+    v_nom = next(e for e in sources["attributes"]["Bus"] if e["name"] == "v_nom")
 
+    # A statistic entry has a label and no description, an attribute entry the reverse.
+    assert "Optimal Capacity" in {e["label"] for e in sources["statistics"]["bus"]}
+    assert all(e["description"] is None for e in sources["statistics"]["bus"])
+    assert v_nom["description"]
+    assert v_nom["label"] is None
     for entry in (statistic, attribute):
         res = http_client.values(target="bus", source=entry["ref"])
         assert res.status_code == 200, res.text
-
-
-def test_a_statistic_entry_has_a_label_and_no_description(
-    http_client: SourcesClient,
-) -> None:
-    entries = http_client.sources().json()["statistics"]["bus"]
-
-    labels = {entry["label"] for entry in entries}
-    assert "Optimal Capacity" in labels
-    assert all(entry["description"] is None for entry in entries)
-
-
-def test_an_attribute_entry_has_a_description_and_no_label(
-    http_client: SourcesClient,
-) -> None:
-    entries = http_client.sources().json()["attributes"]["Bus"]
-
-    v_nom = next(entry for entry in entries if entry["name"] == "v_nom")
-    assert v_nom["description"]
-    assert v_nom["label"] is None
 
 
 def test_a_rate_limited_map_values_read_is_429(

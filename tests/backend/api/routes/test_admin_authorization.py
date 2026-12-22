@@ -71,18 +71,6 @@ def test_backend_routes_refuse_anonymous_callers(
     assert res.status_code == 401
 
 
-@pytest.mark.parametrize(("method", "path"), BACKEND_ROUTES)
-def test_backend_routes_refuse_a_signed_in_non_admin(
-    method: str, path: str, app: FastAPI, real_user_id: uuid.UUID
-) -> None:
-    as_plain_user(app)
-    url = path.format(bid=uuid.uuid4(), uid=real_user_id)
-
-    res = TestClient(app).request(method, url, json={"user_id": str(real_user_id)})
-
-    assert res.status_code == 403
-
-
 def test_unauthorized_callers_cannot_tell_real_user_ids_from_invented_ones(
     app: FastAPI, real_user_id: uuid.UUID
 ) -> None:
@@ -140,27 +128,35 @@ def test_an_admin_gets_404_for_an_invented_user_or_backend_id(app: FastAPI) -> N
     assert client.get(f"/admin/backends/{uuid.uuid4()}").status_code == 404
 
 
-@pytest.mark.parametrize(
-    ("method", "suffix", "body"),
-    [
-        ("GET", "wallet", None),
-        ("PATCH", "wallet", {"hard_limit": False}),
-        ("POST", "wallet/grants", {"amount": 1}),
-    ],
-)
-def test_wallet_routes_are_403_for_a_member(
-    method: str, suffix: str, body: dict | None, app: FastAPI, real_user_id: uuid.UUID
+NON_ADMIN_ROUTES = [
+    ("GET", "/admin/backends", None),
+    ("GET", "/admin/backends/{other}", None),
+    ("PUT", "/admin/backends/{other}/allowlist", {"user_id": "{uid}"}),
+    ("GET", "/admin/users", None),
+    ("GET", "/admin/users/{uid}/wallet", None),
+    ("PATCH", "/admin/users/{uid}/wallet", {"hard_limit": False}),
+    ("POST", "/admin/users/{uid}/wallet/grants", {"amount": 1}),
+    ("GET", "/admin/usage", None),
+    ("GET", "/admin/projects", None),
+    ("GET", "/admin/sessions", None),
+    ("DELETE", "/admin/sessions/{other}", None),
+    ("DELETE", "/admin/cache/redis", None),
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), NON_ADMIN_ROUTES)
+def test_admin_routes_are_403_for_a_signed_in_non_admin(
+    method: str, path: str, body: dict | None, app: FastAPI, real_user_id: uuid.UUID
 ) -> None:
     as_plain_user(app)
+    url = path.format(other=uuid.uuid4(), uid=real_user_id)
+    if body is not None:
+        body = {
+            k: v.format(uid=real_user_id) if isinstance(v, str) else v
+            for k, v in body.items()
+        }
 
-    res = TestClient(app).request(
-        method, f"/admin/users/{real_user_id}/{suffix}", json=body
-    )
+    res = TestClient(app).request(method, url, json=body)
 
     assert res.status_code == 403
-
-
-def test_admin_usage_is_403_for_a_member(app: FastAPI) -> None:
-    as_plain_user(app)
-
-    assert TestClient(app).get("/admin/usage").status_code == 403
+    assert "permission to perform" in res.json()["detail"]

@@ -1,6 +1,5 @@
 """Map documents: CRUD, the concurrency token and layer validation."""
 
-import uuid
 from typing import Any
 
 import pytest
@@ -128,29 +127,26 @@ def test_a_stale_token_is_409_with_the_current_map(
     assert client.get(f"/maps/{made['id']}").json()["name"] == "new"
 
 
-def test_rename_keeps_the_spec(client: TestClient, project: Project) -> None:
+def test_put_changes_only_the_fields_it_carries(
+    client: TestClient, project: Project
+) -> None:
     made = create(client, project, spec=spec_of(grid_layer()))
 
-    res = client.put(
+    renamed = client.put(
         f"/maps/{made['id']}",
         json={"updated_at": made["updated_at"], "name": "Wind"},
     )
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "Wind"
+    assert renamed.json()["spec"] == made["spec"]
 
-    assert res.status_code == 200
-    assert res.json()["name"] == "Wind"
-    assert res.json()["spec"] == made["spec"]
-
-
-def test_put_replaces_the_spec(client: TestClient, project: Project) -> None:
-    made = create(client, project)
-
-    res = client.put(
+    emptied = client.put(
         f"/maps/{made['id']}",
-        json={"updated_at": made["updated_at"], "spec": spec_of(grid_layer())},
+        json={"updated_at": renamed.json()["updated_at"], "spec": spec_of()},
     )
-
-    assert res.status_code == 200
-    assert len(res.json()["spec"]["layers"]) == 1
+    assert emptied.status_code == 200
+    assert emptied.json()["name"] == "Wind"
+    assert emptied.json()["spec"]["layers"] == []
 
 
 def test_duplicate_copies_the_spec_under_a_new_id(
@@ -174,26 +170,33 @@ def test_delete(client: TestClient, project: Project) -> None:
     assert client.get(f"/maps/{made['id']}").status_code == 404
 
 
-def test_an_unknown_map_is_404(client: TestClient) -> None:
-    assert client.get(f"/maps/{uuid.uuid4()}").status_code == 404
-
-
 @pytest.mark.parametrize(
-    "layer",
+    ("layer", "reason"),
     [
-        grid_layer(type="heatmap"),
-        grid_layer(params={"form": "cells", "query": {"nope": 1}}),
-        grid_layer(source={"kind": "file", "path": "/etc/passwd", "hash": None}),
-        grid_layer(source={"kind": "network", "path": "n.nc", "hash": None}),
+        (grid_layer(type="heatmap"), "unknown layer type 'heatmap'"),
+        (
+            grid_layer(params={"form": "cells", "query": {"nope": 1}}),
+            "grid.query.nope: Extra inputs are not permitted",
+        ),
+        (
+            grid_layer(source={"kind": "file", "path": "/etc/passwd", "hash": None}),
+            "must be project-relative",
+        ),
+        (
+            grid_layer(source={"kind": "network", "path": "n.nc", "hash": None}),
+            "a grid layer reads a file, not a network",
+        ),
     ],
+    ids=["unknown-type", "bad-params", "absolute-path", "wrong-source-kind"],
 )
 def test_a_bad_layer_is_422_on_create_and_save(
-    client: TestClient, project: Project, layer: dict[str, Any]
+    client: TestClient, project: Project, layer: dict[str, Any], reason: str
 ) -> None:
     res = client.post(
         "/maps/", json={"project_id": str(project.id), "spec": spec_of(layer)}
     )
     assert res.status_code == 422
+    assert reason in res.json()["detail"]
 
     made = create(client, project)
     res = client.put(
@@ -201,6 +204,7 @@ def test_a_bad_layer_is_422_on_create_and_save(
         json={"updated_at": made["updated_at"], "spec": spec_of(layer)},
     )
     assert res.status_code == 422
+    assert reason in res.json()["detail"]
 
 
 # --- layer render and picker sources ------------------------------------------
@@ -219,10 +223,19 @@ def wind_layer(path: str = "data/wind.nc") -> dict[str, Any]:
     )
 
 
+@pytest.mark.parametrize("caller_role", ["owner", "viewer"])
 def test_render_a_ready_layer_returns_its_hash(
-    client: TestClient, project: Project
+    app: FastAPI,
+    client: TestClient,
+    db: Session,
+    project: Project,
+    caller_role: str,
 ) -> None:
     write_project_grid(project)
+    if caller_role == "viewer":
+        viewer = add_user(db)
+        add_member(db, project, viewer, ProjectRole.VIEWER)
+        authenticate_as(app, viewer)
 
     res = _render(client, project, wind_layer())
 
@@ -233,27 +246,28 @@ def test_render_a_ready_layer_returns_its_hash(
     assert body["chart"]["data"]["kind"] == "grid"
 
 
-def test_render_a_missing_file_returns_missing_with_its_path(
-    client: TestClient, project: Project
+@pytest.mark.parametrize(
+    ("layer", "path"),
+    [
+        (wind_layer("data/gone.nc"), "data/gone.nc"),
+        (
+            grid_layer(
+                type="capacity_map",
+                source={"kind": "network", "path": "networks/x.record", "hash": None},
+                params={},
+            ),
+            "networks/x.record",
+        ),
+    ],
+    ids=["file", "network"],
+)
+def test_render_a_missing_source_returns_missing_with_its_path(
+    client: TestClient, project: Project, layer: dict[str, Any], path: str
 ) -> None:
-    res = _render(client, project, wind_layer("data/gone.nc"))
-
-    assert res.status_code == 200, res.text
-    assert res.json() == {"state": "missing", "path": "data/gone.nc"}
-
-
-def test_render_a_missing_network_returns_missing(
-    client: TestClient, project: Project
-) -> None:
-    layer = grid_layer(
-        type="capacity_map",
-        source={"kind": "network", "path": "networks/x.record", "hash": None},
-        params={},
-    )
-
     res = _render(client, project, layer)
 
-    assert res.json() == {"state": "missing", "path": "networks/x.record"}
+    assert res.status_code == 200, res.text
+    assert res.json() == {"state": "missing", "path": path}
 
 
 def test_render_a_file_a_live_run_may_write_answers_409(app: FastAPI, door) -> None:
@@ -270,17 +284,7 @@ def test_render_an_invalid_layer_is_422(client: TestClient, project: Project) ->
     res = _render(client, project, grid_layer(type="nope"))
 
     assert res.status_code == 422
-
-
-def test_a_viewer_can_render_a_layer(
-    app: FastAPI, client: TestClient, db: Session, project: Project
-) -> None:
-    write_project_grid(project)
-    viewer = add_user(db)
-    add_member(db, project, viewer, ProjectRole.VIEWER)
-    authenticate_as(app, viewer)
-
-    assert _render(client, project, wind_layer()).status_code == 200
+    assert "unknown layer type 'nope'" in res.text
 
 
 def test_sources_list_networks_and_workdir_files(

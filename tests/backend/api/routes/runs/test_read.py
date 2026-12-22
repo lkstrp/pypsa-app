@@ -63,6 +63,7 @@ def test_list_runs_shape(app: FastAPI, db: Session) -> None:
     assert body["meta"]["total"] == 1
     assert body["meta"]["statuses"] == ["COMPLETED"]
     assert body["meta"]["workflows"] == ["pypsa-eur"]
+    assert "owners" not in body["meta"]
 
 
 def test_get_own_run(app: FastAPI, db: Session) -> None:
@@ -300,16 +301,53 @@ def test_a_plain_run_has_no_study_id_and_a_study_run_carries_its_study(
     assert listed == {str(plain.id): None, str(study_run.id): str(study_run.study_id)}
 
 
-def test_get_own_run_carries_exit_code(app: FastAPI, db: Session) -> None:
+_STOPPED = "The run exceeded the maximum allowed duration and was stopped"
+
+
+@pytest.mark.parametrize(
+    ("stored", "field", "expected"),
+    [
+        ({}, "status_reason", None),
+        ({"status_reason": _STOPPED}, "status_reason", _STOPPED),
+        ({"exit_code": 0}, "exit_code", 0),
+        ({}, "publish_conflicts", None),
+        ({"publish_conflicts": ["b"]}, "publish_conflicts", ["b"]),
+        ({}, "work", {"up_to_date": True, "jobs_computed": 0, "cache_hits": 0}),
+        (
+            {"status": RunStatus.FAILED},
+            "work",
+            {"up_to_date": False, "jobs_computed": 0, "cache_hits": 0},
+        ),
+        (
+            {"telemetry_missing": True},
+            "work",
+            {"up_to_date": False, "jobs_computed": 0, "cache_hits": 0},
+        ),
+    ],
+    ids=[
+        "no-reason",
+        "stored-reason",
+        "exit-code",
+        "no-conflicts-without-a-version",
+        "conflicts-stored-on-the-run",
+        "work-of-a-zero-job-success",
+        "work-of-a-failed-run-without-jobs",
+        "work-with-telemetry-missing",
+    ],
+)
+def test_get_run_carries_the_stored_field(
+    app: FastAPI, db: Session, stored: dict[str, object], field: str, expected: object
+) -> None:
     project = add_project(db, admin_user(db))
     run = add_run(db, project)
-    run.exit_code = 0
+    for name, value in stored.items():
+        setattr(run, name, value)
     db.commit()
 
     res = TestClient(app).get(f"/runs/{run.id}")
 
     assert res.status_code == 200
-    assert res.json()["exit_code"] == 0
+    assert res.json()[field] == expected
 
 
 def test_get_run_carries_the_conflicts_its_snapshot_recorded(
@@ -334,29 +372,6 @@ def test_get_run_carries_the_conflicts_its_snapshot_recorded(
     assert res.json()["publish_conflicts"] == ["results/a.csv"]
 
 
-def test_get_run_without_a_version_has_null_publish_conflicts(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    assert res.json()["publish_conflicts"] is None
-
-
-def test_get_run_status_reason_is_null_for_a_fresh_run(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    assert res.status_code == 200
-    assert res.json()["status_reason"] is None
-
-
 def test_get_run_and_list_row_carry_telemetry_missing(
     app: FastAPI, db: Session
 ) -> None:
@@ -372,21 +387,6 @@ def test_get_run_and_list_row_carry_telemetry_missing(
     rows = {r["id"]: r for r in client.get("/runs/").json()["data"]}
     assert rows[str(fresh.id)]["telemetry_missing"] is None
     assert rows[str(flagged.id)]["telemetry_missing"] is True
-
-
-def test_get_run_carries_stored_status_reason(app: FastAPI, db: Session) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    run.status_reason = "The run exceeded the maximum allowed duration and was stopped"
-    db.commit()
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    assert res.status_code == 200
-    assert (
-        res.json()["status_reason"]
-        == "The run exceeded the maximum allowed duration and was stopped"
-    )
 
 
 def test_run_responses_carry_agent_session_id(app: FastAPI, db: Session) -> None:
@@ -503,17 +503,21 @@ def test_get_run_for_an_inflight_hpc_run_returns_the_row_without_touching_the_cl
     assert body["jobs_finished"] == 4
 
 
-def test_invalid_filter_q_is_422(app: FastAPI) -> None:
-    res = TestClient(app).get("/runs/", params={"filter_q": "not json"})
+@pytest.mark.parametrize(
+    ("params", "fragment"),
+    [
+        ({"filter_q": "not json"}, "Invalid filter_q"),
+        ({"sort_by": "bogus"}, "Cannot sort by"),
+    ],
+    ids=["filter_q", "sort_by"],
+)
+def test_a_malformed_list_query_is_422(
+    app: FastAPI, params: dict[str, str], fragment: str
+) -> None:
+    res = TestClient(app).get("/runs/", params=params)
 
     assert res.status_code == 422
-
-
-def test_disallowed_sort_by_is_422(app: FastAPI) -> None:
-    res = TestClient(app).get("/runs/", params={"sort_by": "bogus"})
-
-    assert res.status_code == 422
-    assert "Cannot sort by" in res.json()["detail"]
+    assert fragment in res.json()["detail"]
 
 
 # ---------------------------------------------------------------------------
@@ -556,66 +560,41 @@ def test_admin_ordinary_list_is_the_same_as_a_members(
     assert res.json()["data"] == []
 
 
-def test_list_meta_carries_no_owners_facet(app: FastAPI, db: Session) -> None:
-    owner = admin_user(db)
-    add_run(db, add_project(db, owner), workflow="mine")
-
-    res = TestClient(app).get("/runs/")
-
-    assert "owners" not in res.json()["meta"]
-
-
-def test_list_filters_by_project(app: FastAPI, db: Session) -> None:
-    owner = admin_user(db)
-    project = add_project(db, owner)
-    inside = add_run(db, project, workflow="inside")
-    add_run(db, add_project(db, owner, name="other"), workflow="elsewhere")
-
-    res = TestClient(app).get(
-        "/runs/",
-        params={
-            "filter_q": f'{{"type":"in","field":"project","values":["{project.id}"]}}'
-        },
-    )
-
-    assert [r["workflow"] for r in res.json()["data"]] == [inside.workflow]
-
-
-NOT_A_YAML = (
+_NOT_A_YAML = (
     '{"type":"not","child":{"type":"in","field":"configfile","values":["a.yaml"]}}'
 )
 
 
-def _runs_with_and_without_configfile(db: Session) -> tuple[str, str]:
-    project = add_project(db, admin_user(db))
-    with_file = add_run(db, project)
-    without_file = add_run(db, project)
-    with_file.configfile = "a.yaml"
-    without_file.configfile = None
-    db.commit()
-    return str(with_file.id), str(without_file.id)
-
-
-def test_not_filter_keeps_runs_whose_field_is_empty(app: FastAPI, db: Session) -> None:
-    _, without_file = _runs_with_and_without_configfile(db)
-
-    res = TestClient(app).get("/runs/", params={"filter_q": NOT_A_YAML})
-
-    assert res.status_code == 200
-    assert {r["id"] for r in res.json()["data"]} == {without_file}
-
-
-def test_double_not_filter_returns_only_the_matching_run(
-    app: FastAPI, db: Session
+@pytest.mark.parametrize(
+    ("filter_q", "expected"),
+    [
+        ('{"type":"in","field":"project","values":["{project}"]}', {"with", "without"}),
+        (_NOT_A_YAML, {"without", "elsewhere"}),
+        (f'{{"type":"not","child":{_NOT_A_YAML}}}', {"with"}),
+    ],
+    ids=["project", "not-keeps-empty-fields", "double-not"],
+)
+def test_list_filters(
+    app: FastAPI, db: Session, filter_q: str, expected: set[str]
 ) -> None:
-    with_file, _ = _runs_with_and_without_configfile(db)
+    owner = admin_user(db)
+    project = add_project(db, owner)
+    runs = {
+        "with": add_run(db, project),
+        "without": add_run(db, project),
+        "elsewhere": add_run(db, add_project(db, owner, name="other")),
+    }
+    runs["with"].configfile = "a.yaml"
+    db.commit()
 
     res = TestClient(app).get(
-        "/runs/", params={"filter_q": f'{{"type":"not","child":{NOT_A_YAML}}}'}
+        "/runs/", params={"filter_q": filter_q.replace("{project}", str(project.id))}
     )
 
     assert res.status_code == 200
-    assert {r["id"] for r in res.json()["data"]} == {with_file}
+    assert {r["id"] for r in res.json()["data"]} == {
+        str(runs[name].id) for name in expected
+    }
 
 
 def test_list_does_not_query_jobs_or_networks_per_row(
@@ -748,15 +727,6 @@ def test_jobs_carry_workdir_relative_files_and_edges(app: FastAPI, db: Session) 
 # ---------------------------------------------------------------------------
 
 
-def test_run_work_zero_job_success_is_up_to_date(app: FastAPI, db: Session) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-
-    work = TestClient(app).get(f"/runs/{run.id}").json()["work"]
-
-    assert work == {"up_to_date": True, "jobs_computed": 0, "cache_hits": 0}
-
-
 def test_run_work_counts_hits_and_computed_apart(app: FastAPI, db: Session) -> None:
     project = add_project(db, admin_user(db))
     run = add_run(db, project)
@@ -780,42 +750,3 @@ def test_run_work_counts_hits_and_computed_apart(app: FastAPI, db: Session) -> N
     work = TestClient(app).get(f"/runs/{run.id}").json()["work"]
 
     assert work == {"up_to_date": False, "jobs_computed": 2, "cache_hits": 1}
-
-
-def test_run_work_is_not_up_to_date_for_a_failed_run_without_jobs(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    run.status = RunStatus.FAILED
-    db.commit()
-
-    work = TestClient(app).get(f"/runs/{run.id}").json()["work"]
-
-    assert work["up_to_date"] is False
-
-
-def test_run_work_is_not_up_to_date_when_telemetry_is_missing(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    run.telemetry_missing = True
-    db.commit()
-
-    work = TestClient(app).get(f"/runs/{run.id}").json()["work"]
-
-    assert work["up_to_date"] is False
-
-
-def test_get_run_prefers_the_conflicts_stored_on_the_run(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    run.publish_conflicts = ["b"]
-    db.commit()
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    assert res.json()["publish_conflicts"] == ["b"]

@@ -19,7 +19,6 @@ from tests.support.users import (
     add_project,
     add_user,
     admin_user,
-    authenticate_as,
 )
 
 
@@ -84,14 +83,6 @@ def test_admin_sessions_filter_q_matches_by_name(app: FastAPI, db: Session) -> N
     assert [s["name"] for s in res.json()["data"]] == ["Grid study"]
 
 
-def test_admin_list_by_plain_user_is_403(app: FastAPI, db: Session) -> None:
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).get("/admin/sessions")
-
-    assert res.status_code == 403
-
-
 # --- DELETE /admin/sessions/{id} ---------------------------------------------
 
 
@@ -111,16 +102,6 @@ def test_admin_delete_unknown_session_is_404(app: FastAPI) -> None:
     res = TestClient(app).delete(f"/admin/sessions/{uuid.uuid4()}")
 
     assert res.status_code == 404
-
-
-def test_admin_delete_by_plain_user_is_403(app: FastAPI, db: Session) -> None:
-    user = add_user(db)
-    session = add_session(db, add_project(db, user), user)
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).delete(f"/admin/sessions/{session.id}")
-
-    assert res.status_code == 403
 
 
 def test_admin_delete_emits_the_audit_event(

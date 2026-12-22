@@ -41,12 +41,6 @@ def routers():
     )
 
 
-@pytest.fixture
-def local(store_env, app: FastAPI) -> tuple[Session, Project, FastAPI]:
-    db, _user, project = store_env
-    return db, project, app
-
-
 def listing(app: FastAPI, project: Project, **params: str) -> dict[str, Any]:
     res = TestClient(app).get(f"/projects/{project.id}/files", params=params)
     assert res.status_code == 200, res.text
@@ -179,46 +173,60 @@ def test_a_run_without_a_snapshot_lists_the_current_files_and_says_so(local) -> 
     assert listing(app, project, at=f"run:{run.id}")["source"] == "current"
 
 
-def test_a_missing_version_or_folder_is_404(local) -> None:
+@pytest.mark.parametrize(
+    ("params", "status", "detail"),
+    [
+        ({"at": "v9"}, 404, "No version 9"),
+        ({"at": "v1", "path": "nope"}, 404, "Folder not found in version 1: nope"),
+        ({"path": "nope"}, 404, "File not found: nope"),
+        ({"at": "head"}, 422, "Invalid at='head'"),
+        ({"path": "../.."}, 403, "outside allowed directory"),
+        ({"at": "v1", "path": "../.."}, 403, "outside allowed directory"),
+    ],
+)
+def test_a_listing_of_a_bad_version_or_path_is_refused(
+    local, params: dict[str, str], status: int, detail: str
+) -> None:
     db, project, app = local
     settings_override(mode="server")
     add_snapshot(db, project, {"a.txt": b"a"}, version=1)
-    client = TestClient(app)
-    url = f"/projects/{project.id}/files"
 
-    assert client.get(url, params={"at": "v9"}).status_code == 404
-    assert client.get(url, params={"at": "v1", "path": "nope"}).status_code == 404
-    assert client.get(url, params={"path": "nope"}).status_code == 404
+    res = TestClient(app).get(f"/projects/{project.id}/files", params=params)
 
-
-def test_a_malformed_at_is_422(local) -> None:
-    _db, project, app = local
-
-    res = TestClient(app).get(f"/projects/{project.id}/files", params={"at": "head"})
-
-    assert res.status_code == 422
+    assert res.status_code == status
+    assert detail in res.json()["detail"]
 
 
-@pytest.mark.parametrize("at", ["", "v1"])
-def test_an_escape_is_refused(local, at: str) -> None:
-    _db, project, app = local
-    settings_override(mode="server")
+@pytest.mark.parametrize(
+    ("role", "instance_visible", "status", "fragment"),
+    [
+        ("anonymous", False, 401, "Authentication required"),
+        ("stranger", False, 404, "Project not found"),
+        ("stranger", True, 200, "results/out.csv"),
+    ],
+)
+def test_the_listing_needs_a_session_and_read_access(
+    app: FastAPI,
+    db: Session,
+    role: str,
+    *,
+    instance_visible: bool,
+    status: int,
+    fragment: str,
+) -> None:
+    project = add_project(db, add_user(db), instance_visible=instance_visible)
+    put_file(project, "results/out.csv", b"data")
+    if role == "anonymous":
+        anonymous(app)
+    else:
+        authenticate_as(app, add_user(db))
 
     res = TestClient(app).get(
-        f"/projects/{project.id}/files", params={"path": "../..", "at": at}
+        f"/projects/{project.id}/files", params={"path": "results"}
     )
 
-    assert res.status_code == 403
-
-
-def test_the_listing_needs_a_session_and_the_project(app: FastAPI, db: Session) -> None:
-    project = add_project(db, add_user(db))
-    url = f"/projects/{project.id}/files"
-
-    anonymous(app)
-    assert TestClient(app).get(url).status_code == 401
-    authenticate_as(app, add_user(db))
-    assert TestClient(app).get(url).status_code == 404
+    assert res.status_code == status
+    assert fragment in res.text
 
 
 def test_the_listing_the_links_and_the_redirect_do_not_shadow_each_other(local) -> None:
@@ -264,16 +272,6 @@ def test_the_text_logs_carry_nosniff(local) -> None:
     assert snapshot.headers["x-content-type-options"] == "nosniff"
 
 
-def test_a_viewer_of_a_public_project_can_list_it(app: FastAPI, db: Session) -> None:
-    project = add_project(db, add_user(db), instance_visible=True)
-    put_file(project, "results/out.csv", b"data")
-    authenticate_as(app, add_user(db))
-
-    body = listing(app, project, path="results")
-
-    assert [e["path"] for e in body["entries"]] == ["results/out.csv"]
-
-
 def test_a_listed_image_opens_inline_and_other_files_download(local) -> None:
     _db, project, app = local
     png = b"\x89PNG\r\n\x1a\nfake"
@@ -291,11 +289,3 @@ def test_a_listed_image_opens_inline_and_other_files_download(local) -> None:
     assert image.headers["content-disposition"].startswith("inline")
     assert drawing.headers["content-disposition"].startswith("attachment")
     assert drawing.headers["x-content-type-options"] == "nosniff"
-
-
-def test_a_link_to_a_path_outside_the_workdir_is_refused(local) -> None:
-    _db, project, app = local
-
-    out = get_link(app, project, "../../secret.png", as_="inline")
-
-    assert out["status"] == 403

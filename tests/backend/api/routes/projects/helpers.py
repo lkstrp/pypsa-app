@@ -12,6 +12,9 @@ from pypsa_app.backend.models import (
     User,
 )
 
+# Above the hub fixtures' `lazy_min_bytes`, so it publishes as a lazy link.
+BIG = bytes(range(256)) * 4
+
 
 def add_run(db: Session, project: Project, workflow: str = "wf") -> Run:
     run = Run(

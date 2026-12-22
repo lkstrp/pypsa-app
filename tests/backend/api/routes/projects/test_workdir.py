@@ -29,17 +29,6 @@ from tests.support.users import (
 )
 
 
-def test_contents_of_a_strangers_private_project_is_404(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, add_user(db))
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).get(f"/projects/{project.id}/contents")
-
-    assert res.status_code == 404
-
-
 @pytest.mark.parametrize(
     ("status", "code"),
     [
@@ -56,22 +45,6 @@ def test_a_non_active_user_gets_403_with_the_account_code(
 
     assert res.status_code == 403
     assert res.json()["code"] == code
-
-
-def test_read_only_user_cannot_upload_to_public_project(
-    app: FastAPI, db: Session
-) -> None:
-    """A viewer role from instance_visible cannot upload, which needs EDITOR."""
-    project = add_project(db, add_user(db), instance_visible=True)
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).post(
-        f"/projects/{project.id}/workdir/files",
-        data={"path": "a.txt"},
-        files={"file": ("a.txt", b"x", "text/plain")},
-    )
-
-    assert res.status_code == 403
 
 
 def test_upload_over_the_limit_is_a_413(app: FastAPI, db: Session) -> None:
@@ -244,39 +217,7 @@ def _init_git_repo(dest: Path) -> None:
     (dest / ".git" / "info" / "exclude").write_text(".pypsa-app/\n")
 
 
-def test_clone_workflow_failure_reports_failed_keeping_the_requested_url(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    authenticate_as(app, owner)
-
-    def boom(_url: str, _dest: Path, _ref: str | None = None) -> None:
-        msg = "repository not found"
-        raise UnprocessableError(msg)
-
-    monkeypatch.setattr(workdir_git, "clone_repo", boom)
-    client = TestClient(app)
-
-    res = client.post(
-        f"/projects/{project.id}/workflow",
-        json={"workflow": "https://example.invalid/study.git"},
-    )
-    assert res.status_code == 202, res.text
-
-    drain_jobs()
-
-    body = client.get(f"/projects/{project.id}/workflow").json()
-    assert body["status"] == "failed"
-    assert body["error"] == "repository not found"
-
-    db.refresh(project)
-    assert project.workflow_url == "https://example.invalid/study.git"
-    assert project.workflow_sha is None
-    assert project.workflow_error == "repository not found"
-
-
-def test_clone_workflow_retry_after_a_failure_lands_ready(
+def test_clone_workflow_failure_keeps_the_url_and_a_retry_lands_ready(
     app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     owner = add_user(db)
@@ -301,8 +242,13 @@ def test_clone_workflow_retry_after_a_failure_lands_ready(
     )
     assert first.status_code == 202, first.text
     drain_jobs()
-    failed = client.get(f"/projects/{project.id}/workflow")
-    assert failed.json()["status"] == "failed"
+    failed = client.get(f"/projects/{project.id}/workflow").json()
+    assert failed["status"] == "failed"
+    assert failed["error"] == "repository not found"
+    db.refresh(project)
+    assert project.workflow_url == "https://example.invalid/study.git"
+    assert project.workflow_sha is None
+    assert project.workflow_error == "repository not found"
 
     retry = client.post(
         f"/projects/{project.id}/workflow",
@@ -316,15 +262,20 @@ def test_clone_workflow_retry_after_a_failure_lands_ready(
     assert final.json()["error"] is None
 
 
-def test_browse_of_a_non_absolute_path_is_a_422(app: FastAPI) -> None:
-    res = TestClient(app).get("/projects/browse", params={"path": "relative/path"})
+@pytest.mark.parametrize(
+    ("path", "status", "fragment"),
+    [
+        ("relative/path", 422, "path must be absolute"),
+        ("does-not-exist", 404, "Directory not found"),
+    ],
+)
+def test_browse_refuses_a_relative_or_missing_directory(
+    app: FastAPI, tmp_path: Path, path: str, status: int, fragment: str
+) -> None:
+    if path == "does-not-exist":
+        path = str(tmp_path / path)
 
-    assert res.status_code == 422, res.text
+    res = TestClient(app).get("/projects/browse", params={"path": path})
 
-
-def test_browse_of_a_missing_directory_is_a_404(app: FastAPI, tmp_path: Path) -> None:
-    res = TestClient(app).get(
-        "/projects/browse", params={"path": str(tmp_path / "does-not-exist")}
-    )
-
-    assert res.status_code == 404, res.text
+    assert res.status_code == status, res.text
+    assert fragment in res.json()["detail"]

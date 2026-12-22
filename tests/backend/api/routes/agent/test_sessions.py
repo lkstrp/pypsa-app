@@ -201,9 +201,9 @@ def test_a_job_node_has_no_model_in_a_sessions_node_models(
     assert "chat" in r.json()["node_models"]
 
 
-def test_session_patch_no_longer_takes_a_model(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_session_patch_no_longer_takes_a_model(
+    agent_client, db: Session, project, session_id
+) -> None:
 
     r = agent_client.patch(
         f"{AGENT_PREFIX}/sessions/{session_id}", json={"model": "model-a"}
@@ -213,35 +213,17 @@ def test_session_patch_no_longer_takes_a_model(agent_client, db: Session) -> Non
 
 
 def test_update_other_users_session_is_404(
-    agent_client, other_user_client, db: Session
+    agent_client, other_user_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     r = other_user_client.patch(
         f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "x"}
     )
     assert r.status_code == 404
 
 
-def test_new_session_is_not_in_a_study_and_has_no_switching_fields(
-    agent_client, db: Session
-) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
-
-    r = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}")
-
-    assert r.status_code == 200, r.text
-    assert "agent_options" not in r.json()
-    assert "active_agent" not in r.json()
-    assert r.json()["study"] is False
-
-
 def test_session_view_carries_the_cost_of_its_messages(
-    agent_client, db: Session
+    agent_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     fresh = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}").json()
     assert fresh["cost"] == {"amount": 0, "currency": "EUR", "unpriced": []}
 
@@ -269,9 +251,9 @@ def test_session_view_carries_the_cost_of_its_messages(
     assert body["cost"] == {"amount": 2500, "currency": "EUR", "unpriced": []}
 
 
-def test_activate_routes_are_gone(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_activate_routes_are_gone(
+    agent_client, db: Session, project, session_id
+) -> None:
 
     r = agent_client.post(
         f"{AGENT_PREFIX}/sessions/{session_id}/activate-agent",
@@ -299,20 +281,6 @@ def test_per_message_routes_are_gone(agent_client, db: Session) -> None:
     assert (listed.status_code, events.status_code) == (405, 404)
 
 
-@pytest.mark.usefixtures("production_documents")
-def test_a_created_session_has_a_document_at_the_chat_node(
-    agent_client, db: Session
-) -> None:
-    project = _add_project(db, _caller(db))
-    sid = _create_session(agent_client, str(project.id))
-
-    document = db.get(AgentSession, uuid.UUID(sid)).graph_state
-    assert list(document["branches"]) == ["main"]
-    assert {key: step["node_id"] for key, step in document["steps"].items()} == {
-        "s1": "chat"
-    }
-
-
 def test_create_session_creates_its_dir_eagerly(
     agent_client: TestClient, db: Session
 ) -> None:
@@ -329,9 +297,7 @@ def test_create_session_creates_its_dir_eagerly(
     assert session_dir(project, session_id).is_dir()
 
 
-def test_session_crud(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_session_crud(agent_client, db: Session, project, session_id) -> None:
     listed = agent_client.get(f"{AGENT_PREFIX}/sessions/").json()
     assert [s["id"] for s in listed] == [session_id]
     assert (
@@ -340,19 +306,30 @@ def test_session_crud(agent_client, db: Session) -> None:
     assert agent_client.get(f"{AGENT_PREFIX}/sessions/").json() == []
 
 
-def test_get_session_returns_own_session(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+@pytest.mark.usefixtures("production_documents")
+def test_get_session_returns_own_session(
+    agent_client, db: Session, project, session_id
+) -> None:
     r = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}")
     assert r.status_code == 200
     body = r.json()
     assert body["id"] == session_id
     assert (body["monitors"], body["messages"]) == ([], [])
+    # A new session sits at the chat node, outside a study, bound to no report.
+    assert body["study"] is False
+    assert not {"agent_options", "active_agent", "report_id"} & set(body)
+    assert db.scalar(select(func.count()).select_from(Study)) == 0
+    assert db.scalar(select(func.count()).select_from(Report)) == 0
+    document = db.get(AgentSession, uuid.UUID(session_id)).graph_state
+    assert list(document["branches"]) == ["main"]
+    assert {key: step["node_id"] for key, step in document["steps"].items()} == {
+        "s1": "chat"
+    }
 
 
-def test_get_session_attaches_monitors(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_get_session_attaches_monitors(
+    agent_client, db: Session, project, session_id
+) -> None:
     session = db.get(AgentSession, uuid.UUID(session_id))
     monitor = monitors_module.arm_monitor(
         db,
@@ -369,10 +346,8 @@ def test_get_session_attaches_monitors(agent_client, db: Session) -> None:
 
 
 def test_get_other_users_session_is_404(
-    agent_client, other_user_client, db: Session
+    agent_client, other_user_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     r = other_user_client.get(f"{AGENT_PREFIX}/sessions/{session_id}")
     assert r.status_code == 404
 
@@ -388,10 +363,8 @@ def test_stream_of_an_unknown_session_is_404(agent_client) -> None:
 
 
 def test_stream_for_an_anonymous_caller_is_401(
-    agent_client, app: FastAPI, db: Session
+    agent_client, app: FastAPI, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     anonymous(app)
 
     r = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}/stream")
@@ -400,10 +373,8 @@ def test_stream_for_an_anonymous_caller_is_401(
 
 
 async def test_stream_delivers_a_frame_published_after_connect(
-    agent_client, app: FastAPI, db: Session
+    agent_client, app: FastAPI, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     url = f"{AGENT_PREFIX}/sessions/{session_id}/stream"
 
     async with (
@@ -428,9 +399,9 @@ async def test_stream_delivers_a_frame_published_after_connect(
         assert await asyncio.wait_for(_first_id(), 5) == f"id: {frame_id}"
 
 
-def test_event_role_message_serializes(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_event_role_message_serializes(
+    agent_client, db: Session, project, session_id
+) -> None:
     db.add(
         AgentMessage(
             session_id=uuid.UUID(session_id),
@@ -546,10 +517,8 @@ def _listed(agent_client, session_id: str) -> dict[str, dict]:
 
 
 def test_list_hides_superseded_rows_and_versions_the_last_reply(
-    agent_client, db: Session
+    agent_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     prompt = _seed_reply(db, session_id, "user", "q", seconds=0)
     _seed_reply(
         db, session_id, "assistant", "v1", prompt_id=prompt.id, active=False, seconds=1
@@ -564,10 +533,8 @@ def test_list_hides_superseded_rows_and_versions_the_last_reply(
 
 
 def test_list_versions_are_null_on_frozen_and_single_version_replies(
-    agent_client, db: Session
+    agent_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     first = _seed_reply(db, session_id, "user", "q1", seconds=0)
     _seed_reply(
         db,
@@ -590,10 +557,8 @@ def test_list_versions_are_null_on_frozen_and_single_version_replies(
 
 
 def test_other_users_session_is_404(
-    agent_client, other_user_client, db: Session
+    agent_client, other_user_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     r = other_user_client.get(f"{AGENT_PREFIX}/sessions/{session_id}")
     assert r.status_code == 404
 
@@ -627,10 +592,8 @@ def _assert_every_route_is_404(agent_client: TestClient, session_id: str) -> Non
 
 
 def test_a_stranger_is_404_on_every_route_of_someone_elses_session(
-    agent_client, other_user_client, db: Session
+    agent_client, other_user_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     _assert_every_route_is_404(other_user_client, session_id)
 
 
@@ -692,10 +655,8 @@ def test_a_strangers_session_stays_hidden_even_in_a_public_project(
 
 
 def test_session_in_a_private_project_stays_hidden(
-    agent_client, other_user_client, db: Session
+    agent_client, other_user_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     _put_in_project(db, session_id, instance_visible=False)
 
     r = other_user_client.get(f"{AGENT_PREFIX}/sessions/{session_id}")
@@ -703,10 +664,8 @@ def test_session_in_a_private_project_stays_hidden(
 
 
 def test_a_stranger_never_sees_another_s_session_in_their_list(
-    agent_client, other_user_client, db: Session
+    agent_client, other_user_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     _put_in_project(db, session_id, instance_visible=True)
 
     assert other_user_client.get(f"{AGENT_PREFIX}/sessions/").json() == []
@@ -726,9 +685,7 @@ def test_session_post_ignores_instructions(agent_client, db: Session) -> None:
     assert "instructions" not in r.json()
 
 
-def test_session_rename(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_session_rename(agent_client, db: Session, project, session_id) -> None:
 
     r = agent_client.patch(
         f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "Q1 scenarios"}
@@ -738,9 +695,9 @@ def test_session_rename(agent_client, db: Session) -> None:
     assert r.json()["name"] == "Q1 scenarios"
 
 
-def test_null_name_patch_is_a_no_op(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_null_name_patch_is_a_no_op(
+    agent_client, db: Session, project, session_id
+) -> None:
     agent_client.patch(
         f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "Q1 scenarios"}
     )
@@ -752,9 +709,9 @@ def test_null_name_patch_is_a_no_op(agent_client, db: Session) -> None:
 
 
 @pytest.mark.parametrize("name", ["", "   "])
-def test_blank_name_patch_is_refused(agent_client, db: Session, name: str) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_blank_name_patch_is_refused(
+    agent_client, db: Session, name: str, project, session_id
+) -> None:
     agent_client.patch(
         f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "Q1 scenarios"}
     )
@@ -766,9 +723,9 @@ def test_blank_name_patch_is_refused(agent_client, db: Session, name: str) -> No
     assert r.json()["name"] == "Q1 scenarios"
 
 
-def test_empty_patch_leaves_the_name_alone(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_empty_patch_leaves_the_name_alone(
+    agent_client, db: Session, project, session_id
+) -> None:
     agent_client.patch(
         f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "Q1 scenarios"}
     )
@@ -780,10 +737,8 @@ def test_empty_patch_leaves_the_name_alone(agent_client, db: Session) -> None:
 
 
 def test_renaming_another_users_session_is_404(
-    agent_client, other_user_client, db: Session
+    agent_client, other_user_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
 
     r = other_user_client.patch(
         f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "mine now"}
@@ -854,21 +809,6 @@ def test_editor_creating_a_session_succeeds(
     assert res.json()["project_id"] == str(project.id)
 
 
-def test_a_created_session_has_no_report_binding(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-
-    res = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/",
-        json={"name": "c", "project_id": str(project.id)},
-    )
-
-    assert res.status_code == 201, res.text
-    assert "report_id" not in res.json()
-    got = agent_client.get(f"{AGENT_PREFIX}/sessions/{res.json()['id']}")
-    assert "report_id" not in got.json()
-    assert db.query(Report).count() == 0
-
-
 def test_session_list_filters_by_project(agent_client, db: Session) -> None:
     project = _add_project(db, _caller(db))
     inside = agent_client.post(
@@ -887,9 +827,9 @@ def test_session_list_filters_by_project(agent_client, db: Session) -> None:
     assert [s["id"] for s in in_project.json()] == [inside]
 
 
-def test_new_session_has_null_parent_fields(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_new_session_has_null_parent_fields(
+    agent_client, db: Session, project, session_id
+) -> None:
 
     view = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}").json()
     listed = agent_client.get(f"{AGENT_PREFIX}/sessions/").json()[0]
@@ -965,10 +905,8 @@ def _split(*panes: dict) -> dict:
 
 
 def test_a_message_posted_with_context_stores_it_on_the_prompt_row(
-    agent_client, db: Session
+    agent_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     context = {
         "stage": _pane({"kind": "network", "id": "results/base.nc"}),
         "focused": 1,
@@ -1045,10 +983,8 @@ async def test_a_report_of_another_project_is_dropped(
 
 
 async def test_a_message_without_context_renders_no_stage_block(
-    agent_client, db: Session
+    agent_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
     message_id = _post_with_context(agent_client, session_id, None)
 
     turn = _turn_for(db, message_id)
@@ -1072,9 +1008,9 @@ def _tab(i: int) -> dict:
     ],
     ids=["four groups", "fifty-one tabs", "report id not a uuid"],
 )
-def test_an_invalid_stage_is_rejected(agent_client, db: Session, stage: dict) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_an_invalid_stage_is_rejected(
+    agent_client, db: Session, stage: dict, project, session_id
+) -> None:
 
     r = agent_client.post(
         f"{AGENT_PREFIX}/sessions/{session_id}/messages",
@@ -1125,50 +1061,11 @@ def test_a_general_topic_no_model_covers_still_opens_a_study(
     assert db.scalar(select(func.count()).select_from(Study)) == 0
 
 
-def test_an_unknown_topic_is_422_and_persists_nothing(
-    agent_client, db: Session
-) -> None:
-    topic = "nope"
-    settings_override(
-        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
-    )
-    project = _add_project(db, _caller(db))
-
-    r = _post_with_topic(agent_client, project, topic)
-
-    assert r.status_code == 422
-    assert db.scalar(select(func.count()).select_from(AgentSession)) == 0
-    assert db.scalar(select(func.count()).select_from(Study)) == 0
-
-
-def test_a_session_without_a_topic_has_no_study(agent_client, db: Session) -> None:
-    settings_override(
-        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
-    )
-    project = _add_project(db, _caller(db))
-
-    r = _post_with_topic(agent_client, project, None)
-
-    assert r.status_code == 201
-    assert r.json()["study"] is False
-    assert db.scalar(select(func.count()).select_from(Study)) == 0
-
-
 def _post_blank(agent_client, session_id: str, extra: dict | None = None):
     return agent_client.post(
         f"{AGENT_PREFIX}/sessions/{session_id}/messages",
         json={"content": "  ", **(extra or {})},
     )
-
-
-def test_a_blank_first_message_on_a_plain_session_is_422(
-    agent_client, db: Session
-) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
-
-    assert _post_blank(agent_client, session_id).status_code == 422
-    assert db.scalar(select(func.count()).select_from(AgentMessage)) == 0
 
 
 def test_a_blank_first_message_on_a_topic_session_runs_the_blank_topic_prompt(
@@ -1191,25 +1088,57 @@ def test_a_blank_first_message_on_a_topic_session_runs_the_blank_topic_prompt(
     assert prompt_row.parts == {"version": 1, "parts": []}
 
 
-def test_a_blank_second_message_on_a_topic_session_is_422(
-    agent_client, db: Session
-) -> None:
-    settings_override(
-        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
-    )
+def _unknown_topic(agent_client, db: Session) -> None:
+    project = _add_project(db, _caller(db))
+    assert _post_with_topic(agent_client, project, "nope").status_code == 422
+
+
+def _blank_first_message(agent_client, db: Session) -> None:
+    project = _add_project(db, _caller(db))
+    session_id = _create_session(agent_client, str(project.id))
+    assert _post_blank(agent_client, session_id).status_code == 422
+
+
+def _blank_second_message(agent_client, db: Session) -> None:
     project = _add_project(db, _caller(db))
     session_id = _post_with_topic(agent_client, project, "alpha").json()["id"]
     assert _post_blank(agent_client, session_id).status_code == 200
     for message in db.scalars(select(AgentMessage)):
         message.status = "complete"
     db.commit()
-
     assert _post_blank(agent_client, session_id).status_code == 422
+    # The first blank message ran the topic prompt, the second wrote nothing.
+    assert db.scalar(select(func.count()).select_from(AgentMessage)) == 2
 
 
-def test_a_skill_in_the_message_body_changes_nothing(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+@pytest.mark.parametrize(
+    ("refuse", "messages"),
+    [
+        (_unknown_topic, 0),
+        (_blank_first_message, 0),
+        (_blank_second_message, 2),
+    ],
+    ids=["unknown-topic", "blank-first-message", "blank-second-message"],
+)
+def test_a_refused_topic_or_blank_message_is_422_and_persists_nothing(
+    agent_client, db: Session, refuse, messages: int
+) -> None:
+    settings_override(
+        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
+    )
+
+    refuse(agent_client, db)
+
+    assert db.scalar(select(func.count()).select_from(AgentMessage)) == messages
+    assert db.scalar(select(func.count()).select_from(Study)) == 0
+    assert db.scalar(select(func.count()).select_from(AgentSession)) == (
+        0 if refuse is _unknown_topic else 1
+    )
+
+
+def test_a_skill_in_the_message_body_changes_nothing(
+    agent_client, db: Session, project, session_id
+) -> None:
 
     r = agent_client.post(
         f"{AGENT_PREFIX}/sessions/{session_id}/messages",
@@ -1370,9 +1299,9 @@ def test_extra_values_on_number_or_text_questions_are_422(
     assert len(_session_row(agent_client, session_id)["messages"]) == 2
 
 
-def test_answers_without_an_open_batch_are_422(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
+def test_answers_without_an_open_batch_are_422(
+    agent_client, db: Session, project, session_id
+) -> None:
     assert _post_answers(agent_client, session_id, _full_answers()).status_code == 422
 
 
@@ -1583,8 +1512,18 @@ def _forked_rows(db: Session, body: dict) -> list[AgentMessage]:
 def test_fork_at_a_complete_reply_copies_the_thread_up_to_it(
     agent_client, db: Session
 ) -> None:
+    db.query(AgentModel).delete()
+    seed_agent_models(db, "model-a", "model-b")
+    settings_override(agent={"model_tiers": {"standard": "model-a"}})
     project = _add_project(db, _caller(db))
-    sid = _create_session(agent_client, str(project.id))
+    sid = agent_client.post(
+        f"{AGENT_PREFIX}/sessions/",
+        json={
+            "name": "chat",
+            "model_overrides": {"chat": "model-b"},
+            "project_id": str(project.id),
+        },
+    ).json()["id"]
     first = _seed_reply(db, sid, "user", "one", seconds=0)
     old = _seed_reply(
         db, sid, "assistant", "old", prompt_id=first.id, active=False, seconds=1
@@ -1592,8 +1531,31 @@ def test_fork_at_a_complete_reply_copies_the_thread_up_to_it(
     reply = _seed_reply(
         db, sid, "assistant", f"in {project.id}", prompt_id=first.id, seconds=2
     )
+    changes = TurnChanges()
+    changes.note_study("lock_scope")
+    card = changes.card(db, [], None, None, live=False)
+    assert card is not None
+    assert card.undoable
+    reply.parts = {
+        "version": 1,
+        "parts": [*reply.parts["parts"], card.model_dump(mode="json")],
+    }
+    reply.turn_changes = changes.to_record()
     second = _seed_reply(db, sid, "user", "two", seconds=3)
     _seed_reply(db, sid, "assistant", "later", prompt_id=second.id, seconds=4)
+    db.add(
+        BoardEntry(
+            project_id=project.id,
+            scope_kind="results",
+            scope_id="n",
+            position=0,
+            origin=EntryOrigin.ADDED,
+        )
+    )
+    db.commit()
+    side = add_side_row(db, uuid.UUID(sid), spawn_open(db, uuid.UUID(sid)))
+    side.created_at = datetime(2024, 1, 1, tzinfo=UTC) + timedelta(seconds=5)
+    db.commit()
 
     r = _fork(agent_client, sid, reply.id)
 
@@ -1618,45 +1580,43 @@ def test_fork_at_a_complete_reply_copies_the_thread_up_to_it(
         params={"filter_q": f'{{"type":"in","field":"parent","values":["{sid}"]}}'},
     )
     assert [s["id"] for s in listed.json()] == [body["session"]["id"]]
-
-
-def test_a_forks_copied_change_card_offers_no_undo(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    sid = _create_session(agent_client, str(project.id))
-    first = _seed_reply(db, sid, "user", "one", seconds=0)
-    reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
-    changes = TurnChanges()
-    changes.note_study("lock_scope")
-    card = changes.card(db, [], None, None, live=False)
-    assert card is not None
-    assert card.undoable
-    reply.parts = {
-        "version": 1,
-        "parts": [*reply.parts["parts"], card.model_dump(mode="json")],
-    }
-    reply.turn_changes = changes.to_record()
-    db.commit()
-
-    body = _fork(agent_client, sid, reply.id).json()
-
-    copied = _forked_rows(db, body)[1]
-    (copied_card,) = [p for p in copied.parts["parts"] if p["type"] == "change-card"]
-    # The copy has no turn record, so its Undo would always be refused.
+    # The side row stays hidden, the model override is kept.
+    assert [m["role"] for m in body["session"]["messages"]] == ["user", "assistant"]
+    assert (
+        _session_row(agent_client, body["session"]["id"])["messages"]
+        == body["session"]["messages"]
+    )
+    assert body["session"]["node_models"]["chat"] == "model-b"
+    branch = db.get(AgentSession, uuid.UUID(body["session"]["id"]))
+    assert branch.model_overrides == {"chat": "model-b"}
+    # The copied change card has no turn record, so its Undo would be refused.
+    (copied_card,) = [p for p in rows[1].parts["parts"] if p["type"] == "change-card"]
     assert copied_card["undoable"] is False
-    assert copied.turn_changes is None
+    assert rows[1].turn_changes is None
+    # A branch gets its own board, the parent's stays as it was.
+    assert _board_counts(db, project.id, uuid.UUID(body["project"]["id"])) == (1, 1)
+
+
+def _board_counts(db: Session, *project_ids: uuid.UUID) -> tuple[int, ...]:
+    return tuple(
+        db.scalar(
+            select(func.count())
+            .select_from(BoardEntry)
+            .where(BoardEntry.project_id == pid)
+        )
+        for pid in project_ids
+    )
 
 
 def test_fork_gets_a_fresh_document_and_its_copied_rows_carry_its_step(
-    agent_client, db: Session
+    agent_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    sid = _create_session(agent_client, str(project.id))
-    first = _seed_reply(db, sid, "user", "one", seconds=0)
+    first = _seed_reply(db, session_id, "user", "one", seconds=0)
     first.step_id = "s9"
-    reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
+    reply = _seed_reply(db, session_id, "assistant", "a", prompt_id=first.id, seconds=1)
     db.commit()
 
-    body = _fork(agent_client, sid, reply.id).json()
+    body = _fork(agent_client, session_id, reply.id).json()
 
     branch = db.get(AgentSession, uuid.UUID(body["session"]["id"]))
     steps = branch.graph_state["steps"]
@@ -1683,38 +1643,15 @@ def test_a_fork_mid_study_starts_on_the_study_step(agent_client, db: Session) ->
     assert agent_client.get(f"{AGENT_PREFIX}/sessions/{fork_id}").json()["study"]
 
 
-def test_a_fork_keeps_the_parents_model_overrides(agent_client, db: Session) -> None:
-    db.query(AgentModel).delete()
-    seed_agent_models(db, "model-a", "model-b")
-    settings_override(agent={"model_tiers": {"standard": "model-a"}})
-    project = _add_project(db, _caller(db))
-    sid = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/",
-        json={
-            "name": "chat",
-            "model_overrides": {"chat": "model-b"},
-            "project_id": str(project.id),
-        },
-    ).json()["id"]
-    first = _seed_reply(db, sid, "user", "one", seconds=0)
-    reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
+def test_fork_at_an_ask_card_leaves_the_batch_open(
+    agent_client, db: Session, project, session_id
+) -> None:
+    first = _seed_reply(db, session_id, "user", "one", seconds=0)
+    ask = _ask_reply(db, session_id, first.id, seconds=1)
+    answer = _seed_reply(db, session_id, "user", "my answer", seconds=2)
+    _seed_reply(db, session_id, "assistant", "done", prompt_id=answer.id, seconds=3)
 
-    body = _fork(agent_client, sid, reply.id).json()
-
-    assert body["session"]["node_models"]["chat"] == "model-b"
-    branch = db.get(AgentSession, uuid.UUID(body["session"]["id"]))
-    assert branch.model_overrides == {"chat": "model-b"}
-
-
-def test_fork_at_an_ask_card_leaves_the_batch_open(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    sid = _create_session(agent_client, str(project.id))
-    first = _seed_reply(db, sid, "user", "one", seconds=0)
-    ask = _ask_reply(db, sid, first.id, seconds=1)
-    answer = _seed_reply(db, sid, "user", "my answer", seconds=2)
-    _seed_reply(db, sid, "assistant", "done", prompt_id=answer.id, seconds=3)
-
-    r = _fork(agent_client, sid, ask.id)
+    r = _fork(agent_client, session_id, ask.id)
 
     assert r.status_code == 201
     rows = _forked_rows(db, r.json())
@@ -1723,15 +1660,15 @@ def test_fork_at_an_ask_card_leaves_the_batch_open(agent_client, db: Session) ->
     assert open_batch(branch, last_reply(branch)) is not None
 
 
-def test_fork_at_a_user_message_queues_a_reply(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    sid = _create_session(agent_client, str(project.id))
-    first = _seed_reply(db, sid, "user", "one", seconds=0)
-    _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
-    second = _seed_reply(db, sid, "user", "two", seconds=2)
-    _seed_reply(db, sid, "assistant", "b", prompt_id=second.id, seconds=3)
+def test_fork_at_a_user_message_queues_a_reply(
+    agent_client, db: Session, project, session_id
+) -> None:
+    first = _seed_reply(db, session_id, "user", "one", seconds=0)
+    _seed_reply(db, session_id, "assistant", "a", prompt_id=first.id, seconds=1)
+    second = _seed_reply(db, session_id, "user", "two", seconds=2)
+    _seed_reply(db, session_id, "assistant", "b", prompt_id=second.id, seconds=3)
 
-    r = _fork(agent_client, sid, second.id)
+    r = _fork(agent_client, session_id, second.id)
 
     assert r.status_code == 201
     body = r.json()
@@ -1747,84 +1684,32 @@ def test_fork_at_a_user_message_queues_a_reply(agent_client, db: Session) -> Non
 
 
 def test_fork_refusals(agent_client, db: Session, other_user_client) -> None:
-    project = _add_project(db, _caller(db))
-    sid = _create_session(agent_client, str(project.id))
-    first = _seed_reply(db, sid, "user", "one", seconds=0)
-    done = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
-    event = _seed_reply(db, sid, "event", "ev", seconds=2)
-    second = _seed_reply(db, sid, "user", "two", seconds=3)
+    sid, _first, done, side = _session_with_side_row(agent_client, db)
+    event = _seed_reply(db, sid, "event", "ev", seconds=3)
+    second = _seed_reply(db, sid, "user", "two", seconds=4)
     streaming = _seed_reply(
-        db, sid, "assistant", "b", prompt_id=second.id, status="streaming", seconds=4
+        db, sid, "assistant", "b", prompt_id=second.id, status="streaming", seconds=5
     )
 
     assert _fork(agent_client, sid, event.id).status_code == 422
     assert _fork(agent_client, sid, streaming.id).status_code == 422
     assert _fork(agent_client, sid, uuid.uuid4()).status_code == 404
+    assert _fork(agent_client, sid, side.id).status_code == 404
     open_turn = _fork(agent_client, sid, done.id)
     assert open_turn.status_code == 409
     assert open_turn.json()["detail"] == "A turn is already running in this session"
     assert _fork(other_user_client, sid, done.id).status_code == 404
 
 
-def test_a_chart_written_in_the_branch_is_absent_from_the_parent(
-    agent_client, db: Session
-) -> None:
-    project = _add_project(db, _caller(db))
-    sid = _create_session(agent_client, str(project.id))
-    first = _seed_reply(db, sid, "user", "one", seconds=0)
-    reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
-    db.add(
-        BoardEntry(
-            project_id=project.id,
-            scope_kind="results",
-            scope_id="n",
-            position=0,
-            origin=EntryOrigin.ADDED,
-        )
-    )
-    db.commit()
-
-    body = _fork(agent_client, sid, reply.id).json()
-    branch_id = uuid.UUID(body["project"]["id"])
-    assert (
-        db.scalar(
-            select(func.count())
-            .select_from(BoardEntry)
-            .where(BoardEntry.project_id == branch_id)
-        )
-        == 1
-    )
-    db.add(
-        BoardEntry(
-            project_id=branch_id,
-            scope_kind="results",
-            scope_id="n",
-            position=1,
-            origin=EntryOrigin.ADDED,
-        )
-    )
-    db.commit()
-
-    counts = {
-        pid: db.scalar(
-            select(func.count())
-            .select_from(BoardEntry)
-            .where(BoardEntry.project_id == pid)
-        )
-        for pid in (project.id, branch_id)
-    }
-    assert counts == {project.id: 1, branch_id: 2}
-
-
 def test_fork_relinks_board_entries_to_the_copied_messages(
-    agent_client, db: Session
+    agent_client, db: Session, project, session_id
 ) -> None:
-    project = _add_project(db, _caller(db))
-    sid = _create_session(agent_client, str(project.id))
-    first = _seed_reply(db, sid, "user", "one", seconds=0)
-    reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
-    second = _seed_reply(db, sid, "user", "two", seconds=2)
-    later = _seed_reply(db, sid, "assistant", "b", prompt_id=second.id, seconds=3)
+    first = _seed_reply(db, session_id, "user", "one", seconds=0)
+    reply = _seed_reply(db, session_id, "assistant", "a", prompt_id=first.id, seconds=1)
+    second = _seed_reply(db, session_id, "user", "two", seconds=2)
+    later = _seed_reply(
+        db, session_id, "assistant", "b", prompt_id=second.id, seconds=3
+    )
     for position, message in enumerate((reply, later)):
         db.add(
             BoardEntry(
@@ -1838,7 +1723,7 @@ def test_fork_relinks_board_entries_to_the_copied_messages(
         )
     db.commit()
 
-    r = _fork(agent_client, sid, reply.id)
+    r = _fork(agent_client, session_id, reply.id)
 
     assert r.status_code == 201
     body = r.json()
@@ -1849,6 +1734,19 @@ def test_fork_relinks_board_entries_to_the_copied_messages(
         .order_by(BoardEntry.position)
     ).all()
     assert [e.message_id for e in entries] == [kept_reply.id, None]
+    # A chart added in the branch is absent from the parent.
+    branch_id = uuid.UUID(body["project"]["id"])
+    db.add(
+        BoardEntry(
+            project_id=branch_id,
+            scope_kind="results",
+            scope_id="n",
+            position=2,
+            origin=EntryOrigin.ADDED,
+        )
+    )
+    db.commit()
+    assert _board_counts(db, project.id, branch_id) == (2, 3)
 
 
 def _session_with_side_row(
@@ -1872,24 +1770,3 @@ def test_a_side_row_is_not_in_the_session_view(agent_client, db: Session) -> Non
 
     assert [m["id"] for m in body["messages"]] == [str(first.id), str(reply.id)]
     assert str(side.id) not in {m["id"] for m in body["messages"]}
-
-
-def test_a_forked_session_keeps_its_side_rows_hidden(agent_client, db: Session) -> None:
-    sid, _first, reply, _side = _session_with_side_row(agent_client, db)
-
-    forked = _fork(agent_client, sid, reply.id)
-
-    assert forked.status_code == 201
-    body = forked.json()
-    assert [m["role"] for m in body["session"]["messages"]] == ["user", "assistant"]
-    assert len(_forked_rows(db, body)) == 2  # the side row is not copied
-    assert (
-        _session_row(agent_client, body["session"]["id"])["messages"]
-        == body["session"]["messages"]
-    )
-
-
-def test_a_fork_cannot_target_a_side_row(agent_client, db: Session) -> None:
-    sid, _first, _reply, side = _session_with_side_row(agent_client, db)
-
-    assert _fork(agent_client, sid, side.id).status_code == 404

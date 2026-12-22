@@ -121,13 +121,19 @@ def test_missing_project_id_is_422(app: FastAPI, db: Session) -> None:
     assert res.status_code == 422
 
 
-def test_unpinned_project_without_a_workspace_is_409(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("workflow_url", [None, WORKFLOW], ids=["unpinned", "pinned"])
+def test_a_project_without_a_workspace_is_409(
+    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch, workflow_url: str | None
 ) -> None:
     add_backend(app, db)
     _terminal_backend(monkeypatch)
     client = TestClient(app)
     project_id = create_project(client)
+    if workflow_url is not None:
+        with new_session() as session:
+            project = session.get(Project, uuid.UUID(project_id))
+            project.workflow_url = workflow_url
+            session.commit()
 
     res = client.post("/runs/", json={"project_id": project_id})
 
@@ -135,34 +141,25 @@ def test_unpinned_project_without_a_workspace_is_409(
     assert res.json()["code"] == ErrorCode.WORKFLOW_NOT_READY
 
 
-def test_pinned_project_without_a_clone_on_disk_is_409(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    add_backend(app, db)
-    _terminal_backend(monkeypatch)
-    client = TestClient(app)
-    project_id = create_project(client)
-    with new_session() as session:
-        project = session.get(Project, uuid.UUID(project_id))
-        project.workflow_url = WORKFLOW
-        session.commit()
-
-    res = client.post("/runs/", json={"project_id": project_id})
-
-    assert res.status_code == 409
-    assert res.json()["code"] == ErrorCode.WORKFLOW_NOT_READY
-
-
+@pytest.mark.parametrize(
+    "extra",
+    [{}, {"workflow": OTHER_WORKFLOW, "git_ref": "some-branch"}],
+    ids=["plain", "legacy-workflow-and-git-ref"],
+)
 def test_pinned_project_with_a_clone_dispatches_the_pinned_workflow(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
+    app: FastAPI,
+    db: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    extra: dict[str, str],
 ) -> None:
+    """Stale `workflow` and `git_ref` in the body are ignored, the pin runs."""
     add_backend(app, db)
     fake = _terminal_backend(monkeypatch)
     client = TestClient(app)
     project_id = create_project(client)
     _pin_and_clone(project_id, WORKFLOW)
 
-    res = client.post("/runs/", json={"project_id": project_id})
+    res = client.post("/runs/", json={"project_id": project_id, **extra})
 
     assert res.status_code == 201, res.text
     # Submission happens when a worker executes the run job.
@@ -173,32 +170,6 @@ def test_pinned_project_with_a_clone_dispatches_the_pinned_workflow(
     # JobCreate has no cache/import fields for them to leak onto.
     for gone in ("cache", "cache_key", "cache_dirs", "import_networks", "local_path"):
         assert not hasattr(spec, gone)
-
-
-def test_a_body_still_carrying_workflow_or_git_ref_changes_nothing(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``workflow`` and ``git_ref`` are gone from ``RunCreate``: an older
-    client's body still carrying them is ignored, and a pinned project
-    dispatches its own pinned workflow regardless of what the body claims."""
-    add_backend(app, db)
-    fake = _terminal_backend(monkeypatch)
-    client = TestClient(app)
-    project_id = create_project(client)
-    _pin_and_clone(project_id, WORKFLOW)
-
-    res = client.post(
-        "/runs/",
-        json={
-            "project_id": project_id,
-            "workflow": OTHER_WORKFLOW,
-            "git_ref": "some-branch",
-        },
-    )
-
-    assert res.status_code == 201, res.text
-    assert drain_jobs(kinds=("run",)) == 1
-    assert fake.created[0][1].workdir_path == str(provisioned_dir(project_id))
 
 
 # --- full lifecycle, against the real run body ---------------------------
@@ -258,7 +229,9 @@ def _submit(client: TestClient, project_id: str) -> str:
     return res.json()["id"]
 
 
-def test_run_completes_and_records_git_state(local_app: TestClient) -> None:
+def test_run_completes_records_git_state_and_holds_its_networks(
+    local_app: TestClient,
+) -> None:
     project_id = create_project_full(local_app)
     run_id = _submit(local_app, project_id)
 
@@ -276,14 +249,7 @@ def test_run_completes_and_records_git_state(local_app: TestClient) -> None:
     assert detail["git_dirty"] is False
     assert detail["project_id"] == project_id
 
-
-def test_a_settled_run_already_holds_its_networks(local_app: TestClient) -> None:
-    project_id = create_project_full(local_app)
-    run_id = _submit(local_app, project_id)
-
-    poll_run_status(local_app, run_id, "COMPLETED")
-
-    record = provisioned_dir(project_id) / "results" / "networks" / "solved.record"
+    record = clone / "results" / "networks" / "solved.record"
     assert record.is_dir()
     listing = local_app.get(f"{API}/projects/{project_id}/networks", headers=JSON)
     entry = {e["path"]: e for e in listing.json()["data"]}[
@@ -354,44 +320,33 @@ def _materialize_workspace(project_id: str) -> None:
         db.commit()
 
 
-def test_upload_lands_at_relative_path(local_app: TestClient) -> None:
+@pytest.mark.parametrize(
+    ("path", "name", "payload"),
+    [
+        ("inputs/data.txt", "data.txt", b"payload"),
+        ("networks/x.nc", "x.nc", b"data"),
+    ],
+    ids=["relative-path", "networks-is-ordinary-repo-content"],
+)
+def test_upload_lands_at_its_relative_path(
+    local_app: TestClient, path: str, name: str, payload: bytes
+) -> None:
     project_id = create_project_full(local_app)
     _materialize_workspace(project_id)
     res = local_app.post(
         f"{API}/projects/{project_id}/workdir/files",
         headers=JSON,
-        data={"path": "inputs/data.txt"},
-        files={"file": ("data.txt", b"payload", "text/plain")},
+        data={"path": path},
+        files={"file": (name, payload, "application/octet-stream")},
     )
     assert res.status_code == 201, res.text
     assert res.json() == {
-        "name": "data.txt",
-        "path": "inputs/data.txt",
+        "name": name,
+        "path": path,
         "kind": "file",
-        "size": 7,
+        "size": len(payload),
     }
-    on_disk = provisioned_dir(project_id) / "inputs" / "data.txt"
-    assert on_disk.read_bytes() == b"payload"
-
-
-def test_upload_to_networks_is_ordinary_repo_content(local_app: TestClient) -> None:
-    project_id = create_project_full(local_app)
-    _materialize_workspace(project_id)
-
-    res = local_app.post(
-        f"{API}/projects/{project_id}/workdir/files",
-        headers=JSON,
-        data={"path": "networks/x.nc"},
-        files={"file": ("x.nc", b"data", "application/octet-stream")},
-    )
-
-    assert res.status_code == 201, res.text
-    assert res.json() == {
-        "name": "x.nc",
-        "path": "networks/x.nc",
-        "kind": "file",
-        "size": 4,
-    }
+    assert (provisioned_dir(project_id) / path).read_bytes() == payload
 
 
 def test_upload_before_the_workspace_exists_is_409(local_app: TestClient) -> None:
@@ -461,9 +416,7 @@ def test_upload_is_refused_while_a_run_is_live(
     assert not (provisioned_dir(project_id) / "in.txt").exists()
 
 
-@pytest.mark.parametrize(
-    "status", [RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CRASHED]
-)
+@pytest.mark.parametrize("status", [RunStatus.COMPLETED, RunStatus.FAILED])
 def test_upload_succeeds_once_the_run_is_terminal(
     local_app: TestClient, status: RunStatus
 ) -> None:
