@@ -137,9 +137,9 @@ def queue_handover(
 
     Does nothing when the session is still on ``row``'s step, or when
     `MAX_HANDOVER_TURNS` handover turns already ran since the user last wrote.
-    Otherwise queues an event row on the new step, carrying the handover note or
-    ``line(source)``, and a reply to it. Flushes only, the caller commits. Returns
-    the event and reply ids.
+    Otherwise queues an event row on the new step, carrying ``line(source)``, and a
+    reply to it. The chat shows that row, so the handover note stays on the step.
+    Flushes only, the caller commits. Returns the event and reply ids.
     """
     step_id = current_step(db, session.id)
     if step_id == row.step_id:
@@ -147,9 +147,7 @@ def queue_handover(
     document = chat_engine(db).open(str(session.id))
     if _handover_turns(db, session.id, document, row.step_id) >= MAX_HANDOVER_TURNS:
         return []
-    note = document.step(step_id).received.note
-    source = document.step(row.step_id).node_id
-    text = note or line(source)
+    text = line(document.step(row.step_id).node_id)
     event_row = AgentMessage(
         session_id=session.id,
         step_id=step_id,

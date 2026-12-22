@@ -61,6 +61,7 @@ from pypsa_app.backend.services.assistant.graph import chat_engine
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
+from pypsa_app.backend.services.assistant.turn_input import build_turn_input
 from pypsa_app.backend.services.assistant.turn_sink import (
     ChangesRecorded,
     Compacted,
@@ -82,7 +83,7 @@ from pypsa_app.backend.services.metering.llm import (
     usage_context,
 )
 from tests.support.agent import deps_for, handover_line, session_frames
-from tests.support.agent_monitors import add_run, add_session, arm_run
+from tests.support.agent_monitors import add_run, add_session, arm_run, make_ready
 from tests.support.git import clone_seeded
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user
@@ -752,11 +753,7 @@ async def test_a_flush_folds_only_the_entries_it_took(
 
 
 @pytest.mark.parametrize(
-    ("note", "event_text"),
-    [
-        (None, "Handed over from chat."),
-        ("carry on with the north sea", "carry on with the north sea"),
-    ],
+    "note", [None, "carry on with the north sea"], ids=["no-note", "note"]
 )
 async def test_a_turn_that_moved_queues_the_new_steps_turn(
     turn: _Turn,
@@ -764,8 +761,8 @@ async def test_a_turn_that_moved_queues_the_new_steps_turn(
     log: MemorySessionLog,
     engine_db: Session,
     note: str | None,
-    event_text: str,
 ) -> None:
+    make_ready(engine_db)
     chat_engine(engine_db).open(str(turn.session.id)).take_next(
         "s1", "study_scope", {}, note
     )
@@ -781,8 +778,11 @@ async def test_a_turn_that_moved_queues_the_new_steps_turn(
     ).all()
     by_role = {r.role: r for r in rows}
     assert set(by_role) == {"event", "assistant"}
-    assert by_role["event"].parts["parts"] == [{"type": "text", "text": event_text}]
+    assert by_role["event"].parts["parts"] == [
+        {"type": "text", "text": "Handed over from chat."}
+    ]
     reply = by_role["assistant"]
+    assert build_turn_input(engine_db, reply, []).received_note == note
     assert reply.status is MessageStatus.QUEUED
     assert reply.prompt_id == by_role["event"].id
     job = engine_db.query(Job).filter_by(kind="turn", ref_id=reply.id).one()
