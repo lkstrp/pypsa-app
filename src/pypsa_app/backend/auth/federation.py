@@ -21,6 +21,7 @@ from pypsa_app.backend.models import (
     UserRole,
     UserStatus,
     email_matches,
+    username_matches,
 )
 from pypsa_app.backend.settings import settings
 
@@ -85,7 +86,7 @@ def _derive_username(identity: OIDCIdentity) -> str:
 def _unique_username(db: Session, base: str) -> str:
     """Return `base`, or `base` + "-" + 4 hex chars if taken, retried until free."""
     username = base
-    while db.scalar(select(User.id).where(User.username == username)) is not None:
+    while db.scalar(select(User.id).where(username_matches(username))) is not None:
         username = f"{base}-{secrets.token_hex(_COLLISION_SUFFIX_BYTES)}"
     return username
 

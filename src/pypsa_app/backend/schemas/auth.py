@@ -1,15 +1,39 @@
 """Authentication request and response schemas."""
 
+import unicodedata
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+)
 
 from pypsa_app.backend.models import UserRole
 from pypsa_app.backend.schemas.common import ListMeta
 
 NormalizedEmail = Annotated[EmailStr, AfterValidator(str.lower)]
+
+
+def _check_username(value: str) -> str:
+    for char in value:
+        if char.isspace() or char == "@" or unicodedata.category(char) in ("Cc", "Cf"):
+            msg = "Username cannot contain whitespace, control characters or '@'"
+            raise ValueError(msg)
+    return value
+
+
+# Trimmed and case-preserving. Uniqueness is case-insensitive, enforced in SQL.
+Username = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=255),
+    AfterValidator(_check_username),
+]
 
 # Server-side floor, no complexity rules.
 MIN_PASSWORD_LENGTH: int = 8
@@ -57,7 +81,7 @@ class UserRoleUpdate(BaseModel):
 class UserCreate(BaseModel):
     """Request body for an admin creating an active user with a password."""
 
-    username: str = Field(..., min_length=1, max_length=255)
+    username: Username
     password: NewPassword
     email: NormalizedEmail | None = None
     role: UserRole = UserRole.MEMBER
@@ -73,7 +97,7 @@ class PasswordResetRequest(BaseModel):
 class AccountCreateRequest(BaseModel):
     """Credentials for creating an account, shared by /setup and /register."""
 
-    username: str = Field(min_length=1, max_length=255)
+    username: Username
     email: NormalizedEmail
     password: NewPassword
 
@@ -114,7 +138,9 @@ class ResendVerificationRequest(BaseModel):
 class LoginRequest(BaseModel):
     """Body for password login. The identifier is a username or an email."""
 
-    identifier: str = Field(min_length=1, max_length=255)
+    identifier: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+    ]
     # No floor here. A short wrong password must read as 401, not leak the rule.
     password: str = Field(min_length=1, max_length=128)
 

@@ -20,7 +20,7 @@ from pytest_alembic.tests import (  # noqa: F401
     test_upgrade,
 )
 from sqlalchemy import Engine, event, inspect, select, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from pypsa_app.backend import migrations
 from pypsa_app.backend.database import SweepLock, get_engine, new_session
@@ -87,6 +87,18 @@ def test_a_fresh_upgrade_has_no_report_cell_or_report_run_table(
     assert {"report_cells", "report_runs"}.isdisjoint(tables)
     assert "reports" in tables
     verify_schema(db_engine)  # no raise
+
+
+def test_usernames_differing_only_in_case_violate_the_index(
+    db_engine: Engine,
+) -> None:
+    run_migrations()
+    with new_session() as s:
+        s.add(User(username="Alice"))
+        s.commit()
+        s.add(User(username="alice"))
+        with pytest.raises(IntegrityError):
+            s.commit()
 
 
 def test_verify_schema_flags_a_stray_column(db_engine: Engine) -> None:

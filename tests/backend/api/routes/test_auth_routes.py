@@ -441,6 +441,29 @@ def test_register_duplicate_username_is_409(
     assert res.status_code == 409
 
 
+@pytest.mark.parametrize("username", ["TAKEN", "Taken", "taken ", " taken"])
+def test_register_case_or_whitespace_variant_is_409(
+    build_app: Callable[..., FastAPI], username: str
+) -> None:
+    app = build_app(
+        auth={"registration_enabled": True, "registration_verify_email": False}
+    )
+    seed_user(username="taken", email="taken@example.com", password=GOOD_PASSWORD)
+
+    res = TestClient(app).post(
+        "/auth/register",
+        json={
+            "username": username,
+            "email": "other@example.com",
+            "password": GOOD_PASSWORD,
+        },
+    )
+
+    assert res.status_code == 409
+    with new_session() as s:
+        assert s.scalar(select(func.count()).select_from(User)) == 1
+
+
 def test_register_lowercases_the_email(build_app: Callable[..., FastAPI]) -> None:
     app = build_app(
         auth={"registration_enabled": True, "registration_verify_email": False}
@@ -474,6 +497,79 @@ def test_register_mixed_case_email_collides_with_a_lowercase_user(
     )
 
     assert res.status_code == 409
+
+
+@pytest.mark.parametrize(
+    "username",
+    ["   ", "al ice", "al\tice", "al\nice", "al\x07ice", "al\u200bice", "al@ice"],
+)
+def test_register_blank_or_invalid_username_is_422(
+    build_app: Callable[..., FastAPI], username: str
+) -> None:
+    app = build_app(
+        auth={"registration_enabled": True, "registration_verify_email": False}
+    )
+
+    res = TestClient(app).post(
+        "/auth/register",
+        json={
+            "username": username,
+            "email": "n@example.com",
+            "password": GOOD_PASSWORD,
+        },
+    )
+
+    assert res.status_code == 422
+    with new_session() as s:
+        assert s.scalar(select(func.count()).select_from(User)) == 0
+
+
+def test_register_keeps_the_typed_case_of_the_username(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    app = build_app(
+        auth={"registration_enabled": True, "registration_verify_email": False}
+    )
+
+    res = TestClient(app).post(
+        "/auth/register",
+        json={
+            "username": " Alice ",
+            "email": "a@example.com",
+            "password": GOOD_PASSWORD,
+        },
+    )
+
+    assert res.status_code == 201
+    with new_session() as s:
+        assert s.scalars(select(User.username)).all() == ["Alice"]
+
+
+def test_setup_strips_the_username(build_app: Callable[..., FastAPI]) -> None:
+    res = TestClient(build_app()).post(
+        "/auth/setup",
+        json={
+            "username": "  root  ",
+            "email": "root@example.com",
+            "password": GOOD_PASSWORD,
+        },
+    )
+
+    assert res.status_code == 201
+    assert res.json()["username"] == "root"
+
+
+def test_setup_invalid_username_is_422(build_app: Callable[..., FastAPI]) -> None:
+    res = TestClient(build_app()).post(
+        "/auth/setup",
+        json={
+            "username": "admin user",
+            "email": "root@example.com",
+            "password": GOOD_PASSWORD,
+        },
+    )
+
+    assert res.status_code == 422
 
 
 def test_setup_lowercases_the_email(build_app: Callable[..., FastAPI]) -> None:
@@ -726,6 +822,30 @@ def test_verify_token_is_single_use(
     )
 
 
+def test_register_with_verification_case_variant_is_409(
+    build_app: Callable[..., FastAPI], smtp: FakeSmtp
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+    seed_user(username="NewBie", email="other@example.com", password=GOOD_PASSWORD)
+
+    assert client.post("/auth/register", json=_SIGNUP).status_code == 409
+
+
+def test_verify_conflicts_with_a_case_variant_created_since(
+    build_app: Callable[..., FastAPI], smtp: FakeSmtp
+) -> None:
+    client = TestClient(_verifying_app(build_app))
+    client.post("/auth/register", json=_SIGNUP)
+    seed_user(username="NEWBIE", email="else@example.com", password=GOOD_PASSWORD)
+
+    res = client.post(
+        "/auth/verify", json={"token": smtp.deliver_token(), "password": GOOD_PASSWORD}
+    )
+
+    assert res.status_code == 409
+    assert res.json()["code"] == "signup_conflict"
+
+
 def test_verify_conflict_is_409(
     build_app: Callable[..., FastAPI], smtp: FakeSmtp
 ) -> None:
@@ -853,6 +973,34 @@ def test_login_by_mixed_case_email(build_app: Callable[..., FastAPI]) -> None:
 
     assert res.status_code == 200
     assert res.json()["username"] == "alice"
+
+
+def test_login_by_username_in_any_case(build_app: Callable[..., FastAPI]) -> None:
+    app = build_app()
+    seed_user(username="Alice", email="alice@example.com", password=GOOD_PASSWORD)
+    client = TestClient(app)
+
+    for identifier in ("alice", "ALICE"):
+        res = client.post(
+            "/auth/login", json={"identifier": identifier, "password": GOOD_PASSWORD}
+        )
+        assert res.status_code == 200, identifier
+        assert res.json()["username"] == "Alice"
+
+
+def test_login_strips_surrounding_whitespace(
+    build_app: Callable[..., FastAPI],
+) -> None:
+    app = build_app()
+    seed_user(username="alice", email="alice@example.com", password=GOOD_PASSWORD)
+    client = TestClient(app)
+
+    for identifier in (" alice ", " alice@example.com\t"):
+        res = client.post(
+            "/auth/login", json={"identifier": identifier, "password": GOOD_PASSWORD}
+        )
+        assert res.status_code == 200, identifier
+        assert res.json()["username"] == "alice"
 
 
 def test_login_by_email(build_app: Callable[..., FastAPI]) -> None:

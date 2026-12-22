@@ -7,6 +7,7 @@ from pypsa_app.backend.models.accounts import (
     UserRole,
     UserStatus,
     email_matches,
+    username_matches,
 )
 from pypsa_app.backend.models.agent import (
     DEFAULT_SESSION_NAME,
@@ -142,5 +143,6 @@ __all__ = [
     "email_matches",
     "stamp_matches",
     "str_enum",
+    "username_matches",
     "utcnow",
 ]
