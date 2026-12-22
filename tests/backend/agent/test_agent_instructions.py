@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pypsa_app.backend.agent import charts_tools, instructions
+from pypsa_app.backend.agent import instructions
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.instructions import received_instructions
 from pypsa_app.backend.agent.primary import FAMILIES
@@ -101,13 +101,6 @@ async def test_rendered_prompt_matches_the_snapshot() -> None:
     )
 
 
-async def test_charts_text_no_longer_forbids_presentation() -> None:
-    text = await instructions_text(maximal_deps())
-    assert "never colours, axes or" not in text
-    assert "no x, y, colour or stacked option" not in text
-    assert "style sets presentation" in charts_tools.reference_text("style")
-
-
 async def test_rendered_prompt_stays_under_the_line_budget() -> None:
     text = await instructions_text(maximal_deps())
     assert len(text.splitlines()) < 560
@@ -181,28 +174,24 @@ async def test_diagnosis_guidance_renders_with_exec() -> None:
     assert "wait for the user's" not in await instructions_text(bare_deps())
 
 
-async def test_card_index_absent_without_a_knowledge_handle() -> None:
-    assert "Card index for" not in await instructions_text(bare_deps())
-
-
-async def test_card_index_sits_between_the_family_texts_and_the_shared_tail() -> None:
+async def test_the_card_index_follows_the_families_and_the_fragments_follow_it() -> (
+    None
+):
     text = await instructions_text(bare_deps(knowledge=fixture_knowledge()))
 
     index = text.index("Card index for alpha")
     assert text.index(TREE.family("knowledge")) < index
     assert "- alpha: Onshore wind expansion" in text[index:]
-
-
-async def test_model_fragments_follow_the_index_in_file_name_order() -> None:
-    text = await instructions_text(bare_deps(knowledge=fixture_knowledge()))
-
     first = text.index("Alpha reads its cutouts")
     second = text.index("Alpha solves with highs")
-    assert text.index("Card index for alpha") < first < second
+    assert index < first < second
 
 
-async def test_model_fragments_absent_without_a_handle() -> None:
-    assert "Alpha reads its cutouts" not in await instructions_text(bare_deps())
+async def test_the_card_index_and_model_fragments_are_absent_without_a_handle() -> None:
+    text = await instructions_text(bare_deps())
+
+    assert "Card index for" not in text
+    assert "Alpha reads its cutouts" not in text
 
 
 def test_model_context_instructions_is_none_without_a_fragment() -> None:

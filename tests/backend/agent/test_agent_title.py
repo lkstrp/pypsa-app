@@ -41,24 +41,29 @@ def _model_config() -> ModelConfig:
     return ModelConfig(model="test-model", api_key="k", base_url="http://unused")
 
 
-def test_strips_straight_quotes_and_trailing_period() -> None:
-    assert clean_title('"Storage Capacity Comparison."') == (
-        "Storage Capacity Comparison"
-    )
-
-
-def test_strips_curly_quotes_and_trailing_ellipsis() -> None:
-    assert clean_title("“Grid Expansion Options…”") == "Grid Expansion Options"
-
-
-def test_keeps_only_the_first_line() -> None:
-    assert clean_title("Storage Duration Study\nfollowed by more text") == (
-        "Storage Duration Study"
-    )
-
-
-def test_whitespace_only_output_returns_the_empty_string() -> None:
-    assert clean_title("   \n\t  ") == ""
+@pytest.mark.parametrize(
+    ("raw", "cleaned"),
+    [
+        pytest.param(
+            '"Storage Capacity Comparison."',
+            "Storage Capacity Comparison",
+            id="straight-quotes-and-period",
+        ),
+        pytest.param(
+            "\u201cGrid Expansion Options\u2026\u201d",
+            "Grid Expansion Options",
+            id="curly-quotes-and-ellipsis",
+        ),
+        pytest.param(
+            "Storage Duration Study\nfollowed by more text",
+            "Storage Duration Study",
+            id="first-line-only",
+        ),
+        pytest.param("   \n\t  ", "", id="whitespace-only"),
+    ],
+)
+def test_clean_title_normalizes_the_model_output(raw: str, cleaned: str) -> None:
+    assert clean_title(raw) == cleaned
 
 
 async def test_generate_title_cleans_the_model_output(
@@ -109,31 +114,26 @@ async def test_generate_title_project_kind_uses_the_project_agent(
     assert title == "Storage Study"
 
 
-async def test_generate_title_rejects_an_echoed_reply(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "reply",
+    [
+        pytest.param(
+            "I appreciate the ask, but I don't have the ability to write and run "
+            "arbitrary Python scripts:",
+            id="echoed-reply",
+        ),
+        # A short opening line must not survive clean_title's first-line cut.
+        pytest.param(
+            "Sure, I can help.\nHere's a Python script that prints a greeting.",
+            id="multi-line-reply",
+        ),
+    ],
+)
+async def test_generate_title_rejects_a_reply_that_answers_the_exchange(
+    monkeypatch: pytest.MonkeyPatch, reply: str
 ) -> None:
     """A model that answers the exchange instead of naming it yields the
     empty string, which both name writers skip."""
-    reply = (
-        "I appreciate the ask, but I don't have the ability to write and run "
-        "arbitrary Python scripts:"
-    )
-    request = TitleRequest(
-        model=_model_config(),
-        user_text="Can you write a short python test script and run it?",
-        assistant_text=reply,
-        kind="project",
-    )
-    patch_build_model(monkeypatch, TestModel(custom_output_text=reply))
-    assert await generate_title(request) == ""
-
-
-async def test_generate_title_rejects_a_multi_line_reply(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A multi-line echo with a short opening line is rejected before
-    clean_title can shrink it to that line."""
-    reply = "Sure, I can help.\nHere's a Python script that prints a greeting."
     request = TitleRequest(
         model=_model_config(),
         user_text="Can you write a short python test script and run it?",

@@ -52,27 +52,24 @@ def test_missing_host_is_refused() -> None:
     assert response.status_code == 400
 
 
-def test_explicit_bind_host_passes() -> None:
+@pytest.mark.parametrize(
+    ("bind", "file_host_url", "host"),
+    [
+        ("192.168.1.5", "http://192.168.1.5:8001", "192.168.1.5:8000"),
+        ("fe80::1", "http://[fe80::1]:8001", "[fe80::1]:8000"),
+    ],
+    ids=["ipv4", "ipv6-bracketed"],
+)
+def test_explicit_bind_host_passes(bind: str, file_host_url: str, host: str) -> None:
     client = TestClient(
         build(
             mode="local",
-            app={"bind_host": "192.168.1.5"},
-            store={"file_host_url": "http://192.168.1.5:8001"},
+            app={"bind_host": bind},
+            store={"file_host_url": file_host_url},
         )
     )
-    assert _status(client, "192.168.1.5:8000") == 200
+    assert _status(client, host) == 200
     assert _status(client, FOREIGN) == 400
-
-
-def test_explicit_ipv6_bind_host_passes_bracketed() -> None:
-    client = TestClient(
-        build(
-            mode="local",
-            app={"bind_host": "fe80::1"},
-            store={"file_host_url": "http://[fe80::1]:8001"},
-        )
-    )
-    assert _status(client, "[fe80::1]:8000") == 200
 
 
 @pytest.mark.parametrize("bind", ["0.0.0.0", "::"])

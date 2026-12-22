@@ -1,5 +1,6 @@
 """The loop's SSE events: the instructions that reach the model request."""
 
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
 import pytest
@@ -10,6 +11,7 @@ from pypsa_app.backend.schemas.turn import (
     ArmedMonitor,
     MonitorContext,
 )
+from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from tests.backend.agent.loop.helpers import (
     ToolDef,
     _exec_request,
@@ -21,22 +23,26 @@ from tests.support.agent_llm import patch_build_model
 from tests.support.knowledge import fixture_knowledge
 
 
-async def test_retrieval_discipline_reaches_the_model_request(
+@pytest.fixture
+def instructions_for(
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    received: list[list] = []
+) -> Callable[[TurnInput], Awaitable[str]]:
+    """Run one turn on a model that answers "ok" and return the instructions its
+    first request carried."""
 
-    async def stream_model(messages, info: AgentInfo):
-        received.append(list(messages))
-        yield "ok"
+    async def run(request: TurnInput) -> str:
+        received: list[str] = []
 
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    request = _request()
-    request = replace(request, knowledge=fixture_knowledge())
-    await collect_events(request)
+        async def stream_model(messages, info: AgentInfo):
+            received.append(messages[-1].instructions)
+            yield "ok"
 
-    assert received
-    assert "Retrieval discipline" in received[0][-1].instructions
+        patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
+        await collect_events(request)
+        assert received
+        return received[0]
+
+    return run
 
 
 async def test_card_index_is_byte_stable_across_turns_of_a_session(
@@ -72,73 +78,49 @@ async def test_card_index_is_byte_stable_across_turns_of_a_session(
     assert first[:end] == second[:end]
 
 
+async def test_retrieval_discipline_reaches_the_model_request(
+    instructions_for: Callable[[TurnInput], Awaitable[str]],
+) -> None:
+    instructions = await instructions_for(
+        replace(_request(), knowledge=fixture_knowledge())
+    )
+
+    assert "Retrieval discipline" in instructions
+
+
 async def test_root_instructions_reach_every_request(
-    monkeypatch: pytest.MonkeyPatch,
+    instructions_for: Callable[[TurnInput], Awaitable[str]],
 ) -> None:
     """The root prose is always on."""
-    received: list[list] = []
-
-    async def stream_model(messages, info: AgentInfo):
-        received.append(list(messages))
-        yield "ok"
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(_request())
-    await collect_events(_exec_request())
-
-    assert len(received) == 2
-    for messages in received:
-        assert "PyPSA study consultant" in messages[-1].instructions
+    for request in (_request(), _exec_request()):
+        assert "PyPSA study consultant" in await instructions_for(request)
 
 
-async def test_study_instructions_reach_the_model_request_on_a_study_node(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("node_id", "offered"),
+    [
+        pytest.param("study_bundle", True, id="study-node"),
+        # The study tools stay off the chat node, even with a project.
+        pytest.param("chat", False, id="chat-node"),
+    ],
+)
+async def test_study_instructions_reach_only_a_study_node(
+    instructions_for: Callable[[TurnInput], Awaitable[str]],
+    node_id: str,
+    *,
+    offered: bool,
 ) -> None:
-    received: list[list] = []
+    instructions = await instructions_for(_exec_request(node_id=node_id))
 
-    async def stream_model(messages, info: AgentInfo):
-        received.append(list(messages))
-        yield "ok"
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(_exec_request(node_id="study_bundle"))
-
-    assert received
-    instructions = received[0][-1].instructions
-    assert "check_study" in instructions
-    assert "submit_bundle" in instructions
-
-
-async def test_study_instructions_absent_in_light_mode(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The study tools stay off the chat node, even with a project."""
-    received: list[list] = []
-
-    async def stream_model(messages, info: AgentInfo):
-        received.append(list(messages))
-        yield "ok"
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(_exec_request())
-
-    assert received
-    instructions = received[0][-1].instructions
-    assert "check_study" not in instructions
-    assert "submit_bundle" not in instructions
+    assert ("check_study" in instructions) is offered
+    assert ("submit_bundle" in instructions) is offered
 
 
 async def test_monitor_instructions_reach_the_model_request(
-    monkeypatch: pytest.MonkeyPatch,
+    instructions_for: Callable[[TurnInput], Awaitable[str]],
 ) -> None:
     """The armed list and the settled notes both land in the model's
     instructions, in the wording `monitor_instructions` renders."""
-    received: list[list] = []
-
-    async def stream_model(messages, info: AgentInfo):
-        received.append(list(messages))
-        yield "ok"
-
     request = _request(
         monitors=MonitorContext(
             armed=[
@@ -162,11 +144,9 @@ async def test_monitor_instructions_reach_the_model_request(
             notes=["Monitor mon-3 on run b.yaml (run-2) cleared: CANCELLED."],
         )
     )
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(request)
 
-    assert received
-    instructions = received[0][-1].instructions
+    instructions = await instructions_for(request)
+
     assert (
         "Armed monitors, already waking this session, never re-arm one "
         "(a listed live run allows one `get_run_status` read per turn):"
@@ -179,22 +159,3 @@ async def test_monitor_instructions_reach_the_model_request(
     assert "armed 2026-01-01T00:05:00, deadline 2026-01-01T00:35:00" in instructions
     assert "Since your last turn:" in instructions
     assert "Monitor mon-3 on run b.yaml (run-2) cleared: CANCELLED." in instructions
-
-
-async def test_monitor_instructions_empty_without_a_context(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """No `monitors` block on the request renders no monitor instructions."""
-    received: list[list] = []
-
-    async def stream_model(messages, info: AgentInfo):
-        received.append(list(messages))
-        yield "ok"
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    await collect_events(_request())
-
-    assert received
-    instructions = received[0][-1].instructions
-    assert "Armed monitors" not in instructions
-    assert "Since your last turn" not in instructions

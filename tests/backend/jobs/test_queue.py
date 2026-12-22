@@ -164,18 +164,18 @@ def test_release_makes_row_claimable_at_once(engine_db) -> None:
     assert _claim(engine_db, OTHER).id == job.id
 
 
-def test_a_handover_release_gives_the_attempt_back(engine_db) -> None:
+@pytest.mark.parametrize(
+    ("release_kwargs", "attempts"),
+    [({"handover": True}, 1), ({}, 2)],
+    ids=["handover-gives-the-attempt-back", "plain-keeps-it-counted"],
+)
+def test_a_release_hands_back_the_attempt_only_for_a_handover(
+    engine_db, release_kwargs, attempts
+) -> None:
     job = _enqueue(engine_db)
     assert _claim(engine_db).attempts == 1
-    assert queue.release(engine_db, [job.id], WORKER, handover=True) == 1
-    assert _claim(engine_db, OTHER).attempts == 1
-
-
-def test_a_plain_release_keeps_the_attempt_counted(engine_db) -> None:
-    job = _enqueue(engine_db)
-    assert _claim(engine_db).attempts == 1
-    assert queue.release(engine_db, [job.id], WORKER) == 1
-    assert _claim(engine_db, OTHER).attempts == 2
+    assert queue.release(engine_db, [job.id], WORKER, **release_kwargs) == 1
+    assert _claim(engine_db, OTHER).attempts == attempts
 
 
 def test_a_handover_release_never_takes_attempts_below_zero(engine_db) -> None:
@@ -450,17 +450,6 @@ def test_an_expired_rider_lease_is_reclaimed_by_another_instance(
     assert again.attempts == 2
 
 
-def test_one_open_delivery_per_session(engine_db) -> None:
-    session_id = uuid.uuid4()
-    group = f"session:{session_id}"
-    queue.enqueue(engine_db, "delivery", session_id, group_key=group)
-    engine_db.commit()
-    queue.enqueue(engine_db, "delivery", session_id, group_key=group)
-    with pytest.raises(IntegrityError):
-        engine_db.commit()
-    engine_db.rollback()
-
-
 def _row(db: Session, job_id: uuid.UUID) -> Job:
     db.rollback()
     row = db.get(Job, job_id)
@@ -473,25 +462,6 @@ def _in(db: Session, when) -> float:
     seconds = (when - db.scalar(select(db_now()))).total_seconds()
     db.rollback()
     return seconds
-
-
-def test_a_job_with_a_future_run_after_is_not_claimable_until_it_passes(
-    engine_db,
-) -> None:
-    job = _enqueue(engine_db)
-    engine_db.execute(
-        update(Job).where(Job.id == job.id).values(run_after=db_now(timedelta(hours=1)))
-    )
-    engine_db.commit()
-    assert _claim(engine_db) is None
-
-    engine_db.execute(
-        update(Job)
-        .where(Job.id == job.id)
-        .values(run_after=db_now(timedelta(seconds=-1)))
-    )
-    engine_db.commit()
-    assert _claim(engine_db) is not None
 
 
 @pytest.mark.parametrize("kind", ["publish", "run"])

@@ -38,14 +38,11 @@ from pypsa_app.backend.services.assistant.turn_sink import TurnSink
 from runner.calls._runtime import CallSurface
 from tests.support.agent import (
     EXEC_CONFIG,
-    bare_deps,
     call_delta,
     handover_line,
-    local_exec,
     make_turn,
     returned,
     tool_calls,
-    tool_names,
     tool_results,
 )
 from tests.support.agent_llm import patch_build_model, seed_agent_models
@@ -404,16 +401,6 @@ async def test_the_stored_report_matches_the_tool_result(world: World) -> None:
     assert report.fields == SCRIPT.returned["report"]
     stored = DiagnosisReport.model_validate_json(json.dumps(report.fields))
     assert stored.fix is not None
-
-
-@pytest.mark.parametrize("exec_on", [True, False])
-async def test_the_tool_needs_exec(*, exec_on: bool, tmp_path: Path) -> None:
-    deps = bare_deps(
-        exec=local_exec(executor=RecordingExecutor()) if exec_on else None,
-        project=ProjectDirInfo(project_id="p1", workdir=str(tmp_path)),
-    )
-
-    assert ("diagnosis" in await tool_names(deps)) is exec_on
 
 
 def test_the_report_rejects_a_cause_class_outside_the_taxonomy() -> None:

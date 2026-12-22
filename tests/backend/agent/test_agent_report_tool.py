@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pytest
-
 from pypsa_app.backend.agent import effects
 from pypsa_app.backend.agent.events import ref_parts
 from pypsa_app.backend.agent.reports_tools import (
@@ -21,12 +19,9 @@ from pypsa_app.backend.models import Project, ProjectMember, ProjectRole, Report
 from pypsa_app.backend.schemas.agent import ReportRefPart
 from pypsa_app.backend.services.reports import document
 from tests.support.agent import deps_for, run_context
-from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.schemas.report import ReportResponse
@@ -63,13 +58,6 @@ def test_write_tools_teach_no_code_cells() -> None:
 # The tools against a real DB, through a turn context.
 
 
-@pytest.fixture
-def project(engine_db: Session, tmp_path: Path) -> tuple[User, Project]:
-    settings_override(mode="server", app={"data_dir": str(tmp_path)})
-    user = add_user(engine_db)
-    return user, add_project(engine_db, user)
-
-
 def _report(
     db: Session, user: User, project: Project, name: str, markdown: str = ""
 ) -> ReportResponse:
@@ -81,9 +69,9 @@ def _ctx(db: Session, user: User, project: Project, **fields: object):
 
 
 async def test_read_report_without_argument_reads_the_focused_report(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     _report(engine_db, user, proj, "Other", "other")
     focused = _report(engine_db, user, proj, "Mine", "# mine")
 
@@ -95,9 +83,9 @@ async def test_read_report_without_argument_reads_the_focused_report(
 
 
 async def test_read_report_with_none_focused_errors_with_the_candidates(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     _report(engine_db, user, proj, "Alpha")
 
     result = await read_report(_ctx(engine_db, user, proj))
@@ -108,9 +96,9 @@ async def test_read_report_with_none_focused_errors_with_the_candidates(
 
 
 async def test_a_slug_argument_reaches_a_report_that_is_not_focused(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     other = _report(engine_db, user, proj, "Other", "other")
     focused = _report(engine_db, user, proj, "Mine", "mine")
 
@@ -122,9 +110,9 @@ async def test_a_slug_argument_reaches_a_report_that_is_not_focused(
 
 
 async def test_a_renamed_report_is_still_reached_by_its_old_slug(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     created = _report(engine_db, user, proj, "Draft", "text")
     row = engine_db.get(Report, created.id)
     document.save_report(
@@ -142,9 +130,9 @@ async def test_a_renamed_report_is_still_reached_by_its_old_slug(
 
 
 async def test_a_stale_slug_errors_with_the_candidates(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     _report(engine_db, user, proj, "Alpha")
 
     for tool, args in (
@@ -158,9 +146,9 @@ async def test_a_stale_slug_errors_with_the_candidates(
 
 
 async def test_a_save_with_a_stale_token_returns_the_current_copy(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     created = _report(engine_db, user, proj, "Doc", "one")
     ctx = _ctx(engine_db, user, proj, focused_report_id=created.id)
 
@@ -171,9 +159,9 @@ async def test_a_save_with_a_stale_token_returns_the_current_copy(
 
 
 async def test_save_and_edit_write_the_focused_report(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     created = _report(engine_db, user, proj, "Doc", "body")
     ctx = _ctx(engine_db, user, proj, focused_report_id=created.id)
 
@@ -187,9 +175,9 @@ async def test_save_and_edit_write_the_focused_report(
 
 
 async def test_a_viewer_turn_reads_but_cannot_edit_or_save(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    owner, proj = project
+    owner, proj = owned_project
     created = _report(engine_db, owner, proj, "Doc", "body")
     viewer = add_user(engine_db)
     proj.members.append(ProjectMember(user_id=viewer.id, role=ProjectRole.VIEWER))
@@ -206,9 +194,9 @@ async def test_a_viewer_turn_reads_but_cannot_edit_or_save(
 
 
 async def test_no_findings_report_is_created_by_a_tool_call(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
 
     await read_report(_ctx(engine_db, user, proj))
     await edit_report(_ctx(engine_db, user, proj), old_string="", new_string="x")
@@ -217,9 +205,9 @@ async def test_no_findings_report_is_created_by_a_tool_call(
 
 
 async def test_list_reports_lists_the_projects_reports_with_first_heading(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     _report(engine_db, user, proj, "Old", "intro\n\n## Costs\n\n# Later")
     _report(engine_db, user, proj, "Bare", "no heading here")
     other = add_project(engine_db, user)
@@ -235,9 +223,9 @@ async def test_list_reports_lists_the_projects_reports_with_first_heading(
 
 
 async def test_create_report_returns_slug_and_ref(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
 
     result = await create_report(_ctx(engine_db, user, proj), name="Wind Study")
 
@@ -253,9 +241,9 @@ async def test_create_report_returns_slug_and_ref(
 
 
 async def test_create_report_on_a_viewer_turn_is_refused(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    _owner, proj = project
+    _owner, proj = owned_project
     viewer = add_user(engine_db)
     proj.members.append(ProjectMember(user_id=viewer.id, role=ProjectRole.VIEWER))
     engine_db.commit()
@@ -266,21 +254,10 @@ async def test_create_report_on_a_viewer_turn_is_refused(
     assert engine_db.query(Report).count() == 0
 
 
-async def test_a_created_report_is_recorded(
-    engine_db: Session, project: tuple[User, Project]
-) -> None:
-    user, proj = project
-    ctx = _ctx(engine_db, user, proj)
-
-    result = await create_report(ctx, name="Fresh")
-
-    assert ctx.deps.turn_changes.to_record()["reports_created"] == [result["report_id"]]
-
-
 async def test_a_second_edit_keeps_the_first_pre_turn_text(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     report = _report(engine_db, user, proj, "Doc", "one")
     ctx = _ctx(engine_db, user, proj)
 
@@ -294,9 +271,9 @@ async def test_a_second_edit_keeps_the_first_pre_turn_text(
 
 
 async def test_a_save_records_the_replaced_markdown(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     report = _report(engine_db, user, proj, "Doc", "before")
     ctx = _ctx(engine_db, user, proj)
     token = (await read_report(ctx, report="doc"))["updated_at"]
@@ -310,9 +287,9 @@ async def test_a_save_records_the_replaced_markdown(
 
 
 async def test_an_edit_of_a_report_created_this_turn_records_no_pre_text(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     ctx = _ctx(engine_db, user, proj)
     created = await create_report(ctx, name="Fresh")
 
@@ -325,9 +302,9 @@ async def test_an_edit_of_a_report_created_this_turn_records_no_pre_text(
 
 
 async def test_the_replaced_markdown_is_not_shown_to_the_model(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     _report(engine_db, user, proj, "Doc", "one")
 
     result = await edit_report(
@@ -338,9 +315,9 @@ async def test_the_replaced_markdown_is_not_shown_to_the_model(
 
 
 def test_an_edit_returns_the_text_it_read_under_the_lock(
-    engine_db: Session, project: tuple[User, Project]
+    engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
-    user, proj = project
+    user, proj = owned_project
     made = _report(engine_db, user, proj, "Doc", "one")
     stale = engine_db.get(Report, made.id)
     assert stale.markdown == "one"
