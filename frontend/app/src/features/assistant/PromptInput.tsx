@@ -1,6 +1,6 @@
 import { ArrowUp } from "lucide-react"
-import { useEffect, useImperativeHandle, useRef } from "react"
-import type { FormEvent, KeyboardEvent, ReactNode, Ref } from "react"
+import { useEffect, useRef } from "react"
+import type { FormEvent, KeyboardEvent, ReactNode } from "react"
 import { IconButton } from "@/components/icon-button"
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group"
 import type { OutgoingMessage } from "@/lib/api/queries"
@@ -16,12 +16,8 @@ interface PromptInputProps {
   placeholder?: string
   className?: string
   autoFocus?: boolean
-  /** Lets Send fire on empty text, for a turn that carries no words of its own. */
-  allowEmpty?: boolean
   /** A muted 12px line centred under the composer. */
   hint?: ReactNode
-  /** The textarea, for a caller that moves focus into the composer. */
-  inputRef?: Ref<HTMLTextAreaElement>
 }
 
 /**
@@ -37,15 +33,12 @@ function PromptInput({
   placeholder = "Ask anything…",
   className,
   autoFocus,
-  allowEmpty = false,
   hint,
-  inputRef,
 }: PromptInputProps) {
   const streaming = status === "streaming"
-  const canSubmit = !disabled && !streaming && (value.trim().length > 0 || allowEmpty)
+  const canSubmit = !disabled && !streaming && value.trim().length > 0
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  useImperativeHandle(inputRef, () => textareaRef.current!, [])
   const wasDisabled = useRef(false)
   useEffect(() => {
     // The browser drops focus from a textarea that goes disabled (a send's

@@ -48,7 +48,6 @@ beforeEach(() => {
   stub.route("/api/v1/runs/live1/jobs", { jobs: [], rules: [] })
   stub.route("/api/v1/projects/A/contents", EMPTY_CONTENTS)
   stub.route("/api/v1/projects/A/networks", { data: [] })
-  stub.route("/api/v1/agent/topics", [])
 })
 
 const report = (id: string) => ({
@@ -122,6 +121,13 @@ describe("HomeSurface", () => {
     stub.route("/api/v1/projects/A/contents", { detail: "boom" }, 500)
     render()
     expect(await screen.findByRole("heading", { name: "Needs you" })).toBeInTheDocument()
+  })
+
+  it("ends with the starters and has no topic section", async () => {
+    render()
+    expect(await screen.findByRole("group", { name: "Starters" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "Needs you" })).toBeInTheDocument()
+    expect(screen.queryByRole("heading", { name: "Ask the assistant" })).not.toBeInTheDocument()
   })
 
   it("runs the starters", async () => {

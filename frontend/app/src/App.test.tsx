@@ -76,7 +76,6 @@ const setup = (path: string, extra?: (http: FetchStub) => void, client?: QueryCl
   http.route("/api/v1/reports/", [])
   http.route("/api/v1/maps/", [])
   http.route("/api/v1/agent/sessions/", [])
-  http.route("/api/v1/agent/topics", [])
   http.route("/api/v1/runs/", { data: [], meta: LIST_META })
   http.route("/api/v1/models/", { default_model: "alpha", models: [] })
   http.route("/api/v1/projects/p1/networks", { data: [] })
@@ -769,10 +768,6 @@ describe("AppRoutes run page", () => {
 })
 
 describe("AppRoutes new project", () => {
-  const TOPICS = [
-    { id: "alpha", title: "Alpha topic", question: "What is alpha?" },
-    { id: "beta", title: "Beta topic", question: "What is beta?" },
-  ]
   const SESSION = {
     id: "s9",
     name: "New session",
@@ -786,11 +781,10 @@ describe("AppRoutes new project", () => {
   const posts = () => http.requests.filter((r) => r.method === "POST")
   const postTo = (path: string) => posts().filter((r) => r.path === path)
 
-  /** A ready agent, topics, and the three creates a first send makes. */
+  /** A ready agent and the three creates a first send makes. */
   const newProject = (path = "/projects/new", agent: "ready" | "unconfigured" = "ready") =>
     setup(path, (h) => {
       h.route("/api/v1/version/", { ...VERSION, agent })
-      h.route("/api/v1/agent/topics", TOPICS)
       h.route(
         "/api/v1/agent/sessions/",
         (r: { method: string }) => (r.method === "POST" ? SESSION : [SESSION]),
@@ -847,7 +841,7 @@ describe("AppRoutes new project", () => {
       }),
     ).toBeInTheDocument()
     expect(await screen.findByPlaceholderText(/describe a question/i)).toHaveFocus()
-    expect(await screen.findByRole("group", { name: "Study topics" })).toBeInTheDocument()
+    expect(screen.queryByRole("group", { name: "Study topics" })).not.toBeInTheDocument()
     await waitFor(() => expect(document.title).toBe("New project · PyPSA App"))
     expect(location()).toBe("/projects/new")
     expect(posts()).toEqual([])
@@ -860,9 +854,10 @@ describe("AppRoutes new project", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send" }))
 
     // Home never shows across the hand-over, from the first render of /projects/p9 on.
+    const starters = () => screen.queryByRole("heading", { name: "Starters" })
     const homeSeen = vi.fn()
     const watcher = new MutationObserver(() => {
-      if (location() === "/projects/p9" && screen.queryByText(/ask the assistant/i)) homeSeen()
+      if (location() === "/projects/p9" && starters()) homeSeen()
     })
     watcher.observe(document.body, { childList: true, subtree: true })
     await waitFor(() => expect(location()).toBe("/projects/p9"))
@@ -880,33 +875,7 @@ describe("AppRoutes new project", () => {
     expect(await screen.findByText("Hello")).toBeInTheDocument()
     watcher.disconnect()
     expect(homeSeen).not.toHaveBeenCalled()
-    expect(screen.queryByText(/ask the assistant/i)).toBeNull()
-  })
-
-  it("sends a picked tile's topic with no text", async () => {
-    newProject()
-    await userEvent.click(await screen.findByRole("button", { name: "Alpha topic" }))
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-
-    await waitFor(() => expect(location()).toBe("/projects/p9"))
-    expect(postTo("/api/v1/agent/sessions/").map((r) => r.body)).toEqual([
-      { project_id: "p9", topic: "alpha" },
-    ])
-    expect(postTo("/api/v1/agent/sessions/s9/messages").map((r) => r.body)).toMatchObject([
-      { content: "" },
-    ])
-  })
-
-  it("sends no topic when the picked tile is picked again", async () => {
-    newProject()
-    const alpha = await screen.findByRole("button", { name: "Alpha topic" })
-    await userEvent.click(alpha)
-    await userEvent.click(alpha)
-    await userEvent.type(screen.getByPlaceholderText(/describe a question/i), "Hello")
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-
-    await waitFor(() => expect(location()).toBe("/projects/p9"))
-    expect(postTo("/api/v1/agent/sessions/").map((r) => r.body)).toEqual([{ project_id: "p9" }])
+    expect(starters()).toBeNull()
   })
 
   it("disables the composer and shows the setup hint with the agent unconfigured", async () => {

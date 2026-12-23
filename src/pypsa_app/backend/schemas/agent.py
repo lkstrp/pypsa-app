@@ -393,7 +393,6 @@ class AgentSessionCreate(BaseModel):
     # Node id to catalogue id. Empty runs every node on its tier's model.
     model_overrides: dict[str, str] = Field(default_factory=dict)
     project_id: UUID
-    topic: str | None = Field(default=None, max_length=100)
 
 
 class AgentSessionUpdate(BaseModel):
@@ -584,14 +583,6 @@ class AgentCancelResponse(BaseModel):
 class ActiveVersionRequest(BaseModel):
     # 1-based position among the last reply's completed versions, oldest first.
     index: int = Field(ge=1)
-
-
-class TopicTile(BaseModel):
-    """One study topic offered on the new-chat hero."""
-
-    id: str
-    title: str
-    question: str
 
 
 class ChatChartRef(BaseModel):

@@ -40,7 +40,7 @@ _RENDER_CALL = re.compile(r"""TREE\.render\(\s*["']([\w-]+)["']""")
 
 
 def maximal_deps(**fields: object) -> TurnDeps:
-    """Every family on, a study open from a topic tile, every per-turn block present."""
+    """Every family on, a study the user asked for, every per-turn block present."""
     config = {
         "project": ProjectDirInfo(
             project_id=PROJECT_ID,
@@ -50,7 +50,7 @@ def maximal_deps(**fields: object) -> TurnDeps:
             specs_block=(
                 "- question (text, due scoping): settled: 2030 heat\n"
                 "- topic_card (text, required before bundle): settled: heat-pumps -- "
-                "The user picked the Heat pumps topic on the new-chat screen."
+                "The user asked what heat pumps do to the power system."
             ),
         ),
         "exec": local_exec(),

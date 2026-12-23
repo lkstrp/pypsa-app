@@ -64,7 +64,6 @@ beforeEach(() => {
     frame: { ...DEFAULT_FRAME },
   })
   http = stubFetch()
-  http.route("/api/v1/agent/topics", [])
   ScriptedEventSource.reset()
   vi.stubGlobal("EventSource", ScriptedEventSource)
 })

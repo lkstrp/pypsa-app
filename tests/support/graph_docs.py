@@ -7,6 +7,7 @@ does. `tolerate_started_documents` then lets the creation paths find it there.
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import TYPE_CHECKING
 
@@ -14,13 +15,13 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
-from contextgraph import Engine, InMemoryStore
+from contextgraph import Engine, InMemoryStore, SessionState
 from pypsa_app.backend.models import AgentSession
 from pypsa_app.backend.services.assistant import fork, graph
 from pypsa_app.backend.services.assistant import session as session_service
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator
 
     from sqlalchemy.orm import UOWTransaction
 
@@ -40,25 +41,64 @@ def _start_documents(
             row.graph_state = state.model_dump(mode="json")
 
 
+def store_study_document(db: Session, session_id: uuid.UUID, topic: str) -> None:
+    """Give the session the document that a topic-button start used to store.
+
+    The state is written directly, since the engine refuses to start on `study_scope`.
+    """
+    state = SessionState.model_validate_json(
+        json.dumps(
+            {
+                "session_id": str(session_id),
+                "branches": {
+                    "main": {
+                        "id": "main",
+                        "parent_id": None,
+                        "spawning_step_id": None,
+                        "holder_id": None,
+                        "blocking": True,
+                        "step_ids": ["s1"],
+                        "report": None,
+                    }
+                },
+                "steps": {
+                    "s1": {
+                        "id": "s1",
+                        "branch_id": "main",
+                        "node_id": "study_scope",
+                        "status": "active",
+                        "wait": None,
+                        "received": {
+                            "via": "start",
+                            "fields": {"topic": topic, "settled": None, "watches": []},
+                            "note": None,
+                        },
+                        "events": [],
+                        "reports": [],
+                        "values": {},
+                    }
+                },
+                "step_counter": 1,
+            }
+        )
+    )
+    row = db.get(AgentSession, session_id)
+    assert row is not None
+    row.graph_state = state.model_dump(mode="json")
+    db.commit()
+
+
 @pytest.fixture(autouse=True)
 def tolerate_started_documents(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the creation paths accept the document the flush hook already started."""
     start = graph.start_document
 
-    def start_unless_started(
-        db: Session,
-        session_id: uuid.UUID,
-        entry: str = graph.CHAT,
-        fields: Mapping[str, object] | None = None,
-    ) -> str:
+    def start_unless_started(db: Session, session_id: uuid.UUID) -> str:
         hooked = event.contains(Session, "before_flush", _start_documents)
         row = db.get(AgentSession, session_id) if hooked else None
         if row is not None and row.graph_state is not None:
-            if entry == graph.CHAT:
-                return graph.current_step(db, session_id)
-            row.graph_state = None
-            db.flush()
-        return start(db, session_id, entry, fields)
+            return graph.current_step(db, session_id)
+        return start(db, session_id)
 
     fork_document = graph.fork_document
 

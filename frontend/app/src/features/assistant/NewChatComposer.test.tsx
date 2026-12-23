@@ -2,7 +2,7 @@
  * The no-session composer creates the session on the first send and hands the
  * project id back to the parent.
  */
-import { act, screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useEffect, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -121,7 +121,6 @@ beforeEach(() => {
   modelManagement = null
   agent = "ready"
   routeCreate()
-  http.route("/api/v1/agent/topics", [])
   http.route("/api/v1/agent/sessions/s9/messages", { message_id: "m9" }, 200)
   http.route("/api/v1/projects/", { ...PROJECT_FIXTURE, id: NEW_PROJECT }, 200)
   useActiveSessions.setState({ activeSessions: {} })
@@ -132,16 +131,11 @@ afterEach(() => {
 })
 
 describe("NewChatComposer", () => {
-  it("renders a one-line prompt, no hero heading, no topic tiles and no autofocus", async () => {
-    // A topic to show, so the tiles' absence means the composer dropped them.
-    http.route("/api/v1/agent/topics", [
-      { id: "alpha", title: "Alpha topic", question: "What is alpha?" },
-    ])
+  it("renders a one-line prompt, no hero heading and no autofocus", async () => {
     await renderComposer({ projectId: PROJECT, onStarted: vi.fn() })
 
     expect(screen.getByText("What should we look at?")).toBeTruthy()
     expect(screen.queryByRole("heading")).toBeNull()
-    expect(screen.queryByRole("group", { name: "Study topics" })).toBeNull()
     expect(screen.getByPlaceholderText(/ask/i)).toBeTruthy()
     expect(screen.getByPlaceholderText(/ask/i)).not.toHaveFocus()
 
@@ -426,100 +420,39 @@ describe("NewChatComposer with no project yet", () => {
 })
 
 describe("NewChatComposer hero", () => {
-  const TOPICS = [
-    { id: "alpha", title: "Alpha topic", question: "What is alpha?" },
-    { id: "beta", title: "Beta topic", question: "What is beta?" },
-  ]
-  beforeEach(() => http.route("/api/v1/agent/topics", TOPICS))
-
-  it("shows the heading, a focused composer and the topic tiles", async () => {
+  it("shows the heading and a focused composer, and no study topics", async () => {
     await renderComposer({ hero: true, onStarted: vi.fn() })
 
     expect(screen.getByRole("heading", { name: "What do you want to model?" })).toBeTruthy()
     expect(screen.getByPlaceholderText(/describe a question/i)).toHaveFocus()
-    expect(await screen.findByRole("button", { name: "Alpha topic" })).toBeTruthy()
+    expect(screen.queryByRole("group", { name: "Study topics" })).toBeNull()
     expect(screen.queryByText("What should we look at?")).toBeNull()
     expect(screen.queryByTestId("assistant-header")).toBeNull()
   })
 
-  it("shows one chip per topic and the footer under them", async () => {
-    const many = Array.from({ length: 14 }, (_, n) => ({
-      id: `t${n}`,
-      title: `Topic ${n}`,
-      question: `Question ${n}?`,
-    }))
-    http.route("/api/v1/agent/topics", many)
-    await renderComposer({ hero: true, footer: <p>the footer</p> })
+  it("keeps Send disabled until the box holds more than spaces", async () => {
+    await renderComposer({ hero: true, onStarted: vi.fn() })
 
-    const group = await screen.findByRole("group", { name: "Study topics" })
-    await waitFor(() => expect(within(group).getAllByRole("button")).toHaveLength(14))
+    const box = screen.getByPlaceholderText(/describe a question/i)
+    const send = screen.getByRole("button", { name: "Send" })
+    expect(send).toBeDisabled()
+    await userEvent.type(box, "   {Enter}")
+    expect(send).toBeDisabled()
+    expect(projectCreates()).toHaveLength(0)
+    await userEvent.type(box, "Hello")
+    expect(send).toBeEnabled()
+  })
+
+  it("shows the footer", async () => {
+    await renderComposer({ hero: true, footer: <p>the footer</p> })
     expect(screen.getByText("the footer")).toBeTruthy()
   })
 
-  it("holds a picked tile, focuses the composer and sends the topic with no text", async () => {
-    const onStarted = vi.fn()
-    await renderComposer({ hero: true, onStarted })
-
-    const send = screen.getByRole("button", { name: "Send" })
-    expect(send).toBeDisabled()
-    const alpha = await screen.findByRole("button", { name: "Alpha topic" })
-    screen.getByPlaceholderText(/describe a question/i).blur()
-    await userEvent.click(alpha)
-    expect(alpha).toHaveAttribute("aria-pressed", "true")
-    expect(screen.getByPlaceholderText(/describe a question/i)).toHaveFocus()
-    expect(send).toBeEnabled()
-    await userEvent.click(send)
-
-    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(NEW_PROJECT))
-    expect(creates().map((r) => r.body)).toEqual([{ project_id: NEW_PROJECT, topic: "alpha" }])
-    expect(posts().map((r) => r.body)).toMatchObject([{ content: "" }])
-  })
-
-  it("sends no topic once the picked tile is picked again", async () => {
-    const onStarted = vi.fn()
-    await renderComposer({ hero: true, onStarted })
-
-    const alpha = await screen.findByRole("button", { name: "Alpha topic" })
-    await userEvent.click(alpha)
-    await userEvent.click(alpha)
-    expect(alpha).toHaveAttribute("aria-pressed", "false")
-    await userEvent.type(screen.getByPlaceholderText(/describe a question/i), "Hello")
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-
-    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(NEW_PROJECT))
-    expect(creates().map((r) => r.body)).toEqual([{ project_id: NEW_PROJECT }])
-  })
-
-  it("drops a picked tile once the tiles are hidden", async () => {
-    const onStarted = vi.fn()
-    function Toggle() {
-      const [hero, setHero] = useState(true)
-      return (
-        <>
-          <button onClick={() => setHero(false)}>leave the hero</button>
-          <NewChatComposer hero={hero} onStarted={onStarted} />
-        </>
-      )
-    }
-    await mountComposer({}, <Toggle />)
-
-    await userEvent.click(await screen.findByRole("button", { name: "Alpha topic" }))
-    await userEvent.click(screen.getByRole("button", { name: "leave the hero" }))
-    expect(screen.queryByRole("button", { name: "Alpha topic" })).toBeNull()
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled()
-    await userEvent.type(screen.getByPlaceholderText(/ask/i), "Hello")
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-
-    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(NEW_PROJECT))
-    expect(creates().map((r) => r.body)).toEqual([{ project_id: NEW_PROJECT }])
-  })
-
-  it("disables the composer and the tiles with no working model", async () => {
+  it("disables the composer with no working model", async () => {
     agent = "unconfigured"
     await renderComposer({ hero: true, onStarted: vi.fn() })
 
     expect(screen.getByPlaceholderText("No working model yet")).toBeDisabled()
     expect(screen.getByText("Ask an admin to enable a model")).toBeTruthy()
-    expect(await screen.findByRole("button", { name: "Alpha topic" })).toBeDisabled()
   })
 })

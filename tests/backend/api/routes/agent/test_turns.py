@@ -37,8 +37,7 @@ from tests.backend.api.routes.agent.helpers import (
     _session_row,
 )
 from tests.support.agent import capture_opened_turns
-from tests.support.knowledge import FIXTURE_TREE
-from tests.support.settings import settings_override
+from tests.support.graph_docs import store_study_document
 from tests.support.users import add_member, add_user, authenticate_as
 
 
@@ -311,22 +310,18 @@ def test_the_first_message_titles_the_session_and_a_second_keeps_it(
 def test_untitled_session_is_not_retitled_by_a_later_message(
     agent_client, stub_turn, db: Session
 ) -> None:
-    """A blank topic opener leaves the default name, no later message fills it."""
-    settings_override(
-        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
-    )
+    """A stored blank opener left the default name, no later message fills it."""
     project = _add_project(db, _caller(db))
-    created = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/",
-        json={"project_id": str(project.id), "topic": "alpha"},
+    session_id = _default_session(agent_client, str(project.id))
+    store_study_document(db, uuid.UUID(session_id), "alpha")
+    db.add(
+        AgentMessage(
+            session_id=uuid.UUID(session_id),
+            role="user",
+            parts={"version": 1, "parts": []},
+            status="complete",
+        )
     )
-    assert created.status_code == 201
-    session_id = created.json()["id"]
-    assert _post(agent_client, session_id, "   ").status_code == 200
-    assert _name(agent_client, session_id) == "New session"
-
-    for message in db.scalars(select(AgentMessage)):
-        message.status = "complete"
     db.commit()
 
     _post(agent_client, session_id, "what is the peak load?")

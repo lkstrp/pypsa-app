@@ -6,5 +6,3 @@ export {
   useActiveSessions,
   useProjectSessions,
 } from "./sessions"
-export { TopicTiles } from "./TopicTiles"
-export { useStartChat } from "./start-chat"

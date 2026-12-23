@@ -36,6 +36,8 @@ def text_of(message: AgentMessage) -> str:
     )
 
 
+# Sessions once started from a topic button hold a blank first message, and
+# regenerating or forking one still needs a prompt for it.
 BLANK_TOPIC_PROMPT = "I picked a topic on the new-chat screen. Start the study on it."
 
 

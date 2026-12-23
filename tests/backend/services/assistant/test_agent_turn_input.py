@@ -26,18 +26,18 @@ from pypsa_app.backend.models import (
     utcnow,
 )
 from pypsa_app.backend.services import runtime_settings
-from pypsa_app.backend.services.assistant.graph import STUDY_ENTRY, start_document
 from pypsa_app.backend.services.assistant.monitors import arm_monitor
 from pypsa_app.backend.services.assistant.turn_input import (
     TurnInput,
     build_turn_input,
 )
-from pypsa_app.backend.services.study.topics import topic_tiles
+from pypsa_app.backend.services.study.topics import topic_ids
 from pypsa_app.backend.settings import API_V1_PREFIX
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workflows.selection import default_workflow_url
 from tests.support.agent import networks_payload, seed_turn
 from tests.support.agent_llm import seed_agent_models
+from tests.support.graph_docs import store_study_document
 from tests.support.knowledge import (
     FIXTURE_TREE,
     fixture_knowledge,
@@ -221,11 +221,7 @@ def test_build_turn_input_lists_the_keys_on_a_study_step_before_the_row_opens(
     """A study's first turn runs before any write opens its row."""
     _ready_model(db)
     message = seed_turn(db, workflow_url="https://github.com/PyPSA/pypsa-eur")
-    message.session.graph_state = None
-    db.flush()
-    topic = topic_tiles()[0].id
-    start_document(db, message.session_id, STUDY_ENTRY, {"topic": topic})
-    db.commit()
+    store_study_document(db, message.session_id, min(topic_ids()))
 
     turn = _build(db, message)
 

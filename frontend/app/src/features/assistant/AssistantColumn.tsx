@@ -65,7 +65,7 @@ export default function AssistantColumn({
   startFooter,
 }: {
   projectId?: string
-  /** Shown under the blank state's topic chips. */
+  /** Shown under the blank state's composer. */
   startFooter?: ReactNode
 }) {
   return projectId ? (

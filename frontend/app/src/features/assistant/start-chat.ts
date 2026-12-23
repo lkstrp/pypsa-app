@@ -22,10 +22,7 @@ export function useStartChat(projectId?: string) {
   const qc = useQueryClient()
   const setActiveSession = useActiveSessions((s) => s.setActiveSession)
 
-  const start = async (
-    message: Omit<OutgoingMessage, "context">,
-    topic: string | null,
-  ): Promise<string | undefined> => {
+  const start = async (message: Omit<OutgoingMessage, "context">): Promise<string | undefined> => {
     setSending(true)
     let resolvedProjectId = projectId ?? createdProjectId.current ?? undefined
     try {
@@ -34,7 +31,7 @@ export function useStartChat(projectId?: string) {
         createdProjectId.current = resolvedProjectId
         seedEmptyProject(qc, resolvedProjectId)
       }
-      const session = await createAgentSession(qc, resolvedProjectId, topic)
+      const session = await createAgentSession(qc, resolvedProjectId)
       // A failed send, such as a 409, still leaves the session watched.
       watchSession(session.id)
       let sent: { messageId: string; content: string } | undefined
@@ -58,7 +55,7 @@ export function useStartChat(projectId?: string) {
       if (resolvedProjectId) showApiError(error)
       return undefined
     } finally {
-      // Project Home stays mounted after a start, so its tiles must come back.
+      // The composer stays mounted after a failed create and must take a retry.
       setSending(false)
     }
   }

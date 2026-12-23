@@ -37,7 +37,11 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.session_events import TextDeltaFrame
 from pypsa_app.backend.services.assistant import monitors as monitors_module
-from pypsa_app.backend.services.assistant.graph import chat_engine, current_step
+from pypsa_app.backend.services.assistant.graph import (
+    chat_engine,
+    current_node,
+    current_step,
+)
 from pypsa_app.backend.services.assistant.session_log import publish
 from pypsa_app.backend.services.assistant.session_view import message_frame
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
@@ -58,6 +62,7 @@ from tests.backend.api.routes.agent.helpers import (
 )
 from tests.support.agent import instructions_text, networks_payload
 from tests.support.agent_llm import seed_agent_models
+from tests.support.graph_docs import store_study_document
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import settings_override
 from tests.support.side_rows import add_side_row, spawn_open
@@ -1020,120 +1025,85 @@ def test_an_invalid_stage_is_rejected(
     assert r.status_code == 422
 
 
-def _post_with_topic(agent_client, project: Project, topic: str | None):
-    body = {"name": "chat", "project_id": str(project.id)}
-    if topic is not None:
-        body["topic"] = topic
-    return agent_client.post(f"{AGENT_PREFIX}/sessions/", json=body)
-
-
-def test_a_session_created_with_a_topic_starts_on_study_scope_with_no_study_row(
-    agent_client, db: Session
-) -> None:
+def _add_button_session(agent_client, db: Session) -> str:
+    """Add a message-less session in the stored shape of a topic-button start."""
     settings_override(
         app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
     )
-    project = _add_project(db, _caller(db))
-
-    r = _post_with_topic(agent_client, project, "alpha")
-
-    assert r.status_code == 201
-    assert r.json()["study"] is True
-    session_id = uuid.UUID(r.json()["id"])
-    step = chat_engine(db).open(str(session_id)).step(current_step(db, session_id))
-    assert step.node_id == "study_scope"
-    assert step.received.fields["topic"] == "alpha"
-    assert db.scalar(select(func.count()).select_from(Study)) == 0
-
-
-def test_a_general_topic_no_model_covers_still_opens_a_study(
-    agent_client, db: Session
-) -> None:
-    settings_override(
-        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
-    )
-    project = _add_project(db, _caller(db))
-
-    r = _post_with_topic(agent_client, project, "beta")
-
-    assert r.status_code == 201
-    assert r.json()["study"] is True
-    assert db.scalar(select(func.count()).select_from(Study)) == 0
-
-
-def _post_blank(agent_client, session_id: str, extra: dict | None = None):
-    return agent_client.post(
-        f"{AGENT_PREFIX}/sessions/{session_id}/messages",
-        json={"content": "  ", **(extra or {})},
-    )
-
-
-def test_a_blank_first_message_on_a_topic_session_runs_the_blank_topic_prompt(
-    agent_client, db: Session
-) -> None:
-    settings_override(
-        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
-    )
-    project = _add_project(db, _caller(db))
-    session_id = _post_with_topic(agent_client, project, "alpha").json()["id"]
-
-    r = _post_blank(agent_client, session_id)
-
-    assert r.status_code == 200
-    turn = _turn_for(db, uuid.UUID(r.json()["message_id"]))
-    assert turn.prompt == BLANK_TOPIC_PROMPT
-    prompt_row = db.get(
-        AgentMessage, db.get(AgentMessage, uuid.UUID(r.json()["message_id"])).prompt_id
-    )
-    assert prompt_row.parts == {"version": 1, "parts": []}
-
-
-def _unknown_topic(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    assert _post_with_topic(agent_client, project, "nope").status_code == 422
-
-
-def _blank_first_message(agent_client, db: Session) -> None:
     project = _add_project(db, _caller(db))
     session_id = _create_session(agent_client, str(project.id))
-    assert _post_blank(agent_client, session_id).status_code == 422
+    store_study_document(db, uuid.UUID(session_id), "alpha")
+    return session_id
 
 
-def _blank_second_message(agent_client, db: Session) -> None:
+@pytest.mark.parametrize("extra", [{}, {"topic": "alpha"}], ids=["plain", "topic"])
+def test_a_new_session_starts_on_chat(agent_client, db: Session, extra: dict) -> None:
     project = _add_project(db, _caller(db))
-    session_id = _post_with_topic(agent_client, project, "alpha").json()["id"]
-    assert _post_blank(agent_client, session_id).status_code == 200
-    for message in db.scalars(select(AgentMessage)):
-        message.status = "complete"
-    db.commit()
-    assert _post_blank(agent_client, session_id).status_code == 422
-    # The first blank message ran the topic prompt, the second wrote nothing.
-    assert db.scalar(select(func.count()).select_from(AgentMessage)) == 2
+
+    r = agent_client.post(
+        f"{AGENT_PREFIX}/sessions/", json={"project_id": str(project.id), **extra}
+    )
+
+    assert r.status_code == 201
+    assert r.json()["study"] is False
+    session_id = uuid.UUID(r.json()["id"])
+    assert current_node(db, session_id) == "chat"
+
+
+def _post_blank(agent_client, session_id: str):
+    return agent_client.post(
+        f"{AGENT_PREFIX}/sessions/{session_id}/messages", json={"content": "  "}
+    )
+
+
+def _add_new_session(agent_client, db: Session) -> str:
+    return _create_session(agent_client, str(_add_project(db, _caller(db)).id))
 
 
 @pytest.mark.parametrize(
-    ("refuse", "messages"),
-    [
-        (_unknown_topic, 0),
-        (_blank_first_message, 0),
-        (_blank_second_message, 2),
-    ],
-    ids=["unknown-topic", "blank-first-message", "blank-second-message"],
+    "add_session",
+    [_add_new_session, _add_button_session],
+    ids=["new", "stored-study"],
 )
-def test_a_refused_topic_or_blank_message_is_422_and_persists_nothing(
-    agent_client, db: Session, refuse, messages: int
+def test_a_blank_first_message_is_422_and_persists_nothing(
+    agent_client, db: Session, add_session
 ) -> None:
-    settings_override(
-        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
-    )
+    session_id = add_session(agent_client, db)
 
-    refuse(agent_client, db)
+    assert _post_blank(agent_client, session_id).status_code == 422
 
-    assert db.scalar(select(func.count()).select_from(AgentMessage)) == messages
+    assert db.scalar(select(func.count()).select_from(AgentMessage)) == 0
     assert db.scalar(select(func.count()).select_from(Study)) == 0
-    assert db.scalar(select(func.count()).select_from(AgentSession)) == (
-        0 if refuse is _unknown_topic else 1
+
+
+def test_a_stored_button_session_loads_regenerates_and_continues(
+    agent_client, db: Session
+) -> None:
+    session_id = _add_button_session(agent_client, db)
+    opener = _seed_reply(db, session_id, "user", "", seconds=0)
+    opener.parts = {"version": 1, "parts": []}
+    reply = _seed_reply(
+        db, session_id, "assistant", "a", prompt_id=opener.id, seconds=1
     )
+
+    row = _session_row(agent_client, session_id)
+    assert row["study"] is True
+    assert [m["role"] for m in row["messages"]] == ["user", "assistant"]
+
+    r = agent_client.post(
+        f"{AGENT_PREFIX}/sessions/{session_id}/messages/{reply.id}/regenerate"
+    )
+    assert r.status_code == 200
+    new_id = uuid.UUID(r.json()["message_id"])
+    assert _turn_for(db, new_id).prompt == BLANK_TOPIC_PROMPT
+
+    db.get(AgentMessage, new_id).status = "complete"
+    db.commit()
+    r = agent_client.post(
+        f"{AGENT_PREFIX}/sessions/{session_id}/messages", json={"content": "go on"}
+    )
+    assert r.status_code == 200
+    assert _turn_for(db, uuid.UUID(r.json()["message_id"])).prompt == "go on"
 
 
 def test_a_skill_in_the_message_body_changes_nothing(
@@ -1626,11 +1596,7 @@ def test_fork_gets_a_fresh_document_and_its_copied_rows_carry_its_step(
 
 
 def test_a_fork_mid_study_starts_on_the_study_step(agent_client, db: Session) -> None:
-    settings_override(
-        app={"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"}
-    )
-    project = _add_project(db, _caller(db))
-    sid = _post_with_topic(agent_client, project, "alpha").json()["id"]
+    sid = _add_button_session(agent_client, db)
     first = _seed_reply(db, sid, "user", "one", seconds=0)
     reply = _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
 

@@ -16,8 +16,6 @@ const surfaceVariants = cva("", {
       drop: "rounded-sm border-2 border-dashed bg-popover",
       capture: "rounded-sm shadow-capture-dim",
       reference: "rounded-sm bg-muted hover:bg-accent",
-      tray: "rounded-md bg-surface-low dark:data-[tone=ground]:bg-card",
-      chip: "rounded-full border border-border bg-card hover:not-aria-pressed:bg-accent aria-pressed:border-ring aria-pressed:bg-accent aria-pressed:text-accent-foreground",
       row: "rounded-md hover:bg-accent",
       pill: "rounded-full border bg-card shadow-(--pop-shadow)",
       grip: "rounded-sm bg-input",
@@ -28,7 +26,6 @@ const surfaceVariants = cva("", {
       "float-pill": `rounded-full p-1 ${FLOAT}`,
       actions: "flex items-center rounded-lg bg-card p-0.5 shadow-pane",
       hit: "rounded-md hover:bg-muted",
-      tile: "rounded-sm border border-transparent hover:not-aria-pressed:bg-list-item-hover aria-pressed:border-ring aria-pressed:bg-accent aria-pressed:text-accent-foreground",
     },
   },
 })

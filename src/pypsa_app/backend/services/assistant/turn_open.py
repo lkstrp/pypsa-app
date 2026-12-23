@@ -31,7 +31,6 @@ from pypsa_app.backend.schemas.agent import TurnStartedResponse
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.assistant.graph import (
     MAIN,
-    STUDY_ENTRY,
     chat_engine,
     current_step,
 )
@@ -173,18 +172,6 @@ def _flush_pending(db: Session, session: AgentSession) -> None:
         raise ConflictError(msg) from exc
 
 
-def _is_topic_opening(db: Session, session: AgentSession) -> bool:
-    """Return whether the session is a fresh one created with a topic.
-
-    That is the only state that may open on blank content.
-    """
-    if session.messages:
-        return False
-    engine_session = chat_engine(db).open(str(session.id))
-    step = engine_session.step(engine_session.holder())
-    return step.node_id == STUDY_ENTRY and bool(step.received.fields.get("topic"))
-
-
 def open_interactive_turn(
     db: Session,
     session: AgentSession,
@@ -208,7 +195,7 @@ def open_interactive_turn(
         msg = "There are no open questions to answer"
         raise UnprocessableError(msg)
 
-    if not content.strip() and not answers and not _is_topic_opening(db, session):
+    if not content.strip() and not answers:
         msg = "content must not be blank"
         raise UnprocessableError(msg)
 

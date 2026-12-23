@@ -994,18 +994,6 @@
       "format": "uuid",
       "title": "Project Id",
       "type": "string"
-     },
-     "topic": {
-      "anyOf": [
-       {
-        "maxLength": 100,
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Topic"
      }
     },
     "required": [
@@ -13738,30 +13726,6 @@
     "title": "ToolResultFrame",
     "type": "object"
    },
-   "TopicTile": {
-    "description": "One study topic offered on the new-chat hero.",
-    "properties": {
-     "id": {
-      "title": "Id",
-      "type": "string"
-     },
-     "question": {
-      "title": "Question",
-      "type": "string"
-     },
-     "title": {
-      "title": "Title",
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "title",
-     "question"
-    ],
-    "title": "TopicTile",
-    "type": "object"
-   },
    "TreeData": {
     "description": "A treemap as one root whose groups hold the valued leaves.",
     "properties": {
@@ -16671,32 +16635,6 @@
      }
     },
     "summary": "Get Session Study",
-    "tags": [
-     "agent"
-    ]
-   }
-  },
-  "/api/v1/agent/topics": {
-   "get": {
-    "description": "Return the general study topics, for any active user.",
-    "operationId": "list_topics_api_v1_agent_topics_get",
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "items": {
-          "$ref": "#/components/schemas/TopicTile"
-         },
-         "title": "Response List Topics Api V1 Agent Topics Get",
-         "type": "array"
-        }
-       }
-      },
-      "description": "Successful Response"
-     }
-    },
-    "summary": "List Topics",
     "tags": [
      "agent"
     ]

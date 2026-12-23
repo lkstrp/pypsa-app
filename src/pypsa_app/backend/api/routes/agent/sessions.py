@@ -32,7 +32,6 @@ from pypsa_app.backend.schemas.agent import (
     AgentSessionUpdate,
     AgentSessionView,
     SessionStudyResponse,
-    TopicTile,
     TurnStartedResponse,
     TurnUndoResponse,
 )
@@ -73,18 +72,11 @@ from pypsa_app.backend.services.assistant.turn_undo import undo_turn
 from pypsa_app.backend.services.assistant.versions import (
     set_active_version,
 )
-from pypsa_app.backend.services.study.topics import topic_tiles
 from pypsa_app.backend.services.study.view import session_study
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-
-@router.get("/topics", dependencies=[Depends(get_active_user)])
-async def list_topics() -> list[TopicTile]:
-    """Return the general study topics, for any active user."""
-    return await run_in_threadpool(topic_tiles)
 
 
 @router.get("/sessions/")

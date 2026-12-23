@@ -651,26 +651,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/agent/topics": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Topics
-         * @description Return the general study topics, for any active user.
-         */
-        get: operations["list_topics_api_v1_agent_topics_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -2672,8 +2652,6 @@ export interface components {
              * Format: uuid
              */
             project_id: string;
-            /** Topic */
-            topic?: string | null;
         };
         /** AgentSessionForkCreate */
         AgentSessionForkCreate: {
@@ -7656,18 +7634,6 @@ export interface components {
             touched: components["schemas"]["Resource"][];
         };
         /**
-         * TopicTile
-         * @description One study topic offered on the new-chat hero.
-         */
-        TopicTile: {
-            /** Id */
-            id: string;
-            /** Question */
-            question: string;
-            /** Title */
-            title: string;
-        };
-        /**
          * TreeData
          * @description A treemap as one root whose groups hold the valued leaves.
          */
@@ -9212,26 +9178,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_topics_api_v1_agent_topics_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TopicTile"][];
                 };
             };
         };

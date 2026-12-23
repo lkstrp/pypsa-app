@@ -15,13 +15,11 @@ from pypsa_app.backend.services.study.facts import study_facts
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Mapping
 
     from sqlalchemy.orm import Session
 
 GRAPH_DIR: Path = Path(__file__).parents[2] / "graph"
 CHAT = "chat"
-STUDY_ENTRY = "study_scope"
 MAIN = "main"
 STALE_BRANCH_NOTE = "the turn that ran it stopped"
 
@@ -50,18 +48,12 @@ def is_study_node(node_id: str) -> bool:
     return "study_specs" in chat_graph().node(node_id).tools
 
 
-def start_document(
-    db: Session,
-    session_id: uuid.UUID,
-    entry: str = CHAT,
-    fields: Mapping[str, object] | None = None,
-) -> str:
-    """Start the session's document at `entry` and return its step id.
+def start_document(db: Session, session_id: uuid.UUID) -> str:
+    """Start the session's document at `CHAT` and return its step id.
 
-    `fields` is what the entry node receives. The session row must be flushed
-    already.
+    The session row must be flushed already.
     """
-    session = chat_engine(db).start(entry, fields, session_id=str(session_id))
+    session = chat_engine(db).start(CHAT, session_id=str(session_id))
     return session.holder()
 
 

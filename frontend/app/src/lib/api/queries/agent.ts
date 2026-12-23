@@ -45,7 +45,6 @@ export const agentKeys = {
   // Off the list prefix: the session's stream keeps the view current, so a list
   // invalidation never refetches it.
   session: (id: string | undefined) => ["agent-session", id],
-  topics: () => ["agent-topics"],
   // The open study's read, refreshed by the `study` touch rather than the stream's snapshot.
   study: (id: string | undefined) => ["agent-session-study", id],
 }
@@ -122,15 +121,6 @@ const agentSessionsQuery = (filterQ?: string) =>
 export function useAgentSessions(filterQ?: string, opts?: ReadOptions) {
   const query = agentSessionsQuery(filterQ)
   return useQuery({ ...query, ...gated(query, opts) })
-}
-
-/** The study topics offered on the new-chat hero. Empty when the model has no topic cards. */
-export function useAgentTopics() {
-  return useQuery({
-    queryKey: agentKeys.topics(),
-    queryFn: async ({ signal }) => unwrap(await api.GET("/api/v1/agent/topics", { signal })),
-    staleTime: 60_000,
-  })
 }
 
 /** How long stream frames coalesce before one cache write, so a streaming reply does not re-render per delta. */
@@ -401,14 +391,10 @@ export function useSessionView(
 export async function createAgentSession(
   qc: QueryClient,
   projectId: string,
-  topic?: string | null,
 ): Promise<AgentSessionView> {
   const session = unwrapSchema<AgentSessionView>(
     await api.POST("/api/v1/agent/sessions/", {
-      body: {
-        project_id: projectId,
-        ...(topic ? { topic } : {}),
-      } as AgentSessionCreate, // `name` is required only by the generator; the server defaults it
+      body: { project_id: projectId } as AgentSessionCreate, // `name` is required only by the generator; the server defaults it
     }),
   )
   const summary: AgentSessionSummary = {

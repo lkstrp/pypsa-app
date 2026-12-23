@@ -38,14 +38,12 @@ from pypsa_app.backend.schemas.agent import (
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.access.resolve import resolve_access
 from pypsa_app.backend.services.assistant.graph import (
-    STUDY_ENTRY,
     chat_graph,
     start_document,
 )
 from pypsa_app.backend.services.assistant.node_models import summaries
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.llm import allowed_models
-from pypsa_app.backend.services.study.topics import topic_tiles
 from pypsa_app.backend.workdir.paths import create_session_dir
 
 if TYPE_CHECKING:
@@ -202,12 +200,6 @@ def create_session(
     """Persist a new session in the access's project and create its session dir."""
     require(access, ProjectRole.EDITOR)
     user, project = access.user, access.project
-    tile = None
-    if body.topic is not None:
-        tile = next((t for t in topic_tiles() if t.id == body.topic), None)
-        if tile is None:
-            msg = f"Unknown topic '{body.topic}'"
-            raise UnprocessableError(msg)
     session = AgentSession(
         user_id=user.id,
         name=body.name,
@@ -221,10 +213,7 @@ def create_session(
     )
     db.add(session)
     db.flush()
-    if tile is None:
-        start_document(db, session.id)
-    else:
-        start_document(db, session.id, STUDY_ENTRY, {"topic": tile.id})
+    start_document(db, session.id)
     db.commit()
     db.refresh(session)
     create_session_dir(project, session.id)

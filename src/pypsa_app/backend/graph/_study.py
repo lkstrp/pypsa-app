@@ -4,7 +4,7 @@ from pydantic import Field, field_validator
 
 from contextgraph import Facts, StepView
 from pypsa_app.backend.graph._watch import Watching
-from pypsa_app.backend.services.study.topics import topic_tiles
+from pypsa_app.backend.services.study.topics import topic_ids
 
 
 class StudyStart(Watching):
@@ -20,8 +20,8 @@ class StudyStart(Watching):
 
     @field_validator("topic")
     @classmethod
-    def _a_tile(cls, topic: str | None) -> str | None:
-        if topic is not None and topic not in {t.id for t in topic_tiles()}:
+    def _a_topic_card(cls, topic: str | None) -> str | None:
+        if topic is not None and topic not in topic_ids():
             msg = f"topic {topic!r} is not a topic card id"
             raise ValueError(msg)
         return topic

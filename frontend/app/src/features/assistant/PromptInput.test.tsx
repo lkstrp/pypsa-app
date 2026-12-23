@@ -4,28 +4,16 @@ import { describe, expect, it, vi } from "vitest"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { PromptInput } from "./PromptInput"
 
-function renderInput(props: { allowEmpty?: boolean } = {}) {
+function renderInput() {
   render(
-    <PromptInput
-      onSubmit={vi.fn()}
-      status="ready"
-      onStop={vi.fn()}
-      value=""
-      onChange={vi.fn()}
-      {...props}
-    />,
+    <PromptInput onSubmit={vi.fn()} status="ready" onStop={vi.fn()} value="" onChange={vi.fn()} />,
   )
 }
 
 describe("PromptInput", () => {
-  it("disables Send on empty text by default", () => {
+  it("disables Send on empty text", () => {
     renderInput()
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled()
-  })
-
-  it("enables Send on empty text with allowEmpty", () => {
-    renderInput({ allowEmpty: true })
-    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled()
   })
 
   it("swaps Send for Stop while streaming, and Stop calls onStop", async () => {
@@ -57,9 +45,8 @@ describe("PromptInput", () => {
           onSubmit={vi.fn()}
           status="ready"
           onStop={vi.fn()}
-          value=""
+          value="x"
           onChange={vi.fn()}
-          allowEmpty
         />
       </TooltipProvider>,
     )
