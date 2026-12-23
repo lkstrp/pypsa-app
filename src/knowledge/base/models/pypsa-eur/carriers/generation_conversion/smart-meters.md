@@ -57,30 +57,30 @@ levers:
   provenance: config/config.default.yaml:load_shedding; scripts/solve_network.py:add_load_balance_components
 boundary:
 - variant: assume metering-driven conservation as a demand haircut
-  rung: L0
+  how: config
   note: load.scaling_factor — exogenous, no temporal response
 - variant: EV smart charging share / V2G
-  rung: L0
+  how: config
   note: on by default in sector runs; tune sector.bev_dsm_availability and the SOC
     restriction keys
 - variant: residential heat demand response (smart thermostats)
-  rung: L0
+  how: config
   note: 'flip sector.residential_heat.dsm.enable: true; the per-horizon restriction_value
-    is the rollout dial (L1)'
+    is the rollout dial (config)'
 - variant: reshaped electricity profile reflecting time-of-use response
-  rung: L3
+  how: edit
   note: supply an alternative demand time series (replace the electricity_demand resource
     / attach_load input); no endogenous reshaping exists
 - variant: generic shiftable share of electricity demand (load moved within a window)
-  rung: L5
+  how: out_of_reach
   note: no component or config; needs bespoke store/link constructions per load or
     constraints via solving.options.custom_extra_functionality
 - variant: price-elastic demand
-  rung: L5
+  how: out_of_reach
   note: the LP minimises cost against fixed p_set; elasticity requires piecewise demand
     bids — bespoke reformulation
 - variant: metering rollout costs/coverage as a scenario dimension
-  rung: L5
+  how: out_of_reach
   note: no representation; expressible only indirectly through the levers above plus
     exogenous cost accounting
 where:

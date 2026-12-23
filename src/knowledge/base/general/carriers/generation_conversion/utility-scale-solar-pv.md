@@ -3,7 +3,7 @@ id: utility-scale-solar-pv
 title: Utility-scale solar PV
 summary: 'Ground-mounted photovoltaic generation sited on eligible land, with weather-driven
   hourly output and land-availability-limited expansion potential, including fixed-tilt
-  and single-axis-tracking variants.
+  and single-axis-tracking variants; floating solar on water only as a siting proxy.
 
   '
 when_to_use:
@@ -24,4 +24,5 @@ when_to_use:
 - exclude protected areas or cities from solar siting
 - how much solar can this country build
 - 'known in pypsa-eur as: solar, solar PV, solar-hsat'
+- floating solar on lakes or reservoirs
 ---

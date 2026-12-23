@@ -17,18 +17,18 @@ levers:
   provenance: config/config.default.yaml:solar_thermal; scripts/prepare_sector_network.py:solar_thermal
 boundary:
 - variant: Change hot-water demand level
-  rung: L3
+  how: edit
   note: No dedicated config scalar; the level comes from JRC-IDEES 'Water heating'
     — override energy_totals/pop_weighted_energy_totals data.
 - variant: Peaked hot-water intraday profile
-  rung: L3
+  how: edit
   note: Edit 'residential water weekday/weekend' columns of data/heat_load_profile_BDEW.csv.
 - variant: Scale water heating exogenously (like space heat)
-  rung: L2
+  how: edit
   note: Mirror the reduce_space_heat_exogenously block in prepare_sector_network for
     '<sector> water' columns.
 - variant: Separate hot-water carrier with dedicated technologies
-  rung: L5
+  how: out_of_reach
   note: add_heat merges water+space per HeatSystem; splitting needs new buses, loads
     and technology reassignment.
 where:

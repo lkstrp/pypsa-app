@@ -16,25 +16,25 @@ levers:
   provenance: config/config.default.yaml:industry; scripts/prepare_sector_network.py:add_industry
 boundary:
 - variant: faster/slower exogenous industrial electrification
-  rung: L1
+  how: config
   note: reshape industry.sector_ratios_fraction_future (per horizon)
 - variant: change a specific sector's electric intensity in the exogenous path
-  rung: L2
+  how: edit
   note: edit the sector function in build_industry_sector_ratios.py (e.g. chemicals_industry,
     nonmetalic_mineral_products) — no config hook
 - variant: endogenous electric vs fuel competition for process heat
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous): band
     loads per node with an industrial heat pump and an electric steam boiler (both
     on the low-voltage bus with the distribution grid) competing with gas and biomass
     boilers at 100-200 °C; no electric option above 200 °C; today''s intensities for
     the covered sectors — industry-process-heat-endogenous'
 - variant: direct electric furnace/kiln above 200 °C as a network component
-  rung: L4
-  note: same prerequisite; no cost row exists for high-T electric heat either (L3
+  how: out_of_reach
+  note: same prerequisite; no cost row exists for high-T electric heat either (data edit
     data part)
 - variant: time-flexible electrified process heat (load shifting)
-  rung: L5
+  how: out_of_reach
   note: industry loads are flat Loads; demand-side shifting needs a Link+Store structure
     per node (bespoke)
 where:

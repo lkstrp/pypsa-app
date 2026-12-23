@@ -29,26 +29,26 @@ levers:
   provenance: config/config.default.yaml:min_part_load_fischer_tropsch; scripts/prepare_sector_network.py:min_part_load_methanation
 boundary:
 - variant: price-elastic sink absorbing cheap power (no water accounting)
-  rung: L1
+  how: config
   note: solving.options.load_sinks with a carriers entry for AC (or low voltage) at
     the willingness-to-pay price — dispatch-side only, adds no capacity cost and no
     production target
 - variant: inflexible desalination electricity demand
-  rung: L3
+  how: edit
   note: 'data route: add the desalination consumption into the electricity demand
     data consumed by rule build_electricity_demand_base (or crudely via load.scaling_factor
-    at L1); no new components, no flexibility'
+    by config); no new components, no flexibility'
 - variant: flexible desalination load with water storage
-  rung: L5
+  how: out_of_reach
   note: 'bespoke block in prepare_sector_network.py: ''water'' Bus per coastal node,
     extendable electricity->water Link, water Store, fixed water Load; component template
     = add_EVs (device bus + Store + fixed Load), duty-cycle template = the synthetic-fuel
     links (p_min_pu = sector.min_part_load_*); cost row via data/custom_costs.csv
-    (L3 part)'
+    (data edit part)'
 - variant: feed desalination from a national water dataset via the workflow
-  rung: L4
+  how: out_of_reach
   note: needs a new snakemake rule producing nodal water-demand series (siting via
-    the onshore region shapes) plus the L5 component block consuming it
+    the onshore region shapes) plus the out-of-reach component block consuming it
 where:
 - change: flexible-offtake component pattern to copy (device bus + Store + fixed Load)
   anchor: scripts/prepare_sector_network.py::add_EVs

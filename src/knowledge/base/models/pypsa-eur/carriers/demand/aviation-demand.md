@@ -37,28 +37,28 @@ levers:
   provenance: config/config.default.yaml:adjustments;scripts/prepare_network.py:modify_attribute;scripts/prepare_network.py:maybe_adjust_costs_and_potentials
 boundary:
 - variant: scale aviation demand
-  rung: L0
+  how: config
   note: sector.aviation_demand_factor (scalar); per-year scaling via adjustments.sector
     factor on the Load p_set keyed by investment year.
 - variant: e-kerosene / SAF supply (Fischer-Tropsch or methanol route)
-  rung: L0
+  how: config
   note: 'methanol route: flip sector.methanol.methanol_to_kerosene; FT synfuel serves
     the oil buses out of the box (supply side, see generation_conversion book).'
 - variant: per-year aviation demand pathway
-  rung: L1
+  how: config
   note: 'Use adjustments.sector with a {year: factor} dict on Load ''kerosene for
     aviation'' p_set; the direct options read in add_aviation does not use get().'
 - variant: airport-based spatial allocation instead of population
-  rung: L3
+  how: edit
   note: Needs an airports dataset and a small edit in add_aviation (population weighting
     comes pre-baked via pop_weighted_energy_totals); with a new rule for the allocation
-    input it becomes L4.
+    input it becomes out of reach.
 - variant: seasonal/hourly flight profile
-  rung: L2
+  how: edit
   note: p_set is static; replace with a time series in add_aviation (schedule data
-    would add L3).
+    would add a data edit).
 - variant: hydrogen aircraft demand carrier
-  rung: L5
+  how: out_of_reach
   note: No option; new carrier, load and supply logic required.
 where:
 - change: aviation load, kerosene bus/link, methanol-to-kerosene

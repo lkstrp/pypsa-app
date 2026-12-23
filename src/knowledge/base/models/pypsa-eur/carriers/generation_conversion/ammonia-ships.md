@@ -21,38 +21,38 @@ levers:
   provenance: config/config.default.yaml:shipping; scripts/prepare_sector_network.py:add_shipping
 boundary:
 - variant: 'crude proxy: count ammonia ships under the hydrogen share'
-  rung: L1
+  how: config
   note: sector.shipping_hydrogen_share routes the energy through nodal H2 buses (fuel-cell
     efficiency conversion) — same upstream electrolysis burden as NH3, but skips Haber-Bosch
     energy/cost and the NH3 store
 - variant: ammonia as an exogenous shipping fuel share
-  rung: L2
+  how: edit
   note: 'localised edit in add_shipping: add a shipping_ammonia_share read via get(),
     convert p_set with an NH3-engine efficiency assumption (mirror the methanol block''s
     oil-efficiency ratio), and n.add a Load on spatial.ammonia.nodes — supply, storage
     and industrial competition then work automatically; new config key threaded through
     options'
 - variant: port-resolved NH3 bunkering
-  rung: L1
-  note: 'on top of the L2 edit: sector.ammonia: ''regional'' gives nodal NH3 buses;
+  how: config
+  note: 'on top of the code edit: sector.ammonia: ''regional'' gives nodal NH3 buses;
     weight the load with the shipping_demand port fractions like the H2 share does'
 - variant: grounded NH3 marine engine efficiency/cost
-  rung: L3
+  how: edit
   note: no NH3-propulsion row exists in the referenced cost data (only 'fuel cell'
     efficiency is used for the H2 share today); needs a technology-data row or explicit
     assumption
 - variant: NH3 bunkering terminals / loading infrastructure as investable assets
-  rung: L4
+  how: out_of_reach
   note: 'beyond the nodal ammonia store: new components + port data + rule/config
     plumbing'
 - variant: endogenous fuel competition (NH3 vs H2 vs methanol vs oil)
-  rung: L2
+  how: edit
   note: sector.shipping_endogenous (method [[shipping-fuel-endogenous]]) already lets
     the listed fuels among oil, methanol, LNG and H2 compete on one oil-equivalent
     '<node> shipping' bus; ammonia joins with one more entry in the supply and fuel_demand
     dicts of add_shipping (bus0 spatial.ammonia.nodes, mirror methanol), 'ammonia'
     added to the allowed shipping_endogenous values in scripts/lib/validation/config/sector.py,
-    plus an NH3-engine efficiency assumption (L3)
+    plus an NH3-engine efficiency assumption (data edit)
 where:
 - change: where the ammonia shipping share/load would be added
   anchor: scripts/prepare_sector_network.py::add_shipping (one more entry in its share,

@@ -33,22 +33,22 @@ levers:
   provenance: config/config.default.yaml:agriculture;scripts/prepare_sector_network.py:add_agriculture
 boundary:
 - variant: electrify machinery on a year-by-year pathway
-  rung: L0
+  how: config
   note: Turn the two share keys into per-year dicts (get() resolves the investment
     year).
 - variant: scale machinery demand
-  rung: L1
+  how: config
   note: Let electric+oil shares sum != 1 (warned but accepted as 'increased or decreased
     demand assumptions').
 - variant: seasonal machinery profile (sowing/harvest)
-  rung: L2
+  how: edit
   note: Static p_set in add_agriculture; replace with a time series.
 - variant: per-country machinery electrification
-  rung: L2
+  how: edit
   note: Shares are read once globally in add_agriculture; making them per-country
     is a localised edit.
 - variant: hydrogen machinery
-  rung: L5
+  how: out_of_reach
   note: No carrier or option; new logic required.
 where:
 - change: machinery split, efficiencies and loads

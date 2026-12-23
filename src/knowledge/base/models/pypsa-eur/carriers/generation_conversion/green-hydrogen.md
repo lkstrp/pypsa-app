@@ -43,38 +43,46 @@ levers:
   provenance: config/config.default.yaml:hydrogen_turbine; scripts/prepare_sector_network.py:H2
     turbine
 boundary:
+- variant: hydrogen in a power-only run such as nwe-power-50
+  how: out_of_reach
+  note: 'a power-only run has hydrogen only as power storage (with H2 in electricity.extendable_carriers.Store:
+    a store, an electrolysis and a fuel-cell link per bus) and no hydrogen demand,
+    so there is no green hydrogen to supply, price or import. Hydrogen supply and demand
+    need sector mode: another run, not a change to this one.'
+  nearest: the power-only hydrogen cycle on electrolysers (entry what a power-only
+    run has), or a sector run built from scratch
 - variant: hydrogen production, transport, storage and demand as investment options
-  rung: L0
-  note: default in every sector run — electrolysis is unconditional, H2_network true,
-    industry H2 loads exogenous
+  how: config
+  note: default in every sector run — electrolysis at every node while sector.electrolysis
+    is true (the default), H2_network true, industry H2 loads exogenous
 - variant: all-electrolytic hydrogen supply (no fossil H2 routes)
-  rung: L1
+  how: config
   note: 'sector.SMR: false and sector.SMR_cc: false — note this makes H2 ''electrolytic'',
     not certified ''green'' (grid mix applies)'
 - variant: hydrogen for shipping / fuel-cell cars
-  rung: L1
+  how: config
   note: raise sector.shipping_hydrogen_share / sector.land_transport_fuel_cell_share
     above their default-0 schedules
 - variant: import green hydrogen at a fixed price
-  rung: L0
+  how: config
   note: 'sector.imports.enable: true (limit via sector.imports.limit; the green-energy-imports
     carrier card documents details)'
 - variant: hourly/monthly RES-matched (RFNBO-style) hydrogen
-  rung: L5
+  how: out_of_reach
   note: no origin tracking exists; needs bespoke constraints tying electrolyser dispatch
     to contracted RES generators — the custom_extra_functionality hook in solve_network
     is the injection point
 - variant: additionality (only NEW renewables power electrolysers)
-  rung: L5
+  how: out_of_reach
   note: same as above plus vintage bookkeeping on RES capacity — nothing in the code
     distinguishes new from existing RES on the AC bus
 - variant: track or constrain colour shares of H2 supply
-  rung: L5
+  how: out_of_reach
   note: all H2 shares one bus per node; shares are post-processing over link dispatch
     — constraining them needs a custom constraint over SMR vs electrolysis link-p
     variables
 - variant: hydrogen export demand to outside Europe
-  rung: L2
+  how: edit
   note: no export machinery; add a Load (or negative-price Generator) on chosen H2
     buses in add_h2_gas_infrastructure — the 'import H2' block in add_import_options
     is the siting template
@@ -111,7 +119,7 @@ data_dependencies:
 
 ## Approach
 
-The full electrolytic H2 chain is in every sector run: production via the unconditional nodal "H2 Electrolysis" Links (see electrolysers carrier card), delivery via greenfield "H2 pipeline" candidates (sector.H2_network, default true — see hydrogen-pipelines carrier card) and optional retrofitted pipes, storage via salt caverns and overground tanks (see hydrogen-storage-salt-caverns), and reconversion via "H2 Fuel Cell" / "H2 turbine" (see stationary-fuel-cells). Demand sinks wired by default: exogenous "H2 for industry" Loads from the industrial demand chain (add_industry), hydrogen input to Haber-Bosch ammonia (add_ammonia), methanolisation, Fischer-Tropsch and Sabatier synthesis, electrobiofuels (biomass + H2 to oil, 1.238 MWh H2 per MWh biomass at 2040 since the fork commit f2bd0ecb), the off-by-default hydrogen-boosted bio routes e-biomethanol, e-bioSNG and e-biogas-methanol (sector.methanol.e_biomethanol, sector.e_biosng, sector.methanol.e_biogas_methanol; see advanced-biofuels), hydrogen direct reduction of steel (industry.H2_DRI in the sector-ratios chain), and — behind default-0 shares — fuel-cell land transport (sector.land_transport_fuel_cell_share, add_fuel_cell_cars) and H2 shipping fuel (sector.shipping_hydrogen_share, always paying "H2 liquefaction" capital cost and electricity on the "shipping hydrogen" link). Optional H2 imports at a fixed price appear as "import H2" Generators at former gas-pipeline entry points (sector.imports, default off — the green-energy-imports carrier card owns this). Crucially, "green" is NOT a property the model tracks: electrolysers draw from the zonal AC bus (any mix), and fossil H2 from "SMR" / "SMR CC" (both default true, see blue-hydrogen) lands on the SAME nodal H2 buses. Low-carbon H2 emerges endogenously from the CO2 budget (co2_budget -> apply_co2_budget_constraints -> add_co2limit), not from any hydrogen-specific rule.
+The full electrolytic H2 chain is in every sector run: production via the nodal "H2 Electrolysis" Links (sector.electrolysis, default true) (see electrolysers carrier card), delivery via greenfield "H2 pipeline" candidates (sector.H2_network, default true — see hydrogen-pipelines carrier card) and optional retrofitted pipes, storage via salt caverns and overground tanks (see hydrogen-storage-salt-caverns), and reconversion via "H2 Fuel Cell" / "H2 turbine" (see stationary-fuel-cells). Demand sinks wired by default: exogenous "H2 for industry" Loads from the industrial demand chain (add_industry), hydrogen input to Haber-Bosch ammonia (add_ammonia), methanolisation, Fischer-Tropsch and Sabatier synthesis, electrobiofuels (biomass + H2 to oil, 1.238 MWh H2 per MWh biomass at 2040 since the fork commit f2bd0ecb), the off-by-default hydrogen-boosted bio routes e-biomethanol, e-bioSNG and e-biogas-methanol (sector.methanol.e_biomethanol, sector.e_biosng, sector.methanol.e_biogas_methanol; see advanced-biofuels), hydrogen direct reduction of steel (industry.H2_DRI in the sector-ratios chain), and — behind default-0 shares — fuel-cell land transport (sector.land_transport_fuel_cell_share, add_fuel_cell_cars) and H2 shipping fuel (sector.shipping_hydrogen_share, always paying "H2 liquefaction" capital cost and electricity on the "shipping hydrogen" link). Optional H2 imports at a fixed price appear as "import H2" Generators at former gas-pipeline entry points (sector.imports, default off — the green-energy-imports carrier card owns this). Crucially, "green" is NOT a property the model tracks: electrolysers draw from the zonal AC bus (any mix), and fossil H2 from "SMR" / "SMR CC" (both default true, see blue-hydrogen) lands on the SAME nodal H2 buses. Low-carbon H2 emerges endogenously from the CO2 budget (co2_budget -> apply_co2_budget_constraints -> add_co2limit), not from any hydrogen-specific rule.
 
 ## Mechanism
 

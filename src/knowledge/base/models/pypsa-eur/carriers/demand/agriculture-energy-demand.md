@@ -42,21 +42,21 @@ levers:
   provenance: config/config.default.yaml:adjustments;scripts/prepare_network.py:modify_attribute
 boundary:
 - variant: electrify agricultural machinery over time
-  rung: L0
+  how: config
   note: Per-year dicts on agriculture_machinery_{electric,oil}_share.
 - variant: scale agriculture electricity/heat demand
-  rung: L1
+  how: config
   note: adjustments.sector factor on Load p_set for carriers 'agriculture electricity'
     / 'agriculture heat' (static p_set, so modify_attribute applies).
 - variant: seasonal agriculture profile
-  rung: L2
+  how: edit
   note: Static p_set in add_agriculture; replace with time series.
 - variant: allocate by agricultural land instead of population
-  rung: L4
+  how: out_of_reach
   note: Needs a new weighting input and changes to build_population_weighted_energy_totals
     or a bespoke allocation rule.
 - variant: hydrogen or biofuel machinery
-  rung: L5
+  how: out_of_reach
   note: Only electric/oil split exists; new carrier logic needed.
 where:
 - change: agriculture loads and machinery split

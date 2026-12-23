@@ -40,55 +40,62 @@ levers:
   default: data/custom_costs.csv
   provenance: config/config.default.yaml:custom_cost_fn; scripts/process_cost_data.py:overwrite_costs
 boundary:
+- variant: rooftop solar in a power-only run (nwe-power-50)
+  how: out_of_reach
+  nearest: the solar carrier on utility-scale-solar-pv (limits, freeze, cost and area
+    routes there)
+  note: 'A power-only run has no solar rooftop carrier and no low-voltage layer: insert_electricity_distribution_grid,
+    which adds both, runs only in sector mode (nwe-power-50 has sector.enabled false).
+    Its existing PV fleet (IRENA totals, rooftop systems included; DE 106.2 GW) sits
+    wholly on solar, since the solar_rooftop_ratio split needs a solar rooftop carrier.
+    Rooftop-priced new build is the cost route on solar (solar-rooftop row against
+    solar-utility). A separate rooftop carrier means a new renewable block and a rule
+    edit, or porting the low-voltage machinery'
 - variant: rooftop as an explicit competing technology
-  rung: L0
+  how: config
   note: already default in sector runs (sector.electricity_distribution_grid true
     + 'solar' in renewable_carriers); run the sector workflow
 - variant: no rooftop (and no LV layer)
-  rung: L0
+  how: config
   note: 'sector.electricity_distribution_grid: false — removes rooftop, LV buses,
     home batteries and LV re-pointing together'
 - variant: existing rooftop fleet in myopic runs
-  rung: L0
+  how: config
   note: existing_capacities.solar_rooftop_ratio (default 0.5 already active)
 - variant: make the distribution connection cost drive rooftop competitiveness
-  rung: L1
+  how: config
   note: adjustments.sector factor on Link 'electricity distribution grid' capital_cost
     (hook already in default config)
 - variant: change rooftop capex
-  rung: L1
+  how: config
   note: '''solar-rooftop'' row in data/custom_costs.csv'
 - variant: keep LV layer but drop the rooftop generator (or vice versa)
-  rung: L2
+  how: edit
   note: no key — comment out the rooftop n.add('Generator', ...) block in insert_electricity_distribution_grid
     (it is already conditional on the potentials file being non-empty, so an alternative
     is patching the rule input to [])
 - variant: different rooftop potential assumptions (kW/m2, m2/person)
-  rung: L2
+  how: edit
   note: hardcoded 'potentials = 0.1 * 20 * ...' in build_solar_rooftop_potentials.py
     — one-line edit; no config keys (deliberate contrast to pypsa-earth)
 - variant: building-footprint-based potentials
-  rung: L3
+  how: edit
   note: no building dataset in the workflow; replace the population-based formula
     in build_solar_rooftop_potentials.py with a roof-area layer (new input data +
     the same output CSV format bus,bin,potential)
 - variant: rooftop-specific profile (orientation/shading distinct from utility)
-  rung: L2
+  how: edit
   note: p_max_pu is copied from the utility solar generators (n.generators_t.p_max_pu[solar])
     in insert_electricity_distribution_grid; point it at a dedicated profile instead
-    — building that profile cleanly means a new renewable.<name> block plus the L4
+    — building that profile cleanly means a new renewable.<name> block plus the out-of-reach
     rule-routing caveat (onshore tuple in rules/build_electricity.smk)
 - variant: residential vs commercial rooftop carriers
-  rung: L2
+  how: edit
   note: cost rows 'solar-rooftop residential' / 'solar-rooftop commercial' already
     exist in the processed costs file; duplicate the rooftop n.add block with split
     potentials (potential split itself is the harder data question)
-- variant: rooftop in the electricity-only workflow
-  rung: L5
-  note: no LV buses exist there; either accept a same-bus second solar carrier (new
-    renewable block + L4 rule routing) or port the LV machinery — bespoke
 - variant: net metering / retail-tariff self-consumption behaviour
-  rung: L5
+  how: out_of_reach
   note: no mechanism; generators are centrally optimised
 where:
 - change: rooftop generator creation, LV re-pointing, home batteries, utility re-costing
@@ -105,10 +112,10 @@ where:
   anchor: scripts/add_existing_baseyear.py (solar_rooftop_ratio split in the capacity
     pivot; cost_key_dict 'solar rooftop' -> 'solar-rooftop')
   provenance: scripts/add_existing_baseyear.py:cost_key_dict
-- change: myopic land-use bookkeeping incl. rooftop
-  anchor: scripts/solve_network.py::add_land_use_constraint (carrier list includes
-    'solar rooftop')
-  provenance: scripts/solve_network.py:add_land_use_constraint
+- change: myopic potential left after the existing rooftop fleet
+  anchor: scripts/add_brownfield.py::adjust_renewable_capacity_limits (renewable carriers
+    include 'solar rooftop' via SECTOR_RENEWABLE_CARRIERS in compose_network.py)
+  provenance: scripts/add_brownfield.py:adjust_renewable_capacity_limits; scripts/compose_network.py:SECTOR_RENEWABLE_CARRIERS
 data_dependencies:
 - input: population layout pop_layout_total.nc (rule build_solar_rooftop_potentials
     input)
@@ -132,7 +139,7 @@ data_dependencies:
 
 ## Approach
 
-Two distinct rungs — distinguish them. (1) Electricity-only workflow: rooftop is NOT represented at all. There is no rooftop carrier, no distribution grid, and — unlike pypsa-earth — not even a cost blend: prepare_costs in scripts/process_cost_data.py sets the 'solar' row's capital_cost to the pure 'solar-utility' value. (2) Sector workflow: rooftop is first-class and ON by default. With sector.electricity_distribution_grid true, insert_electricity_distribution_grid in prepare_sector_network.py adds per-node 'low voltage' buses, extendable 'electricity distribution grid' links (costed from the 'electricity distribution grid' row), re-points electric loads / BEV chargers / heat pumps / resistive heaters / micro CHP to the LV side, re-costs the existing HV 'solar' generators to 'solar-utility', and adds extendable 'solar rooftop' Generators on the LV buses: capital_cost from the 'solar-rooftop' cost row, p_max_pu COPIED from the utility solar generator at the same bus (same weather resource, different cost and connection point), p_nom_max from resources/solar_rooftop_potentials.csv. That potential is built by rule build_solar_rooftop_potentials from the WorldPop-style population layout with HARDCODED assumptions — 'potentials = 0.1 * 20 * pd.Series(pop, ...)', i.e. 0.1 kW/m2 times 20 m2/person (2 kW/person) — there are no config keys for these numbers (pypsa-earth has kW_per_m2/m2_per_person keys; pypsa-eur does not). Home batteries ('home battery' store + charger/ discharger links on LV) are added in the same function. Myopic runs additionally split the EXISTING solar fleet: existing_ capacities.solar_rooftop_ratio (default 0.5) sends half of the IRENA solar vintages to 'solar rooftop' with 'solar-rooftop' costs in add_existing_baseyear.py. 'solar rooftop' participates in add_land_use_constraint (myopic p_nom_max bookkeeping) and in CCL solar aggregation (solving.agg_p_nom_limits.agg_solar -> 'solar-all').
+Two distinct rungs — distinguish them. (1) Electricity-only workflow: rooftop is NOT represented at all. There is no rooftop carrier, no distribution grid, and — unlike pypsa-earth — not even a cost blend: prepare_costs in scripts/process_cost_data.py sets the 'solar' row's capital_cost to the pure 'solar-utility' value. (2) Sector workflow: rooftop is first-class and ON by default. With sector.electricity_distribution_grid true, insert_electricity_distribution_grid in prepare_sector_network.py adds per-node 'low voltage' buses, extendable 'electricity distribution grid' links (costed from the 'electricity distribution grid' row), re-points electric loads / BEV chargers / heat pumps / resistive heaters / micro CHP to the LV side, re-costs the existing HV 'solar' generators to 'solar-utility', and adds extendable 'solar rooftop' Generators on the LV buses: capital_cost from the 'solar-rooftop' cost row, p_max_pu COPIED from the utility solar generator at the same bus (same weather resource, different cost and connection point), p_nom_max from resources/solar_rooftop_potentials.csv. That potential is built by rule build_solar_rooftop_potentials from the WorldPop-style population layout with HARDCODED assumptions — 'potentials = 0.1 * 20 * pd.Series(pop, ...)', i.e. 0.1 kW/m2 times 20 m2/person (2 kW/person) — there are no config keys for these numbers (pypsa-earth has kW_per_m2/m2_per_person keys; pypsa-eur does not). Home batteries ('home battery' store + charger/ discharger links on LV) are added in the same function. Myopic runs additionally split the EXISTING solar fleet: existing_ capacities.solar_rooftop_ratio (default 0.5) sends half of the IRENA solar vintages to 'solar rooftop' with 'solar-rooftop' costs in add_existing_baseyear.py. In myopic runs adjust_renewable_capacity_limits subtracts the existing rooftop fleet from the rooftop potential ('solar rooftop' is in SECTOR_RENEWABLE_CARRIERS); it also takes part in CCL solar aggregation (solving.agg_p_nom_limits.agg_solar -> 'solar-all').
 
 ## Mechanism
 

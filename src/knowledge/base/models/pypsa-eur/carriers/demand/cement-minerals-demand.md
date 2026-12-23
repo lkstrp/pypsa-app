@@ -28,7 +28,7 @@ levers:
   provenance: config/config.default.yaml:endogenous_sectors;scripts/prepare_sector_network.py:cement_kiln_parameters;scripts/add_existing_baseyear.py:add_existing_industry
 boundary:
 - variant: endogenous kiln fuel choice (electrify / H2 / biomass per temperature band)
-  rung: L0
+  how: config
   note: 'two ways. cement in sector.endogenous_sectors (see [[cement-routes-endogenous]]
     and the method [[industry-routes-endogenous]]): the cement kiln''s cement heat
     menu, solid biomass (under the biomass limit), gas and waste, the kiln CO2 vented
@@ -39,34 +39,34 @@ boundary:
     with both on, cement leaves the bands (no double count). No electric kiln either
     way.'
 - variant: electric or hydrogen kiln on the endogenous cement route
-  rung: L2
+  how: edit
   note: add a pass-through link onto the '<node> cement heat' bus in the cement block
     of add_industry, as 'cement heat gas' does; technology-data has no cost row for
-    either, so a priced one needs data/custom_costs.csv rows too (L3); an electric
+    either, so a priced one needs data/custom_costs.csv rows too (data edit); an electric
     calciner or plasma kiln as its own process (own capex, heat profile, CO2 stream)
-    is bespoke (L5, see [[cement-routes-endogenous]])
+    is bespoke (out of reach, see [[cement-routes-endogenous]])
 - variant: lower clinker-to-cement ratio (clinker substitution) on the endogenous
     cement route
-  rung: L2
+  how: edit
   note: the kiln takes energy and process CO2 per tonne of cement from the exogenous
     Cement ratios, so a lower clinker share needs a scaling in cement_kiln_parameters
     (scripts/prepare_sector_network.py); the technology-data 'cement finishing' clinker-input
     row (data/custom_costs.csv) only changes the kiln capex
 - variant: faster intensity improvement
-  rung: L0
+  how: config
   note: industry.sector_ratios_fraction_future.
 - variant: scale cement production volume
-  rung: L3
+  how: edit
   note: no config factor — override resources/industrial_production_per_country.csv
     Cement column or add a factor in code.
 - variant: change clinker/cement ratio or grinding-plant treatment in siting
-  rung: L2
+  how: edit
   note: clinker_cement_ratio = 0.737 and the 10% grinding proxy are hardcoded in build_industrial_distribution_key.py.
 - variant: change per-tonne intensity/electrification assumptions
-  rung: L2
+  how: edit
   note: nonmetalic_mineral_products() JRC slicing in build_industry_sector_ratios.py.
 - variant: add lime as separate product
-  rung: L4
+  how: out_of_reach
   note: new production column + sector ratios + distribution mapping through the rule
     chain.
 where:

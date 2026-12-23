@@ -47,35 +47,35 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: salt-cavern H2 storage where geology allows (sector run)
-  rung: L0
+  how: config
   note: default — hydrogen_underground_storage true with [onshore, nearshore]
 - variant: include offshore cavern potential / restrict to onshore
-  rung: L1
+  how: config
   note: edit sector.hydrogen_underground_storage_locations (offshore column exists
     in the potentials CSV)
 - variant: tank-only hydrogen storage (no caverns)
-  rung: L1
+  how: config
   note: 'sector.hydrogen_underground_storage: false; in the elec workflow swap ''H2''
     for ''H2 tank'' in extendable_carriers.Store'
 - variant: H2 storage in the electricity-only workflow
-  rung: L0
+  how: config
   note: default ('H2' in extendable_carriers.Store) — but note it is cavern-priced
     everywhere with no geological cap; a weekly fixed-duration StorageUnit needs 'H2'
-    in extendable_carriers.StorageUnit (L1, max_hours.H2 = 168)
+    in extendable_carriers.StorageUnit (config, max_hours.H2 = 168)
 - variant: geologically capped H2 storage in the electricity workflow
-  rung: L2
+  how: edit
   note: attach_stores has no e_nom_max hook; feed the salt_cavern_potentials CSV into
     it and cap the H2 Store per bus (the add_h2_gas_infrastructure block is the pattern)
 - variant: change the 2 TWh minimum-site or 1000 TWh clip thresholds
-  rung: L2
+  how: edit
   note: hardcoded in the h2_caverns block of add_h2_gas_infrastructure
 - variant: bespoke/nodal cavern potentials (own geodata)
-  rung: L3
+  how: edit
   note: replace the retrieved geojson (data.h2_salt_caverns source/folder) or the
     built salt_cavern_potentials.csv — columns must match the storage_type names the
     config selects
 - variant: injection/withdrawal rate limits, cushion gas
-  rung: L5
+  how: out_of_reach
   note: no hook; bespoke constraints tying Store e_nom to the H2 conversion link p_nom
 where:
 - change: cavern store creation, thresholds, tank fallback

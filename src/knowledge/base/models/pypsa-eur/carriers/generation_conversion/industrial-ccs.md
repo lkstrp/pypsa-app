@@ -70,46 +70,46 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: industrial capture competing for limited storage
-  rung: L0
+  how: config
   note: default — capture links present (the three industry *_cc flags default true),
     sequestration capped per horizon
 - variant: more/less CO2 storage or different storage cost
-  rung: L1
+  how: config
   note: sector.co2_sequestration_potential / co2_sequestration_cost
 - variant: waste-to-energy with capture
-  rung: L1
+  how: config
   note: 'industry.waste_to_energy_cc: true (industry.waste_to_energy for the unabated
     variant)'
 - variant: no industrial CCS scenario
-  rung: L0
+  how: config
   note: 'industry.process_emissions_cc, industry.gas_for_industry_cc and industry.solid_biomass_for_industry_cc
     all false; with the routes switch on, industry.process_emissions_cc: false also
     drops the steel and cement retrofits. Setting co2_sequestration_potential to 0
     instead only blocks STORAGE, capture-for-utilisation remains'
 - variant: different capture cost or capture rate for industry
-  rung: L1
+  how: config
   note: costs.overwrites investment on 'cement capture'; capture_rate itself needs
-    a data/custom_costs.csv row (L3)
+    a data/custom_costs.csv row (data edit)
 - variant: capture on the coal/coke steel route (blast furnace CCS)
-  rung: L0
+  how: config
   note: 'with steel in sector.endogenous_sectors (see [[steel-routes-endogenous]]):
-    ''<node> BOF emission CC'' on the BOF''s CO2. On the exogenous path still L2:
+    ''<node> BOF emission CC'' on the BOF''s CO2. On the exogenous path still a code edit:
     clone the ''gas for industry CC'' pattern onto the ''coal for industry'' link
     in add_industry (coal CO2 intensity, cement capture costs)'
 - variant: retrofit capture per node for steel and cement
-  rung: L0
+  how: config
   note: 'sector.endogenous_sectors: [steel, cement] (method [[industry-routes-endogenous]])
     with industry.process_emissions_cc: steel emission CC and cement emission CC retrofit
     links (capture rate and electricity from the technology-data retrofit rows), competing
     with the vent links'
 - variant: model capture heat/steam demand for process-emission capture
-  rung: L2
+  how: edit
   note: 'replace the free-waste-heat assumption: add a heat input bus to the ''process
     emissions CC'' link (the ''urban central solid biomass CHP CC'' link in add_biomass
     already deducts capture energy via the ''biomass CHP capture'' cost-row attributes
     — use as template)'
 - variant: per-plant capture retrofits with site data
-  rung: L5
+  how: out_of_reach
   note: industry is nodal aggregate demand (the routes switch's retrofits too, even
     where build_industry_plants knows the sites); plant-level retrofit decisions need
     site-resolved structure that does not exist

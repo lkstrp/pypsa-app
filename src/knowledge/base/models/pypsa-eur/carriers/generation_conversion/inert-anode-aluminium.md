@@ -23,37 +23,37 @@ levers:
   provenance: config/config.default.yaml:co2_sequestration_potential; scripts/solve_network.py:add_co2_sequestration_limit
 boundary:
 - variant: shrink anode emissions by shifting to secondary aluminium
-  rung: L1
+  how: config
   note: lower industry.Al_primary_fraction — the only config-level handle
 - variant: capture aluminium process emissions
-  rung: L0
+  how: config
   note: 'endogenous by default via the ''process emissions CC'' link (note: process
     emissions are pooled across industries per node — no aluminium-specific capture
     decision)'
 - variant: 'inert anodes: zero the process-emission intensity of primary aluminium'
-  rung: L2
+  how: edit
   note: no config key — edit the 'process emission' assignment in the 'Aluminium -
     primary production' block of non_ferrous_metals (build_industry_sector_ratios.py);
     today's country values entering via the intermediate blend need handling too (set
     sector_ratios_fraction_future to 1 for a clean cut, or post-process the ratios
-    CSV, L3)
+    CSV, data edit)
 - variant: inert anodes with changed electricity intensity and phase-in year
-  rung: L2
+  how: edit
   note: 'same anchor: adjust elec rows alongside the emission row, keyed on the planning
     horizon via the params already passed to the script'
 - variant: endogenous carbon-anode vs inert-anode competition
-  rung: L5
+  how: out_of_reach
   note: needs aluminium as a material bus with competing smelter Links and an inert-anode
     cost row — no material-flow structure exists
 - variant: smelter demand response / modulation
-  rung: L5
+  how: out_of_reach
   note: aluminium electricity is inside the flat 'industry electricity' Load; flexibility
     needs a bespoke demand model
 - variant: site aluminium at real smelter locations
-  rung: L2
+  how: edit
   note: distribution uses hotmaps 'Non-ferrous metals' emission weights, not an aluminium
     plant list; adding one means a new database branch in build_industrial_distribution_key
-    (plus the data, L3)
+    (plus the data, data edit)
 where:
 - change: primary/secondary/alumina intensities and the anode process-emission row
   anchor: scripts/build_industry_sector_ratios.py::non_ferrous_metals

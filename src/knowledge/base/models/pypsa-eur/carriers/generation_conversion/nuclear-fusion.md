@@ -44,7 +44,7 @@ levers:
   provenance: config/config.default.yaml:CCL; scripts/solve_network.py:add_CCL_constraints
 boundary:
 - variant: 'crude proxy: fusion as costed-down extendable nuclear'
-  rung: L1
+  how: config
   note: 'add ''nuclear'' to electricity.extendable_carriers.Generator, seed all buses
     with electricity.everywhere_powerplants: [''Nuclear''], and overwrite nuclear
     costs via costs.overwrites — conflates the two technologies and inherits the nuclear
@@ -52,7 +52,7 @@ boundary:
 
     '
 - variant: distinct fusion carrier in the electricity workflow
-  rung: L3
+  how: edit
   note: '(a) ''fusion'' cost row in data/custom_costs.csv (costs.custom_cost_fn),
     (b) carrier in electricity.conventional_carriers / extendable_carriers.Generator,
     (c) candidate rows in data/custom_powerplants.csv whose Fueltype yields the ''fusion''
@@ -62,7 +62,7 @@ boundary:
 
     '
 - variant: availability-year gating (fusion buildable only from e.g. 2050)
-  rung: L3
+  how: edit
   note: 'set DateIn on the custom rows — build_year/lifetime are carried onto the
     generators by load_and_aggregate_powerplants and attach_conventional_generators
     — and use myopic foresight so planning horizons before DateIn exclude it; in overnight
@@ -70,21 +70,21 @@ boundary:
 
     '
 - variant: fusion as an extendable Link in sector runs
-  rung: L3
+  how: edit
   note: 'add ''<fusion-row-name>: <carrier>'' to sector.conventional_generation (add_generation
     prices the per-node Link from the cost row of that name and hooks bus0 to the
     carrier''s spatial nodes) — the carrier must have a namespace in define_spatial,
     so either reuse one (e.g. uranium, which at this ref lacks a fuel-supply generator
-    in add_carrier_buses — see the conventional-nuclear carrier card) or add a namespace
-    (L2 on top)
+    in add_carrier_buses — see the gas-power-plants carrier card) or add a namespace
+    (code edit on top)
 
     '
 - variant: cap fusion per country
-  rung: L1
+  how: config
   note: 'solving.constraints.CCL: true + rows in data/agg_p_nom_minmax.csv'
 - variant: fusion-specific operational detail (tritium breeding, pulsed operation,
     recirculating power)
-  rung: L5
+  how: out_of_reach
   note: no machinery exists; bespoke component logic plus constraints in solve_network.py
     extra_functionality
 where:

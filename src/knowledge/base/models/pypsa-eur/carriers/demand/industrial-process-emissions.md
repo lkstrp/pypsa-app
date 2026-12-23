@@ -41,30 +41,30 @@ levers:
   provenance: config/config.default.yaml:endogenous_sectors; scripts/build_industrial_energy_demand_per_node.py:ENDOGENOUS_SUBSECTORS
 boundary:
 - variant: let the optimiser capture process emissions
-  rung: L0
+  how: config
   note: 'built-in (industry.process_emissions_cc: true): process emissions CC link
     competes with venting given CO2 storage; tune via sector.co2_sequestration_potential.'
 - variant: no capture of industrial process emissions
-  rung: L0
+  how: config
   note: 'industry.process_emissions_cc: false (the vent link stays); with the routes
     switch on it also drops the steel and cement CC retrofit links'
 - variant: steel and cement process CO2 as route outputs with vent-or-capture per
     node
-  rung: L0
+  how: config
   note: 'sector.endogenous_sectors: [steel, cement] (see [[steel-routes-endogenous]],
     [[cement-routes-endogenous]] and the method [[industry-routes-endogenous]])'
 - variant: cut process emissions via route shift (more EAF/recycling)
-  rung: L1
+  how: config
   note: St_primary_fraction / DRI_fraction / HVC_*_fraction per-year dicts.
 - variant: change a sector's process-emission intensity
-  rung: L2
+  how: edit
   note: edit the s_emi handling in the sector function of build_industry_sector_ratios.
 - variant: add a process-emission-free route (e.g. novel cement)
-  rung: L5
+  how: out_of_reach
   note: needs a new production route with its own ratios column and share logic —
     no slot exists.
 - variant: region-specific emission factors from national inventories
-  rung: L3
+  how: edit
   note: ratios are EU-average from JRC-IDEES; per-country factors mean editing/adding
     the country dimension in the ratios inputs.
 where:

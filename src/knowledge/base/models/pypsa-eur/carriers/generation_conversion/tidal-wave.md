@@ -29,7 +29,7 @@ levers:
   provenance: config/config.default.yaml:custom_powerplants; scripts/build_powerplants.py:add_custom_powerplants
 boundary:
 - variant: tidal/wave as extendable generators with an externally computed profile
-  rung: L4
+  how: out_of_reach
   note: 'rule plumbing, not just data: add renewable.tidal + the carrier to renewable_carriers/extendable_carriers
     and a cost row (custom_costs route), then produce profile_tidal.nc AND regions_by_class_tidal.geojson
     in the exact formats (profile/p_nom_max per (bus, bin)) — build_renewable_profiles
@@ -37,18 +37,18 @@ boundary:
     in its wildcard_constraints and add a dedicated producer rule, exactly as rule
     build_hydro_profile does for hydro'
 - variant: 'crude stand-in: site-specific tidal plants as custom powerplants'
-  rung: L3
+  how: edit
   note: rows in data/custom_powerplants.csv + electricity.custom_powerplants; a time-varying
     p_max_pu cannot come from config (the conventional.<carrier> attribute route only
     takes static per-country values), so a resource profile still needs post-processing
-    or the L4 path
+    or the out-of-reach path
 - variant: native resource assessment (tidal currents / wave climate)
-  rung: L5
+  how: out_of_reach
   note: new conversion logic — the getattr(cutout, method) call only dispatches to
     atlite methods, none of which cover tidal/wave; a new method or a from-scratch
     profile computation plus marine eligibility handling
 - variant: reuse offshore grid-connection costing for marine devices
-  rung: L3
+  how: edit
   note: name the carrier 'offwind-<x>'-style or add '-connection-submarine'/'-connection-underground'/'
     -station' cost rows and an average_distance field in the profile — attach_wind_and_solar's
     offwind branch computes distance-based connection cost from exactly these
@@ -86,7 +86,7 @@ data_dependencies:
   availability: exists by default (retrieved/built by the workflow)
 - input: profile_{technology}.nc + regions_by_class_{technology}.geojson in the shipped
     format
-  required_for: the L4 external-profile variant
+  required_for: the out-of-reach external-profile variant
   availability: must be built by the user's new rule (format defined by build_renewable_profiles
     outputs)
 ---

@@ -60,30 +60,30 @@ levers:
   provenance: config/config.default.yaml:energy_totals_year;rules/build_sector.smk:energy_totals_year
 boundary:
 - variant: change the marine fuel mix per year
-  rung: L0
+  how: config
   note: Edit the per-year dicts of the four shares (hydrogen, methanol, oil, LNG;
     must sum to 1 unless intentional scaling).
 - variant: let the model choose the marine fuel mix (oil, methanol, LNG, hydrogen)
-  rung: L0
+  how: config
   note: List the competing fuels in sector.shipping_endogenous (method [[shipping-fuel-endogenous]]);
     the list is the same for every horizon, but the per-year shares of the other fuels
     set how much demand is left to optimise; LNG goes through CH4 liquefaction and
     its methane slip counts as CO2-equivalent
 - variant: scale total shipping demand
-  rung: L1
+  how: config
   note: 'Deliberately let the four shares sum to !=1 with shipping_endogenous empty
     (the code warns but proceeds: ''increased or decreased demand assumptions'').'
 - variant: ammonia shipping
-  rung: L5
+  how: out_of_reach
   note: No shipping ammonia share/carrier in the config or add_shipping, and not an
     allowed shipping_endogenous fuel either; new logic needed (a new entry in the
     supply dict of add_shipping is the template).
 - variant: different port allocation (own port/cargo data)
-  rung: L3
+  how: edit
   note: Replace the attributed_ports dataset input (datasets.attributed_ports / rule
     retrieve_attributed_ports) with same-schema geojson including properties_outflows.
 - variant: seasonal shipping profile
-  rung: L2
+  how: edit
   note: Static p_set in add_shipping; replace with a time series.
 where:
 - change: fuel split, efficiencies, liquefaction, emissions

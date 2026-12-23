@@ -88,55 +88,55 @@ levers:
   provenance: config/config.default.yaml:biomass_transport; scripts/prepare_sector_network.py:add_biomass
 boundary:
 - variant: BtL and electrobiofuels as investment options
-  rung: L0
+  how: config
   note: both default true; electrobiofuels draws the corrected Fischer-Tropsch hydrogen
     input since f2bd0ecb
 - variant: BtL with carbon capture / BioSNG / bioH2
-  rung: L0
+  how: config
   note: flip sector.biomass_to_liquid_cc / sector.biosng(_cc) / sector.bioH2
 - variant: hydrogen-boosted biomethanol and bioSNG (e-biomethanol, e-bioSNG)
-  rung: L0
+  how: config
   note: flip sector.methanol.e_biomethanol / sector.e_biosng (method [[biogenic-carbon-routes]]
     turns all boosted and biogas routes on); they compete with the unboosted routes
     and with methanolisation/methanation on captured CO2
 - variant: use (or not) the conversion waste heat in district heating
-  rung: L0
+  how: config
   note: sector.use_biofuel_waste_heat / sector.use_biosng_waste_heat (0.25 default,
     0 = off, up to 1); only with sector.heating and nodal biomass buses (biomass_spatial
     true)
 - variant: stop force-consuming unsustainable bioliquids
-  rung: L1
+  how: config
   note: set biomass.share_unsustainable_use_retained to 0 for all horizons (the generators
     carry e_sum_min = potential — they are a must-burn, not an option)
 - variant: more or less biomass feedstock
-  rung: L1
+  how: config
   note: biomass.scenario (ENS_Low/Med/High), biomass.year, biomass.classes composition
 - variant: change the boosted routes' yields or costs
-  rung: L1
+  how: config
   note: 'they follow the base and synthesis cost rows (''biomass-to-methanol'', ''BioSNG'',
     ''BtL'', ''methanolisation'', ''methanation'', ''Fischer-Tropsch'': C in fuel,
     C stored, capture rate, efficiency, hydrogen-input, investment) — costs.overwrites
     or data/custom_costs.csv; there is no per-route config key'
 - variant: biofuel blending mandates, distinct biodiesel/bioethanol carriers, or an
     RFNBO quota on the hydrogen
-  rung: L5
+  how: out_of_reach
   note: all liquids pool on EU oil and all hydrogen on the nodal H2 bus; per-fuel
     carriers, origin tracking and quota constraints are bespoke (custom_extra_functionality
     for the quota side)
 - variant: dedicated biojet route to the aviation bus
-  rung: L2
+  how: edit
   note: re-point (a fraction of) the BtL output from spatial.oil.nodes to spatial.oil.kerosene
     in add_biomass — the kerosene demand buses exist already
 - variant: import liquid biofuels
-  rung: L2
+  how: edit
   note: no hook; clone the solid_biomass_import Store/Link pattern onto the EU oil
     bus with an emissions factor
 - variant: regional biofuel plants with capacity caps
-  rung: L2
+  how: edit
   note: set p_nom_max on the respective n.add calls in add_biomass (links are nodal
     via spatial.biomass.nodes)
 - variant: custom potentials for a specific country/region
-  rung: L3
+  how: edit
   note: override the biomass_potentials csv resource (rule build_biomass_potentials
     output) or adjust biomass.classes
 where:

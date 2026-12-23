@@ -31,35 +31,35 @@ levers:
     rules/build_sector.smk:energy_totals_year
 boundary:
 - variant: turn district heating expansion off
-  rung: L0
+  how: config
   note: 'sector.district_heating.progress: 0 for all years (there is no wildcard shortcut
     any more)'
 - variant: raise/lower DH penetration trajectory
-  rung: L0
+  how: config
   note: edit sector.district_heating.progress per-year dict + potential
 - variant: different DH ceiling per country
-  rung: L1
+  how: config
   note: 'sector.district_heating.potential as a {country: value, default: value} dict
     — natively supported in build_district_heat_share.py'
 - variant: override historical DH share for a country
-  rung: L3
+  how: edit
   note: edit data/district_heat_share.csv ('share to satisfy heat demand (residential)
     in percent'); note build_energy_totals takes the MINIMUM of this and JRC IDEES,
-    so raising a share above IDEES needs the L2 edit in build_district_heat_share
+    so raising a share above IDEES needs the code edit in build_district_heat_share
     (function in build_energy_totals.py)
 - variant: per-node / city-level DH shares from own data
-  rung: L3
+  how: edit
   note: replace or post-process the district_heat_share_{horizon}.csv resource (columns
     'district fraction of node', 'urban fraction')
 - variant: change the nodal allocation formula
-  rung: L2
+  how: edit
   note: edit scripts/build_district_heat_share.py (dist_fraction_node arithmetic)
     — isolated script, no network side effects
 - variant: change the central/decentral demand weighting itself
-  rung: L2
+  how: edit
   note: HeatSystem.heat_demand_weighting in scripts/definitions/heat_system.py
 - variant: DH demand share driven by mapped DH-area polygons
-  rung: L4
+  how: out_of_reach
   note: dh_areas geodata (rule build_dh_areas from retrieve_dh_areas) currently scopes
     DH heat sources, not the demand split; wiring it into the share needs new rule
     plumbing into build_district_heat_share

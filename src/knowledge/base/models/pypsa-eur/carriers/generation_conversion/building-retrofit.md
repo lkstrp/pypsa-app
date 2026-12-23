@@ -42,36 +42,36 @@ levers:
   provenance: config/config.default.yaml:reduce_space_heat_exogenously_factor; scripts/prepare_sector_network.py:reduce_space_heat_exogenously_factor
 boundary:
 - variant: uniform demand-reduction renovation trajectory
-  rung: L0
+  how: config
   note: default (reduce_space_heat_exogenously with the factor schedule); change numbers
-    per horizon at L1
+    per horizon by config
 - variant: endogenous cost-optimal retrofit vs supply
-  rung: L0
+  how: config
   note: 'sector.retrofitting.retro_endogen: true (ideally zero the exogenous factors
     to avoid double counting — both mechanisms run together with no guard)'
 - variant: cheaper/dearer renovation sensitivity
-  rung: L1
+  how: config
   note: sector.retrofitting.cost_factor
 - variant: country-differentiated retrofit ambition
-  rung: L3
+  how: edit
   note: cost/saving curves are per country already; differentiated AMBITION needs
     edits to the input data under data/retro/ (building stock, costs) — no per-country
     config knob
 - variant: more/other insulation strengths on the network
-  rung: L2
+  how: edit
   note: l_strength is a module constant in build_retro_cost.py and sample_dE_costs_area
     hard-collapses to moderate+ambitious; expose more strengths by editing that collapse
     (add_heat already loops over whatever strengths the CSV carries)
 - variant: annual renovation-rate limit
-  rung: L5
+  how: out_of_reach
   note: no hook; needs a custom constraint on retrofitting generator p_nom additions
     per horizon in solve_network.py extra_functionality
 - variant: retrofit of hot-water or cooling demand
-  rung: L5
+  how: out_of_reach
   note: retrofit generators are masked to the space-heat profile via w_space; other
     end uses are architecturally out of scope of the block
 - variant: building thermal-mass flexibility (pre-heating), not insulation
-  rung: L0
+  how: config
   note: 'different lever: sector.residential_heat.dsm.enable (heat dsm Store per residential
     heat bus) — see demand book building-heat-dsm'
 where:

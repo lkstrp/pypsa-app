@@ -16,7 +16,7 @@ levers:
     scripts/build_renewable_profiles.py:potential
 boundary:
 - variant: raise/lower onshore wind land-use intensity
-  rung: L1
+  how: config
   note: Edit renewable.onwind.capacity_per_sqkm.
 ---
 

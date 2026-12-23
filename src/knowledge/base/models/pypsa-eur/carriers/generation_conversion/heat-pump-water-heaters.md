@@ -25,30 +25,30 @@ levers:
   provenance: config/config.default.yaml:energy_totals_year; scripts/prepare_sector_network.py:build_heat_demand
 boundary:
 - variant: hot water demand met by heat pumps
-  rung: L0
+  how: config
   note: implicit default — water demand sits on the heat buses the heat pumps serve;
     no action needed, but also no way to see HPWH separately in results
 - variant: change the space-vs-water demand split
-  rung: L3
+  how: edit
   note: 'demand-data change: the water/space columns come from JRC-IDEES/Eurostat
     in build_energy_totals — see the demand book''s residential-water-heating-demand
     carrier card'
 - variant: different water-heating intraday profile
-  rung: L3
+  how: edit
   note: edit data/heat_load_profile_BDEW.csv (columns 'residential water weekday/weekend',
     'services water weekday/weekend'), consumed by rule build_hourly_heat_demand
 - variant: seasonal variation in DHW demand
-  rung: L2
+  how: edit
   note: build_hourly_heat_demand assigns water demand a year-flat profile (only space
     is multiplied by the daily degree-day series); a seasonality factor is a small
     edit in its sector/use loop
 - variant: HPWH as its own technology on a separate hot-water bus (own COP, own tank)
-  rung: L5
+  how: out_of_reach
   note: requires splitting the heat_load fold in add_heat into separate space/water
     buses and adding a dedicated link + cost row + COP at DHW sink temperature; all
     downstream heat techs currently assume one combined bus
 - variant: electrify water heating only (keep fossil space heat)
-  rung: L5
+  how: out_of_reach
   note: impossible per end use today — supply competition is per heat bus; needs the
     same bus split as above
 where:
@@ -71,7 +71,7 @@ data_dependencies:
   required_for: annual water-heating totals per country
   availability: retrieved by the workflow (rule build_energy_totals inputs)
 - input: cost row for a dedicated HPWH
-  required_for: the L5 explicit-HPWH variant
+  required_for: the out-of-reach explicit-HPWH variant
   availability: absent — no such row is consumed anywhere at this ref
 ---
 

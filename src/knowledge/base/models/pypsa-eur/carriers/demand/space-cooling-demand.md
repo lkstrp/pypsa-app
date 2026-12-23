@@ -5,19 +5,19 @@ out_of_box:
 levers: []
 boundary:
 - variant: Today's AC electricity implicitly in the load
-  rung: L0
+  how: config
   note: Historical ENTSO-E/OPSD profiles include actual cooling consumption; not separable.
 - variant: Weather-driven cooling demand time series
-  rung: L4
+  how: out_of_reach
   note: New rule mirroring build_daily_heat_demand/build_hourly_heat_demand (atlite
     exposes cooling_demand in recent versions); wildcard/output plumbing in rules/build_sector.smk.
 - variant: Explicit cooling load with totals
-  rung: L5
+  how: out_of_reach
   note: Cooling totals would need extraction from JRC-IDEES residential/tertiary data
-    (not currently read) or Odyssee — L3 data — plus load construction and base-load
+    (not currently read) or Odyssee — data edit — plus load construction and base-load
     subtraction in prepare_sector_network.
 - variant: District cooling
-  rung: L5
+  how: out_of_reach
   note: No carrier/bus structure; district heating in add_heat is the closest pattern.
 where:
 - change: Template for a cooling rule

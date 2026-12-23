@@ -48,46 +48,46 @@ levers:
   provenance: config/config.default.yaml:mode; scripts/cluster_gas_network.py:load_bus_regions
 boundary:
 - variant: run with today's gas grid, fixed capacities
-  rung: L0
+  how: config
   note: default (sector.gas_network true, H2_retrofit false)
 - variant: ignore gas transport (copperplate gas)
-  rung: L0
+  how: config
   note: 'sector.gas_network: false'
 - variant: let the model repurpose gas pipes to hydrogen
-  rung: L0
+  how: config
   note: 'sector.H2_retrofit: true — the retrofit constraint is already wired into
-    extra_functionality; tune the yield with H2_retrofit_capacity_per_CH4 (L1)'
+    extra_functionality; tune the yield with H2_retrofit_capacity_per_CH4 (config)'
 - variant: stronger guaranteed connectivity / more new-pipe candidates
-  rung: L1
+  how: config
   note: raise sector.gas_network_connectivity_upgrade (k-edge augmentation)
 - variant: remove or change compression losses
-  rung: L1
+  how: config
   note: edit sector.transmission_efficiency (drop 'gas pipeline' from enable or change
     compression_per_1000km)
 - variant: allow expansion of existing gas pipeline capacity
-  rung: L2
+  how: edit
   note: in add_h2_gas_infrastructure the non-retrofit branch sets p_nom_extendable
     False with p_nom_max inf unused — flip extendable True and give a CH4 pipeline
     capital cost (the cost row 'CH4 (g) pipeline' is already used for new pipes)
 - variant: add a specific planned pipeline / interconnector
-  rung: L3
+  how: edit
   note: append a row to the clustered gas network CSV (resources gas_network_clustered.csv)
     or the upstream gas_network.csv — columns bus0, bus1, p_nom, p_min_pu, length,
     name
 - variant: change capacity estimates for poorly-reported pipes
-  rung: L2
+  how: edit
   note: tune the correction thresholds / diameter mapping in build_gas_network.py::prepare_dataset
     (correction_threshold_p_nom, diameter_to_capacity)
 - variant: pipe-level decommissioning by age
-  rung: L2
+  how: edit
   note: build_year survives into the cleaned data; apply lifetimes in add_h2_gas_infrastructure
     instead of lifetime=inf
 - variant: explicit gas distribution network below the region level
-  rung: L5
+  how: out_of_reach
   note: only a capex adder exists (insert_gas_distribution_costs); a real distribution
     topology is out of scope of the data and code
 - variant: linepack / pressure / flow physics
-  rung: L5
+  how: out_of_reach
   note: pipes are transport Links with static efficiency — no gas flow physics anywhere
 where:
 - change: raw pipe parsing, capacity/length corrections, bidirectionality

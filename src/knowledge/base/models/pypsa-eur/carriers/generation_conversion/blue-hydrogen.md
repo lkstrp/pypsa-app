@@ -34,31 +34,31 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: blue + grey hydrogen as investment options
-  rung: L0
+  how: config
   note: default — SMR and SMR CC both true at every node
 - variant: blue-only (no unabated grey H2)
-  rung: L1
+  how: config
   note: 'sector.SMR: false, keep SMR_cc true'
 - variant: no fossil hydrogen at all
-  rung: L1
+  how: config
   note: 'sector.SMR: false and sector.SMR_cc: false'
 - variant: different capture rate
-  rung: L1
+  how: config
   note: sector.cc_fraction (0-1); with default configs it only affects SMR CC since
     bioH2 is off
 - variant: existing SMR fleet as brownfield capacity
-  rung: L2
+  how: edit
   note: no data hook — add non-extendable SMR links with p_nom/build_year in add_h2_gas_infrastructure
 - variant: cap the blue share of hydrogen supply
-  rung: L5
+  how: out_of_reach
   note: no share machinery; custom constraint over SMR-link vs electrolysis-link dispatch
     via the custom_extra_functionality hook
 - variant: upstream methane leakage / well-to-gate emissions
-  rung: L2
+  how: edit
   note: no representation; simplest faithful edit is an extra co2 atmosphere output
     coefficient on the SMR links (or on the gas supply generators) in add_h2_gas_infrastructure
 - variant: ATR or methane pyrolysis as alternative routes
-  rung: L3
+  how: edit
   note: clone the SMR CC block with new cost rows (technology-data has none wired;
     rows must be added via data/custom_costs.csv)
 where:

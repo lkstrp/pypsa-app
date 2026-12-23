@@ -36,40 +36,40 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: solar thermal competes for building and district heat
-  rung: L0
+  how: config
   note: default — extendable collectors on every heat bus
 - variant: disable solar thermal
-  rung: L0
+  how: config
   note: 'sector.solar_thermal: false'
 - variant: change collector tilt/azimuth or clearsky model
-  rung: L1
+  how: config
   note: solar_thermal.orientation / solar_thermal.clearsky_model (top-level chapter,
     not under sector:)
 - variant: calibrate collector yield to observed output
-  rung: L1
+  how: config
   note: sector.solar_cf_correction
 - variant: rooftop-area or per-capita potential cap
-  rung: L2
+  how: edit
   note: no key and no potential input; set p_nom_max on the collector n.add in add_heat
-    (a data-driven cap would mirror build_solar_rooftop_potentials, L3+L4)
+    (a data-driven cap would mirror build_solar_rooftop_potentials, data edit+out of reach)
 - variant: only district-scale (or only building-scale) solar thermal
-  rung: L2
+  how: edit
   note: single global switch covers all five systems; guard the add_heat solar block
     by heat_system to restrict
 - variant: temperature-class collector model (flat-plate vs evacuated tube vs concentrating)
-  rung: L5
+  how: out_of_reach
   note: one atlite parameterisation and one cost row per central/decentral; multiple
     collector classes need parallel profiles + generators
 - variant: solar process heat for industry
-  rung: L2
+  how: edit
   note: industry heat has no solar route; with sector.industry_heat.enable the band
     buses exist (served by gas/H2/biomass firing, electric boilers and heat pumps
     in add_industry_heat), so a solar-thermal link onto heat100-200 industry is a
     code branch there plus the profile input
 - variant: existing solar thermal stock (brownfield)
-  rung: L2
+  how: edit
   note: not in the myopic heating vintages; extend add_heating_capacities_installed_before_baseyear
-    and the existing_heating_raw.csv data (L3) to include it
+    and the existing_heating_raw.csv data (data edit) to include it
 where:
 - change: collector generator creation (profile scaling, costs)
   anchor: scripts/prepare_sector_network.py::add_heat (options['solar_thermal'] blocks,

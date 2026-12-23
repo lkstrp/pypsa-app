@@ -38,36 +38,36 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: LV layer with costed distribution reinforcement
-  rung: L0
+  how: config
   note: 'default on in sector runs (sector.electricity_distribution_grid: true)'
 - variant: run without a distribution layer
-  rung: L0
+  how: config
   note: 'sector.electricity_distribution_grid: false'
 - variant: scale distribution grid cost (e.g. sensitivity study)
-  rung: L1
+  how: config
   note: 'use costs.overwrites {investment: {electricity distribution grid: ...}} or
     a data/custom_costs.csv row'
 - variant: change distribution losses
-  rung: L1
+  how: config
   note: sector.transmission_efficiency['electricity distribution grid'].efficiency_static
     (affects both the demand deduction and the link efficiency)
 - variant: drop the RES grid-connection cost adder
-  rung: L0
+  how: config
   note: 'sector.electricity_grid_connection: false'
 - variant: re-point an additional technology to the LV bus (or keep one on HV)
-  rung: L2
+  how: edit
   note: the re-pointing is a hardcoded list of carrier-string matches in insert_electricity_distribution_grid
     — add/remove the relevant bus-suffix block there
 - variant: distribution capacity floor reflecting today's transformers
-  rung: L2
+  how: edit
   note: the distribution Link is greenfield-extendable with no p_nom_min; set p_nom/p_nom_min
     in the n.add call in insert_electricity_distribution_grid (no data source shipped)
 - variant: LV layer in the electricity-only workflow
-  rung: L2
+  how: edit
   note: no hook exists; port a reduced insert_electricity_distribution_grid into add_electricity
     — localised but real code
 - variant: real feeder topology / hosting capacity / LV power flow
-  rung: L5
+  how: out_of_reach
   note: structurally out of scope — one aggregate LV bus per region, transport-link
     coupling, no feeder data in the workflow
 where:

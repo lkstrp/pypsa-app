@@ -61,50 +61,50 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: run without any CHP
-  rung: L0
+  how: config
   note: 'sector.chp.enable: false removes central and micro CHP in one flip'
 - variant: building-level micro gas CHP
-  rung: L0
+  how: config
   note: 'sector.chp.micro_chp: true (with chp.enable true)'
 - variant: gas-only CHP (drop biomass CHP)
-  rung: L1
+  how: config
   note: 'sector.chp.fuel: [gas]'
 - variant: coal or oil CHP
-  rung: L1
+  how: config
   note: append 'coal'/'oil' to sector.chp.fuel — mechanically works (own fuel bus
     + CO2 intensity + CC variant) but is priced with the 'central gas CHP' cost row;
-    correct economics need a code edit to key the costs.at lookups per fuel (L2) plus
-    cost rows (L3)
+    correct economics need a code edit to key the costs.at lookups per fuel plus
+    cost rows (data edit)
 - variant: CHP without the carbon-capture variants
-  rung: L2
+  how: edit
   note: 'no config switch — the CC add calls in add_heat and add_biomass are unconditional;
     comment them out or filter afterwards (contrast: waste CHP CC, industry.waste_to_energy_cc,
     and coal CC DO have flags)'
 - variant: control where central CHP can be built
-  rung: L1
+  how: config
   note: CHP follows the district heating footprint — tune sector.district_heating.potential/progress
     (see district-heating carrier card); no direct per-node CHP siting key
 - variant: override CHP costs/efficiencies
-  rung: L1
+  how: config
   note: costs.overwrites for investment/VOM/efficiency/lifetime; c_b, efficiency-heat
-    and capture attributes only via data/custom_costs.csv rows (L3)
+    and capture attributes only via data/custom_costs.csv rows (data edit)
 - variant: cap or force CHP capacity at a node
-  rung: L2
+  how: edit
   note: no per-carrier link capacity key; set p_nom_max/p_nom_min in the n.add calls
     in add_heat / add_biomass
 - variant: represent the existing fossil CHP fleet with real heat output
-  rung: L5
+  how: out_of_reach
   note: only Bioenergy maps to a heat-producing brownfield CHP in add_existing_baseyear;
     gas/coal CHPs become power-only links — wiring them to heat buses with vintages
     is bespoke (the biomass branch there is the template)
 - variant: flexible extraction/condensing operation (variable heat-to-power ratio)
-  rung: L5
+  how: out_of_reach
   note: requires splitting each CHP into paired electric/heat links carrying p_nom_ratio
     and c_b AND re-wiring the orphaned add_chp_constraints into extra_functionality
     in solve_network.py — the constraint code exists but is never called and nothing
     it matches is ever built
 - variant: hydrogen / fuel-cell CHP
-  rung: L5
+  how: out_of_reach
   note: no such link; new multilink in add_heat (H2 bus0, elec + urban central heat
     out) plus cost rows; the existing 'H2 Fuel Cell' link is electricity-only (its
     waste heat only feeds district heating via sector.use_fuel_cell_waste_heat, see

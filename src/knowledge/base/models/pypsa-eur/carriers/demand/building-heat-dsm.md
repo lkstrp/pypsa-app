@@ -24,31 +24,31 @@ levers:
   provenance: config/config.default.yaml:restriction_time; scripts/build_hourly_heat_demand.py:restriction_time
 boundary:
 - variant: Enable heat DSM
-  rung: L0
+  how: config
   note: Flip sector.residential_heat.dsm.enable.
 - variant: More/less flexible participation, other years
-  rung: L1
+  how: config
   note: Edit the restriction_value dict (keyed by investment year, .get(investment_year)
     — years missing from the dict yield None; keep keys aligned with planning horizons).
 - variant: Longer/shorter shifting windows
-  rung: L1
+  how: config
   note: restriction_time list of checkpoint hours (fewer checkpoints = longer windows).
 - variant: One-directional flexibility (pre-heat only)
-  rung: L1
+  how: config
   note: 'Set direction: [overheat].'
 - variant: DSM on services heat systems
-  rung: L2
+  how: edit
   note: The heat_system membership list in the add_heat DSM block hardcodes the three
     residential-serving systems; extend it (and decide the e_nom basis, currently
     'residential space' only).
 - variant: Country-specific participation shares
-  rung: L2
+  how: edit
   note: restriction_value is a scalar per year applied to all nodes; a per-country
     map needs a small edit where the profile is scaled.
 - variant: Physical building RC / comfort-temperature model
-  rung: L5
+  how: out_of_reach
   note: Energy-bucket Store is the modelling frontier here; an RC model needs new
-    component logic and building-parameter data (L3).
+    component logic and building-parameter data (data edit).
 where:
 - change: Availability profile with checkpoints
   anchor: scripts/build_hourly_heat_demand.py:heat_dsm_profile (output residential_heat_dsm_profile

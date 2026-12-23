@@ -54,37 +54,37 @@ levers:
     to gas
 boundary:
 - variant: cap gas burned in power plants (electricity workflow)
-  rung: L0
+  how: config
   note: electricity.gaslimit_enable + gaslimit — a fuel budget, not an emissions species;
     Generators only
 - variant: tighten CO2 cap / price (indirectly penalising gas, hence leaks)
-  rung: L1
+  how: config
   note: co2_budget.upper (both workflows) or costs.emission_prices (price instead
     of cap)
 - variant: count methane leakage as CO2e on all gas use
-  rung: L3
+  how: edit
   note: 'data/custom_costs.csv row: technology ''gas'', parameter ''CO2 intensity'',
     value = combustion + leak_rate x GWP x CH4-per-MWh; propagates everywhere automatically
     — but also scales the biogas-upgrading credit and the CC capture splits that read
     the same number'
 - variant: leakage differentiated by supply route (domestic vs pipeline import vs
     LNG)
-  rung: L2
+  how: edit
   note: the entry-type data exists (gas_input_nodes lng/pipeline/production columns)
     but is summed into one fossil gas generator per entry node in add_h2_gas_infrastructure
     — split it per type and clone the oil 'primary bus + emitting Link' pattern from
     add_carrier_buses
 - variant: explicit CH4 tracking with a GWP-weighted warming constraint
-  rung: L5
+  how: out_of_reach
   note: new 'ch4 atmosphere' carrier/Store plus emission terms on every methane-touching
     link and a combined constraint — mirror add_co2_tracking and the co2_atmosphere
     GlobalConstraint machinery
 - variant: abatement supply curve (LDAR, flare-gas recovery)
-  rung: L5
+  how: out_of_reach
   note: new abatement Links/variables against a leak stream that itself must first
     be modelled; nothing to parameterise exists
 - variant: non-energy methane (agriculture, waste)
-  rung: L5
+  how: out_of_reach
   note: absent; the co2_totals sector accounting (determine_emission_sectors) covers
     agriculture only as CO2
 where:
@@ -119,7 +119,7 @@ data_dependencies:
   required_for: any defensible leakage number
   availability: absent — must be supplied by the user
 - input: abatement cost curves
-  required_for: the L5 abatement variant
+  required_for: the out-of-reach abatement variant
   availability: absent
 ---
 

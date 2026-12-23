@@ -78,23 +78,23 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: e-methanol synthesis as an investment option
-  rung: L0
+  how: config
   note: default — requires sector.industry true (the link is created in add_industry)
 - variant: methanol as shipping fuel with a configurable share
-  rung: L0
+  how: config
   note: default ramp reaches 100% by 2050; adjust sector.shipping_methanol_share
 - variant: shipping methanol chosen endogenously against oil, LNG and hydrogen
-  rung: L0
+  how: config
   note: 'sector.shipping_endogenous: [methanol, oil, lng] or similar (method [[shipping-fuel-endogenous]])'
 - variant: methanol-to-olefins/aromatics (methanol as HVC feedstock)
-  rung: L0
+  how: config
   note: 'sector.methanol.meoh_to_oa: true; the link draws from the methanol bus, so
     e-methanol, biomass-to-methanol and imports all serve it'
 - variant: flexible (load-following) synthesis
-  rung: L1
+  how: config
   note: 'sector.min_part_load_methanolisation: 0'
 - variant: e-methanol-only supply (no biogenic or fossil methanol)
-  rung: L1
+  how: config
   note: 'sector.methanol.biomass_to_methanol: false and keep off (the shipped default)
     biomass_to_methanol_cc, e_biomethanol, biogas_to_methanol, e_biogas_methanol,
     grey_methanol and blue_methanol; with sector.endogenous_sectors under myopic/perfect
@@ -102,33 +102,33 @@ boundary:
     keeps import methanol if enabled'
 - variant: methanol from biogenic carbon with added hydrogen (e-biomethanol, e-biogas-methanol)
     or from biogas
-  rung: L0
+  how: config
   note: 'sector.methanol.e_biomethanol / biogas_to_methanol / e_biogas_methanol: true
     (method [[biogenic-carbon-routes]])'
 - variant: fossil methanol baseline (grey) or with capture (blue)
-  rung: L0
+  how: config
   note: 'sector.methanol.grey_methanol / blue_methanol: true; both extendable at every
     gas location (nodal with sector.gas_network)'
 - variant: restrict synthesis CO2 to DAC or biogenic sources
-  rung: L5
+  how: out_of_reach
   note: CO2 is pooled on the co2 stored buses — needs bespoke source-tracked buses
     or a custom constraint
 - variant: regional methanol balancing with transport
-  rung: L2
+  how: edit
   note: define_spatial hardcodes the single EU methanol bus; nodalising needs edits
     there plus new transport links (no config key)
 - variant: e-methanol export
-  rung: L2
+  how: edit
   note: no export machinery; add a Load/negative-price Generator on the EU methanol
     bus (the import methanol block is the accounting template)
 - variant: methanol synthesis without the industry sector
-  rung: L2
+  how: edit
   note: move/duplicate the methanolisation block out of add_industry (it is not reachable
     with sector.industry false)
 - variant: change synthesis costs or energetics
-  rung: L1
+  how: config
   note: costs.overwrites for cost columns; input-coefficient attributes via data/custom_costs.csv
-    rows (L3)
+    rows (data edit)
 where:
 - change: synthesis link creation (siting, part load, input coefficients)
   anchor: scripts/prepare_sector_network.py::add_industry (methanolisation n.add on

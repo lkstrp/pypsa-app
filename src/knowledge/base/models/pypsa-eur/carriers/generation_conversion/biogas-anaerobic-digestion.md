@@ -72,51 +72,51 @@ levers:
   provenance: config/config.default.yaml:biomass; scripts/prepare_sector_network.py:add_biomass
 boundary:
 - variant: biogas upgraded to biomethane (default)
-  rung: L0
+  how: config
   note: sector.biogas_upgrading true + sector.biomass true — resource from ENSPRESO
     manure+sludge, upgraded into the gas buses
 - variant: negative-emission biomethane (capture upgrading CO2)
-  rung: L0
+  how: config
   note: 'sector.biogas_upgrading_cc: true adds the ''biogas to gas CC'' Link'
 - variant: biogas to methanol, with or without added hydrogen
-  rung: L0
+  how: config
   note: 'sector.methanol.biogas_to_methanol / sector.methanol.e_biogas_methanol: true
     (method [[biogenic-carbon-routes]]); they compete with upgrading for the biogas'
 - variant: change the biogas methanol constants (efficiency, hydrogen, cost, biogas
     CO2 share)
-  rung: L1
+  how: config
   note: sector.biogas_methanol.<route>.* and biogas_carbon_intensity; a route whose
     methanol binds more carbon than biogas_carbon_intensity is refused (ValueError)
 - variant: more/less biogas resource region-wide
-  rung: L0
+  how: config
   note: biomass.scenario ENS_High/ENS_Low (rebuilds the potentials CSV); no scalar
     override
 - variant: add feedstocks to the biogas potential (e.g. move a commodity into biogas)
-  rung: L1
+  how: config
   note: edit biomass.classes.biogas — but only commodities already in ENSPRESO can
     be remapped; anything outside the four output columns is dropped
 - variant: single EU biogas pool
-  rung: L1
+  how: config
   note: 'sector.gas_network: false pools biogas (and gas) on EU buses'
 - variant: override biogas / upgrading cost assumptions
-  rung: L3
+  how: edit
   note: edit the 'biogas', 'biogas upgrading', 'biogas CC' rows via data/custom_costs.csv
     (costs.custom_cost_fn) or the technology-data source
 - variant: direct biogas use (biogas engine / CHP on raw biogas)
-  rung: L2
+  how: edit
   note: no such link — add a biogas -> AC (or -> heat) Link in add_biomass beside
     the 'biogas to gas' Link; needs a cost row for the engine
 - variant: own per-region biogas potential dataset
-  rung: L3
+  how: edit
   note: supply the 'biogas' column of the biomass_potentials CSV directly, or rewire
     build_biomass_potentials' ENSPRESO inputs
 - variant: explicit anaerobic-digestion process (feedstock supply curves, digester
     capacity/cost)
-  rung: L5
+  how: out_of_reach
   note: nothing to parameterise — needs new feedstock buses/stores and digestion Links;
     the potential is a bare resource ceiling
 - variant: methane-slip / fugitive emissions on digestion or upgrading
-  rung: L5
+  how: out_of_reach
   note: the CO2 accounting has no CH4/GWP term; crediting or charging slip requires
     bespoke emission terms (cf. methane-abatement carrier card)
 where:

@@ -76,7 +76,7 @@ async def test_write_bundle_returns_the_verdict_shape(env) -> None:
 async def test_write_bundle_returns_a_failing_verdict_not_an_error(env) -> None:
     db, *_rest, study, deps = env
     settle_all(db, study)
-    cited = {"book": "generation_conversion", "card": "nope", "rung": "L1"}
+    cited = {"book": "generation_conversion", "card": "nope"}
 
     result = await study_bundle_tools.write_bundle(
         run_context(deps), Bundle.model_validate(bundle_doc(justified_by=cited))

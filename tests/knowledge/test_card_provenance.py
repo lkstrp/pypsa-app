@@ -131,8 +131,8 @@ def _entry_data_problems(handle, fork_root: Path) -> list[str]:
         if carrier.section is None or carrier.part_of is not None:
             continue
         card = f"carriers/{carrier.book}/{carrier.id}"
-        for i, rung in enumerate(carrier.section.boundary):
-            for key in rung.config or {}:
+        for i, item in enumerate(carrier.section.boundary):
+            for key in item.config or {}:
                 parts = [p for p in key.split(".") if not p.startswith("<")]
                 dotted = ".".join(parts)
                 known = deep_get(defaults, dotted) is not MISSING or bool(
@@ -140,7 +140,7 @@ def _entry_data_problems(handle, fork_root: Path) -> list[str]:
                 )
                 if not known:
                     problems.append(f"{card} boundary[{i}].config: {key}")
-            for place in rung.edits:
+            for place in item.edits:
                 path = fork_root / place.file
                 if not path.is_file():
                     problems.append(f"{card} boundary[{i}].edit: no {place.file}")
@@ -167,12 +167,13 @@ def test_entry_data_problems_names_an_unknown_key_and_a_missing_place(
         card.read_text().replace(
             "boundary: []",
             "boundary:\n"
-            "- {variant: a, rung: L1, config: {sector.allam_cycle_gas: false}}\n"
-            "- {variant: b, rung: L1, config: {sector.nope.<year>: 1}}\n"
-            "- {variant: c, rung: L2, edit: {file: scripts/mod.py, place: add_thing}}\n"
-            "- {variant: d, rung: L2, edit: {file: scripts/mod.py, place: gone}}\n"
-            "- {variant: e, rung: L2, edit: {file: scripts/none.py}}\n"
-            "- {variant: f, rung: L3, config: {sector.allam_cycle_gas: false},"
+            "- {variant: a, how: config, config: {sector.allam_cycle_gas: false}}\n"
+            "- {variant: b, how: config, config: {sector.nope.<year>: 1}}\n"
+            "- {variant: c, how: edit,"
+            " edit: {file: scripts/mod.py, place: add_thing}}\n"
+            "- {variant: d, how: edit, edit: {file: scripts/mod.py, place: gone}}\n"
+            "- {variant: e, how: edit, edit: {file: scripts/none.py}}\n"
+            "- {variant: f, how: edit, config: {sector.allam_cycle_gas: false},"
             " edit: [{file: scripts/mod.py, place: add_thing}, {file: data/none.csv}]}",
         )
     )

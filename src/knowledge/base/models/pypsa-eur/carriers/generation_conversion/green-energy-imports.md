@@ -48,44 +48,44 @@ levers:
   provenance: config/config.default.yaml:H2_network; scripts/prepare_sector_network.py:add_h2_gas_infrastructure
 boundary:
 - variant: allow green imports of all five carriers
-  rung: L0
+  how: config
   note: 'sector.imports.enable: true'
 - variant: hydrogen-only (or any subset of) import options
-  rung: L1
+  how: config
   note: prune sector.imports.price to the desired keys
 - variant: cap or force total import volume
-  rung: L1
+  how: config
   note: sector.imports.limit + limit_sense ('>=' models import-dependency scenarios)
 - variant: different import price scenario
-  rung: L1
+  how: config
   note: sector.imports.price values; for horizon-varying prices in myopic runs use
     per-horizon scenario configs (run.scenarios), since the values are scalars
 - variant: solid biomass imports
-  rung: L1
+  how: config
   note: 'sector.solid_biomass_import.enable: true (own price/volume/upstream-emissions
     knobs; NOT counted by the green import limit constraint, which matches carriers
     containing ''import'' — ''solid biomass import'' DOES match, so it is included;
     check limit accounting when combining)'
 - variant: expand H2/gas import capacity beyond today's entry infrastructure
-  rung: L2
+  how: edit
   note: capacities are fixed p_nom from gas_input_nodes in add_import_options; make
     the import generators/links extendable with a terminal capital cost there — or
-    patch the entry data (L3)
+    patch the entry data (data edit)
 - variant: per-carrier or per-country import limits
-  rung: L2
+  how: edit
   note: split the single lhs in add_import_limit_constraint by carrier/bus — localised
     solver-constraint edit
 - variant: exporter supply curves / regional price differentiation
-  rung: L5
+  how: out_of_reach
   note: needs new data and generator structure (stepwise supply curves per origin);
     nothing in the codebase — the upstream pypsa-eur import branch (Hampp et al.)
     is not merged at this ref
 - variant: green electricity imports (HVDC from outside scope)
-  rung: L5
+  how: out_of_reach
   note: no external electricity nodes exist; would need new buses, links and boundary
     data
 - variant: seasonal / time-varying import prices
-  rung: L2
+  how: edit
   note: marginal_cost of the import components is static; assign a marginal_cost time
     series to them in add_import_options
 where:

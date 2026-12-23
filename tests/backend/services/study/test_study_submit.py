@@ -74,7 +74,7 @@ if TYPE_CHECKING:
 # What the pypsa-eur profile renders to for the fixture workdir's config.
 COMPOSED_TARGET = "resources/test/networks/composed_2050.nc"
 RENDERED_TARGET = "results/test/networks/solved_2050.nc"
-SPECS_CITATION = {"book": "specs", "card": "extraction", "rung": "L0"}
+SPECS_CITATION = {"book": "specs", "card": "extraction"}
 
 _PIXI_SHIM = """#!/bin/bash
 if [ "$2" = "python" ]; then
@@ -239,7 +239,7 @@ async def test_a_config_change_wins_over_the_profiles_base_config(
     extra = {
         "key": "solving.solver.name",
         "value": "cbc",
-        "justified_by": {"book": "generation_conversion", "card": "wind", "rung": "L1"},
+        "justified_by": {"book": "generation_conversion", "card": "wind"},
     }
     user, project, session, _ = _study(db, tmp_path, bundle_doc(extra_changes=[extra]))
 
@@ -307,13 +307,7 @@ async def test_the_second_submission_without_a_trigger_is_refused(
     ("bundle", "code"),
     [
         (
-            bundle_doc(
-                justified_by={
-                    "book": "generation_conversion",
-                    "card": "nope",
-                    "rung": "L1",
-                }
-            ),
+            bundle_doc(justified_by={"book": "generation_conversion", "card": "nope"}),
             "citation-unresolvable",
         ),
         (None, "bundle-missing"),

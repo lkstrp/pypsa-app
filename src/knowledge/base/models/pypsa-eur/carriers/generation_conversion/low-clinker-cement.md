@@ -34,18 +34,18 @@ levers:
   provenance: config/config.default.yaml:process_emissions_cc; scripts/prepare_sector_network.py:process_emissions_cc
 boundary:
 - variant: capture cement process emissions instead of reducing clinker
-  rung: L0
+  how: config
   note: 'already endogenous — the ''process emissions CC'' link (cement capture cost
     row) is added by default (industry.process_emissions_cc: true); sequestration
     limits and CO2 network govern uptake (see industrial-ccs carrier card)'
 - variant: capture retrofit on the cement kiln (calcination plus fuel CO2)
-  rung: L0
+  how: config
   note: 'cement in sector.endogenous_sectors with industry.process_emissions_cc (see
     [[cement-routes-endogenous]] and the method [[industry-routes-endogenous]]): ''<node>
     cement CC'' (cement carbon capture retrofit, capture rate and electricity from
     technology-data) competes with the vent link per node'
 - variant: endogenous kiln fuel choice (gas vs hydrogen vs CC)
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous): most
     cement heat sits in the heat500+ industry band with gas, gas CC and hydrogen firing
     competing (hydrogen at a placeholder cost, no electric kiln), see industry-process-heat-endogenous.
@@ -53,35 +53,35 @@ boundary:
     picks among solid biomass, gas and waste on the ''cement heat'' bus instead (no
     hydrogen there).'
 - variant: 'lower clinker ratio: cut cement process emissions per tonne by X%'
-  rung: L2
+  how: edit
   note: 'exogenous path: no config key — scale the ''process emission'' entry of the
     Cement block in build_industry_sector_ratios.py (future ratios) and note today''s
     country ratios blend in via fraction_future; alternatively post-process the industry_sector_ratios_{year}
-    resource (L3). The endogenous cement kiln reads the same ratios, so the edit carries
+    resource (data edit). The endogenous cement kiln reads the same ratios, so the edit carries
     over to it'
 - variant: lower clinker ratio on the endogenous cement route
-  rung: L2
+  how: edit
   note: the kiln keeps the exogenous Cement ratios, so the same ratio edit as on the
     exogenous path applies (or a scaling in cement_kiln_parameters); a 'cement finishing,clinker-input'
     row in data/custom_costs.csv only changes the kiln capex
 - variant: lower cement demand (material efficiency)
-  rung: L2
+  how: edit
   note: no cement demand factor exists (contrast sector.HVC_demand_factor for chemicals);
     scale the Cement column in build_industrial_production_per_country(_tomorrow)
     — a one-line edit
 - variant: SCM/calcined-clay production as a technology with its own energy demand
-  rung: L5
+  how: out_of_reach
   note: needs new material-flow representation (clinker vs SCM buses, calcination
     link at ~800 °C, availability data) — nothing to build on
 - variant: endogenous clinker-substitution vs capture trade-off
-  rung: L5
+  how: out_of_reach
   note: requires clinker share as a decision variable — bespoke components plus cost
     data; the routes switch keeps the exogenous intensities per tonne of cement, so
     only capture and kiln fuel are chosen
 - variant: re-site cement production
-  rung: L3
+  how: edit
   note: edit the GEM cement tracker input (rule retrieve_gem_gcct) or the capacity
-    logic in prepare_gem_cement_database (L2)
+    logic in prepare_gem_cement_database (code edit)
 where:
 - change: cement energy and process-emission intensities
   anchor: scripts/build_industry_sector_ratios.py::nonmetalic_mineral_products (Cement

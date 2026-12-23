@@ -1,23 +1,20 @@
 {
   "$defs": {
-    "BoundaryRung": {
+    "BoundaryEntry": {
       "additionalProperties": false,
-      "description": "A variant of a carrier and the rung of the ladder it sits on.\n\nThe entry's content is data where it can be: `config` is the change of a\nconfig rung (dotted key to value; `<name>` marks a value the user sets, a\n`<year>` key segment the run's horizon), `edit` the file and place of an\nedit rung (one place or several), and `nearest` the route that does run for\na variant out of reach. An edit entry may carry the config that goes with\nits edits; a bundle cites those keys at a config rung of the same card.",
+      "description": "A variant of a carrier and how it is reached in this model.\n\nThe entry's content is data where it can be: `config` is the change of a\nconfig entry (dotted key to value; `<name>` marks a value the user sets, a\n`<year>` key segment the run's horizon), `edit` the file and place of an\nedit entry (one place or several), and `nearest` the route that does run for\na variant out of reach. An edit entry may carry the config that goes with\nits edits.",
       "properties": {
         "variant": {
           "title": "Variant",
           "type": "string"
         },
-        "rung": {
+        "how": {
           "enum": [
-            "L0",
-            "L1",
-            "L2",
-            "L3",
-            "L4",
-            "L5"
+            "config",
+            "edit",
+            "out_of_reach"
           ],
-          "title": "Rung",
+          "title": "How",
           "type": "string"
         },
         "note": {
@@ -64,9 +61,9 @@
       },
       "required": [
         "variant",
-        "rung"
+        "how"
       ],
-      "title": "BoundaryRung",
+      "title": "BoundaryEntry",
       "type": "object"
     },
     "CarrierAssert": {
@@ -207,7 +204,7 @@
     "boundary": {
       "default": [],
       "items": {
-        "$ref": "#/$defs/BoundaryRung"
+        "$ref": "#/$defs/BoundaryEntry"
       },
       "title": "Boundary",
       "type": "array"

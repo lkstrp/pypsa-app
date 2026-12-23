@@ -31,34 +31,34 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: fuel cells as reconversion option (sector run)
-  rung: L0
+  how: config
   note: 'default (sector.hydrogen_fuel_cell: true), incl. full waste-heat credit at
     district-heating nodes'
 - variant: fuel cells in an electricity-only run
-  rung: L0
+  how: config
   note: default via 'H2' in electricity.extendable_carriers.Store (attach_stores discharger)
 - variant: remove fuel cells / forbid reconversion
-  rung: L1
+  how: config
   note: 'sector.hydrogen_fuel_cell: false (and sector.hydrogen_turbine: false to forbid
     ALL H2-to-power)'
 - variant: electricity-only fuel cells (no heat credit)
-  rung: L1
+  how: config
   note: 'sector.use_fuel_cell_waste_heat: 0'
 - variant: technology-specific classes (SOFC vs PEMFC)
-  rung: L2
-  note: overwrite the single 'fuel cell' row for one class (L1); parallel classes
-    need cloned n.add blocks in add_h2_gas_infrastructure plus cost rows (L3)
+  how: edit
+  note: overwrite the single 'fuel cell' row for one class (config); parallel classes
+    need cloned n.add blocks in add_h2_gas_infrastructure plus cost rows (data edit)
 - variant: capacity bounds per node or country
-  rung: L2
+  how: edit
   note: no config key and CCL only reaches Generators — set p_nom_max on the n.add
     call or write a custom constraint
 - variant: building-level fuel-cell micro-CHP
-  rung: L5
+  how: out_of_reach
   note: no such asset; the gas 'micro gas CHP' block in add_heat is the structural
     template but an H2 variant needs new links, decentral H2 delivery assumptions
     and cost rows
 - variant: heat-led operation / heat-to-power ratio control
-  rung: L5
+  how: out_of_reach
   note: outputs are rigid multilink coefficients; flexible ratios need paired links
     plus custom constraints (cf. the dormant add_chp_constraints machinery)
 where:

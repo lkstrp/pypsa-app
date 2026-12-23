@@ -26,26 +26,26 @@ levers:
 boundary:
 - variant: Let the model choose how paper process heat is supplied (electrify vs biomass
     vs gas vs H2)
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous): paper
     and printing heat split into bands (pulp production is in sector.industry_heat.exclude_sectors
     by default and keeps its exogenous fuels; take it out of the list to band it at
     99% heat100-200) where biomass steam boilers compete with the industrial heat
     pump, the electric boiler and gas — industry-process-heat-endogenous.'
 - variant: Faster/slower efficiency transformation of the sector
-  rung: L1
+  how: config
   note: industry.sector_ratios_fraction_future per-year values.
 - variant: Change pulp/paper production trajectory (growth, decline, relocation)
-  rung: L2
+  how: edit
   note: No config key — build_industrial_production_per_country_tomorrow leaves these
     sectors untouched; add a scaling for the pulp/paper columns there (small localised
     edit).
 - variant: Change the exogenous future carrier assumption (e.g. steam to hydrogen
     instead of biomass)
-  rung: L2
+  how: edit
   note: Edit pulp_paper_printing() in build_industry_sector_ratios.py.
 - variant: Add explicit black-liquor recovery-boiler / CHP at mills
-  rung: L5
+  how: out_of_reach
   note: Absent; needs new component logic (mill-level byproduct fuel supply) beyond
     the demand chain.
 where:

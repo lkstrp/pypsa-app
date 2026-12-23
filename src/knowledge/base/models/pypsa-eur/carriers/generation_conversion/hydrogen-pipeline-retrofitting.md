@@ -39,39 +39,39 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: let the model repurpose gas pipes to hydrogen
-  rung: L0
+  how: config
   note: 'sector.H2_retrofit: true (with gas_network and H2_network at their true defaults)
     — the solver constraint is already wired unconditionally'
 - variant: change the H2 yield per CH4 capacity
-  rung: L1
+  how: config
   note: sector.H2_retrofit_capacity_per_CH4
 - variant: change the retrofit cost premium/discount
-  rung: L1
+  how: config
   note: overwrite 'H2 (g) pipeline repurposed' (costs.overwrites or data/custom_costs.csv)
 - variant: discretise retrofitted-pipe capacities post-solve
-  rung: L1
+  how: config
   note: add an 'H2 pipeline retrofitted' entry to solving.options.post_discretization
     link_unit_size/link_threshold (only DC / H2 pipeline / gas pipeline entries exist
     by default)
 - variant: retrofit-only H2 network (no greenfield candidates)
-  rung: L2
+  how: edit
   note: not reachable by config (H2_network false deletes retrofitted pipes too) —
     either drop the greenfield block in add_h2_gas_infrastructure or narrow the carrier
     match in remove_h2_network
 - variant: restrict which corridors may be retrofitted (e.g. by age or country)
-  rung: L2
+  how: edit
   note: filter the gas_pipes frame in the H2_retrofit block of add_h2_gas_infrastructure
     (build_year survives from the SciGRID data and can be used)
 - variant: carry retrofit decisions across planning horizons
-  rung: L0
+  how: config
   note: automatic in myopic foresight — add_brownfield deducts retrofitted capacity
     from both the gas grid and the residual retrofit potential
 - variant: hydrogen blending into gas pipelines (partial conversion)
-  rung: L5
+  how: out_of_reach
   note: the constraint is an either/or capacity split; fractional H2 admixture with
     gas-quality tracking is bespoke
 - variant: retrofit of gas DISTRIBUTION grids
-  rung: L5
+  how: out_of_reach
   note: no distribution topology exists at all (only a capex adder on decentral gas
     consumers — see natural-gas-pipelines)
 where:
@@ -122,4 +122,4 @@ Data path: rules build_gas_network -> cluster_gas_network produce the clustered 
 
 ## Not covered
 
-Retrofitting exists ONLY where a clustered SciGRID gas pipe exists — no retrofit of distribution grids or of corridors absent from the data. No partial blending (a pipe is either CH4 or H2 capacity in the constraint; no hydrogen admixture into gas pipes). Uniform conversion factor and cost: 0.6 and the repurposed cost row apply to every pipe regardless of diameter, age or build_year (build_year survives in the data but is unused here). A retrofit-ONLY H2 network is NOT reachable by config: sector.H2_network false calls remove_h2_network, whose carrier match 'H2 pipeline' also deletes "H2 pipeline retrofitted" links — retrofitting in practice requires H2_network true, i.e. greenfield candidates always coexist. Conversely, H2_retrofit true with gas_network false creates retrofit candidates from the pipe file WITHOUT any gas pipeline links, so the coupling constraint finds no gas side and the "retrofitted" pipes degenerate into unconstrained cheap H2 pipes — only run the retrofit market with gas_network true. post_discretization has link_unit_size entries for "H2 pipeline" and "gas pipeline" but none for the retrofitted carrier out of the box (the dict accepts an added key, L1).
+Retrofitting exists ONLY where a clustered SciGRID gas pipe exists — no retrofit of distribution grids or of corridors absent from the data. No partial blending (a pipe is either CH4 or H2 capacity in the constraint; no hydrogen admixture into gas pipes). Uniform conversion factor and cost: 0.6 and the repurposed cost row apply to every pipe regardless of diameter, age or build_year (build_year survives in the data but is unused here). A retrofit-ONLY H2 network is NOT reachable by config: sector.H2_network false calls remove_h2_network, whose carrier match 'H2 pipeline' also deletes "H2 pipeline retrofitted" links — retrofitting in practice requires H2_network true, i.e. greenfield candidates always coexist. Conversely, H2_retrofit true with gas_network false creates retrofit candidates from the pipe file WITHOUT any gas pipeline links, so the coupling constraint finds no gas side and the "retrofitted" pipes degenerate into unconstrained cheap H2 pipes — only run the retrofit market with gas_network true. post_discretization has link_unit_size entries for "H2 pipeline" and "gas pipeline" but none for the retrofitted carrier out of the box (the dict accepts an added key, config).

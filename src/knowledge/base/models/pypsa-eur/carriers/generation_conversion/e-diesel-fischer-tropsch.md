@@ -37,34 +37,34 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: FT e-fuels as an investment option
-  rung: L0
+  how: config
   note: default and unconditional in add_industry (requires sector.industry true)
 - variant: flexible (load-following) FT operation
-  rung: L1
+  how: config
   note: 'sector.min_part_load_fischer_tropsch: 0 — the 0.5 default otherwise forces
     baseload operation'
 - variant: force 100% synthetic oil (no fossil crude)
-  rung: L1
+  how: config
   note: 'sector.fossil_fuels: false (system-wide, removes all fossil supply carriers)
-    — an oil-only phase-out needs an L2 edit in add_carrier_buses'
+    — an oil-only phase-out needs a code edit in add_carrier_buses'
 - variant: FT restricted to biogenic/DAC CO2
-  rung: L5
+  how: out_of_reach
   note: CO2 sources are pooled on co2 stored buses; needs source-resolved CO2 buses
     or a custom constraint
 - variant: product-split FT (diesel/kerosene/naphtha fractions)
-  rung: L2
+  how: edit
   note: convert the FT link into a multilink with fixed output fractions to spatial.oil.kerosene
     / spatial.oil.naphtha (buses exist); consistent cost/yield data is on the user
-    (L3)
+    (data edit)
 - variant: site-specific FT capacity limits
-  rung: L2
+  how: edit
   note: no config key — set p_nom_max on the n.add call in add_industry
 - variant: regional oil pools with transport
-  rung: L2
+  how: edit
   note: define_spatial hardcodes spatial.oil.nodes = ['EU oil']; nodalising needs
     edits there plus transport links and re-pointing of every oil consumer
 - variant: existing FT / e-fuel plants
-  rung: L2
+  how: edit
   note: no data hook; add non-extendable links with p_nom and build_year
 where:
 - change: FT link creation (siting, part load, CO2 coefficient)

@@ -54,40 +54,40 @@ levers:
   provenance: config/config.default.yaml:custom_powerplants; scripts/build_powerplants.py:add_custom_powerplants
 boundary:
 - variant: run with the existing ror fleet (electricity or sector workflow)
-  rung: L0
+  how: config
   note: default — 'hydro' in renewable_carriers, 'ror' in renewable.hydro.carriers
 - variant: turn run-of-river off (keep other hydro)
-  rung: L1
+  how: config
   note: remove 'ror' from renewable.hydro.carriers (applies to sector runs too)
 - variant: remove hydrological year-to-year variation / pin to a statistics year
-  rung: L1
+  how: config
   note: 'renewable.hydro.eia_norm_year: <year>; eia_correct_by_capacity and eia_approximate_missing
     refine the statistics for long weather-year sets'
 - variant: different inflow weather year
-  rung: L1
+  how: config
   note: 'change snapshots; build_hydro_profile selects matching full years from the
     cutout — the era5 runoff cutout config spans 1940-2024; statistic years missing
     from the EIA file need eia_approximate_missing: true or fall back to the median'
 - variant: add a specific ror plant absent from powerplantmatching
-  rung: L3
+  how: edit
   note: 'row in data/custom_powerplants.csv (Fueltype Hydro, Technology ''Run-Of-River'')
     + electricity.custom_powerplants: true'
 - variant: scale ror availability up/down beyond the EIA normalisation
-  rung: L2
+  how: edit
   note: no multiplier key exists; either overwrite the country statistics route (edit
     eia_stats handling in build_hydro_profile.py main) or scale inflow_t in attach_hydro
 - variant: make ror capacity extendable
-  rung: L2
+  how: edit
   note: add p_nom_extendable/p_nom_max to the ror n.add block in attach_hydro — do
     NOT use extendable_carriers.Generator (name collision with attach_conventional_generators,
     see not_covered); a potential/p_nom_max policy must be invented since none exists
 - variant: per-plant catchment-based inflow (not capacity-shared national profile)
-  rung: L5
+  how: out_of_reach
   note: requires basin-level hydrology data and a rewrite of build_hydro_profile +
     the dist_key disaggregation in attach_hydro; no HydroBASINS machinery exists in
     pypsa-eur
 - variant: greenfield ror potential map (candidate new sites)
-  rung: L5
+  how: out_of_reach
   note: no site-potential logic for ror; bespoke resource assessment plus rule plumbing
     to feed candidate plants and inflows into attach_hydro
 where:

@@ -41,35 +41,35 @@ levers:
     machinery oil
 boundary:
 - variant: static electrification share of farm machinery
-  rung: L1
+  how: config
   note: set sector.agriculture_machinery_electric_share and _oil_share (they should
     sum to 1) — the default is 50/50
 - variant: electrification pathway across planning horizons
-  rung: L1
+  how: config
   note: 'give agriculture_machinery_electric_share / _oil_share year-keyed dicts (e.g.
     {2030: 0.2, 2050: 0.9}); get() picks the horizon value'
 - variant: fully electric or fully diesel machinery
-  rung: L1
+  how: config
   note: electric_share 1.0 / oil_share 0.0 (or the reverse); the branch with share
     0 is skipped
 - variant: change the assumed electric vs diesel drivetrain efficiencies
-  rung: L0
+  how: config
   note: agriculture_machinery_electric_efficiency / _fuel_efficiency set the efficiency_gain
     that scales the electric Load
 - variant: drop agriculture demand entirely
-  rung: L0
+  how: config
   note: 'sector.agriculture: false'
 - variant: endogenous machinery fuel choice (model decides diesel vs electric on cost)
-  rung: L5
+  how: out_of_reach
   note: both branches are fixed Loads; a competition needs a machinery service bus
     fed by rival electric/oil Links (the land-transport EV/ICE structure is the nearest
     template, but it too is share-driven) — bespoke component logic
 - variant: flexible / time-varying electric machinery charging
-  rung: L5
+  how: out_of_reach
   note: the electric demand is a flat Load with no charger asset or profile; adding
     demand-response needs a new bus + store/link, not a config key
 - variant: construction / non-road machinery as its own demand
-  rung: L5
+  how: out_of_reach
   note: no such category in the energy-totals data or the network; needs new demand
     rows (build_energy_totals) plus new load logic in add_agriculture
 where:

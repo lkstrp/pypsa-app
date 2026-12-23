@@ -54,21 +54,21 @@ levers:
   provenance: config/config.default.yaml:shipping_endogenous; scripts/prepare_sector_network.py:shipping_endogenous
 boundary:
 - variant: methanol shipping ramp to 100% by 2050
-  rung: L0
+  how: config
   note: the default share schedule — nothing to change
 - variant: faster/slower methanol uptake, or partial (methanol+oil) end state
-  rung: L1
+  how: config
   note: edit shipping_methanol_share / shipping_oil_share per horizon; sums != 1 warn
     and scale demand
 - variant: port-resolved methanol bunkering demand
-  rung: L1
+  how: config
   note: 'sector.methanol.regional_methanol_demand: true (production remains an EU
-    pool — nodal production/transport is L4)'
+    pool — nodal production/transport is out of reach)'
 - variant: different engine efficiency assumptions
-  rung: L1
+  how: config
   note: shipping_methanol_efficiency / shipping_oil_efficiency
 - variant: force GREEN methanol only (exclude biomass route)
-  rung: L1
+  how: config
   note: 'sector.methanol.biomass_to_methanol: false and every other route switch off
     — biomass_to_methanol_cc, e_biomethanol, biogas_to_methanol, e_biogas_methanol,
     grey_methanol, blue_methanol (all false by default) — leaves methanolisation (H2+CO2)
@@ -76,15 +76,15 @@ boundary:
     (myopic/perfect) and import methanol (sector.imports) still feed the pool when
     present'
 - variant: methanol-vessel capital cost in the objective
-  rung: L2
+  how: edit
   note: no vessel cost anywhere; attach capital/marginal cost to the shipping methanol
-    Link in add_shipping (cost data on you, L3)
+    Link in add_shipping (cost data on you, data edit)
 - variant: seasonal/voyage-resolved shipping profile
-  rung: L3
+  how: edit
   note: p_set is a flat annual average; a time series needs external shipping-activity
     data replacing the constant in add_shipping
 - variant: endogenous fuel competition across shipping fuels
-  rung: L0
+  how: config
   note: 'sector.shipping_endogenous: [methanol, oil, lng] (add hydrogen to let H2
     compete; method [[shipping-fuel-endogenous]]); no vessel costs, ammonia not an
     allowed fuel (see ammonia-ships)'

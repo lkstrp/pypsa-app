@@ -119,61 +119,61 @@ levers:
   provenance: config/config.default.yaml:direct_utilisation_heat_sources; rules/build_sector.smk:build_direct_heat_source_utilisation_profiles
 boundary:
 - variant: run with the existing geothermal power fleet (electricity or sector workflow)
-  rung: L0
+  how: config
   note: default — 'geothermal' in electricity.conventional_carriers
 - variant: run without geothermal power
-  rung: L1
+  how: config
   note: remove 'geothermal' from electricity.conventional_carriers (applies to sector
     runs too)
 - variant: expand geothermal power at existing sites
-  rung: L1
+  how: config
   note: add 'geothermal' to extendable_carriers.Generator AND override investment
     via costs.overwrites / data/custom_costs.csv (default row is zero-cost); cap nationally
     with CCL
 - variant: geothermal district heat in sector runs (geology supply curve)
-  rung: L1
+  how: config
   note: append 'geothermal' to sector.heat_pump_sources.'urban central' — steps, heat
     pump, direct utilisation and the per-region temperature wire up from the temperature
     model (method geothermal-geology)
 - variant: geothermal district heat on the Manz et al. potentials
-  rung: L1
+  how: config
   note: 'the same plus limited_heat_sources.geothermal.source: manz (constant 65 or
     85 °C, technology-data cost)'
 - variant: keep geothermal power in sector runs
-  rung: L0
+  how: config
   note: default, since 'geothermal' is in electricity.conventional_carriers and not
     in SECTOR_CARRIERS. The fleet runs but its CO2 is not booked, since sector runs
     count CO2 only on the 'co2 atmosphere' bus; sector.conventional_generation is
     not usable here (it keys Link costs by generator name and would need a fuel bus)
 - variant: keep geothermal power in sector runs with its CO2 booked
-  rung: L2
+  how: edit
   note: convert the kept Generators into Links from a free source bus to the AC bus
     with bus2 'co2 atmosphere' at the carrier's 0.12 t/MWh, in prepare_sector_network
 - variant: add known plants or candidate sites missing from the database
-  rung: L3
+  how: edit
   note: 'rows in data/custom_powerplants.csv (Fueltype Geothermal) + electricity.custom_powerplants:
     true'
 - variant: tune the geothermal heat assumptions (temperature floor, costs, siting
     density)
-  rung: L0
+  how: config
   note: sector.district_heating.geothermal_geology keys (min_temperature, calibration,
     fixed_om, variable_om, urban_density, hydrothermal_max_depth, lcoh_bins)
 - variant: geological siting of hydrothermal doublets (aquifer / sediment map)
-  rung: L4
+  how: out_of_reach
   note: no sediment or permeability data is wired (the Laske & Masters sediment map's
     licence is unclear); a new dataset plus a column attribute in build_geothermal_columns
     and a filter in geology_heat_cells
 - variant: different geothermal heat potential data (manz)
-  rung: L3
+  how: edit
   note: replace the retrieved isi_heat_potentials input of rule build_geothermal_heat_potential
     (LAU-level xlsx parsed by get_heat_source_power) or pin data.geothermal_heat_utilisation_potentials
     to another version
 - variant: resource-constrained POWER potentials (site/temperature maps)
-  rung: L1
+  how: config
   note: via the enhanced-geothermal chain (sector.enhanced_geothermal.enable) — binary
-    EGS only, no hydrothermal or flash power new-build (L3)
+    EGS only, no hydrothermal or flash power new-build (data edit)
 - variant: time-varying availability / seasonal derating of geothermal power
-  rung: L1
+  how: config
   note: 'add a conventional config block (conventional: {geothermal: {p_max_pu: 0.9}})
     — the conventional_params machinery applies any generator attribute per carrier,
     a ''data/'' CSV path gives per-country values (the nuclear block is the template)'

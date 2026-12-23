@@ -68,52 +68,52 @@ levers:
   provenance: config/config.default.yaml:HVC_primary_fraction; scripts/prepare_sector_network.py:add_industry
 boundary:
 - variant: existing waste incineration plants dispatching in the electricity workflow
-  rung: L0
+  how: config
   note: default in electricity-only runs, 'waste' in electricity.conventional_carriers,
     costs synthesised from the waste CHP row
 - variant: burn plastic waste in CHPs (sector run)
-  rung: L0
+  how: config
   note: 'industry.waste_to_energy: true; heat side needs district heating nodes'
 - variant: waste CHP with carbon capture
-  rung: L1
+  how: config
   note: 'industry.waste_to_energy_cc: true (+ industry.waste_to_energy for the unabated
     variant alongside); capture rate via sector.cc_fraction'
 - variant: municipal solid waste as a fuel
-  rung: L0
+  how: config
   note: 'sector.municipal_solid_waste: true together with a waste-to-energy flag:
     the MSW potential joins the waste bus, carbon-neutral, and must be used in full'
 - variant: regional waste and moving it to the CHP sites
-  rung: L1
+  how: config
   note: 'sector.waste_spatial: true for nodal waste buses, plus sector.biomass_transport:
     true for transport links; links are fixed at 5e4 MW, not extendable'
 - variant: waste as a cement kiln fuel
-  rung: L0
+  how: config
   note: 'sector.endogenous_sectors: [cement] ([[cement-routes-endogenous]]): ''<node>
     cement heat waste'' draws from the waste bus'
 - variant: change MSW potential or scope
-  rung: L3
-  note: edit biomass.classes 'municipal solid waste' membership (config, L1) only
+  how: edit
+  note: edit biomass.classes 'municipal solid waste' membership (config) only
     re-maps existing ENSPRESO categories; different totals need edited biomass_potentials
     data or another biomass.scenario
 - variant: gate fees (negative waste fuel price)
-  rung: L2
+  how: edit
   note: the MSW generator marginal_cost is 0 in add_waste; set a negative marginal_cost
     there
 - variant: force or cap waste incineration capacity
-  rung: L2
+  how: edit
   note: no config key; set p_nom_min/p_nom_max on the waste CHP n.add calls in add_waste;
     the must-use waste must still have an outlet (HVC to air remains the relief valve)
 - variant: brownfield waste CHP fleet in sector runs
-  rung: L5
+  how: out_of_reach
   note: no waste mapping in add_existing_baseyear and add_electricity skips the elec-workflow
     waste generators in sector runs (SECTOR_CARRIERS); carrying them into sector networks
     with heat output is bespoke
 - variant: electricity-only waste plant expansion
-  rung: L1
+  how: config
   note: add 'waste' to electricity.extendable_carriers.Generator (candidates at existing
     waste plant buses; electricity-only runs, sector runs drop it)
 - variant: landfill gas / RDF export / separate waste heat-only boilers
-  rung: L5
+  how: out_of_reach
   note: no such chains exist anywhere in the workflow
 where:
 - change: waste bus, non-sequestered HVC generator, HVC to air, waste CHP and waste

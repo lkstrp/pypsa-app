@@ -90,39 +90,39 @@ levers:
   provenance: config/config.default.yaml:solid_biomass_import; scripts/prepare_sector_network.py:solid_biomass_import
 boundary:
 - variant: biomass CHP with capture + industry biomass with capture
-  rung: L0
+  how: config
   note: default-on (needs urban central heat buses for the CHP; the CHP CC added unconditionally,
     the industry CC while industry.solid_biomass_for_industry_cc is true)
 - variant: carbon-capture biofuel plants (BtL CC / methanol CC / BioSNG CC)
-  rung: L0
+  how: config
   note: flip sector.biomass_to_liquid_cc / sector.methanol.biomass_to_methanol_cc
     / sector.biosng_cc
 - variant: use the biogenic carbon in fuel instead of storing it (hydrogen-boosted
     routes) as the competing option
-  rung: L0
+  how: config
   note: sector.methanol.e_biomethanol / sector.e_biosng / sector.methanol.e_biogas_methanol
     (method [[biogenic-carbon-routes]]); electrobiofuels is already on. Use-vs-store
     is then decided by the CO2 cap, hydrogen cost and sector.co2_sequestration_potential
 - variant: carbon-negative hydrogen from biomass
-  rung: L0
+  how: config
   note: 'sector.bioH2: true (capture share sector.cc_fraction)'
 - variant: biogas upgrading with capture
-  rung: L0
+  how: config
   note: 'sector.biogas_upgrading_cc: true'
 - variant: negative-emission waste CHP
-  rung: L1
+  how: config
   note: 'industry.waste_to_energy_cc: true plus sector.municipal_solid_waste: true
     (the MSW potential joins the waste bus); only the MSW share is credited, the non-sequestered
     HVC share is fossil'
 - variant: BECCS on cement kilns (biomass-fired kiln with capture)
-  rung: L0
+  how: config
   note: 'cement in sector.endogenous_sectors (see [[cement-routes-endogenous]] and
     the method [[industry-routes-endogenous]]): ''cement heat biomass'' feeds the
     kiln from the solid biomass buses under the biomass limit, ''<node> cement CC''
     (with industry.process_emissions_cc) captures the kiln CO2 including the biogenic
     share'
 - variant: temperature-resolved industrial process-steam biomass CC
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous) with
     industry.solid_biomass_for_industry_cc: ''heat100-200 industry solid biomass CC''
     (steam boiler) and ''heat200-500 industry solid biomass CC'' (direct firing) per
@@ -130,31 +130,31 @@ boundary:
     biomass buses under the biomass limit; no biomass option above 500 °C in the default
     sector.industry_heat.technologies — industry-process-heat-endogenous'
 - variant: remove the default-on BECCS routes but keep plain biomass
-  rung: L2
+  how: edit
   note: 'the industry CC is a flag (industry.solid_biomass_for_industry_cc: false,
-    L0), but the CHP CC add in add_biomass is unconditional; comment it out (contrast:
+    config), but the CHP CC add in add_biomass is unconditional; comment it out (contrast:
     every other CC route has a flag)'
 - variant: power-only BECCS plant
-  rung: L2
+  how: edit
   note: no such carrier; clone the 'urban central solid biomass CHP CC' block in add_biomass
     without the heat output (bus0 biomass, bus1 AC, atmosphere/stored efficiencies
     as-is)
 - variant: different capture rate or capture energy penalty
-  rung: L3
+  how: edit
   note: rows in data/custom_costs.csv for 'biomass CHP capture' (capture_rate, electricity-input),
     'cement capture', or the per-technology 'capture rate' attributes — data, not
     config; EXCEPT solid biomass for industry CC whose 0.9 conversion efficiency is
-    hardcoded (L2)
+    hardcoded (code edit)
 - variant: cap BECCS separately from DAC within the sequestration budget
-  rung: L5
+  how: out_of_reach
   note: the co2_sequestration_limit GlobalConstraint keys on the 'co2 sequestered'
     carrier only — attributing stored CO2 to its capturing technology needs a bespoke
     constraint on the capturing links' p
 - variant: biomass supply curves per sustainability class
-  rung: L3
+  how: edit
   note: potentials are per-class in rule build_biomass_potentials (biomass.classes)
     but collapse to solid biomass / biogas / MSW totals per node; differentiated pricing
-    needs edited potential outputs plus generator cost terms (L2 in add_biomass)
+    needs edited potential outputs plus generator cost terms (code edit in add_biomass)
 where:
 - change: biomass CHP CC pair, BtL/BioSNG/bioH2/electrobiofuels/biogas CC links, biomass
     supply + import
@@ -209,7 +209,7 @@ data_dependencies:
 
 ## Approach
 
-There is no standalone "BECCS" carrier; BECCS is a family of CC variants of biomass conversions, some default-on, most behind L0 flags. DEFAULT-ON: (1) "urban central solid biomass CHP CC" (add_biomass; added unconditionally next to the plain CHP wherever urban central heat buses exist and "solid biomass" is in sector.chp.fuel), and (2) "solid biomass for industry CC" (add_industry, behind industry.solid_biomass_for_industry_cc, default true — capture energetics from the "cement capture" row). DEFAULT-OFF, single config flip each: "biomass to liquid CC" (sector.biomass_to_liquid_cc), "biomass-to-methanol CC" (sector.methanol.biomass_to_methanol_cc), "BioSNG CC" (sector.biosng_cc, independent of sector.biosng), carbon-negative hydrogen "solid biomass to hydrogen" (sector.bioH2 — CC by construction, capturing CO2-intensity x sector.cc_fraction), and "biogas to gas CC" (sector.biogas_upgrading_cc). By default industrial process heat has no temperature-resolved biomass CC route: "solid biomass for industry CC" is the only industrial biomass capture link; with sector.industry_heat.enable the band CC twins "heat100-200 industry solid biomass CC" and "heat200-500 industry solid biomass CC" add two more per node (also gated by industry.solid_biomass_for_industry_cc). "waste CHP CC" (industry.waste_to_energy_cc) is carbon-negative only for the municipal-solid-waste share, which joins the waste bus only with sector.municipal_solid_waste (default false) once the waste bus exists (industry.waste_to_energy, industry.waste_to_energy_cc or endogenous cement) and which the model books as carbon-neutral (its "municipal solid waste to waste" link takes the CO2 the CHP later emits out of the atmosphere). With cement in sector.endogenous_sectors (empty by default) the cement kiln burns solid biomass through "<node> cement heat biomass" (from the solid biomass buses, so under the biomass limit; its CO2 lands on the cement emission bus and is balanced against the atmosphere), so the kiln's capture retrofit "<node> cement CC" (carrier cement emission CC, with industry.process_emissions_cc) is a BECCS route on the biogenic share. All captured CO2 goes to the per-node "co2 stored" buses; it only becomes REMOVAL by flowing through the "co2 sequestered" links/stores, bounded by sector.co2_sequestration_potential (solve_network.py::add_co2_sequestration_limit) and by the biomass potentials from rule build_biomass_potentials (ENSPRESO classes, phased in via biomass.share_sustainable_potential_available).
+There is no standalone "BECCS" carrier; BECCS is a family of CC variants of biomass conversions, some default-on, most behind config flags. DEFAULT-ON: (1) "urban central solid biomass CHP CC" (add_biomass; added unconditionally next to the plain CHP wherever urban central heat buses exist and "solid biomass" is in sector.chp.fuel), and (2) "solid biomass for industry CC" (add_industry, behind industry.solid_biomass_for_industry_cc, default true — capture energetics from the "cement capture" row). DEFAULT-OFF, single config flip each: "biomass to liquid CC" (sector.biomass_to_liquid_cc), "biomass-to-methanol CC" (sector.methanol.biomass_to_methanol_cc), "BioSNG CC" (sector.biosng_cc, independent of sector.biosng), carbon-negative hydrogen "solid biomass to hydrogen" (sector.bioH2 — CC by construction, capturing CO2-intensity x sector.cc_fraction), and "biogas to gas CC" (sector.biogas_upgrading_cc). By default industrial process heat has no temperature-resolved biomass CC route: "solid biomass for industry CC" is the only industrial biomass capture link; with sector.industry_heat.enable the band CC twins "heat100-200 industry solid biomass CC" and "heat200-500 industry solid biomass CC" add two more per node (also gated by industry.solid_biomass_for_industry_cc). "waste CHP CC" (industry.waste_to_energy_cc) is carbon-negative only for the municipal-solid-waste share, which joins the waste bus only with sector.municipal_solid_waste (default false) once the waste bus exists (industry.waste_to_energy, industry.waste_to_energy_cc or endogenous cement) and which the model books as carbon-neutral (its "municipal solid waste to waste" link takes the CO2 the CHP later emits out of the atmosphere). With cement in sector.endogenous_sectors (empty by default) the cement kiln burns solid biomass through "<node> cement heat biomass" (from the solid biomass buses, so under the biomass limit; its CO2 lands on the cement emission bus and is balanced against the atmosphere), so the kiln's capture retrofit "<node> cement CC" (carrier cement emission CC, with industry.process_emissions_cc) is a BECCS route on the biogenic share. All captured CO2 goes to the per-node "co2 stored" buses; it only becomes REMOVAL by flowing through the "co2 sequestered" links/stores, bounded by sector.co2_sequestration_potential (solve_network.py::add_co2_sequestration_limit) and by the biomass potentials from rule build_biomass_potentials (ENSPRESO classes, phased in via biomass.share_sustainable_potential_available).
 
 ## Mechanism
 

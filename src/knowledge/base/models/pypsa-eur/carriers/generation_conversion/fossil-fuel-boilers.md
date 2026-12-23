@@ -57,42 +57,42 @@ levers:
   provenance: config/config.default.yaml:co2_budget; scripts/prepare_network.py:apply_co2_budget_constraints
 boundary:
 - variant: gas boilers competing in all heat systems
-  rung: L0
+  how: config
   note: default (sector.boilers true, sector.heating true)
 - variant: ban new gas boilers
-  rung: L0
+  how: config
   note: 'sector.boilers: false (existing stock still appears in myopic/perfect via
     add_existing_baseyear — removing that too means dropping gas boiler from the existing-heating
-    chain, L2)'
+    chain, code edit)'
 - variant: allow oil boiler expansion
-  rung: L1
+  how: config
   note: 'sector.oil_boilers: true AND sector.industry: true (block location quirk)'
 - variant: existing boiler stock with vintages and age-based retirement
-  rung: L0
+  how: config
   note: automatic in myopic/perfect foresight (rules build_existing_heating_distribution
     + add_existing_baseyear)
 - variant: gas boiler to hydrogen boiler retrofit
-  rung: L1
+  how: config
   note: 'run perfect foresight (foresight: perfect) — add_H2_boilers + add_retrofit_gas_boiler_constraint
-    activate; not available overnight/myopic without porting that code (L4)'
+    activate; not available overnight/myopic without porting that code (out of reach)'
 - variant: change boiler efficiencies or costs
-  rung: L1
+  how: config
   note: costs.overwrites (efficiency is in the overwrite list) or data/custom_costs.csv
-    rows (L3); existing-stock efficiencies come from heating_efficiencies data (L3)
+    rows (data edit); existing-stock efficiencies come from heating_efficiencies data (data edit)
 - variant: boiler phase-out by carbon policy
-  rung: L1
+  how: config
   note: tighten co2_budget for the relevant horizons — boilers are on the co2 atmosphere
     balance
 - variant: coal or LPG boilers
-  rung: L2
+  how: edit
   note: clone the oil boiler block (spatial.coal bus0, coal CO2 intensity) in add_industry
-    / add_heat; needs a cost row (L3) — no such component exists today
+    / add_heat; needs a cost row (data edit) — no such component exists today
 - variant: oil-fired district heating boiler
-  rung: L2
+  how: edit
   note: the oil boiler loop explicitly skips HeatSystem.URBAN_CENTRAL; remove that
     exclusion and give it a central cost row
 - variant: per-country boiler bans (e.g. DE 2024 rules)
-  rung: L2
+  how: edit
   note: no config hook; filter the boiler n.add calls by country or set p_nom_max=0
     for the affected nodes in add_heat
 where:

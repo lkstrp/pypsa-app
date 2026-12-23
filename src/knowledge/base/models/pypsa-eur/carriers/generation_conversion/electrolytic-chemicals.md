@@ -55,31 +55,31 @@ levers:
   provenance: config/config.default.yaml:HVC_demand_factor; scripts/prepare_sector_network.py:HVC_demand_factor
 boundary:
 - variant: green vs blue chemical hydrogen (electrolysis vs SMR)
-  rung: L0
+  how: config
   note: endogenous on the shared H2 buses; force green by disabling sector.SMR / sector.SMR_cc
-    (L1)
+    (config)
 - variant: explicit ammonia economy with Haber-Bosch capacity
-  rung: L0
+  how: config
   note: 'sector.ammonia: true is the default; ''regional'' for nodal NH3'
 - variant: more plastics recycling instead of naphtha crackers
-  rung: L1
+  how: config
   note: raise HVC_mechanical/chemical_recycling_fraction and lower HVC_primary_fraction
 - variant: growing chlorine or methanol production
-  rung: L1
+  how: config
   note: raise chlorine_production_today / methanol_production_today — but they are
     single constants for all horizons and countries; per-horizon values need a code
-    edit (L2)
+    edit
 - variant: electric steam cracker for primary HVC
-  rung: L2
+  how: edit
   note: no electric cracker exists; shift the naphtha/methane rows towards elec in
     the Basic chemicals block of chemicals_industry (build_industry_sector_ratios.py)
-    — or add a dedicated route column plus production split (L2+L3 for costs)
+    — or add a dedicated route column plus production split (code edit+data edit for costs)
 - variant: chlor-alkali demand response / flexible operation
-  rung: L5
+  how: out_of_reach
   note: chlorine electricity is part of a flat Load; flexibility needs a bespoke Link+Store
     demand model
 - variant: site chlorine at real plant locations
-  rung: L2
+  how: edit
   note: 'chlorine is distributed via hotmaps ''Chemical industry'' keys; a dedicated
     plant list needs a new branch in build_industrial_distribution_key (ammonia, methanol
     and HVC already have one: GEM Global Chemicals Tracker capacities via prepare_gem_chemicals_database)'

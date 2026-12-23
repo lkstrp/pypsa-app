@@ -10,16 +10,16 @@ levers:
   provenance: config/config.default.yaml:energy_totals_year; rules/build_sector.smk:energy_totals_year
 boundary:
 - variant: Today's electric cooking in the load
-  rung: L0
+  how: config
   note: Implicit in the historical base electricity load; nothing to configure.
 - variant: Explicit cooking load (electric and/or gas)
-  rung: L3
+  how: edit
   note: The totals already exist ('total residential cooking', 'electricity residential
     cooking' per country/year) — the work is wiring them into pop-weighted totals
-    consumed by prepare_sector_network and coding a load + base-load subtraction (L2
+    consumed by prepare_sector_network and coding a load + base-load subtraction (code edit
     code on top of existing data; a cooking profile would be new data).
 - variant: Cooking electrification scenario
-  rung: L5
+  how: out_of_reach
   note: No share/scenario mechanism exists; needs new config keys and demand-shifting
     logic (the earth fuel_shares pattern is a template).
 where:

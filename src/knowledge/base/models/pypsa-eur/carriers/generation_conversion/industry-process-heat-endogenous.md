@@ -49,50 +49,50 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: turn on endogenous industrial heat supply
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true, the method industry-heat-endogenous; everything
     else defaults sensibly'
 - variant: endogenise only selected industries
-  rung: L1
+  how: config
   note: list the subsectors to leave exogenous in sector.industry_heat.exclude_sectors
     (base config, not per scenario, unless the resources may be rebuilt per scenario);
     [] also covers pulp
 - variant: restrict or extend a band's technology menu
-  rung: L1
+  how: config
   note: edit the band's list in sector.industry_heat.technologies (e.g. forbid gas
     in heat100-200 by dropping gas, which also removes its CC twin)
 - variant: band CC twins off
-  rung: L1
+  how: config
   note: 'industry.solid_biomass_for_industry_cc / gas_for_industry_cc: false, which
     also removes the CC options of the flat industry fuels'
 - variant: flexible operation (lower minimum part load)
-  rung: L1
+  how: config
   note: sector.industry_heat.min_part_load, one global value; per-band or per-tech
-    values need an edit in add_industry_heat (L2)
+    values need an edit in add_industry_heat (code edit)
 - variant: new technology in a band (MVR, electric furnace, biomass 500+ °C)
-  rung: L2
+  how: edit
   note: add an entry to the supply dict in add_industry_heat and to the allowed literals
     of sector.industry_heat.technologies in the config validation; cost row via data/custom_costs.csv
-    if missing (L3). solid biomass in heat500+ is already allowed by config and uses
-    direct firing solid fuels (L1)
+    if missing (data edit). solid biomass in heat500+ is already allowed by config and uses
+    direct firing solid fuels (config)
 - variant: geothermal heat in the 100-200 °C band
-  rung: L0
+  how: config
   note: 'not a band technology: sector.enhanced_geothermal.industry_heat.enable (with
     sector.enhanced_geothermal.enable) adds a ''geothermal industry heat'' Link per
     region from the EGS surface heat into ''<bus> heat100-200 industry''. The industry_heat
     levers, boundary row and asserts live on the enhanced-geothermal card; nothing
     above 200 °C (150 °C wellhead floor)'
 - variant: proper hydrogen combustion costs (replace the 10x-gas placeholder)
-  rung: L3
+  how: edit
   note: provide a dedicated cost row and swap the cost_factor = 10 lookup in add_industry_heat
-    (L2 for the code part)
+    (code edit for the code part)
 - variant: different temperature-band shares for a sector
-  rung: L3
+  how: edit
   note: edit the row in data/industry_heat_temperature_shares.csv (rows are normalised
     to sum 1); a country-specific split needs code in build_industry_sector_ratios_endogenous
-    (L2)
+    (code edit)
 - variant: endogenise steel heat
-  rung: L5
+  how: out_of_reach
   note: 'not a band question any more: with sector.endogenous_sectors containing steel
     the primary steel heat is inside the route links (BOF coal, DRI reduction agent,
     EAF electricity at technology-data intensities), and the steel route is chosen
@@ -100,25 +100,25 @@ boundary:
     count. Band-resolved heat for secondary EAF steel would need a steel row in the
     shares file and code for the electric arc demand. Bespoke'
 - variant: keep cement in the bands while steel and cement routes are endogenous
-  rung: L1
+  how: config
   note: build_industrial_energy_demand_per_node zeroes Cement whenever cement is in
     sector.endogenous_sectors; list only steel there to keep cement in the bands with
     the exogenous kiln
 - variant: future efficiency progress for covered sectors' band demand
-  rung: L2
+  how: edit
   note: endogenous ratios are today-based; blending towards future intensities (as
     the intermediate rule does for exogenous) needs an edit in build_industry_sector_ratios_endogenous
 - variant: industrial heat pump lifting heat from a lower band or a waste-heat bus
-  rung: L2
+  how: edit
   note: the heat pump's bus0 is the electricity node and its source heat is free;
     a second input bus (urban central heat, an electrolysis waste-heat bus) with a
     lift-dependent COP is an edit in add_industry_heat
 - variant: existing industrial heat supply in the first myopic horizon
-  rung: L2
+  how: edit
   note: add_industry_heat adds extendable links only; existing boilers and furnaces
     would need brownfield capacities from a new input
 - variant: hourly-resolved (non-flat) band demand profiles
-  rung: L5
+  how: out_of_reach
   note: band Loads are annual/8760 constants; only industry electricity has an hourly
     profile (industry.temporal_electricity_industry_load), nothing exists for heat
 where:

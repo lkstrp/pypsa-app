@@ -21,25 +21,25 @@ levers:
   provenance: config/config.default.yaml:temporal_electricity_industry_load; scripts/prepare_sector_network.py:temporal_electricity_industry_load
 boundary:
 - variant: hourly (weekday, shift, holiday) shape on industry electricity
-  rung: L0
+  how: config
   note: 'industry.temporal_electricity_industry_load: true (method [[industry-load-profiles]]):
     FfE open data id 59, German 2017 branch profiles weighted by the node''s JRC-IDEES
     sector electricity mix and projected to every country; one shape per branch, no
     plant-level flexibility'
 - variant: scale cross-cutting electricity intensity (e.g. 25% motor-system savings)
-  rung: L2
+  how: edit
   note: multiply the sel = [Lighting, Air compressors, Motor drives, Fans and pumps]
     contributions in build_industry_sector_ratios by a factor — the rows are already
     isolated per sector.
 - variant: carry cross-cutting electricity as its own carrier column
-  rung: L3
+  how: edit
   note: add an index entry in build_industry_sector_ratios and keep the sel sum separate
     from elec; plumb the new column through build_industrial_energy_demand_per_node.
 - variant: separate network loads for motors / lighting etc.
-  rung: L4
+  how: out_of_reach
   note: new columns in build_industrial_energy_demand_per_node + Load blocks in add_industry.
 - variant: endogenous motor-efficiency choice (invest in drives vs buy electricity)
-  rung: L5
+  how: out_of_reach
   note: demand-side efficiency investment components do not exist in the industry
     block; bespoke Python.
 where:
@@ -62,7 +62,7 @@ data_dependencies:
   required_for: any cross-cutting split or scaling
   availability: must be built (retrieved); EU-focused
 - input: motor-system efficiency measure data (savings, costs) if endogenising
-  required_for: L5 endogenous efficiency
+  required_for: out-of-reach endogenous efficiency
   availability: absent
 demand_dimensions:
   driver: kt/a production x MWh/t ratios whose elec term includes the four cross-cutting

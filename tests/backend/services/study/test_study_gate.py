@@ -51,7 +51,7 @@ SCHEMA = {
         }
     },
 }
-SPECS_CITATION = {"book": "specs", "card": "extraction", "rung": "L0"}
+SPECS_CITATION = {"book": "specs", "card": "extraction"}
 
 
 @pytest.fixture
@@ -113,7 +113,7 @@ def test_a_bundle_citing_a_settled_specs_key_passes_unprofiled_with_citations_sk
 def test_a_profiled_project_fails_a_missing_citation(
     db: Session, tmp_path: Path
 ) -> None:
-    cited = {"book": "generation_conversion", "card": "nope", "rung": "L1"}
+    cited = {"book": "generation_conversion", "card": "nope"}
     project, study = _study(db, tmp_path, bundle_doc(justified_by=cited))
 
     verdict = gate(db, study, project).verdict
@@ -263,7 +263,7 @@ def test_failing_specs_fail_the_gate(db: Session, tmp_path: Path) -> None:
 def test_an_unsettled_specs_citation_fails_on_a_profiled_project(
     db: Session, tmp_path: Path
 ) -> None:
-    cited = {"book": "specs", "card": "assumptions", "rung": "L0"}
+    cited = {"book": "specs", "card": "assumptions"}
     project, study = _study(db, tmp_path, bundle_doc(justified_by=cited))
 
     verdict = gate(db, study, project).verdict

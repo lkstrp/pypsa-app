@@ -86,67 +86,67 @@ levers:
   provenance: config/config.default.yaml:conventional_carriers; scripts/add_electricity.py:attach_conventional_generators
 boundary:
 - variant: run with the default spatial biomass resource and all conversion routes
-  rung: L0
+  how: config
   note: default — sector.biomass, biomass_spatial, biomass_boiler, chp, biomass_to_liquid,
     electrobiofuels, methanol.biomass_to_methanol, biogas_upgrading all on, the BtX
     waste heat to district heating at 0.25; the hydrogen-boosted and biogas methanol
     routes are one config-only method away ([[biogenic-carbon-routes]])
 - variant: more/less biomass Europe-wide
-  rung: L0
+  how: config
   note: 'biomass.scenario: ENS_High / ENS_Low (and biomass.year); this rebuilds the
     potentials CSV per region — no scalar override exists'
 - variant: mobilise energy crops or roundwood as fuel
-  rung: L1
+  how: config
   note: move the commodities from 'not included' into 'solid biomass' in biomass.classes
     — they then carry the generic 'solid biomass' fuel price
 - variant: explicit inter-regional biomass transport
-  rung: L0
+  how: config
   note: 'sector.biomass_transport: true (default is the faux-transport generators
     with a 200 km average-distance surcharge)'
 - variant: single EU biomass pool (no spatial resolution)
-  rung: L1
+  how: config
   note: 'sector.biomass_spatial: false with biomass_transport false — everything lands
     on ''EU solid biomass'', and the BtX links on that bus lose their district-heating
     waste heat (no node to attach it to)'
 - variant: keep unsustainable biomass longer / phase it out faster
-  rung: L1
+  how: config
   note: edit the biomass.share_unsustainable_use_retained and share_sustainable_potential_available
     year dicts; note retained unsustainable amounts are forced consumption, not an
     option
 - variant: import biomass from outside Europe
-  rung: L1
+  how: config
   note: 'sector.solid_biomass_import.enable: true, tune price / max_amount / upstream_emissions_factor'
 - variant: run without biomass
-  rung: L1
+  how: config
   note: 'sector.biomass: false — but requires sector.industry: false too (add_industry
     raises ValueError otherwise); also remove ''solid biomass'' from sector.chp.fuel'
 - variant: extendable biomass power in the electricity-only workflow
-  rung: L1
+  how: config
   note: 'add ''biomass'' to electricity.extendable_carriers.Generator (candidates
     only at buses with existing Bioenergy plants; electricity.everywhere_powerplants:
     [''Bioenergy''] for greenfield)'
 - variant: power-only biomass plant in sector networks
-  rung: L2
+  how: edit
   note: no such link and no config path (add_generation's vars(spatial)[carrier] lookup
     cannot resolve 'solid biomass') — add a solid biomass -> AC Link in add_biomass,
     e.g. cloning the urban central solid biomass CHP block without the heat bus
 - variant: feedstock-resolved biomass carriers with own prices (e.g. separate energy-crop
     supply)
-  rung: L2
+  how: edit
   note: a new class in biomass.classes flows into the potentials CSV automatically,
     but add_biomass reads only the hard-coded columns — add a parallel bus/generator
-    block for the new column (plus a cost row for its fuel price, L3)
+    block for the new column (plus a cost row for its fuel price, data edit)
 - variant: own potentials dataset replacing ENSPRESO
-  rung: L3
+  how: edit
   note: supply per-region MWh/a values in the biomass_potentials CSV schema (columns
     solid biomass / biogas / municipal solid waste / unsustainable ...) or rewire
     the build_biomass_potentials inputs; the ENSPRESO xlsx path comes from rule retrieve_enspreso_biomass
 - variant: country-specific biomass transport costs
-  rung: L3
+  how: edit
   note: edit data/biomass_transport_costs_supplychain1.csv / _supplychain2.csv consumed
     by rule build_biomass_transport_costs
 - variant: energy-crop land-use competition / cultivation decisions
-  rung: L5
+  how: out_of_reach
   note: nothing exists — potentials are exogenous per region; endogenous land allocation
     needs new components and constraints
 where:

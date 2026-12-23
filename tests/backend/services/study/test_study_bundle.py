@@ -20,7 +20,7 @@ class NoCards:
 
 
 def test_a_clean_bundle_passes_every_check() -> None:
-    bundle = make_bundle(make_change(rung="L0", book="specs", card="countries"))
+    bundle = make_bundle(make_change(book="specs", card="countries"))
 
     verdict = check_bundle(
         bundle,
@@ -44,8 +44,8 @@ def test_a_clean_bundle_passes_every_check() -> None:
 
 def test_the_merged_verdict_carries_the_findings_of_all_three_checkers() -> None:
     bundle = make_bundle(
-        make_change(rung="L2", book="specs", card="countries"),
-        make_change("renewable.onwind.typo", 1, rung="L0"),
+        make_change(book="specs", card="countries"),
+        make_change("renewable.onwind.typo", 1),
     )
 
     verdict = check_bundle(
@@ -61,7 +61,6 @@ def test_the_merged_verdict_carries_the_findings_of_all_three_checkers() -> None
 
     codes = {f.code for f in verdict.findings if f.level == "fail"}
     assert codes == {
-        "rung-not-config",  # cross-field
         "trigger-missing",  # cross-field
         "key-not-in-schema",  # config-static
         "dead-key",  # config-static
@@ -72,7 +71,7 @@ def test_the_merged_verdict_carries_the_findings_of_all_three_checkers() -> None
 
 
 def test_without_cards_or_consumers_the_bundle_degrades_to_skips_and_warns() -> None:
-    bundle = make_bundle(make_change(rung="L0"))
+    bundle = make_bundle(make_change())
 
     verdict = check_bundle(
         bundle,

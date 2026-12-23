@@ -4,6 +4,11 @@ out_of_box:
     Electrolysis; scripts/prepare_sector_network.py:add_waste_heat; scripts/add_electricity.py:attach_stores;
     scripts/add_electricity.py:STORE_LOOKUP; scripts/add_brownfield.py:add_brownfield
 levers:
+- key: sector.electrolysis
+  effect: 'Sector runs: true (default) adds the H2 Electrolysis Link at every node in
+    add_h2_gas_infrastructure; false leaves it out.'
+  default: 'true'
+  provenance: config/config.default.yaml:electrolysis; scripts/prepare_sector_network.py:H2 Electrolysis
 - key: sector.min_part_load_electrolysis
   effect: Sets p_min_pu of every H2 Electrolysis Link — a must-run floor as fraction
     of built capacity in every snapshot; 0 means fully flexible operation.
@@ -32,41 +37,62 @@ levers:
   default: data/custom_costs.csv
   provenance: config/config.default.yaml:custom_cost_fn; scripts/process_cost_data.py:overwrite_costs
 boundary:
+- variant: what a power-only run such as nwe-power-50 has
+  how: config
+  note: 'H2 in electricity.extendable_carriers.Store (nwe-power-50 has [battery, H2])
+    gives every bus an H2 bus with an extendable store, an H2 Electrolysis link and
+    an H2 Fuel Cell link (add_electricity.py:attach_stores): hydrogen only as power
+    storage, with no hydrogen demand, no pipelines and no hydrogen sold. nwe-power-50
+    builds almost none of it (0.06 GWh of H2 store). Electrolysers that serve a hydrogen
+    demand need sector mode; that is not a change to this run but another run.'
+- variant: hydrogen demand (industry, transport, exports) for electrolysers to serve
+  how: out_of_reach
+  note: no hydrogen demand exists in a power-only run; sector mode adds it with every
+    sector at once, which changes the whole model, not one asset
+  nearest: say that it needs sector mode and offer the power-only hydrogen cycle above
+    or no hydrogen at all (grid-scale-batteries, entry no hydrogen storage)
+- variant: no hydrogen storage cycle in a power-only run
+  how: config
+  config:
+    electricity.extendable_carriers.Store: [battery]
+  note: 'the full list (lists replace): drops the H2 bus, store, electrolysis and fuel-cell
+    links from every bus; the same entry as on grid-scale-batteries'
 - variant: electrolysers as an investment option at every node (sector run)
-  rung: L0
-  note: default and unconditional — add_h2_gas_infrastructure always adds the H2 Electrolysis
-    Link; there is no config switch to disable it (removing it entirely is an L2 edit)
+  how: config
+  note: default in a sector run — add_h2_gas_infrastructure adds the H2 Electrolysis
+    Link at every node while sector.electrolysis is true (the default); false removes
+    it
 - variant: electrolysis + H2 storage in an electricity-only run
-  rung: L0
+  how: config
   note: default — 'H2' is in electricity.extendable_carriers.Store (attach_stores
     adds Store + Electrolysis + Fuel Cell per bus)
 - variant: impose a minimum part load / must-run on electrolysers
-  rung: L1
+  how: config
   note: sector.min_part_load_electrolysis (fraction of p_nom, default 0)
 - variant: use electrolyser waste heat in district heating
-  rung: L0
+  how: config
   note: on by default at 0.25; scale with sector.use_electrolysis_waste_heat (only
     nodes with an urban central heat bus)
 - variant: custom electrolyser CAPEX / efficiency assumptions
-  rung: L1
+  how: config
   note: costs.overwrites or a 'electrolysis' row in data/custom_costs.csv
 - variant: model a specific electrolyser class (PEM vs alkaline vs SOEC)
-  rung: L2
+  how: edit
   note: 'single class only: overwrite the generic ''electrolysis'' row for ONE class
-    (L1); several classes side by side need cloned n.add blocks in add_h2_gas_infrastructure
-    plus cost rows (L3 for the data)'
+    (config); several classes side by side need cloned n.add blocks in add_h2_gas_infrastructure
+    plus cost rows (data edit for the data)'
 - variant: cap or force electrolyser capacity per node or country
-  rung: L2
+  how: edit
   note: no config key and CCL constraints only reach Generators — set p_nom_max/p_nom_min
     on the H2 Electrolysis n.add call in add_h2_gas_infrastructure, or add a custom
     constraint via solving.options custom_extra_functionality
 - variant: existing/brownfield electrolyser fleet with build years
-  rung: L2
+  how: edit
   note: no data hook exists; myopic runs carry over MODEL-BUILT capacity automatically
     (add_brownfield), but an exogenous today-fleet needs manual non-extendable Links
     with build_year in add_h2_gas_infrastructure
 - variant: electrolysers restricted to renewable electricity (additionality)
-  rung: L5
+  how: out_of_reach
   note: no origin tracking on the AC bus — see green-hydrogen carrier card; needs
     a bespoke constraint
 where:

@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from knowledge import (
-    BoundaryRung,
+    BoundaryEntry,
     Carrier,
     CarrierBook,
     CarrierSection,
@@ -62,8 +62,8 @@ def _codes(verdict: Verdict, level: str) -> list[str]:
 # --- cross-field ------------------------------------------------------------------
 
 
-def test_a_first_bundle_of_config_rungs_passes_cross_field() -> None:
-    verdict = check_cross_field(make_bundle(make_change(rung="L0")), prior_run_ids=[])
+def test_a_first_bundle_passes_cross_field() -> None:
+    verdict = check_cross_field(make_bundle(make_change()), prior_run_ids=[])
 
     assert verdict.checker == "bundle"
     assert verdict.failed is False
@@ -73,38 +73,29 @@ _PRIOR = uuid.uuid4()
 
 
 @pytest.mark.parametrize(
-    ("rung", "trigger", "prior", "code"),
+    ("trigger", "prior", "code"),
     [
-        ("L2", None, [], "rung-not-config"),
-        ("L0", None, [uuid.uuid4()], "trigger-missing"),
+        (None, [uuid.uuid4()], "trigger-missing"),
         (
-            "L0",
             Trigger(kind="sensitivity", prior_run_id=uuid.uuid4()),
             [uuid.uuid4()],
             "trigger-run-unknown",
         ),
         (
-            "L0",
             Trigger(kind="refinement", prior_run_id=uuid.uuid4()),
             [],
             "trigger-unexpected",
         ),
     ],
 )
-def test_cross_field_refuses_a_rung_or_trigger_out_of_place(
-    rung: str, trigger: Trigger | None, prior: list[uuid.UUID], code: str
+def test_cross_field_refuses_a_trigger_out_of_place(
+    trigger: Trigger | None, prior: list[uuid.UUID], code: str
 ) -> None:
-    bundle = make_bundle(make_change(rung=rung), trigger=trigger)
+    bundle = make_bundle(make_change(), trigger=trigger)
 
     verdict = check_cross_field(bundle, prior_run_ids=prior)
 
     assert fail_codes(verdict) == [code]
-
-
-def test_a_rung_beyond_config_names_its_change() -> None:
-    verdict = check_cross_field(make_bundle(make_change(rung="L2")), prior_run_ids=[])
-
-    assert "changes/0" in verdict.findings[0].msg
 
 
 def test_a_trigger_naming_a_prior_run_passes() -> None:
@@ -288,15 +279,11 @@ class FakeCards:
         return fixture_knowledge().carrier("wind")[0], self.section
 
 
-def _section(
-    *,
-    rungs: tuple[str, ...] = ("L1",),
-    levers: tuple[str, ...] = (KEY,),
-) -> CarrierSection:
+def _section(*, levers: tuple[str, ...] = (KEY,)) -> CarrierSection:
     return CarrierSection(
         out_of_box={},
         levers=[Lever(key=k) for k in levers],
-        boundary=[BoundaryRung(variant="v", rung=r) for r in rungs],
+        boundary=[BoundaryEntry(variant="v", how="config")],
     )
 
 
@@ -356,36 +343,13 @@ def test_an_unknown_specs_key_fails() -> None:
     assert fail_codes(verdict) == ["specs-key-unknown"]
 
 
-def test_a_rung_on_the_ladder_with_a_covering_lever_passes() -> None:
+def test_a_covering_lever_passes() -> None:
     verdict = check_citations(
         [make_change()], settled={}, cards=FakeCards(_section()), workflow_sha=None
     )
 
     assert verdict.failed is False
     assert _codes(verdict, "pass") == ["lever-match"]
-
-
-def test_a_rung_off_the_ladder_fails() -> None:
-    verdict = check_citations(
-        [make_change(rung="L0")],
-        settled={},
-        cards=FakeCards(_section()),
-        workflow_sha=None,
-    )
-
-    assert fail_codes(verdict) == ["rung-not-on-ladder"]
-
-
-def test_a_card_without_a_ladder_warns() -> None:
-    verdict = check_citations(
-        [make_change()],
-        settled={},
-        cards=FakeCards(_section(rungs=())),
-        workflow_sha=None,
-    )
-
-    assert verdict.failed is False
-    assert "ladder-missing" in _codes(verdict, "warn")
 
 
 def test_a_key_outside_the_levers_warns() -> None:
@@ -407,9 +371,9 @@ def test_a_key_outside_the_levers_warns() -> None:
 def test_a_key_named_in_a_ladder_entry_config_passes(entry_key: str) -> None:
     section = _section(levers=("other.key",))
     section.boundary.append(
-        BoundaryRung(
+        BoundaryEntry(
             variant="route",
-            rung="L3",
+            how="edit",
             edit=[{"file": "data/x.csv"}],
             config={entry_key: True},
         )
@@ -471,15 +435,11 @@ def test_a_resolver_over_the_fixture_knowledge_tree() -> None:
     cards = fixture_knowledge()
 
     ok = check_citations([make_change()], settled={}, cards=cards, workflow_sha=None)
-    off = check_citations(
-        [make_change(rung="L0")], settled={}, cards=cards, workflow_sha=None
-    )
     missing = check_citations(
         [make_change(card="nope")], settled={}, cards=cards, workflow_sha=None
     )
 
     assert ok.failed is False
-    assert fail_codes(off) == ["rung-not-on-ladder"]
     assert fail_codes(missing) == ["citation-unresolvable"]
 
 

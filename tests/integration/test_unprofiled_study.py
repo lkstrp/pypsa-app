@@ -43,7 +43,7 @@ BUNDLE = json.dumps(
             {
                 "key": "fail",
                 "value": False,
-                "justified_by": {"book": "specs", "card": "notes", "rung": "L0"},
+                "justified_by": {"book": "specs", "card": "notes"},
             }
         ],
     }

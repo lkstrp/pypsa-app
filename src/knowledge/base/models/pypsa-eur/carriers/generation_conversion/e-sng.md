@@ -34,35 +34,35 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: e-SNG as an investment option at every node
-  rung: L0
+  how: config
   note: 'default (sector.methanation: true)'
 - variant: remove methanation
-  rung: L0
+  how: config
   note: 'sector.methanation: false'
 - variant: flexible (load-following) methanation
-  rung: L1
+  how: config
   note: 'sector.min_part_load_methanation: 0'
 - variant: all-renewable gas supply
-  rung: L1
+  how: config
   note: 'sector.fossil_fuels: false (system-wide fossil removal) — leaves SNG + biogas
     + optional imports'
 - variant: green-gas quota (minimum SNG share of gas consumption)
-  rung: L5
+  how: out_of_reach
   note: molecules are fungible on the gas buses; needs a custom constraint over Sabatier
     dispatch vs gas demand via the custom_extra_functionality hook
 - variant: restrict methanation CO2 to biogenic/DAC sources
-  rung: L5
+  how: out_of_reach
   note: co2 stored pools all capture sources — needs source-resolved CO2 buses or
     bespoke constraints
 - variant: per-node SNG capacity or injection caps
-  rung: L2
+  how: edit
   note: no config key — set p_nom_max on the Sabatier n.add call in add_h2_gas_infrastructure
 - variant: SNG export outside the system
-  rung: L2
+  how: edit
   note: no export machinery; add a Load or negative-cost sink on chosen gas buses
     (add_import_options is the accounting template)
 - variant: HELMETH-style direct electrolytic methanation
-  rung: L3
+  how: edit
   note: technology absent at this ref (no HELMETH anywhere in the code) — clone the
     Sabatier block with an electricity bus0 plus a user cost row
 where:

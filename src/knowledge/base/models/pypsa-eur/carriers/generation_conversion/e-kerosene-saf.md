@@ -38,35 +38,35 @@ levers:
   provenance: config/config.default.yaml:oil_refining_emissions; scripts/prepare_sector_network.py:add_carrier_buses
 boundary:
 - variant: let the optimiser choose fossil vs synthetic jet fuel under a CO2 cap
-  rung: L0
+  how: config
   note: default — FT/BtL/electrobiofuels and fossil oil compete in the EU oil pool;
     the co2_budget drives the synthetic share
 - variant: scale aviation demand
-  rung: L1
+  how: config
   note: sector.aviation_demand_factor
 - variant: dedicated methanol-to-jet route
-  rung: L0
+  how: config
   note: 'sector.methanol.methanol_to_kerosene: true'
 - variant: force 100% non-fossil fuels system-wide
-  rung: L1
+  how: config
   note: 'sector.fossil_fuels: false — removes fossil oil AND coal/gas/lignite supply;
     there is no oil-only or aviation-only switch'
 - variant: SAF blending mandate (minimum synthetic share of aviation fuel)
-  rung: L5
+  how: out_of_reach
   note: origin is not tracked through the oil pool; needs a custom constraint tying
     FT/BtL/methanol-to-kerosene dispatch to the kerosene load, injected via the custom_extra_functionality
     hook in solve_network
 - variant: kerosene as a separate commodity with its own synthesis routes
-  rung: L2
+  how: edit
   note: the demand-side kerosene buses already exist; re-point synthesis outputs (e.g.
     an FT kerosene fraction) to spatial.oil.kerosene instead of spatial.oil.nodes
-    in add_industry — cost rows for product splits are the user's problem (L3)
+    in add_industry — cost rows for product splits are the user's problem (data edit)
 - variant: hydrogen or battery-electric aviation
-  rung: L2
+  how: edit
   note: no such carrier; add an H2-share split in add_aviation analogous to the shipping
     share machinery in add_shipping (shares + efficiency ratios), plus assumptions
 - variant: price-elastic or route-based aviation demand
-  rung: L5
+  how: out_of_reach
   note: fixed exogenous Load from energy totals; elasticity is bespoke
 where:
 - change: aviation demand, kerosene buses, oil->kerosene delivery, methanol-to-kerosene

@@ -27,21 +27,21 @@ levers:
   provenance: config/config.default.yaml:custom_extra_functionality; scripts/solve_network.py:custom_extra_functionality
 boundary:
 - variant: represent condenser investment cost in system totals
-  rung: L3
+  how: edit
   note: add a costs row (data/custom_costs.csv or costs.overwrites) and a zero-energy
     component or post-processing line item; without a constraint valuing the service
     the LP will never build it
 - variant: minimum synchronous capacity online (condensers count toward it)
-  rung: L5
+  how: out_of_reach
   note: 'custom per-snapshot constraint via solving.options.custom_extra_functionality:
     floor on capacity of a labelled synchronous carrier set; condensers enter as a
     cheap way to satisfy it — bespoke Python plus a user-supplied requirement level'
 - variant: convert retiring thermal plants to condensers
-  rung: L5
+  how: out_of_reach
   note: no conversion pathway in add_existing_baseyear / add_brownfield; bespoke component
     logic tying condenser capacity to retired p_nom
 - variant: reactive power / voltage / short-circuit studies
-  rung: L5
+  how: out_of_reach
   note: out of scope of the linearised LP; export the solved network to a power-flow
     tool
 where:
@@ -62,7 +62,7 @@ data_dependencies:
   availability: absent — must be added (technology-data has no condenser row wired
     into the workflow)
 - input: requirement level for synchronous capacity (per country/region)
-  required_for: L5 constraint variant
+  required_for: out-of-reach constraint variant
   availability: absent — user-provided assumption
 ---
 

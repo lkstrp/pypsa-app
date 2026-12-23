@@ -60,40 +60,40 @@ levers:
   provenance: config/config.default.yaml:heating; scripts/prepare_sector_network.py:add_waste_heat
 boundary:
 - variant: P2X waste heat into district heating
-  rung: L0
+  how: config
   note: default for the six power-to-X donors (at 25% recovery except fuel cell at
     100%) and the three biofuel groups (25%, for whichever of their routes are on)
 - variant: full recovery / disable recovery per donor
-  rung: L1
+  how: config
   note: set the respective sector.use_*_waste_heat to 1 or 0 — values are multiplicative
     fractions
 - variant: add a donor process (e.g. SMR, biogas upgrading CC)
-  rung: L2
+  how: edit
   note: add a block in add_waste_heat assigning a spare busN + efficiencyN on that
     carrier's links, mirroring the Sabatier block, or for a link named after its feed
     bus extend the carrier groups of use_biofuel_waste_heat / use_biosng_waste_heat
     / use_biomethanol_waste_heat (attach_waste_heat_at_feed finds the free bus and
     the node) — the three biofuel keys are the precedent for a new group key
 - variant: industrial excess heat (cement/steel/glass) into district heating
-  rung: L2
+  how: edit
   note: 'mechanically: give the ''gas for industry'' / ''solid biomass for industry''
     links in add_industry an extra urban-central-heat output (bus/efficiency pair,
     mirroring add_waste_heat); a defensible potential-based version needs excess-heat
-    data per site and temperature (L3), and a proper representation with recovery
-    investment cost is L5'
+    data per site and temperature (data edit), and a proper representation with recovery
+    investment cost is out of reach'
 - variant: waste heat as heat-pump SOURCE instead of direct use
-  rung: L5
+  how: out_of_reach
   note: district heating heat-pump sources are configured heat sources (heat_pump_sources)
     with dedicated potential rules — no industrial-excess-heat source chain exists
     (limited_heat_sources knows geothermal and river_water only)
 - variant: on-site reuse within industry (cascading between temperature levels)
-  rung: L2
+  how: edit
   note: with sector.industry_heat.enable the band buses exist per node, but their
     supply links have no heat byproduct output and no link connects the bands; a cascade
     (e.g. heat500+ exhaust feeding heat100-200) is an extra output bus on the firing
     links or a band-to-band link in add_industry_heat — see industry-process-heat-endogenous
 - variant: ORC electricity from waste heat
-  rung: L5
+  how: out_of_reach
   note: no ORC technology; needs new links + cost rows and a heat source to draw on
 where:
 - change: donor list, recovery fractions and bus wiring

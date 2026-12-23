@@ -11,17 +11,17 @@ levers:
   provenance: config/config.default.yaml:biomass_boiler; scripts/prepare_sector_network.py:biomass_boiler
 boundary:
 - variant: clean-cookstove programme / cooking fuel transition
-  rung: L5
+  how: out_of_reach
   note: no cooking demand exists to transition; needs the explicit cooking carve-out
-    (electric-cooking carrier card, L2 code + L3 profile) plus new stove-class links
+    (electric-cooking carrier card, code edit + data edit profile) plus new stove-class links
     with user-supplied efficiency/cost data
 - variant: reduce residential biomass use (heating proxy)
-  rung: L1
+  how: config
   note: 'the closest in-model action: disable sector.biomass_boiler or constrain solid
     biomass potentials (biomass chapter / build_biomass_potentials) — this is heating,
     not cooking'
 - variant: LPG cooking carrier
-  rung: L5
+  how: out_of_reach
   note: no LPG carrier exists at all (oil products are aggregated); a cooking LPG
     chain is bespoke
 where:
@@ -50,4 +50,4 @@ Nothing to run. The adjacent chains are: build_energy_totals (cooking columns, u
 
 ## Not covered
 
-Everything: no stove stock, stove-efficiency tiers, traditional-vs-improved distinction, LPG-for-cooking carrier, cooking health/air-quality accounting, or fuel-switching lever. Representing a clean-cooking programme in pypsa-eur would first require an explicit cooking demand (see the electric-cooking carrier card's L2 carve-out), after which stove classes would be new conversion links with efficiency and cost data that exist nowhere in the repo or in technology-data rows consumed here.
+Everything: no stove stock, stove-efficiency tiers, traditional-vs-improved distinction, LPG-for-cooking carrier, cooking health/air-quality accounting, or fuel-switching lever. Representing a clean-cooking programme in pypsa-eur would first require an explicit cooking demand (see the electric-cooking carrier card's code edit carve-out), after which stove classes would be new conversion links with efficiency and cost data that exist nowhere in the repo or in technology-data rows consumed here.

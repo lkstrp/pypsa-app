@@ -31,31 +31,31 @@ levers:
   provenance: config/config.default.yaml:renewable_carriers; rules/compose.smk:solar_rooftop_potentials
 boundary:
 - variant: rooftop PV + home batteries at every node (grid-connected)
-  rung: L0
+  how: config
   note: 'default in sector runs — no switch to flip; disabling requires turning off
     the whole LV layer (sector.electricity_distribution_grid: false)'
 - variant: existing rooftop fleet with vintages
-  rung: L0
+  how: config
   note: myopic foresight — existing_capacities.solar_rooftop_ratio splits historical
     PV 50/50 by default
 - variant: change rooftop cost vs utility cost split
-  rung: L1
+  how: config
   note: costs.overwrites on 'solar-rooftop' / 'solar-utility' rows
 - variant: different rooftop potential assumptions (kW/m2, roof area per person)
-  rung: L2
+  how: edit
   note: hardcoded 0.1 * 20 in scripts/build_solar_rooftop_potentials.py — edit there
     (no config keys, unlike pypsa-earth)
 - variant: home batteries without rooftop PV (or vice versa)
-  rung: L2
+  how: edit
   note: both live unconditionally inside insert_electricity_distribution_grid; comment
     out the respective n.add block (rooftop is skipped automatically only if the potentials
     input is empty)
 - variant: true standalone SHS serving demand with no grid link
-  rung: L5
+  how: out_of_reach
   note: requires household/off-grid demand separated from the national load (absent)
     plus isolated bus+PV+battery constructions — bespoke components and data
 - variant: self-consumption tariffs / net metering incentives
-  rung: L5
+  how: out_of_reach
   note: the LP has no tariff layer; only cost-based incentives via the rows above
     are expressible
 where:

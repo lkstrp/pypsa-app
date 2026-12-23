@@ -34,29 +34,29 @@ levers:
   provenance: config/config.default.yaml:grouping_years_heat; scripts/add_existing_baseyear.py:add_heating_capacities_installed_before_baseyear
 boundary:
 - variant: resistive heaters compete for heat supply everywhere
-  rung: L0
+  how: config
   note: default
 - variant: remove resistive heaters
-  rung: L0
+  how: config
   note: 'sector.resistive_heaters: false'
 - variant: resistive heaters only in district heating (or only in buildings)
-  rung: L2
+  how: edit
   note: single global flag; guard the add_heat resistive heater block by heat_system
     (e.g. == HeatSystem.URBAN_CENTRAL)
 - variant: existing resistive heater stock (brownfield)
-  rung: L0
+  how: config
   note: automatic in myopic runs from existing_heating_raw.csv
 - variant: night-storage heater with charge-window restriction
-  rung: L5
+  how: out_of_reach
   note: needs a coupled heater+store component with time-restricted charging; the
     water tank store and the DSM profile machinery (heat_dsm_profile in build_hourly_heat_demand)
     are the available building blocks
 - variant: cap resistive heater capacity per node/country
-  rung: L2
+  how: edit
   note: no key; set p_nom_max on the n.add call in add_heat (per-country needs a small
-    mapping there or a custom constraint, L5)
+    mapping there or a custom constraint, out of reach)
 - variant: industrial electrode boiler
-  rung: L0
+  how: config
   note: separate chain — 'heat100-200 industry electric boiler' is added in the endogenous
     industry heat bands (add_industry) behind sector.industry_heat.enable, not controlled
     by sector.resistive_heaters

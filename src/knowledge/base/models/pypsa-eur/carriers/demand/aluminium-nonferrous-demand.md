@@ -27,30 +27,30 @@ levers:
   provenance: config/config.default.yaml:hotmaps_locate_missing;scripts/build_industrial_distribution_key.py:hotmaps_locate_missing
 boundary:
 - variant: more recycled aluminium
-  rung: L0
+  how: config
   note: industry.Al_primary_fraction per-year dict.
 - variant: faster efficiency improvement
-  rung: L0
+  how: config
   note: industry.sector_ratios_fraction_future.
 - variant: endogenous fuel choice for NFM process heat
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous): alumina
     (100% heat500+, JRC-IDEES row of the shares file), primary and secondary aluminium
     and other non-ferrous heat split into bands with competing supply links; smelting
     electricity stays electricity at today''s intensity — industry-process-heat-endogenous.'
 - variant: scale total aluminium production volume
-  rung: L3
+  how: edit
   note: no config factor — override resources/industrial_production_per_country.csv
     aluminium columns.
 - variant: change smelting electricity intensity assumptions
-  rung: L2
+  how: edit
   note: non_ferrous_metals() JRC slicing in build_industry_sector_ratios.py.
 - variant: smelter siting from a plant tracker instead of hotmaps
-  rung: L4
+  how: out_of_reach
   note: needs a new retrieve rule + a prepare_* database function in build_industrial_distribution_key.py
     analogous to prepare_gem_steel_database.
 - variant: interruptible smelter demand response
-  rung: L5
+  how: out_of_reach
   note: loads are constant p_set; flexibility requires bespoke components/constraints.
 where:
 - change: primary/secondary aluminium reallocation

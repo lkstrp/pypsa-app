@@ -5,25 +5,25 @@ out_of_box:
 levers: []
 boundary:
 - variant: fixed H2 export demand at selected (e.g. port) nodes
-  rung: L3
+  how: edit
   note: add a Load on the chosen '<node> H2' buses with an annual-volume-derived p_set,
     following the add_shipping 'shipping hydrogen' pattern; needs a small data input
     for volumes/locations plus a script edit — no native config
 - variant: price-driven endogenous export sink
-  rung: L3
+  how: edit
   note: add a negative-sign Generator (or Load with negative marginal utility via
     a Store/Link construction) on an export bus, priced at an assumed world-market
     price — mirror of add_import_options' fixed prices
 - variant: export volume as a sweep dimension (like earth's {h2export})
-  rung: L4
+  how: out_of_reach
   note: needs new rule + wildcard plumbing in rules/build_sector.smk and prepare_sector_network
     inputs — no existing wildcard carries export volume
 - variant: intra-European H2 trade
-  rung: L0
+  how: config
   note: already endogenous via the H2 pipeline network between countries — not an
     'export demand', just transmission
 - variant: Europe importing (not exporting) green H2/fuels
-  rung: L0
+  how: config
   note: sector.imports.enable with per-carrier prices (add_import_options) — the built-in
     mirror of this card
 where:
@@ -51,7 +51,7 @@ demand_dimensions:
     add_shipping's port-based shipping demand)
   temporal: not modelled; simplest is a flat profile — no ship-batch profile machinery
     exists
-  scenario: not modelled; would need new wildcard/config plumbing (L4) to sweep volumes
+  scenario: not modelled; would need new wildcard/config plumbing (out of reach) to sweep volumes
 ---
 
 ## Approach

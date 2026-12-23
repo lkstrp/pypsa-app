@@ -30,8 +30,8 @@ defaults:
   is: transmission_projects.enable true with tyndp2020, nep and manual included at
     status confirmed-or-better and new_link_capacity zero — candidates are present
     and must be bought
-  note: a user corridor is a row in data/transmission_projects/manual (L3); admitting
-    less mature projects is the status list (L1).
+  note: a user corridor is a row in data/transmission_projects/manual (data edit); admitting
+    less mature projects is the status list (config).
 - aspect: n-1-margin
   is: lines.s_max_pu 0.7 — one scalar derating network-wide, the only security representation
 - aspect: single-pass-impedances
@@ -56,7 +56,7 @@ The strongest platform in the family for this topic, and the co-optimisation is 
 - post_discretization is read ONLY in the iterative branch: enabling it with skip_iterations left true is a silent no-op that returns fractional circuits; and max_iterations 3 is below the 4-5 the literature needs, so set track_iterations true to tell a converged loop from one that hit the cap
 - set_transmission_limit re-prices lines through set_transmission_costs WITHOUT the length factor, so the +25% detour markup is discarded and a 'c' cost cap moves with that bug — repair it when transmission cost is load-bearing
 - the cap's shadow price (the lv_limit / lc_limit dual, the corpus's most decision- relevant number) is extracted by no rule; read n.global_constraints.mu yourself and check the cap binds before attributing the volume to it
-- a global cap is not a per-corridor limit: without lines.s_nom_max_extension / links.p_nom_max_extension a 125% study can put 4x on one interconnector; the JRC per- country budget shape needs a new GlobalConstraint per region (L4)
+- a global cap is not a per-corridor limit: without lines.s_nom_max_extension / links.p_nom_max_extension a 125% study can put 4x on one interconnector; the JRC per- country budget shape needs a new GlobalConstraint per region (out of reach)
 - the cost-benefit knee of a cap sweep is assembled by hand from total cost and volume per run; nothing locates it, and robustness beyond scenario sweeps (MGA, Monte Carlo) is absent here
 - new project LINES enter at full type-derived capacity regardless of build_year in an overnight run — only links are zero-started by new_link_capacity
 - scope is Europe: a non-European grid plan is a pypsa-earth answer

@@ -60,38 +60,38 @@ levers:
   provenance: config/config.default.yaml:handle_missing_countries; rules/build_sector.smk:build_dh_areas
 boundary:
 - variant: enable ATES for district heating
-  rung: L0
+  how: config
   note: 'sector.district_heating.ates.enable: true (heating workflow must be on; potential
     lands only where suitable aquifers meet DH areas)'
 - variant: more/less optimistic potential
-  rung: L1
+  how: config
   note: scale fraction_of_aquifer_area_available / effective_screen_length / aquifer_volumetric_heat_capacity;
     add aquifer classes to suitable_aquifer_types (strings must match the BGR AQUIF_NAME
     values)
 - variant: different cost or loss assumptions
-  rung: L1
+  how: config
   note: capex_as_fraction_of_geothermal_heat_source, marginal_cost_charger, recovery_factor;
     the underlying 'central geothermal heat source' row can be overridden via costs.overwrites
     / data/custom_costs.csv
 - variant: run a region without BGR aquifer coverage
-  rung: L1
+  how: config
   note: 'ates.ignore_missing_regions: true (zero potential there) — or keep ates disabled;
-    for non-European shapes see the L3 variant'
+    for non-European shapes see the data edit variant'
 - variant: dedicated ATES cost row instead of the geothermal fraction
-  rung: L2
+  how: edit
   note: replace the costs.at['central geothermal heat source', ...] lookups in the
     enable_ates block of add_heat with an own row (author it in data/custom_costs.csv)
 - variant: heat-pump-coupled ATES discharge (temperature lift, COP)
-  rung: L2
+  how: edit
   note: no COP interplay exists for ATES; the PTES booster-heat-pump branch in add_heat
     (temperature_limited_stores machinery, bus2 = store bus) is the in-repo template
     to adapt
 - variant: own aquifer geodata (non-European region or finer map)
-  rung: L3
+  how: edit
   note: supply a shapefile with an AQUIF_NAME column and point the build_ates_potentials
     input at it (dataset pin data.aquifer_data; the retrieval unpacks ihme1500_aquif_ec4060_v12_poly)
 - variant: ATES for cooling / low-temperature networks
-  rung: L5
+  how: out_of_reach
   note: no cold-well or cooling demand representation; bespoke components
 where:
 - change: potential computation (formula, filtering, coverage checks)

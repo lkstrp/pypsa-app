@@ -11,24 +11,24 @@ levers:
   provenance: config/config.default.yaml:energy_totals_year; rules/build_sector.smk:energy_totals_year
 boundary:
 - variant: today's electric cooking in the load
-  rung: L0
+  how: config
   note: implicit — inside the base electricity demand; nothing to configure and no
     way to isolate it in results
 - variant: scale future cooking electricity (growth or electrification proxy)
-  rung: L1
+  how: config
   note: only as an undifferentiated electricity-load scaling (load.scaling_factor
     or adjustments) — cannot target cooking specifically
 - variant: explicit cooking load with fuel/electric split and switching
-  rung: L2
+  how: edit
   note: the per-country totals already exist ('total residential cooking', 'electricity
     residential cooking'); the work is coding a load + base-load subtraction in prepare_sector_network
-    on top of that data (a cooking intraday profile would be new data, L3)
+    on top of that data (a cooking intraday profile would be new data, data edit)
 - variant: induction-stove efficiency credit on electrification
-  rung: L5
+  how: out_of_reach
   note: requires the explicit cooking carve-out above plus appliance-efficiency assumptions
     that exist nowhere in the repo
 - variant: cooking as a flexible/shiftable load
-  rung: L5
+  how: out_of_reach
   note: no cooking load exists to shift; nearest analogues are the BEV DSM and residential
     heat DSM stores
 where:

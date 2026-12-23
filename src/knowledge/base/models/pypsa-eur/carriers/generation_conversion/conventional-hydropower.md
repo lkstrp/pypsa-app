@@ -76,42 +76,42 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: drop PHS or ror (or reservoirs) from the model
-  rung: L0
+  how: config
   note: renewable.hydro.carriers
 - variant: smooth / flatten reservoir dispatch
-  rung: L0
+  how: config
   note: renewable.hydro.flatten_dispatch (+ flatten_dispatch_buffer)
 - variant: calibrate annual hydro energy to a chosen statistics year
-  rung: L1
+  how: config
   note: renewable.hydro.eia_norm_year (+ eia_correct_by_capacity to fix fleet-growth
     bias); there is NO plain scaling multiplier key — for an arbitrary scale factor
-    edit the EIA csv (L3) or scale inflow in attach_hydro (L2)
+    edit the EIA csv (data edit) or scale inflow in attach_hydro (code edit)
 - variant: drought / wet year sensitivity
-  rung: L1
+  how: config
   note: move snapshots + atlite.default_cutout to 'europe-1940-2024-era5' (has runoff
     back to 1940); enable eia_approximate_missing for years outside the EIA record
 - variant: change reservoir energy capacities (max_hours)
-  rung: L1
+  how: config
   note: hydro_max_hours method switch; country values live in data/hydro_capacities.csv
-    E_store[TWh] — edit that file for country-specific corrections (L3)
+    E_store[TWh] — edit that file for country-specific corrections (data edit)
 - variant: add missing / correct existing hydro plants
-  rung: L3
+  how: edit
   note: data/custom_powerplants.csv + electricity.custom_powerplants (rule build_powerplants);
     technology column must be one of Run-Of-River / Reservoir / Pumped Storage to
     hit the tech_dict mapping
 - variant: regional (sub-country) inflow differentiation
-  rung: L5
+  how: out_of_reach
   note: inflow is one series per country distributed by p_nom (dist_key in attach_hydro);
     per-plant/per-basin inflows need a different profile build (earth's hydrobasins
     approach) and attach_hydro rework
 - variant: greenfield reservoir/ror expansion or new-build PHS
-  rung: L5
+  how: out_of_reach
   note: attach_hydro is existing-fleet-only with fixed p_nom, and attach_storageunits
     cannot build PHS (no STORE_LOOKUP entry) — candidate-site data plus new attachment
     logic required; see the pumped-hydro-storage carrier card for the storage-side
     angle
 - variant: cascade coupling between plants on one river
-  rung: L5
+  how: out_of_reach
   note: no representation
 where:
 - change: country inflow computation and EIA normalisation options

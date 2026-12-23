@@ -35,36 +35,36 @@ levers:
   provenance: config/config.default.yaml:regional_methanol_demand; scripts/prepare_sector_network.py:define_spatial
 boundary:
 - variant: methanol peakers in the capacity mix
-  rung: L0
+  how: config
   note: 'default (ocgt: true) — candidates at every node, dispatch limited only by
     methanol supply cost'
 - variant: add CCGT / CCGT-CC / Allam methanol variants
-  rung: L0
+  how: config
   note: flip the respective booleans under sector.methanol.methanol_to_power; all
     four can coexist
 - variant: remove methanol-to-power entirely
-  rung: L1
+  how: config
   note: set all four flags false (an all-false dict is falsy in add_methanol's gate)
 - variant: change efficiency, cost or capture rate
-  rung: L1
+  how: config
   note: costs.overwrites / data/custom_costs.csv on the OCGT, CCGT, allam or cement
     capture rows — beware these rows are shared with the gas-fired and industry technologies
 - variant: methanol-specific turbine economics (decoupled from gas rows)
-  rung: L2
+  how: edit
   note: add a custom cost row and re-point the costs.at lookups inside add_methanol_to_power
 - variant: change the Allam 98/2 capture split
-  rung: L2
+  how: edit
   note: the 0.98/0.02 factors are hardcoded literals in add_methanol_to_power (and
     add_allam_gas) — not a cost-file or config value
 - variant: restrict siting to selected nodes
-  rung: L2
+  how: edit
   note: the function builds at all pop_layout nodes; subset `nodes` in add_methanol_to_power
 - variant: methanol CHP (power + district heat)
-  rung: L2
+  how: edit
   note: no variant exists; clone the urban central gas CHP pattern in add_heat with
     bus0 = spatial.methanol.nodes and the methanol carbon coefficient
 - variant: existing/planned methanol plant with fixed capacity
-  rung: L2
+  how: edit
   note: no brownfield path; set p_nom/p_nom_min on the link, e.g. via the adjustments
     mechanism or an edit in add_methanol_to_power
 where:

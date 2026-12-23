@@ -154,7 +154,7 @@ def test_write_bundle_stores_a_passing_draft_and_returns_its_verdict(env) -> Non
 def test_write_bundle_persists_a_failing_draft_and_returns_its_findings(env) -> None:
     db, user, project, session, study = env
     settle_all(db, study)
-    cited = {"book": "generation_conversion", "card": "nope", "rung": "L1"}
+    cited = {"book": "generation_conversion", "card": "nope"}
     draft = _bundle(justified_by=cited)
 
     verdict = edit.write_bundle(db, editor_access(project, user), session, draft)
@@ -201,9 +201,7 @@ def test_check_study_reports_stage_both_verdicts_and_passed(env) -> None:
         db,
         access,
         session,
-        _bundle(
-            justified_by={"book": "generation_conversion", "card": "nope", "rung": "L1"}
-        ),
+        _bundle(justified_by={"book": "generation_conversion", "card": "nope"}),
     )
     bad = edit.check_study(db, session)
 

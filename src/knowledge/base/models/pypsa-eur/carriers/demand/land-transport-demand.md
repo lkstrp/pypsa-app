@@ -112,7 +112,7 @@ levers:
   provenance: config/config.default.yaml:electricity_distribution_grid;scripts/prepare_sector_network.py:insert_electricity_distribution_grid
 boundary:
 - variant: add EV demand to a power-only run (sector mode, land transport only)
-  rung: L1
+  how: config
   config:
     sector.enabled: true
     sector.transport: true
@@ -163,7 +163,7 @@ boundary:
     false fails in compose_network). Compare the result only with runs also in sector
     mode. Show resources/<run>/transport_demand.csv once it is built.'
 - variant: EV share for the run's year
-  rung: L1
+  how: config
   config:
     sector.land_transport_electric_share.<year>: <share>
     sector.land_transport_ice_share.<year>: <1 - share>
@@ -171,7 +171,7 @@ boundary:
   note: One key per year of the run; set all three so they sum to 1. Out of the box
     the share rises from 0.2 in 2030 to 1 in 2050.
 - variant: hydrogen (fuel cell) vehicle share for the run's year
-  rung: L1
+  how: config
   config:
     sector.land_transport_fuel_cell_share.<year>: <h2 share>
     sector.land_transport_electric_share.<year>: <share>
@@ -180,7 +180,7 @@ boundary:
     which the power-only route above turns off. For trucks only, fold the truck fraction
     of road energy into the share offline.
 - variant: scale total land-transport demand
-  rung: L1
+  how: config
   config:
     sector.land_transport_electric_share.<year>: <share x factor>
     sector.land_transport_ice_share.<year>: <(1 - share) x factor>
@@ -188,13 +188,13 @@ boundary:
     There is no demand-factor key, and adjustments.sector cannot scale the loads (time-series
     p_set).
 - variant: uncontrolled charging (no managed charging, no V2G)
-  rung: L0
+  how: config
   config:
     sector.bev_dsm: false
   note: Charging follows driving within plug-in availability; the fleet battery and
     V2G are gone.
 - variant: size of the flexible fleet and the departure rule
-  rung: L1
+  how: config
   config:
     sector.bev_dsm_availability: <fleet share>
     sector.bev_energy: <MWh per car>
@@ -204,13 +204,13 @@ boundary:
   note: Set only the keys that change; bev_avail_max and bev_avail_mean set the plug-in
     profile.
 - variant: different weekly plug-in availability shape (workplace charging, say)
-  rung: L2
+  how: edit
   edit:
     file: scripts/build_transport_demand.py
     place: bev_availability_profile
   note: The shape is derived from passenger-car traffic counts there.
 - variant: priced or extendable chargers, or vehicle costs in the objective
-  rung: L2
+  how: edit
   edit:
     file: scripts/prepare_sector_network.py
     place: add_EVs
@@ -218,23 +218,23 @@ boundary:
     and a capital_cost there, or a per-car annuity scaled by number_cars. No cost
     row exists (sourcing one is data).
 - variant: vehicle-to-grid off, managed charging kept
-  rung: L0
+  how: config
   config:
     sector.v2g: false
 - variant: V2G with its own participation, efficiency, owner compensation or bidirectional-charger
     cost
-  rung: L2
+  how: edit
   edit:
     file: scripts/prepare_sector_network.py
     place: add_EVs
   note: The V2G link reuses bev_dsm_availability and bev_charge_efficiency and costs
     nothing; a new key must be threaded through the options.
 - variant: battery degradation cost or annual V2G energy caps
-  rung: L5
+  how: out_of_reach
   nearest: 'vehicle-to-grid off, managed charging kept; or a smaller flexible fleet'
   note: Needs custom constraints in scripts/solve_network.py (extra_functionality).
 - variant: drivetrain efficiencies and temperature sensitivity
-  rung: L1
+  how: config
   config:
     sector.transport_electric_efficiency: <100 km/MWh>
     sector.transport_fuel_cell_efficiency: <100 km/MWh>
@@ -244,14 +244,14 @@ boundary:
     sector.transport_heating_deadband_lower: <degrees C>
   note: Set only the keys that change.
 - variant: own transport demand series or car stock
-  rung: L3
+  how: edit
   edit:
     file: scripts/build_transport_demand.py
     place: build_nodal_transport_data
   note: Read the own series or the 'number cars' and 'average fuel efficiency' from
     a file under data/ there, in place of transport_data.csv.
 - variant: country-specific weekly traffic and plug-in profiles (or a truck profile)
-  rung: L3
+  how: edit
   edit:
     file: scripts/build_transport_demand.py
     place: build_transport_demand
@@ -259,7 +259,7 @@ boundary:
     data applied to every country; read same-format counts from data/ instead. A
     truck profile needs a third extraction from the BASt files (scripts/build_mobility_profiles.py).
 - variant: electrify trucks or buses together with all road transport
-  rung: L1
+  how: config
   config:
     sector.land_transport_electric_share.<year>: <share>
     sector.land_transport_ice_share.<year>: <1 - share>
@@ -269,7 +269,7 @@ boundary:
     uptake. Charger, battery and profile stay car-like; for catenary trucks this also
     grants a battery they do not have.
 - variant: a separate truck or bus segment with its own share
-  rung: L2
+  how: edit
   edit:
     file: scripts/build_transport_demand.py
     place: build_transport_demand
@@ -277,7 +277,7 @@ boundary:
     road passenger'); carve them out of the aggregate there and add a second load
     block with its own share in add_land_transport.
 - variant: catenary trucks as a direct grid load
-  rung: L2
+  how: edit
   edit:
     file: scripts/prepare_sector_network.py
     place: add_land_transport
@@ -285,7 +285,7 @@ boundary:
     or charger, carved from the truck fraction; a new key must be threaded through
     the options.
 - variant: hydrogen refuelling overhead or flexible refuelling
-  rung: L2
+  how: edit
   edit:
     file: scripts/prepare_sector_network.py
     place: add_fuel_cell_cars
@@ -294,13 +294,13 @@ boundary:
     is the config-only approximation.
 - variant: truck, bus or catenary segment with its own config keys, rule outputs or
     infrastructure
-  rung: L4
+  how: out_of_reach
   nearest: electrify trucks or buses together with all road transport
   note: New outputs of build_energy_totals and build_transport_demand, new sector
     keys, and for catenary a corridor topology with cost rows.
 - variant: endogenous drivetrain choice, megawatt charging, electric road systems,
     charging tariffs or transit networks
-  rung: L5
+  how: out_of_reach
   nearest: a scenario set over the share keys (method transport-shares)
   note: Shares are exogenous; no vehicle, charger or corridor costs and no freight-corridor
     data exist.
