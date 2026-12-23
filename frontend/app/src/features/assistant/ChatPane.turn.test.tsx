@@ -54,7 +54,6 @@ describe("ChatPane turn header", () => {
     const assistant = turns.find((t) => t.getAttribute("data-from") === "assistant")!
     expect(assistant.querySelector('[data-slot="logo-bars"]')).toBeNull()
     expect(user.querySelector('[data-slot="logo-bars"]')).toBeNull()
-    expect(user.querySelector('[data-slot="ai-message-content"]')).toHaveClass("bg-muted")
   })
 })
 

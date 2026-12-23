@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { PromptInput } from "./PromptInput"
 
 function renderInput(props: { allowEmpty?: boolean } = {}) {
@@ -43,23 +44,30 @@ describe("PromptInput", () => {
     expect(onStop).toHaveBeenCalledTimes(1)
   })
 
-  it("keeps Attach and Dictate as plain buttons that never submit", async () => {
-    const onSubmit = vi.fn()
+  it("renders no Attach or Dictate button", () => {
+    renderInput()
+    expect(screen.queryByRole("button", { name: "Attach" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull()
+  })
+
+  it("shows the Send tooltip on hover when Send is enabled", async () => {
     render(
-      <PromptInput
-        onSubmit={onSubmit}
-        status="ready"
-        onStop={vi.fn()}
-        value="text"
-        onChange={vi.fn()}
-      />,
+      <TooltipProvider>
+        <PromptInput
+          onSubmit={vi.fn()}
+          status="ready"
+          onStop={vi.fn()}
+          value=""
+          onChange={vi.fn()}
+          allowEmpty
+        />
+      </TooltipProvider>,
     )
-    for (const name of ["Attach", "Dictate"]) {
-      const button = screen.getByRole("button", { name })
-      expect(button).toHaveAttribute("type", "button")
-      await userEvent.click(button)
-    }
-    expect(onSubmit).not.toHaveBeenCalled()
+    await userEvent.hover(screen.getByRole("button", { name: "Send" }))
+    // The popup is portalled out of the render container.
+    await waitFor(() =>
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent("Send"),
+    )
   })
 
   it("renders the hint under the composer", () => {

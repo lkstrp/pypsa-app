@@ -14,7 +14,7 @@ const inputGroupVariants = cva(
         default: "",
         lg: "h-9",
         composer:
-          "h-auto rounded-(--radius-dialog) border border-[color-mix(in_oklab,var(--primary)_45%,var(--input))] bg-card pt-3 pr-2.5 pb-2 pl-3.5 shadow-composer has-[[data-slot=input-group-control]:focus-visible]:border-[color-mix(in_oklab,var(--primary)_60%,var(--input))] has-[[data-slot=input-group-control]:focus-visible]:ring-0 has-[[data-slot][aria-invalid=true]]:border-destructive has-[[data-slot][aria-invalid=true]]:ring-3 has-disabled:bg-card has-disabled:opacity-100 has-[textarea:disabled]:shadow-pane dark:bg-card dark:has-disabled:bg-card",
+          "h-auto rounded-(--radius-dialog) border border-[color-mix(in_oklab,var(--primary)_45%,var(--input))] items-end gap-2 bg-card py-2 pr-2 pl-3.5 shadow-composer has-[[data-slot=input-group-control]:focus-visible]:border-[color-mix(in_oklab,var(--primary)_60%,var(--input))] has-[[data-slot=input-group-control]:focus-visible]:ring-0 has-[[data-slot][aria-invalid=true]]:border-destructive has-[[data-slot][aria-invalid=true]]:ring-3 has-disabled:bg-card has-disabled:opacity-100 has-[textarea:disabled]:shadow-pane dark:bg-card dark:has-disabled:bg-card",
       },
     },
     defaultVariants: {

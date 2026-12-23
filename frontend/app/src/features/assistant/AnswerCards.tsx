@@ -44,7 +44,7 @@ export function AnswerCards({ answers }: { answers: AnswerPart[] }) {
   return (
     <EmbedCard
       data-testid="answer-cards"
-      className="flex w-fit max-w-11/12 flex-col divide-y self-end overflow-hidden"
+      className="flex w-fit max-w-6/7 flex-col divide-y self-end overflow-hidden"
     >
       {answers.map((a) => {
         const q = questions.get(a.question_id)

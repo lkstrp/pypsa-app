@@ -26,6 +26,7 @@ const surfaceVariants = cva("", {
       rule: "border-b",
       float: `rounded-lg ${FLOAT}`,
       "float-pill": `rounded-full p-1 ${FLOAT}`,
+      actions: "flex items-center rounded-lg bg-card p-0.5 shadow-pane",
       hit: "rounded-md hover:bg-muted",
       tile: "rounded-sm border border-transparent hover:not-aria-pressed:bg-list-item-hover aria-pressed:border-ring aria-pressed:bg-accent aria-pressed:text-accent-foreground",
     },

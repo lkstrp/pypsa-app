@@ -10,7 +10,7 @@ import {
   TriangleAlert,
   Unplug,
 } from "lucide-react"
-import { memo, useEffect, useRef, useState } from "react"
+import { memo } from "react"
 import { cn } from "@/lib/utils"
 import { ModelSettingsHint } from "./ModelSettingsHint"
 import { Message, MessageContent } from "./Message"
@@ -23,8 +23,8 @@ import { hideTrailingRef } from "@/workspace/references/remark-entity-refs"
 import { IconButton } from "@/components/icon-button"
 import { ReferenceChip } from "@/workspace/references/ReferenceChip"
 import type { CostBlock, MessagePart, TokenUsage } from "@/lib/api/types"
-import { copyToClipboard } from "@/lib/clipboard"
 import { compactTokens, parseServerDate } from "@/lib/format"
+import { useCopied } from "@/lib/use-copied"
 import { ChangeCard } from "./ChangeCard"
 import { LayoutLines } from "./LayoutLines"
 import { useMoney } from "@/lib/stores/auth"
@@ -100,11 +100,9 @@ export const ChatMessage = memo(function ChatMessage({
     const answers = view.parts.flatMap((p) => (p.type === "answer" ? [p] : []))
     return (
       <Message from="user">
-        <div className="group relative flex w-full flex-col items-start gap-1">
+        <div className="group relative flex w-full flex-col items-end gap-1">
           {answers.length > 0 && <AnswerCards answers={answers} />}
-          {text && (
-            <MessageContent className="max-w-full whitespace-pre-wrap">{text}</MessageContent>
-          )}
+          {text && <MessageContent>{text}</MessageContent>}
           <TurnActions view={view} isLast={isLast} />
         </div>
       </Message>
@@ -286,19 +284,9 @@ function TurnActions({
   const text = partsText(view.parts)
   const { usage } = view
   const money = useMoney()
-  const [copied, setCopied] = useState(false)
-  const resetTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => clearTimeout(resetTimer.current), [])
+  const { copied, copy } = useCopied()
 
   const empty = !text && !usage && !view.createdAt
-
-  const copy = async () => {
-    if (await copyToClipboard(text)) {
-      setCopied(true)
-      clearTimeout(resetTimer.current)
-      resetTimer.current = setTimeout(() => setCopied(false), 1500)
-    }
-  }
 
   if (empty) return null
 
@@ -312,7 +300,10 @@ function TurnActions({
           : // Older turns reveal their actions over the gap below, so they add no height. The 24px row
             // starts 4px up, which keeps its 16px of icons and text inside the 16px gap. No z-index, so
             // the next turn paints over the row's last 4px and keeps the clicks there.
-            "pointer-events-none absolute top-full left-0 -translate-y-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+            cn(
+              "pointer-events-none absolute top-full -translate-y-1 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100",
+              view.role === "user" ? "right-0" : "left-0",
+            ),
       )}
     >
       {text && (
@@ -321,7 +312,7 @@ function TurnActions({
           type="button"
           variant="muted"
           size="icon-xs"
-          onClick={copy}
+          onClick={() => void copy(text)}
         >
           {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         </IconButton>
