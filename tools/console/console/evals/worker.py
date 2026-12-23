@@ -12,6 +12,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
+from pydantic_settings import SettingsError
 
 from console.config import ConsoleConfig
 from console.evals.capability import tile_seeds
@@ -171,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
         return _CONFIG_ERROR
     try:
         config = ConsoleConfig()
-    except ValidationError as exc:
+    except (SettingsError, ValidationError) as exc:
         return _error(str(exc))
     return run_batch(args[0], config)
 

@@ -22,7 +22,7 @@ def bind_allowed(host: str, behind_proxy: bool) -> bool:  # noqa: FBT001 - the p
 class ConsoleConfig(BaseSettings):
     """Settings for console - target instance, sim, budgets, receiver, CLI."""
 
-    model_config = SettingsConfigDict(env_prefix="CONSOLE_")
+    model_config = SettingsConfigDict(env_prefix="CONSOLE_", hide_input_in_errors=True)
 
     app_url: str = "http://localhost:8000"
     app_user: str | None = None

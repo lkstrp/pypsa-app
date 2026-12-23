@@ -249,6 +249,44 @@ def test_the_worker_takes_exactly_one_batch_id(
     assert "usage: python -m console.evals.worker <batch>" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("variable", "value", "setting"),
+    [
+        pytest.param(
+            "CONSOLE_APP_PASSWORD",
+            "example-password-not-a-secret",
+            "app_password",
+            id="partial-credentials",
+        ),
+        pytest.param("CONSOLE_PORT", "bogus-port-value", "port", id="port"),
+        pytest.param(
+            "CONSOLE_NODE_MODELS", "bogus-node-value", "node_models", id="node-models"
+        ),
+    ],
+)
+def test_an_invalid_setting_exits_2_and_prints_no_supplied_value(
+    variable: str,
+    value: str,
+    setting: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    token = "example-token-not-a-secret"
+    monkeypatch.setenv("CONSOLE_RECEIVER_TOKEN", token)
+    monkeypatch.setenv(variable, value)
+
+    code = worker_main(["1"])
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "config error" in err
+    assert setting in err
+    # Pydantic shortens the input in the middle, so a leak shows only its ends.
+    for supplied in (token, value):
+        assert supplied[:7] not in err
+        assert supplied[-7:] not in err
+
+
 def test_an_unknown_only_name_is_a_config_error() -> None:
     config = _config()
     code = _run(

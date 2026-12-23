@@ -40,15 +40,44 @@ def test_there_is_no_eval_command() -> None:
     assert exc_info.value.code == 2
 
 
-def test_invalid_console_port_exits_2_with_a_config_error(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("variable", "value", "setting"),
+    [
+        pytest.param(
+            "CONSOLE_APP_PASSWORD",
+            "example-password-not-a-secret",
+            "app_password",
+            id="partial-credentials",
+        ),
+        pytest.param("CONSOLE_PORT", "bogus-port-value", "port", id="port"),
+        pytest.param(
+            "CONSOLE_NODE_MODELS", "bogus-node-value", "node_models", id="node-models"
+        ),
+    ],
+)
+def test_an_invalid_setting_exits_2_and_prints_no_supplied_value(
+    variable: str,
+    value: str,
+    setting: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setenv("CONSOLE_PORT", "not-an-int")
+    token = "example-token-not-a-secret"
+    monkeypatch.setenv("CONSOLE_RECEIVER_TOKEN", token)
+    monkeypatch.setenv(variable, value)
+    served: list[ConsoleConfig] = []
 
-    rc = main([])
+    rc = main([], server=served.append)
 
     assert rc == 2
-    assert "config error" in capsys.readouterr().err
+    assert served == []
+    err = capsys.readouterr().err
+    assert "config error" in err
+    assert setting in err
+    # Pydantic shortens the input in the middle, so a leak shows only its ends.
+    for supplied in (token, value):
+        assert supplied[:7] not in err
+        assert supplied[-7:] not in err
 
 
 def test_a_store_file_from_before_the_migrations_exits_2(

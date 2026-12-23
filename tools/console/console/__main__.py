@@ -9,6 +9,7 @@ from typing import Any
 
 import uvicorn
 from pydantic import ValidationError
+from pydantic_settings import SettingsError
 
 from console.app import create_app
 from console.config import ConsoleConfig, bind_allowed
@@ -44,7 +45,7 @@ def _load_config(args: argparse.Namespace) -> ConsoleConfig | None:
         update["port"] = args.port
     try:
         return ConsoleConfig(**update)
-    except ValidationError as exc:
+    except (SettingsError, ValidationError) as exc:
         print(f"config error: {exc}", file=sys.stderr)  # noqa: T201 - reported to the operator
         return None
 
