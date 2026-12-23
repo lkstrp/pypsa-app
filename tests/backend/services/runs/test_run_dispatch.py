@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import Run
-from pypsa_app.backend.services.projects.source import SourceUnavailableError
 from pypsa_app.backend.services.runs.dispatch import (
     RunCreateParams,
     dispatch_run,
@@ -67,7 +67,10 @@ async def test_a_failing_fill_stops_the_dispatch(
     db, user, project = unfilled_env
     backend = add_backend(db)
 
-    with downloads_fail(monkeypatch), pytest.raises(SourceUnavailableError):
+    with (
+        downloads_fail(monkeypatch),
+        pytest.raises(UnavailableError, match="could not be prepared"),
+    ):
         await dispatch_run(
             db,
             access=editor_access(project, user),

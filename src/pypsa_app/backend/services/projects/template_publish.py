@@ -31,10 +31,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class TemplateMismatchError(ConflictError):
-    """The packed tree is not at the commit the model manifest pins."""
-
-
 def registry_model_ids() -> tuple[str, ...]:
     return Registry.open(settings.knowledge_path).ids()
 
@@ -82,7 +78,7 @@ def _insert(model_id: str, commit: str, pinned_ref: str) -> WorkflowTemplate:
 def publish_template(model_id: str) -> WorkflowTemplate | None:
     """Publish `model_id`'s packed tree as its template, once.
 
-    None when no tree is packed. Raises `TemplateMismatchError` when the packed
+    None when no tree is packed. Raises `ConflictError` when the packed
     commit is not the manifest's. A template that already has its version is
     returned as is.
     """
@@ -93,14 +89,14 @@ def publish_template(model_id: str) -> WorkflowTemplate | None:
         return None
     commit = head_sha_at(packed, trusted=True)
     if commit is None:
-        msg = f"packed tree of {model_id!r} at {packed} has a HEAD that cannot be read"
-        raise TemplateMismatchError(msg)
+        msg = f"packed tree of {model_id!r} has a HEAD that cannot be read"
+        raise ConflictError(msg)
     if commit != pinned_ref:
         msg = (
             f"packed tree of {model_id!r} is at {commit}, "
             f"the manifest pins {pinned_ref}"
         )
-        raise TemplateMismatchError(msg)
+        raise ConflictError(msg)
 
     template = _insert(model_id, commit, pinned_ref)
     with workdir_lock(template.project_id):

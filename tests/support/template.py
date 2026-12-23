@@ -11,11 +11,9 @@ import sqlalchemy as sa
 
 from pypsa_app.backend.bucket import require_bucket
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import StoreSnapshot
-from pypsa_app.backend.services.projects.source import (
-    SourceUnavailableError,
-    ensure_source,
-)
+from pypsa_app.backend.services.projects.source import ensure_source
 from pypsa_app.backend.workdir.paths import local_store
 from tests.support.git import git
 from tests.support.hubstore import hub_bucket
@@ -106,11 +104,11 @@ def downloads_fail(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 def failed_fill(
     project_id: uuid.UUID, monkeypatch: pytest.MonkeyPatch
-) -> SourceUnavailableError:
+) -> UnavailableError:
     """Fail one fill after it adopted the template, and return its error."""
     with (
         downloads_fail(monkeypatch),
-        pytest.raises(SourceUnavailableError) as refused,
+        pytest.raises(UnavailableError) as refused,
     ):
         ensure_source(project_id)
     return refused.value

@@ -159,6 +159,8 @@ def test_build_turn_input_project_maps_fields(db: Session) -> None:
         "project_id": str(session.project_id),
         "workflow_url": "https://github.com/PyPSA/pypsa-eur",
         "model_id": "pypsa-eur",
+        "source_state": None,
+        "workflow_sha": "0" * 40,
         "workdir": str(project_dir(session.project)),
         "networks": [],
         "specs_block": None,

@@ -40,6 +40,7 @@ EXPECTED_SERVER_ONLY = {
     "store.app_url",
     "app.cors_origins",
     "app.projects_root",
+    "app.templates_dir",
     "networks.max_upload_size_mb",
     "networks.import_timeout",
     "runs.sync_interval",
@@ -90,6 +91,7 @@ EXPECTED_SERVER_ONLY = {
 NEWLY_SERVER_ONLY_VALUES: dict[str, object] = {
     "app.cors_origins": "http://example.com",
     "app.projects_root": "/tmp/projects",
+    "app.templates_dir": "/tmp/templates",
     "networks.max_upload_size_mb": 100,
     "networks.import_timeout": 100,
     "runs.sync_interval": 5.0,

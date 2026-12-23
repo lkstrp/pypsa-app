@@ -9,12 +9,11 @@ from typing import TYPE_CHECKING
 import pytest
 import sqlalchemy as sa
 
-from pypsa_app.backend.errors import BlobGoneError, NotFoundError
+from pypsa_app.backend.errors import BlobGoneError, NotFoundError, UnavailableError
 from pypsa_app.backend.models import StorePublishRequest
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.projects.file_links import list_files, mint_url
-from pypsa_app.backend.services.projects.source import SourceUnavailableError
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot._walk import tier_object
@@ -265,7 +264,10 @@ async def test_a_failing_fill_on_a_read_is_a_source_unavailable_error(
 ) -> None:
     db, _user, project = unfilled_env
 
-    with downloads_fail(monkeypatch), pytest.raises(SourceUnavailableError):
+    with (
+        downloads_fail(monkeypatch),
+        pytest.raises(UnavailableError, match="could not be prepared"),
+    ):
         await files.materialize(db, project, ["Snakefile"])
 
     assert source_state(db, project) == "unfilled"

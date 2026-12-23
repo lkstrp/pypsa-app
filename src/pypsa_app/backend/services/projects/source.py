@@ -63,15 +63,6 @@ logger = logging.getLogger(__name__)
 _ERROR_LIMIT = 500
 
 
-class SourceUnavailableError(UnavailableError):
-    """The fill of a project's workflow source failed."""
-
-    def __init__(self, cause: str) -> None:
-        super().__init__(
-            f"The project's workflow source could not be prepared: {cause}"
-        )
-
-
 def _wants_fill(project: Project | None) -> bool:
     return (
         project is not None
@@ -87,7 +78,7 @@ def ensure_source(project_id: uuid.UUID) -> bool:
     A project that is not unfilled takes no lock. Callers hold neither the workdir
     lock nor a project row lock, and refresh their `Project` afterwards. A failure
     is recorded on the project, leaves it unfilled for a later call to retry and
-    raises `SourceUnavailableError`.
+    raises `UnavailableError`.
     """
     with new_session() as db:
         if not _wants_fill(db.get(Project, project_id)):
@@ -107,7 +98,8 @@ def ensure_source(project_id: uuid.UUID) -> bool:
                 .values(workflow_error=cause[:_ERROR_LIMIT])
             )
             db.commit()
-        raise SourceUnavailableError(cause) from exc
+        msg = f"The project's workflow source could not be prepared: {cause}"
+        raise UnavailableError(msg) from exc
 
 
 def prepare_source(_db: Session, access: Access) -> bool:

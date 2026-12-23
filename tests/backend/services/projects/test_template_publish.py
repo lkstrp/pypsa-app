@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 import sqlalchemy as sa
 
+from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import (
     Project,
     StoreSnapshot,
@@ -101,7 +102,7 @@ def test_a_commit_mismatch_names_both_shas_and_writes_nothing(
     other = "f" * 40
     pin_model(tmp_path / "knowledge", MODEL, REPOSITORY, other)
 
-    with pytest.raises(tpl.TemplateMismatchError) as caught:
+    with pytest.raises(ConflictError) as caught:
         tpl.publish_template(MODEL)
 
     assert commit in str(caught.value)
@@ -116,7 +117,7 @@ def test_an_unreadable_packed_head_is_not_reported_as_a_mismatch(
     db, _commit = world
     shutil.rmtree(tmp_path / "templates" / MODEL / ".git")
 
-    with pytest.raises(tpl.TemplateMismatchError, match="cannot be read") as caught:
+    with pytest.raises(ConflictError, match="cannot be read") as caught:
         tpl.publish_template(MODEL)
 
     assert "None" not in str(caught.value)
