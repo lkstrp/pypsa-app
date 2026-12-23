@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 from pathlib import Path
 
-from pydantic import SecretStr, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -79,6 +79,18 @@ class ConsoleConfig(BaseSettings):
     # The pypsa-app checkout; default: the repo this project lives in.
     app_repo: Path | None = None
     app_boot_timeout: float = 180
+
+    # A field validator, since a model validator's error prints every setting.
+    @field_validator("receiver_token")
+    @classmethod
+    def _receiver_token_is_not_blank(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and not value.get_secret_value().strip():
+            msg = (
+                "CONSOLE_RECEIVER_TOKEN is set but blank: give it a value "
+                "(removing it leaves the trace receiver open to everyone)"
+            )
+            raise ValueError(msg)
+        return value
 
     @model_validator(mode="after")
     def _auth_credentials_are_all_or_none(self) -> ConsoleConfig:

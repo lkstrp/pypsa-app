@@ -40,8 +40,10 @@ def _require_receiver_token(request: Request) -> None:
         return
     scheme, _, supplied = request.headers.get("authorization", "").partition(" ")
     expected = token.get_secret_value().encode()
-    if scheme.lower() != "bearer" or not hmac.compare_digest(
-        supplied.encode(), expected
+    if (
+        scheme.lower() != "bearer"
+        or not supplied
+        or not hmac.compare_digest(supplied.encode(), expected)
     ):
         raise HTTPException(
             status_code=401,

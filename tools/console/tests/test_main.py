@@ -114,6 +114,20 @@ def test_an_unguarded_non_loopback_bind_exits_2_before_serving(
     )
 
 
+@pytest.mark.parametrize("token", ["", "   "])
+def test_a_blank_receiver_token_exits_2_before_serving(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], token: str
+) -> None:
+    monkeypatch.setenv("CONSOLE_RECEIVER_TOKEN", token)
+    seen: list[ConsoleConfig] = []
+
+    rc = main([], server=seen.append)
+
+    assert rc == 2
+    assert seen == []
+    assert "CONSOLE_RECEIVER_TOKEN" in capsys.readouterr().err
+
+
 def test_a_non_loopback_bind_serves_when_a_proxy_guards_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

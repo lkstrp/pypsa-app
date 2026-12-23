@@ -111,6 +111,7 @@ def _trusted(request: Request) -> bool:
     if (
         token is not None
         and scheme.lower() == "bearer"
+        and supplied
         and hmac.compare_digest(supplied.encode(), token.get_secret_value().encode())
     ):
         return True

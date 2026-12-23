@@ -238,6 +238,19 @@ async def test_wrong_bearer_is_401(console_app: Harness) -> None:
     assert app.state.feedback.list() == []
 
 
+@pytest.mark.parametrize("header", ["Bearer ", "Bearer"])
+async def test_empty_bearer_never_matches_an_empty_token(
+    console_app: Harness, header: str
+) -> None:
+    app, http, _ = console_app
+    app.state.config.receiver_token = SecretStr("")
+    resp = await http.post(
+        "/api/feedback", json=_body(), headers={"Authorization": header}
+    )
+    assert resp.status_code == 401
+    assert app.state.feedback.list() == []
+
+
 async def test_bearer_with_unset_token_is_401(console_app: Harness) -> None:
     app, http, _ = console_app
     assert app.state.config.receiver_token is None

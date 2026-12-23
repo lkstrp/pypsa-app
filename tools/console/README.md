@@ -55,7 +55,7 @@ All settings are environment variables with the `CONSOLE_` prefix, loaded by `co
 | `CONSOLE_DATA_DIR` | `~/.pypsa-app-console` | Where the console keeps its SQLite file |
 | `CONSOLE_HOST` | `127.0.0.1` | Host the receiver/console binds to |
 | `CONSOLE_PORT` | `4318` | Port the receiver/console binds to |
-| `CONSOLE_RECEIVER_TOKEN` | unset | Set, `POST /v1/traces` requires `Authorization: Bearer <token>`; unset, the receiver is open (the localhost default) |
+| `CONSOLE_RECEIVER_TOKEN` | unset | Set, `POST /v1/traces` requires `Authorization: Bearer <token>`; unset, the receiver is open (the localhost default). An empty or blank value makes the console refuse to start |
 | `CONSOLE_BEHIND_PROXY` | `false` | Must be `true` to bind a non-loopback `CONSOLE_HOST`, as a statement that a proxy guards the address; otherwise `python -m console` refuses to start |
 | `CONSOLE_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Comma-separated proxy addresses uvicorn trusts `X-Forwarded-*` headers from |
 | `CONSOLE_SWEEP_INTERVAL_S` | `3600` | Seconds between sweeps (the first runs at startup) |
@@ -144,7 +144,8 @@ feedback route instead. The console hostname (for example `console.pypsalabs.org
 
 **Receiver token.** Set `CONSOLE_RECEIVER_TOKEN` to a long random value and give the app the
 same value twice: through the standard OTLP header and through `PYPSA_APP_INFRA_FEEDBACK_SINK_TOKEN`
-(see the app-side settings below). Without a token the receiver accepts any POST.
+(see the app-side settings below). Without a token the receiver accepts any POST. An empty or blank
+value makes the console refuse to start.
 
 **App account.** Set `CONSOLE_APP_USER`, `CONSOLE_APP_EMAIL` and `CONSOLE_APP_PASSWORD` to an
 admin service account. The console reads each session's app view through it (its name, and whether
