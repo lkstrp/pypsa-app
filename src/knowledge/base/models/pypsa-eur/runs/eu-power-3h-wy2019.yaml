@@ -22,6 +22,9 @@ files:
   size: 150559879
   sha256: f6b4ca83847957019d28f9bd1591873bdf1834248377b755ced73e2a3499ec39
 known_issues:
+- Solved before the pin moved to d99241aa. That commit and the one before it change no solved
+  network (one drops a list from a file Snakemake does not read, one repairs a crash of the
+  availability raster rule), so a stale_ref on this run is no difference in the model.
 - 'Each weather year is its own pathway: the fleet built in earlier horizons follows that
   year''s weather, so a difference to the 2013 run mixes weather and investment.'
 - Regions are the 2013 run's 120, read from its busmap.

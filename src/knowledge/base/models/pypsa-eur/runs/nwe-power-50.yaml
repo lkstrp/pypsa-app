@@ -10,6 +10,9 @@ files:
   size: 58375215
   sha256: a3a4a8a658ec8e98df9c0b5d072682386049a28561815576c8a280ff45367978
 known_issues:
+- Solved before the pin moved to d99241aa. That commit and the one before it change no solved
+  network (one drops a list from a file Snakemake does not read, one repairs a crash of the
+  availability raster rule), so a stale_ref on this run is no difference in the model.
 - 'Solved on z3 from a checkout at the pin with two uncommitted changes: pixi.lock re-locked by a
   newer pixi, and scripts/build_availability_raster.py repairing self-crossing region borders
   (make_valid) before their union, which the unrepaired script refuses.'

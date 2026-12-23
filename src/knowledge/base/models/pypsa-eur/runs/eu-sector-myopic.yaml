@@ -29,3 +29,7 @@ files:
   horizon: 2050
   size: 564587395
   sha256: 814a849d3c3ea250e528a5a9e0ba9fa2dc4799e713715bfc8fb38c41a3c852e9
+known_issues:
+- Solved before the pin moved to d99241aa. That commit and the one before it change no solved
+  network (one drops a list from a file Snakemake does not read, one repairs a crash of the
+  availability raster rule), so a stale_ref on this run is no difference in the model.

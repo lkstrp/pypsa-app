@@ -22,5 +22,8 @@ files:
   size: 149035808
   sha256: 6eba68b6dd44f8ef9939268f1a723f1f9d447c2d1292c68937a75ffeba1b4952
 known_issues:
+- Solved before the pin moved to d99241aa. That commit and the one before it change no solved
+  network (one drops a list from a file Snakemake does not read, one repairs a crash of the
+  availability raster rule), so a stale_ref on this run is no difference in the model.
 - 2025 and 2030 were solved at fork commit dcde9e23, 2035 and 2040 at b52ce088 (the one commit
   between them is titled for sector-coupled networks).
