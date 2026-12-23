@@ -692,7 +692,9 @@ class TestBuildWrapperScriptWithHeartbeat:
         control_dir.mkdir()
         pixi_home = tmp_path / "pixi_home"
         pixi_home.mkdir()
-        pixi = write_fake_pixi(pixi_home, sleep=2)
+        # Ending on a timer could kill the loop before its second touch.
+        release = tmp_path / "release"
+        pixi = write_fake_pixi(pixi_home, hold_until=release)
         script = build_wrapper_script(
             pixi_path=str(pixi),
             control_dir=str(control_dir),
@@ -706,13 +708,17 @@ class TestBuildWrapperScriptWithHeartbeat:
         proc = subprocess.Popen([str(script_path)], start_new_session=True)
         try:
             pid_path = control_dir / "pid"
-            wait_for(
-                lambda: pid_path.read_text().strip() if pid_path.exists() else None,
+            # The shell creates the file before it writes the pid into it.
+            pid = wait_for(
+                lambda: (
+                    int(text)
+                    if pid_path.exists() and (text := pid_path.read_text().strip())
+                    else None
+                ),
                 timeout=15,
                 interval=0.05,
                 message="pid file never appeared",
             )
-            pid = int(pid_path.read_text().strip())
             pgid = os.getpgid(pid)
 
             heartbeat_path = control_dir / "heartbeat"
@@ -730,12 +736,13 @@ class TestBuildWrapperScriptWithHeartbeat:
                     if (mtime := heartbeat_path.stat().st_mtime_ns) != first_mtime
                     else None
                 ),
-                timeout=5,
+                timeout=30,
                 message="heartbeat mtime never advanced",
             )
             assert second_mtime > first_mtime, "heartbeat mtime never advanced"
 
-            proc.wait(timeout=10)
+            release.touch()
+            proc.wait(timeout=30)
             assert (control_dir / "exitcode").read_text().strip() == "0"
 
             # The heartbeat subshell shares the wrapper's process group and is
@@ -746,7 +753,7 @@ class TestBuildWrapperScriptWithHeartbeat:
             # then no new touch may follow.
             wait_for(
                 lambda: (not group_alive(pgid)) or None,
-                timeout=5,
+                timeout=30,
                 message="a heartbeat process outlived the script",
             )
             mtime_at_exit = heartbeat_path.stat().st_mtime_ns

@@ -31,6 +31,7 @@ def write_fake_pixi(
     echo_env: Sequence[str] = (),
     snapshot_python: str | None = None,
     writes: dict[str, str] | None = None,
+    hold_until: Path | None = None,
 ) -> Path:
     """Write a fake `pixi` executable standing in for the real one in `run.sh`.
 
@@ -65,6 +66,8 @@ def write_fake_pixi(
     wrapper's site step works for real.
     `writes` maps workdir-relative paths to text the main snakemake invocation
     writes into the current directory, as a rule's outputs.
+    `hold_until` keeps the main snakemake invocation running until that file
+    exists, for 60 seconds at most.
     `pixi --version` prints `pixi <version>`. `pixi install ...` logs its argv
     (one line, space-joined) to `argv_log` when given, followed by
     `PIXI_CACHE_DIR=<value>` and `INSTALL_PWD=<cwd>` lines when the cache
@@ -114,6 +117,12 @@ if [ -n "$manifest" ]; then
             for rel, text in (writes or {}).items()
         )
         or ":"
+    )
+    hold = (
+        f"for _ in $(seq 1200); do [ -e {shlex.quote(str(hold_until))} ] && break; "
+        "sleep 0.05; done"
+        if hold_until is not None
+        else ":"
     )
     echo_python_stderr = (
         f"echo {shlex.quote(python_stderr)} >&2" if python_stderr is not None else ":"
@@ -203,6 +212,7 @@ if [ "$cmd" = "snakemake" ]; then
 {echo_events}
     fi
     sleep {sleep}
+    {hold}
     exit {exit_code}
 fi
 exit 1
