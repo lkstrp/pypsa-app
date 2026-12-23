@@ -1,6 +1,6 @@
 /** The URL field codecs, `list()` being the one with room for mistakes. */
 import { describe, expect, it } from "vitest"
-import { camera, list, weights } from "./field-codecs"
+import { camera, itemId, list, weights } from "./field-codecs"
 
 describe("list", () => {
   const codec = list()
@@ -64,5 +64,15 @@ describe("weights", () => {
     expect(weights.parse("a:x")).toBeNull()
     expect(weights.parse("a")).toBeNull()
     expect(weights.parse("a:0.5,b")).toBeNull()
+  })
+})
+
+describe("itemId", () => {
+  it.each(["fig-1", "a.b_c", "7", "A".repeat(100)])("accepts %s", (id) => {
+    expect(itemId.parse(id)).toBe(id)
+  })
+
+  it.each(["", "-a", ".a", "a b", "a/b", "a,b", "A".repeat(101)])("rejects %j", (id) => {
+    expect(itemId.parse(id)).toBeNull()
   })
 })

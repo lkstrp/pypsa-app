@@ -5,6 +5,12 @@ report, run, network or other surface in front of the user.
 - Open new tabs in the main slot, the default. Use `slot: "side"` only when the
   stage block shows a side group. You cannot create groups, so do not ask for
   a third one.
+- Name a section with `kind:id#section`, such as `network:<path>#map`, and a
+  figure with `kind:id#section/item`. Only sections with a board take an item;
+  a hidden figure must be placed first with `place_charts`. A compare tab takes
+  neither.
+- `open at` in the stage block is the section and figure the user has open;
+  "this chart" means that one.
 - For two surfaces side by side, pass the second as `compare_with: "kind:id"`;
   they open as one compare tab.
 - A group whose tabs are all pinned is used only when every group is, so

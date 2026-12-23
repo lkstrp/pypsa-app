@@ -17,7 +17,6 @@ from pypsa_app.backend.models.boards import EntryOrigin
 from pypsa_app.backend.schemas.boards import (
     AddEntry,
     Board,
-    BoardFigure,
     PlaceDefinition,
     PlacedEntry,
     PlaceEntry,
@@ -43,6 +42,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.schemas.boards import (
+        BoardFigure,
         PlaceItem,
         ScopeKind,
     )
@@ -172,9 +172,13 @@ def compare_view(db: Session, access: Access, run_id: str) -> CompareView:
     return CompareView(members, _Scope(db, access, "compare", run_id, view).board())
 
 
-def _merged_match(scope: _Scope, entry: str) -> BoardFigure | None:
+def _merged_match(
+    scope: _Scope, entry: str
+) -> tuple[BoardFigure | None, list[BoardFigure]]:
+    """Return the figure an entry id or slug names, and all merged figures."""
     figures, _ = merge(scope.entries, scope.rows())
-    return next((f for f in figures if entry in {f.entry_id, f.slug}), None)
+    found = next((f for f in figures if entry in {f.entry_id, f.slug}), None)
+    return found, figures
 
 
 def figure(
@@ -184,39 +188,45 @@ def figure(
 
     Else `NotFoundError`.
     """
-    found = _merged_match(_Scope(db, access, kind, scope_id), entry)
+    found, _ = _merged_match(_Scope(db, access, kind, scope_id), entry)
     if found is None:
         msg = f"Entry {entry!r} is not on this board."
         raise NotFoundError(msg)
     return found
 
 
+_LISTED = 20
+
+
 def resolve_figure(
-    db: Session, access: Access, kind: ScopeKind, scope_id: str, item: str
+    db: Session,
+    access: Access,
+    kind: ScopeKind,
+    scope_id: str,
+    item: str,
 ) -> BoardFigure:
     """Return the figure `item` (an entry id or slug) names on a board.
 
-    A skipped recipe raises `UnprocessableError` with its reason, else `NotFoundError`.
+    A skipped or hidden recipe raises `UnprocessableError`, an unknown item
+    `NotFoundError` with the entry ids on the board.
     """
     scope = _Scope(db, access, kind, scope_id)
-    found = _merged_match(scope, item)
+    found, figures = _merged_match(scope, item)
     if found is not None:
         return found
     entry = next((e for e in scope.entries if e.slug == item), None)
     if entry is None:
-        msg = f"Entry {item!r} is not on this board."
+        ids = ", ".join(f.entry_id for f in figures[:_LISTED])
+        msg = f"Entry {item!r} is not on this board. Entries on it: {ids or 'none'}."
         raise NotFoundError(msg)
     if entry.definition is None:
         msg = f"Figure {item!r} is skipped: {entry.skipped}."
         raise UnprocessableError(msg)
-    return BoardFigure(
-        entry_id=entry.slug,
-        slug=entry.slug,
-        definition=entry.definition,
-        title=entry.title,
-        gist=entry.role,
-        origin="catalogue",
+    msg = (
+        f"Figure {item!r} is hidden on this board; place it first with "
+        f'`place_charts` and {{"entry": "{entry.slug}"}}.'
     )
+    raise UnprocessableError(msg)
 
 
 def _placed(figure: BoardFigure, *, existing: bool) -> PlacedEntry:

@@ -657,13 +657,16 @@ async def test_place_charts_returns_the_placed_entries_and_one_part_each(
     assert stub.args[5] == deps.message_id
     assert [p["entry_id"] for p in result["placed"]] == ["e0", "e1"]
     assert result["placed"][1]["existing"] is True
-    assert result["placed"][0]["scope_kind"] == "results"
-    assert result["placed"][0]["scope_id"] == "results/base.record"
+    assert result["placed"][0]["address"] == {
+        "surface": "network:results/base.record",
+        "section": "results",
+        "item": "e0",
+    }
     assert result["placed"][0]["project_id"] == deps.project.project_id
     declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
     parts = ref_parts(declared, result)
     assert [type(p.part) for p in parts] == [ChartRefPart, ChartRefPart]
-    assert [p.part.entry_id for p in parts] == ["e0", "e1"]
+    assert [p.part.address.item for p in parts] == ["e0", "e1"]
 
 
 async def test_place_charts_refusal_is_an_error_with_no_part(
@@ -715,8 +718,7 @@ async def test_a_chart_ref_part_carries_the_results_scope(
 
     declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
     (part,) = ref_parts(declared, result)
-    assert part.part.scope_kind == "results"
-    assert part.part.scope_id == "results/base.record"
+    assert str(part.part.address) == "network:results/base.record#results/e0"
 
 
 async def test_place_charts_on_a_compare_carries_the_compare_scope(
@@ -737,11 +739,10 @@ async def test_place_charts_on_a_compare_carries_the_compare_scope(
     )
 
     assert stub.args[2:5] == ("compare", run_id, items)
-    assert result["placed"][0]["scope_kind"] == "compare"
+    assert result["placed"][0]["address"]["surface"] == f"run:{run_id}"
     declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
     (part,) = ref_parts(declared, result)
-    assert part.part.scope_kind == "compare"
-    assert part.part.scope_id == run_id
+    assert str(part.part.address) == f"run:{run_id}#compare/e0"
 
 
 async def test_place_charts_refuses_a_statistics_definition_on_compare(

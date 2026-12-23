@@ -24,8 +24,8 @@ from pypsa_app.backend.services.charts.profile import (
 from pypsa_app.backend.services.charts.recipes import (
     RunFolderSubject,
     RunSubject,
-    holds_inputs,
     outcomes,
+    run_folder_outcomes,
 )
 from pypsa_app.backend.services.charts.registry import binding_of
 from pypsa_app.backend.services.charts.render import render_chart_response
@@ -141,7 +141,7 @@ def _open_inputs(db: Session, access: Access, scope_id: str) -> View:
             knowledge_for(project.model_id),
             functools.partial(files.file_names, project),
         )
-        entries, present = outcomes(subject), holds_inputs(subject)
+        entries, present = run_folder_outcomes(subject)
     else:
         entries, present = [], False
     drawn = [e.definition for e in entries if e.definition is not None]

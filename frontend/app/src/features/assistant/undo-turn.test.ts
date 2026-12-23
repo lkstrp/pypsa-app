@@ -49,11 +49,68 @@ function turnOpenedTab() {
           closed: [],
           activeBefore: [],
           shownAfter: [],
+          sections: [],
         },
       },
     }),
   )
 }
+
+const NET = { kind: "network", path: "a.nc", projectId: "p1" } as const
+const sectionOf = () => useLayoutStore.getState().projects.p1.viewState[refKey(refOf(NET))]?.fields
+
+/** A turn that switched the network tab from the map to its default section. */
+function turnSwitchedSection() {
+  openTab(NET)
+  useLayoutStore.getState().setFields(refOf(NET), { section: "map" })
+  useLayoutStore.getState().setFields(refOf(NET), { section: "results" })
+  useLayoutStore.getState().markTurn("p1", TURN)
+  localStorage.setItem(
+    TURNS_KEY,
+    JSON.stringify({
+      s1: {
+        m1: {
+          applied: 1,
+          opened: [],
+          closed: [],
+          activeBefore: [],
+          shownAfter: [],
+          sections: [{ ref: refOf(NET), before: { section: "map" }, after: {} }],
+        },
+      },
+    }),
+  )
+}
+
+describe("undoTurn sections", () => {
+  it("restores the section the turn switched", async () => {
+    http.route(UNDO, UNDONE)
+    turnSwitchedSection()
+    await undoTurn(new QueryClient(), TURN)
+    expect(sectionOf()).toEqual({ section: "map" })
+    expect(hasMark()).toBe(false)
+  })
+
+  it("leaves a section the user picked since", async () => {
+    http.route(UNDO, UNDONE)
+    turnSwitchedSection()
+    useLayoutStore.getState().setFields(refOf(NET), { section: "tables" })
+    await undoTurn(new QueryClient(), TURN)
+    expect(sectionOf()).toEqual({ section: "tables" })
+  })
+
+  it("undo restores the section and redo switches it again after a final refusal", async () => {
+    http.route(UNDO, { detail: "This turn was already undone" }, 409)
+    turnSwitchedSection()
+    await undoTurn(new QueryClient(), TURN)
+    expect(hasMark()).toBe(false)
+    expect(sectionOf()).toEqual({})
+    useLayoutStore.getState().undo()
+    expect(sectionOf()).toEqual({ section: "map" })
+    useLayoutStore.getState().redo()
+    expect(sectionOf()).toEqual({})
+  })
+})
 
 describe("undoTurn", () => {
   it("posts one undo while one for the same turn is in flight", async () => {

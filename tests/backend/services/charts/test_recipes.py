@@ -76,9 +76,8 @@ def test_slugs_are_unique_and_hyphenated() -> None:
     registry = Registry.open(default_root())
     slugs = [r.slug for r in TABLE]
     for model in registry.ids():
-        knowledge = registry.knowledge(model)
-        for kind in ("network", "run", "run-folder", "networks"):
-            slugs += [r.slug for r in recipes(kind, knowledge) if r not in TABLE]
+        files = registry.knowledge(model).input_files()
+        slugs += [slot.slug for file in files for slot in file.board]
     assert len(slugs) == len(set(slugs))
     assert all(SLUG.match(s) for s in slugs), slugs
 
@@ -87,7 +86,7 @@ def test_every_cited_slug_resolves() -> None:
     cited = {d.recipe for t in _topics() for d in t.deliverables if d.recipe}
     assert set(CITED) <= cited
     for slug in cited:
-        assert recipe(slug).slug == slug
+        assert recipe(slug).subject == "networks", slug
 
 
 def test_no_multi_network_recipe_repeats_a_compare_recipe() -> None:

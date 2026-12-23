@@ -78,7 +78,8 @@ def maximal_deps(**fields: object) -> TurnDeps:
         "view_line": (
             "The user's stage has 2 groups. The last-used group is group 1.\n"
             "group 1 (left, main, last used):\n"
-            '- report "Scenario notes", address report:scenario-notes (shown)\n'
+            '- report "Scenario notes", address report:scenario-notes '
+            "(shown, open at #results/energy-flows)\n"
             '- network "base.nc", address network:results/base.nc\n'
             "group 2 (right, side):\n"
             '- map "main", address map:main (shown, placed by the assistant)'

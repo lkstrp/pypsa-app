@@ -5,6 +5,7 @@ import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useShellStore } from "@/shell/store"
 import { activeSlice, useLayoutStore } from "@/workspace/layout/store"
 import { beginPicking } from "@/workspace/stage/picking"
+import { highlightTab } from "@/workspace/highlight"
 import { useRenameStore } from "@/workspace/rename"
 import { resetLayoutStore } from "@/workspace/layout/test-support"
 import type { Group, SurfaceRef, Tab } from "@/workspace/layout/model"
@@ -224,6 +225,23 @@ describe("overflow pill", () => {
     renderStage()
     await screen.findByRole("tab", { name: /3 more/ })
     expect(pills().filter((p) => p.getAttribute("aria-hidden") !== "true")).toHaveLength(3)
+  })
+
+  it("marks the overflow pill for a highlighted tab it hides, and no pill for one not open", async () => {
+    six()
+    renderStage()
+    const more = await screen.findByRole("tab", { name: /3 more/ })
+    expect(more).not.toHaveAttribute("data-highlighted")
+    act(() => highlightTab("report:r5"))
+    expect(more).toHaveAttribute("data-highlighted")
+    expect(pills().filter((p) => p.hasAttribute("data-highlighted"))).toHaveLength(0)
+    act(() => highlightTab("report:r1"))
+    expect(more).not.toHaveAttribute("data-highlighted")
+    expect(pills().filter((p) => p.hasAttribute("data-highlighted"))).toHaveLength(1)
+    act(() => highlightTab("report:nope"))
+    expect(more).not.toHaveAttribute("data-highlighted")
+    expect(pills().filter((p) => p.hasAttribute("data-highlighted"))).toHaveLength(0)
+    act(() => highlightTab(null))
   })
 
   it("gives an active tab beyond the cut the last slot", async () => {

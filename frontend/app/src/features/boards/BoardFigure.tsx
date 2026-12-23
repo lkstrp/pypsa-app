@@ -19,6 +19,7 @@ export function BoardFigure({
   ringed,
   adjust,
   extra,
+  onFullscreen,
   onRemove,
 }: {
   projectId: string
@@ -29,6 +30,8 @@ export function BoardFigure({
   adjust?: ReactNode
   /** Fills the pill's extra slot once the chart has rendered. */
   extra?: (payload: ChartRenderResponse) => ReactNode
+  /** Called when the figure opens full screen. */
+  onFullscreen?: () => void
   /** Absent for a viewer: the pill then has no Delete. */
   onRemove?: () => void
 }) {
@@ -58,6 +61,7 @@ export function BoardFigure({
           inRow={false}
           widthValue="full"
           onWidth={() => {}}
+          onFullscreen={onFullscreen}
           actions={{
             chart,
             payload,

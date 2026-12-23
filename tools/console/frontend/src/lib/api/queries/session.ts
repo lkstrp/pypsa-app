@@ -62,9 +62,7 @@ export interface ChartPart {
 export interface ChartRefPart {
   type: "chart-ref"
   project_id: string
-  scope_kind: string
-  scope_id: string
-  entry_id: string
+  address: { surface: string; section?: string | null; item?: string | null }
   title: string
   gist: string | null
 }

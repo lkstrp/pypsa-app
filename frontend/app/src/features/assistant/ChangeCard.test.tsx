@@ -26,6 +26,7 @@ const PART: ChangeCardPart = {
   restorable: true,
   undoable: true,
   opened: [],
+  switched: 0,
   runs: [],
   reports: [],
   study_steps: [],
@@ -74,6 +75,14 @@ describe("ChangeCard", () => {
     expect(screen.getByRole("link", { name: "Summary" })).toBeInTheDocument()
     expect(screen.getByText(/Compared scenarios/)).toBeInTheDocument()
     expect(screen.getByText("config.yaml")).toBeInTheDocument()
+  })
+
+  it("shows a section switch alone as a card", () => {
+    const one = render(<ChangeCard part={{ ...PART, files: [], switched: 1 }} />)
+    expect(screen.getByText("Switched 1 section")).toBeInTheDocument()
+    one.unmount()
+    render(<ChangeCard part={{ ...PART, files: [], switched: 2 }} />)
+    expect(screen.getByText("Switched 2 sections")).toBeInTheDocument()
   })
 
   it("labels the study steps once each, not as raw tool names", () => {

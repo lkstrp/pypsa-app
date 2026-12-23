@@ -34,11 +34,10 @@ export function TabPage<D extends { kind: string }, E>({
   const section = active.id
   const Section = active.component
 
-  // A section that flags new content counts as on screen while it is the active one here.
-  const flagging = !!active.unseenLabel
+  // The active section counts as on screen, which clears its unseen flag.
   const entryKey = entry.key
   const unseen = useUnseen(entryKey)
-  useEffect(() => (flagging ? show(entryKey, section) : undefined), [flagging, entryKey, section])
+  useEffect(() => show(entryKey, section), [entryKey, section])
 
   return (
     <div className="flex h-full min-h-0 flex-col">

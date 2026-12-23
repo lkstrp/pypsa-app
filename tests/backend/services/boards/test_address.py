@@ -8,49 +8,13 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
-from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.boards import AddEntry
-from pypsa_app.backend.schemas.charts import CompareChart, CompareQuery
 from pypsa_app.backend.services import boards
-from pypsa_app.backend.services.boards.compare import run_members
-from tests.support.agent_monitors import add_run
-from tests.support.networks import stamp_run_record
-from tests.support.users import add_project, admin_user, editor_access
+from tests.support.compare_runs import CompareWorld
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
-
-    from pypsa_app.backend.schemas.boards import Board
-
-
-class World:
-    """A run with `count` solved member records and an editor."""
-
-    def __init__(self, db: Session, count: int = 3) -> None:
-        self.db = db
-        self.project = add_project(db, admin_user(db))
-        self.run = add_run(db, project=self.project, workflow="wf")
-        self.run_id = str(self.run.id)
-        self.editor = editor_access(self.project, role=ProjectRole.EDITOR)
-        for i in range(count):
-            stamp_run_record(
-                self.project, self.run, f"m{i}.nc", name=f"m{i}", done=True
-            )
-
-    def board(self) -> Board:
-        return boards.board(self.db, self.editor, "compare", self.run_id)
-
-    def members(self) -> list[str]:
-        return [m.id for m in run_members(self.db, self.project, self.run)]
-
-    def chart(self, networks: list[str]) -> CompareChart:
-        return CompareChart(
-            source="compare",
-            form="stacked",
-            query=CompareQuery(metric="capex", by="carrier"),
-            networks=networks,
-        )
 
 
 @pytest.mark.parametrize(
@@ -69,6 +33,12 @@ class World:
             Address(surface=f"run:{uuid.UUID(int=1)}", section="compare"),
         ),
         ("inputs:x", Address(surface="inputs:x")),
+        ("network:n/c#d.record", Address(surface="network:n/c#d.record")),
+        ("network:r#one/n/a.nc", Address(surface="network:r#one/n/a.nc")),
+        (
+            "network:n/c#d.record#results/e1",
+            Address(surface="network:n/c#d.record", section="results", item="e1"),
+        ),
     ],
 )
 def test_parse_and_print_round_trip(text: str, parsed: Address) -> None:
@@ -96,28 +66,27 @@ def test_malformed_text_is_refused(text: str) -> None:
         Address.parse(text)
 
 
-def _resolve(world: World, text: str):
+def _resolve(world: CompareWorld, text: str):
     return boards.resolve_address(world.db, world.editor, Address.parse(text))
 
 
 def test_a_recipe_slug_resolves_to_its_figure(db: Session) -> None:
-    world = World(db)
+    world = CompareWorld(db)
     slug = next(f.slug for f in world.board().figures if f.slug)
     figure = _resolve(world, f"run:{world.run_id}#compare/{slug}")
     assert (figure.slug, figure.origin) == (slug, "catalogue")
 
 
-def test_a_hidden_slug_resolves_to_its_recipe_definition(db: Session) -> None:
-    world = World(db)
+def test_a_hidden_slug_is_refused(db: Session) -> None:
+    world = CompareWorld(db)
     slug = next(f.slug for f in world.board().figures if f.slug)
     boards.remove_entry(db, world.editor, "compare", world.run_id, slug)
-    assert slug in [h.slug for h in world.board().hidden]
-    figure = _resolve(world, f"run:{world.run_id}#compare/{slug}")
-    assert (figure.slug, figure.origin) == (slug, "catalogue")
+    with pytest.raises(UnprocessableError, match="hidden"):
+        _resolve(world, f"run:{world.run_id}#compare/{slug}")
 
 
 def test_a_stored_appended_row_resolves_by_its_entry_id(db: Session) -> None:
-    world = World(db)
+    world = CompareWorld(db)
     chart = world.chart(world.members()[:2])
     board = boards.add_entry(
         db, world.editor, "compare", world.run_id, AddEntry(definition=chart, title="T")
@@ -132,22 +101,16 @@ def test_a_stored_appended_row_resolves_by_its_entry_id(db: Session) -> None:
 
 
 def test_a_skipped_recipe_is_refused_with_its_reason(db: Session) -> None:
-    world = World(db, count=1)
+    world = CompareWorld(db, count=1)
     skipped = world.board().skipped[0]
     with pytest.raises(UnprocessableError, match=str(skipped.skipped)):
         _resolve(world, f"run:{world.run_id}#compare/{skipped.slug}")
 
 
 def test_an_unknown_item_is_not_found(db: Session) -> None:
-    world = World(db)
+    world = CompareWorld(db)
     with pytest.raises(NotFoundError):
         _resolve(world, f"run:{world.run_id}#compare/nope")
-
-
-def test_a_view_without_an_item_is_refused(db: Session) -> None:
-    world = World(db, count=0)
-    with pytest.raises(UnprocessableError):
-        _resolve(world, f"run:{world.run_id}#compare")
 
 
 @pytest.mark.parametrize(
@@ -155,30 +118,49 @@ def test_a_view_without_an_item_is_refused(db: Session) -> None:
     [
         "network:a.nc#compare/x",
         "inputs:x#results/y",
-        "run:{run}/x",
-        "run:{run}",
-        "other:x",
+        "run:{run}#outputs/x",
+        "other:x#results/y",
     ],
 )
-def test_an_other_pairing_is_refused_with_the_valid_sections(
+def test_an_other_pairing_is_refused_with_the_board_sections(
     db: Session, text: str
 ) -> None:
-    world = World(db, count=0)
-    with pytest.raises(UnprocessableError, match="valid"):
+    world = CompareWorld(db, count=0)
+    with pytest.raises(UnprocessableError, match="figures live in"):
         _resolve(world, text.replace("{run}", world.run_id))
 
 
 def test_a_run_with_no_folder_is_not_found(db: Session) -> None:
-    world = World(db, count=0)
+    world = CompareWorld(db, count=0)
     with pytest.raises(NotFoundError, match="no run folder"):
         _resolve(world, f"run:{world.run_id}#inputs/regions")
 
 
 def test_run_inputs_open_the_inputs_board_of_its_folder(db: Session) -> None:
-    world = World(db, count=0)
+    world = CompareWorld(db, count=0)
     world.project.model_id = "pypsa-eur"
     world.run.config_snapshot = "run:\n  name: test\n"
     db.commit()
     # the project holds nothing of folder `test`, so its inputs board is not found
     with pytest.raises(NotFoundError, match="'test'"):
         _resolve(world, f"run:{world.run_id}#inputs/regions")
+
+
+@pytest.mark.parametrize(
+    ("kind", "scope_id", "text"),
+    [
+        ("results", "results/a.nc", "network:results/a.nc#results/e1"),
+        ("inputs", "runs/test", "inputs:runs/test#inputs/e1"),
+        (
+            "compare",
+            "11111111-2222-3333-4444-555555555555",
+            "run:11111111-2222-3333-4444-555555555555#compare/e1",
+        ),
+    ],
+)
+def test_address_of_names_a_placed_figure_on_each_board(
+    kind: str, scope_id: str, text: str
+) -> None:
+    address = boards.address_of(kind, scope_id, "e1")  # type: ignore[arg-type]
+    assert str(address) == text
+    assert Address.parse(text) == address

@@ -23,8 +23,7 @@ import {
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { IconButton } from "@/components/icon-button"
 import { RenameInput } from "@/components/rename-input"
-import { revealChartRef } from "@/features/boards"
-import { layoutCallbacks, setTurnUndoer, useChatOnly, useLayoutStore } from "@/workspace"
+import { layoutCallbacks, reveal, setTurnUndoer, useChatOnly, useLayoutStore } from "@/workspace"
 import { undoTurn } from "./undo-turn"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { useDocumentTitle } from "@/lib/document-title"
@@ -253,7 +252,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
   const active = sessions?.find((s) => s.id === activeId)
   // The stream-patched view carries the live reply and monitors without a refetch.
   const { data: view } = useSessionView(activeId ?? undefined, projectId, {
-    onChartRef: revealChartRef,
+    onChartRef: (part) => reveal(part.address, part.project_id, { background: true }),
     ...(activeId ? layoutCallbacks(projectId, activeId) : {}),
   })
 

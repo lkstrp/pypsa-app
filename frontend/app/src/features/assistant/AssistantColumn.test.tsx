@@ -753,10 +753,8 @@ describe("AssistantColumn", () => {
       index: 0,
       part: {
         type: "chart-ref",
-        entry_id: "e1",
         project_id: ALPHA,
-        scope_id: "n1",
-        scope_kind: "results",
+        address: { surface: "network:n1", section: "results", item: "e1" },
         title: "Chart",
       },
     })

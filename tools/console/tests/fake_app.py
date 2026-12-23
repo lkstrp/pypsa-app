@@ -102,6 +102,9 @@ def chart_part(
     }
 
 
+_SURFACE_KIND = {"results": "network", "inputs": "inputs", "compare": "run"}
+
+
 def chart_ref_part(
     entry_id: str,
     *,
@@ -114,9 +117,11 @@ def chart_ref_part(
     return {
         "type": "chart-ref",
         "project_id": str(project_id or UUID(int=0)),
-        "scope_kind": scope_kind,
-        "scope_id": scope_id,
-        "entry_id": entry_id,
+        "address": {
+            "surface": f"{_SURFACE_KIND[scope_kind]}:{scope_id}",
+            "section": scope_kind,
+            "item": entry_id,
+        },
         "title": title,
         "gist": None,
     }

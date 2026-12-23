@@ -2353,6 +2353,18 @@ export interface components {
             /** Title */
             title: string;
         };
+        /**
+         * Address
+         * @description A surface (`<kind>:<id>`), optionally a section of it and an item in that.
+         */
+        Address: {
+            /** Item */
+            item?: string | null;
+            /** Section */
+            section?: string | null;
+            /** Surface */
+            surface: string;
+        };
         /** AdminProjectListResponse */
         AdminProjectListResponse: {
             /** Data */
@@ -3289,6 +3301,11 @@ export interface components {
              * @default []
              */
             study_steps: string[];
+            /**
+             * Switched
+             * @default 0
+             */
+            switched: number;
             /** To Tree */
             to_tree?: string | null;
             /**
@@ -3382,8 +3399,7 @@ export interface components {
          * @description A figure the agent placed on a board, rendered as a card opening it.
          */
         ChartRefPart: {
-            /** Entry Id */
-            entry_id: string;
+            address: components["schemas"]["Address"];
             /** Gist */
             gist?: string | null;
             /**
@@ -3391,9 +3407,6 @@ export interface components {
              * Format: uuid
              */
             project_id: string;
-            /** Scope Id */
-            scope_id: string;
-            scope_kind: components["schemas"]["ScopeKind"];
             /** Title */
             title: string;
             /**
@@ -4779,6 +4792,10 @@ export interface components {
          */
         LayoutAdd: {
             anchor?: components["schemas"]["StageSurface"] | null;
+            /** Item */
+            item?: string | null;
+            /** Section */
+            section?: string | null;
             /**
              * Slot
              * @enum {string}
@@ -7227,6 +7244,8 @@ export interface components {
             by_assistant: boolean;
             /** Id */
             id: string;
+            /** Item */
+            item?: string | null;
             /** Kind */
             kind: string;
             /**
@@ -7234,6 +7253,8 @@ export interface components {
              * @default false
              */
             pinned: boolean;
+            /** Section */
+            section?: string | null;
         };
         /**
          * StatisticsChart

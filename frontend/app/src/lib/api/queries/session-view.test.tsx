@@ -500,10 +500,8 @@ describe("useSessionView", () => {
       index,
       part: {
         type: "chart-ref",
-        entry_id: "e1",
         project_id,
-        scope_id: "n1",
-        scope_kind: "results",
+        address: { surface: "network:n1", section: "results", item: "e1" },
         title: "Chart",
       },
     })
@@ -514,7 +512,10 @@ describe("useSessionView", () => {
 
       act(() => source().emit(chartRef("m1", 0), "6-0"))
       await waitFor(() => expect(onChartRef).toHaveBeenCalledTimes(1))
-      expect(onChartRef.mock.calls[0][0]).toMatchObject({ type: "chart-ref", scope_id: "n1" })
+      expect(onChartRef.mock.calls[0][0]).toMatchObject({
+        type: "chart-ref",
+        address: { surface: "network:n1" },
+      })
 
       act(() => source().emit(chartRef("m1", 0), "7-0"))
       act(() => source().emit(chartRef("m1", 1, "other"), "8-0"))
@@ -535,10 +536,8 @@ describe("useSessionView", () => {
                 parts: [
                   {
                     type: "chart-ref",
-                    entry_id: "e1",
                     project_id: PROJECT,
-                    scope_id: "n1",
-                    scope_kind: "results",
+                    address: { surface: "network:n1", section: "results", item: "e1" },
                     title: "Chart",
                   },
                 ],

@@ -1,4 +1,4 @@
-"""Surfaces opened, runs started and reports made or edited by one turn."""
+"""Surfaces opened or switched, runs started and reports made or edited by one turn."""
 
 import uuid
 from collections.abc import Iterable
@@ -40,6 +40,7 @@ class TurnChanges:
     """
 
     opened: list[OpenedSurface] = field(default_factory=list)
+    switched: list[str] = field(default_factory=list)
     runs: list[uuid.UUID] = field(default_factory=list)
     reports_created: list[uuid.UUID] = field(default_factory=list)
     reports_edited: dict[uuid.UUID, str] = field(default_factory=dict)
@@ -56,6 +57,13 @@ class TurnChanges:
             )
             if entry not in self.opened:
                 self.opened.append(entry)
+                self._dirty = True
+
+    def note_switched(self, surfaces: Iterable[str]) -> None:
+        """Keep the ``kind:id`` of each tab the turn moved to another section."""
+        for surface in surfaces:
+            if surface not in self.switched:
+                self.switched.append(surface)
                 self._dirty = True
 
     def note_run(self, run_id: uuid.UUID) -> None:
@@ -103,6 +111,7 @@ class TurnChanges:
     def is_empty(self) -> bool:
         return not (
             self.opened
+            or self.switched
             or self.runs
             or self.reports_created
             or self.reports_edited
@@ -152,6 +161,7 @@ class TurnChanges:
             to_tree=to_tree,
             restorable=restorable,
             opened=[CardOpened(slot=slot, count=n) for slot, n in counts.items() if n],
+            switched=len(self.switched),
             runs=runs,
             reports=reports,
             study_steps=list(self.study_steps),
@@ -162,6 +172,7 @@ class TurnChanges:
     def to_record(self) -> dict[str, Any]:
         return {
             "opened": [dict(o) for o in self.opened],
+            "switched": list(self.switched),
             "runs": [str(r) for r in self.runs],
             "reports_created": [str(r) for r in self.reports_created],
             "reports_edited": {str(k): v for k, v in self.reports_edited.items()},
@@ -175,6 +186,7 @@ class TurnChanges:
     def from_record(cls, record: dict[str, Any]) -> "TurnChanges":
         return cls(
             opened=[OpenedSurface(**o) for o in record["opened"]],
+            switched=list(record["switched"]),
             runs=[uuid.UUID(r) for r in record["runs"]],
             reports_created=[uuid.UUID(r) for r in record["reports_created"]],
             reports_edited={

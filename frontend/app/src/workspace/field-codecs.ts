@@ -18,6 +18,15 @@ export const flag: FieldCodec<boolean> = {
   format: (value) => (value ? "1" : "0"),
 }
 
+/** The shape of an item id a board names, the same as the server's stage item pattern. */
+const ITEM_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/
+
+/** A board item id: anything outside the item pattern parses to null. */
+export const itemId: FieldCodec<string> = {
+  parse: (raw) => (ITEM_ID.test(raw) ? raw : null),
+  format: (value) => value,
+}
+
 /** A string-literal enum: only the listed members parse. */
 export function oneOf<const V extends readonly string[]>(values: V): FieldCodec<V[number]> {
   return {

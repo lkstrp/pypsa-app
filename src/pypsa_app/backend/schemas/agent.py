@@ -20,6 +20,7 @@ from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
 from pypsa_app.backend.models import DEFAULT_SESSION_NAME, MessageStatus, RunStatus
+from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.boards import ScopeKind
 from pypsa_app.backend.schemas.charts import ChartDefinition
 from pypsa_app.backend.schemas.common import ListMeta
@@ -128,6 +129,7 @@ class ChangeCardPart(BaseModel):
     to_tree: str | None = None
     restorable: bool = False
     opened: list[CardOpened] = []
+    switched: int = 0
     runs: list[CardRun] = []
     reports: list[CardReport] = []
     study_steps: list[str] = []
@@ -177,9 +179,7 @@ class ChartRefPart(BaseModel):
 
     type: Literal["chart-ref"]
     project_id: UUID
-    scope_kind: ScopeKind
-    scope_id: str
-    entry_id: str
+    address: Address
     title: str
     gist: str | None = None
 
@@ -190,9 +190,14 @@ class CompactionPart(BaseModel):
     type: Literal["compaction"]
 
 
+STAGE_KIND_PATTERN = r"^[a-z][a-z-]{0,31}$"
+STAGE_SECTION_PATTERN = r"^[a-z][a-z-]{0,31}$"
+STAGE_ITEM_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$"
+
+
 class StageSurface(BaseModel):
     # Open-ended, as the frontend may add kinds the backend has not seen.
-    kind: str = Field(pattern=r"^[a-z][a-z-]{0,31}$")
+    kind: str = Field(pattern=STAGE_KIND_PATTERN)
     id: str = Field(max_length=1024)
 
     @model_validator(mode="after")
@@ -203,6 +208,8 @@ class StageSurface(BaseModel):
 
 
 class StageTab(StageSurface):
+    section: str | None = Field(default=None, pattern=STAGE_SECTION_PATTERN)
+    item: str | None = Field(default=None, pattern=STAGE_ITEM_PATTERN)
     pinned: bool = False
     by_assistant: bool = False
 
@@ -262,6 +269,9 @@ class LayoutAdd(BaseModel):
     slot: Literal["main", "side"]
     # The shown surface of the group it opens in, None for a new first group.
     anchor: StageSurface | None = None
+    # The section and figure the tab opens at, None leaves the tab as it is.
+    section: str | None = None
+    item: str | None = None
 
 
 class LayoutPart(BaseModel):

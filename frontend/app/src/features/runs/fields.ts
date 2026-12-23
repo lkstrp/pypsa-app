@@ -1,4 +1,4 @@
-import { oneOf, text } from "@/workspace/field-codecs"
+import { itemId, oneOf, text } from "@/workspace/field-codecs"
 import type { FieldCodec } from "@/workspace/field-codecs"
 import type { FieldDef } from "@/workspace"
 
@@ -27,6 +27,7 @@ export const RUN_FIELDS = [
     history: "replace",
     codec: runSection,
   },
+  { name: "item", default: "", history: "replace", codec: itemId },
 ] as const satisfies readonly FieldDef[]
 
 export const JOB_FIELDS = [

@@ -7,9 +7,18 @@
 import type { AgentSessionView, LayoutPart } from "@/lib/api/types"
 import { isRecord } from "@/lib/persisted"
 import { readJson, writeJson } from "@/lib/storage"
-import { applyAdds, slotOf, type Adds, type TurnLedger } from "../layout/assistant"
+import {
+  applyAdds,
+  mergeSwitch,
+  slotOf,
+  type Adds,
+  type SectionFields,
+  type SectionSwitch,
+  type TurnLedger,
+} from "../layout/assistant"
 import { listTabs, refKey, type Layout, type SurfaceRef } from "../layout/model"
-import { shownRefs, useLayoutStore } from "../layout/store"
+import { refOf, shownRefs, useLayoutStore } from "../layout/store"
+import { addressTab, reveal } from "../reveal"
 import { fromWireSurface } from "./wire"
 
 /** Session id to message id to the turn's ledger, and a session missing here was never watched. */
@@ -32,13 +41,21 @@ const isSlots = (v: unknown): boolean =>
       isRefs(e.mates) &&
       isRefs(e.others),
   )
+const isFields = (v: unknown): boolean =>
+  isRecord(v) &&
+  (v.section === undefined || typeof v.section === "string") &&
+  (v.item === undefined || typeof v.item === "string")
+const isSwitches = (v: unknown): boolean =>
+  Array.isArray(v) &&
+  v.every((e) => isRecord(e) && isRef(e.ref) && isFields(e.before) && isFields(e.after))
 const isLedger = (v: unknown): v is TurnLedger =>
   isRecord(v) &&
   typeof v.applied === "number" &&
   isSlots(v.opened) &&
   isSlots(v.closed) &&
   isRefs(v.activeBefore) &&
-  isRefs(v.shownAfter)
+  isRefs(v.shownAfter) &&
+  isSwitches(v.sections)
 const isTurns = (v: unknown): v is Turns =>
   isRecord(v) && Object.values(v).every((s) => isRecord(s) && Object.values(s).every(isLedger))
 
@@ -57,6 +74,7 @@ const emptyLedger = (): TurnLedger => ({
   closed: [],
   activeBefore: [],
   shownAfter: [],
+  sections: [],
 })
 
 /** What this browser applied of a turn, for its undo, or null when it applied nothing. */
@@ -148,6 +166,42 @@ function shownAfter(present: Layout, after: Layout, ledger: TurnLedger): Surface
   return [...ledger.shownAfter.filter((r) => !replaced(r)), ...changed.map((c) => c.ref)]
 }
 
+const storedFields = (projectId: string, ref: SurfaceRef): SectionFields => {
+  const fields = useLayoutStore.getState().projects[projectId]?.viewState[refKey(ref)]?.fields
+  return { section: fields?.section, item: fields?.item }
+}
+
+/**
+ * Takes each add's section and item to its tab, in order, for the tabs on the stage. Returns the
+ * ledger's switches with the ones this step made, recorded only where the section changed.
+ */
+function revealAdds(
+  projectId: string,
+  adds: LayoutPart["adds"],
+  layout: Layout,
+  switches: SectionSwitch[],
+): SectionSwitch[] {
+  const onStage = new Set(listTabs(layout).map((t) => refKey(t.ref)))
+  let out = switches
+  for (const add of adds) {
+    if (!add.section && !add.item) continue
+    const address = {
+      surface: `${add.surface.kind}:${add.surface.id}`,
+      section: add.section,
+      item: add.item,
+    }
+    const tab = addressTab(address, projectId)
+    if (!tab) continue
+    const ref = refOf(tab.desc)
+    if (!onStage.has(refKey(ref))) continue
+    const before = storedFields(projectId, ref)
+    if (!reveal(address, projectId, { placed: true })) continue
+    const after = storedFields(projectId, ref)
+    if (before.section !== after.section) out = mergeSwitch(out, { ref, before, after })
+  }
+  return out
+}
+
 /** Writes the project's waiting steps in order, each on the stage as it is by then. */
 function commit(projectId: string) {
   const state = useLayoutStore.getState()
@@ -167,10 +221,12 @@ function commit(projectId: string) {
       addsOf(delta.adds, projectId, (k) => unmappable.add(k)),
       guard,
     )
-    useLayoutStore.getState().applyAssistant(projectId, layout, {
-      sessionId: delta.sessionId,
-      messageId: delta.messageId,
-    })
+    // A step that changes no tab or group leaves no undo mark.
+    if (JSON.stringify(layout) !== JSON.stringify(present))
+      useLayoutStore.getState().applyAssistant(projectId, layout, {
+        sessionId: delta.sessionId,
+        messageId: delta.messageId,
+      })
     const after = useLayoutStore.getState().projects[projectId].history.present
     const ledger = turnLedger(delta.sessionId, delta.messageId) ?? emptyLedger()
     const next = { ...ledger, applied: ledger.applied + delta.adds.length }
@@ -190,9 +246,15 @@ function commit(projectId: string) {
         next.opened = next.opened.filter((o) => refKey(o.ref) !== key)
       else next.closed = [...next.closed, slotOf(present, ref)]
     }
-    writeLedger(delta.sessionId, delta.messageId, next)
     if (unmappable.size)
       warnDropped(delta.messageId, `unmappable-surface:${[...unmappable].join(",")}`)
+    next.sections = revealAdds(projectId, delta.adds, after, next.sections)
+    writeLedger(delta.sessionId, delta.messageId, next)
+    if (next.sections.length)
+      useLayoutStore.getState().markTurn(projectId, {
+        sessionId: delta.sessionId,
+        messageId: delta.messageId,
+      })
     const named = addsOf(delta.adds, projectId).map((a) => a.surface)
     if (named.some((r) => !onStageAfter.has(refKey(r)))) warnDropped(delta.messageId, "not-placed")
   }

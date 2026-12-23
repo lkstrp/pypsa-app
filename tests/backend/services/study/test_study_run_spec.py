@@ -81,9 +81,9 @@ def test_effective_config_reads_the_config_files_again_only_when_they_change(
     default.parent.mkdir()
     default.write_text(yaml.safe_dump({"run": {"name": "first"}}))
     loads = []
-    real_load = yaml.safe_load
+    real_load = yaml.load
     monkeypatch.setattr(
-        yaml, "safe_load", lambda text: loads.append(text) or real_load(text)
+        yaml, "load", lambda text, **kw: loads.append(text) or real_load(text, **kw)
     )
 
     first = effective_config(tmp_path, "", GENERIC_CONFIG)

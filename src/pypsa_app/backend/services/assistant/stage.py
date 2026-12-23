@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 from urllib.parse import quote, unquote
 
 from pydantic import ValidationError
@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Report, Run
+from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.agent import (
     FULL,
     LayoutAdd,
@@ -27,6 +28,7 @@ from pypsa_app.backend.schemas.agent import (
     StageTab,
     flat_groups,
 )
+from pypsa_app.backend.services.boards.address import resolve_address
 from pypsa_app.backend.services.reports import document
 
 if TYPE_CHECKING:
@@ -135,6 +137,23 @@ def _name(tab: StageTab, reports: dict[uuid.UUID, Report]) -> tuple[str, str] | 
     return (report.name, report.slug) if report is not None else None
 
 
+def _where(section: str, item: str | None) -> str:
+    return f"#{section}/{item}" if item else f"#{section}"
+
+
+def _marks(tab: StageTab, *, shown: bool) -> list[str]:
+    marks = []
+    if shown:
+        marks.append("shown")
+        if tab.section:
+            marks.append(f"open at {_where(tab.section, tab.item)}")
+    if tab.pinned:
+        marks.append("pinned")
+    if tab.by_assistant:
+        marks.append("placed by the assistant")
+    return marks
+
+
 def _report_ids(tab: StageSurface) -> list[uuid.UUID]:
     halves = compare_halves(tab) or (tab,)
     return [uuid.UUID(h.id) for h in halves if h.kind == "report"]
@@ -191,15 +210,10 @@ def describe_stage(
             if named is None:
                 continue
             name, address = named
-            marks = []
-            if i == group.active:
-                marks.append("shown")
-                if n == focused and tab.kind == "report":
-                    focused_report = uuid.UUID(tab.id)
-            if tab.pinned:
-                marks.append("pinned")
-            if tab.by_assistant:
-                marks.append("placed by the assistant")
+            shown = i == group.active
+            marks = _marks(tab, shown=shown)
+            if shown and n == focused and tab.kind == "report":
+                focused_report = uuid.UUID(tab.id)
             suffix = f" ({', '.join(marks)})" if marks else ""
             lines.append(f'- {tab.kind} "{name}", address {tab.kind}:{address}{suffix}')
     return TurnView(
@@ -302,6 +316,58 @@ def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurfac
     return surface, f"{kind} {name}" if name else _short(surface)
 
 
+# The sections the browser declares per surface kind.
+SURFACE_SECTIONS: dict[str, tuple[str, ...]] = {
+    "network": ("results", "map", "tables"),
+    "inputs": ("inputs",),
+    "run": ("overview", "inputs", "compare", "execution", "outputs", "config"),
+}
+
+
+class Shown(NamedTuple):
+    """A surface the assistant shows, with where it opens."""
+
+    surface: StageSurface
+    name: str
+    section: str | None
+    item: str | None
+
+
+def resolve_shown(db: Session, access: Access, text: str) -> Shown:
+    """Resolve ``kind:id`` or ``kind:id#section[/item]`` to what the stage opens.
+
+    The item is the figure's entry id, so a slug and a row id name one value.
+    """
+    if "#" not in text:
+        surface, name = resolve_surface(db, access, text)
+        return Shown(surface, name, None, None)
+    address = Address.parse(text)
+    surface, name = resolve_surface(db, access, address.surface)
+    if address.section is None:
+        return Shown(surface, name, None, None)
+    section = address.section
+    sections = SURFACE_SECTIONS.get(surface.kind)
+    if sections is None:
+        msg = f"{text!r}: a {surface.kind!r} surface has no sections."
+        raise UnprocessableError(msg)
+    if section not in sections:
+        msg = (
+            f"{text!r}: {surface.kind!r} has no section {section!r}; "
+            f"valid sections: {', '.join(sections)}."
+        )
+        raise UnprocessableError(msg)
+    if address.item is None:
+        return Shown(surface, name, section, None)
+    figure = resolve_address(
+        db,
+        access,
+        Address(
+            surface=f"{surface.kind}:{surface.id}", section=section, item=address.item
+        ),
+    )
+    return Shown(surface, name, section, figure.entry_id)
+
+
 _WHEN = "applies as the call ends"
 
 
@@ -322,8 +388,10 @@ class StagePlan:
             self.groups.append(LayoutPane(type="pane", tabs=tabs, active=group.active))
             self.sizes.append(size)
         self.pinned = {(t.kind, t.id) for g, _ in seeded for t in g.tabs if t.pinned}
+        self._reported = {(t.kind, t.id): t.section for g, _ in seeded for t in g.tabs}
         self.adds: list[LayoutAdd] = []
         self.opened: list[LayoutAdd] = []
+        self.switched: set[str] = set()
         self.lines: list[str] = []
 
     def main(self) -> LayoutPane | None:
@@ -342,12 +410,22 @@ class StagePlan:
         surface: StageSurface,
         slot: Literal["main", "side"] = "main",
         label: str | None = None,
+        section: str | None = None,
+        item: str | None = None,
     ) -> None:
-        """Open ``surface`` as the front tab of the main or side group."""
+        """Open ``surface`` as the front tab of the main or side group.
+
+        ``section`` and ``item`` say where the tab opens.
+        """
         name = label or _short(surface)
+        if section:
+            name += f" at {_where(section, item)}"
         home = next((g for g in self.groups if surface in g.tabs), None)
         if home is not None:
-            self._record(surface, slot, home)
+            self._record(surface, slot, home, section, item)
+            key = _key(surface)
+            if section and key in self._reported and self._reported[key] != section:
+                self.switched.add(f"{surface.kind}:{surface.id}")
             home.active = home.tabs.index(surface)
             self.lines.append(
                 f"Requested {name} as the front tab of group {self.position(home)}, "
@@ -358,7 +436,15 @@ class StagePlan:
             first = LayoutPane(type="pane", tabs=[surface], active=0)
             self.groups.append(first)
             self.sizes.append(FULL)
-            self.adds.append(LayoutAdd(surface=surface, slot="main", anchor=None))
+            self.adds.append(
+                LayoutAdd(
+                    surface=surface,
+                    slot="main",
+                    anchor=None,
+                    section=section,
+                    item=item,
+                )
+            )
             self.opened.append(self.adds[-1])
             self.lines.append(f"Requested {name} on the empty stage, {_WHEN}.")
             return
@@ -369,7 +455,7 @@ class StagePlan:
             else:
                 slot, note = "main", "There is no side group. "
         assert target is not None  # noqa: S101 - the stage has a group
-        self._record(surface, slot, target)
+        self._record(surface, slot, target, section, item)
         self.opened.append(self.adds[-1])
         target.tabs.append(surface)
         target.active = len(target.tabs) - 1
@@ -379,10 +465,19 @@ class StagePlan:
         )
 
     def _record(
-        self, surface: StageSurface, slot: Literal["main", "side"], group: LayoutPane
+        self,
+        surface: StageSurface,
+        slot: Literal["main", "side"],
+        group: LayoutPane,
+        section: str | None,
+        item: str | None,
     ) -> None:
         shown = group.tabs[group.active]
-        self.adds.append(LayoutAdd(surface=surface, slot=slot, anchor=shown))
+        self.adds.append(
+            LayoutAdd(
+                surface=surface, slot=slot, anchor=shown, section=section, item=item
+            )
+        )
 
     def part(self) -> LayoutPart:
         if not self.groups:
@@ -410,12 +505,15 @@ class StagePlan:
 
 __all__ = [
     "STAGE_SURFACE_KINDS",
+    "SURFACE_SECTIONS",
+    "Shown",
     "StageError",
     "StagePlan",
     "TurnView",
     "compare_halves",
     "compare_of",
     "describe_stage",
+    "resolve_shown",
     "resolve_surface",
     "roles",
 ]

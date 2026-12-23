@@ -3,6 +3,8 @@ import type { TabDescriptor } from "./kinds"
 import { descOf, refOf, useLayoutStore } from "./layout/store"
 import { resetLayoutStore, seedTabs } from "./layout/test-support"
 import { focusedReportId } from "./assistant-layout/wire"
+import { resetAttention, show } from "./attention"
+import { tabKey } from "./codec"
 import { openReportIds, viewContext } from "./view-context"
 
 const P = "p1"
@@ -11,7 +13,10 @@ const rep1: TabDescriptor = { kind: "report", reportId: "r1", projectId: P }
 const rep2: TabDescriptor = { kind: "report", reportId: "r2", projectId: P }
 const run: TabDescriptor = { kind: "run", runId: "u1", projectId: P }
 
-afterEach(resetLayoutStore)
+afterEach(() => {
+  resetLayoutStore()
+  resetAttention()
+})
 
 describe("viewContext", () => {
   it("gives an empty stage for a project without a layout slice", () => {
@@ -92,5 +97,48 @@ describe("report order helpers", () => {
     store.newGroup(refOf(rep1), "right", store.projects[P].history.present.groups[0].id)
     expect(openReportIds(P)).toEqual(["r2", "r1"])
     expect(focusedReportId(P)).toBe("r1")
+  })
+})
+
+describe("viewContext section and item", () => {
+  const tabsOf = (ctx: ReturnType<typeof viewContext>) =>
+    ctx.stage?.type === "pane" ? ctx.stage.tabs : []
+
+  it("sends the stored section and item of a network tab", () => {
+    seedTabs([net])
+    useLayoutStore.getState().setFields(refOf(net), { section: "results", item: "chart-1" })
+    expect(tabsOf(viewContext(P))[0]).toMatchObject({ section: "results", item: "chart-1" })
+  })
+
+  it("sends the kind's default section when nothing is stored", () => {
+    seedTabs([net])
+    const [tab] = tabsOf(viewContext(P))
+    expect(tab.section).toBe("results")
+    expect(tab.item ?? null).toBeNull()
+  })
+
+  it("sends the section on screen for an untouched run tab", () => {
+    seedTabs([run])
+    const hide = show(tabKey(run), "execution")
+    expect(tabsOf(viewContext(P))[0].section).toBe("execution")
+    hide()
+  })
+
+  it("sends the section but no item on background tabs", () => {
+    seedTabs([run, net])
+    useLayoutStore.getState().setFields(refOf(net), { section: "map", item: "chart-1" })
+    const ctx = viewContext(P)
+    const active = ctx.stage?.type === "pane" ? ctx.stage.active : -1
+    const background = tabsOf(ctx).filter((_, i) => i !== active)
+    expect(background).toHaveLength(1)
+    expect(background[0].section).toBe("map")
+    expect(background[0].item ?? null).toBeNull()
+  })
+
+  it("sends neither for a report", () => {
+    seedTabs([rep1])
+    const [tab] = tabsOf(viewContext(P))
+    expect(tab.section ?? null).toBeNull()
+    expect(tab.item ?? null).toBeNull()
   })
 })

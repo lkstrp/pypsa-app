@@ -46,6 +46,42 @@
     "title": "AddEntry",
     "type": "object"
    },
+   "Address": {
+    "description": "A surface (`<kind>:<id>`), optionally a section of it and an item in that.",
+    "properties": {
+     "item": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Item"
+     },
+     "section": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Section"
+     },
+     "surface": {
+      "title": "Surface",
+      "type": "string"
+     }
+    },
+    "required": [
+     "surface"
+    ],
+    "title": "Address",
+    "type": "object"
+   },
    "AdminProjectListResponse": {
     "properties": {
      "data": {
@@ -2347,6 +2383,11 @@
       "title": "Study Steps",
       "type": "array"
      },
+     "switched": {
+      "default": 0,
+      "title": "Switched",
+      "type": "integer"
+     },
      "to_tree": {
       "anyOf": [
        {
@@ -2677,9 +2718,8 @@
    "ChartRefPart": {
     "description": "A figure the agent placed on a board, rendered as a card opening it.",
     "properties": {
-     "entry_id": {
-      "title": "Entry Id",
-      "type": "string"
+     "address": {
+      "$ref": "#/components/schemas/Address"
      },
      "gist": {
       "anyOf": [
@@ -2697,13 +2737,6 @@
       "title": "Project Id",
       "type": "string"
      },
-     "scope_id": {
-      "title": "Scope Id",
-      "type": "string"
-     },
-     "scope_kind": {
-      "$ref": "#/components/schemas/ScopeKind"
-     },
      "title": {
       "title": "Title",
       "type": "string"
@@ -2717,9 +2750,7 @@
     "required": [
      "type",
      "project_id",
-     "scope_kind",
-     "scope_id",
-     "entry_id",
+     "address",
      "title"
     ],
     "title": "ChartRefPart",
@@ -6126,6 +6157,28 @@
         "type": "null"
        }
       ]
+     },
+     "item": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Item"
+     },
+     "section": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Section"
      },
      "slot": {
       "enum": [
@@ -12627,6 +12680,18 @@
       "title": "Id",
       "type": "string"
      },
+     "item": {
+      "anyOf": [
+       {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Item"
+     },
      "kind": {
       "pattern": "^[a-z][a-z-]{0,31}$",
       "title": "Kind",
@@ -12636,6 +12701,18 @@
       "default": false,
       "title": "Pinned",
       "type": "boolean"
+     },
+     "section": {
+      "anyOf": [
+       {
+        "pattern": "^[a-z][a-z-]{0,31}$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Section"
      }
     },
     "required": [

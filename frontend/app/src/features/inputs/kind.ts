@@ -3,6 +3,7 @@ import { FolderInput } from "lucide-react"
 import { useProjectNetworks } from "@/lib/api/queries"
 import { encodeUrlPath } from "@/lib/url-path"
 import type { TabKind } from "@/workspace"
+import { INPUTS_FIELDS } from "./fields"
 
 /** A run folder's Inputs board: the model's input figures over that run's files. */
 export type InputsDescriptor = { kind: "inputs"; run: string; projectId: string }
@@ -36,7 +37,7 @@ export const INPUTS_KIND = {
     const run = safeDecode(raw.endsWith("/") ? raw.slice(0, -1) : raw)
     return run ? { kind: "inputs", run, projectId } : null
   },
-  fields: [],
+  fields: INPUTS_FIELDS,
   sections: [
     {
       id: "inputs",
@@ -49,7 +50,7 @@ export const INPUTS_KIND = {
   defaultSection: () => "inputs",
   content: lazy(() => import("./InputsTab")),
   inspector: [],
-  Watch: lazy(() => import("./BoardWatch")),
+  Watch: lazy(() => import("@/features/boards/watch")),
   Icon: FolderInput,
   useName: (desc) => `Inputs · ${desc.run}`,
   useOwner: (desc) => ({ projectId: desc.projectId }),

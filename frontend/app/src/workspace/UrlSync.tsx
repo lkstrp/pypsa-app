@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useRef } from "react"
 import { useLocation, useNavigate, useParams } from "react-router"
 import { toast } from "@/lib/api/queries"
 import { useShortcut } from "@/lib/shortcuts/dispatch"
-import { resolveLocation } from "./codec"
+import { normalizeField, resolveLocation, tabKey } from "./codec"
+import { requestFocus } from "./focus"
+import { kindOf } from "./kinds"
 import { decodeLayout, encodeLayout } from "./layout/codec"
 import { activeSlice, useLayoutStore } from "./layout/store"
 import { redoLayout, replaceLayout, undoLayout } from "./stage/close"
@@ -113,7 +115,13 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
         return
       }
       if (resolution.status === "tab") {
-        store.open(resolution.tab.desc, { fields: resolution.tab.fields })
+        const { desc, fields } = resolution.tab
+        store.open(desc, { fields })
+        const kind = kindOf(desc)
+        const item = normalizeField(kind, "item", fields.item)
+        const section =
+          normalizeField(kind, "section", fields.section) ?? kind.defaultSection(undefined)
+        if (item && section) requestFocus(tabKey(desc), section, item)
       }
     }
     hold(presentLayout() !== before)

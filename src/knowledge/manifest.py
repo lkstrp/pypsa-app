@@ -37,6 +37,9 @@ class RunTemplates(_Frozen):
     # Dotted config keys. Each non-empty value is joined with a trailing `/`
     # into the derived `{run_dir}` placeholder.
     run_dir: tuple[str, ...] = ()
+    # Dotted config keys and values that, all set, make one run write a folder
+    # per scenario.
+    fan_out: dict[str, Any] = {}
 
 
 class SpecsRules(_Frozen):

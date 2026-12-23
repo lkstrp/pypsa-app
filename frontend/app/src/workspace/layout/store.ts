@@ -11,7 +11,7 @@ import { normalizeField, type FieldPatch } from "../codec"
 import { kindOf, type FieldName, type ScratchSection, type TabDescriptor } from "../kinds"
 import { rendererOf } from "../registry"
 import type { ScratchPatch, TabState } from "../types"
-import { carryTabs, tabDiff } from "./assistant"
+import { carryTabs, restoreSections, tabDiff, type SectionSwitch } from "./assistant"
 import * as H from "./history"
 import * as M from "./model"
 import {
@@ -86,7 +86,12 @@ interface LayoutStore {
   /** Mark an agent turn in a project's history without changing the layout. */
   markTurn: (projectId: string, turn: H.TurnRef) => void
   /** Drop a turn's mark and replace the present with the layout the revert computed. */
-  revertAssistantTurn: (projectId: string, messageId: string, next: M.Layout) => void
+  revertAssistantTurn: (
+    projectId: string,
+    messageId: string,
+    next: M.Layout,
+    switches: SectionSwitch[],
+  ) => void
   /**
    * Drop a turn's mark, stripping what the revert to `next` closes from the later undo steps,
    * and leave the present for a revert that waits on the discard dialog.
@@ -100,6 +105,7 @@ interface LayoutStore {
     projectId: string,
     messageId: string,
     revert: (layout: M.Layout) => M.Layout,
+    switches: SectionSwitch[],
   ) => void
   undo: () => void
   redo: () => void
@@ -247,7 +253,10 @@ function groupSizeOf(kind: string, frame: FrameState): number | undefined {
   return Math.round(Math.min(Math.max((width / stage) * 100, 15), 50))
 }
 
-/** Apply a patch to stored fields: null, empty and default values delete the key. */
+/**
+ * Apply a patch to stored fields: null, empty and default values delete the key. A patch that
+ * moves the stored section without naming an item drops the item, which belonged to the old one.
+ */
 function applyFields(desc: TabDescriptor, fields: TabState["fields"], patch: FieldPatch) {
   const kind = kindOf(desc)
   const next = { ...fields }
@@ -257,6 +266,7 @@ function applyFields(desc: TabDescriptor, fields: TabState["fields"], patch: Fie
     if (stored === undefined) delete next[name]
     else next[name] = stored
   }
+  if (patch.item === undefined && next.section !== fields.section) delete next.item
   return next
 }
 
@@ -369,11 +379,15 @@ export const useLayoutStore = create<LayoutStore>()(
     const groupOf = (ref: M.SurfaceRef) => (l: M.Layout) => M.findTabGroup(l, ref)?.id
     const maxGroups = (): number => useLayoutStore.getState().frame.maxGroups
 
-    /** The history step `history` went to, folded to the cap when the past or future held more groups. */
+    /**
+     * The history step `history` went to, folded to the cap when the past or future held more
+     * groups, with the sections of `switches` restored.
+     */
     const undoRedo = (
       slice: ProjectSlice,
       projectId: string,
       history: H.History<M.Layout>,
+      switches: SectionSwitch[],
     ): ProjectSlice => {
       const max = maxGroups()
       const folded = M.fold(history.present, max)
@@ -381,7 +395,10 @@ export const useLayoutStore = create<LayoutStore>()(
         ...slice,
         history: folded === history.present ? history : H.replace(history, folded),
       }
-      return settle(moved, projectId, { prev: slice.history.present })
+      const settled = settle(moved, projectId, { prev: slice.history.present })
+      return switches.length
+        ? { ...settled, viewState: restoreSections(settled.viewState, switches) }
+        : settled
     }
 
     return {
@@ -533,25 +550,32 @@ export const useLayoutStore = create<LayoutStore>()(
           const history = H.markTurn(slice.history, turn)
           return history === slice.history ? slice : { ...slice, history }
         }),
-      revertAssistantTurn: (projectId, messageId, next) =>
+      revertAssistantTurn: (projectId, messageId, next, switches) =>
         onProject(projectId, (slice) => {
           const present = slice.history.present
           const { applied, dropped } = dropReverted(slice.history, messageId, next, maxGroups())
           const history = sameLayout(applied, present) ? dropped : H.replace(dropped, applied)
-          return settle({ ...slice, history }, projectId, { prev: present })
+          const viewState = restoreSections(slice.viewState, switches)
+          return settle({ ...slice, history, viewState }, projectId, { prev: present })
         }),
       dropAssistantTurn: (projectId, messageId, next) =>
         onProject(projectId, (slice) => {
           const { dropped } = dropReverted(slice.history, messageId, next, maxGroups())
           return dropped === slice.history ? slice : { ...slice, history: dropped }
         }),
-      demoteAssistantTurn: (projectId, messageId, revert) =>
+      demoteAssistantTurn: (projectId, messageId, revert, switches) =>
         onProject(projectId, (slice) => {
-          const history = H.demoteTurn(slice.history, messageId, revert)
+          const history = H.demoteTurn(slice.history, messageId, revert, switches)
           return history === slice.history ? slice : { ...slice, history }
         }),
-      undo: () => onActive((slice, id) => undoRedo(slice, id, H.undo(slice.history))),
-      redo: () => onActive((slice, id) => undoRedo(slice, id, H.redo(slice.history))),
+      undo: () =>
+        onActive((slice, id) =>
+          undoRedo(slice, id, H.undo(slice.history), H.topSwitches(slice.history)),
+        ),
+      redo: () =>
+        onActive((slice, id) =>
+          undoRedo(slice, id, H.redo(slice.history), H.nextSwitches(slice.history)),
+        ),
       focusGroup: (groupId) =>
         onActive((slice) => {
           if (!M.findGroup(slice.history.present, groupId) || slice.focusedGroupId === groupId)

@@ -10,18 +10,24 @@ from typing import TYPE_CHECKING
 import pytest
 from pydantic import ValidationError
 
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.models import Report
 from pypsa_app.backend.schemas.agent import MessageContext, StageSurface, flat_groups
+from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant.stage import (
     STAGE_SURFACE_KINDS,
+    SURFACE_SECTIONS,
     StageError,
+    StagePlan,
     compare_of,
     describe_stage,
+    resolve_shown,
     resolve_surface,
     roles,
 )
 from pypsa_app.backend.services.reports import document
+from tests.support.agent_monitors import add_run
+from tests.support.compare_runs import run_with_members
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
@@ -290,3 +296,190 @@ def test_main_is_the_widest_unpinned_group_and_side_the_next() -> None:
 
     assert main is groups[1][0]
     assert side is groups[2][0]
+
+
+def _line_of(db: Session, tabs: list[dict], active: int = 0) -> str:
+    project = add_project(db, add_user(db))
+    context = _context(_pane(*tabs, active=active), focused=1)
+    return describe_stage(db, project.id, context).line
+
+
+def test_section_and_item_render_on_the_shown_tabs_line(db: Session) -> None:
+    tab = {**_tab("network", "results/base.nc"), "section": "results", "item": "x.csv"}
+
+    assert "(shown, open at #results/x.csv)" in _line_of(db, [tab])
+
+
+def test_a_section_alone_renders(db: Session) -> None:
+    tab = {**_tab("network", "results/base.nc"), "section": "results"}
+
+    assert "(shown, open at #results)" in _line_of(db, [tab])
+
+
+def test_an_item_without_a_section_is_ignored(db: Session) -> None:
+    tab = {**_tab("network", "results/base.nc"), "item": "x.csv"}
+
+    assert "open at" not in _line_of(db, [tab])
+
+
+def test_a_hidden_tab_with_a_section_has_no_mark(db: Session) -> None:
+    hidden = {**_tab("network", "results/base.nc"), "section": "results"}
+
+    assert "open at" not in _line_of(db, [_tab("library", ""), hidden])
+
+
+@pytest.mark.parametrize("item", ["a b", "a\nb", ""])
+def test_an_item_with_prose_characters_is_refused(item: str) -> None:
+    tab = {**_tab("network", "results/base.nc"), "section": "results", "item": item}
+
+    with pytest.raises(ValidationError):
+        _context(_pane(tab))
+
+
+def test_the_section_lists_equal_the_client_fixture() -> None:
+    fixture = Path(__file__).parents[3] / "fixtures" / "stage_sections.json"
+
+    assert {k: list(v) for k, v in SURFACE_SECTIONS.items()} == json.loads(
+        fixture.read_text()
+    )
+
+
+def test_a_bare_surface_resolves_as_before(db: Session) -> None:
+    access = editor_access(add_project(db, add_user(db)))
+
+    shown = resolve_shown(db, access, "network:a.nc")
+
+    assert shown[:1] == resolve_surface(db, access, "network:a.nc")[:1]
+    assert (shown.section, shown.item) == (None, None)
+
+
+def test_a_section_without_an_item_resolves(db: Session) -> None:
+    access = editor_access(add_project(db, add_user(db)))
+
+    shown = resolve_shown(db, access, "network:results/a.nc#map")
+
+    assert shown.surface == StageSurface(kind="network", id="results/a.nc")
+    assert (shown.section, shown.item) == ("map", None)
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ("network:a.nc#nope", ["'nope'", "results, map, tables"]),
+        ("home:home#x", ["no sections"]),
+        ("network:a.nc#map/x", ["'map'", "holds no figures", "run:<id>#compare"]),
+    ],
+)
+def test_a_bad_section_or_item_is_refused_by_name(
+    db: Session, text: str, words: list[str]
+) -> None:
+    access = editor_access(add_project(db, add_user(db)))
+
+    with pytest.raises(UnprocessableError) as e:
+        resolve_shown(db, access, text)
+
+    assert all(w in str(e.value) for w in words)
+
+
+def _run_with_members(db: Session):
+    project = add_project(db, add_user(db))
+    return editor_access(project), str(run_with_members(db, project).id)
+
+
+def test_an_item_resolves_to_its_entry_id(db: Session) -> None:
+    access, run_id = _run_with_members(db)
+    figure = next(
+        f for f in boards.board(db, access, "compare", run_id).figures if f.slug
+    )
+
+    shown = resolve_shown(db, access, f"run:{run_id}#compare/{figure.slug}")
+
+    assert (shown.section, shown.item) == ("compare", figure.entry_id)
+
+
+def test_an_unknown_item_lists_the_entries_on_the_board(db: Session) -> None:
+    access, run_id = _run_with_members(db)
+    figure = next(
+        f for f in boards.board(db, access, "compare", run_id).figures if f.slug
+    )
+
+    with pytest.raises(NotFoundError, match="'nope'") as e:
+        resolve_shown(db, access, f"run:{run_id}#compare/nope")
+
+    assert figure.entry_id in str(e.value)
+
+
+def test_a_hidden_item_must_be_placed_first(db: Session) -> None:
+    access, run_id = _run_with_members(db)
+    figure = next(
+        f for f in boards.board(db, access, "compare", run_id).figures if f.slug
+    )
+    boards.remove_entry(db, access, "compare", run_id, figure.slug)
+
+    with pytest.raises(UnprocessableError, match="place_charts") as e:
+        resolve_shown(db, access, f"run:{run_id}#compare/{figure.slug}")
+
+    assert figure.slug in str(e.value)
+
+
+def test_a_run_inputs_item_goes_through_the_run_folder(db: Session) -> None:
+    access = editor_access(add_project(db, add_user(db)))
+    run = add_run(db, project=access.project, workflow="wf")
+    access.project.model_id = "pypsa-eur"
+    run.config_snapshot = "run:\n  name: test\n"
+    db.commit()
+
+    with pytest.raises(NotFoundError, match="'test'"):
+        resolve_shown(db, access, f"run:{run.id}#inputs/regions")
+
+
+def _plan(tab: dict) -> StagePlan:
+    return StagePlan(_context(_pane(tab)).stage)
+
+
+def test_a_section_change_on_a_tab_already_on_the_stage_is_a_switch() -> None:
+    surface = StageSurface(kind="network", id="a.nc")
+    plan = _plan({**_tab("network", "a.nc"), "section": "results"})
+
+    plan.place(surface, "main", None, "map")
+
+    assert plan.switched == {"network:a.nc"}
+    assert plan.opened == []
+    assert plan.lines[0].endswith("front tab of group 1, applies as the call ends.")
+    assert " at #map " in plan.lines[0]
+
+
+def test_a_background_tab_at_the_section_is_no_switch_and_shows_no_mark(
+    db: Session,
+) -> None:
+    project = add_project(db, add_user(db))
+    behind = {**_tab("network", "a.nc"), "section": "map"}
+    context = _context(_pane(_tab("home", "h"), behind))
+    plan = StagePlan(context.stage)
+
+    plan.place(StageSurface(kind="network", id="a.nc"), "main", None, "map")
+
+    assert plan.switched == set()
+    assert "open at" not in (describe_stage(db, project.id, context).line or "")
+
+
+@pytest.mark.parametrize("reported", ["map", None])
+def test_the_reported_section_or_none_decides_a_switch(reported: str | None) -> None:
+    surface = StageSurface(kind="network", id="a.nc")
+    tab = _tab("network", "a.nc")
+    plan = _plan({**tab, "section": reported} if reported else tab)
+
+    plan.place(surface, "main", None, "map")
+
+    assert plan.switched == (set() if reported == "map" else {"network:a.nc"})
+
+
+def test_two_shows_of_one_tab_append_two_adds() -> None:
+    surface = StageSurface(kind="network", id="a.nc")
+    plan = _plan(_tab("network", "a.nc"))
+
+    plan.place(surface, "main", None, "map")
+    plan.place(surface, "main", None, "results", "x")
+
+    assert [(a.section, a.item) for a in plan.adds] == [("map", None), ("results", "x")]
+    assert " at #results/x " in plan.lines[1]

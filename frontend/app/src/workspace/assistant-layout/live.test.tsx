@@ -43,6 +43,7 @@ const card: ChangeCardPart = {
   undoable: false,
   files: [],
   opened: [],
+  switched: 0,
   reports: [],
   runs: [],
   study_steps: [],
@@ -275,6 +276,7 @@ describe("a turn's live layout steps", () => {
       closed: [],
       activeBefore: [{ kind: "network", id: "a" }],
       shownAfter: [{ kind: "network", id: "c" }],
+      sections: [],
     })
   })
 })

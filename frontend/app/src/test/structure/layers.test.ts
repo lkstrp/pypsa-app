@@ -157,9 +157,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "shell/ProjectSwitcher.tsx", // the project name on the trigger
   "shell/use-balance-cue.ts", // the top bar balance cue, hidden when the wallet read fails
   "workspace/references/cards.tsx", // source-run and network cards inside a reference
-  "features/networks/BoardWatch.tsx", // attention watcher, renders nothing
-  "features/inputs/BoardWatch.tsx", // attention watcher, renders nothing
-  "features/runs/BoardWatch.tsx", // attention watcher, renders nothing
+  "features/boards/watch.ts", // attention watcher, renders nothing
   "features/map/layers/use-layer-states.ts", // a layer that fails to load shows its state, not a page error
   "features/map/use-map-layers.ts", // network versions; a failed listing loads network layers unversioned
   "features/map/documents/use-open-as-map.ts", // the project role; a failed read hides "Open as map"

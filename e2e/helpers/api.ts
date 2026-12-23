@@ -38,18 +38,19 @@ export interface NetworkEntry {
   error?: string | null
 }
 
-/** Upload the fixture under a unique stem and wait for its ready record, so re-runs on a shared stack stay apart. */
+/** Upload a fixture (the default network by default) under a unique stem and wait for its ready record. */
 export async function importFixtureNetwork(
   request: APIRequestContext,
   projectId: string,
   stem: string,
+  fixture: string = FIXTURE,
 ): Promise<NetworkEntry> {
   const upload = await request.post(`/api/v1/projects/${projectId}/networks/upload`, {
     multipart: {
       file: {
         name: `${stem}.nc`,
         mimeType: "application/x-netcdf",
-        buffer: readFileSync(FIXTURE),
+        buffer: readFileSync(fixture),
       },
     },
   })

@@ -13,6 +13,7 @@ import { UnseenDot } from "@/components/unseen-dot"
 import { cn } from "@/lib/utils"
 import { unseenLabels, useUnseen } from "../attention"
 import { tabKey } from "../codec"
+import { useTabHighlighted } from "../highlight"
 import { kindOf, type TabDescriptor } from "../kinds"
 import { refKey, type Tab } from "../layout/model"
 import { activeSlice, useLayoutStore } from "../layout/store"
@@ -94,6 +95,7 @@ export function Pill({
   const atCap = useLayoutStore(
     (s) => (activeSlice(s)?.history.present.groups.length ?? 0) >= s.frame.maxGroups,
   )
+  const marked = useTabHighlighted(surface.desc ? tabKey(surface.desc) : "")
   const { ref, dragging, closestEdge } = useEdgeDraggable<HTMLButtonElement>({
     dragData: { type: "pill", ref: tab.ref } satisfies DragSource,
     dropData: { type: "pill", groupId, index },
@@ -113,6 +115,7 @@ export function Pill({
             disabled={hidden}
             render={<div />}
             data-pill={key}
+            data-highlighted={marked || undefined}
             aria-hidden={hidden || undefined}
             onKeyDown={(e) => {
               if (e.target === e.currentTarget && e.key === "Delete") onClose()

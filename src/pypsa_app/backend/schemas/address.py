@@ -10,7 +10,8 @@ from pypsa_app.backend.errors import UnprocessableError
 
 __all__ = ["Address"]
 
-_KIND = re.compile(r"^[a-z][a-z-]{0,31}\Z")
+# A kind or a section.
+_WORD = re.compile(r"^[a-z][a-z-]{0,31}\Z")
 
 
 class Address(BaseModel, frozen=True):
@@ -32,17 +33,23 @@ class Address(BaseModel, frozen=True):
 
     @classmethod
     def parse(cls, text: str) -> Address:
-        """Parse `<kind>:<id>[#<section>[/<item>]]`, else `UnprocessableError`."""
+        """Parse `<kind>:<id>[#<section>[/<item>]]`, else `UnprocessableError`.
+
+        An id may be a path holding `#`: what follows the last one is a section only
+        when it is shaped like one, so `network:c#d.record` is a surface alone.
+        """
         surface, hash_, rest = text.rpartition("#")
+        section, slash, item = rest.partition("/")
+        if section and (not _WORD.match(section) or "/" in item):
+            hash_ = ""
         if not hash_:
-            surface, rest = text, ""
+            surface = text
         kind, colon, ident = surface.partition(":")
-        if not colon or not ident or not _KIND.match(kind):
+        if not colon or not ident or not _WORD.match(kind):
             msg = f"Address {text!r} must start with '<kind>:<id>' (kind: a-z and '-')."
             raise UnprocessableError(msg)
         if not hash_:
             return cls(surface=surface)
-        section, slash, item = rest.partition("/")
         if not section or (slash and not item):
             msg = f"Address {text!r} must read '#<section>' or '#<section>/<item>'."
             raise UnprocessableError(msg)

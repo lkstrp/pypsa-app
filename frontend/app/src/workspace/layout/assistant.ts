@@ -79,6 +79,12 @@ export type TurnSlot = {
   others: M.SurfaceRef[]
 }
 
+/** The stored section and item of a tab, each absent at its default. */
+export type SectionFields = { section?: string; item?: string }
+
+/** A tab's section before the turn first switched it and after it last did. */
+export type SectionSwitch = { ref: M.SurfaceRef; before: SectionFields; after: SectionFields }
+
 /** What one turn did to the stage, enough to undo it without touching the user's own steps. */
 export type TurnLedger = {
   /** Steps of the turn applied so far. */
@@ -91,6 +97,40 @@ export type TurnLedger = {
   activeBefore: M.SurfaceRef[]
   /** The tabs the turn left shown, one per group whose shown tab it changed. */
   shownAfter: M.SurfaceRef[]
+  /** The tabs whose section the turn switched, one entry per tab. */
+  sections: SectionSwitch[]
+}
+
+/** Adds a switch to the turn's: the first `before` and the last `after` of a tab stay. */
+export function mergeSwitch(switches: SectionSwitch[], next: SectionSwitch): SectionSwitch[] {
+  const key = M.refKey(next.ref)
+  const had = switches.find((s) => M.refKey(s.ref) === key)
+  if (!had) return [...switches, next]
+  return switches.map((s) => (s === had ? { ...had, after: next.after } : s))
+}
+
+/**
+ * The view state with each switched tab put back to its `before`, where the tab still shows the
+ * section the turn left. A section picked since stays.
+ */
+export function restoreSections<S extends { fields: SectionFields }>(
+  viewState: Record<string, S>,
+  switches: SectionSwitch[],
+): Record<string, S> {
+  let out = viewState
+  for (const { ref, before, after } of switches) {
+    const key = M.refKey(ref)
+    const state = out[key]
+    if (!state || state.fields.section !== after.section) continue
+    const { section: _s, item: _i, ...rest } = state.fields
+    const fields = {
+      ...rest,
+      ...(before.section !== undefined && { section: before.section }),
+      ...(before.item !== undefined && { item: before.item }),
+    } as S["fields"]
+    out = { ...out, [key]: { ...state, fields } }
+  }
+  return out
 }
 
 /** Where `ref` sits in `layout`, recorded for the ledger. */

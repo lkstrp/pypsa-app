@@ -25,7 +25,11 @@ def _run(
         ("run:\n  name: [a, b]\n", None),
         ("run:\n  name: {a: b}\n", None),
         ("run:\n  name: ''\n", None),
+        ("run:\n  name: all\n  scenarios: {enable: true}\n", None),
+        ("run:\n  name: all\n  scenarios: {enable: false}\n", "all"),
+        ("run:\n  name: test\n  scenarios: {enable: true}\n", "test"),
         ("run: [unclosed\n", None),
+        ("run:\n  name: test\nsnapshots: {start: 2013-02-30}\n", None),
         ("- a\n- b\n", None),
         ("3\n", None),
         (None, None),
@@ -43,11 +47,16 @@ def test_a_generic_project_has_no_run_folder(tmp_path: Path) -> None:
     assert run_folder_of(run) is None
 
 
+@pytest.mark.parametrize(
+    "config",
+    [b"run: [unclosed\n", b"start: 2013-02-30\n", b"name: \xff\n"],
+    ids=["syntax", "impossible-date", "not-utf-8"],
+)
 def test_an_unparseable_project_config_has_no_run_folder_and_warns(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, config: bytes
 ) -> None:
     (tmp_path / "config").mkdir()
-    (tmp_path / "config" / "config.yaml").write_text("run: [unclosed\n")
+    (tmp_path / "config" / "config.yaml").write_bytes(config)
 
     with caplog.at_level(logging.WARNING):
         assert run_folder_of(_run(tmp_path, "run:\n  name: test\n")) is None
@@ -62,3 +71,53 @@ def test_an_unparseable_snapshot_warns(
         assert run_folder_of(_run(tmp_path, "run: [unclosed\n")) is None
 
     assert "config snapshot does not parse" in caplog.text
+
+
+def _project_config(tmp_path: Path, name: str, text: str) -> None:
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / name).write_text(text)
+
+
+def test_the_folder_is_read_across_the_config_layers(tmp_path: Path) -> None:
+    _project_config(tmp_path, "config.default.yaml", "run: {prefix: p, name: a}\n")
+    _project_config(tmp_path, "config.yaml", "run: {name: b}\n")
+
+    assert run_folder_of(_run(tmp_path, "{}\n")) == "p/b"
+    assert run_folder_of(_run(tmp_path, "run:\n  name: c\n")) == "p/c"
+    assert run_folder_of(_run(tmp_path, "run: off\n")) is None
+
+
+def test_nested_aliases_in_the_project_configs_do_not_hang(tmp_path: Path) -> None:
+    # Merging the two files takes 2**60 steps.
+    lines = ["l0: &l0 {a: 1}"]
+    lines += [f"l{i}: &l{i} {{a: *l{i - 1}, b: *l{i - 1}}}" for i in range(1, 60)]
+    for name in ("config.default.yaml", "config.yaml"):
+        _project_config(tmp_path, name, "\n".join(lines) + "\n")
+
+    assert run_folder_of(_run(tmp_path, "run:\n  name: test\n")) == "test"
+
+
+def _nested_merges(levels: int) -> str:
+    lines = ["l0: &l0 {a: 1}"]
+    lines += [f"l{i}: &l{i} {{<<: [*l{i - 1}, *l{i - 1}]}}" for i in range(1, levels)]
+    return "\n".join(lines) + "\n"
+
+
+def test_nested_merge_keys_do_not_hang(tmp_path: Path) -> None:
+    # A plain safe_load doubles the pairs at each of the 60 levels.
+    text = _nested_merges(60)
+    _project_config(tmp_path, "config.yaml", text)
+
+    assert run_folder_of(_run(tmp_path, f"{text}run:\n  name: test\n")) == "test"
+
+
+@pytest.mark.parametrize("where", ["snapshot", "project"])
+def test_a_too_deeply_nested_config_has_no_run_folder(
+    tmp_path: Path, where: str
+) -> None:
+    deep = "a: " + "[" * 1000 + "]" * 1000 + "\n"
+    if where == "project":
+        _project_config(tmp_path, "config.yaml", deep)
+    snapshot = deep if where == "snapshot" else "run:\n  name: test\n"
+
+    assert run_folder_of(_run(tmp_path, snapshot)) is None

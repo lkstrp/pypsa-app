@@ -8,12 +8,13 @@ from pydantic_ai.toolsets import FunctionToolset
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import TurnDeps
-from pypsa_app.backend.schemas.agent import LayoutPart, StageSurface
+from pypsa_app.backend.schemas.agent import LayoutPart
 from pypsa_app.backend.services.assistant.stage import (
+    Shown,
     StageError,
     StagePlan,
     compare_of,
-    resolve_surface,
+    resolve_shown,
 )
 
 toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="stage")
@@ -44,12 +45,10 @@ def _result(plan: StagePlan) -> dict[str, Any]:
     return part.model_dump(mode="json", exclude={"type"})
 
 
-async def _resolve(
-    deps: TurnDeps, texts: list[str]
-) -> dict[str, tuple[StageSurface, str]]:
+async def _resolve(deps: TurnDeps, texts: list[str]) -> dict[str, Shown]:
     return await calls.call(
         deps,
-        lambda db, access: {t: resolve_surface(db, access, t) for t in texts},
+        lambda db, access: {t: resolve_shown(db, access, t) for t in texts},
         action="resolve_surface",
         write=False,
     )
@@ -65,23 +64,32 @@ async def show_on_stage(
     """Show a report, run, network or other surface on the user's stage.
 
     `surface` is `kind:id`, such as `report:<slug>` or `run:<uuid>`, an address
-    from the stage block or another tool. It opens as the front tab of `main`,
-    the user's widest group, or of `side`, the second group; use `side` only
-    when the stage block shows a side group. A surface already on the stage
-    comes to the front where it is. To show two surfaces side by side, pass the
-    second as `compare_with`; they open as one compare tab.
+    from the stage block or another tool. Add `#<section>` to open a section,
+    such as `network:<path>#map`, and `/<item>` to point at one figure, such as
+    `run:<uuid>#compare/<slug>`; only sections with a board take an item, and a
+    hidden figure must be placed first with `place_charts`. `open at` in the
+    stage block is the section and figure the user has open, which "this
+    chart" refers to. It opens as the
+    front tab of `main`, the user's widest group, or of `side`, the second
+    group; use `side` only when the stage block shows a side group. A surface
+    already on the stage comes to the front where it is. To show two surfaces
+    side by side, pass the second as `compare_with`; they open as one compare
+    tab, which takes no section or item.
     """
     deps = ctx.deps
     plan = _plan(deps)
     texts = [surface, *([compare_with] if compare_with else [])]
     try:
         resolved = await _resolve(deps, texts)
-        target, label = resolved[surface]
+        if compare_with and any(shown.section for shown in resolved.values()):
+            return {"error": "A compare tab takes no section or item."}
+        target, label, section, item = resolved[surface]
         if compare_with:
-            other, other_label = resolved[compare_with]
+            other, other_label, _, _ = resolved[compare_with]
             target = compare_of(target, other)
             label = f"a compare of {label} and {other_label}"
-        plan.place(target, slot, label)
+        plan.place(target, slot, label, section, item)
+        deps.turn_changes.note_switched(plan.switched)
         deps.turn_changes.note_opened(plan.opened)
     except CallError as e:
         return await calls.error_result(deps, e)

@@ -820,6 +820,7 @@ def input_deps(engine_db: Session, project_row: Project, tmp_path: Path) -> Turn
         "    shows: Capacity factor of {technology}\n    question: Where?\n"
         "    query: {variable: '{technology}'}\n"
         "  - path: resources/{run}/regions.geojson\n    source: geometry\n"
+        "    form: lines\n"
         "    shows: The regions\n    question: Which regions?\n    query: {}\n"
     )
     folder = project_dir(project_row) / "resources" / "alpha-base"
@@ -843,6 +844,8 @@ async def test_get_input_figures_returns_the_filled_files_of_a_run_folder(
     assert rows == [
         {
             "path": "resources/alpha-base/cell_capacity_factor_onwind.nc",
+            "source": "grid",
+            "form": None,
             "shows": "Capacity factor of onwind",
             "question": "Where?",
             "query": {"variable": "onwind"},
@@ -850,6 +853,8 @@ async def test_get_input_figures_returns_the_filled_files_of_a_run_folder(
         },
         {
             "path": "resources/alpha-base/regions.geojson",
+            "source": "geometry",
+            "form": "lines",
             "shows": "The regions",
             "question": "Which regions?",
             "query": {},

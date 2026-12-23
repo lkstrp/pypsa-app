@@ -184,6 +184,12 @@ report, run, network or other surface in front of the user.
 - Open new tabs in the main slot, the default. Use `slot: "side"` only when the
   stage block shows a side group. You cannot create groups, so do not ask for
   a third one.
+- Name a section with `kind:id#section`, such as `network:<path>#map`, and a
+  figure with `kind:id#section/item`. Only sections with a board take an item;
+  a hidden figure must be placed first with `place_charts`. A compare tab takes
+  neither.
+- `open at` in the stage block is the section and figure the user has open;
+  "this chart" means that one.
 - For two surfaces side by side, pass the second as `compare_with: "kind:id"`;
   they open as one compare tab.
 - A group whose tabs are all pinned is used only when every group is, so
@@ -273,7 +279,7 @@ Since your last turn:
 
 The user's stage has 2 groups. The last-used group is group 1.
 group 1 (left, main, last used):
-- report "Scenario notes", address report:scenario-notes (shown)
+- report "Scenario notes", address report:scenario-notes (shown, open at #results/energy-flows)
 - network "base.nc", address network:results/base.nc
 group 2 (right, side):
 - map "main", address map:main (shown, placed by the assistant)

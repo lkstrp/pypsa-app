@@ -16,9 +16,8 @@ import { isNotFound } from "@/lib/api/errors"
 import { useBoard, useProject, useRemoveBoardEntry, useRestoreBoardEntry } from "@/lib/api/queries"
 import type { Board, ChartRenderResponse, ScopeKind } from "@/lib/api/types"
 import { canEdit } from "@/lib/roles"
-import { PaneSkeleton, tabHref } from "@/workspace"
+import { PaneSkeleton, tabHref, useItemFocus } from "@/workspace"
 import { BoardFigure } from "./BoardFigure"
-import { boardScopeKey, useConsumeBoardFocus } from "./focus"
 import { HiddenLine } from "./HiddenLine"
 
 const RING_MS = 2000
@@ -51,6 +50,13 @@ function skipReasons(skipped: Board["skipped"]): string[] {
   return reasons.map((r) => SKIP_TEXT[r])
 }
 
+/** The figure's element on this board; another board on screen may show the same entry id. */
+function figureElement(root: HTMLElement | null, entryId: string): Element | undefined {
+  return Array.from(root?.querySelectorAll("section[id]") ?? []).find(
+    (el) => el.id === `board-${entryId}`,
+  )
+}
+
 export function BoardView({
   projectId,
   kind,
@@ -78,36 +84,55 @@ export function BoardView({
     error,
     isPending,
     refetch,
-    isFetching,
   } = useBoard(projectId, kind, scopeId, {
     throwOnError: false,
     refetchInterval,
   })
+  // A refetch without data resets the query to pending, so the last 404 is kept here.
+  const scope = `${projectId}/${kind}/${scopeId}`
+  const missing = !board && isNotFound(error)
+  const [missingScope, setMissingScope] = useState<string | null>(null)
+  useEffect(() => {
+    if (!isPending) setMissingScope(missing ? scope : null)
+  }, [isPending, missing, scope])
   const { data: project } = useProject(projectId)
   const editable = !!project && canEdit(project.effective_role)
   const remove = useRemoveBoardEntry(projectId, kind, scopeId)
   const restore = useRestoreBoardEntry(projectId, kind, scopeId)
 
-  const { entryId: wanted, consume } = useConsumeBoardFocus(boardScopeKey(kind, scopeId))
+  const scroller = useRef<HTMLDivElement>(null)
+  const { wanted, item, consume, setItem } = useItemFocus(kind)
   const [ringed, setRinged] = useState<string | null>(null)
-  const refetched = useRef(false)
+  const refetched = useRef<{ item: string } | null>(null)
+  /** The item the one refetch has answered for. */
+  const [checked, setChecked] = useState<string | null>(null)
 
   useEffect(() => {
     if (!wanted || !board) return
-    const el = document.getElementById(`board-${wanted}`)
+    const el = figureElement(scroller.current, wanted)
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "start" })
       setRinged(wanted)
-      refetched.current = false
+      refetched.current = null
+      setChecked(null)
       consume()
-    } else if (!refetched.current) {
-      refetched.current = true
-      void refetch()
-    } else if (!isFetching) {
-      refetched.current = false
+    } else if (refetched.current?.item !== wanted) {
+      const request = { item: wanted }
+      refetched.current = request
+      setChecked(null)
+      void refetch().then(({ isError }) => {
+        if (refetched.current !== request) return
+        // A failed refetch says nothing about the figure: the next board read tries again.
+        if (isError) refetched.current = null
+        else setChecked(wanted)
+      })
+    } else if (checked === wanted) {
+      refetched.current = null
+      setChecked(null)
       consume()
+      setItem(null)
     }
-  }, [wanted, board, isFetching, refetch, consume])
+  }, [wanted, board, checked, refetch, consume, setItem])
 
   useEffect(() => {
     if (!ringed) return
@@ -115,8 +140,38 @@ export function BoardView({
     return () => clearTimeout(timer)
   }, [ringed])
 
+  // The figures above the target grow as their charts compile, after the smooth
+  // scroll has started and been clamped to the shorter page. Realign on each
+  // growth while the ring shows, unless the user scrolls.
+  useEffect(() => {
+    const root = scroller.current
+    if (!ringed || !root || typeof ResizeObserver === "undefined") return
+    const realign = () =>
+      figureElement(root, ringed)?.scrollIntoView({ behavior: "auto", block: "start" })
+    // The first delivery follows observe() without any growth.
+    let started = false
+    const observer = new ResizeObserver(() => {
+      if (started) realign()
+      started = true
+    })
+    for (const child of Array.from(root.children)) observer.observe(child)
+    const stop = () => observer.disconnect()
+    root.addEventListener("wheel", stop, { passive: true })
+    root.addEventListener("touchstart", stop, { passive: true })
+    // A scrollbar drag fires no wheel or touch event.
+    root.addEventListener("pointerdown", stop)
+    root.addEventListener("keydown", stop)
+    return () => {
+      stop()
+      root.removeEventListener("wheel", stop)
+      root.removeEventListener("touchstart", stop)
+      root.removeEventListener("pointerdown", stop)
+      root.removeEventListener("keydown", stop)
+    }
+  }, [ringed])
+
+  if (notFound !== undefined && (missing || (isPending && missingScope === scope))) return notFound
   if (isPending) return <PaneSkeleton />
-  if (!board && notFound !== undefined && isNotFound(error)) return notFound
   if (!board) {
     return (
       <Empty>
@@ -190,7 +245,7 @@ export function BoardView({
   }
 
   return (
-    <div className="h-full overflow-y-auto">
+    <div ref={scroller} className="h-full overflow-y-auto">
       <div className="flex flex-col gap-6 px-3 py-4">
         {board.figures.map((figure) => (
           <BoardFigure
@@ -201,7 +256,15 @@ export function BoardView({
             ringed={ringed === figure.entry_id}
             adjust={editable ? renderAdjust?.(figure, board) : undefined}
             extra={renderExtra && ((payload) => renderExtra(figure, payload))}
-            onRemove={editable ? () => remove.mutate(figure.entry_id) : undefined}
+            onFullscreen={() => setItem(figure.entry_id)}
+            onRemove={
+              editable
+                ? () => {
+                    if (item === figure.entry_id) setItem(null)
+                    remove.mutate(figure.entry_id)
+                  }
+                : undefined
+            }
           />
         ))}
         {kind === "inputs" && board.skipped.length > 0 && (

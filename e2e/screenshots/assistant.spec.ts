@@ -350,11 +350,9 @@ test("thread-parts", async ({ page }) => {
         },
         {
           type: "chart-ref",
-          entry_id: randomUUID(),
           gist: "Congestion rent by country",
           project_id: projectId,
-          scope_id: randomUUID(),
-          scope_kind: "compare",
+          address: { surface: `run:${randomUUID()}`, section: "compare", item: randomUUID() },
           title: "Congestion rent",
         },
         // The turn card as it grows: live, final (an older turn, so no undo), and undone,

@@ -192,12 +192,15 @@ export function ChartPill({
   widthValue,
   onWidth,
   actions,
+  onFullscreen,
   className,
 }: {
   inRow: boolean
   widthValue: WidthClass
   onWidth: (w: WidthClass) => void
   actions: ChartPillActions
+  /** Called when the figure opens full screen. */
+  onFullscreen?: () => void
   className?: string
 }) {
   const [fullscreen, setFullscreen] = useState(false)
@@ -242,7 +245,10 @@ export function ChartPill({
         variant="ghost"
         size="icon-sm"
         shape="pill"
-        onClick={() => setFullscreen(true)}
+        onClick={() => {
+          setFullscreen(true)
+          onFullscreen?.()
+        }}
       >
         <Maximize2 />
       </IconButton>

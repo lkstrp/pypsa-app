@@ -96,7 +96,7 @@ export const RUN_KIND = {
       },
     ]
   },
-  Watch: lazy(() => import("./BoardWatch")),
+  Watch: lazy(() => import("@/features/boards/watch")),
   Icon: Play,
   useName: (desc) => {
     const { data: run } = useRun(desc.runId, { throwOnError: false })

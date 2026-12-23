@@ -46,7 +46,14 @@ const viewOf = (id: string, part: LayoutPart): AgentSessionView => ({
     },
   ],
 })
-const applied = { applied: 1, opened: [], closed: [], activeBefore: [], shownAfter: [] }
+const applied = {
+  applied: 1,
+  opened: [],
+  closed: [],
+  activeBefore: [],
+  shownAfter: [],
+  sections: [],
+}
 const shown = () =>
   useLayoutStore
     .getState()

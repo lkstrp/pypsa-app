@@ -44,18 +44,20 @@ def _compare_section(db: Any, access: Any, run_id: str) -> dict[str, Any]:
     }
 
 
-def _inputs_section(db: Any, access: Any, run_id: str) -> list[dict[str, Any]]:
+def _inputs_section(db: Any, access: Any, run_id: str) -> dict[str, Any]:
     run = project_run(db, access.project, run_id)
     folder = run_folder_of(run)
+    section: dict[str, Any] = {"run_folder": folder, "board": []}
     if folder is None:
-        return []
+        return section
     try:
         figures = boards.board(db, access, "inputs", folder).figures
     except NotFoundError:
-        return []
-    return [
+        return section
+    section["board"] = [
         {"entry_id": f.entry_id, "title": f.title, "origin": f.origin} for f in figures
     ]
+    return section
 
 
 async def get_run_status_impl(
@@ -89,7 +91,7 @@ async def get_run_status_impl(
         return await calls.error_result(deps, e)
     body = view.model_dump(mode="json")
     try:
-        body["board"] = await calls.call(
+        body |= await calls.call(
             deps,
             lambda db, access: _inputs_section(
                 db, access, str(calls.uuid_arg(run_id, "run_id"))
@@ -236,13 +238,12 @@ async def get_run_status(
 ) -> dict[str, Any]:
     """Fetch the status of a dispatched run by its id.
 
-    A failed run lists every failed job's exception and traceback. A live run
-    also lists its running and recent jobs. `board` lists the inputs board of
-    the run's folder as entry_id, title, origin, empty when the run has no
-    folder. `log_lines` (0-200) adds the
-    console tail. `job` (a snakemake job id) adds `job_log`, that job's last
-    200 console lines, empty when it has none. A watched live run allows one
-    read per turn.
+    A failed run lists every failed job's exception and traceback. A live run also
+    lists its running and recent jobs. `run_folder` names the run's folder, null
+    when it has none, and `board` lists that folder's inputs board as entry_id,
+    title, origin. `log_lines` (0-200) adds the console tail. `job` (a snakemake job
+    id) adds `job_log`, that job's last 200 console lines, empty when it has none. A
+    watched live run allows one read per turn.
     """
     return await get_run_status_impl(ctx.deps, run_id, log_lines=log_lines, job=job)
 

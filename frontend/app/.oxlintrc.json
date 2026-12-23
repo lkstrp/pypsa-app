@@ -290,7 +290,10 @@
         "src/App.tsx",
         "src/shell/AppDialogs.tsx",
         "src/workspace/kinds.ts",
-        "src/features/networks/sections.tsx"
+        "src/features/networks/sections.tsx",
+        "src/features/networks/kind.ts",
+        "src/features/inputs/kind.ts",
+        "src/features/runs/kind.ts"
       ],
       "rules": {
         "eslint/no-restricted-imports": "off"

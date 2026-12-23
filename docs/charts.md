@@ -43,7 +43,7 @@ files are drawn from the files in its workdir (see [runs.md](runs.md#input-chart
 
 ## Where charts appear
 
-- **Chat**: the assistant may point at one figure that carries a reply's point.
+- **Chat**: the assistant may point at one figure that carries a reply's point. The card and its copied link both open the tab on that figure, in its section, and ring it. Hovering the card marks the tab.
 - **Boards**: a run's Inputs board and a network's Results tab hold charts as figures.
 - **Reports**: a chart is a block of the report. The pill's Add to report menu appends a chat or
   board chart to one.

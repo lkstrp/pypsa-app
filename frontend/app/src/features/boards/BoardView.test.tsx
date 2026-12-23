@@ -2,9 +2,10 @@
  * `BoardView` over the query harness: figures in board order with their origin lines, the empty
  * state, role gating of Remove and Show, the two mutations on the wire, and the one-shot focus.
  */
-import { act, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { refKey } from "@/workspace/layout/model"
 import { fixture, networkDefinition } from "@/test/fixtures/charts/test-fixtures"
 import type { Board, BoardFigure } from "@/lib/api/types"
 import {
@@ -15,7 +16,8 @@ import {
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
-import { BoardView, boardScopeKey, requestBoardFocus } from "./index"
+import { activeSlice, refOf, reveal, TabProvider, useLayoutStore } from "@/workspace"
+import { BoardView } from "./index"
 
 const mobile = vi.hoisted(() => ({ value: false }))
 vi.mock("@/lib/hooks/use-mobile", () => ({
@@ -36,7 +38,7 @@ vi.mock("echarts", () => ({
 }))
 
 const NET = "results/networks/base.record"
-const SCOPE = boardScopeKey("results", NET)
+const NET_TAB = { kind: "network", path: NET, projectId: "p1" } as const
 const BOARD_PATH = "/api/v1/projects/p1/boards/results"
 
 const figure = (over: Partial<BoardFigure>): BoardFigure => ({
@@ -72,10 +74,25 @@ function setup(role: "editor" | "viewer" = "editor") {
 }
 
 const mount = () =>
-  renderApp(<BoardView projectId="p1" kind="results" scopeId={NET} />, { stub: http })
+  renderApp(
+    <TabProvider groupId="g" desc={NET_TAB}>
+      <BoardView projectId="p1" kind="results" scopeId={NET} />
+    </TabProvider>,
+    { stub: http },
+  )
+/** Show the item the way a chat card does: open the tab at the section and ask for a focus. */
+const ask = (item: string, section = "results") =>
+  act(() => {
+    reveal({ surface: `network:${NET}`, section, item }, "p1")
+  })
+const storedItem = () =>
+  activeSlice(useLayoutStore.getState())?.viewState[refKey(refOf(NET_TAB))]?.fields.item
 
 beforeEach(() => {
   mobile.value = false
+  localStorage.clear()
+  useLayoutStore.setState(useLayoutStore.getInitialState(), true)
+  useLayoutStore.getState().setActiveProject("p1")
   scrollIntoView.mockClear()
   Element.prototype.scrollIntoView = scrollIntoView
 })
@@ -205,10 +222,78 @@ describe("BoardView", () => {
     http.route(BOARD_PATH, board({ figures: [figure({ entry_id: "e1" })] }))
     mount()
     await screen.findByRole("heading", { name: "Capacity" })
-    act(() => requestBoardFocus(SCOPE, "e1"))
+    ask("e1")
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
     const el = document.getElementById("board-e1")!
     expect(el).toHaveAttribute("data-ringed")
+  })
+
+  it("scrolls to its own figure when another board shows the same entry", async () => {
+    setup()
+    http.route(BOARD_PATH, board({ figures: [figure({ entry_id: "e1" })] }))
+    const other = { ...NET_TAB, path: "results/networks/other.record" }
+    renderApp(
+      <>
+        <TabProvider groupId="a" desc={other}>
+          <BoardView projectId="p1" kind="results" scopeId={other.path} />
+        </TabProvider>
+        <TabProvider groupId="b" desc={NET_TAB}>
+          <BoardView projectId="p1" kind="results" scopeId={NET} />
+        </TabProvider>
+      </>,
+      { stub: http },
+    )
+    await waitFor(() => expect(document.querySelectorAll("#board-e1")).toHaveLength(2))
+    ask("e1")
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
+    expect(scrollIntoView.mock.contexts[0]).toBe(document.querySelectorAll("#board-e1")[1])
+  })
+
+  it("realigns the focused entry when the page grows under the smooth scroll", async () => {
+    const callbacks: ((entries: unknown[]) => void)[] = []
+    const disconnected = vi.fn()
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: (entries: unknown[]) => void) {
+          callbacks.push(cb)
+        }
+        observe() {}
+        disconnect() {
+          disconnected()
+        }
+      },
+    )
+    try {
+      setup()
+      http.route(BOARD_PATH, board({ figures: [figure({ entry_id: "e1" })] }))
+      mount()
+      await screen.findByRole("heading", { name: "Capacity" })
+      ask("e1")
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
+      act(() => callbacks.forEach((cb) => cb([])))
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+      act(() => callbacks.forEach((cb) => cb([])))
+      expect(scrollIntoView).toHaveBeenCalledTimes(2)
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: "auto", block: "start" })
+      // A press on the scrollbar hands the scroll back to the user.
+      disconnected.mockClear()
+      fireEvent.pointerDown(document.querySelector(".h-full.overflow-y-auto")!)
+      expect(disconnected).toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("ignores a focus request for another section", async () => {
+    setup()
+    http.route(BOARD_PATH, board({ figures: [figure({ entry_id: "e1" })] }))
+    mount()
+    await screen.findByRole("heading", { name: "Capacity" })
+    ask("e1", "map")
+    await new Promise((r) => setTimeout(r, 50))
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(document.getElementById("board-e1")).not.toHaveAttribute("data-ringed")
   })
 
   it("refetches once when the focused entry is missing, then focuses it", async () => {
@@ -223,7 +308,7 @@ describe("BoardView", () => {
       }),
     )
     const before = apiRequests(http).filter((r) => r.path === BOARD_PATH).length
-    act(() => requestBoardFocus(SCOPE, "e2"))
+    ask("e2")
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
     expect(apiRequests(http).filter((r) => r.path === BOARD_PATH).length).toBe(before + 1)
     expect(document.getElementById("board-e2")).not.toBeNull()
@@ -235,13 +320,102 @@ describe("BoardView", () => {
     mount()
     await screen.findByRole("heading", { name: "Capacity" })
     const before = apiRequests(http).filter((r) => r.path === BOARD_PATH).length
-    act(() => requestBoardFocus(SCOPE, "ghost"))
+    ask("ghost")
     await waitFor(() =>
       expect(apiRequests(http).filter((r) => r.path === BOARD_PATH).length).toBe(before + 1),
     )
     await new Promise((r) => setTimeout(r, 50))
     expect(apiRequests(http).filter((r) => r.path === BOARD_PATH).length).toBe(before + 1)
     expect(scrollIntoView).not.toHaveBeenCalled()
+    await waitFor(() => expect(storedItem()).toBeUndefined())
+  })
+
+  it("keeps the item when the refetch fails, then focuses it on a later read", async () => {
+    setup()
+    http.route(BOARD_PATH, board({ figures: [figure({ entry_id: "e1" })] }))
+    const { client } = mount()
+    await screen.findByRole("heading", { name: "Capacity" })
+    http.route(BOARD_PATH, { detail: "boom" }, 500)
+    const before = apiRequests(http).filter((r) => r.path === BOARD_PATH).length
+    ask("e2")
+    await waitFor(() =>
+      expect(apiRequests(http).filter((r) => r.path === BOARD_PATH).length).toBeGreaterThan(before),
+    )
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(storedItem()).toBe("e2")
+    http.route(BOARD_PATH, board({ figures: [figure({ entry_id: "e2", title: "New one" })] }))
+    act(() => void client.refetchQueries())
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
+  })
+
+  it("clears two missing entries asked within one refetch, then still serves a new figure", async () => {
+    setup()
+    http.route(BOARD_PATH, board({ figures: [figure({ entry_id: "e1" })] }))
+    mount()
+    await screen.findByRole("heading", { name: "Capacity" })
+    const count = () => apiRequests(http).filter((r) => r.path === BOARD_PATH).length
+    const before = count()
+    ask("ghost1")
+    ask("ghost2")
+    await waitFor(() => expect(count()).toBeGreaterThan(before))
+    await waitFor(() => expect(storedItem()).toBeUndefined())
+    await new Promise((r) => setTimeout(r, 50))
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    http.route(
+      BOARD_PATH,
+      board({
+        figures: [figure({ entry_id: "e1" }), figure({ entry_id: "e2", title: "New one" })],
+      }),
+    )
+    const mid = count()
+    ask("e2")
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
+    expect(count()).toBeGreaterThan(mid)
+    expect(document.getElementById("board-e2")).not.toBeNull()
+  })
+
+  it("lets a superseded refetch not answer for an item asked again", async () => {
+    setup()
+    http.route(BOARD_PATH, board({ figures: [figure({ entry_id: "e1" })] }))
+    mount()
+    await screen.findByRole("heading", { name: "Capacity" })
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    http.route(BOARD_PATH, async () => {
+      await gate
+      return board({
+        figures: [figure({ entry_id: "e1" }), figure({ entry_id: "e2", title: "New one" })],
+      })
+    })
+    ask("e2")
+    ask("ghost")
+    ask("e2")
+    await new Promise((r) => setTimeout(r, 50))
+    open()
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
+    expect(document.getElementById("board-e2")).toHaveAttribute("data-ringed")
+  })
+
+  it("sets the item when a figure opens full screen", async () => {
+    setup()
+    http.route(BOARD_PATH, board({ figures: [figure({ entry_id: "e1" })] }))
+    useLayoutStore.getState().open(NET_TAB)
+    mount()
+    await screen.findByRole("heading", { name: "Capacity" })
+    await userEvent.click(screen.getByRole("button", { name: "Fullscreen" }))
+    expect(storedItem()).toBe("e1")
+  })
+
+  it("clears the item when its figure is removed", async () => {
+    setup()
+    http.route(BOARD_PATH, board({ figures: [figure({ entry_id: "e1" })] }))
+    http.route(`${BOARD_PATH}/entries/e1`, board({ figures: [] }))
+    useLayoutStore.getState().open(NET_TAB, { fields: { item: "e1" } })
+    mount()
+    await screen.findByRole("heading", { name: "Capacity" })
+    await userEvent.click(await screen.findByRole("button", { name: /^(delete|remove)/i }))
+    await waitFor(() => expect(storedItem()).toBeUndefined())
   })
 })
 
@@ -324,6 +498,28 @@ describe("BoardView on an inputs board", () => {
     mountInputs()
     await screen.findByRole("heading", { name: "Lines" })
     expect(apiRequests(http).some((r) => r.path.endsWith("/networks"))).toBe(false)
+  })
+
+  it("keeps the not-found state while a poll is in flight", async () => {
+    setup()
+    http.route(INPUTS_BOARD_PATH, { detail: "not found" }, 404)
+    const { client } = renderApp(
+      <BoardView projectId="p1" kind="inputs" scopeId={FOLDER} notFound={<p>No files yet</p>} />,
+      { stub: http },
+    )
+    await screen.findByText("No files yet")
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    http.route(INPUTS_BOARD_PATH, async () => {
+      await gate
+      return inputsBoard({ figures: [figure({ title: "Lines" })] })
+    })
+    act(() => void client.refetchQueries())
+    await waitFor(() => expect(client.isFetching()).toBeGreaterThan(0))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(screen.getByText("No files yet")).toBeInTheDocument()
+    open()
+    expect(await screen.findByRole("heading", { name: "Lines" })).toBeInTheDocument()
   })
 
   it("shows progress for a figure whose file a run holds live", async () => {

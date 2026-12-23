@@ -9,7 +9,14 @@
  * Kind cycle rule: `kinds.ts` imports each `features/<kind>/kind.ts` deep; a
  * `kind.ts` imports `@/workspace` as types only and lazy-loads its renderers.
  */
-export { KINDS, kindOf, type SingleDescriptor, type TabDescriptor, type TabKindId } from "./kinds"
+export {
+  KINDS,
+  kindOf,
+  type DescriptorOf,
+  type SingleDescriptor,
+  type TabDescriptor,
+  type TabKindId,
+} from "./kinds"
 export { renderers } from "./registry"
 
 export type {
@@ -23,8 +30,11 @@ export type {
   TabKind,
 } from "./types"
 export { tabHref, tabKey } from "./codec"
+export { useItemFocus } from "./focus"
+export { highlightTab } from "./highlight"
+export { addressTab, reveal } from "./reveal"
 export { finishRename, useRenameStore, type Renaming } from "./rename"
-export { markUnseen, observe, show, unseenLabels, useUnseen, useUnseenMap } from "./attention"
+export { observe, show, unseenLabels, useUnseen, useUnseenMap } from "./attention"
 export { openReportIds, viewContext } from "./view-context"
 export { layoutCallbacks, turnLedger, watchSession } from "./assistant-layout/controller"
 export { revertTurn } from "./layout/assistant"

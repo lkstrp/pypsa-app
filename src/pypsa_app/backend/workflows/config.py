@@ -22,6 +22,27 @@ if TYPE_CHECKING:
 MISSING: object = object()
 
 
+class _ConfigLoader(yaml.SafeLoader):
+    """`SafeLoader` that stays fast on nested merge keys."""
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        """Inline the merge keys, keeping the last pair of each key as the parsed dict does.
+
+        PyYAML keeps every duplicate, so its list doubles at each nested merge.
+        """
+        super().flatten_mapping(node)
+        pairs: dict[Any, tuple[yaml.Node, yaml.Node]] = {}
+        for key, value in node.value:
+            scalar = isinstance(key, yaml.ScalarNode)
+            pairs[(key.tag, key.value) if scalar else id(key)] = (key, value)
+        node.value = list(pairs.values())
+
+
+def load_yaml(text: str) -> Any:
+    """Parse YAML text as `yaml.safe_load` does, also when its merge keys nest."""
+    return yaml.load(text, Loader=_ConfigLoader)  # noqa: S506 - a SafeLoader subclass
+
+
 def deep_merge(base: Mapping[str, Any], overlay: Mapping[str, Any]) -> dict[str, Any]:
     """Merge `overlay` over `base` the way snakemake's `update_config` does.
 
@@ -57,6 +78,31 @@ def deep_get(cfg: Any, dotted: str) -> Any:
             return MISSING
         node = node[key]
     return node
+
+
+def layered_get(layers: Sequence[Mapping[str, Any]], dotted: str) -> Any:
+    """Return `deep_get` of the merged `layers`, lowest first, without merging them.
+
+    `deep_merge` takes exponential time on nested YAML aliases. A mapping at the
+    path is the top layer's own, not merged with those below it.
+    """
+    nodes: list[Any] = list(layers)
+    for part in dotted.split("."):
+        found: list[Any] = []
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            key = _dict_key(node, part)
+            if key not in node:
+                continue
+            # Only a mapping over a mapping keeps what lies below it.
+            if not (found and isinstance(found[-1], dict) and isinstance(node[key], dict)):
+                found.clear()
+            found.append(node[key])
+        if not found:
+            return MISSING
+        nodes = found
+    return nodes[-1]
 
 
 def _set_key(node: dict[Any, Any], like: Any, part: str) -> Any:
@@ -127,6 +173,15 @@ def base_config(workdir: Path, layout: ConfigLayout) -> dict[str, Any]:
     Layered as snakemake does: first present default, then first present installed config.
     Cached until a file's mtime or size changes, so the result is shared: read it only.
     """
+    return _layered(workdir, _stamps(workdir, layout))
+
+
+def base_layers(workdir: Path, layout: ConfigLayout) -> tuple[dict[str, Any], ...]:
+    """Return the configs `base_config` merges, lowest first, cached and shared like it."""
+    return _loaded(workdir, _stamps(workdir, layout))
+
+
+def _stamps(workdir: Path, layout: ConfigLayout) -> tuple[tuple[str, int, int], ...]:
     stamps = []
     for rel in (
         first_present(workdir, layout.defaults),
@@ -135,7 +190,16 @@ def base_config(workdir: Path, layout: ConfigLayout) -> dict[str, Any]:
         if rel is not None:
             stat = (workdir / rel).stat()
             stamps.append((rel, stat.st_mtime_ns, stat.st_size))
-    return _layered(workdir, tuple(stamps))
+    return tuple(stamps)
+
+
+@functools.lru_cache(maxsize=64)
+def _loaded(
+    workdir: Path, stamps: tuple[tuple[str, int, int], ...]
+) -> tuple[dict[str, Any], ...]:
+    return tuple(
+        _mapping(load_yaml((workdir / rel).read_text())) for rel, _, _ in stamps
+    )
 
 
 @functools.lru_cache(maxsize=64)
@@ -143,8 +207,8 @@ def _layered(
     workdir: Path, stamps: tuple[tuple[str, int, int], ...]
 ) -> dict[str, Any]:
     cfg: dict[str, Any] = {}
-    for rel, _, _ in stamps:
-        cfg = deep_merge(cfg, _mapping(yaml.safe_load((workdir / rel).read_text())))
+    for layer in _loaded(workdir, stamps):
+        cfg = deep_merge(cfg, layer)
     return cfg
 
 
@@ -152,7 +216,7 @@ def effective_config(
     workdir: Path, overlay_text: str, layout: ConfigLayout
 ) -> dict[str, Any]:
     """Return the config a workflow run in `workdir` will actually see: `base_config`, then the overlay."""
-    return deep_merge(base_config(workdir, layout), yaml.safe_load(overlay_text) or {})
+    return deep_merge(base_config(workdir, layout), load_yaml(overlay_text) or {})
 
 
 def _mapping(doc: Any) -> dict[str, Any]:

@@ -5,25 +5,24 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from pypsa_app.backend.schemas.catalogue import CatalogueEntry
-from pypsa_app.backend.services.charts.recipes.types import Recipe, RunFolderSubject
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from knowledge import BoardSlot, InputFile, Knowledge
+    from knowledge import BoardSlot, InputFile
     from pypsa_app.backend.schemas.catalogue import SkipReason
     from pypsa_app.backend.schemas.charts import ChartDefinition
+    from pypsa_app.backend.services.charts.recipes.types import RunFolderSubject
 
 __all__ = [
     "FilledFile",
+    "FolderOutcomes",
     "filled_files",
-    "holds_inputs",
     "input_paths",
     "run_folder_outcomes",
-    "run_folder_recipes",
 ]
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
@@ -113,14 +112,13 @@ def _resolve(
 
 
 def _definition(
-    folders: _Folders, file: InputFile, slot: BoardSlot, run: str
+    folders: _Folders, file: InputFile, found: _Resolved
 ) -> ChartDefinition | SkipReason:
     # Deferred: the source registry reaches the chart profile, which imports us.
     from pypsa_app.backend.services.charts.definition import (  # noqa: PLC0415
         parse_definition,
     )
 
-    found = _resolve(folders, file, slot, run)
     paths = [_fill(p, found.values) for p in input_paths(file)]
     if any(_PLACEHOLDER.search(p) or not folders.has(p) for p in paths):
         return "NO_FILE"
@@ -136,52 +134,34 @@ def _definition(
     return parse_definition(raw)
 
 
-def run_folder_recipes(knowledge: Knowledge) -> list[Recipe]:
-    """Return one recipe per board slot of the model's input rows, in card order."""
+class FolderOutcomes(NamedTuple):
+    """Every slot over a run folder, drawn or skipped."""
 
-    def make(file: InputFile, slot: BoardSlot) -> Recipe:
-        def build(subject: RunFolderSubject) -> ChartDefinition | SkipReason:
-            return _definition(_Folders(subject.list_files), file, slot, subject.folder)
-
-        return Recipe(
-            slug=slot.slug,
-            title=slot.title,
-            role=slot.shows or file.shows,
-            subject="run-folder",
-            build=build,
-        )
-
-    return [make(file, slot) for file in knowledge.input_files() for slot in file.board]
+    entries: list[CatalogueEntry]
+    # Whether the project holds any row's own file for the folder.
+    present: bool
 
 
-def run_folder_outcomes(subject: RunFolderSubject) -> list[CatalogueEntry]:
-    """Every slot over the folder, drawn or skipped."""
+def run_folder_outcomes(subject: RunFolderSubject) -> FolderOutcomes:
+    """Resolve every slot over the folder, listing each directory once."""
     folders = _Folders(subject.list_files)
     entries = []
+    present = False
     for file in subject.knowledge.input_files():
         for slot in file.board:
-            values = _resolve(folders, file, slot, subject.folder).values
-            built = _definition(folders, file, slot, subject.folder)
+            found = _resolve(folders, file, slot, subject.folder)
+            present = present or found.present
+            built = _definition(folders, file, found)
             entries.append(
                 CatalogueEntry(
                     slug=slot.slug,
-                    title=_fill(slot.title, values),
-                    role=_fill(slot.shows or file.shows, values),
+                    title=_fill(slot.title, found.values),
+                    role=_fill(slot.shows or file.shows, found.values),
                     definition=None if isinstance(built, str) else built,
                     skipped=built if isinstance(built, str) else None,
                 )
             )
-    return entries
-
-
-def holds_inputs(subject: RunFolderSubject) -> bool:
-    """Whether the project holds any row's own file for the folder."""
-    folders = _Folders(subject.list_files)
-    return any(
-        _resolve(folders, file, slot, subject.folder).present
-        for file in subject.knowledge.input_files()
-        for slot in file.board
-    )
+    return FolderOutcomes(entries, present)
 
 
 @dataclass(frozen=True)
@@ -189,6 +169,8 @@ class FilledFile:
     """One input file of a run folder, every placeholder filled."""
 
     path: str
+    source: str
+    form: str | None
     shows: str
     question: str
     query: dict[str, Any]
@@ -224,6 +206,8 @@ def filled_files(subject: RunFolderSubject) -> list[FilledFile]:
             out.append(
                 FilledFile(
                     path=_fill(file.path, values),
+                    source=file.source,
+                    form=file.form,
                     shows=_fill(file.shows, values),
                     question=_fill(file.question, values),
                     query=_fill_all(file.query, values),

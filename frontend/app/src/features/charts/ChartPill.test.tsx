@@ -153,6 +153,21 @@ describe("ChartPill", () => {
     expect(getDataURL).not.toHaveBeenCalled()
   })
 
+  it("tells onFullscreen when it opens full screen", async () => {
+    const onFullscreen = vi.fn()
+    render(
+      <ChartPill
+        inRow={false}
+        widthValue="full"
+        onWidth={vi.fn()}
+        actions={actions()}
+        onFullscreen={onFullscreen}
+      />,
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Fullscreen" }))
+    expect(onFullscreen).toHaveBeenCalledTimes(1)
+  })
+
   it("opens a fullscreen dialog that compiles the payload into its own EChart", async () => {
     render(
       <ChartPill

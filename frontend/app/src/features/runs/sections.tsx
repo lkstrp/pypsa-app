@@ -11,6 +11,7 @@ import { AddToReportMenu, requestChatMessage } from "@/features/assistant"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { BoardView } from "@/features/boards"
 import { AdjustPrompt } from "@/features/charts"
+import { InputsBoard } from "@/features/inputs"
 import { withCaption } from "@/lib/directive"
 import { useScratch, useTabEntry, useTabField } from "@/workspace"
 import { ConfigTab } from "./detail/ConfigTab"
@@ -88,46 +89,6 @@ function useInvalidateBoardsOnTerminal(run: RunResponse) {
   return terminal
 }
 
-function RunBoard({
-  run,
-  kind,
-  boardLabel,
-  refetchInterval,
-}: {
-  run: RunResponse
-  kind: "compare"
-  boardLabel: string
-  refetchInterval?: number | false
-}) {
-  return (
-    <BoardView
-      projectId={run.project_id}
-      kind={kind}
-      scopeId={run.id}
-      refetchInterval={refetchInterval}
-      renderAdjust={(figure, board) => (
-        <AdjustPrompt
-          title={figure.title}
-          target={{
-            surface: "board",
-            board: board.scope_kind,
-            scopeId: board.scope_id,
-            boardName: `${board.name}${boardLabel}, run ${run.id}`,
-            entryId: figure.entry_id,
-          }}
-          onSend={(message) => requestChatMessage(run.project_id, message)}
-        />
-      )}
-      renderExtra={(figure, payload) => (
-        <AddToReportMenu
-          projectId={run.project_id}
-          block={withCaption(payload.directive, figure.gist)}
-        />
-      )}
-    />
-  )
-}
-
 const NO_FOLDER = "This run has no run folder of its own."
 // The board answers 404 for a folder that holds no input file and no network yet.
 const NO_INPUTS_YET = "The run has written no input files yet."
@@ -147,12 +108,22 @@ export function InputsSection({ entity: run }: { entity: RunResponse }) {
   const terminal = useInvalidateBoardsOnTerminal(run)
   if (!run.run_folder) return <NoInputs reason={NO_FOLDER} />
   return (
-    <BoardView
+    <InputsBoard
       projectId={run.project_id}
-      kind="inputs"
-      scopeId={run.run_folder}
+      folder={run.run_folder}
       refetchInterval={terminal ? false : BOARD_POLL_MS}
       notFound={<NoInputs reason={NO_INPUTS_YET} />}
+    />
+  )
+}
+
+export function CompareSection({ entity: run }: { entity: RunResponse }) {
+  useInvalidateBoardsOnTerminal(run)
+  return (
+    <BoardView
+      projectId={run.project_id}
+      kind="compare"
+      scopeId={run.id}
       renderAdjust={(figure, board) => (
         <AdjustPrompt
           title={figure.title}
@@ -160,7 +131,7 @@ export function InputsSection({ entity: run }: { entity: RunResponse }) {
             surface: "board",
             board: board.scope_kind,
             scopeId: board.scope_id,
-            boardName: `Inputs of ${board.name}`,
+            boardName: `${board.name} Compare, run ${run.id}`,
             entryId: figure.entry_id,
           }}
           onSend={(message) => requestChatMessage(run.project_id, message)}
@@ -174,9 +145,4 @@ export function InputsSection({ entity: run }: { entity: RunResponse }) {
       )}
     />
   )
-}
-
-export function CompareSection({ entity: run }: { entity: RunResponse }) {
-  useInvalidateBoardsOnTerminal(run)
-  return <RunBoard run={run} kind="compare" boardLabel=" Compare" />
 }

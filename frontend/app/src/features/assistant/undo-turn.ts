@@ -29,8 +29,14 @@ async function undoOnce(qc: QueryClient, turn: TurnRef): Promise<void> {
     if (!projectId || !slice) return
     const ledger = turnLedger(turn.sessionId, turn.messageId)
     const store = useLayoutStore.getState()
-    if (ledger) store.demoteAssistantTurn(projectId, turn.messageId, (l) => revertTurn(l, ledger))
-    else store.revertAssistantTurn(projectId, turn.messageId, slice.history.present)
+    if (ledger)
+      store.demoteAssistantTurn(
+        projectId,
+        turn.messageId,
+        (l) => revertTurn(l, ledger),
+        ledger.sections,
+      )
+    else store.revertAssistantTurn(projectId, turn.messageId, slice.history.present, [])
   }
   try {
     await undoAgentTurn(turn.sessionId, turn.messageId)
@@ -75,7 +81,9 @@ async function undoOnce(qc: QueryClient, turn: TurnRef): Promise<void> {
     const next = ledger ? revertTurn(slice.history.present, ledger) : slice.history.present
     const store = useLayoutStore.getState()
     const apply = () =>
-      useLayoutStore.getState().revertAssistantTurn(projectId, turn.messageId, next)
+      useLayoutStore
+        .getState()
+        .revertAssistantTurn(projectId, turn.messageId, next, ledger?.sections ?? [])
     // The dirty-tab guard reads the active project, so it only applies while the turn's project is it.
     if (store.activeProjectId !== projectId) apply()
     // The server has undone the turn, so its mark goes even if the discard dialog is cancelled.

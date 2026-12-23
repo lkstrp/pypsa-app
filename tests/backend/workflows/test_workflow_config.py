@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import functools
 from typing import TYPE_CHECKING, Any
 
 import pytest
+import yaml
 
 from pypsa_app.backend.workflows.config import (
     MISSING,
@@ -12,6 +14,8 @@ from pypsa_app.backend.workflows.config import (
     deep_merge,
     deep_set,
     first_present,
+    layered_get,
+    load_yaml,
 )
 
 if TYPE_CHECKING:
@@ -140,3 +144,35 @@ def test_deep_set_keeps_a_digit_key_a_string_without_int_keys_beside_it() -> Non
     deep_set(cfg, "run.name.2030", "x", like={"run": {"name": "base"}})
 
     assert cfg == {"run": {"name": {"2030": "x"}}}
+
+
+@pytest.mark.parametrize(
+    "layers",
+    [
+        ({"a": {"b": 1, "c": 2}}, {"a": {"b": 3}}),
+        ({"a": {"b": 1}}, {"a": 5}),
+        ({"a": {"b": 1}}, {"a": 5}, {"a": {"c": 2}}),
+        ({"a": 5}, {"a": {"b": 1}}),
+        ({"a": {"b": 1}}, {"a": {"b": None}}),
+        ({}, {"b": 1}),
+    ],
+)
+def test_layered_get_reads_what_the_merge_holds(layers: tuple[dict, ...]) -> None:
+    merged = functools.reduce(deep_merge, layers, {})
+
+    for path in ("a.b", "a.c", "b"):
+        assert layered_get(layers, path) == deep_get(merged, path)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a: &a {x: 1, y: 2}\nb: {<<: *a, y: 3}\n",
+        "a: &a {x: 1}\nb: &b {x: 2, z: 3}\nc: {<<: [*a, *b], w: 4}\n",
+        "a: &a {1: x, '1': y}\nb: {<<: *a, 1: z}\n",
+        "a: 1\na: 2\n",
+    ],
+    ids=["override", "first-merge-wins", "int-and-string-keys", "duplicate-key"],
+)
+def test_load_yaml_reads_what_safe_load_reads(text: str) -> None:
+    assert load_yaml(text) == yaml.safe_load(text)

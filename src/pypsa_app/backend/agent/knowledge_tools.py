@@ -743,13 +743,14 @@ async def get_input_figures(
 
     Read it before placing input figures on a run folder's Inputs board. Each
     row names a project-relative `path` already filled for the folder, what it
-    `shows`, the `question` it answers and the `query` that draws it. A row with
-    no file in the folder has `present` false; `describe_file` still confirms
-    the names a file carries.
+    `shows`, the `question` it answers and the chart `source`, `form` and `query`
+    that draw it, `form` null for the source's default. A row with no file in the
+    folder has `present` false; `describe_file` still confirms the names a file
+    carries.
 
     Args:
-        run: The run folder, as `run_folder` names it on a network, for example
-            `alpha-base`.
+        run: The run folder, as `run_folder` names it on a network or a run,
+            for example `alpha-base`.
     """
     knowledge = _need_model(ctx.deps, "input figures")
     folder = PurePosixPath(run)

@@ -9,8 +9,12 @@
  *
  * The second journey streams a reply in two steps, the layout part while it is still running and
  * the settle after, then undoes the turn from its card and a following turn with Cmd+Z.
+ *
+ * The third journey shows a figure of a solved network open on Map, which switches the tab to
+ * Results and rings the figure, and undo returns it to Map.
  */
 import { randomUUID } from "node:crypto"
+import path from "node:path"
 import { expect, test, type Page } from "@playwright/test"
 
 import { importFixtureNetwork } from "../helpers/api"
@@ -291,4 +295,83 @@ test("a report opens mid-reply, undo from the card and Cmd+Z take turns back", a
   await expect(reportPill).toHaveCount(0)
   await expect(networkPill).toHaveCount(0)
   expect(undone).toHaveLength(2)
+})
+
+const SOLVED = path.join(__dirname, "..", "fixtures", "network-solved.nc")
+
+test("showing a figure opens its section and rings it, undo returns to Map", async ({
+  page,
+  request,
+}) => {
+  const suffix = randomUUID().slice(0, 8)
+  const project = await request.post("/api/v1/projects/", { data: { name: `e2e-show-${suffix}` } })
+  expect(project.status(), await project.text()).toBe(201)
+  const { id: projectId } = (await project.json()) as { id: string }
+
+  const { path: recordPath } = await importFixtureNetwork(
+    request,
+    projectId,
+    `e2e-solved-${suffix}`,
+    SOLVED,
+  )
+
+  const boardResponse = await request.get(`/api/v1/projects/${projectId}/boards/results`, {
+    params: { scope_id: recordPath },
+  })
+  expect(boardResponse.status(), await boardResponse.text()).toBe(200)
+  const { figures } = (await boardResponse.json()) as { figures: { entry_id: string }[] }
+  expect(figures.length, "the solved network's board has a figure").toBeGreaterThan(0)
+  const entryId = figures[0].entry_id
+
+  const release = await stubAssistantReply(page, {
+    projectId,
+    name: "Show figure session",
+    prompt: "Show the energy flows",
+    parts: [
+      {
+        type: "layout",
+        layout: { type: "pane", active: 0, tabs: [{ kind: "network", id: recordPath }] },
+        adds: [
+          {
+            surface: { kind: "network", id: recordPath },
+            slot: "main",
+            anchor: null,
+            section: "results",
+            item: entryId,
+          },
+        ],
+        lines: ["Showed the figure on Results"],
+      },
+    ],
+  })
+  const undone: string[] = []
+  await stubUndo(page, undone)
+
+  await page.goto(`/projects/${projectId}/networks/${recordPath}?section=map`)
+  const pill = page.locator('[data-pill^="network:"]')
+  await expect(pill).toHaveAttribute("aria-selected", "true")
+  await expect(page.getByRole("tab", { name: "Map", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
+  release()
+
+  await expect(page.getByText("Showed the figure on Results")).toBeVisible()
+  await expect(page.getByRole("tab", { name: "Results", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
+  const figure = page.locator(`#board-${entryId}`)
+  await expect(figure).toHaveAttribute("data-ringed", /.*/, { timeout: 60_000 })
+  // The smooth scroll ends with the figure at the top of the pane, below the tab strip.
+  await expect.poll(async () => (await figure.boundingBox())?.y ?? Infinity).toBeLessThan(250)
+
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect.poll(() => undone.length).toBe(1)
+  await expect(page.getByRole("tab", { name: "Map", exact: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
+  await expect(pill).toHaveCount(1)
 })

@@ -545,6 +545,9 @@ READS: dict[str, Call] = {
     "stage.resolve_surface": lambda s, a: stage.resolve_surface(
         s.db, a, f"report:{s.report.slug}"
     ),
+    "stage.resolve_shown": lambda s, a: stage.resolve_shown(
+        s.db, a, f"report:{s.report.slug}"
+    ),
 }
 
 # ``access.policy`` is the gate itself (``require``, ``satisfies``, ``resolved_role``),

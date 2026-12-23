@@ -29,6 +29,7 @@ def test_each_note_lands_in_the_record() -> None:
 
     assert changes.to_record() == {
         "opened": [{"kind": "report", "id": str(RID), "slot": "side"}],
+        "switched": [],
         "runs": [str(RUN)],
         "reports_created": [str(RID)],
         "reports_edited": {},
@@ -110,3 +111,19 @@ def test_paths_and_an_untracked_window_land_in_the_record_once() -> None:
     assert changes.to_record()["paths"] == ["a.yaml", "b.yaml"]
     # The card lists files from the diff, not from the paths.
     assert changes.is_empty()
+
+
+def test_a_section_only_turn_is_a_recorded_change_with_a_card() -> None:
+    changes = TurnChanges()
+
+    changes.note_switched({"run:abc"})
+
+    assert changes.take_dirty()
+    assert not changes.is_empty()
+    again = TurnChanges.from_record(changes.to_record())
+    assert again.switched == ["run:abc"]
+    card = again.card(None, [], None, None, live=False)  # type: ignore[arg-type]
+    assert card is not None
+    assert card.switched == 1
+    changes.note_switched(["run:abc"])
+    assert not changes.take_dirty()

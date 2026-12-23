@@ -517,7 +517,7 @@ describe("applyAssistant", () => {
     s().open(A)
     s().applyAssistant(P, groupsLayout([A], [B]), T1)
     s().applyAssistant(P, groupsLayout([A], [B], [C]), T2)
-    s().revertAssistantTurn(P, "m2", groupsLayout([A], [B]))
+    s().revertAssistantTurn(P, "m2", groupsLayout([A], [B]), [])
     expect(groups()).toHaveLength(2)
     expect(H.topTurn(slice().history)).toEqual(T1)
     expect(canRedo(s())).toBe(false)
@@ -527,7 +527,7 @@ describe("applyAssistant", () => {
     s().open(A)
     s().applyAssistant(P, groupsLayout([A, B]), T1)
     s().open(C)
-    s().revertAssistantTurn(P, "m1", groupsLayout([A, C]))
+    s().revertAssistantTurn(P, "m1", groupsLayout([A, C]), [])
     const keys = () => groups().flatMap((g) => g.tabs.map((t) => refKey(t.ref)))
     s().undo()
     expect(keys()).toEqual([refKey(refOf(A))])
@@ -556,9 +556,24 @@ describe("a turn's later step and its revert", () => {
     s().applyAssistant(P, groupsLayout([A, B]), T1)
     s().open(C)
     // The revert reopens D, which the turn closed.
-    s().revertAssistantTurn(P, "m1", groupsLayout([A, C, net("d")]))
+    s().revertAssistantTurn(P, "m1", groupsLayout([A, C, net("d")]), [])
     s().undo()
     expect(all()).toEqual([A, net("d")].map((d) => refKey(refOf(d))))
+  })
+
+  it("undo and redo of a demoted turn switch its section back and forth", () => {
+    const section = () => slice().viewState[refKey(refOf(A))].fields.section
+    s().open(A, { fields: { section: "map" } })
+    s().markTurn(P, T1)
+    s().demoteAssistantTurn(P, "m1", (l) => l, [
+      { ref: refOf(A), before: {}, after: { section: "map" } },
+    ])
+    for (let i = 0; i < 2; i++) {
+      s().undo()
+      expect(section()).toBeUndefined()
+      s().redo()
+      expect(section()).toBe("map")
+    }
   })
 })
 
@@ -902,5 +917,38 @@ describe("canUndo and canRedo", () => {
     expect(canRedo(useLayoutStore.getState())).toBe(false)
     s().undo()
     expect(canRedo(useLayoutStore.getState())).toBe(true)
+  })
+})
+
+describe("item field", () => {
+  it("clears the item when the section changes without naming one", () => {
+    s().open(A, { fields: { section: "results", item: "f1" } })
+    s().setFields(refOf(A), { section: "map" })
+    expect(slice().viewState[refKey(refOf(A))].fields).toEqual({
+      section: "map",
+    })
+  })
+
+  it("keeps the item when the same section is written again", () => {
+    s().open(A, { fields: { section: "tables", item: "f1" } })
+    s().setFields(refOf(A), { section: "tables" })
+    expect(slice().viewState[refKey(refOf(A))].fields).toEqual({
+      section: "tables",
+      item: "f1",
+    })
+  })
+
+  it("keeps an item named together with the new section", () => {
+    s().open(A, { fields: { section: "tables", item: "f1" } })
+    s().setFields(refOf(A), { section: "map", item: "f2" })
+    expect(slice().viewState[refKey(refOf(A))].fields).toMatchObject({
+      section: "map",
+      item: "f2",
+    })
+  })
+
+  it("drops a malformed item", () => {
+    s().open(A, { fields: { item: "a b" } })
+    expect(slice().viewState[refKey(refOf(A))]?.fields.item).toBeUndefined()
   })
 })

@@ -5,6 +5,8 @@ import { Item } from "@/components/ui/item"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
 import { TabsTrigger } from "@/components/ui/tabs"
+import { tabKey } from "../codec"
+import { useHighlight } from "../highlight"
 import { kindOf, type TabDescriptor } from "../kinds"
 import { refKey, type Tab } from "../layout/model"
 import { useLayoutStore } from "../layout/store"
@@ -68,12 +70,20 @@ export function TabListPill({
   onClose: (index: number) => void
 }) {
   const [open, setOpen] = useState(false)
+  const hiddenKeys = hidden.flatMap((i) => (surfaces[i].desc ? [tabKey(surfaces[i].desc)] : []))
+  const marked = useHighlight((s) => s.key !== null && hiddenKeys.includes(s.key))
   const assistant = tabs.filter((t) => t.byAssistant && !t.pinned).length
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         render={
-          <TabsTrigger value={MORE_VALUE} data-chip="" data-more="" className="shrink-0 gap-0.5" />
+          <TabsTrigger
+            value={MORE_VALUE}
+            data-chip=""
+            data-more=""
+            data-highlighted={marked || undefined}
+            className="shrink-0 gap-0.5"
+          />
         }
       >
         {hidden.length} more

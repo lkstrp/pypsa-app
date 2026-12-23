@@ -108,6 +108,12 @@ export function show(tabKey: string, sectionId: string): () => void {
   }
 }
 
+/** The section of a tab that is on screen, undefined when none is. */
+export function shownSection(tabKey: string): string | undefined {
+  const sections = useAttention.getState().visible[tabKey] ?? {}
+  return Object.keys(sections).find((id) => sections[id] > 0)
+}
+
 /** Drop flags and baselines of tab keys no longer open. */
 export function retain(openKeys: Iterable<string>) {
   const open = new Set(openKeys)

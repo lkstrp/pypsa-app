@@ -64,15 +64,20 @@ function capTabs(groups: M.Group[], limit: number): M.Group[] {
   })
 }
 
+/** The section and item a surface reports, read per surface. */
+export type ViewReader = (ref: M.SurfaceRef) => { section?: string; item?: string }
+
 /**
  * The layout as the wire's stage tree: a pane, or a horizontal split of one pane per group.
  * `focused` is the 1-based position of `focusGroupId`. Tabs that do not resolve are left
  * out, along with the groups that empties. Past 50 tabs the stage is cut, see `capTabs`.
+ * `view` supplies the section and item: every tab carries its section, a group's shown tab its item.
  */
 export function toWireStage(
   layout: M.Layout,
   projectId: string,
   focusGroupId: string | undefined,
+  view: ViewReader,
 ): { stage: StageNode | null; focused: number | null } {
   const shown = layout.groups
     .map((g) => ({
@@ -88,11 +93,16 @@ export function toWireStage(
   const toPane = (g: M.Group): StagePane => ({
     type: "pane",
     active: g.active,
-    tabs: g.tabs.map((t) => ({
-      ...toWireSurface(t.ref, projectId)!,
-      pinned: t.pinned,
-      by_assistant: t.byAssistant,
-    })),
+    tabs: g.tabs.map((t, i) => {
+      const { section, item } = view(t.ref)
+      return {
+        ...toWireSurface(t.ref, projectId)!,
+        pinned: t.pinned,
+        by_assistant: t.byAssistant,
+        ...(section !== undefined && { section }),
+        ...(item !== undefined && i === g.active && { item }),
+      }
+    }),
   })
   const stage: StageNode =
     capped.length === 1

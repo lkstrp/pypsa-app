@@ -132,6 +132,7 @@ export function ChangeCard({
   const empty =
     part.files.length === 0 &&
     part.opened.length === 0 &&
+    part.switched === 0 &&
     part.runs.length === 0 &&
     part.reports.length === 0 &&
     part.study_steps.length === 0
@@ -178,6 +179,11 @@ export function ChangeCard({
             Opened {o.count} {o.count === 1 ? "tab" : "tabs"} in {o.slot}
           </div>
         ))}
+        {part.switched > 0 && (
+          <div className={ROW}>
+            Switched {part.switched} {part.switched === 1 ? "section" : "sections"}
+          </div>
+        )}
         {part.runs.map((r) => (
           <RunRow
             key={r.run_id}

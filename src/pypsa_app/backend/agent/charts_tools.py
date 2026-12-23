@@ -336,8 +336,8 @@ async def place_charts(
     run's Compare board.
 
     Give exactly one target. `network` is the record path from list_networks.
-    `inputs` is a run folder, as list_networks names it under `run_folder`:
-    its Inputs board fills itself with the model's input figures over the
+    `inputs` is a run folder, as list_networks and get_run_status name it under
+    `run_folder`: its Inputs board fills itself with the model's input figures over the
     folder's files, and takes further file-bound definitions only (as
     create_chart returns for a file). A network's Results board refuses them.
     `compare` is a run's uuid: its Compare board takes compare-source
@@ -356,7 +356,9 @@ async def place_charts(
     until the file lands. Placing a definition already on the board is a no-op
     that returns the existing entry with `existing` true. The batch is all or
     none: a refusal names the item to fix and nothing is placed. Each placed
-    entry shows in chat as a card opening it on the board.
+    entry carries its `address`, which show_on_stage takes written as
+    `<surface>#<section>/<item>`, and shows in chat as a card opening it on the
+    board.
     """
 
     def place(
@@ -390,8 +392,9 @@ async def place_charts(
         "placed": [
             {
                 "project_id": project_id,
-                "scope_kind": kind,
-                "scope_id": scope_id,
+                "address": boards.address_of(kind, scope_id, p.entry_id).model_dump(
+                    mode="json"
+                ),
                 **p.model_dump(mode="json"),
             }
             for p in placed

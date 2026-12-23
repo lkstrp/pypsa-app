@@ -157,7 +157,7 @@ export const NETWORK_KIND = {
         ]
       : [],
   // Lazy: the kind imports @/workspace as types only.
-  Watch: lazy(() => import("./BoardWatch")),
+  Watch: lazy(() => import("@/features/boards/watch")),
   Icon: PypsaIcon,
   // The path names the tab until the listing says better, so a restored tab never flashes a placeholder.
   useName: (desc) =>

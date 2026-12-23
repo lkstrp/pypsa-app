@@ -54,7 +54,7 @@ describe("undo keys mounted by UrlSync", () => {
   it("does nothing on redo after a turn is undone", () => {
     s().applyAssistant("p1", s().projects.p1.history.present, turn)
     undoKey()
-    s().revertAssistantTurn("p1", turn.messageId, s().projects.p1.history.present)
+    s().revertAssistantTurn("p1", turn.messageId, s().projects.p1.history.present, [])
     const before = s().projects.p1.history
     redoKey()
     expect(s().projects.p1.history).toBe(before)

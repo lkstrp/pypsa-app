@@ -277,19 +277,25 @@ class BaseInterview:
             if part.get("type") == "chart":
                 definition, title = part["definition"], part["title"]
             else:
-                key = (str(part["project_id"]), part["scope_kind"], part["scope_id"])
+                address = part["address"]
+                # The section is the board's scope kind, the surface names its scope.
+                key = (
+                    str(part["project_id"]),
+                    address["section"],
+                    address["surface"].partition(":")[2],
+                )
                 if key not in boards:
                     boards[key] = await self._read_board(*key)
                 found = next(
                     (
                         figure
                         for figure in (boards[key] or {}).get("figures", [])
-                        if figure["entry_id"] == part["entry_id"]
+                        if figure["entry_id"] == address["item"]
                     ),
                     None,
                 )
                 if found is None:
-                    self.log(f"could not resolve chart-ref {part['entry_id']}")
+                    self.log(f"could not resolve chart-ref {address['item']}")
                     continue
                 definition, title = found["definition"], found["title"]
             charts.append(ChartEvidence(kind=definition["source"], title=title))

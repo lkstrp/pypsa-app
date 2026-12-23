@@ -158,6 +158,12 @@
           },
           "title": "Run Dir",
           "type": "array"
+        },
+        "fan_out": {
+          "additionalProperties": true,
+          "default": {},
+          "title": "Fan Out",
+          "type": "object"
         }
       },
       "required": [

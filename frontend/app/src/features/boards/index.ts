@@ -1,5 +1,2 @@
-/** The boards feature: a scope's figures as a view, and the door that focuses one of them. */
-export { revealChartRef } from "./attention"
+/** The boards feature: a scope's figures as a view. */
 export { BoardView } from "./BoardView"
-export { boardScopeKey, requestBoardFocus } from "./focus"
-export { scopeTab } from "./scope"

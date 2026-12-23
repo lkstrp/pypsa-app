@@ -96,7 +96,7 @@ export function undoLayout() {
 /** Redo the next layout change, asking first when it would close dirty tabs. */
 export function redoLayout() {
   const next = activeSlice(useLayoutStore.getState())?.history.future[0]
-  if (next) replaceLayout(next, () => useLayoutStore.getState().redo())
+  if (next) replaceLayout(next.value, () => useLayoutStore.getState().redo())
 }
 
 /** A pill's surface: its ref, and its descriptor when it resolves. */

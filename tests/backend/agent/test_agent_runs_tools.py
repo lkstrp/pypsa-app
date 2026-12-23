@@ -259,6 +259,7 @@ async def test_get_run_status_lists_the_inputs_board_of_the_runs_folder(
 
     result = await runs_tools.get_run_status(run_context(deps), RUN_ID)
 
+    assert result["run_folder"] == "alpha-base"
     assert result["board"] == [
         {"entry_id": "regions", "title": "Regions", "origin": "catalogue"}
     ]
@@ -271,6 +272,7 @@ async def test_get_run_status_has_an_empty_board_without_a_run_folder(
 
     result = await runs_tools.get_run_status(run_context(deps), RUN_ID)
 
+    assert result["run_folder"] is None
     assert result["board"] == []
 
 
@@ -281,6 +283,7 @@ async def test_get_run_status_has_an_empty_board_when_the_inputs_are_not_found(
 
     result = await runs_tools.get_run_status(run_context(deps), RUN_ID)
 
+    assert result["run_folder"] == "alpha-base"
     assert result["board"] == []
     assert result["error"] is None
     assert result["status"] == "RUNNING"

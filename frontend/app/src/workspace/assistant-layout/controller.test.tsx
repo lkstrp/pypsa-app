@@ -156,6 +156,7 @@ const applied = (n: number) => ({
   closed: [],
   activeBefore: [],
   shownAfter: [],
+  sections: [],
 })
 
 beforeEach(() => {
@@ -202,7 +203,9 @@ describe("a turn's layout part", () => {
   it("does not apply a redelivered frame twice", async () => {
     await mounted(view([row("m1", [], "streaming")]))
     await settle("m1", [replace("b")])
-    act(() => useLayoutStore.getState().revertAssistantTurn(PROJECT, "m1", oneGroup([tab("a")])))
+    act(() =>
+      useLayoutStore.getState().revertAssistantTurn(PROJECT, "m1", oneGroup([tab("a")]), []),
+    )
     await settle("m1", [replace("b")])
     expect(shown()).toEqual(["network:a"])
   })

@@ -1,6 +1,6 @@
 /**
- * The unseen layer over the board query: one watcher per open network or run tab feeds the
- * attention store, and the board section's mount registration is what counts as on screen.
+ * One board watcher per open tab feeds the attention store, and the board section's mount
+ * registration counts as on screen.
  */
 import { act, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -21,6 +21,8 @@ import {
   type TabDescriptor,
   type TabKind,
 } from "@/workspace"
+
+import { useBoardWatch, type SectionView } from "./watch"
 
 const PATH = NETWORK_ENTRY.path
 const DESC: TabDescriptor = { kind: "network", path: PATH, projectId: "p1" }
@@ -69,6 +71,9 @@ const open = (...descs: TabDescriptor[]) => {
 }
 
 let http: FetchStub
+
+/** The board requests the stub has seen. */
+const boardPaths = () => http.requests.map((r) => r.path).filter((p) => p.includes("/boards/"))
 let ids: string[]
 let version: string
 
@@ -299,5 +304,81 @@ describe("run board watcher", () => {
     await refetch(client)
     await waitFor(() => expect(client.isFetching()).toBe(0))
     expect(useAttention.getState().unseen[runKey] ?? []).toEqual([])
+  })
+
+  it("requests no inputs board for a run without a folder", async () => {
+    const run: TabDescriptor = { kind: "run", runId: "r1", projectId: "p1" }
+    http.route("/api/v1/runs/r1", () => ({
+      id: "r1",
+      project_id: "p1",
+      status: "COMPLETED",
+      run_folder: null,
+    }))
+    open(run)
+    const { client } = renderApp(<TabWatchers />, { stub: http })
+    await waitFor(() =>
+      expect(client.getQueryData(boardKeys.board("p1", "compare", "r1", null))).toBeDefined(),
+    )
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(client.getQueriesData({ queryKey: [...boardKeys.all("p1"), "inputs"] })).toEqual([])
+    expect(boardPaths()).toEqual(["/api/v1/projects/p1/boards/compare"])
+  })
+
+  it("flags Inputs and Compare independently", async () => {
+    const run: TabDescriptor = { kind: "run", runId: "r1", projectId: "p1" }
+    let inputs = ["i1"]
+    let compare = ["c1"]
+    http.route("/api/v1/projects/p1/boards/inputs", () => ({
+      ...board(inputs),
+      scope_kind: "inputs",
+      scope_id: "test",
+    }))
+    http.route("/api/v1/projects/p1/boards/compare", () => ({
+      ...board(compare),
+      scope_kind: "compare",
+      scope_id: "r1",
+    }))
+    http.route("/api/v1/runs/r1", () => ({
+      id: "r1",
+      project_id: "p1",
+      status: "COMPLETED",
+      run_folder: "test",
+    }))
+    open(run)
+    const { client } = renderApp(<TabWatchers />, { stub: http })
+    await waitFor(() =>
+      expect(client.getQueryData(boardKeys.board("p1", "inputs", "test", null))).toBeDefined(),
+    )
+    await waitFor(() =>
+      expect(client.getQueryData(boardKeys.board("p1", "compare", "r1", null))).toBeDefined(),
+    )
+    compare = ["c1", "c2"]
+    await refetch(client)
+    await waitFor(() => expect(useAttention.getState().unseen[tabKey(run)]).toEqual(["compare"]))
+    inputs = ["i1", "i2"]
+    await refetch(client)
+    await waitFor(() =>
+      expect([...useAttention.getState().unseen[tabKey(run)]].sort()).toEqual([
+        "compare",
+        "inputs",
+      ]),
+    )
+  })
+
+  it("reads nothing for a null view and a board for a view given directly", async () => {
+    const views: SectionView[] = [
+      ["inputs", null],
+      ["compare", { kind: "compare", id: "r1" }],
+    ]
+    function Direct() {
+      useBoardWatch({ kind: "run", runId: "r1", projectId: "p1" }, views)
+      return null
+    }
+    const { client } = renderApp(<Direct />, { stub: http })
+    await waitFor(() =>
+      expect(client.getQueryData(boardKeys.board("p1", "compare", "r1", null))).toBeDefined(),
+    )
+    expect(client.getQueriesData({ queryKey: [...boardKeys.all("p1"), "inputs"] })).toEqual([])
+    expect(boardPaths()).toEqual(["/api/v1/projects/p1/boards/compare"])
   })
 })

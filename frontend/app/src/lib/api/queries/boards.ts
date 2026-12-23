@@ -3,12 +3,13 @@ import {
   keepPreviousData,
   queryOptions,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query"
 import { api, unwrapSchema } from "../client"
 import type { Board, ScopeKind } from "../types"
-import { useRecordVersion } from "./networks"
+import { useProjectNetworks, useRecordVersion } from "./networks"
 import { gated, showApiError, type ReadOptions } from "./shared"
 
 export const boardKeys = {
@@ -62,6 +63,36 @@ export function useBoard(
     placeholderData: keepPreviousData,
     refetchInterval,
     ...gated(query, read, kind === "results" ? ready : true),
+  })
+}
+
+/** Several boards of one project in one call, in the order of `views`, sharing `useBoard`'s cache keys. */
+export function useBoards(
+  projectId: string,
+  views: readonly ({ kind: ScopeKind; id: string } | null)[],
+) {
+  const listing = useProjectNetworks(projectId, {
+    throwOnError: false,
+    enabled: views.some((v) => v?.kind === "results"),
+  })
+  return useQueries({
+    queries: views.map((view) => {
+      if (!view)
+        return {
+          ...boardQuery(projectId, "results", "", null),
+          enabled: false,
+        }
+      const { kind, id: scopeId } = view
+      const version =
+        kind === "results"
+          ? (listing.data?.data.find((n) => n.path === scopeId)?.version ?? null)
+          : null
+      const query = boardQuery(projectId, kind, scopeId, version)
+      return {
+        ...query,
+        ...gated(query, { throwOnError: false }, kind === "results" ? listing.isSuccess : true),
+      }
+    }),
   })
 }
 

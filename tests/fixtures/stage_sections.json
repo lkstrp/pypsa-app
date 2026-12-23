@@ -1,0 +1,5 @@
+{
+  "network": ["results", "map", "tables"],
+  "inputs": ["inputs"],
+  "run": ["overview", "inputs", "compare", "execution", "outputs", "config"]
+}

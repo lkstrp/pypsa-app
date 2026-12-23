@@ -20,9 +20,11 @@ from pypsa_app.backend.schemas.agent import (
     StageSurface,
     StageTab,
 )
+from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.reports import document
 from tests.support.agent import deps_for, run_context
 from tests.support.agent_monitors import add_run
+from tests.support.compare_runs import run_with_members
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
@@ -355,3 +357,166 @@ async def test_what_the_tool_placed_lands_in_the_turn_record(
         {"kind": "report", "id": str(report.id), "slot": "side"}
     ]
     assert ctx.deps.turn_changes.take_dirty()
+
+
+async def test_an_address_yields_an_add_with_its_section(
+    engine_db: Session, owned_project: tuple[User, Project]
+) -> None:
+    user, proj = owned_project
+    ctx = _ctx(engine_db, user, proj)
+
+    result = await show_on_stage(ctx, surface="network:results/a.nc#map")
+
+    (part,) = _parts("show_on_stage", result)
+    assert part.adds[0].section == "map"
+    assert part.adds[0].item is None
+    assert part.lines[0].startswith("Requested network a.nc at #map ")
+
+
+@pytest.mark.parametrize("path", ["a.nc", "networks/c#d.record"])
+@pytest.mark.parametrize("compared", [False, True])
+async def test_a_bare_surface_adds_no_section(
+    engine_db: Session,
+    owned_project: tuple[User, Project],
+    path: str,
+    compared: bool,  # noqa: FBT001 - a parametrized case
+) -> None:
+    user, proj = owned_project
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj),
+        surface=f"network:{path}",
+        compare_with="map:b" if compared else None,
+    )
+
+    (part,) = _parts("show_on_stage", result)
+    assert (part.adds[0].section, part.adds[0].item) == (None, None)
+    assert " at #" not in part.lines[0]
+
+
+async def test_a_section_only_switch_is_a_recorded_change(
+    engine_db: Session, owned_project: tuple[User, Project]
+) -> None:
+    user, proj = owned_project
+    stage = _pane(("network", "a.nc"))
+    ctx = _ctx(engine_db, user, proj, stage=stage)
+
+    result = await show_on_stage(ctx, surface="network:a.nc#map")
+
+    assert "error" not in result
+    assert ctx.deps.turn_changes.switched == ["network:a.nc"]
+    assert not ctx.deps.turn_changes.is_empty()
+    assert ctx.deps.turn_changes.take_dirty()
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param({"surface": "network:a.nc#nope"}, id="unknown-section"),
+        pytest.param({"surface": "home:home#x"}, id="kind-without-sections"),
+        pytest.param({"surface": "network:a.nc#map/x"}, id="item-without-board"),
+        pytest.param(
+            {"surface": "compare:map:a|map:b#results"}, id="section-on-compare"
+        ),
+        pytest.param(
+            {"surface": "network:a.nc#map", "compare_with": "map:b"},
+            id="section-with-compare-with",
+        ),
+    ],
+)
+async def test_a_bad_address_errors_and_emits_no_part(
+    engine_db: Session, owned_project: tuple[User, Project], call: dict[str, str]
+) -> None:
+    user, proj = owned_project
+
+    result = await show_on_stage(_ctx(engine_db, user, proj), **call)
+
+    assert "error" in result
+    assert _parts("show_on_stage", result) == []
+
+
+def _run_with_board(db: Session, user: User, project: Project) -> tuple[str, list[str]]:
+    """A run with two members, and the slugs of its compare board's figures."""
+    run = run_with_members(db, project)
+    access = editor_access(project)
+    figures = boards.board(db, access, "compare", str(run.id)).figures
+    return str(run.id), [f.slug for f in figures if f.slug]
+
+
+async def test_a_successful_section_and_item_address_yields_an_add_with_both(
+    engine_db: Session, owned_project: tuple[User, Project]
+) -> None:
+    user, proj = owned_project
+    run_id, slugs = _run_with_board(engine_db, user, proj)
+    board = boards.board(engine_db, editor_access(proj), "compare", run_id)
+    entry_id = next(f.entry_id for f in board.figures if f.slug == slugs[0])
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj), surface=f"run:{run_id}#compare/{slugs[0]}"
+    )
+
+    (part,) = _parts("show_on_stage", result)
+    assert (part.adds[0].section, part.adds[0].item) == ("compare", entry_id)
+
+
+async def test_an_unknown_item_errors_and_emits_no_part(
+    engine_db: Session, owned_project: tuple[User, Project]
+) -> None:
+    user, proj = owned_project
+    run_id, _ = _run_with_board(engine_db, user, proj)
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj), surface=f"run:{run_id}#compare/nope"
+    )
+
+    assert "'nope'" in result["error"]
+    assert _parts("show_on_stage", result) == []
+
+
+async def test_a_hidden_recipe_errors_and_emits_no_part(
+    engine_db: Session, owned_project: tuple[User, Project]
+) -> None:
+    user, proj = owned_project
+    run_id, slugs = _run_with_board(engine_db, user, proj)
+    boards.remove_entry(engine_db, editor_access(proj), "compare", run_id, slugs[0])
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj), surface=f"run:{run_id}#compare/{slugs[0]}"
+    )
+
+    assert "place_charts" in result["error"]
+    assert _parts("show_on_stage", result) == []
+
+
+async def test_a_skipped_recipe_errors_and_emits_no_part(
+    engine_db: Session, owned_project: tuple[User, Project]
+) -> None:
+    user, proj = owned_project
+    run = run_with_members(engine_db, proj, count=1)
+    board = boards.board(engine_db, editor_access(proj), "compare", str(run.id))
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj),
+        surface=f"run:{run.id}#compare/{board.skipped[0].slug}",
+    )
+
+    assert "is skipped" in result["error"]
+    assert _parts("show_on_stage", result) == []
+
+
+async def test_a_run_inputs_item_resolves_through_its_run_folder(
+    engine_db: Session, owned_project: tuple[User, Project]
+) -> None:
+    user, proj = owned_project
+    proj.model_id = "pypsa-eur"
+    run = add_run(engine_db, project=proj, workflow="wf")
+    run.config_snapshot = "run:\n  name: test\n"
+    engine_db.commit()
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj), surface=f"run:{run.id}#inputs/regions"
+    )
+
+    # The project holds nothing of the folder, so the refusal names it.
+    assert "'test'" in result["error"]
+    assert _parts("show_on_stage", result) == []

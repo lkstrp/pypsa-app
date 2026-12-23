@@ -6,11 +6,13 @@ import {
   commit,
   createHistory,
   dropTurn,
+  mapAfterTurn,
   markTurn,
   topTurn,
   redo,
   replace,
   undo,
+  type History,
 } from "./history"
 
 const T1 = { sessionId: "s", messageId: "m1" }
@@ -99,9 +101,26 @@ describe("history", () => {
     expect(dropTurn(h, "m2").past).toEqual([{ kind: "turn", turn: T1 }])
     const under = dropTurn(commit(h, 1), "m1")
     expect(under.past.map((e) => e.kind)).toEqual(["turn", "state"])
-    h = { ...h, future: [9] }
-    expect(dropTurn(h, "m1").future).toEqual([9])
+    h = { ...h, future: [{ value: 9 }] }
+    expect(dropTurn(h, "m1").future).toEqual([{ value: 9 }])
     expect(dropTurn(h, "m2").future).toEqual([])
     expect(dropTurn(h, "nope")).toBe(h)
+  })
+  it("keeps the section switches of a step above a dropped or mapped turn", () => {
+    const switches = [{ ref: { kind: "network", id: "a.nc" }, before: {}, after: {} }] as never
+    const h: History<number> = {
+      ...markTurn(createHistory(0), T1),
+      past: [
+        { kind: "turn" as const, turn: T1 },
+        { kind: "state" as const, value: 1, switches },
+      ],
+      present: 2,
+    }
+    expect(dropTurn(h, "m1", (v) => v + 10).past).toEqual([{ kind: "state", value: 11, switches }])
+    expect(mapAfterTurn(h, "m1", (v) => v + 10).past[1]).toEqual({
+      kind: "state",
+      value: 11,
+      switches,
+    })
   })
 })

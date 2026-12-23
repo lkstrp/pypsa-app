@@ -60,6 +60,18 @@ Files that live only on a compute cluster are visible to the assistant. It reads
 without asking, fetching it to the hub on the way. Whole directories it fetches on purpose
 with `fetch_files`.
 
+### Showing a section or a figure
+
+The assistant can open a tab on a section, or on a figure inside it, and it rings the figure
+once it is on screen. A network has the sections Map, Results and the like; a figure belongs to
+the boards (Results, Inputs and Compare). Undo turn returns the tab to the section it was on.
+Pointing at a figure that is already shown leaves no undo step.
+
+With every message, the assistant is told which section each shown tab has open and which
+figure is focused, for example `open at #results/energy-flows`. It sees what you are looking at
+without asking. A compare tab reports neither, and a figure focused before a reload is
+remembered but is not rung again.
+
 ## Choosing the model
 
 Each node of the assistant's graph names a model tier: `fast`, `standard` or `frontier`. The chat

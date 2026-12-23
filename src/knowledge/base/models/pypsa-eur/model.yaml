@@ -53,6 +53,9 @@ workflow:
     run_dir:
     - run.prefix
     - run.name
+    fan_out:
+      run.name: all
+      run.scenarios.enable: true
   specs:
     keys:
     - countries

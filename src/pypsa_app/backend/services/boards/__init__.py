@@ -1,6 +1,6 @@
 """Boards: the figures shown for a record, from the catalogue and stored entries."""
 
-from pypsa_app.backend.services.boards.address import resolve_address
+from pypsa_app.backend.services.boards.address import address_of, resolve_address
 from pypsa_app.backend.services.boards.service import (
     CompareView,
     PlacedEntry,
@@ -18,6 +18,7 @@ __all__ = [
     "CompareView",
     "PlacedEntry",
     "add_entry",
+    "address_of",
     "board",
     "compare_view",
     "figure",

@@ -101,6 +101,7 @@ describe("revertTurn", () => {
     closed: [],
     activeBefore: [],
     shownAfter: [],
+    sections: [],
     ...part,
   })
 

@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from pypsa_app.backend.schemas.catalogue import RecordProfile, SkipReason
     from pypsa_app.backend.schemas.charts import ChartDefinition
 
-type SubjectKind = Literal["network", "run", "run-folder", "networks"]
+type SubjectKind = Literal["network", "run", "networks"]
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ class NetworkSet:
     paths: tuple[str, ...]
 
 
-type Subject = NetworkSubject | RunSubject | RunFolderSubject | NetworkSet
+type Subject = NetworkSubject | RunSubject | NetworkSet
 
 
 @dataclass(frozen=True)
