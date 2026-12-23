@@ -23,14 +23,14 @@ from pypsa_app.backend.models.agent import (
     MonitorState,
     TitleSource,
 )
-from pypsa_app.backend.models.base import Base, stamp_matches, str_enum, utcnow
+from pypsa_app.backend.models.base import Base, str_enum, utcnow
 from pypsa_app.backend.models.boards import BoardEntry, BoardKindName, EntryOrigin
+from pypsa_app.backend.models.documents import Document, DocumentVersion
 from pypsa_app.backend.models.infra import (
     Instance,
     Job,
     RuntimeSetting,
 )
-from pypsa_app.backend.models.maps import MapDocument
 from pypsa_app.backend.models.metering import LedgerEntry, LedgerKind, Meter
 from pypsa_app.backend.models.networks import (
     NetworkSourceVerdict,
@@ -44,9 +44,6 @@ from pypsa_app.backend.models.projects import (
     ProjectRole,
     SourceState,
     WorkflowTemplate,
-)
-from pypsa_app.backend.models.reports import (
-    Report,
 )
 from pypsa_app.backend.models.runs import (
     ComputeBackendRow,
@@ -91,6 +88,8 @@ __all__ = [
     "BoardKindName",
     "ComputeBackendRow",
     "DeliveryState",
+    "Document",
+    "DocumentVersion",
     "Email",
     "EmailTemplate",
     "EntryOrigin",
@@ -100,7 +99,6 @@ __all__ = [
     "Job",
     "LedgerEntry",
     "LedgerKind",
-    "MapDocument",
     "MessageStatus",
     "Meter",
     "MonitorKind",
@@ -110,7 +108,6 @@ __all__ = [
     "Project",
     "ProjectMember",
     "ProjectRole",
-    "Report",
     "Run",
     "RunJob",
     "RunJobCache",
@@ -145,7 +142,6 @@ __all__ = [
     "WorkflowTemplate",
     "backend_allowlist",
     "email_matches",
-    "stamp_matches",
     "str_enum",
     "username_matches",
     "utcnow",

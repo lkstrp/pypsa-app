@@ -65,7 +65,7 @@ const spec = (): MapSpec =>
 const edited = (): MapSpec => doc.update.mock.lastCall![0](spec())
 
 const setup = (r = row(), state: LayerState<unknown> = ready) =>
-  render(<LayerSheet mapId="m1" row={r} state={state} onClose={vi.fn()} />)
+  render(<LayerSheet projectId="p1" mapId="m1" row={r} state={state} onClose={vi.fn()} />)
 
 beforeEach(() => {
   doc.editable = true
@@ -166,7 +166,13 @@ describe("LayerSheet", () => {
   it("keeps the last loaded payload while the next render is pending", () => {
     const view = setup()
     view.rerender(
-      <LayerSheet mapId="m1" row={row()} state={{ kind: "pending" }} onClose={vi.fn()} />,
+      <LayerSheet
+        projectId="p1"
+        mapId="m1"
+        row={row()}
+        state={{ kind: "pending" }}
+        onClose={vi.fn()}
+      />,
     )
     expect(screen.getByLabelText("Range min")).toHaveAttribute("placeholder", "1")
   })
@@ -195,7 +201,13 @@ describe("LayerSheet", () => {
     expect(doc.update).toHaveBeenCalled()
     // A new band is a new render query key, so the layer goes pending.
     view.rerender(
-      <LayerSheet mapId="m1" row={row()} state={{ kind: "pending" }} onClose={vi.fn()} />,
+      <LayerSheet
+        projectId="p1"
+        mapId="m1"
+        row={row()}
+        state={{ kind: "pending" }}
+        onClose={vi.fn()}
+      />,
     )
     expect(screen.getByLabelText("Band")).toHaveFocus()
   })
@@ -206,6 +218,7 @@ describe("LayerSheet", () => {
     expect(screen.getByText("Unknown column 'p_nom'")).toHaveClass("text-destructive")
     view.rerender(
       <LayerSheet
+        projectId="p1"
         mapId="m1"
         row={row({ stateText: "Fetching x to the hub", stateError: false })}
         state={ready}

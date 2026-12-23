@@ -18,7 +18,8 @@ import { clearStash, peekStash, stashDraft } from "./drafts"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { TabProvider, refOf, useLayoutStore, useOpenDescriptors } from "@/workspace"
 import { seedTabs, stageKeys } from "@/workspace/layout/test-support"
-import type { ReportResponse } from "@/lib/api/types"
+import type { ReportDocument } from "@/lib/api/types"
+import { reportDoc } from "@/test/fixtures/documents"
 import { apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { DeleteReportConfirm } from "./confirms"
 import ReportTab from "./ReportTab"
@@ -36,17 +37,20 @@ let http: FetchStub
 const PROJECT_ID = "p1"
 const REPORT_ID = "r1"
 
-const report = (partial: Partial<ReportResponse> = {}): ReportResponse => ({
-  id: REPORT_ID,
-  name: "Overview",
-  slug: "overview",
-  markdown: "## Section\n\nSome text.",
-  project_id: PROJECT_ID,
-  effective_role: "owner",
-  created_at: "2026-08-04T10:00:00",
-  updated_at: "2026-08-04T10:00:00",
-  ...partial,
-})
+const report = (
+  partial: Partial<Omit<ReportDocument, "body" | "version">> & {
+    markdown?: string
+    version?: number
+  } = {},
+): ReportDocument =>
+  reportDoc({
+    id: REPORT_ID,
+    name: "Overview",
+    slug: "overview",
+    markdown: "## Section\n\nSome text.",
+    project_id: PROJECT_ID,
+    ...partial,
+  })
 
 const project = {
   id: PROJECT_ID,
@@ -110,7 +114,7 @@ beforeEach(() => {
     meta: { total: 0, count: 0, offset: 0, limit: 500 },
   })
   http.route("/api/v1/projects/p1/networks", { data: [] })
-  http.route("/api/v1/reports/", [])
+  http.route("/api/v1/projects/p1/documents", [])
   clearStash(REPORT_ID)
   useDialogStore.setState({ open: null })
   useLayoutStore.setState(useLayoutStore.getInitialState(), true)
@@ -118,7 +122,7 @@ beforeEach(() => {
 
 describe("ReportTab", () => {
   it("renders the report's markdown as blocks", async () => {
-    http.route("/api/v1/reports/r1", report())
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     expect(await screen.findByRole("heading", { name: "Section", level: 2 })).toBeInTheDocument()
@@ -126,7 +130,7 @@ describe("ReportTab", () => {
   })
 
   it("renders no section bar, the report's one section fills the pane", async () => {
-    http.route("/api/v1/reports/r1", report())
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     await screen.findByText("Some text.")
@@ -135,7 +139,7 @@ describe("ReportTab", () => {
 
   it("types an edit, then saves the serialized markdown with the token", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    http.route("/api/v1/reports/r1", report())
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     await vi.waitFor(() => expect(liveEditor()).toBeTruthy())
@@ -143,19 +147,19 @@ describe("ReportTab", () => {
 
     // Queued only now, right before the debounce fires the PUT, the initial
     // mount's own GETs must not steal a reply meant for the save.
-    http.reply(report({ updated_at: "2026-08-04T10:05:00" }))
+    http.reply(report({ version: 2 }))
     await vi.advanceTimersByTimeAsync(900)
 
     const put = apiRequests(http).find((r) => r.method === "PUT")
     expect(put).toBeTruthy()
-    expect(put?.body).toMatchObject({ updated_at: "2026-08-04T10:00:00" })
-    expect((put!.body as { markdown: string }).markdown).toContain("More.")
+    expect(put?.body).toMatchObject({ kind: "report", version: 1, autosave: true })
+    expect((put!.body as { body: { markdown: string } }).body.markdown).toContain("More.")
     vi.useRealTimers()
   })
 
   it("adopts the server copy on a 409 and stashes the local draft", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    http.route("/api/v1/reports/r1", report())
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     await vi.waitFor(() => expect(liveEditor()).toBeTruthy())
@@ -163,19 +167,19 @@ describe("ReportTab", () => {
 
     const server = report({
       markdown: "## Section\n\nTheir text.",
-      updated_at: "2026-08-04T11:00:00",
+      version: 6,
     })
-    http.reply({ detail: "This report changed since you opened it.", report: server }, 409)
+    http.reply({ detail: "This report changed since you opened it.", document: server }, 409)
     await vi.advanceTimersByTimeAsync(900)
 
     await vi.waitFor(() => expect(screen.getByText("Their text.")).toBeInTheDocument())
     expect(screen.queryByText(/Mine\./)).not.toBeInTheDocument()
-    expect(peekStash(REPORT_ID)?.report.markdown).toContain("Mine.")
+    expect(peekStash(REPORT_ID)?.markdown).toContain("Mine.")
     vi.useRealTimers()
   })
 
   it("gives a viewer no editing surface", async () => {
-    http.route("/api/v1/reports/r1", report({ effective_role: "viewer" }))
+    http.route("/api/v1/projects/p1/documents/r1", report({ effective_role: "viewer" }))
     setup()
 
     await screen.findByText("Some text.")
@@ -184,7 +188,7 @@ describe("ReportTab", () => {
   })
 
   it("names the body editor for screen readers", async () => {
-    http.route("/api/v1/reports/r1", report())
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     await screen.findByText("Some text.")
@@ -193,13 +197,13 @@ describe("ReportTab", () => {
 
   it("edits the title and sends the name on the same beat", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    http.route("/api/v1/reports/r1", report())
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     const title = await screen.findByRole("textbox", { name: "Report title" })
     fireEvent.change(title, { target: { value: "Overview!" } })
 
-    http.reply(report({ name: "Overview!", updated_at: "2026-08-04T10:05:00" }))
+    http.reply(report({ name: "Overview!", version: 2 }))
     await vi.advanceTimersByTimeAsync(900)
     const put = apiRequests(http).find((r) => r.method === "PUT")
     expect(put).toBeTruthy()
@@ -208,7 +212,7 @@ describe("ReportTab", () => {
   })
 
   it("moves focus into the editor body when Enter is pressed in the title", async () => {
-    http.route("/api/v1/reports/r1", report())
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     const title = await screen.findByRole("textbox", { name: "Report title" })
@@ -220,7 +224,7 @@ describe("ReportTab", () => {
   })
 
   it("does not steal focus when Enter commits an IME composition in the title", async () => {
-    http.route("/api/v1/reports/r1", report())
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     const title = await screen.findByRole("textbox", { name: "Report title" })
@@ -241,7 +245,7 @@ describe("ReportTab", () => {
 
   it("clears the title input without ever saving a blank name", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    http.route("/api/v1/reports/r1", report())
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     const title = await screen.findByRole("textbox", { name: "Report title" })
@@ -253,7 +257,7 @@ describe("ReportTab", () => {
 
     // Typing a real name afterwards still commits normally.
     fireEvent.change(title, { target: { value: "New name" } })
-    http.reply(report({ name: "New name", updated_at: "2026-08-04T10:05:00" }))
+    http.reply(report({ name: "New name", version: 2 }))
     await vi.advanceTimersByTimeAsync(900)
 
     const put = apiRequests(http).find((r) => r.method === "PUT")
@@ -262,7 +266,7 @@ describe("ReportTab", () => {
   })
 
   it("shows the placeholder title and the ghost line for an empty report", async () => {
-    http.route("/api/v1/reports/r1", report({ name: "", markdown: "" }))
+    http.route("/api/v1/projects/p1/documents/r1", report({ name: "", markdown: "" }))
     setup()
 
     const title = await screen.findByRole("textbox", { name: "Report title" })
@@ -271,7 +275,7 @@ describe("ReportTab", () => {
   })
 
   it("shows the placeholder once the delete is confirmed", async () => {
-    http.route("/api/v1/reports/r1", report())
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     await screen.findByText("Some text.")
@@ -281,15 +285,15 @@ describe("ReportTab", () => {
 
     http.reply({ message: "Report deleted" })
     // The refetch the delete triggers meets the 404 that turns the tab into a placeholder.
-    http.route("/api/v1/reports/r1", { detail: "Report not found" }, 404)
+    http.route("/api/v1/projects/p1/documents/r1", { detail: "Report not found" }, 404)
     await userEvent.click(screen.getByRole("button", { name: "Delete report" }))
 
     expect(await screen.findByText(/no longer exists/)).toBeInTheDocument()
   })
 
   it("clears the report's stash when the delete is confirmed", async () => {
-    stashDraft(REPORT_ID, { report: report() })
-    http.route("/api/v1/reports/r1", report())
+    stashDraft(REPORT_ID, { markdown: "Mine, unsaved." })
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     await screen.findByText("Some text.")
@@ -298,15 +302,15 @@ describe("ReportTab", () => {
     await screen.findByRole("alertdialog")
 
     http.reply({ message: "Report deleted" })
-    http.route("/api/v1/reports/r1", { detail: "Report not found" }, 404)
+    http.route("/api/v1/projects/p1/documents/r1", { detail: "Report not found" }, 404)
     await userEvent.click(screen.getByRole("button", { name: "Delete report" }))
 
     await waitFor(() => expect(peekStash(REPORT_ID)).toBeUndefined())
   })
 
   it("keeps the delete confirm open with the error when the delete fails", async () => {
-    stashDraft(REPORT_ID, { report: report() })
-    http.route("/api/v1/reports/r1", report())
+    stashDraft(REPORT_ID, { markdown: "Mine, unsaved." })
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     await screen.findByText("Some text.")
@@ -324,8 +328,8 @@ describe("ReportTab", () => {
   })
 
   it("shows a stashed draft as a banner over the fetched copy and discards it", async () => {
-    stashDraft(REPORT_ID, { report: report({ markdown: "Mine, unsaved." }) })
-    http.route("/api/v1/reports/r1", report())
+    stashDraft(REPORT_ID, { markdown: "Mine, unsaved." })
+    http.route("/api/v1/projects/p1/documents/r1", report())
     setup()
 
     await screen.findByText("Some text.")

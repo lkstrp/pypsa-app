@@ -12,10 +12,10 @@ from knowledge import KnowledgeError, Registry
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.models import (
     AgentSession,
+    Document,
     Project,
     ProjectMember,
     ProjectRole,
-    Report,
     Run,
     User,
 )
@@ -33,9 +33,10 @@ from pypsa_app.backend.services.access.policy import (
     require,
     resolved_role,
 )
+from pypsa_app.backend.services.documents import reports as report_documents
+from pypsa_app.backend.services.documents import store
 from pypsa_app.backend.services.projects.members import ensure_owner
 from pypsa_app.backend.services.projects.template import bind_template
-from pypsa_app.backend.services.reports.document import report_network_paths
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import (
     ensure_app_dir,
@@ -74,10 +75,11 @@ def project_contents_response(
         select(Run).where(Run.project_id == project.id).order_by(Run.created_at.desc())
     ).all()
     reports = db.scalars(
-        select(Report)
-        .where(Report.project_id == project.id)
-        .order_by(Report.created_at.desc())
+        select(Document)
+        .where(Document.project_id == project.id, Document.kind == "report")
+        .order_by(Document.created_at.desc())
     ).all()
+    newest = store.current(db, [r.id for r in reports])
     sessions = db.scalars(
         select(AgentSession).where(
             AgentSession.project_id == project.id, AgentSession.user_id == user.id
@@ -88,16 +90,18 @@ def project_contents_response(
         .select_from(AgentSession)
         .where(AgentSession.project_id == project.id, AgentSession.user_id != user.id)
     )
-    linked = report_network_paths(list(reports))
+    linked = report_documents.network_paths(
+        {r.id: newest[r.id].body["markdown"] for r in reports}
+    )
     return ProjectContentsResponse(
         runs=[ProjectRunRef.model_validate(r) for r in runs],
         reports=[
             ProjectReportRef(
                 id=r.id,
                 name=r.name,
-                slug=r.slug,
+                slug=cast("str", r.slug),
                 created_at=r.created_at,
-                updated_at=r.updated_at,
+                updated_at=newest[r.id].created_at,
                 network_paths=linked[r.id],
             )
             for r in reports

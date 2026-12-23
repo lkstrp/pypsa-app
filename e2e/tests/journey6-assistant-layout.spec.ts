@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto"
 import path from "node:path"
 import { expect, test, type Page } from "@playwright/test"
 
-import { importFixtureNetwork } from "../helpers/api"
+import { createDocument, importFixtureNetwork } from "../helpers/api"
 import { stubAssistantReply, stubAssistantTimeline } from "../helpers/assistant"
 
 const CHANGE_LINE = "Opened the network next to the map"
@@ -26,7 +26,8 @@ const CHANGE_LINE = "Opened the network next to the map"
 const UNDONE = {
   stopped_runs: [],
   kept_runs: [],
-  kept_reports: [],
+  kept_documents: [],
+  deleted_documents: [],
   kept_files: [],
   study_steps: [],
   restored_files: 0,
@@ -66,11 +67,7 @@ test("a turn rearranges the stage, undo restores it, a reload applies nothing", 
 
   const network = await importFixtureNetwork(request, projectId, `e2e-network-${suffix}`)
   const mapName = `e2e-map-${suffix}`
-  const created = await request.post("/api/v1/maps/", {
-    data: { project_id: projectId, name: mapName },
-  })
-  expect(created.status(), await created.text()).toBeLessThan(300)
-  const { id: mapId } = (await created.json()) as { id: string }
+  const mapId = await createDocument(request, projectId, "map", mapName)
 
   // Held until the map is open, so the turn settles onto a stage with something to rearrange.
   const release = await stubAssistantReply(page, {
@@ -139,7 +136,7 @@ const card = (extra: object) => ({
   files: [],
   opened: [],
   runs: [],
-  reports: [],
+  documents: [],
   study_steps: [],
   live: false,
   ...extra,
@@ -165,17 +162,11 @@ test("a report opens mid-reply, undo from the card and Cmd+Z take turns back", a
   const { id: projectId } = (await project.json()) as { id: string }
   const network = await importFixtureNetwork(request, projectId, `e2e-network-${suffix}`)
   const mapName = `e2e-map-${suffix}`
-  const map = await request.post("/api/v1/maps/", {
-    data: { project_id: projectId, name: mapName },
-  })
-  expect(map.status(), await map.text()).toBeLessThan(300)
-  const { id: mapId } = (await map.json()) as { id: string }
+  const mapId = await createDocument(request, projectId, "map", mapName)
   const reportTitle = `e2e-report-${suffix}`
-  const report = await request.post("/api/v1/reports/", {
-    data: { name: reportTitle, project_id: projectId, markdown: "Findings." },
+  const reportId = await createDocument(request, projectId, "report", reportTitle, {
+    markdown: "Findings.",
   })
-  expect(report.status(), await report.text()).toBe(201)
-  const { id: reportId } = (await report.json()) as { id: string }
 
   const timeline = await stubAssistantTimeline(page, { projectId, name: "Undo journey session" })
   timeline.seed({ id: randomUUID(), role: "user", parts: [text("Open a report")] })
@@ -201,7 +192,7 @@ test("a report opens mid-reply, undo from the card and Cmd+Z take turns back", a
     { kind: "report", id: reportId },
   ]
   const reportParts = {
-    reports: [{ report_id: reportId, title: reportTitle, action: "created" }],
+    documents: [{ document_id: reportId, kind: "report", title: reportTitle, action: "created" }],
     opened: [{ slot: "main", count: 1 }],
   }
   await timeline.message({ id: firstId, role: "assistant", status: "streaming", parts: [] })

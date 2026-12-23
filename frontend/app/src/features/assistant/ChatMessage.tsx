@@ -99,7 +99,7 @@ export const ChatMessage = memo(function ChatMessage({
     const text = partsText(view.parts)
     const answers = view.parts.flatMap((p) => (p.type === "answer" ? [p] : []))
     return (
-      <Message from="user">
+      <Message from="user" id={view.id}>
         <div className="group relative flex w-full flex-col items-end gap-1">
           {answers.length > 0 && <AnswerCards answers={answers} />}
           {text && <MessageContent>{text}</MessageContent>}
@@ -114,7 +114,7 @@ export const ChatMessage = memo(function ChatMessage({
   const thinking = view.status === "streaming" && !view.parts.some((p) => p.type !== "tool-call")
 
   return (
-    <Message from="assistant">
+    <Message from="assistant" id={view.id}>
       <MessageContent className="group relative flex flex-col gap-2">
         {thinking && <ThinkingLogo />}
         {view.parts.map((part, i) => {
@@ -409,10 +409,14 @@ function PartView({
           <ChangeCard part={part} turn={{ sessionId, messageId }} canUndo={canUndo && !part.live} />
         </div>
       )
-    case "report-ref":
+    case "document-ref":
       return (
         <div className="text-xs">
-          <ReferenceChip kind="report" id={part.report_id} />
+          {part.kind === "report" ? (
+            <ReferenceChip kind="report" id={part.document_id} />
+          ) : (
+            <span className="font-medium">{part.name}</span>
+          )}
         </div>
       )
     case "chart":

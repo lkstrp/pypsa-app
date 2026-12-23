@@ -5,14 +5,17 @@ from __future__ import annotations
 import copy
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
 from console.api.conversation import build_conversation
+from console.api.conversation_schemas import ToolCall
 from console.api.session_record import (
     EvalVerdict,
     SessionRecord,
+    _stage,
     derive_record,
     resolve_outcome,
 )
@@ -200,3 +203,36 @@ def test_tile_read_from_the_received_block() -> None:
 
 def test_no_tile_without_a_received_topic(content: SessionRecord) -> None:
     assert content.tile is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "stage"), [("report", "results"), ("map", "run")], ids=["report", "map"]
+)
+def test_only_a_saved_report_moves_the_stage_to_results(kind: str, stage: str) -> None:
+    def call(name: str, result: object = None) -> ToolCall:
+        return ToolCall(call_id=name, span_id=None, name=name, result=result)
+
+    items = [call("submit_bundle"), call("save_document", {"kind": kind})]
+    conversation = SimpleNamespace(turns=[SimpleNamespace(items=items)])
+
+    assert _stage(conversation) == stage  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("name", "stage"),
+    [
+        ("create_report", "results"),
+        ("edit_report", "results"),
+        ("save_document", "run"),
+    ],
+)
+def test_a_report_tool_moves_the_stage_without_a_recorded_result(
+    name: str, stage: str
+) -> None:
+    items = [
+        ToolCall(call_id=n, span_id=None, name=n, result=None)
+        for n in ("submit_bundle", name)
+    ]
+    conversation = SimpleNamespace(turns=[SimpleNamespace(items=items)])
+
+    assert _stage(conversation) == stage  # type: ignore[arg-type]

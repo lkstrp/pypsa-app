@@ -143,7 +143,7 @@ class TurnResult(BaseModel):
     # The turn's `chart` (inline definition) and `chart-ref` (board figure)
     # parts, verbatim and in part order.
     charts: list[dict[str, Any]] = []
-    # The report(s) the turn wrote to (`report-ref` parts).
+    # The report(s) the turn wrote to (`document-ref` parts).
     report_ids: list[str] = []
     # The questions of the turn's `ask` parts, in part order.
     asks: list[AskQuestion] = []
@@ -247,7 +247,11 @@ def _fold(row: dict[str, Any]) -> TurnResult:
         for p in tool_call_parts
     ]
     charts = [p for p in parts if p.get("type") in {"chart", "chart-ref"}]
-    report_ids = [str(p["report_id"]) for p in parts if p.get("type") == "report-ref"]
+    report_ids = [
+        str(p["document_id"])
+        for p in parts
+        if p.get("type") == "document-ref" and p.get("kind") == "report"
+    ]
     asks = [
         AskQuestion(
             id=str(q.get("id", "")),
@@ -714,9 +718,12 @@ class AppClient:
         study: dict[str, Any] | None = response.json()["study"]
         return study
 
-    async def report(self, report_id: str) -> dict[str, Any]:
-        """Return a report row with its `markdown`."""
-        response = await self._request("report", path_params={"report_id": report_id})
+    async def report(self, project_id: UUID, report_id: str) -> dict[str, Any]:
+        """Return a report document; its text is `body["markdown"]`."""
+        response = await self._request(
+            "document",
+            path_params={"project_id": str(project_id), "document_id": report_id},
+        )
         _raise_for_status(response)
         body: dict[str, Any] = response.json()
         return body

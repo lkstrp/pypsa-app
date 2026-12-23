@@ -64,11 +64,16 @@ def test_an_unparseable_project_config_has_no_run_folder_and_warns(
     assert "project config does not parse" in caplog.text
 
 
+@pytest.mark.parametrize(
+    "snapshot",
+    ["run: [unclosed\n", "start: 2013-02-30\n"],
+    ids=["syntax", "impossible-date"],
+)
 def test_an_unparseable_snapshot_warns(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, snapshot: str
 ) -> None:
     with caplog.at_level(logging.WARNING):
-        assert run_folder_of(_run(tmp_path, "run: [unclosed\n")) is None
+        assert run_folder_of(_run(tmp_path, snapshot)) is None
 
     assert "config snapshot does not parse" in caplog.text
 

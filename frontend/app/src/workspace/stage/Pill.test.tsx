@@ -5,6 +5,7 @@ import { act, fireEvent, screen, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { formatBinding } from "@/lib/shortcuts/registry"
 import { useShortcutStore } from "@/lib/shortcuts/store"
+import { reportDoc } from "@/test/fixtures/documents"
 import { renderApp, stubFetch } from "@/test/query-harness"
 import { useLayoutStore } from "@/workspace/layout/store"
 import { resetLayoutStore } from "@/workspace/layout/test-support"
@@ -19,7 +20,9 @@ const tabs = (...ids: string[]) =>
 async function openMenu() {
   const http = stubFetch()
   for (const id of ["r1", "r2"])
-    http.route(`/api/v1/reports/${id}`, () => ({ id, name: `Report ${id}`, project_id: "A" }))
+    http.route(`/api/v1/projects/A/documents/${id}`, () =>
+      reportDoc({ id, name: `Report ${id}`, project_id: "A" }),
+    )
   resetLayoutStore()
   useLayoutStore.getState().setActiveProject("A")
   const g: Group = { id: "g1", tabs: tabs("r1", "r2"), active: 0, size: 100 }

@@ -10,12 +10,12 @@ from pydantic_ai.toolsets import FunctionToolset
 from pypsa_app.backend.schemas.agent import (
     ChartPart,
     ChartRefPart,
+    DocumentRefPart,
     LayoutPart,
-    ReportRefPart,
 )
 from pypsa_app.backend.schemas.session_events import Resource
 
-type Part = type[ChartPart | ChartRefPart | LayoutPart | ReportRefPart]
+type Part = type[ChartPart | ChartRefPart | LayoutPart | DocumentRefPart]
 
 
 def _kind(model: Part) -> str:
@@ -24,7 +24,7 @@ def _kind(model: Part) -> str:
 
 
 _PARTS: dict[str, Part] = {
-    _kind(m): m for m in (ChartPart, ChartRefPart, LayoutPart, ReportRefPart)
+    _kind(m): m for m in (ChartPart, ChartRefPart, LayoutPart, DocumentRefPart)
 }
 
 

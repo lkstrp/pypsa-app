@@ -39,7 +39,9 @@ _ADMIN_SESSIONS = re.compile(r"^/api/v1/admin/sessions$")
 _ADMIN_SESSION = re.compile(r"^/api/v1/admin/sessions/(?P<sid>[0-9a-fA-F-]{36})$")
 _PROJECT = re.compile(r"^/api/v1/projects/(?P<pid>[0-9a-fA-F-]{36})$")
 _SESSION = re.compile(r"^/api/v1/agent/sessions/(?P<sid>[0-9a-fA-F-]{36})$")
-_REPORT = re.compile(r"^/api/v1/reports/(?P<rid>[0-9a-fA-F-]{36})$")
+_REPORT = re.compile(
+    r"^/api/v1/projects/(?P<pid>[0-9a-fA-F-]{36})/documents/(?P<rid>[0-9a-fA-F-]{36})$"
+)
 _NETWORKS_UPLOAD = re.compile(
     r"^/api/v1/projects/(?P<pid>[0-9a-fA-F-]{36})/networks/upload$"
 )
@@ -65,7 +67,7 @@ class FakeTurn:
     run_ids: list[UUID] = field(default_factory=list)
     # The `chart` and `chart-ref` parts the turn placed, built with
     # `chart_part` and `chart_ref_part`, and the reports it wrote to
-    # (`report-ref` parts).
+    # (`document-ref` parts).
     charts: list[dict[str, Any]] = field(default_factory=list)
     report_ids: list[str] = field(default_factory=list)
     # Polls of the session view the reply stays `queued` (empty) for before it
@@ -166,7 +168,12 @@ def _turn_parts(turn: FakeTurn, text: str) -> list[dict[str, Any]]:
     )
     parts.extend(turn.charts)
     parts.extend(
-        {"type": "report-ref", "report_id": report_id, "name": "Project report"}
+        {
+            "type": "document-ref",
+            "document_id": report_id,
+            "kind": "report",
+            "name": "Project report",
+        }
         for report_id in turn.report_ids
     )
     return parts
@@ -448,7 +455,7 @@ class FakeApp:
         if method == "GET" and (match := _SESSION.match(path)):
             return self._get_session(UUID(match.group("sid")))
         if match := _REPORT.match(path):
-            return self._get_report(UUID(match.group("rid")))
+            return self._get_report(match.group("pid"), UUID(match.group("rid")))
         if method == "POST" and (match := _NETWORKS_UPLOAD.match(path)):
             return self._upload_network(UUID(match.group("pid")), request)
         if method == "GET" and (match := _NETWORKS.match(path)):
@@ -863,10 +870,11 @@ class FakeApp:
         self._age_held(session_id)
         return httpx.Response(200, json=view)
 
-    def _get_report(self, report_id: UUID) -> httpx.Response:
+    def _get_report(self, project_id: str, report_id: UUID) -> httpx.Response:
         record = self.reports.get(report_id)
-        if record is None:
-            return httpx.Response(404, json={"detail": "Report not found"})
+        # A record without a project is found in any.
+        if record is None or record.get("project_id", project_id) != project_id:
+            return httpx.Response(404, json={"detail": "Document not found"})
         return httpx.Response(200, json=record)
 
     def set_board(

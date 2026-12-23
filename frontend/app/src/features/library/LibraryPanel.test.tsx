@@ -52,6 +52,7 @@ beforeEach(() => {
   stub.route("/api/v1/projects/", { data: [project("owner")], meta: LIST_META })
   stub.route("/api/v1/projects/A", project("owner"))
   stub.route("/api/v1/projects/A/contents", EMPTY_CONTENTS)
+  stub.route("/api/v1/projects/A/documents", [])
   stub.route("/api/v1/projects/A/networks", {
     data: [network("n1", "Base case"), network("n2", "Winter peak")],
   })

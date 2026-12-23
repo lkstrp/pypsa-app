@@ -7,10 +7,10 @@ import json
 import uuid
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.models import BoardEntry
 from pypsa_app.backend.models.boards import EntryOrigin
 from pypsa_app.backend.schemas.chart_style import ChartStyle
 from pypsa_app.backend.services.boards.merge import fingerprint, merge
+from pypsa_app.backend.services.boards.stored import StoredRow
 from pypsa_app.backend.services.charts import render
 from pypsa_app.backend.services.charts.registry import title_of
 from tests.support.catalogue import catalogue, make
@@ -40,18 +40,17 @@ def row(
     definition: ChartDefinition | None = None,
     position: int = 0,
     caption: str | None = None,
-) -> BoardEntry:
-    return BoardEntry(
+) -> StoredRow:
+    return StoredRow(
         id=uuid.uuid4(),
-        project_id=uuid.uuid4(),
-        scope_kind="results",
-        scope_id="n",
-        position=position,
         slug=slug,
-        definition=definition.model_dump(mode="json") if definition else None,
-        fingerprint=fingerprint(definition) if definition else None,
-        caption=caption,
+        position=position,
         origin=EntryOrigin.ASKED,
+        document=uuid.uuid4() if definition else None,
+        version=1 if definition else None,
+        name=title_of(definition) if definition else None,
+        definition=definition,
+        caption=caption,
     )
 
 
@@ -93,7 +92,7 @@ def test_slug_row_with_definition_replaces_its_slot() -> None:
     assert hidden == []
 
 
-def test_slug_row_without_definition_hides_its_slot() -> None:
+def test_slug_row_without_document_flips_its_slot() -> None:
     items = entries()
     base = drawable(items)
     figures, hidden = merge(items, [row(slug=base[1].slug)])
@@ -141,15 +140,18 @@ def test_fingerprint_ignores_absent_style_but_tells_a_restyled_copy_apart() -> N
     assert len(figures) == len(drawable(entries())) + 1
 
 
-def test_fingerprint_duplicate_shows_once() -> None:
+def test_a_stored_figure_equal_to_another_still_shows() -> None:
     items = entries()
-    same = drawable(items)[0].definition
-    figures, _ = merge(items, [row(definition=same), row(definition=same)])
-    assert len(figures) == len(drawable(items))
-    assert figures[0].origin == "catalogue"
+    base = drawable(items)
     other = variant(items)
-    figures, _ = merge(items, [row(definition=other), row(definition=other)])
-    assert len(figures) == len(drawable(items)) + 1
+    slot = row(slug=base[0].slug, definition=base[1].definition)
+    twins = [row(definition=other), row(definition=other)]
+    figures, hidden = merge(items, [slot, *twins])
+    assert [f.entry_id for f in figures] == [
+        *(e.slug for e in base),
+        *(str(t.id) for t in twins),
+    ]
+    assert hidden == []
 
 
 def test_first_look_entries_start_shown_and_the_rest_hidden() -> None:

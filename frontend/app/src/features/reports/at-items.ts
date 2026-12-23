@@ -8,7 +8,7 @@
 import { useCallback } from "react"
 import type { RefKind } from "@/workspace/references/kinds"
 import type { RunStatus } from "@/lib/api/types"
-import { useProjectNetworks, useProjectReports, useProjectRuns } from "@/lib/api/queries"
+import { useDocuments, useProjectNetworks, useProjectRuns } from "@/lib/api/queries"
 import { formatRelative } from "@/lib/format"
 import { runLabel } from "@/lib/run-label"
 import { RUN_STATUS_LABEL } from "@/lib/run-status"
@@ -39,7 +39,7 @@ export function useAtItems(projectId: string): (query: string) => AtItem[] {
   const opts = { throwOnError: false }
   const runs = useProjectRuns(projectId, opts).data?.data
   const networks = useProjectNetworks(projectId, opts).data?.data
-  const reports = useProjectReports(projectId, opts).data
+  const reports = useDocuments(projectId, "report", opts).data
 
   return useCallback(
     (query) => {
@@ -71,8 +71,7 @@ export function useAtItems(projectId: string): (query: string) => AtItem[] {
         .filter((r) => hit(r.name))
         .slice(0, AT_PAGE)
         .map((r) => ({
-          // A list row is a `ReportListItem`, not the `ReportResponse` `KINDS.report.label`
-          // expects (it lacks `markdown`), so this stays its own one-liner.
+          // A list row carries no body, so it cannot reuse `KINDS.report.label`.
           kind: "report" as const,
           id: r.id,
           label: r.name,

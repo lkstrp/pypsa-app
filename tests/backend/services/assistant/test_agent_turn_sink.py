@@ -32,11 +32,11 @@ from pypsa_app.backend.schemas.agent import (
     ChangedFileEntry,
     ChartPart,
     CompactionPart,
+    DocumentRefPart,
     LayoutAdd,
     LayoutPane,
     LayoutPart,
     MessageFailure,
-    ReportRefPart,
     StageSurface,
     TextPart,
     ToolCallPart,
@@ -121,8 +121,10 @@ def _chart(title: str = "Capacity", networks: tuple[str, ...] = ("n1",)) -> Char
     )
 
 
-def _ref(name: str = "Report") -> ReportRefPart:
-    return ReportRefPart(type="report-ref", report_id=REPORT_ID, name=name)
+def _ref(name: str = "Report") -> DocumentRefPart:
+    return DocumentRefPart(
+        type="document-ref", document_id=REPORT_ID, kind="report", name=name
+    )
 
 
 async def _metered_request(turn: _Turn) -> None:
@@ -340,7 +342,7 @@ async def test_a_second_chart_with_the_same_definition_replaces_in_place(
     assert indexes == [0, 1, 0]
 
 
-async def test_a_second_report_ref_with_the_same_id_replaces_in_place(
+async def test_a_second_document_ref_with_the_same_id_replaces_in_place(
     turn: _Turn, sink: TurnSink, log: MemorySessionLog, engine_db: Session
 ) -> None:
     sink.put(NewPart(_ref()))
@@ -1116,7 +1118,12 @@ async def test_a_workdir_only_turn_gives_a_files_only_card(
     (card,) = [p for p in _stored(turn.row(engine_db)) if isinstance(p, ChangeCardPart)]
     assert [(f.path, f.status) for f in card.files] == [("a.py", "modified")]
     assert card.live is False
-    assert (card.runs, card.reports, card.opened, card.study_steps) == ([], [], [], [])
+    assert (card.runs, card.documents, card.opened, card.study_steps) == (
+        [],
+        [],
+        [],
+        [],
+    )
 
 
 async def test_a_live_card_is_read_off_the_event_loop(

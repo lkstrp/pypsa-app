@@ -1207,7 +1207,7 @@ describe("AssistantColumn header", () => {
     expect(screen.getByRole("button", { name: "New conversation" })).toBeDisabled()
   })
 
-  it("switches to writing the report while a stream runs save_report", async () => {
+  it("switches to writing the document while a stream runs save_document", async () => {
     const s1 = session("s1", "Grid capacity", ALPHA)
     routes({ sessions: [s1] })
     http.route(
@@ -1225,12 +1225,12 @@ describe("AssistantColumn header", () => {
         event: "part",
         message_id: "m2",
         index: 0,
-        part: toolCall("t1", "save_report"),
+        part: toolCall("t1", "save_document"),
       },
     ]
     renderUi(<AssistantColumn projectId={ALPHA} />)
 
-    await waitFor(() => expect(status()).toHaveTextContent("writing the report"))
+    await waitFor(() => expect(status()).toHaveTextContent("writing the document"))
   })
 
   it("says waiting for you with an open ask", async () => {

@@ -12,10 +12,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
+  useAppendToReport,
   createProjectReport,
   showApiError,
   toast,
-  useAppendReport,
   useProject,
   useProjectContents,
 } from "@/lib/api/queries"
@@ -84,7 +84,7 @@ export function AddToReportMenu({
   const { data: contents } = useProjectContents(projectId)
   const qc = useQueryClient()
   const navigate = useNavigate()
-  const append = useAppendReport()
+  const append = useAppendToReport(projectId)
   const [creating, setCreating] = useState(false)
   if (!project || !canEdit(project.effective_role)) return null
 
@@ -98,7 +98,11 @@ export function AddToReportMenu({
               label: "Open",
               onClick: () =>
                 navigate(
-                  tabHref({ kind: "report", reportId: report.id, projectId: report.project_id }),
+                  tabHref({
+                    kind: "report",
+                    reportId: report.id,
+                    projectId: report.project_id,
+                  }),
                 ),
             },
           }),

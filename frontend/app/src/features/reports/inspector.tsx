@@ -1,12 +1,14 @@
-/** The report's inspector sections: outline, properties and linked networks. */
-import type { ReactNode } from "react"
+/** The report's inspector sections: outline, properties, linked networks and history. */
 import type { Editor } from "@tiptap/core"
 import { Network } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { PropertyList, PropertyRow } from "@/components/property-list"
 import { DateTime } from "@/components/date-time"
 import { ROLE_LABEL } from "@/lib/roles"
-import { useProject, useProjectContents, useReport } from "@/lib/api/queries"
+import { useDocument, useProject, useProjectContents } from "@/lib/api/queries"
 import { openTab, useTabBridge } from "@/workspace"
+import { DocumentHistory } from "@/features/documents"
+import { canEdit } from "@/lib/roles"
 import { Outline } from "./Outline"
 import type { ReportDescriptor } from "./kind"
 
@@ -17,30 +19,35 @@ export function OutlineSection() {
   return <Outline editor={editor} />
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+export function PropertiesSection({ desc }: { desc: ReportDescriptor }) {
+  const { data: report } = useDocument(desc.projectId, desc.reportId)
+  const { data: project } = useProject(desc.projectId)
+  if (!report) return null
   return (
-    <>
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate">{children}</dd>
-    </>
+    <PropertyList>
+      <PropertyRow label="Project">{project?.name ?? "…"}</PropertyRow>
+      <PropertyRow label="Created">
+        <DateTime value={report.created_at} />
+      </PropertyRow>
+      <PropertyRow label="Updated">
+        <DateTime value={report.updated_at} />
+      </PropertyRow>
+      <PropertyRow label="Your role">{ROLE_LABEL[report.effective_role]}</PropertyRow>
+    </PropertyList>
   )
 }
 
-export function PropertiesSection({ desc }: { desc: ReportDescriptor }) {
-  const { data: report } = useReport(desc.reportId)
-  const { data: project } = useProject(report?.project_id)
+export function HistorySection({ desc }: { desc: ReportDescriptor }) {
+  const { data: report } = useDocument(desc.projectId, desc.reportId)
+  const [flush] = useTabBridge<() => Promise<boolean>>("flush")
   if (!report) return null
   return (
-    <dl data-slot="inspector-properties" className="text-xs">
-      <Row label="Project">{project?.name ?? "…"}</Row>
-      <Row label="Created">
-        <DateTime value={report.created_at} />
-      </Row>
-      <Row label="Updated">
-        <DateTime value={report.updated_at} />
-      </Row>
-      <Row label="Your role">{ROLE_LABEL[report.effective_role]}</Row>
-    </dl>
+    <DocumentHistory
+      projectId={desc.projectId}
+      documentId={desc.reportId}
+      canRestore={canEdit(report.effective_role)}
+      beforeRestore={flush}
+    />
   )
 }
 

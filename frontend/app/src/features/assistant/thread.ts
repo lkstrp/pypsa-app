@@ -9,7 +9,7 @@ const WAITING_PHRASE = "waiting for you"
 export type AssistantStatus = { phrase: string; busy: boolean }
 
 const TOOL_PHRASES: Record<string, string> = {
-  save_report: "writing the report",
+  save_document: "writing the document",
   edit_report: "writing the report",
   run_python: "running code",
   run_shell: "running code",

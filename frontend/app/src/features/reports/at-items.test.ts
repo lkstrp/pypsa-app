@@ -6,7 +6,8 @@
 import { waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest"
 import { renderAppHook, stubFetch, type FetchStub } from "@/test/query-harness"
-import type { NetworkEntry, ReportListItem, RunResponse } from "@/lib/api/types"
+import { versionInfo } from "@/test/fixtures/documents"
+import type { NetworkEntry, DocumentListItem, RunResponse } from "@/lib/api/types"
 import { AT_PAGE, useAtItems } from "./at-items"
 
 let http: FetchStub
@@ -39,14 +40,17 @@ const NETWORK: NetworkEntry = {
   run_id: "r1",
 }
 
-const REPORT: ReportListItem = {
+const REPORT: DocumentListItem = {
   id: "rep1",
+  kind: "report",
+  address: "report:rep1",
   project_id: "p1",
   effective_role: "editor",
   name: "CO2 targets",
   slug: "overview",
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
+  version: versionInfo(1),
 }
 
 beforeEach(() => {
@@ -56,7 +60,7 @@ beforeEach(() => {
     meta: { total: 1, count: 1, offset: 0, limit: AT_PAGE },
   })
   http.route("/api/v1/projects/p1/networks", { data: [NETWORK] })
-  http.route("/api/v1/reports/", [REPORT])
+  http.route("/api/v1/projects/p1/documents", [REPORT])
 })
 
 /** Mounts the hook and waits until every list the test routed non-empty has landed. */
@@ -68,7 +72,7 @@ async function atItems(query: string, expectedCount: number) {
 
 describe("useAtItems", () => {
   it("filters reports by name and caps at AT_PAGE", async () => {
-    const reports: ReportListItem[] = [
+    const reports: DocumentListItem[] = [
       { ...REPORT, id: "rep1", name: "CO2 targets" },
       { ...REPORT, id: "rep2", name: "Cost breakdown" },
       { ...REPORT, id: "rep3", name: "co2 summary" },
@@ -77,7 +81,7 @@ describe("useAtItems", () => {
       { ...REPORT, id: "rep6", name: "CO2 extra" },
       { ...REPORT, id: "rep7", name: "Unrelated" },
     ]
-    http.route("/api/v1/reports/", reports)
+    http.route("/api/v1/projects/p1/documents", reports)
     http.route("/api/v1/runs/", {
       data: [],
       meta: { total: 0, count: 0, offset: 0, limit: AT_PAGE },
@@ -104,7 +108,7 @@ describe("useAtItems", () => {
       data: [],
       meta: { total: 0, count: 0, offset: 0, limit: AT_PAGE },
     })
-    http.route("/api/v1/reports/", [])
+    http.route("/api/v1/projects/p1/documents", [])
 
     const items = await atItems("co2", AT_PAGE)
     expect(items.map((i) => i.id)).toEqual(["n1", "n3", "n4", "n5", "n6"])
@@ -118,7 +122,7 @@ describe("useAtItems", () => {
     }))
     http.route("/api/v1/runs/", { data: runs, meta: { total: 7, count: 7, offset: 0, limit: 500 } })
     http.route("/api/v1/projects/p1/networks", { data: [] })
-    http.route("/api/v1/reports/", [])
+    http.route("/api/v1/projects/p1/documents", [])
 
     const items = await atItems("CO2", AT_PAGE)
     expect(items.map((i) => i.id)).toEqual(["r0", "r1", "r2", "r3", "r4"])

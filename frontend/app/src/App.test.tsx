@@ -2,6 +2,7 @@
  * The route table is the app's public address space. The redirects, the root
  * and the bare admin path are contracts with bookmarks, so they are pinned here.
  */
+import { reportDoc } from "@/test/fixtures/documents"
 import type { ReactNode } from "react"
 import type { QueryClient } from "@tanstack/react-query"
 import { screen, waitFor, within } from "@testing-library/react"
@@ -73,8 +74,7 @@ function LocationProbe() {
 const setup = (path: string, extra?: (http: FetchStub) => void, client?: QueryClient) => {
   http.route("/api/v1/version/", { ...VERSION, agent: "unconfigured" })
   http.route("/api/v1/auth/me", ME)
-  http.route("/api/v1/reports/", [])
-  http.route("/api/v1/maps/", [])
+  http.route("/api/v1/projects/p1/documents", [])
   http.route("/api/v1/agent/sessions/", [])
   http.route("/api/v1/runs/", { data: [], meta: LIST_META })
   http.route("/api/v1/models/", { default_model: "alpha", models: [] })
@@ -247,7 +247,10 @@ describe("AppRoutes global pages", () => {
   it("renders Admin without the assistant column or a composer", async () => {
     setup("/admin/users", (h) => {
       h.route("/api/v1/auth/me", { ...ME, role: "admin" })
-      h.route("/api/v1/admin/users", { data: [], meta: { ...LIST_META, limit: 200 } })
+      h.route("/api/v1/admin/users", {
+        data: [],
+        meta: { ...LIST_META, limit: 200 },
+      })
     })
     expect(await screen.findByRole("button", { name: "Create user" })).toBeInTheDocument()
     expect(screen.queryByTestId("assistant-header")).not.toBeInTheDocument()
@@ -291,7 +294,10 @@ describe("AppRoutes global pages", () => {
       (h) =>
         h.route("/api/v1/projects/", async () => {
           await lookup
-          return { data: [projectRow("p1", "Acme")], meta: { ...LIST_META, total: 1, count: 1 } }
+          return {
+            data: [projectRow("p1", "Acme")],
+            meta: { ...LIST_META, total: 1, count: 1 },
+          }
         }),
       client,
     )
@@ -527,16 +533,7 @@ describe("AppRoutes mis-filed artifacts", () => {
   it("shows the placeholder for a report opened under the wrong project", async () => {
     setup("/projects/p2/reports/r1", (h) => {
       h.route("/api/v1/projects/p2/contents", EMPTY_CONTENTS)
-      h.route("/api/v1/reports/r1", {
-        id: "r1",
-        name: "Findings",
-        slug: "report",
-        project_id: "p1",
-        markdown: "",
-        effective_role: "editor",
-        created_at: "2026-01-01T00:00:00Z",
-        updated_at: "2026-01-01T00:00:00Z",
-      })
+      h.route("/api/v1/projects/p2/documents/r1", { detail: "Document not found" }, 404)
     })
     // The artifact is never moved to its own project; the pane shows the placeholder.
     expect(await screen.findByText(/no longer exists/)).toBeInTheDocument()
@@ -563,16 +560,15 @@ describe("AppRoutes mis-filed artifacts", () => {
     seedTabs([{ kind: "report", reportId: "r1", projectId: "p1" }])
     setup("/projects/p1/networks/networks/n404.record", (h) => {
       h.route("/api/v1/projects/p1/networks/detail", { detail: "Network not found" }, 404)
-      h.route("/api/v1/reports/r1", {
-        id: "r1",
-        name: "Findings",
-        slug: "report",
-        project_id: "p1",
-        markdown: "",
-        effective_role: "editor",
-        created_at: "2026-01-01T00:00:00Z",
-        updated_at: "2026-01-01T00:00:00Z",
-      })
+      h.route(
+        "/api/v1/projects/p1/documents/r1",
+        reportDoc({
+          id: "r1",
+          name: "Findings",
+          slug: "report",
+          project_id: "p1",
+        }),
+      )
     })
     expect(await screen.findByText(/no longer exists/)).toBeInTheDocument()
     expect(screen.queryByText(/network not found/i)).not.toBeInTheDocument()

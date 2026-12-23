@@ -19,7 +19,7 @@
 import { randomUUID } from "node:crypto"
 import { expect, test } from "@playwright/test"
 
-import { importFixtureNetwork } from "../helpers/api"
+import { createDocument, documentPath, importFixtureNetwork } from "../helpers/api"
 
 test("a report's paragraph and chart render, an edit saves, and the chart pill appears on selection", async ({
   page,
@@ -46,11 +46,7 @@ test("a report's paragraph and chart render, an edit saves, and the chart pill a
     `::chart{source="statistics" form="bar" networks='${JSON.stringify([network.path])}' ` +
     `query='${JSON.stringify({ metric: "installed_capacity" })}'}`
   const markdown = `${paragraphText}\n\n${directive}`
-  const report = await request.post("/api/v1/reports/", {
-    data: { name: reportName, project_id: projectId, markdown },
-  })
-  expect(report.status(), await report.text()).toBe(201)
-  const { id: reportId } = (await report.json()) as { id: string }
+  const reportId = await createDocument(request, projectId, "report", reportName, { markdown })
 
   await page.goto(`/projects/${projectId}/reports/${reportId}`)
   // Once it settles, the stage rewrites the single-entity link to the layout form.
@@ -65,7 +61,7 @@ test("a report's paragraph and chart render, an edit saves, and the chart pill a
   const saved = page.waitForResponse(
     (res) =>
       res.request().method() === "PUT" &&
-      res.url().includes(`/api/v1/reports/${reportId}`) &&
+      res.url().includes(documentPath(projectId, reportId)) &&
       res.ok(),
   )
   await paragraph.click()

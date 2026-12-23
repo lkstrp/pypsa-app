@@ -2,6 +2,7 @@
  * The workspace's contribution to the tab title: the focused pane's active tab,
  * named the way the tab strip names it, over the project as the baseline.
  */
+import { reportDoc } from "@/test/fixtures/documents"
 import { act, waitFor } from "@testing-library/react"
 import { Route, Routes } from "react-router"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -31,16 +32,10 @@ beforeEach(() => {
   fetchStub.route("/api/v1/projects/A/networks", {
     data: [{ path: "n1", name: "Grid", state: "ready", origin: "workflow", version: "v1" }],
   })
-  fetchStub.route("/api/v1/reports/r1", {
-    id: "r1",
-    name: "Q1 review",
-    slug: "report",
-    markdown: "",
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
-    project_id: "A",
-    effective_role: "editor",
-  })
+  fetchStub.route(
+    "/api/v1/projects/A/documents/r1",
+    reportDoc({ id: "r1", name: "Q1 review", slug: "report", project_id: "A" }),
+  )
   seedTabs([], {}, "A")
 })
 

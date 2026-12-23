@@ -11,7 +11,6 @@ import pytest
 from pydantic import ValidationError
 
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
-from pypsa_app.backend.models import Report
 from pypsa_app.backend.schemas.agent import MessageContext, StageSurface, flat_groups
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant.stage import (
@@ -25,9 +24,9 @@ from pypsa_app.backend.services.assistant.stage import (
     resolve_surface,
     roles,
 )
-from pypsa_app.backend.services.reports import document
 from tests.support.agent_monitors import add_run
 from tests.support.compare_runs import run_with_members
+from tests.support.documents import add_report
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
@@ -52,13 +51,6 @@ def _split(dir_: str, *children: tuple[dict, int]) -> dict:
 
 def _context(stage: dict | None, **extra) -> MessageContext:
     return MessageContext.model_validate({"stage": stage, **extra})
-
-
-def _report(db: Session, project, name: str, slug: str) -> Report:
-    report = Report(project_id=project.id, name=name, slug=slug, markdown="")
-    db.add(report)
-    db.commit()
-    return report
 
 
 @pytest.mark.parametrize(
@@ -98,7 +90,7 @@ def test_a_repeated_surface_stays_in_its_first_group() -> None:
 
 def test_the_block_lists_every_group_and_every_kind(db: Session) -> None:
     project = add_project(db, add_user(db))
-    report = _report(db, project, "Costs", "costs")
+    report = add_report(db, project, "Costs")
     context = _context(
         _split(
             "h",
@@ -154,7 +146,7 @@ def test_a_kind_without_an_id_is_named_by_its_kind(db: Session) -> None:
 def test_a_report_of_another_project_is_left_out(db: Session) -> None:
     user = add_user(db)
     project = add_project(db, user)
-    foreign = _report(db, add_project(db, user), "Elsewhere", "elsewhere")
+    foreign = add_report(db, add_project(db, user), "Elsewhere")
     context = _context(
         _pane(_tab("report", str(foreign.id)), _tab("map", "main")), focused=1
     )
@@ -167,10 +159,24 @@ def test_a_report_of_another_project_is_left_out(db: Session) -> None:
     assert view.focused_report_id is None
 
 
+def test_a_report_tab_that_is_no_uuid_is_left_out(db: Session) -> None:
+    project = add_project(db, add_user(db))
+    report = add_report(db, project, "Costs")
+
+    view = describe_stage(
+        db,
+        project.id,
+        _context(_pane(_tab("report", report.slug), _tab("map", "main")), focused=1),
+    )
+
+    assert "Costs" not in (view.line or "")
+    assert view.focused_report_id is None
+
+
 def test_the_focused_report_follows_the_focused_groups_shown_tab(db: Session) -> None:
     project = add_project(db, add_user(db))
-    a = _report(db, project, "A", "a")
-    b = _report(db, project, "B", "b")
+    a = add_report(db, project, "A")
+    b = add_report(db, project, "B")
     stage = _split(
         "h",
         (_pane(_tab("report", str(a.id))), 50),
@@ -210,11 +216,6 @@ def test_fifty_one_tabs_are_rejected() -> None:
         _context(stage)
 
 
-def test_a_report_tab_needs_a_uuid() -> None:
-    with pytest.raises(ValidationError):
-        _context(_pane(_tab("report", "not-a-uuid")))
-
-
 def test_the_client_fixture_covers_exactly_the_server_surface_kinds() -> None:
     fixture = Path(__file__).parents[3] / "fixtures" / "stage_surface_kinds.json"
 
@@ -232,7 +233,7 @@ def test_an_unknown_surface_kind_is_refused_with_the_valid_kinds(db: Session) ->
 
 def test_a_compare_tab_is_named_after_its_halves(db: Session) -> None:
     project = add_project(db, add_user(db))
-    a = _report(db, project, "A", "a")
+    a = add_report(db, project, "A")
     compare = f"report:{a.id}|network:results%2Fbase.nc"
 
     view = describe_stage(
@@ -240,8 +241,8 @@ def test_a_compare_tab_is_named_after_its_halves(db: Session) -> None:
     )
 
     assert (
-        f'- compare "Compare \u00b7 A, base.nc", address compare:{compare} (shown)'
-        in view.line
+        f'- compare "Compare \u00b7 A, base.nc", address '
+        f"compare:report:{a.slug}|network:results%2Fbase.nc (shown)" in view.line
     )
 
 
@@ -259,7 +260,7 @@ def test_a_compare_resolves_each_half_and_refuses_a_nested_compare(db: Session) 
 
 def test_a_compare_half_names_a_report_by_slug(db: Session) -> None:
     access = editor_access(add_project(db, add_user(db)))
-    report = document.create_report(db, access, "Q3", "")
+    report = add_report(db, access.project, "Q3")
 
     surface, _ = resolve_surface(db, access, f"compare:report:{report.slug}|map:a")
 
@@ -270,7 +271,7 @@ def test_a_compare_half_names_a_report_by_slug(db: Session) -> None:
 
 def test_a_compare_of_a_surface_with_itself_is_refused(db: Session) -> None:
     access = editor_access(add_project(db, add_user(db)))
-    report = document.create_report(db, access, "Q3", "")
+    report = add_report(db, access.project, "Q3")
 
     with pytest.raises(UnprocessableError, match="two different"):
         resolve_surface(db, access, f"compare:report:{report.id}|report:{report.id}")
@@ -296,6 +297,40 @@ def test_main_is_the_widest_unpinned_group_and_side_the_next() -> None:
 
     assert main is groups[1][0]
     assert side is groups[2][0]
+
+
+def test_a_report_resolves_by_slug_or_id_to_its_id(db: Session) -> None:
+    project = add_project(db, add_user(db))
+    access = editor_access(project)
+    report = add_report(db, project, "Q3")
+
+    by_slug, name = resolve_surface(db, access, f"report:{report.slug}")
+    by_id, _ = resolve_surface(db, access, f"report:{report.id}")
+
+    assert by_slug.id == by_id.id == str(report.id)
+    assert name == f"report {report.slug}"
+
+
+def test_a_report_with_a_version_or_of_another_project_is_refused(db: Session) -> None:
+    user = add_user(db)
+    project = add_project(db, user)
+    access = editor_access(project)
+    report = add_report(db, project, "Q3")
+    foreign = add_report(db, add_project(db, user), "Elsewhere")
+
+    with pytest.raises(UnprocessableError, match="@version"):
+        resolve_surface(db, access, f"report:{report.slug}@2")
+    with pytest.raises(NotFoundError):
+        resolve_surface(db, access, f"report:{foreign.slug}")
+    with pytest.raises(NotFoundError):
+        resolve_surface(db, access, f"report:{foreign.id}")
+
+
+def test_a_map_with_a_version_is_refused(db: Session) -> None:
+    access = editor_access(add_project(db, add_user(db)))
+
+    with pytest.raises(UnprocessableError, match="name the map without @version"):
+        resolve_surface(db, access, f"map:{uuid.uuid4()}@3")
 
 
 def _line_of(db: Session, tabs: list[dict], active: int = 0) -> str:

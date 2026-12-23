@@ -278,6 +278,7 @@ test("thread-parts", async ({ page }) => {
   const runId = randomUUID()
   const liveRunId = randomUUID()
   const undoneRunId = randomUUID()
+  const reportId = randomUUID()
   // The stack has no such runs, so each card state gets its run's status from a stub.
   const runStub = (id: string, status: string) => ({
     id,
@@ -321,7 +322,9 @@ test("thread-parts", async ({ page }) => {
     to_tree: "b",
     opened: [{ slot: "main", count: 2 }],
     runs: [{ run_id: runId, name: "Dispatch run" }],
-    reports: [{ report_id: randomUUID(), title: "Congestion report", action: "created" }],
+    documents: [
+      { document_id: reportId, kind: "report", title: "Congestion report", action: "created" },
+    ],
     study_steps: ["settle_spec", "settle_spec", "write_bundle"],
     files: [
       { path: "config.yaml", status: "M", additions: 3, deletions: 1 },
@@ -380,9 +383,10 @@ test("thread-parts", async ({ page }) => {
         layout,
         { type: "run-ref", name: "Dispatch run", run_id: randomUUID() },
         {
-          type: "report-ref",
+          type: "document-ref",
           name: "Congestion report",
-          report_id: randomUUID(),
+          document_id: randomUUID(),
+          kind: "report",
         },
         {
           type: "clone-ref",
@@ -414,7 +418,8 @@ test("thread-parts", async ({ page }) => {
           undone: {
             stopped_runs: [undoneRunId],
             kept_runs: [],
-            kept_reports: [],
+            kept_documents: [],
+            deleted_documents: [reportId],
             // The user edited this file after the turn, so the undo left it.
             kept_files: ["scripts/solve.py"],
             study_steps: [],

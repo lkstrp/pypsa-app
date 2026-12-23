@@ -202,3 +202,22 @@ export async function waitForRunSettled(
   expect(httpError, httpError).toBe("")
   return status
 }
+
+/** Create a report or map document through the project's document route and return its id. */
+export async function createDocument(
+  request: APIRequestContext,
+  projectId: string,
+  kind: "report" | "map",
+  name: string,
+  body?: Record<string, unknown>,
+): Promise<string> {
+  const response = await request.post(`/api/v1/projects/${projectId}/documents`, {
+    data: { kind, name, ...(body ? { body } : {}) },
+  })
+  expect(response.status(), await response.text()).toBe(201)
+  return ((await response.json()) as { id: string }).id
+}
+
+/** The route that reads and saves one document. */
+export const documentPath = (projectId: string, documentId: string): string =>
+  `/api/v1/projects/${projectId}/documents/${documentId}`

@@ -83,9 +83,10 @@ class BaseInterview:
         self._session_id: UUID | None = None
         self._project_id: UUID | None = project_id
         # Every `chart` and `chart-ref` part over the interview, in order, and
-        # every report its messages link, first-seen order.
+        # every report its messages link with its project, first-seen order. A
+        # fork gives the copies new ids, so an id only resolves in its own project.
         self._charts: list[dict[str, Any]] = []
-        self._report_ids: list[str] = []
+        self._reports: list[tuple[UUID, str]] = []
         self.dialog: Dialog = []
         self.turns: list[TurnRecord] = []
 
@@ -175,7 +176,8 @@ class BaseInterview:
             self.dialog.append(("consultant", event))
         self.dialog.append(("consultant", consultant_text(turn)))
         self._charts.extend(turn.charts)
-        self._report_ids.extend(turn.report_ids)
+        if self._project_id is not None:
+            self._reports.extend((self._project_id, rid) for rid in turn.report_ids)
         self.turns.append(
             TurnRecord(
                 index=len(self.turns),
@@ -216,7 +218,7 @@ class BaseInterview:
             assistant_models=self._session_models,
             session_id=self._session_id,
             project_id=self._project_id,
-            report_ids=list(dict.fromkeys(self._report_ids)),
+            report_ids=list(dict.fromkeys(rid for _, rid in self._reports)),
             charts=len(self._charts),
             **fields,
         )
@@ -258,13 +260,15 @@ class BaseInterview:
 
     async def _collect_reports(self) -> str | None:
         sections: list[str] = []
-        for report_id in dict.fromkeys(self._report_ids):
+        for project_id, report_id in dict.fromkeys(self._reports):
             try:
-                report = await self.client.report(report_id)
+                report = await self.client.report(project_id, report_id)
             except AppError as exc:
                 self.log(f"could not fetch report {report_id}: {exc}")
                 continue
-            sections.append(f"## {report['name']}\n\n{report.get('markdown') or ''}")
+            sections.append(
+                f"## {report['name']}\n\n{report['body'].get('markdown') or ''}"
+            )
         if not sections:
             return None
         return "\n\n".join(sections).rstrip() + "\n"

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react"
-import { Conversation, ConversationContent } from "./Conversation"
+import { Conversation, ConversationContent, ConversationFocus } from "./Conversation"
 import { PromptInput } from "./PromptInput"
 import { ChatMessage } from "./ChatMessage"
 import { ModelSettingsHint } from "./ModelSettingsHint"
@@ -145,6 +145,7 @@ export function ChatPane({
       <AskContext.Provider value={ask}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <Conversation>
+            <ConversationFocus projectId={projectId} sessionId={sessionId} ready={view} />
             {/* The cards scroll with the conversation, so the pane keeps one
                 scroller and the composer below stays docked. */}
             <ConversationContent

@@ -32,7 +32,7 @@ import {
 import { boardKeys } from "./boards"
 import { networkKeys } from "./networks"
 import { projectFilterQ, projectKeys } from "./projects"
-import { reportKeys } from "./reports"
+import { documentKeys } from "./documents"
 import { runKeys } from "./runs"
 
 let http: FetchStub
@@ -231,7 +231,7 @@ const full: ToolEffectContext = { sessionId: "s1", projectId: "p1" }
 const bare: ToolEffectContext = { sessionId: "s1" }
 
 describe("invalidateUndoneTurn", () => {
-  it("refetches the reports, runs, project contents and workdir an undo changed", () => {
+  it("refetches the reports, boards, runs, project contents and workdir an undo changed", () => {
     const qc = testQueryClient()
     const seen: unknown[][] = []
     const spy = qc.invalidateQueries.bind(qc)
@@ -241,12 +241,13 @@ describe("invalidateUndoneTurn", () => {
     }) as typeof qc.invalidateQueries
     invalidateUndoneTurn(qc, full)
     for (const key of [
-      reportKeys.lists(),
-      reportKeys.details(),
+      documentKeys.lists(),
+      documentKeys.details(),
       runKeys.lists(),
       projectKeys.contents("p1"),
       projectKeys.workdirRoot("p1"),
       ["boards", "p1", "inputs"],
+      boardKeys.all("p1"),
     ])
       expect(seen, JSON.stringify(key)).toContainEqual([...key])
   })
@@ -261,7 +262,7 @@ describe("effectKeys", () => {
       workflow: [projectKeys.detail("p1")],
       workdir: [projectKeys.workdirRoot("p1"), ["boards", "p1", "inputs"]],
       networks: [networkKeys.list("p1")],
-      reports: [reportKeys.lists()],
+      documents: [documentKeys.lists()],
       boards: [boardKeys.all("p1")],
       study: [agentKeys.study("s1")],
     } satisfies Record<Resource, QueryKeys>
@@ -285,12 +286,12 @@ describe("effectKeys", () => {
   })
 
   it("unions the resources' keys, deduplicated by key identity", () => {
-    const union = effectKeys(["runs", "session", "runs", "reports", "reports"], full)
+    const union = effectKeys(["runs", "session", "runs", "documents", "documents"], full)
     expect(union).toEqual([
       runKeys.lists(),
       adminKeys.runs(),
       agentKeys.session("s1"),
-      reportKeys.lists(),
+      documentKeys.lists(),
     ])
   })
 })

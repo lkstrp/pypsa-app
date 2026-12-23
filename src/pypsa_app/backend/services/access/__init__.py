@@ -13,7 +13,7 @@ project at all, 403 a role that ranks below what the action demands.
 
 `resolve.resolve_access` runs that ladder once into an `Access` and every service
 takes the value rather than re-deriving the role. The `api/deps.py` dependencies
-(`require_project`, `require_record`, `require_report`, `require_run`,
+(`require_project`, `require_record`, `require_run`,
 `require_editable_session`, `resolve_body_project`) answer only whether the caller
 may see the object. They hand the route an `Access`, never a minimum role.
 `require_admin`, `admin_user` and `admin_backend` are the admin gate.

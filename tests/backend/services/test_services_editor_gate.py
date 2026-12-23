@@ -20,7 +20,6 @@ import inspect
 import pkgutil
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Self
 
 import pytest
@@ -31,9 +30,9 @@ from sqlalchemy import event
 import pypsa_app.backend.services as services_pkg
 from pypsa_app.backend.api import deps
 from pypsa_app.backend.api.routes.agent import router as agent_router
+from pypsa_app.backend.api.routes.project_documents import router as documents_router
 from pypsa_app.backend.api.routes.project_members import router as members_router
 from pypsa_app.backend.api.routes.projects import router as projects_router
-from pypsa_app.backend.api.routes.reports import router as reports_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.database import get_engine
 from pypsa_app.backend.errors import DomainError, ForbiddenError
@@ -41,7 +40,6 @@ from pypsa_app.backend.models import (
     ComputeBackendRow,
     Project,
     ProjectRole,
-    Report,
     Run,
     User,
 )
@@ -54,6 +52,7 @@ from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.services.access.policy import Access, effective_role
 from pypsa_app.backend.services.assistant import (
     chart_readback,
+    document_actions,
     monitors,
     stage,
     turn_actions,
@@ -69,14 +68,15 @@ from pypsa_app.backend.services.assistant.session import create_session
 from pypsa_app.backend.services.boards import service as boards_service
 from pypsa_app.backend.services.boards.address import resolve_address
 from pypsa_app.backend.services.boards.kinds import open_compare
-from pypsa_app.backend.services.maps import document as map_service
+from pypsa_app.backend.services.boards.placed import check_placed
+from pypsa_app.backend.services.documents import reports as document_reports
+from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.metering import run_cost
 from pypsa_app.backend.services.networks import ingest, records
 from pypsa_app.backend.services.projects import attach, delete, members, workdir
 from pypsa_app.backend.services.projects import project as project_service
 from pypsa_app.backend.services.projects.source import prepare_source
 from pypsa_app.backend.services.projects.workflow import clone_project_workflow
-from pypsa_app.backend.services.reports import document as report_service
 from pypsa_app.backend.services.runs import control, dispatch
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams
 from pypsa_app.backend.services.runs.queries import load_run, run_response, run_summary
@@ -87,6 +87,7 @@ from pypsa_app.backend.services.study.submit import submit_bundle
 from pypsa_app.backend.workdir.paths import ensure_app_dir, project_dir
 from tests.support.agent import mint_turn
 from tests.support.agent_monitors import add_run
+from tests.support.documents import compare_body
 from tests.support.study import bundle_doc
 from tests.support.users import (
     add_member,
@@ -102,6 +103,8 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Connection
     from sqlalchemy.orm import Session
 
+    from pypsa_app.backend.schemas.documents import DocumentResponse
+
 OWNER, EDITOR, VIEWER = ProjectRole.OWNER, ProjectRole.EDITOR, ProjectRole.VIEWER
 WRITE_VERBS = {"INSERT", "UPDATE", "DELETE"}
 
@@ -111,7 +114,7 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
     return (
         (projects_router, "/projects"),
         (members_router, "/projects"),
-        (reports_router, "/reports"),
+        (documents_router, "/projects"),
         (runs_router, "/runs"),
         (agent_router, "/agent"),
     )
@@ -123,7 +126,7 @@ def _access(db: Session, project: Project, user: User) -> Access:
 
 
 class Setup:
-    """A project with an owner, a viewer, an editor, a session, a report and a map."""
+    """A project with an owner, a viewer, an editor, a session and a document."""
 
     def __init__(self, db: Session) -> None:
         self.db = db
@@ -139,16 +142,9 @@ class Setup:
         self.owner = _access(db, self.project, owner)
         self.outsider = _access(db, self.project, add_user(db))
         self.session = mint_turn(db, owner, self.project)
-        report = report_service.load_report(
-            db, report_service.create_report(db, self.owner, "R", "").id
-        )
-        assert report is not None
-        self.report = report
-        map_document = map_service.load_map(
-            db, map_service.create_map(db, self.owner, "M", None).id
-        )
-        assert map_document is not None
-        self.map = map_document
+        created = documents.create(db, self.owner, "report", "D", None)
+        self.document_id = created.id
+        self.document_slug = created.slug
         backend = ComputeBackendRow(name="stored", type="slurm-ssh")
         db.add(backend)
         db.flush()
@@ -235,53 +231,51 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda s, a: workdir.write_workdir_file(s.db, a, "a.txt", "x"),
         EDITOR,
     ),
-    "document.create_report": (
-        lambda s, a: report_service.create_report(s.db, a, "R2", ""),
+    "document_actions.create_report_action": (
+        lambda s, a: document_actions.create_report_action(s.db, a, "R4", _id()),
         EDITOR,
     ),
-    "turn_actions.create_report_action": (
-        lambda s, a: turn_actions.create_report_action(s.db, a, "R4"),
-        EDITOR,
-    ),
-    "document.add_report": (
-        lambda s, a: report_service.add_report(s.db, a, "R3", ""),
-        EDITOR,
-    ),
-    "document.save_report": (
-        lambda s, a: report_service.save_report(
-            s.db, a, s.report, expected=None, name="x", markdown=None
+    "document_actions.save_document_action": (
+        lambda s, a: document_actions.save_document_action(
+            s.db,
+            a,
+            f"report:{s.document_id}",
+            None,
+            version=1,
+            body={"markdown": "x"},
+            message_id=_id(),
         ),
         EDITOR,
     ),
-    "document.edit_report": (
-        lambda s, a: report_service.edit_report(s.db, a, s.report, "", "x"),
-        EDITOR,
-    ),
-    "document.append_report": (
-        lambda s, a: report_service.append_report(s.db, a, s.report, "x"),
-        EDITOR,
-    ),
-    "document.list_maps": (lambda s, a: map_service.list_maps(s.db, a), VIEWER),
-    "document.create_map": (
-        lambda s, a: map_service.create_map(s.db, a, "M2", None),
-        EDITOR,
-    ),
-    "document.save_map": (
-        lambda s, a: map_service.save_map(
-            s.db, a, s.map, expected=None, name="x", spec=None
+    "document_actions.edit_report_action": (
+        lambda s, a: document_actions.edit_report_action(
+            s.db, a, "d", None, "", "x", _id()
         ),
         EDITOR,
     ),
-    "document.duplicate_map": (
-        lambda s, a: map_service.duplicate_map(s.db, a, s.map),
+    "service.create": (
+        lambda s, a: documents.create(s.db, a, "report", "D2", None),
         EDITOR,
     ),
-    "document.delete_map": (
-        lambda s, a: map_service.delete_map(s.db, a, s.map),
+    "service.save": (
+        lambda s, a: documents.save(s.db, a, s.document_id, version=1, name="x"),
         EDITOR,
     ),
-    "document.delete_report": (
-        lambda s, a: report_service.delete_report(s.db, a, s.report),
+    "service.restore": (
+        lambda s, a: documents.restore(s.db, a, s.document_id, 1),
+        EDITOR,
+    ),
+    "service.duplicate": (
+        lambda s, a: documents.duplicate(s.db, a, s.document_id),
+        EDITOR,
+    ),
+    "service.delete": (lambda s, a: documents.delete(s.db, a, s.document_id), EDITOR),
+    "service.undo_message": (
+        lambda s, a: documents.undo_message(s.db, a, uuid.uuid4()),
+        EDITOR,
+    ),
+    "reports.edit_text": (
+        lambda s, a: document_reports.edit_text(s.db, a, s.document_id, "", "x"),
         EDITOR,
     ),
     "control.cancel_run": (lambda s, a: control.cancel_run(s.db, a, s.run()), EDITOR),
@@ -375,20 +369,8 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda s, a: fold_for_review(s.db, a, s.session),
         EDITOR,
     ),
-    "turn_actions.save_report_action": (
-        lambda s, a: turn_actions.save_report_action(
-            s.db, a, s.report.slug, None, expected=None, markdown="x"
-        ),
-        EDITOR,
-    ),
     "turn_undo.undo_turn": (
         lambda s, a: turn_undo.undo_turn(s.db, a, s.session.id, _id()),
-        EDITOR,
-    ),
-    "turn_actions.edit_report_action": (
-        lambda s, a: turn_actions.edit_report_action(
-            s.db, a, s.report.slug, None, "", "x"
-        ),
         EDITOR,
     ),
     "turn_actions.start_session_run": (
@@ -488,36 +470,32 @@ READS: dict[str, Call] = {
     "project.project_response": lambda s, a: project_service.project_response(
         s.project, a
     ),
-    "document.report_response": lambda s, a: report_service.report_response(
-        s.report, a
-    ),
-    "document.report_list_item": lambda s, a: report_service.report_list_item(
-        s.report, a
-    ),
     "queries.run_response": lambda s, a: run_response(s.db, s.stored_run(), a),
     "queries.run_summary": lambda s, a: run_summary(
         run := s.stored_run(), a, run_cost(s.db, run.id)
     ),
     "records.network_detail": lambda s, a: records.network_detail(s.db, a, "n.record"),
-    "document.project_reports": lambda s, a: report_service.project_reports(s.db, a),
-    "document.report_candidates": lambda s, a: report_service.report_candidates(
-        s.db, a
-    ),
-    "turn_actions.list_reports_action": lambda s, a: turn_actions.list_reports_action(
-        s.db, a
-    ),
-    "document.resolve_report": lambda s, a: report_service.resolve_report(
-        s.db, a, s.report.slug
-    ),
-    "turn_actions.read_report_action": lambda s, a: turn_actions.read_report_action(
-        s.db, a, s.report.slug, None
-    ),
-    "turn_actions.target_report": lambda s, a: turn_actions.target_report(
-        s.db, a, s.report.slug, None
-    ),
     "turn_actions.session_run_view": lambda s, a: turn_actions.session_run_view(
         s.db, a, s.session, _id(), log_lines=1
     ),
+    "document_actions.list_documents_action": lambda s, a: (
+        document_actions.list_documents_action(s.db, a, "report")
+    ),
+    "document_actions.read_document_action": lambda s, a: (
+        document_actions.read_document_action(s.db, a, f"report:{s.document_id}", None)
+    ),
+    "document_actions.target_report": lambda s, a: document_actions.target_report(
+        s.db, a, "d", None
+    ),
+    "service.read": lambda s, a: documents.read(s.db, a, s.document_id),
+    "service.resolve": lambda s, a: documents.resolve(
+        s.db, a, Address.parse(f"report:{s.document_id}")
+    ),
+    "service.list_documents": lambda s, a: documents.list_documents(s.db, a, "report"),
+    "service.versions": lambda s, a: documents.versions(s.db, a, s.document_id),
+    "service.uses": lambda s, a: documents.uses(s.db, a, s.document_id),
+    "reports.candidates": lambda s, a: document_reports.candidates(s.db, a),
+    "reports.resolve_slug": lambda s, a: document_reports.resolve_slug(s.db, a, "d"),
     "service.board": lambda s, a: boards_service.board(s.db, a, "results", "n.record"),
     "kinds.open_compare": lambda s, a: open_compare(s.db, a, str(s.stored_run_id)),
     "service.compare_view": lambda s, a: boards_service.compare_view(
@@ -529,6 +507,9 @@ READS: dict[str, Call] = {
     "service.resolve_figure": lambda s, a: boards_service.resolve_figure(
         s.db, a, "results", "n.record", "balance-week"
     ),
+    "placed.check_placed": lambda s, a: check_placed(
+        s.db, a, s.document_id, compare_body()
+    ),
     "address.resolve_address": lambda s, a: resolve_address(
         s.db, a, Address.parse("network:n.record#results/balance-week")
     ),
@@ -536,23 +517,27 @@ READS: dict[str, Call] = {
         s.db,
         a,
         s.session.id,
-        s.report.id,
-        ReportChartRef(surface="report", report=s.report.slug, chart=1),
+        s.document_id,
+        ReportChartRef(surface="report", report=s.document_slug, chart=1),
     ),
     "turn_changes.live_card": lambda s, a: turn_changes.live_card(
         s.db, a, turn_changes.TurnChanges()
     ),
     "stage.resolve_surface": lambda s, a: stage.resolve_surface(
-        s.db, a, f"report:{s.report.slug}"
+        s.db, a, f"report:{s.document_slug}"
     ),
     "stage.resolve_shown": lambda s, a: stage.resolve_shown(
-        s.db, a, f"report:{s.report.slug}"
+        s.db, a, f"report:{s.document_slug}"
     ),
 }
 
 # ``access.policy`` is the gate itself (``require``, ``satisfies``, ``resolved_role``),
 # not a service that acts under one.
-CENSUS_SKIPPED_MODULES = {"pypsa_app.backend.services.access.policy"}
+CENSUS_SKIPPED_MODULES = {
+    "pypsa_app.backend.services.access.policy",
+    # Response builders under the access the document service already gated.
+    "pypsa_app.backend.services.documents.responses",
+}
 
 
 def _takes_access(func: Callable[..., object]) -> bool:
@@ -709,7 +694,7 @@ def test_the_tracer_sees_a_write_and_the_snapshot_a_file(db: Session) -> None:
     setup = Setup(db)
 
     with WriteTrace(setup.project) as trace:
-        report_service.create_report(db, setup.editor, "T", "x")
+        documents.create(db, setup.editor, "report", "T", None)
 
     assert any(s.lstrip().upper().startswith("INSERT") for s in trace.statements)
 
@@ -728,7 +713,6 @@ def test_the_tracer_sees_a_write_and_the_snapshot_a_file(db: Session) -> None:
     "dependency",
     [
         deps.require_project,
-        deps.require_report,
         deps.require_run,
         deps.require_editable_session,
         deps.resolve_body_project,
@@ -744,13 +728,9 @@ def test_the_loaders_return_none_for_an_unknown_id_and_load_members(
     setup = Setup(db)
     run = add_run(db, project=setup.project)
 
-    assert report_service.load_report(db, uuid.uuid4()) is None
     assert load_run(db, uuid.uuid4()) is None
-    report = report_service.load_report(db, setup.report.id)
     loaded_run = load_run(db, run.id)
-    assert report is not None
     assert loaded_run is not None
-    assert "members" in report.project.__dict__
     assert "members" in loaded_run.project.__dict__
 
 
@@ -770,7 +750,7 @@ def test_require_editable_session_loads_the_projects_members(db: Session) -> Non
 # --- routes: the same 403 for a viewer, 404 for a stranger -----------------------
 
 
-def _route_calls(project: Project, report: Report):
+def _route_calls(project: Project, report: DocumentResponse):
     editor_sentence = _sentence(EDITOR)
     owner_sentence = _sentence(OWNER)
     return [
@@ -797,10 +777,10 @@ def _route_calls(project: Project, report: Report):
         ),
         (
             "put",
-            f"/reports/{report.id}",
-            {"updated_at": datetime(2020, 1, 1, tzinfo=UTC).isoformat(), "name": "x"},
+            f"/projects/{project.id}/documents/{report.id}",
+            {"kind": "report", "version": 1, "name": "x"},
             editor_sentence,
-            "Report not found",
+            "Project not found",
         ),
     ]
 
@@ -810,8 +790,8 @@ def test_routes_answer_403_for_a_viewer_and_404_for_a_stranger(
 ) -> None:
     owner = add_user(db)
     project = add_project(db, owner)
-    report = report_service.create_report(
-        db, editor_access(project, owner, OWNER), "R", ""
+    report = documents.create(
+        db, editor_access(project, owner, OWNER), "report", "R", None
     )
     viewer = add_user(db)
     add_member(db, project, viewer, ProjectRole.VIEWER)
@@ -842,8 +822,8 @@ def test_a_stranger_gets_404_on_every_read_and_leaves_no_audit_line(
 ) -> None:
     owner = add_user(db)
     project = add_project(db, owner)
-    report = report_service.create_report(
-        db, editor_access(project, owner, OWNER), "R", ""
+    report = documents.create(
+        db, editor_access(project, owner, OWNER), "report", "R", None
     )
     session = mint_turn(db, owner, project)
     run = add_run(db, project=project)
@@ -853,7 +833,7 @@ def test_a_stranger_gets_404_on_every_read_and_leaves_no_audit_line(
     with caplog.at_level("INFO", logger=AUDIT_LOGGER):
         for url in (
             f"/projects/{project.id}",
-            f"/reports/{report.id}",
+            f"/projects/{project.id}/documents/{report.id}",
             f"/runs/{run.id}",
             f"/agent/sessions/{session.id}",
         ):

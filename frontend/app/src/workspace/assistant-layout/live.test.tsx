@@ -44,7 +44,7 @@ const card: ChangeCardPart = {
   files: [],
   opened: [],
   switched: 0,
-  reports: [],
+  documents: [],
   runs: [],
   study_steps: [],
 }

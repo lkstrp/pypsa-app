@@ -67,10 +67,11 @@ export interface ChartRefPart {
   gist: string | null
 }
 
-/** A report the turn wrote to. */
-export interface ReportRefPart {
-  type: "report-ref"
-  report_id: string
+/** A document the turn wrote to. */
+export interface DocumentRefPart {
+  type: "document-ref"
+  document_id: string
+  kind: "report" | "map" | "chart"
   name: string
 }
 
@@ -97,7 +98,7 @@ export type MessagePart =
   | ChangeCardPart
   | ChartPart
   | ChartRefPart
-  | ReportRefPart
+  | DocumentRefPart
   | AskPart
   | AnswerPart
 

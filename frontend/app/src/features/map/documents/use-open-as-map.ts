@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query"
-import { createMap, showApiError, useProject } from "@/lib/api/queries"
+import { createDocument, showApiError, useProject } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
 import { openTab, useProjectId } from "@/workspace"
 import { specOfSeed, type MapDocumentSeed } from "./seed"
@@ -14,7 +14,11 @@ export function useOpenAsMap(): ((seed: MapDocumentSeed) => void) | null {
   const { data: project } = useProject(projectId, { throwOnError: false })
   if (!projectId || !project || !canEdit(project.effective_role)) return null
   return (seed) => {
-    createMap(queryClient, projectId, seed.name, specOfSeed(seed))
+    createDocument(queryClient, projectId, {
+      kind: "map",
+      name: seed.name,
+      body: specOfSeed(seed),
+    })
       .then((map) => openTab({ kind: "map", projectId, mapId: map.id }))
       .catch(showApiError)
   }

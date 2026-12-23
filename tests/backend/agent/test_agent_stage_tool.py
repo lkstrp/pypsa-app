@@ -21,10 +21,10 @@ from pypsa_app.backend.schemas.agent import (
     StageTab,
 )
 from pypsa_app.backend.services import boards
-from pypsa_app.backend.services.reports import document
 from tests.support.agent import deps_for, run_context
 from tests.support.agent_monitors import add_run
 from tests.support.compare_runs import run_with_members
+from tests.support.documents import add_report
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
@@ -83,7 +83,7 @@ async def test_main_goes_to_the_widest_group_as_the_active_tab(
     engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
     user, proj = owned_project
-    report = document.create_report(engine_db, editor_access(proj, user), "Q3", "")
+    report = add_report(engine_db, proj, "Q3")
 
     result = await show_on_stage(
         _ctx(engine_db, user, proj), surface=f"report:{report.slug}"
@@ -102,9 +102,8 @@ async def test_main_goes_to_the_widest_group_as_the_active_tab(
     assert [t.kind for t in left.tabs] == ["map", "home", "report"]
     assert left.tabs[left.active] == shown
     assert [t.kind for t in right.tabs] == ["run"]
-    assert part.lines == [
-        "Requested report Q3 as a tab of group 1 (main), applies as the call ends."
-    ]
+    requested = f"Requested report {report.slug} as a tab of group 1 (main)"
+    assert part.lines == [f"{requested}, applies as the call ends."]
 
 
 async def test_main_skips_a_pinned_group(
@@ -263,7 +262,7 @@ async def test_compare_with_places_one_compare_surface(
     engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
     user, proj = owned_project
-    report = document.create_report(engine_db, editor_access(proj, user), "Q3", "")
+    report = add_report(engine_db, proj, "Q3")
 
     result = await show_on_stage(
         _ctx(engine_db, user, proj),
@@ -284,7 +283,7 @@ async def test_a_compare_of_two_spellings_of_one_report_errors(
     engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
     user, proj = owned_project
-    report = document.create_report(engine_db, editor_access(proj, user), "Q3", "")
+    report = add_report(engine_db, proj, "Q3")
 
     result = await show_on_stage(
         _ctx(engine_db, user, proj),
@@ -348,7 +347,7 @@ async def test_what_the_tool_placed_lands_in_the_turn_record(
     engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
     user, proj = owned_project
-    report = document.create_report(engine_db, editor_access(proj, user), "Q3", "")
+    report = add_report(engine_db, proj, "Q3")
     ctx = _ctx(engine_db, user, proj)
 
     await show_on_stage(ctx, surface=f"report:{report.slug}", slot="side")

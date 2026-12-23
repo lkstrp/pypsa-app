@@ -980,7 +980,11 @@ def _on_run(call: Callable[[AppClient, UUID], Awaitable[object]]) -> _Driver:
 def _on_report(call: Callable[[AppClient, UUID], Awaitable[object]]) -> _Driver:
     async def drive(_seed: AppClient, fake: FakeApp, _tmp: Path) -> _Call:
         report_id = uuid4()
-        fake.reports[report_id] = {"id": str(report_id), "markdown": "# v1\n"}
+        fake.reports[report_id] = {
+            "id": str(report_id),
+            "kind": "report",
+            "body": {"markdown": "# v1\n"},
+        }
         return lambda c: call(c, report_id)
 
     return drive
@@ -1049,7 +1053,7 @@ _DRIVERS: dict[str, _Driver] = {
     "wait_for_resume": _drive_wait_for_resume,
     "message_ids": _on_session(lambda c, s: c.message_ids(s)),
     "study": _on_session(lambda c, s: c.study(s)),
-    "report": _on_report(lambda c, r: c.report(str(r))),
+    "report": _on_report(lambda c, r: c.report(uuid4(), str(r))),
     "board": _drive_board,
     "upload_network": _on_nothing(
         lambda c, t: c.upload_network(uuid4(), _network_file(t))

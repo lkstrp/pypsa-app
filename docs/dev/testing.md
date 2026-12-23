@@ -78,6 +78,12 @@ supplies WebGL2), so a baseline made on an arm64 Mac matches the x86 CI runner. 
 runs the `chromium` project only. Regenerate against a running stack with
 `make test-e2e-maps MAPS_ARGS=--update-snapshots` and commit the PNGs.
 
+**Documents.** E2E specs create reports and maps through `createDocument` in `e2e/helpers/api.ts`
+and read them through `documentPath`; the old `/reports` and `/maps` routes are gone. Backend tests
+build a report with `tests/support/documents.py::add_report`; the service cases live in
+`tests/backend/services/documents/` and the route cases in
+`tests/backend/api/routes/projects/test_documents.py` and `tests/backend/api/routes/test_map_sources.py`.
+
 **Design screenshots.** `make screenshots` brings up the test stack and runs the `screenshots`
 Playwright project (`e2e/screenshots/design.spec.ts`). It seeds a fresh project with the fixture
 network, the fixture workflow and one settled run, a map and a report, then stubs an assistant reply

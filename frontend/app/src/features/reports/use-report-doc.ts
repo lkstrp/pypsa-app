@@ -25,8 +25,14 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router"
 import type { Editor } from "@tiptap/core"
-import type { ReportResponse } from "@/lib/api/types"
-import { ReportConflictError, useReport, useSaveReport, toast } from "@/lib/api/queries"
+import type { ReportDocument } from "@/lib/api/types"
+import {
+  DocumentConflictError,
+  isReportDocument,
+  toast,
+  useDocument,
+  useSaveDocument,
+} from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
 import { registerReportRenamer } from "./rename-registry"
 import { clearDirty, markDirty } from "@/workspace"
@@ -42,7 +48,7 @@ const PLACEHOLDER = "Write, press / for blocks, or ask the assistant"
 export type SaveState = "saved" | "saving" | "error"
 
 export interface ReportDoc {
-  report: ReportResponse | null
+  report: ReportDocument | null
   editor: Editor | null
   saveState: SaveState
   /** Why the last save failed, for the chip to show. null when nothing failed. */
@@ -51,21 +57,18 @@ export interface ReportDoc {
   retry: () => void
   /** Rewrite the title. Schedules the save on the same beat as a body edit. */
   rename: (name: string) => void
-  /** Fires any pending debounce and awaits the save chain, so a caller (a
-   *  run) that reads the editor's saved bytes right after this resolves never
-   *  races the debounce that would otherwise still be waiting to send them.
-   *  Resolves to whether the save actually landed: a network failure, a
-   *  server error, or a 409 that adopted someone else's copy instead all
-   *  resolve `false` (the existing save-error toast/chip is the user
-   *  feedback for that; a caller must not act as though its own edit made
-   *  it to the server), a report with nothing pending resolves `true`. */
+  /** Fires any pending debounce, awaits the saves, and resolves whether no edit is left unsaved. */
   flush: () => Promise<boolean>
   /** Edits from an earlier session that were never saved, offered rather than applied. */
   draft: { markdown: string; restore: () => void; discard: () => void } | null
 }
 
-export function useReportDoc(reportId: string | undefined): ReportDoc {
-  const { data: fetched } = useReport(reportId)
+export function useReportDoc(
+  projectId: string | undefined,
+  reportId: string | undefined,
+): ReportDoc {
+  const { data } = useDocument(projectId, reportId)
+  const fetched = isReportDocument(data) ? data : undefined
   const atItems = useAtItems(fetched && canEdit(fetched.effective_role) ? fetched.project_id : "")
   // The suggestion plugin reads the current function through this ref (via `getItems`), so no request
   // is issued per keystroke and a list landing later is seen by the next one.
@@ -73,10 +76,10 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
   useEffect(() => {
     atItemsRef.current = atItems
   })
-  const save = useSaveReport()
+  const save = useSaveDocument()
   const navigate = useNavigate()
 
-  const [meta, setMeta] = useState<ReportResponse | null>(null)
+  const [meta, setMeta] = useState<ReportDocument | null>(null)
   const [editor, setEditor] = useState<Editor | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [stashedMarkdown, setStashedMarkdown] = useState<string | null>(null)
@@ -87,21 +90,30 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
   const saveState: SaveState = save.isPending ? "saving" : saveError ? "error" : "saved"
 
   // The metadata as the pending save will read it, since setState is not immediate.
-  const current = useRef<ReportResponse | null>(null)
+  const current = useRef<ReportDocument | null>(null)
   const editorRef = useRef<Editor | null>(null)
   // Bumped every time a conflict adopts the server's copy. A save queued in
   // `chain` behind the one that conflicted captured its markdown before that
-  // adoption, but by the time its turn comes up `current.current.updated_at`
+  // adoption, but by the time its turn comes up `current.current.version`
   // already matches the newly adopted token, so, read fresh, it would look
   // like a legitimate save and succeed, silently overwriting the co-author's
   // version with stale content. `flush` captures the generation a save is
   // queued under, `send` compares it against the live one and drops the send
   // if a conflict landed in between.
   const conflictGen = useRef(0)
-  const apply = useCallback((next: ReportResponse) => {
+  const apply = useCallback((next: ReportDocument) => {
     current.current = next
     setMeta(next)
   }, [])
+
+  // A rename adds no version, so the name is sent only while set, else it would undo a colleague's.
+  const nameDirty = useRef(false)
+
+  // The editor's markdown when its content was last loaded or saved. The body is sent only when
+  // it differs. The stored text is no baseline, since the editor's form of it is not byte-equal
+  // and a rename that carried it would add a version. Neither is `onUpdate`, which a first focus
+  // can fire through the trailing paragraph the editor appends.
+  const savedMarkdown = useRef<string | null>(null)
 
   const saveRef = useRef(save)
   saveRef.current = save
@@ -113,6 +125,8 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
   // stash the conflict just wrote.
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pending = useRef(false)
+  // An edit the last save failed to keep, cleared when a conflict adopts the server copy.
+  const unsaved = useRef(false)
 
   // The markdown a save sends is a plain string snapshot, taken synchronously
   // when `flush` fires, never re-read from `editorRef` inside this async
@@ -120,48 +134,66 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
   // cleanup in the same synchronous pass that calls `flush`, so a snapshot
   // taken here, after that destroy has already happened, would read nothing.
   const send = useCallback(
-    async (meta: ReportResponse, markdown: string, generation: number): Promise<boolean> => {
+    async (meta: ReportDocument, markdown: string, generation: number): Promise<void> => {
       if (generation !== conflictGen.current) {
         // A conflict adopted the server's copy after this save was queued but
         // before its turn came up. Drop it rather than send it, the stash and
         // the adopted content stay exactly as the conflict left them, and the
         // dropped edit is not a clean save, so the beat must not claim it is.
         setSaveError("This report changed elsewhere. A later edit was not saved.")
+        unsaved.current = true
         markDirty({ kind: "report", reportId: meta.id, projectId: meta.project_id })
-        return false
+        return
       }
       try {
         // The token, read fresh here rather than off the `meta` this save was
         // queued with, this save sat behind another one in `chain`, and by
         // the time it actually runs that earlier save may have already
-        // landed and moved `current.current.updated_at` on. Sending the
+        // landed and moved `current.current.version` on. Sending the
         // stale, pre-queue token would 409 this save against the app's own
         // just-completed one and wipe whatever the user typed in between.
-        const token = current.current?.updated_at ?? meta.updated_at
+        const token = current.current?.version.number ?? meta.version.number
+        const sentName = nameDirty.current ? (current.current?.name ?? meta.name) : undefined
+        const body = markdown === savedMarkdown.current ? undefined : { markdown }
         const saved = await saveRef.current.mutateAsync({
+          projectId: meta.project_id,
           id: meta.id,
-          body: { updated_at: token, name: meta.name, markdown },
+          body: {
+            kind: "report",
+            version: token,
+            autosave: true,
+            ...(body && { body }),
+            ...(sentName === undefined ? {} : { name: sentName }),
+          },
         })
-        // Keep the local metadata, a rename may have landed since, take the new token.
+        savedMarkdown.current = markdown
+        // Keep the local metadata and take the new token. A rename typed since stays pending.
         const latest = current.current
-        if (latest && latest.id === saved.id)
-          apply({ ...latest, updated_at: saved.updated_at, markdown })
+        if (latest && latest.id === saved.id) {
+          if (sentName !== undefined && latest.name === sentName) nameDirty.current = false
+          apply({
+            ...latest,
+            name: nameDirty.current ? latest.name : saved.name,
+            version: saved.version,
+            updated_at: saved.updated_at,
+            ...(body && { body }),
+          })
+        }
         setSaveError(null)
         if (!draftOpen.current) clearStash(meta.id)
         clearDirty({ kind: "report", reportId: meta.id, projectId: meta.project_id })
-        return true
+        unsaved.current = false
       } catch (thrown) {
-        if (thrown instanceof ReportConflictError && thrown.current) {
+        if (thrown instanceof DocumentConflictError && isReportDocument(thrown.current)) {
           conflictGen.current += 1
+          unsaved.current = false
           const server = thrown.current
+          nameDirty.current = false
           const latest = current.current
           // The edit that lost the race is not thrown away, it stashes exactly
           // like a failed save, so reopening the tab can still recover it. What
           // is on screen adopts the server's copy right away, so it never lags
-          // behind what the server actually holds. The stash carries the
-          // server's own token, not the one the rejected write was based on,
-          // a save from the restored draft has to land against what the
-          // server actually holds now, or it would just 409 again forever.
+          // behind what the server actually holds.
           // Read fresh, not the `markdown` this save was queued with: a
           // keystroke typed while the PUT above was in flight lives only in
           // the editor, and `setContent` below is about to overwrite it with
@@ -180,16 +212,15 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
           }
           pending.current = false
           if (latest) {
-            stashDraft(meta.id, {
-              report: { ...latest, markdown: currentMarkdown, updated_at: server.updated_at },
-            })
+            stashDraft(meta.id, { markdown: currentMarkdown })
           }
           apply(server)
           if (liveEditor && !liveEditor.isDestroyed) {
-            liveEditor.commands.setContent(server.markdown, {
+            liveEditor.commands.setContent(server.body.markdown, {
               contentType: "markdown",
               emitUpdate: false,
             })
+            savedMarkdown.current = editorMarkdown(liveEditor)
           }
           setSaveError(null)
           markDirty({ kind: "report", reportId: server.id, projectId: server.project_id })
@@ -199,14 +230,15 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
               onClick: () => void copyToClipboard(currentMarkdown),
             },
           })
-          return false
+          return
         }
         // This branch runs even after the tab unmounted, which is what makes the
         // stash sufficient, every path that can lose edits comes through here.
         const message = thrown instanceof Error ? thrown.message : String(thrown)
         setSaveError(message)
+        unsaved.current = true
         const latest = current.current
-        if (latest) stashDraft(meta.id, { report: { ...latest, markdown } })
+        if (latest) stashDraft(meta.id, { markdown })
         markDirty({ kind: "report", reportId: meta.id, projectId: meta.project_id })
         // The report's place in its project workspace, so the recovery works from
         // anywhere in the app.
@@ -218,31 +250,38 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
           id: `report-save-${meta.id}`,
           action: { label: "Open report", onClick: () => navigate(target) },
         })
-        return false
       }
     },
     [apply, navigate],
   )
 
   // One save at a time, so the next one always sees the token the last one got.
-  // Also doubles as the last known save outcome: nothing pending resolves the
-  // way the previous send left it (`true` before any save has ever run).
   // `timer`/`pending` are hoisted above `send`, declared with `saveRef` above.
-  const chain = useRef<Promise<boolean>>(Promise.resolve(true))
+  const chain = useRef<Promise<void>>(Promise.resolve())
 
+  // A conflict's adopted copy counts as saved, a failed save or an edit typed meanwhile does not.
   const flush = useCallback((): Promise<boolean> => {
-    if (!pending.current) return chain.current
+    // A save queued while waiting extends the chain, so wait until it stops growing.
+    const settled = async () => {
+      let seen: Promise<void>
+      do {
+        seen = chain.current
+        await seen
+      } while (chain.current !== seen)
+      return !unsaved.current && !pending.current
+    }
+    if (!pending.current) return settled()
     pending.current = false
     if (timer.current) clearTimeout(timer.current)
     const meta = current.current
     const liveEditor = editorRef.current
-    if (!meta?.id || !liveEditor) return chain.current
+    if (!meta?.id || !liveEditor) return settled()
     const markdown = editorMarkdown(liveEditor)
     const generation = conflictGen.current
     // `send` never throws, it catches everything itself, so `chain` never
     // rejects and a second, onRejected callback here would be dead code.
     chain.current = chain.current.then(() => send(meta, markdown, generation))
-    return chain.current
+    return settled()
   }, [send])
 
   // Read by the beforeunload effect below, whose own dependency array can't
@@ -263,7 +302,7 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
   }, [flush])
 
   const patchMeta = useCallback(
-    (fn: (report: ReportResponse) => ReportResponse) => {
+    (fn: (report: ReportDocument) => ReportDocument) => {
       const prev = current.current
       if (!prev) return
       apply(fn(prev))
@@ -273,7 +312,10 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
   )
 
   const rename = useCallback(
-    (name: string) => patchMeta((report) => ({ ...report, name })),
+    (name: string) => {
+      nameDirty.current = true
+      patchMeta((report) => ({ ...report, name }))
+    },
     [patchMeta],
   )
 
@@ -291,7 +333,7 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
   // has already consumed, so the idle-adoption effect below only ever acts
   // on a genuine *later* refetch, never on the object the seed pass itself
   // just handled.
-  const handledFetch = useRef<ReportResponse | null>(null)
+  const handledFetch = useRef<ReportDocument | null>(null)
   useEffect(() => {
     if (!fetched || seeded.current === fetched.id) return
     seeded.current = fetched.id
@@ -302,20 +344,21 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
     const stashed = peekStash(fetched.id)
     if (stashed) {
       draftOpen.current = true
-      setStashedMarkdown(stashed.report.markdown)
+      setStashedMarkdown(stashed.markdown)
     }
 
     const created = newReportEditor({
-      content: fetched.markdown,
+      content: fetched.body.markdown,
       editable: canEdit(fetched.effective_role),
       placeholder: PLACEHOLDER,
       slashMenu: true,
       atPicker: { getItems: () => atItemsRef.current },
       projectId: fetched.project_id,
       getReportName: () => current.current?.name,
-      getReportSlug: () => current.current?.slug,
+      getReportSlug: () => current.current?.slug ?? undefined,
       onUpdate: () => schedule(),
     })
+    savedMarkdown.current = editorMarkdown(created)
     editorRef.current = created
     setEditor(created)
     // ProseMirror measures the DOM, which jsdom does not do, so tests drive
@@ -343,14 +386,13 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
   // would read that as a fresher copy and clobber the just-adopted content
   // with what the conflict already superseded, the moment `save.isPending`
   // flips (it, not `fetched`, is what changed on this hook's own commit).
-  // `updated_at` is an ISO-8601 timestamp, so lexicographic order is
-  // chronological order.
+  // Version numbers only grow, so a plain number comparison orders them.
   //
   // Any save in progress or standing in error takes priority: the fetch is
   // simply ignored and the next save goes through the existing 409 path in
   // `send`, which stashes the user's edit and adopts the server copy with a
   // toast. The guard also makes this effect loop-safe: `apply(fetched)` sets
-  // `current.current.updated_at` to the token just adopted, so the identical
+  // `current.current.version` to the token just adopted, so the identical
   // condition is false on the re-run this effect's own `apply` triggers.
   //
   // `handledFetch` skips the seed pass: the seed effect already adopted this
@@ -361,16 +403,26 @@ export function useReportDoc(reportId: string | undefined): ReportDoc {
   useEffect(() => {
     if (!fetched || seeded.current !== fetched.id) return
     if (fetched === handledFetch.current) return
-    if (!(fetched.updated_at > (current.current?.updated_at ?? ""))) return
     if (pending.current || save.isPending || saveError) return
+    const held = current.current
+    if (held && fetched.version.number === held.version.number) {
+      // A rename adds no version, so take a colleague's name and keep the body.
+      if (!nameDirty.current && fetched.name !== held.name) {
+        handledFetch.current = fetched
+        apply({ ...held, name: fetched.name })
+      }
+      return
+    }
+    if (!(fetched.version.number > (held?.version.number ?? 0))) return
     apply(fetched)
     handledFetch.current = fetched
     const liveEditor = editorRef.current
     if (liveEditor && !liveEditor.isDestroyed) {
-      liveEditor.commands.setContent(fetched.markdown, {
+      liveEditor.commands.setContent(fetched.body.markdown, {
         contentType: "markdown",
         emitUpdate: false,
       })
+      savedMarkdown.current = editorMarkdown(liveEditor)
     }
   }, [fetched, save.isPending, saveError, apply])
 

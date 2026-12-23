@@ -47,6 +47,7 @@ const figure = (over: Partial<BoardFigure>): BoardFigure => ({
   title: "Capacity",
   gist: "What is built",
   origin: "catalogue",
+  document: null,
   definition: networkDefinition("statistics.bar", [NET]),
   ...over,
 })

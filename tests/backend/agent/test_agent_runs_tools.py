@@ -687,7 +687,7 @@ async def test_clone_workflow_visible_without_exec_config(deps: TurnDeps) -> Non
 
     assert "clone_workflow" in names
     assert names & EXEC_TOOLS == set()
-    assert {"list_networks", "save_report"} <= names
+    assert {"list_networks", "save_document"} <= names
 
 
 async def test_cancel_run_returns_the_body_and_never_halts(

@@ -50,7 +50,7 @@ A project role is one of three, ranked `viewer < editor < owner`:
 | Role | Grants |
 |------|--------|
 | `viewer` | read the project and its networks, reports, runs |
-| `editor` | viewer, plus upload/register/rename/delete a network; create/save/delete a report; create/cancel/delete a run; start or continue an assistant session |
+| `editor` | viewer, plus upload/register/rename/delete a network; create/save/restore/delete a report, map or chart; create/cancel/delete a run; start or continue an assistant session |
 | `owner` | editor, plus rename the project, toggle `instance_visible`, delete the project |
 
 Creating a project needs nothing beyond an active account — the caller becomes its
@@ -72,7 +72,7 @@ so the frontend never re-derives them either.
 Ownership lives only in membership rows — there is no per-project creator
 column — so "who owns a project" is always a question about membership, never a
 stored field. That also means content inside a shared project (a network, a report, a
-run) carries no creator of its own: once multiple members can touch a project,
+run) carries no creator of its own, except that each version of a report, map or chart records its author: once multiple members can touch a project,
 attributing a network to "whoever uploaded it" would need its own column and its own
 lifecycle, which this phase deliberately doesn't add.
 
@@ -123,7 +123,7 @@ project."` is the same sentence over HTTP and from the assistant.
 
 A stranger — someone with no membership row on a private project — gets 404, not 403:
 a refused project and a nonexistent one must be indistinguishable, or the response
-itself would leak that the project exists. This is why the project, network, report and run lookups all resolve access through the
+itself would leak that the project exists. This is why the project, network, document and run lookups all resolve access through the
 same ladder and raise the same not-found detail whether the row is genuinely missing or
 merely invisible to the caller.
 

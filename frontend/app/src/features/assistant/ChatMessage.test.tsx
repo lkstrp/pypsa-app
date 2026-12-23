@@ -5,7 +5,8 @@
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { MessagePart, ReportResponse } from "@/lib/api/types"
+import { reportDoc } from "@/test/fixtures/documents"
+import type { MessagePart, ReportDocument } from "@/lib/api/types"
 import { useLayoutStore } from "@/workspace"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import {
@@ -175,7 +176,7 @@ describe("ChatMessage parts", () => {
           opened: [],
           switched: 0,
           runs: [],
-          reports: [],
+          documents: [],
           study_steps: [],
           live: false,
         },
@@ -202,7 +203,7 @@ describe("ChatMessage parts", () => {
           opened: [],
           switched: 0,
           runs: [],
-          reports: [],
+          documents: [],
           study_steps: [],
           live: false,
         },
@@ -238,7 +239,7 @@ describe("ChatMessage parts", () => {
           opened: [],
           switched: 0,
           runs: [],
-          reports: [],
+          documents: [],
           study_steps: [],
           live: false,
         },
@@ -450,16 +451,13 @@ describe("inline reference chips in text", () => {
   const NETWORK_PATH = "results/networks/base.record"
   const REPORT_ID = "66666666-6666-6666-6666-666666666666"
 
-  const REPORT: ReportResponse = {
+  const REPORT: ReportDocument = reportDoc({
     id: REPORT_ID,
     name: "Overview",
     slug: "overview",
     project_id: "p1",
-    effective_role: "editor",
-    created_at: "2026-01-01T00:00:00Z",
-    updated_at: "2026-01-01T00:00:00Z",
     markdown: "# Title",
-  }
+  })
 
   it("renders a :run directive inline as a link named by its configfile", async () => {
     const fetch = http
@@ -483,7 +481,7 @@ describe("inline reference chips in text", () => {
     fetch.route("/api/v1/projects/p1/networks", {
       data: [{ path: NETWORK_PATH, name: "Base network", state: "ready", origin: "workflow" }],
     })
-    fetch.route(`/api/v1/reports/${REPORT_ID}`, REPORT)
+    fetch.route(`/api/v1/projects/p1/documents/${REPORT_ID}`, REPORT)
     renderTurn(
       assistantTurn([
         {
@@ -518,10 +516,14 @@ describe("inline reference chips in text", () => {
     expect(link).toHaveTextContent("Open in Results")
   })
 
-  it("renders a report-ref part as a single report chip", async () => {
+  it("renders a document-ref part as a single report chip", async () => {
     const fetch = http
-    fetch.route(`/api/v1/reports/${REPORT_ID}`, REPORT)
-    renderTurn(assistantTurn([{ type: "report-ref", report_id: REPORT_ID, name: "Overview" }]))
+    fetch.route(`/api/v1/projects/p1/documents/${REPORT_ID}`, REPORT)
+    renderTurn(
+      assistantTurn([
+        { type: "document-ref", document_id: REPORT_ID, kind: "report", name: "Overview" },
+      ]),
+    )
 
     expect(await screen.findByText("Overview")).toBeInTheDocument()
     expect(screen.getAllByText("Overview")).toHaveLength(1)

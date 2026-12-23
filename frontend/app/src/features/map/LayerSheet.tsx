@@ -24,18 +24,20 @@ import { patchLayer } from "./spec"
 import { useSourceActions } from "./source-actions"
 
 export function LayerSheet({
+  projectId,
   mapId,
   row,
   state,
   onClose,
 }: {
+  projectId: string
   mapId: string
   row: LayerRowModel
   state: LayerState<unknown>
   onClose(): void
 }) {
-  const { editable, update } = useMapDoc(mapId)
-  const sourceActions = useSourceActions(mapId)
+  const { editable, update } = useMapDoc(projectId, mapId)
+  const sourceActions = useSourceActions(projectId, mapId)
   const type = LAYER_TYPES.get(row.type)
   const { source } = row.instance
   const Controls = type.Controls

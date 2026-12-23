@@ -11,9 +11,9 @@ from urllib.parse import quote, unquote
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.models import Report, Run
-from pypsa_app.backend.schemas.address import Address
+from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.models import Document, Run
+from pypsa_app.backend.schemas.address import DOCUMENT_KINDS, Address
 from pypsa_app.backend.schemas.agent import (
     FULL,
     LayoutAdd,
@@ -29,7 +29,8 @@ from pypsa_app.backend.schemas.agent import (
     flat_groups,
 )
 from pypsa_app.backend.services.boards.address import resolve_address
-from pypsa_app.backend.services.reports import document
+from pypsa_app.backend.services.documents import reports as report_documents
+from pypsa_app.backend.services.documents import store
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -119,7 +120,7 @@ def compare_of(a: StageSurface, b: StageSurface) -> StageSurface:
 SAFE = "-_.!~*'()"
 
 
-def _name(tab: StageTab, reports: dict[uuid.UUID, Report]) -> tuple[str, str] | None:
+def _name(tab: StageTab, reports: dict[str, Document]) -> tuple[str, str] | None:
     """Return the tab's readable name and address id, None for a report to hide."""
     if tab.kind == "compare":
         halves = compare_halves(tab)
@@ -128,13 +129,19 @@ def _name(tab: StageTab, reports: dict[uuid.UUID, Report]) -> tuple[str, str] | 
         names = [_name(StageTab(kind=h.kind, id=h.id), reports) for h in halves]
         if any(n is None for n in names):
             return None
-        return f"Compare \N{MIDDLE DOT} {', '.join(n[0] for n in names if n)}", tab.id
+        label = ", ".join(n[0] for n in names if n)
+        address = "|".join(
+            f"{h.kind}:{quote(n[1], safe=SAFE)}"
+            for h, n in zip(halves, names, strict=True)
+            if n
+        )
+        return f"Compare \N{MIDDLE DOT} {label}", address
     if tab.kind in _LABELS:
         return _LABELS[tab.kind], tab.id
     if tab.kind != "report":
         return tab.id.rsplit("/", 1)[-1] or tab.id or tab.kind, tab.id
-    report = reports.get(uuid.UUID(tab.id))
-    return (report.name, report.slug) if report is not None else None
+    report = reports.get(tab.id)
+    return (report.name, str(report.slug)) if report is not None else None
 
 
 def _where(section: str, item: str | None) -> str:
@@ -156,7 +163,12 @@ def _marks(tab: StageTab, *, shown: bool) -> list[str]:
 
 def _report_ids(tab: StageSurface) -> list[uuid.UUID]:
     halves = compare_halves(tab) or (tab,)
-    return [uuid.UUID(h.id) for h in halves if h.kind == "report"]
+    ids = []
+    for h in halves:
+        if h.kind == "report":
+            with contextlib.suppress(ValueError):
+                ids.append(uuid.UUID(h.id))
+    return ids
 
 
 def describe_stage(
@@ -173,10 +185,12 @@ def describe_stage(
     wanted = {i for g, _ in groups for t in g.tabs for i in _report_ids(t)}
     reports = (
         {
-            r.id: r
+            str(r.id): r
             for r in db.scalars(
-                select(Report).where(
-                    Report.project_id == project_id, Report.id.in_(wanted)
+                select(Document).where(
+                    Document.project_id == project_id,
+                    Document.kind == "report",
+                    Document.id.in_(wanted),
                 )
             )
         }
@@ -213,7 +227,7 @@ def describe_stage(
             shown = i == group.active
             marks = _marks(tab, shown=shown)
             if shown and n == focused and tab.kind == "report":
-                focused_report = uuid.UUID(tab.id)
+                focused_report = reports[tab.id].id
             suffix = f" ({', '.join(marks)})" if marks else ""
             lines.append(f'- {tab.kind} "{name}", address {tab.kind}:{address}{suffix}')
     return TurnView(
@@ -274,9 +288,10 @@ def _resolve_compare(
 def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurface, str]:
     """Parse a ``kind:id`` string as a surface with the id the browser uses, and a name.
 
-    A report may be named by slug or UUID and must be the project's; a run must
-    exist in the project. Any other kind in ``STAGE_SURFACE_KINDS`` passes
-    through, one without an id such as ``library:`` too; unknown kinds are refused.
+    A report may be named by slug or UUID, comes back as its UUID, and must be the
+    project's; a run must exist in the project. Any other kind in
+    ``STAGE_SURFACE_KINDS`` passes through, one without an id such as ``library:``
+    too; unknown kinds are refused.
     """
     kind, sep, ident = text.partition(":")
     if not sep:
@@ -289,16 +304,19 @@ def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurfac
     name = None
     if kind == "compare":
         return _resolve_compare(db, access, ident)
+    if kind in DOCUMENT_KINDS and "@" in ident:
+        msg = f"A tab shows the newest version; name the {kind} without @version."
+        raise UnprocessableError(msg)
     if kind == "report":
         try:
-            report = db.get(Report, uuid.UUID(ident))
+            report = store.get(db, access.project.id, uuid.UUID(ident), "report")
         except ValueError:
-            report = document.resolve_report(db, access, ident)
-        if report is None or report.project_id != access.project.id:
-            raise document.ReportNotFoundError(
-                ident, document.report_candidates(db, access)
-            )
-        ident, name = str(report.id), report.name
+            report = report_documents.resolve_slug(db, access, ident)
+        except NotFoundError as e:
+            raise report_documents.ReportNotFoundError(
+                ident, report_documents.candidates(db, access)
+            ) from e
+        ident, name = str(report.id), report.slug
     elif kind == "run":
         try:
             run = db.get(Run, uuid.UUID(ident))

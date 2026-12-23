@@ -1,0 +1,184 @@
+"""Report documents: slugs, text edits and what the markdown refers to."""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Any, TypedDict
+
+from sqlalchemy import select
+
+from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.models import Document, ProjectRole
+from pypsa_app.backend.schemas.directive import (
+    directive_networks,
+    parse_chart_directives,
+    parse_entity_ref_offsets,
+)
+from pypsa_app.backend.schemas.documents import REPORT_TEXT_MAX, ReportBody
+from pypsa_app.backend.services.access.policy import require
+from pypsa_app.backend.services.documents import responses, store
+from pypsa_app.backend.utils.text_edit import Ambiguous, NotFound, replace_once
+
+if TYPE_CHECKING:
+    import uuid
+    from collections.abc import Mapping
+
+    from sqlalchemy.orm import Session
+
+    from pypsa_app.backend.schemas.documents import DocumentResponse
+    from pypsa_app.backend.services.access.policy import Access
+
+__all__ = [
+    "ReportCandidate",
+    "ReportNotFoundError",
+    "candidate_listing",
+    "candidates",
+    "edit_text",
+    "first_heading",
+    "network_paths",
+    "resolve_slug",
+]
+
+
+class ReportCandidate(TypedDict):
+    slug: str
+    name: str
+
+
+def candidate_listing(found: list[ReportCandidate]) -> str:
+    """Return the candidates as ``slug (name), ...``, ``none`` when empty."""
+    return ", ".join(f"{c['slug']} ({c['name']})" for c in found) or "none"
+
+
+class ReportNotFoundError(NotFoundError):
+    """No report of the project has the slug, carrying the project's reports."""
+
+    def __init__(self, slug: str, found: list[ReportCandidate]) -> None:
+        super().__init__(
+            f"No report '{slug}' in this project. Reports: {candidate_listing(found)}."
+        )
+        self.candidates = found
+
+    def extras(self) -> dict[str, Any]:
+        return {"candidates": self.candidates}
+
+
+def candidates(db: Session, access: Access) -> list[ReportCandidate]:
+    """Return the project's reports as slug and name, newest first."""
+    rows = db.execute(
+        select(Document.slug, Document.name)
+        .where(Document.project_id == access.project.id, Document.kind == "report")
+        .order_by(Document.created_at.desc(), Document.id)
+    )
+    return [{"slug": slug, "name": name} for slug, name in rows if slug is not None]
+
+
+def resolve_slug(db: Session, access: Access, slug: str) -> Document:
+    """Return the project's report with ``slug``, else `ReportNotFoundError`."""
+    document = db.scalars(
+        select(Document).where(
+            Document.project_id == access.project.id,
+            Document.kind == "report",
+            Document.slug == slug,
+        )
+    ).first()
+    if document is None:
+        raise ReportNotFoundError(slug, candidates(db, access))
+    return document
+
+
+def network_paths(markdowns: Mapping[uuid.UUID, str]) -> dict[uuid.UUID, list[str]]:
+    """Per report id, the network paths its markdown draws on, in order of appearance.
+
+    `::chart` directives carry their networks inline; a malformed one names
+    none. A path whose record is gone stays listed: the reference is the
+    report's own. The markdown is parsed per call, nothing is derived or stored.
+    """
+    result: dict[uuid.UUID, list[str]] = {}
+    for report_id, body in markdowns.items():
+        found: list[tuple[int, str]] = [
+            (chart.offset, path)
+            for chart in parse_chart_directives(body)
+            for path in directive_networks(chart.attrs)
+        ]
+        found.extend(
+            (offset, ref)
+            for offset, (kind, ref) in parse_entity_ref_offsets(body)
+            if kind == "network"
+        )
+        found.sort(key=lambda pair: pair[0])
+        result[report_id] = list(dict.fromkeys(path for _, path in found))
+    return result
+
+
+_ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
+
+
+def first_heading(markdown: str) -> str | None:
+    """Return the text of the first ATX heading of any level outside a code fence."""
+    fence = False
+    for line in markdown.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        elif not fence and (m := _ATX_HEADING.match(line)) and m.group(1):
+            return m.group(1)
+    return None
+
+
+def _check_length(name: str, value: str) -> None:
+    if len(value) > REPORT_TEXT_MAX:
+        msg = f"{name} must be 0 to {REPORT_TEXT_MAX} characters, got {len(value)}"
+        raise UnprocessableError(msg)
+
+
+def edit_text(
+    db: Session,
+    access: Access,
+    document_id: uuid.UUID,
+    old: str,
+    new: str,
+    *,
+    message_id: uuid.UUID | None = None,
+) -> tuple[DocumentResponse, str]:
+    """Replace the one occurrence of ``old`` in the current text, under the row lock.
+
+    Returns the report and the text it replaced, read under the lock. ``old`` must
+    match once, overlapping matches included.
+
+    No version token: the text is re-read after the lock, so an edit composes with
+    whatever was saved in between. An empty ``old`` matches only an empty document
+    (the first write of a fresh report).
+    """
+    require(access, ProjectRole.EDITOR)
+    _check_length("old_string", old)
+    _check_length("new_string", new)
+    store.get(db, access.project.id, document_id, "report")
+    document = store.lock(db, document_id)
+    version = store.current(db, [document_id])[document_id]
+    text = ReportBody.model_validate(version.body).markdown
+    body = NotFound() if old == "" and text != "" else replace_once(text, old, new)
+    try:
+        if isinstance(body, NotFound):
+            msg = "old_string not found in the report"
+            raise UnprocessableError(msg)  # noqa: TRY301 - one rollback site below
+        if isinstance(body, Ambiguous):
+            msg = (
+                f"old_string is not unique in the report ({body.count} matches), "
+                "add more context"
+            )
+            raise UnprocessableError(msg)  # noqa: TRY301 - one rollback site below
+        _check_length("markdown", body)
+    except UnprocessableError:
+        db.rollback()
+        raise
+    saved = version
+    if body != text:
+        saved = store.append(
+            db,
+            document,
+            ReportBody(markdown=body),
+            author_id=access.user.id,
+            message_id=message_id,
+        )
+    db.commit()
+    return responses.response(db, access, document, saved), text

@@ -17,7 +17,8 @@ const UNDONE = {
   undone: {
     stopped_runs: [],
     kept_runs: [],
-    kept_reports: [],
+    kept_documents: [],
+    deleted_documents: [],
     kept_files: [],
     study_steps: [],
     restored_files: 0,

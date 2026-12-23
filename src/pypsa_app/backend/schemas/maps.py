@@ -1,13 +1,11 @@
 """Map document schemas: a named, stored layer stack, its camera and clock."""
 
-from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from pypsa_app.backend.schemas.charts import ChartRenderResponse
-from pypsa_app.backend.schemas.common import name_not_blank
 
 
 class _Strict(BaseModel):
@@ -52,45 +50,9 @@ class MapSpec(_Strict):
     layers: list[MapLayer] = Field(default_factory=list)
 
 
-class MapCreate(_Strict):
-    project_id: UUID
-    name: str = Field(default="Untitled map", min_length=1, max_length=255)
-    spec: MapSpec | None = None
+class MapLayerRenderRequest(_Strict):
+    """A layer to draw; the project is the route's."""
 
-    _name_not_blank = field_validator("name")(name_not_blank)
-
-
-class MapUpdate(_Strict):
-    """A whole-document save, carrying the updated_at it was based on."""
-
-    updated_at: datetime
-    name: str | None = Field(default=None, min_length=1, max_length=255)
-    spec: MapSpec | None = None
-
-    _name_not_blank = field_validator("name")(name_not_blank)
-
-
-class MapListItem(BaseModel):
-    id: UUID
-    project_id: UUID
-    name: str
-    layer_count: int
-    updated_at: datetime
-
-
-class MapResponse(BaseModel):
-    id: UUID
-    project_id: UUID
-    name: str
-    spec: MapSpec
-    created_at: datetime
-    updated_at: datetime
-
-
-class MapLayerRenderBody(_Strict):
-    """A layer to draw and the project whose files and networks it reads."""
-
-    project_id: UUID
     layer: MapLayer
 
 

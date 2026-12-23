@@ -6,7 +6,7 @@ import { Plus } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import { EmptyList, ErrorState } from "@/components/list-rows"
 import { isNotFound } from "@/lib/api/errors"
-import { useMap } from "@/lib/api/queries"
+import { useDocument } from "@/lib/api/queries"
 import { AddLayerPicker } from "./AddLayerPicker"
 import { useMapDoc } from "./doc"
 import { LAYER_DRAG, LayerRow } from "./LayerRow"
@@ -18,14 +18,16 @@ import { useMapLayers } from "./use-map-layers"
 
 export default function LayersView({ desc }: { desc: MapDescriptor }) {
   const { projectId, mapId } = desc
-  const { spec, editable, update } = useMapDoc(mapId)
-  const { error, refetch } = useMap(mapId, { throwOnError: isNotFound })
+  const { spec, editable, update } = useMapDoc(projectId, mapId)
+  const { error, refetch } = useDocument(projectId, mapId, {
+    throwOnError: isNotFound,
+  })
   const { openPicker, closePicker, picker } = useMapUi(mapId)
 
   const { map, states, rows } = useMapLayers(spec, projectId, editable ? update : undefined)
   const selected = map.selection.selection.active
   const select = map.selection.setActive
-  const sourceActions = useSourceActions(mapId)
+  const sourceActions = useSourceActions(projectId, mapId)
   const ids = rows.map((r) => r.id)
   const plus = useRef<HTMLButtonElement>(null)
   useRegisterLayersView(mapId)

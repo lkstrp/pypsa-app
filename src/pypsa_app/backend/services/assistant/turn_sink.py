@@ -25,10 +25,10 @@ from pypsa_app.backend.schemas.agent import (
     ChangedFileEntry,
     ChartPart,
     CompactionPart,
+    DocumentRefPart,
     LayoutPart,
     MessageFailure,
     MessagePart,
-    ReportRefPart,
     TextPart,
     ToolCallPart,
 )
@@ -181,9 +181,9 @@ def place(parts: Sequence[MessagePart], part: MessagePart) -> int:
                 and isinstance(existing, ChangeCardPart)
             )
             or (
-                isinstance(part, ReportRefPart)
-                and isinstance(existing, ReportRefPart)
-                and existing.report_id == part.report_id
+                isinstance(part, DocumentRefPart)
+                and isinstance(existing, DocumentRefPart)
+                and existing.document_id == part.document_id
             )
         ):
             return i

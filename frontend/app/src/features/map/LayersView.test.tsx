@@ -1,8 +1,9 @@
 /** The Layers pane of the map's sidebar view: rows, selection, eye, menu, reorder, viewer. */
+import { mapDoc } from "@/test/fixtures/documents"
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { ChartRenderResponse, MapLayerSpec, MapResponse, MapSpec } from "@/lib/api/types"
+import type { ChartRenderResponse, MapLayerSpec, MapSpec } from "@/lib/api/types"
 import {
   PROJECT,
   renderApp,
@@ -41,29 +42,22 @@ function setup(
   } = {},
 ) {
   const spec: MapSpec = { version: 1, layers }
-  const map: MapResponse = {
-    id: "m1",
-    name: "Plan",
-    project_id: "p1",
-    spec,
-    created_at: "2026-08-04T10:00:00",
-    updated_at: "2026-08-04T10:00:00",
-  }
+  const map = mapDoc({ name: "Plan", body: spec })
   http.route("/api/v1/projects/p1", {
     ...PROJECT,
     id: "p1",
     effective_role: opts.role ?? "editor",
   })
-  http.route("/api/v1/maps/m1", map)
-  http.route("/api/v1/maps/sources", {
+  http.route("/api/v1/projects/p1/documents/m1", map)
+  http.route("/api/v1/projects/p1/map-sources", {
     networks: [],
     run_files: [],
     project_files: [],
   })
   if (opts.renderError) {
-    http.route("/api/v1/maps/layers/render", { detail: opts.renderError }, 400)
+    http.route("/api/v1/projects/p1/map-layers/render", { detail: opts.renderError }, 400)
   } else {
-    http.route("/api/v1/maps/layers/render", (req: { body: unknown }) => {
+    http.route("/api/v1/projects/p1/map-layers/render", (req: { body: unknown }) => {
       const { source } = (req.body as { layer: MapLayerSpec }).layer
       const name = FIXTURES.find((n) => layer(n).source.path === source.path)!
       if (opts.missing?.includes(name)) return { state: "missing", path: source.path }
@@ -148,7 +142,9 @@ describe("LayersView", () => {
     })
     await screen.findByText("grid.cells")
     await waitFor(() =>
-      expect(http.requests.some((r) => r.path === "/api/v1/maps/layers/render")).toBe(true),
+      expect(http.requests.some((r) => r.path === "/api/v1/projects/p1/map-layers/render")).toBe(
+        true,
+      ),
     )
     await waitFor(() => expect(client.isFetching()).toBe(0))
     expect(draft()[0]!.source.hash).toBeUndefined()

@@ -1,13 +1,13 @@
 import { createElement, lazy } from "react"
 import { FileText, Pencil, Plus, Trash2 } from "lucide-react"
 import type { ProjectReportRef } from "@/lib/api/types"
-import { createProjectReport, useProjectContents, useReport } from "@/lib/api/queries"
+import { createProjectReport, useDocument, useProjectContents } from "@/lib/api/queries"
 import { showDialog } from "@/lib/stores/dialogs"
 import { useReportRenamers } from "./rename-registry"
 import type { RowMenuItem, TabKind } from "@/workspace"
 
-const deleteReport = (r: ProjectReportRef) =>
-  showDialog({ kind: "delete-report", id: r.id, label: r.name })
+const deleteReport = (projectId: string, r: ProjectReportRef) =>
+  showDialog({ kind: "delete-report", projectId, id: r.id, label: r.name })
 
 export type ReportDescriptor = {
   kind: "report"
@@ -57,6 +57,11 @@ export const REPORT_KIND = {
       label: "Linked",
       component: lazy(() => import("./inspector").then((m) => ({ default: m.LinkedSection }))),
     },
+    {
+      id: "history",
+      label: "History",
+      component: lazy(() => import("./inspector").then((m) => ({ default: m.HistorySection }))),
+    },
   ],
   actions: (desc, ctx) =>
     ctx.canEdit
@@ -74,19 +79,18 @@ export const REPORT_KIND = {
                   label: "Delete",
                   icon: Trash2,
                   destructive: true,
-                  run: () => deleteReport(ctx.item!),
+                  run: () => deleteReport(desc.projectId, ctx.item!),
                 },
               ]
             : []),
         ]
       : [],
   Icon: FileText,
-  useName: (desc) => useReport(desc.reportId, { throwOnError: false }).data?.name,
+  useName: (desc) => useDocument(desc.projectId, desc.reportId, { throwOnError: false }).data?.name,
   useRename: (desc) => useReportRenamers((s) => s.renamers[desc.reportId]) ?? null,
-  useOwner: (desc) => {
-    const { data } = useReport(desc.reportId)
-    return { projectId: data?.project_id }
-  },
+  useOwner: (desc) => ({
+    projectId: useDocument(desc.projectId, desc.reportId).data?.project_id,
+  }),
   references: true,
   explorer: {
     label: "Reports",
@@ -120,7 +124,7 @@ export const REPORT_KIND = {
               label: "Delete",
               icon: Trash2,
               destructive: true,
-              onSelect: () => deleteReport(r),
+              onSelect: () => deleteReport(ctx.projectId, r),
             },
           ]
         : [],

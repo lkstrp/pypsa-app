@@ -80,11 +80,14 @@ class View(NamedTuple):
 
 @dataclass(frozen=True)
 class BoardKind:
-    """One board kind: how it opens a scope and checks a figure placed on it."""
+    """One board kind: how it opens a scope and checks a figure placed on it.
+
+    The check's label names the figure in a refusal.
+    """
 
     name: ScopeKind
     open: Callable[[Session, Access, str], View]
-    check_item: Callable[[Scope, Access, int, PlaceDefinition], None]
+    check_item: Callable[[Scope, Access, str, PlaceDefinition], None]
 
 
 def project_run(db: Session, project: Project, scope_id: str) -> Run:
@@ -177,46 +180,46 @@ def _draw_checked(scope: Scope, access: Access, definition: ChartDefinition) -> 
 
 
 def _check_results_item(
-    scope: Scope, access: Access, index: int, item: PlaceDefinition
+    scope: Scope, access: Access, label: str, item: PlaceDefinition
 ) -> None:
     if binding_of(item.definition) != "records":
         msg = (
-            f"Item {index} is file-bound; a results board draws network charts. "
+            f"{label} is file-bound; a results board draws network charts. "
             "Place input figures with inputs= on the run folder's board."
         )
         raise UnprocessableError(msg)
     _draw_checked(scope, access, item.definition)
     if scope.scope_id not in bind(scope.db, access.project, item.definition).paths:
-        msg = f"Item {index} does not draw the network {scope.scope_id!r}."
+        msg = f"{label} does not draw the network {scope.scope_id!r}."
         raise UnprocessableError(msg)
 
 
 def _check_inputs_item(
-    scope: Scope, access: Access, index: int, item: PlaceDefinition
+    scope: Scope, access: Access, label: str, item: PlaceDefinition
 ) -> None:
     """Refuse an item an inputs board cannot take."""
     if binding_of(item.definition) != "files":
-        msg = f"Item {index} is network-bound; an inputs board takes file-bound charts."
+        msg = f"{label} is network-bound; an inputs board takes file-bound charts."
         raise UnprocessableError(msg)
     paths = bind(scope.db, access.project, item.definition).paths
     for state in files.peek(scope.db, access.project, list(paths)):
         if state.state == "missing":
-            msg = f"Item {index}: the project has no file {state.path!r}."
+            msg = f"{label}: the project has no file {state.path!r}."
             raise NotFoundError(msg)
 
 
 def _check_compare_item(
-    scope: Scope, access: Access, index: int, item: PlaceDefinition
+    scope: Scope, access: Access, label: str, item: PlaceDefinition
 ) -> None:
     """Refuse an item a compare board cannot take."""
     definition = item.definition
     if not isinstance(definition, CompareChart):
-        msg = f"Item {index}: a Compare board takes compare-source definitions."
+        msg = f"{label}: a Compare board takes compare-source definitions."
         raise UnprocessableError(msg)
     for network in definition.networks:
         record = require_network(access.project, network)
         if not record_profile(record).solved:
-            msg = f"Item {index}: the network {network!r} is not solved."
+            msg = f"{label}: the network {network!r} is not solved."
             raise UnprocessableError(msg)
     _draw_checked(scope, access, definition)
 

@@ -182,6 +182,7 @@ def _board(*, hidden: bool = False):
             "title": "Asked",
             "gist": None,
             "origin": "asked",
+            "document": None,
         }
     ]
     if not hidden:
@@ -194,6 +195,7 @@ def _board(*, hidden: bool = False):
                 "title": "B",
                 "gist": None,
                 "origin": "catalogue",
+                "document": None,
             },
         )
     return Board.model_validate(

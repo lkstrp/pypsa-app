@@ -1,6 +1,15 @@
-import { beforeEach, describe, expect, it } from "vitest"
+import { renderHook, waitFor } from "@testing-library/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AgentSessionSummary } from "@/lib/api/types"
-import { parseSessions, resolveActiveSession, useActiveSessions } from "./sessions"
+import { stubFetch, toasts } from "@/test/query-harness"
+import { assistantMessage, session } from "./chat-pane.test.fixtures"
+import {
+  parseSessions,
+  requestMessageFocus,
+  resolveActiveSession,
+  useActiveSessions,
+  useFocusedMessage,
+} from "./sessions"
 
 const summary = (id: string) => ({ id }) as AgentSessionSummary
 
@@ -85,5 +94,62 @@ describe("persistence", () => {
   it("parseSessions drops a corrupt blob", () => {
     expect(parseSessions({ activeSessions: [1, 2] })).toEqual({ activeSessions: {} })
     expect(parseSessions(null)).toEqual({ activeSessions: {} })
+  })
+})
+
+describe("focusing a message", () => {
+  const scrollIntoView = vi.fn()
+
+  beforeEach(() => {
+    useActiveSessions.setState({ activeSessions: {}, focusMessage: {} })
+    Element.prototype.scrollIntoView = scrollIntoView
+    scrollIntoView.mockClear()
+  })
+  afterEach(() => {
+    document.body.innerHTML = ""
+  })
+
+  it("selects the session and records the target", () => {
+    requestMessageFocus("p1", "s1", "m1")
+    expect(store().activeSessions).toEqual({ p1: "s1" })
+    expect(store().focusMessage).toEqual({ p1: { sessionId: "s1", messageId: "m1" } })
+  })
+
+  it("scrolls to the message once it is on screen and clears the request", () => {
+    document.body.innerHTML = '<div data-message-id="m1"></div>'
+    requestMessageFocus("p1", "s1", "m1")
+    renderHook(() => useFocusedMessage("p1", "s1", {}))
+    expect(scrollIntoView).toHaveBeenCalledOnce()
+    expect(store().focusMessage).toEqual({})
+  })
+
+  it("waits for another session and for the message to render", async () => {
+    const http = stubFetch()
+    const answer = vi.fn(() => session({ messages: [assistantMessage({ id: "m1" })] }))
+    http.route("/api/v1/agent/sessions/s1", answer)
+    requestMessageFocus("p1", "s1", "m1")
+    renderHook(() => useFocusedMessage("p1", "s2", {}))
+    expect(http.requests).toHaveLength(0)
+    const { rerender } = renderHook(({ view }) => useFocusedMessage("p1", "s1", view), {
+      initialProps: { view: {} },
+    })
+    await waitFor(() => expect(answer).toHaveBeenCalledOnce())
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(store().focusMessage.p1).toBeDefined()
+
+    document.body.innerHTML = '<div data-message-id="m1"></div>'
+    rerender({ view: {} })
+    expect(scrollIntoView).toHaveBeenCalledOnce()
+    expect(store().focusMessage).toEqual({})
+  })
+
+  it("drops the request with a notice when a regenerate replaced the message", async () => {
+    const http = stubFetch()
+    http.route("/api/v1/agent/sessions/s1", session({ messages: [assistantMessage({ id: "m2" })] }))
+    requestMessageFocus("p1", "s1", "m1")
+    renderHook(() => useFocusedMessage("p1", "s1", {}))
+    await waitFor(() => expect(store().focusMessage).toEqual({}))
+    expect(scrollIntoView).not.toHaveBeenCalled()
+    expect(toasts()).toEqual([{ kind: "info", message: "The chat no longer shows this message." }])
   })
 })

@@ -7,7 +7,8 @@ import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { ReportResponse } from "@/lib/api/types"
+import type { ReportDocument } from "@/lib/api/types"
+import { reportDoc } from "@/test/fixtures/documents"
 import { RUN, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { focusedRef, useLayoutStore } from "@/workspace"
 import { isRefKind } from "./kinds"
@@ -31,14 +32,11 @@ afterEach(() => {
 const setup = (kind: "run" | "network" | "report", id: string) =>
   renderApp(<ReferenceChip kind={kind} id={id} />, { stub: http })
 
-const REPORT: ReportResponse = {
+const REPORT: ReportDocument = reportDoc({
   id: "rep1",
   name: "Overview",
   slug: "overview",
   project_id: "p1",
-  effective_role: "editor",
-  created_at: "2026-01-01T00:00:00Z",
-  updated_at: "2026-01-01T00:00:00Z",
   markdown: [
     "# Title",
     "",
@@ -51,7 +49,7 @@ const REPORT: ReportResponse = {
     "## Section two",
     "",
   ].join("\n"),
-}
+})
 
 describe("ReferenceChip", () => {
   it("renders a resolved run as a link with its configfile label and a status dot", async () => {
@@ -112,7 +110,7 @@ describe("ReferenceChip", () => {
   })
 
   it("renders a resolved report with its name", async () => {
-    http.route("/api/v1/reports/rep1", REPORT)
+    http.route("/api/v1/projects/p1/documents/rep1", REPORT)
     setup("report", "rep1")
 
     expect(await screen.findByText("Overview")).toBeInTheDocument()
@@ -171,7 +169,7 @@ describe("ReferenceChip", () => {
 
   it("shows the report card's excerpt and section/chart counts", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
-    http.route("/api/v1/reports/rep1", REPORT)
+    http.route("/api/v1/projects/p1/documents/rep1", REPORT)
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     setup("report", "rep1")
 

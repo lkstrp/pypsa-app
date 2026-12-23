@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event"
 import type { Editor } from "@tiptap/core"
 import { beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
-import type { ReportResponse } from "@/lib/api/types"
+import type { ReportDocument } from "@/lib/api/types"
+import { reportDoc, versionInfo } from "@/test/fixtures/documents"
 import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { TabProvider, useLayoutStore, useOpenDescriptors } from "@/workspace"
 import { seedTabs } from "@/workspace/layout/test-support"
@@ -22,17 +23,17 @@ Range.prototype.getBoundingClientRect = () => new DOMRect()
 
 let http: FetchStub
 
-const report = (partial: Partial<ReportResponse> = {}): ReportResponse => ({
-  id: "r1",
-  name: "Overview",
-  slug: "overview",
-  markdown: "## Section One\n\nBody.\n\n### Sub\n\nMore.",
-  project_id: "p1",
-  effective_role: "owner",
-  created_at: "2026-08-04T10:00:00",
-  updated_at: "2026-08-05T10:00:00",
-  ...partial,
-})
+const report = (
+  partial: Partial<Omit<ReportDocument, "body" | "version">> & { markdown?: string } = {},
+): ReportDocument =>
+  reportDoc({
+    name: "Overview",
+    slug: "overview",
+    markdown: "## Section One\n\nBody.\n\n### Sub\n\nMore.",
+    created_at: "2026-08-04T10:00:00",
+    updated_at: "2026-08-05T10:00:00",
+    ...partial,
+  })
 
 const project = {
   id: "p1",
@@ -76,7 +77,7 @@ function Harness() {
 }
 
 const setup = (networkPaths: string[] = []) => {
-  http.route("/api/v1/reports/r1", report())
+  http.route("/api/v1/projects/p1/documents/r1", report())
   http.route("/api/v1/projects/p1/contents", contents(networkPaths), 200)
   seedTabs([{ kind: "report", reportId: "r1", projectId: "p1" }])
   renderApp(<Harness />, { stub: http })
@@ -95,13 +96,19 @@ beforeEach(() => {
     meta: { total: 0, count: 0, offset: 0, limit: 500 },
   })
   http.route("/api/v1/projects/p1/networks", { data: [] })
-  http.route("/api/v1/reports/", [])
+  http.route("/api/v1/projects/p1/documents", [])
+  http.route("/api/v1/projects/p1/documents/r1/versions", [versionInfo(1)])
   useLayoutStore.setState(useLayoutStore.getInitialState(), true)
 })
 
 describe("the report inspector", () => {
-  it("declares outline, properties and linked in that order", () => {
-    expect(REPORT_KIND.inspector.map((s) => s.id)).toEqual(["outline", "properties", "linked"])
+  it("declares outline, properties, linked and history in that order", () => {
+    expect(REPORT_KIND.inspector.map((s) => s.id)).toEqual([
+      "outline",
+      "properties",
+      "linked",
+      "history",
+    ])
   })
 
   it("lists H2/H3 headings and updates after a doc replace that fires no update", async () => {
@@ -127,7 +134,7 @@ describe("the report inspector", () => {
   })
 
   it("shows the muted line when there are no headings", async () => {
-    http.route("/api/v1/reports/r1", report({ markdown: "Just text." }))
+    http.route("/api/v1/projects/p1/documents/r1", report({ markdown: "Just text." }))
     http.route("/api/v1/projects/p1/contents", contents([]), 200)
     seedTabs([{ kind: "report", reportId: "r1", projectId: "p1" }])
     renderApp(<Harness />, { stub: http })
@@ -137,7 +144,7 @@ describe("the report inspector", () => {
   it("shows the project name and the created and updated dates in properties", async () => {
     setup()
     expect(await within(inspector()).findByText("Alpha")).toBeTruthy()
-    const times = inspector().querySelectorAll("time")
+    const times = inspector().querySelectorAll("[data-slot=property-list] time")
     expect([...times].map((t) => t.getAttribute("datetime"))).toEqual([
       "2026-08-04T10:00:00",
       "2026-08-05T10:00:00",
@@ -159,7 +166,7 @@ describe("the report inspector", () => {
   })
 
   it("claims nothing in linked while the project contents are loading", async () => {
-    http.route("/api/v1/reports/r1", report())
+    http.route("/api/v1/projects/p1/documents/r1", report())
     http.route("/api/v1/projects/p1/contents", () => new Promise(() => {}), 200)
     seedTabs([{ kind: "report", reportId: "r1", projectId: "p1" }])
     renderApp(<Harness />, { stub: http })
@@ -172,5 +179,23 @@ describe("the report inspector", () => {
     await within(inspector()).findByRole("button", { name: "Sub" })
     expect(document.querySelector(".report-toc")).toBeNull()
     expect(screen.queryAllByRole("navigation", { name: "Table of contents" })).toHaveLength(0)
+  })
+
+  it("restores an old version into the open editor without a conflict", async () => {
+    http.route(
+      "/api/v1/projects/p1/documents/r1",
+      reportDoc({ name: "Overview", markdown: "New text.", version: 2 }),
+    )
+    http.route("/api/v1/projects/p1/contents", contents([]), 200)
+    http.route("/api/v1/projects/p1/documents/r1/versions", [versionInfo(2), versionInfo(1)])
+    http.route(
+      "/api/v1/projects/p1/documents/r1/versions/1/restore",
+      reportDoc({ name: "Overview", markdown: "Old text.", version: 3 }),
+    )
+    seedTabs([{ kind: "report", reportId: "r1", projectId: "p1" }])
+    renderApp(<Harness />, { stub: http })
+    await userEvent.click(await within(inspector()).findByRole("button", { name: "Restore" }))
+    await waitFor(() => expect(liveEditor().getText()).toContain("Old text."))
+    expect(http.requests.some((r) => r.method === "PUT")).toBe(false)
   })
 })

@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0110
+Revision ID: 0113
 Revises:
-Create Date: 2026-12-22 22:22:38.346121
+Create Date: 2026-12-23 16:55:18.792206
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0110"
+revision: str = "0113"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -382,6 +382,34 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("user_id", "backend_id"),
     )
     op.create_table(
+        "documents",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("project_id", sa.Uuid(), nullable=False),
+        sa.Column("kind", sa.String(length=16), nullable=False),
+        sa.Column("name", sa.String(length=255), nullable=False),
+        sa.Column("slug", sa.String(length=255), nullable=True),
+        sa.Column("listed", sa.Boolean(), server_default=sa.true(), nullable=False),
+        sa.Column("renamed_at", sa.TIMESTAMP(), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(),
+            server_default=sa.text("(CURRENT_TIMESTAMP)"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    with op.batch_alter_table("documents", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_documents_project_id"), ["project_id"], unique=False
+        )
+        batch_op.create_index(
+            "uq_documents_project_kind_slug",
+            ["project_id", "kind", "slug"],
+            unique=True,
+        )
+
+    op.create_table(
         "federated_identities",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("user_id", sa.Uuid(), nullable=False),
@@ -467,32 +495,6 @@ def upgrade() -> None:
         )
 
     op.create_table(
-        "map_documents",
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("project_id", sa.Uuid(), nullable=False),
-        sa.Column("name", sa.String(length=255), nullable=False),
-        sa.Column("spec", sa.JSON(), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
-        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    with op.batch_alter_table("map_documents", schema=None) as batch_op:
-        batch_op.create_index(
-            batch_op.f("ix_map_documents_project_id"), ["project_id"], unique=False
-        )
-
-    op.create_table(
         "network_source_verdicts",
         sa.Column("project_id", sa.Uuid(), nullable=False),
         sa.Column("path", sa.String(length=1024), nullable=False),
@@ -549,36 +551,6 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("project_id", "user_id"),
     )
-    op.create_table(
-        "reports",
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("project_id", sa.Uuid(), nullable=False),
-        sa.Column("name", sa.String(length=255), nullable=False),
-        sa.Column("slug", sa.String(length=255), nullable=False),
-        sa.Column("markdown", sa.Text(), nullable=False),
-        sa.Column(
-            "created_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
-        sa.Column(
-            "updated_at",
-            sa.TIMESTAMP(),
-            server_default=sa.text("(CURRENT_TIMESTAMP)"),
-            nullable=False,
-        ),
-        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
-    )
-    with op.batch_alter_table("reports", schema=None) as batch_op:
-        batch_op.create_index(
-            batch_op.f("ix_reports_project_id"), ["project_id"], unique=False
-        )
-        batch_op.create_index(
-            "uq_reports_project_slug", ["project_id", "slug"], unique=True
-        )
-
     op.create_table(
         "wallets",
         sa.Column("id", sa.Uuid(), nullable=False),
@@ -752,6 +724,76 @@ def upgrade() -> None:
         )
 
     op.create_table(
+        "board_entries",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("project_id", sa.Uuid(), nullable=False),
+        sa.Column(
+            "scope_kind",
+            sa.Enum(
+                "results",
+                "inputs",
+                "compare",
+                name="boardkindname",
+                native_enum=False,
+                length=32,
+            ),
+            nullable=False,
+        ),
+        sa.Column("scope_id", sa.Text(), nullable=False),
+        sa.Column("position", sa.Integer(), nullable=False),
+        sa.Column("slug", sa.String(), nullable=True),
+        sa.Column("document_id", sa.Uuid(), nullable=True),
+        sa.Column("flipped", sa.Boolean(), server_default=sa.false(), nullable=False),
+        sa.Column(
+            "origin",
+            sa.Enum(
+                "asked",
+                "adjusted",
+                "added",
+                name="entryorigin",
+                native_enum=False,
+                length=32,
+            ),
+            nullable=False,
+        ),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(),
+            server_default=sa.text("(CURRENT_TIMESTAMP)"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(["document_id"], ["documents.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    with op.batch_alter_table("board_entries", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_board_entries_document_id"), ["document_id"], unique=False
+        )
+        batch_op.create_index(
+            batch_op.f("ix_board_entries_project_id"), ["project_id"], unique=False
+        )
+        batch_op.create_index(
+            "ix_board_entries_scope",
+            ["project_id", "scope_kind", "scope_id"],
+            unique=False,
+        )
+        batch_op.create_index(
+            "uq_board_entries_document",
+            ["project_id", "scope_kind", "scope_id", "document_id"],
+            unique=True,
+            sqlite_where=sa.text("document_id IS NOT NULL"),
+            postgresql_where=sa.text("document_id IS NOT NULL"),
+        )
+        batch_op.create_index(
+            "uq_board_entries_slug",
+            ["project_id", "scope_kind", "scope_id", "slug"],
+            unique=True,
+            sqlite_where=sa.text("slug IS NOT NULL"),
+            postgresql_where=sa.text("slug IS NOT NULL"),
+        )
+
+    op.create_table(
         "studies",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("project_id", sa.Uuid(), nullable=False),
@@ -814,75 +856,32 @@ def upgrade() -> None:
         )
 
     op.create_table(
-        "board_entries",
-        sa.Column("id", sa.Uuid(), nullable=False),
-        sa.Column("project_id", sa.Uuid(), nullable=False),
+        "document_versions",
+        sa.Column("document_id", sa.Uuid(), nullable=False),
+        sa.Column("number", sa.Integer(), nullable=False),
+        sa.Column("body", sa.JSON(), nullable=False),
+        sa.Column("author_id", sa.Uuid(), nullable=True),
         sa.Column(
-            "scope_kind",
-            sa.Enum(
-                "results",
-                "inputs",
-                "compare",
-                name="boardkindname",
-                native_enum=False,
-                length=32,
-            ),
-            nullable=False,
-        ),
-        sa.Column("scope_id", sa.Text(), nullable=False),
-        sa.Column("position", sa.Integer(), nullable=False),
-        sa.Column("slug", sa.String(), nullable=True),
-        sa.Column("definition", sa.JSON(), nullable=True),
-        sa.Column("fingerprint", sa.String(length=64), nullable=True),
-        sa.Column("caption", sa.Text(), nullable=True),
-        sa.Column("title", sa.Text(), nullable=True),
-        sa.Column(
-            "origin",
-            sa.Enum(
-                "asked",
-                "adjusted",
-                "added",
-                name="entryorigin",
-                native_enum=False,
-                length=32,
-            ),
-            nullable=False,
+            "by_assistant", sa.Boolean(), server_default=sa.false(), nullable=False
         ),
         sa.Column("message_id", sa.Uuid(), nullable=True),
+        sa.Column("autosave", sa.Boolean(), server_default=sa.false(), nullable=False),
         sa.Column(
             "created_at",
             sa.TIMESTAMP(),
             server_default=sa.text("(CURRENT_TIMESTAMP)"),
             nullable=False,
         ),
+        sa.ForeignKeyConstraint(["author_id"], ["users.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["document_id"], ["documents.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(
             ["message_id"], ["agent_messages.id"], ondelete="SET NULL"
         ),
-        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
-        sa.PrimaryKeyConstraint("id"),
+        sa.PrimaryKeyConstraint("document_id", "number"),
     )
-    with op.batch_alter_table("board_entries", schema=None) as batch_op:
+    with op.batch_alter_table("document_versions", schema=None) as batch_op:
         batch_op.create_index(
-            batch_op.f("ix_board_entries_project_id"), ["project_id"], unique=False
-        )
-        batch_op.create_index(
-            "ix_board_entries_scope",
-            ["project_id", "scope_kind", "scope_id"],
-            unique=False,
-        )
-        batch_op.create_index(
-            "uq_board_entries_fingerprint",
-            ["project_id", "scope_kind", "scope_id", "fingerprint"],
-            unique=True,
-            sqlite_where=sa.text("fingerprint IS NOT NULL"),
-            postgresql_where=sa.text("fingerprint IS NOT NULL"),
-        )
-        batch_op.create_index(
-            "uq_board_entries_slug",
-            ["project_id", "scope_kind", "scope_id", "slug"],
-            unique=True,
-            sqlite_where=sa.text("slug IS NOT NULL"),
-            postgresql_where=sa.text("slug IS NOT NULL"),
+            batch_op.f("ix_document_versions_message_id"), ["message_id"], unique=False
         )
 
     op.create_table(

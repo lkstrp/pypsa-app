@@ -78,14 +78,16 @@ def test_verify_schema_passes_on_a_freshly_migrated_database(
     verify_schema(db_engine)  # no raise
 
 
-def test_a_fresh_upgrade_has_no_report_cell_or_report_run_table(
+def test_a_fresh_upgrade_has_documents_and_no_report_or_map_table(
     db_engine: Engine,
 ) -> None:
     run_migrations()
 
     tables = set(inspect(db_engine).get_table_names())
-    assert {"report_cells", "report_runs"}.isdisjoint(tables)
-    assert "reports" in tables
+    assert {"report_cells", "report_runs", "reports", "map_documents"}.isdisjoint(
+        tables
+    )
+    assert {"documents", "document_versions"} <= tables
     verify_schema(db_engine)  # no raise
 
 

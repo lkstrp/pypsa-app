@@ -34,10 +34,10 @@ function PartView({ part }: { part: MessagePart }) {
           {part.type}: {part.title}
         </Badge>
       )
-    case "report-ref":
+    case "document-ref":
       return (
         <Badge variant="outline" className="w-fit">
-          report: {part.name}
+          {part.kind}: {part.name}
         </Badge>
       )
     case "ask":

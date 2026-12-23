@@ -19,8 +19,8 @@ export type DialogRequest =
   | { kind: "delete-network"; projectId: string; path: string; label: string }
   | { kind: "delete-run"; id: string; label: string; admin?: boolean }
   | { kind: "cancel-run"; id: string; label: string }
-  | { kind: "delete-report"; id: string; label: string }
-  | { kind: "delete-map"; id: string; label: string }
+  | { kind: "delete-report"; projectId: string; id: string; label: string }
+  | { kind: "delete-map"; projectId: string; id: string; label: string }
   /** The Chart slash item's picker; `insert` replaces the block the item was invoked on, bound to the caller's editor. */
   | { kind: "insert-chart"; projectId: string; insert: (directive: string) => void }
   /** Closing tabs whose edits exist nowhere but memory, by a close or, for `replace`, an undo, redo or layout link. */

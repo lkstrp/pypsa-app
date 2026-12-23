@@ -1,15 +1,15 @@
 import { createElement, lazy, useMemo } from "react"
 import { Copy, Layers, Pencil, Plus, Trash2 } from "lucide-react"
-import type { MapListItem } from "@/lib/api/types"
+import type { DocumentListItem } from "@/lib/api/types"
 import {
-  MapConflictError,
-  createMap,
-  duplicateMap,
+  DocumentConflictError,
+  createDocument,
+  duplicateDocument,
   renameMapById,
   showApiError,
   toast,
-  useMap,
-  useMaps,
+  useDocument,
+  useDocuments,
 } from "@/lib/api/queries"
 import { showDialog } from "@/lib/stores/dialogs"
 import type { ExplorerCtx, RowMenuItem, TabKind } from "@/workspace"
@@ -20,7 +20,10 @@ export type MapDescriptor = { kind: "map"; projectId: string; mapId: string }
 
 /** Create "Untitled map", open it and put its tab title into rename. */
 const newMap = (ctx: ExplorerCtx) => {
-  createMap(ctx.queryClient, ctx.projectId)
+  createDocument(ctx.queryClient, ctx.projectId, {
+    kind: "map",
+    name: "Untitled map",
+  })
     .then((map) => {
       ctx.open({ kind: "map", projectId: ctx.projectId, mapId: map.id })
       ctx.startRename({ kind: "map", key: map.id, where: "tab" })
@@ -29,10 +32,10 @@ const newMap = (ctx: ExplorerCtx) => {
 }
 
 const duplicate = (ctx: ExplorerCtx, id: string) => {
-  duplicateMap(ctx.queryClient, id).catch(showApiError)
+  duplicateDocument(ctx.queryClient, ctx.projectId, id).catch(showApiError)
 }
-const deleteMap = (map: MapListItem) =>
-  showDialog({ kind: "delete-map", id: map.id, label: map.name })
+const deleteMap = (projectId: string, map: DocumentListItem) =>
+  showDialog({ kind: "delete-map", projectId, id: map.id, label: map.name })
 
 export const MAP_KIND = {
   id: "map",
@@ -58,7 +61,13 @@ export const MAP_KIND = {
   ],
   defaultSection: () => "layers",
   content: lazy(() => import("./MapTab")),
-  inspector: [],
+  inspector: [
+    {
+      id: "history",
+      label: "History",
+      component: lazy(() => import("./history").then((m) => ({ default: m.HistorySection }))),
+    },
+  ],
   actions: (desc, ctx) =>
     ctx.canEdit
       ? [
@@ -81,7 +90,7 @@ export const MAP_KIND = {
                   label: "Delete",
                   icon: Trash2,
                   destructive: true,
-                  run: () => deleteMap(ctx.item!),
+                  run: () => deleteMap(desc.projectId, ctx.item!),
                 },
               ]
             : []),
@@ -90,22 +99,24 @@ export const MAP_KIND = {
   Icon: Layers,
   useName: (desc) => {
     const draftName = useMapDocStore((s) => s.drafts[desc.mapId]?.name)
-    const served = useMap(desc.mapId, { throwOnError: false }).data?.name
+    const served = useDocument(desc.projectId, desc.mapId, {
+      throwOnError: false,
+    }).data?.name
     return draftName ?? served ?? "Map"
   },
   useRename: (desc) => {
-    const { editable, rename } = useMapDoc(desc.mapId)
+    const { editable, rename } = useMapDoc(desc.projectId, desc.mapId)
     return editable ? rename : null
   },
   useOwner: (desc) => ({
-    projectId: useMap(desc.mapId).data?.project_id,
+    projectId: useDocument(desc.projectId, desc.mapId).data?.project_id,
   }),
   references: false,
   explorer: {
     label: "Maps",
     order: 3,
     useList: (projectId) => {
-      const { data } = useMaps(projectId)
+      const { data } = useDocuments(projectId, "map")
       const drafts = useMapDocStore((s) => s.drafts)
       // An open draft's name wins until its save lands.
       const items = useMemo(
@@ -144,7 +155,7 @@ export const MAP_KIND = {
               label: "Delete",
               icon: Trash2,
               destructive: true,
-              onSelect: () => deleteMap(map),
+              onSelect: () => deleteMap(ctx.projectId, map),
             },
           ]
         : [],
@@ -155,11 +166,12 @@ export const MAP_KIND = {
         renameDraft(ctx.queryClient, map.id, name)
         return
       }
-      renameMapById(ctx.queryClient, map.id, name, map.updated_at).catch((error) =>
-        error instanceof MapConflictError
-          ? toast.error("Someone else changed this map; the rename was not saved")
-          : showApiError(error),
+      renameMapById(ctx.queryClient, ctx.projectId, map.id, name, map.version.number).catch(
+        (error) =>
+          error instanceof DocumentConflictError
+            ? toast.error("Someone else changed this map; the rename was not saved")
+            : showApiError(error),
       )
     },
   },
-} as const satisfies TabKind<MapDescriptor, MapListItem, MapListItem>
+} as const satisfies TabKind<MapDescriptor, DocumentListItem, DocumentListItem>

@@ -25,14 +25,18 @@ function seedLayout(layout: Layout, focusedGroupId: string) {
   useLayoutStore.setState({
     activeProjectId: P,
     projects: {
-      [P]: { history: createHistory(layout), focusedGroupId, viewState: {}, dirty: {}, recent: [] },
+      [P]: {
+        history: createHistory(layout),
+        focusedGroupId,
+        viewState: {},
+        dirty: {},
+        recent: [],
+      },
     },
   })
 }
 
-afterEach(() => {
-  resetLayoutStore()
-})
+afterEach(resetLayoutStore)
 
 const threeGroups = (): Layout => ({
   groups: [
@@ -47,7 +51,11 @@ const threeGroups = (): Layout => ({
   ],
 })
 
-const wirePane = (active: number, tabs: object[]) => ({ type: "pane", active, tabs })
+const wirePane = (active: number, tabs: object[]) => ({
+  type: "pane",
+  active,
+  tabs,
+})
 const wireTab = (kind: string, id: string, pinned = false, by_assistant = false) => ({
   kind,
   id,
@@ -76,7 +84,12 @@ describe("viewContext", () => {
   })
 
   it("sends a single group as a bare pane", () => {
-    seedLayout({ groups: [{ id: "g1", size: 100, active: 0, tabs: [tab("map", "m1")] }] }, "g1")
+    seedLayout(
+      {
+        groups: [{ id: "g1", size: 100, active: 0, tabs: [tab("map", "m1")] }],
+      },
+      "g1",
+    )
     expect(viewContext(P)).toEqual({
       focused: 1,
       stage: wirePane(0, [wireTab("map", "m1")]),
@@ -92,7 +105,12 @@ describe("viewContext", () => {
       {
         groups: [
           { id: "g1", size: 50, active: 0, tabs: [tab("mystery", "x")] },
-          { id: "g2", size: 25, active: 1, tabs: [tab("map", "m1"), tab("mystery", "y")] },
+          {
+            id: "g2",
+            size: 25,
+            active: 1,
+            tabs: [tab("map", "m1"), tab("mystery", "y")],
+          },
           { id: "g3", size: 25, active: 0, tabs: [tab("home", "")] },
         ],
       },
@@ -126,7 +144,21 @@ describe("wire surfaces", () => {
     expect(ref.kind).toBe("network")
     expect(ref.id).not.toBe("my runs/case 1.nc")
     expect(ref.id).not.toContain(" ")
-    expect(toWireSurface(ref, P)).toEqual({ kind: "network", id: "my runs/case 1.nc" })
+    expect(toWireSurface(ref, P)).toEqual({
+      kind: "network",
+      id: "my runs/case 1.nc",
+    })
+  })
+
+  it("opens a report no cache lists and names it by id", () => {
+    const ref = fromWireSurface({ kind: "report", id: REPORT }, P)!
+    expect(ref).not.toBeNull()
+    expect(toWireSurface(ref, P)).toEqual({ kind: "report", id: REPORT })
+  })
+
+  it("round-trips a compare that holds a report", () => {
+    const s = { kind: "compare", id: `report:${REPORT}|map:m1` }
+    expect(toWireSurface(fromWireSurface(s, P)!, P)).toEqual(s)
   })
 
   it("round-trips every kind and drops an unknown one", () => {

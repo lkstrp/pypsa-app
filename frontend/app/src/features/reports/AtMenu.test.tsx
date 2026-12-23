@@ -7,13 +7,14 @@
  */
 import { screen, waitFor, fireEvent } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { versionInfo } from "@/test/fixtures/documents"
 import type { Editor } from "@tiptap/core"
 import { EditorContent } from "@tiptap/react"
 import { useEffect, useRef, useState } from "react"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useLayoutStore } from "@/workspace"
-import type { NetworkEntry, ReportListItem, RunResponse } from "@/lib/api/types"
+import type { NetworkEntry, DocumentListItem, RunResponse } from "@/lib/api/types"
 import { AT_PAGE, useAtItems, type AtItem } from "./at-items"
 import { editorMarkdown, newReportEditor } from "./doc/editor"
 import { ENTITY_REF_NAME } from "./doc/entity-ref-node"
@@ -111,14 +112,17 @@ const NETWORK: NetworkEntry = {
   run_id: RUN_CO2.id,
 }
 
-const REPORT: ReportListItem = {
+const REPORT: DocumentListItem = {
   id: "rep1",
+  kind: "report",
+  address: "report:rep1",
   project_id: PROJECT_ID,
   effective_role: "editor",
   name: "Weekly summary",
   slug: "overview",
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
+  version: versionInfo(1),
 }
 
 /** Routes the three list endpoints `useAtItems` reads, all plain standing lists: the picker
@@ -127,14 +131,14 @@ function routeAtItems(
   http: FetchStub,
   runs: RunResponse[],
   networks: NetworkEntry[],
-  reports: ReportListItem[],
+  reports: DocumentListItem[],
 ) {
   http.route("/api/v1/runs/", {
     data: runs,
     meta: { total: runs.length, count: runs.length, offset: 0, limit: AT_PAGE },
   })
   http.route(`/api/v1/projects/${PROJECT_ID}/networks`, { data: networks })
-  http.route("/api/v1/reports/", reports)
+  http.route(`/api/v1/projects/${PROJECT_ID}/documents`, reports)
   // The entityRef node view a picked run mounts resolves through these, once inserted.
   // `id` is a plain `string` field, not a literal, so the path can't be matched against
   // the schema at the type level, an explicit status opts out, same as an error body.

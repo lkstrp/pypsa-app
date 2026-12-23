@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from console.client import AppClient
+from console.evals.branching import BranchStep
 from console.evals.grading import observe
 from console.evals.interview import Interview
-from console.evals.personas import Persona
+from console.evals.personas import BranchAnswer, Persona
 from tests.fake_app import FakeApp, FakeTurn, chart_part, chart_ref_part
 from tests.test_interview import _config, _scripted_sim
 
@@ -53,7 +54,12 @@ async def _interviewed(
 
 def _report(fake: FakeApp, name: str, markdown: str) -> str:
     report_id = uuid4()
-    fake.reports[report_id] = {"id": str(report_id), "name": name, "markdown": markdown}
+    fake.reports[report_id] = {
+        "id": str(report_id),
+        "name": name,
+        "kind": "report",
+        "body": {"markdown": markdown},
+    }
     return str(report_id)
 
 
@@ -67,6 +73,34 @@ async def test_linked_reports_are_joined_in_first_seen_order() -> None:
     evidence, outcome, _ = await _interviewed(fake, turns)
     assert outcome.report_ids == [first, second]
     assert evidence.report == "## Alpha\n\na body\n\n## Beta\n\nb body\n"
+
+
+async def test_a_fork_keeps_the_reports_of_its_trunk() -> None:
+    fake = FakeApp()
+    config = _config(max_turns=1)
+    trunk_project = uuid4()
+    session_id = uuid4()
+    fake.queue_session_id(session_id)
+    report_id = _report(fake, "Alpha", "a body")
+    fake.reports[UUID(report_id)]["project_id"] = str(trunk_project)
+    fake.script(session_id, [FakeTurn(text="t1", report_ids=[report_id])])
+    trunk = Interview(
+        _persona(),
+        AppClient(config, transport=fake.transport),
+        _scripted_sim(config, ["hello"]),
+        config,
+        batch="batch",
+        rng=random.Random(0),
+        until="results",
+        project_id=trunk_project,
+        log=lambda _msg: None,
+    )
+    await trunk.run()
+
+    step = BranchStep(point="closure", answer=BranchAnswer(value="explore"))
+    leaf = trunk.fork(step, uuid4(), uuid4(), "leaf")
+
+    assert (await leaf.collect_evidence()).report == "## Alpha\n\na body\n"
 
 
 async def test_no_linked_report_leaves_no_report_and_observes_none() -> None:

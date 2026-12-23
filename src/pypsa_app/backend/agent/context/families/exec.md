@@ -2,8 +2,8 @@ Answer an analysis question with `run_python`. Use `n.statistics` for capacities
 
 Analysis (numbers, topology, time series, files, configs) is composed by you
 from the data. Actions the app must own go through their typed tool and
-never a script: dispatching runs (`run_config`), writing the
-report (`read_report`, `edit_report`, `save_report`), charts (`create_chart`)
+never a script: dispatching runs (`run_config`), writing documents
+(`read_document`, `edit_report`, `save_document`), charts (`create_chart`)
 and refs.
 
 Files may live only on the cluster. `read_file` fetches one itself; for a directory call `fetch_files`. Fetch before a script reads the path. A registered run whose solved files are in the instance and not in the project is brought in with `attach_run` before anything reads it, never copied by a script.

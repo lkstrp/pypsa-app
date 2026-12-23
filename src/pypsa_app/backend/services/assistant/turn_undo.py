@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
+
 from pypsa_app.backend.errors import ConflictError, ErrorCode, NotFoundError
 from pypsa_app.backend.models import (
     OPEN_STATUSES,
     AgentMessage,
     AgentSession,
+    Document,
     ProjectRole,
-    Report,
     Run,
     utcnow,
 )
@@ -23,11 +25,8 @@ from pypsa_app.backend.schemas.agent import (
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.assistant.versions import last_reply
+from pypsa_app.backend.services.documents.service import undo_message
 from pypsa_app.backend.services.projects.publish import request_publish
-from pypsa_app.backend.services.reports.document import (
-    delete_report,
-    lock_and_refresh,
-)
 from pypsa_app.backend.services.runs.control import cancel_run
 from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
@@ -36,7 +35,6 @@ from pypsa_app.backend.workdir.paths import has_workflow
 
 if TYPE_CHECKING:
     import uuid
-    from datetime import datetime
 
     from sqlalchemy.orm import Session
 
@@ -96,12 +94,17 @@ def undo_turn(
     _undo_runs(db, access, row, changes, undone)
     if restores_files:
         require_workdir_writable(db, project)
-    # The cancel's commit dropped the row lock, and a concurrent undo may have
-    # passed meanwhile: lock again and claim the undo before the reports commit.
-    # The files go first, so a failed restore leaves the turn undoable as it was.
-    db.refresh(row, with_for_update=True)
-    record = row.turn_changes or {}
-    _refuse_undone(record)
+    # The cancel's commit dropped the row lock, so lock again and claim the undo first.
+    # Documents commit with the record, so a failed file restore undoes neither.
+    _lock_unless_undone(db, row)
+    undone.kept_documents = undo_message(db, access, row.id)
+    db.flush()
+    left = set(
+        db.scalars(select(Document.id).where(Document.id.in_(changes.documents)))
+    )
+    undone.deleted_documents = [d for d in changes.documents if d not in left]
+    # A document deleted meanwhile rolls the lock back and drops the row lock.
+    record = _lock_unless_undone(db, row)
     if restores_files:
         restored = restore_paths(project, card.from_tree, card.to_tree)
         undone.restored_files = restored.restored
@@ -115,10 +118,6 @@ def undo_turn(
         undone.kept_files = sorted(changes.paths)
     elif card is not None:
         undone.kept_files = [f.path for f in card.files]
-    row.turn_changes = {**record, "undone": undone.model_dump(mode="json")}
-    db.commit()
-    _undo_reports(db, access, changes, row.completed_at, undone)
-
     if card is not None:
         card.undone = undone
     row.parts = envelope.model_dump(mode="json")
@@ -132,52 +131,18 @@ def undo_turn(
 _STOPPED_KEY = "undo_stopped_runs"
 
 
+def _lock_unless_undone(db: Session, row: AgentMessage) -> dict:
+    """Lock the row again and return its record, refusing a turn undone meanwhile."""
+    db.refresh(row, with_for_update=True)
+    record = row.turn_changes or {}
+    _refuse_undone(record)
+    return record
+
+
 def _refuse_undone(record: dict) -> None:
     if record.get("undone") is not None:
         msg = "This turn was already undone"
         raise ConflictError(msg)
-
-
-def _undo_reports(
-    db: Session,
-    access: Access,
-    changes: TurnChanges,
-    settled_at: datetime | None,
-    undone: CardUndone,
-) -> None:
-    """Delete the created reports and restore the edited ones, skipping the gone.
-
-    A report saved after the turn settled, or whose text is no longer what the
-    turn last wrote, is kept as it is, so undo never overwrites the user's text,
-    mid-turn saves included.
-    """
-
-    def saved_since(report: Report) -> bool:
-        written = changes.reports_written.get(report.id)
-        after_settle = settled_at is not None and report.updated_at > settled_at
-        if not after_settle and (written is None or report.markdown == written):
-            return False
-        undone.kept_reports.append(report.id)
-        return True
-
-    for report_id in changes.reports_created:
-        report = db.get(Report, report_id)
-        if report is not None and not saved_since(report):
-            delete_report(db, access, report)
-    for report_id, markdown in changes.reports_edited.items():
-        report = db.get(Report, report_id)
-        if report is None:
-            continue
-        try:
-            locked = lock_and_refresh(db, report)
-        except NotFoundError:
-            continue
-        if saved_since(locked):
-            db.rollback()
-            continue
-        locked.markdown = markdown
-        locked.updated_at = utcnow()
-        db.commit()
 
 
 def _undo_runs(

@@ -53,7 +53,7 @@ _TILE = re.compile(
 )
 _NAME_CHARS = 60
 _REPHRASE_RATIO = 0.6
-_REPORT_TOOLS = ("save_report", "create_report")
+_REPORT_TOOLS = ("save_document", "edit_report", "create_report")
 
 
 class AnswerRecord(BaseModel):
@@ -165,7 +165,15 @@ def _stage(conversation: Conversation) -> Stage | None:
                 if stage in ("scoping", "bundle"):
                     stage = "run"
             elif call.name == "close_study" or (
-                call.name in _REPORT_TOOLS and run_seen
+                call.name in _REPORT_TOOLS
+                and run_seen
+                and (
+                    call.name != "save_document"
+                    or (
+                        isinstance(call.result, dict)
+                        and call.result.get("kind") == "report"
+                    )
+                )
             ):
                 stage = "results"
     return stage

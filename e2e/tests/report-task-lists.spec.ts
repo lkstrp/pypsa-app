@@ -4,6 +4,8 @@
 import { randomUUID } from "node:crypto"
 import { expect, test } from "@playwright/test"
 
+import { createDocument, documentPath } from "../helpers/api"
+
 test("task list checkboxes reflect the source and stay fixed for a viewer", async ({
   page,
   request,
@@ -15,15 +17,9 @@ test("task list checkboxes reflect the source and stay fixed for a viewer", asyn
   const { id: projectId } = (await project.json()) as { id: string }
   const reportUrl = (reportId: string) => `/projects/${projectId}/reports/${reportId}`
 
-  const report = await request.post("/api/v1/reports/", {
-    data: {
-      name: `e2e-tasks-${suffix}`,
-      project_id: projectId,
-      markdown: "Intro\n\n- [ ] todo\n- [x] done\n",
-    },
+  const reportId = await createDocument(request, projectId, "report", `e2e-tasks-${suffix}`, {
+    markdown: "Intro\n\n- [ ] todo\n- [x] done\n",
   })
-  expect(report.status(), await report.text()).toBe(201)
-  const { id: reportId } = (await report.json()) as { id: string }
 
   let userId: string | undefined
   try {
@@ -70,9 +66,11 @@ test("task list checkboxes reflect the source and stay fixed for a viewer", asyn
       await viewerContext.close()
     }
 
-    const saved = await request.get(`/api/v1/reports/${reportId}`)
+    const saved = await request.get(documentPath(projectId, reportId))
     expect(saved.status(), await saved.text()).toBe(200)
-    expect(((await saved.json()) as { markdown: string }).markdown).toContain("- [ ] todo")
+    expect(((await saved.json()) as { body: { markdown: string } }).body.markdown).toContain(
+      "- [ ] todo",
+    )
   } finally {
     await request.delete(`/api/v1/projects/${projectId}`)
     if (userId) await request.delete(`/api/v1/admin/users/${userId}`)

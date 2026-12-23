@@ -8,73 +8,53 @@ from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from pypsa_app.backend.models import RunStatus
 from pypsa_app.backend.schemas.directive import report_ref, run_ref
-from pypsa_app.backend.schemas.report import ReportResponse
+from pypsa_app.backend.schemas.documents import DocumentKind, DocumentResponse
 from pypsa_app.backend.schemas.run import RunJobFailure
 
 
-class AgentReportResponse(BaseModel):
-    """A report as the agent reads it, `updated_at` being the save token."""
+class AgentDocument(BaseModel):
+    """A document as the agent reads it: `version` is what a save is made from."""
 
-    report_id: UUID
-    slug: str
+    document_id: UUID
+    kind: DocumentKind
     name: str
-    markdown: str
-    updated_at: datetime
-    # An edit's replaced markdown, for the turn record, never shown to the model.
-    previous_markdown: str = Field(default="", exclude=True)
-
-    @classmethod
-    def from_report(cls, report: ReportResponse, previous_markdown: str = "") -> Self:
-        return cls(
-            report_id=report.id,
-            slug=report.slug,
-            name=report.name,
-            markdown=report.markdown,
-            updated_at=report.updated_at,
-            previous_markdown=previous_markdown,
-        )
+    slug: str | None = None
+    # `<kind>:<id>@<version>`, the version this result shows.
+    address: str
+    version: int
+    body: dict[str, Any]
 
     @computed_field
     @property
-    def ref(self) -> str:
-        return report_ref(self.report_id)
-
-
-class AgentReportListItem(BaseModel):
-    slug: str
-    name: str
-    updated_at: datetime
-    heading: str | None
-
-
-class AgentReportList(BaseModel):
-    reports: list[AgentReportListItem]
-
-
-class AgentReportSaved(BaseModel):
-    """A save's receipt, holding the report and the token for the next save."""
-
-    report_id: UUID
-    slug: str
-    name: str
-    updated_at: datetime
-    # The markdown a save replaced, for the turn record, never shown to the model.
-    previous_markdown: str = Field(default="", exclude=True)
+    def ref(self) -> str | None:
+        return report_ref(self.document_id) if self.kind == "report" else None
 
     @classmethod
-    def from_report(cls, report: ReportResponse, previous_markdown: str = "") -> Self:
+    def from_response(cls, document: DocumentResponse) -> Self:
         return cls(
-            report_id=report.id,
-            slug=report.slug,
-            name=report.name,
-            updated_at=report.updated_at,
-            previous_markdown=previous_markdown,
+            document_id=document.id,
+            kind=document.kind,
+            name=document.name,
+            slug=document.slug,
+            address=f"{document.address}@{document.version.number}",
+            version=document.version.number,
+            body=document.body.model_dump(mode="json"),
         )
 
-    @computed_field
-    @property
-    def ref(self) -> str:
-        return report_ref(self.report_id)
+
+class AgentDocumentListItem(BaseModel):
+    address: str
+    kind: DocumentKind
+    name: str
+    slug: str | None = None
+    version: int
+    updated_at: datetime
+    # A report's first markdown heading, null for one without.
+    heading: str | None = None
+
+
+class AgentDocumentList(BaseModel):
+    documents: list[AgentDocumentListItem]
 
 
 class AgentRunCreatedResponse(BaseModel):

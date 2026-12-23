@@ -1,11 +1,12 @@
 /** The Map tab composed over a recording stand-in for the engine. */
+import { mapDoc } from "@/test/fixtures/documents"
 import type { QueryClient } from "@tanstack/react-query"
 import { act, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { MapCanvasProps, ScenePick } from "@/components/map"
 import { projectQuery } from "@/lib/api/queries/projects"
-import type { ChartRenderResponse, MapLayerSpec, MapResponse, MapSpec } from "@/lib/api/types"
+import type { ChartRenderResponse, MapLayerSpec, MapSpec } from "@/lib/api/types"
 import {
   PROJECT,
   renderApp,
@@ -50,14 +51,8 @@ const BOUNDS = { west: 0, south: 0, east: 1, north: 1 }
 const layer = (name: string, extra: Partial<MapLayerSpec> = {}): MapLayerSpec =>
   layerSpecOf(`e-${name}`, fixture(name).definition, extra)
 
-const mapOf = (spec: Partial<MapSpec> = {}): MapResponse => ({
-  id: "m1",
-  name: "Plan",
-  project_id: "p1",
-  spec: { version: 1, layers: [], ...spec },
-  created_at: "2026-08-04T10:00:00",
-  updated_at: "2026-08-04T10:00:00",
-})
+const mapOf = (spec: Partial<MapSpec> = {}, version = 1) =>
+  mapDoc({ name: "Plan", body: { version: 1, layers: [], ...spec }, version })
 
 const DESC: TabDescriptor = { kind: "map", projectId: "p1", mapId: "m1" }
 const stored = () => ({ state: tabStateOf(DESC) })
@@ -101,12 +96,12 @@ function setup(
     id: "p1",
     effective_role: opts.role ?? "editor",
   })
-  if (opts.fail) http.route("/api/v1/maps/m1", { detail: "boom" }, 500)
+  if (opts.fail) http.route("/api/v1/projects/p1/documents/m1", { detail: "boom" }, 500)
   else
-    http.route("/api/v1/maps/m1", (req: { method: string }) =>
-      req.method === "PUT" ? { ...mapOf(spec), updated_at: "2026-08-04T10:00:05" } : mapOf(spec),
+    http.route("/api/v1/projects/p1/documents/m1", (req: { method: string }) =>
+      req.method === "PUT" ? mapOf(spec, 2) : mapOf(spec),
     )
-  http.route("/api/v1/maps/layers/render", (req: { body: unknown }) => {
+  http.route("/api/v1/projects/p1/map-layers/render", (req: { body: unknown }) => {
     // The render body carries the source, not the layer id, so a fixture is found by its path.
     const { source } = (req.body as { layer: MapLayerSpec }).layer
     const name = FIXTURES.find((n) => layer(n).source.path === source.path)!
@@ -168,7 +163,7 @@ describe("MapTab", () => {
   })
 
   it("opens the add-layer picker from the empty map when no Layers view is mounted", async () => {
-    http.route("/api/v1/maps/sources", {
+    http.route("/api/v1/projects/p1/map-sources", {
       networks: [{ name: "base", path: "networks/base.nc" }],
       run_files: [],
       project_files: [],
@@ -177,7 +172,10 @@ describe("MapTab", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Add a layer" }))
     expect(await screen.findByPlaceholderText("Search sources…")).toBeInTheDocument()
     expect(await screen.findByText("base")).toBeInTheDocument()
-    expect(useMapUiStore.getState().byMap.m1?.picker).toEqual({ mode: "add", host: "g1" })
+    expect(useMapUiStore.getState().byMap.m1?.picker).toEqual({
+      mode: "add",
+      host: "g1",
+    })
   })
 
   it("keeps the basemap control on an empty map, without Fit", async () => {
@@ -318,7 +316,7 @@ describe("MapTab", () => {
     act(() => canvas.props!.onViewport({ center: [1, 2], zoom: 3 }, BOUNDS))
     expect(stored().state.fields.cam).toBe("1.000,2.000,3.0")
     await waitFor(() => expect(puts()).toHaveLength(1), { timeout: 3000 })
-    expect((puts()[0]!.body as { spec: MapSpec }).spec.camera).toEqual({
+    expect((puts()[0]!.body as { body: MapSpec }).body.camera).toEqual({
       center: [1, 2],
       zoom: 3,
     })
@@ -382,9 +380,17 @@ describe("MapTab", () => {
 
   it("opens one add-layer picker when the map is in both groups", async () => {
     seedTabs([DESC])
-    http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1", effective_role: "editor" })
-    http.route("/api/v1/maps/m1", mapOf({ layers: [] }))
-    http.route("/api/v1/maps/sources", { networks: [], run_files: [], project_files: [] })
+    http.route("/api/v1/projects/p1", {
+      ...PROJECT,
+      id: "p1",
+      effective_role: "editor",
+    })
+    http.route("/api/v1/projects/p1/documents/m1", mapOf({ layers: [] }))
+    http.route("/api/v1/projects/p1/map-sources", {
+      networks: [],
+      run_files: [],
+      project_files: [],
+    })
     renderApp(
       <>
         <TabProvider groupId="g1" desc={DESC}>
@@ -396,7 +402,9 @@ describe("MapTab", () => {
       </>,
       { stub: http, client: testQueryClient() },
     )
-    const [first] = await screen.findAllByRole("button", { name: "Add a layer" })
+    const [first] = await screen.findAllByRole("button", {
+      name: "Add a layer",
+    })
     await userEvent.click(first!)
     await screen.findAllByPlaceholderText("Search sources…")
     expect(screen.getAllByPlaceholderText("Search sources…")).toHaveLength(1)

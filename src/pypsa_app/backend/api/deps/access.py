@@ -14,9 +14,7 @@ from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.models import (
     AgentSession,
     ComputeBackendRow,
-    MapDocument,
     Project,
-    Report,
     Run,
     User,
 )
@@ -26,9 +24,7 @@ from pypsa_app.backend.services.access.resolve import (
     resolve_access,
 )
 from pypsa_app.backend.services.assistant.session import get_own_session
-from pypsa_app.backend.services.maps.document import load_map
 from pypsa_app.backend.services.networks.records import require_network
-from pypsa_app.backend.services.reports.document import load_report
 from pypsa_app.backend.services.runs.queries import load_run
 
 
@@ -102,39 +98,6 @@ def resolve_body_project(
     """Return the access to the project a required body field names."""
     project = load_project_for_access(db, project_id)
     return _http_access(request, user, project, not_found="Project not found")
-
-
-def require_map(
-    request: Request,
-    map_id: UUID = Path(..., description="Map UUID"),
-    db: Session = Depends(get_db),
-    user: User = Depends(get_active_user),
-) -> Authorized[MapDocument]:
-    """Authenticate, fetch the map, resolve access on its project."""
-    document = load_map(db, map_id)
-    if document is None:
-        msg = "Map not found"
-        raise NotFoundError(msg)
-    access = _http_access(request, user, document.project, not_found="Map not found")
-    return Authorized(model=document, user=user, access=access)
-
-
-def require_report(
-    request: Request,
-    report_id: UUID = Path(..., description="Report UUID"),
-    db: Session = Depends(get_db),
-    user: User = Depends(get_active_user),
-) -> Authorized[Report]:
-    """Authenticate, fetch the report, resolve access on its project.
-
-    Its role follows its project's alone, not the networks it references.
-    """
-    report = load_report(db, report_id)
-    if report is None:
-        msg = "Report not found"
-        raise NotFoundError(msg)
-    access = _http_access(request, user, report.project, not_found="Report not found")
-    return Authorized(model=report, user=user, access=access)
 
 
 def require_run(

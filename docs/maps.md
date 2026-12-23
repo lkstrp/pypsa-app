@@ -92,6 +92,18 @@ shows "No maps yet · Create map". An empty map shows an **Add a layer** button 
 A map is a stack of layers over the basemap. Only project editors can create, change or delete
 maps; viewers can open and look at them.
 
+Every save of a map adds a version with its author, whether the assistant wrote it and the chat it
+came from. A save made from a version that is no longer the newest is refused and the tab shows the
+newer map. A run of autosaves by one person keeps about one version per ten minutes, plus the last;
+saves made through the API, restores and the assistant's saves are always kept. An address or a
+Restore naming an autosave dropped this way is refused with the newest version's number. Restore
+copies an old version on top as a new one. Renaming a map adds no version.
+
+The map tab's inspector has a **History** section with the author, the origin and the versions,
+newest first. **Restore** sends any pending edit first, then the open map takes the restored
+version. Viewers see the list without Restore. "From a chat by <name>" opens that chat at the
+message when you own the chat.
+
 ### The Layers pane
 
 While a Map tab is active, its **Layers** button opens a drawer inside the map pane, with its own

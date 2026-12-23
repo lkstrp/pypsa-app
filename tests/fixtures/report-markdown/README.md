@@ -66,7 +66,7 @@ the examples never put one there.
 
 ## Agent prompt
 
-`src/pypsa_app/backend/agent/context/families/reports.md` is the prompt the
+`src/pypsa_app/backend/agent/context/families/documents.md` is the prompt the
 report agent reads. It teaches the syntax the agent may write and nothing
 else. One general rule there covers every verbatim fallback: keep it exactly
 as written, never write it. A new fallback needs no prompt change, and the

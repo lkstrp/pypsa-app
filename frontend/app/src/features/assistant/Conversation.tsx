@@ -7,6 +7,7 @@ import {
 } from "use-stick-to-bottom"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
+import { useFocusedMessage } from "./sessions"
 
 interface ConversationProps {
   className?: string
@@ -100,4 +101,19 @@ function ScrollToBottomButton() {
   )
 }
 
-export { Conversation, ConversationContent }
+/** Scrolls to a requested message, inside the conversation to release the follow-the-end lock. */
+function ConversationFocus({
+  projectId,
+  sessionId,
+  ready,
+}: {
+  projectId: string
+  sessionId: string
+  ready: unknown
+}) {
+  const { stopScroll } = useStickToBottomContext()
+  useFocusedMessage(projectId, sessionId, ready, stopScroll)
+  return null
+}
+
+export { Conversation, ConversationContent, ConversationFocus }

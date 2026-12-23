@@ -21,14 +21,12 @@ from pypsa_app.backend.models import (
     MonitorState,
     Project,
     ProjectRole,
-    Report,
     Run,
     RunStatus,
     User,
 )
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
 from pypsa_app.backend.services.assistant import turn_actions
-from pypsa_app.backend.services.reports import document
 from pypsa_app.backend.services.study.submit import Submitted
 from tests.support.agent_monitors import add_run, add_session
 from tests.support.settings import settings_override
@@ -459,124 +457,6 @@ async def test_submit_bundle_refuses_a_viewer(engine_db: Session, turn: _Turn) -
     assert _monitors(engine_db, turn) == []
 
 
-# report read, save and edit
-
-
-def _report(db: Session, turn: _Turn, markdown: str = "") -> Report:
-    created = document.create_report(db, turn.access, "Doc", markdown)
-    return db.get(Report, created.id)
-
-
-def test_report_actions_read_save_and_edit_the_addressed_report(
-    engine_db: Session, turn: _Turn, data_dir: None
-) -> None:
-    report = _report(engine_db, turn, "# A\nbody")
-
-    read = turn_actions.read_report_action(engine_db, turn.access, "doc", None)
-    assert (read.report_id, read.slug, read.markdown) == (
-        report.id,
-        "doc",
-        "# A\nbody",
-    )
-
-    saved = turn_actions.save_report_action(
-        engine_db, turn.access, None, report.id, expected=read.updated_at, markdown="x"
-    )
-    assert saved.report_id == report.id
-
-    edited = turn_actions.edit_report_action(
-        engine_db, turn.access, "doc", None, "x", "changed"
-    )
-    assert edited.markdown == "changed"
-
-
-def test_target_report_prefers_the_slug_over_the_focused_report(
-    engine_db: Session, turn: _Turn, data_dir: None
-) -> None:
-    focused = _report(engine_db, turn)
-    other = document.create_report(engine_db, turn.access, "Other", "")
-
-    assert (
-        turn_actions.target_report(engine_db, turn.access, "other", focused.id).id
-        == other.id
-    )
-    assert (
-        turn_actions.target_report(engine_db, turn.access, None, focused.id).id
-        == focused.id
-    )
-
-
-def test_target_report_with_none_focused_lists_the_candidates(
-    engine_db: Session, turn: _Turn, data_dir: None
-) -> None:
-    _report(engine_db, turn)
-
-    for focused in (None, uuid.uuid4()):
-        with pytest.raises(turn_actions.NoReportTargetError) as error:
-            turn_actions.target_report(engine_db, turn.access, None, focused)
-        assert "doc (Doc)" in error.value.detail
-        assert "name one with the report argument" in error.value.detail
-        assert error.value.body()["candidates"] == [{"slug": "doc", "name": "Doc"}]
-
-
-def test_a_stale_report_save_conflicts_with_the_current_report(
-    engine_db: Session, turn: _Turn, data_dir: None
-) -> None:
-    _report(engine_db, turn, "one")
-
-    with pytest.raises(document.ReportConflictError) as conflict:
-        turn_actions.save_report_action(
-            engine_db, turn.access, "doc", None, expected=None, markdown="two"
-        )
-
-    body = conflict.value.body()
-    assert body["code"] == "report_conflict"
-    assert body["report"]["markdown"] == "one"
-
-
-def test_an_over_limit_edit_leaves_the_report_unchanged(
-    engine_db: Session, turn: _Turn, data_dir: None
-) -> None:
-    report = _report(engine_db, turn, "keep")
-    too_long = "x" * (document.REPORT_TEXT_MAX + 1)
-    with pytest.raises(UnprocessableError):
-        turn_actions.edit_report_action(
-            engine_db, turn.access, "doc", None, "keep", too_long
-        )
-    assert report.markdown == "keep"
-
-
-def test_an_empty_old_string_fills_an_empty_report(
-    engine_db: Session, turn: _Turn, data_dir: None
-) -> None:
-    _report(engine_db, turn)
-
-    edited = turn_actions.edit_report_action(
-        engine_db, turn.access, "doc", None, "", "first"
-    )
-
-    assert edited.markdown == "first"
-
-
-def test_a_viewer_reads_the_report_but_cannot_write_it(
-    engine_db: Session, turn: _Turn, data_dir: None
-) -> None:
-    report = _report(engine_db, turn, "shared")
-    read = turn_actions.read_report_action(engine_db, turn.viewer, "doc", None)
-    assert read.markdown == "shared"
-    with pytest.raises(ForbiddenError):
-        turn_actions.save_report_action(
-            engine_db,
-            turn.viewer,
-            "doc",
-            None,
-            expected=report.updated_at,
-            markdown="x",
-        )
-    with pytest.raises(ForbiddenError):
-        turn_actions.edit_report_action(engine_db, turn.viewer, "doc", None, "", "x")
-
-
 # argument limits
 
 
@@ -610,11 +490,3 @@ async def test_start_run_refuses_a_configfile_out_of_range(
             snakemake_args=None,
             backend=None,
         )
-
-
-@pytest.mark.parametrize("name", ["", "x" * 256])
-def test_create_report_rejects_a_name_outside_one_to_255_characters(
-    engine_db: Session, turn: _Turn, data_dir: None, name: str
-) -> None:
-    with pytest.raises(UnprocessableError):
-        turn_actions.create_report_action(engine_db, turn.access, name)

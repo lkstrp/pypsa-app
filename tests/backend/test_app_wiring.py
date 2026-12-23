@@ -106,6 +106,16 @@ def test_oauth_login_route_is_gone() -> None:
     assert response.status_code == 404
 
 
+@pytest.mark.parametrize("path", ["reports", "maps"])
+def test_the_per_kind_document_routes_are_gone(path: str) -> None:
+    """Reports and maps are served by the document routes only."""
+    response = TestClient(build(), base_url=LOCAL_BASE_URL).get(
+        f"{API_V1_PREFIX}/{path}"
+    )
+
+    assert response.status_code == 404
+
+
 def test_api_responses_are_not_cacheable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

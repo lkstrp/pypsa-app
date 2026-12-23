@@ -24,7 +24,7 @@ ROUTES: dict[str, tuple[str, str]] = {
     "session_stream": ("GET", f"{_SESSIONS}/{{session_id}}/stream"),
     "session_study": ("GET", f"{_SESSIONS}/{{session_id}}/study"),
     "board": ("GET", f"{_API}/projects/{{project_id}}/boards/{{scope_kind}}"),
-    "report": ("GET", f"{_API}/reports/{{report_id}}"),
+    "document": ("GET", f"{_API}/projects/{{project_id}}/documents/{{document_id}}"),
     "networks_upload": ("POST", f"{_API}/projects/{{project_id}}/networks/upload"),
     "networks_list": ("GET", f"{_API}/projects/{{project_id}}/networks"),
 }

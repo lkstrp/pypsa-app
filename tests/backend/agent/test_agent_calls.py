@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 class _CodedError(DomainError):
     status_code = 409
-    code = ErrorCode.REPORT_CONFLICT
+    code = ErrorCode.DOCUMENT_CONFLICT
 
 
 class _Body(BaseModel):
@@ -56,9 +56,9 @@ async def test_a_refusal_carries_status_code_detail_and_body(
         await calls.call(deps, _raising(_CodedError("stale")), action="probe")
 
     assert refused.value.status == 409
-    assert refused.value.code == ErrorCode.REPORT_CONFLICT
+    assert refused.value.code == ErrorCode.DOCUMENT_CONFLICT
     assert refused.value.detail == "stale"
-    assert refused.value.body == {"detail": "stale", "code": "report_conflict"}
+    assert refused.value.body == {"detail": "stale", "code": "document_conflict"}
 
 
 async def test_a_refusal_comes_back_as_an_error_result_never_raised(
