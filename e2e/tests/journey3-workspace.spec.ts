@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 
-import { cloneFixtureWorkflow, importFixtureNetwork } from "../helpers/api"
+import { fillFixtureWorkflow, importFixtureNetwork } from "../helpers/api"
 
 // Three groups need a viewport of 1440 px or more, the default 1280 caps the stage at two.
 test.use({ viewport: { width: 1600, height: 900 } })
@@ -40,7 +40,7 @@ test("groups: edge drop, resize, share, undo and an old link", async ({
   })
   expect(map.status(), await map.text()).toBeLessThan(300)
 
-  await cloneFixtureWorkflow(request, projectId)
+  await fillFixtureWorkflow(request, projectId)
   const backends = await request.get("/api/v1/runs/backends")
   const local = ((await backends.json()) as { id: string; name: string }[]).find(
     (b) => b.name === "local",

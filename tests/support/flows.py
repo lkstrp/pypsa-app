@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 def local_git_origin() -> str:
-    """A throwaway git remote with one commit, for a local run to clone."""
+    """A throwaway git remote with one commit, for a local run to check out."""
     repo = Path(tempfile.mkdtemp(prefix="pypsa-app-test-origin-"))
     for args in (
         ["git", "init", "-b", "main"],

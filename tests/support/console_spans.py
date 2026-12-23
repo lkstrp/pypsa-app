@@ -365,7 +365,7 @@ async def _run_session(session_id: str = SESSION_ID) -> None:
     await turn(
         "event",
         "Monitor fired: clone of the workflow finished.",
-        [[TextPart("The workflow clone is ready.")]],
+        [[TextPart("The workflow is ready.")]],
         kind="event",
     )
     await turn(

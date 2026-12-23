@@ -4,8 +4,7 @@
 timeout, environment overrides layered over the inherited environment, and one
 error family. `spawn_service` starts the one long-running child (the local
 agent) and hands it back. `run_git` layers git's fixed commit identity and
-terminal-prompt suppression on top of it, for the read-only diff machinery and
-the workflow clone alike.
+terminal-prompt suppression on top of it, for the read-only diff machinery.
 
 `src/runner` is the one exception: it owns its own runner at its own process
 boundary.
@@ -26,9 +25,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
-# A generic command's ceiling and a clone's much longer one (network fetch).
+# A generic command's ceiling.
 GIT_TIMEOUT = 120.0
-CLONE_TIMEOUT = 1800.0
 
 # The identity a handful of git commands insist on, harmless for the rest.
 _GIT_IDENTITY = ("-c", "user.email=pypsa-app@localhost", "-c", "user.name=pypsa-app")
@@ -135,7 +133,6 @@ async def spawn_service(
 
 
 __all__ = [
-    "CLONE_TIMEOUT",
     "GIT_TIMEOUT",
     "CommandResult",
     "run_command",

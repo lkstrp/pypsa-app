@@ -1,140 +1,31 @@
-"""The workflow clone, the ground truth a project's runs execute from.
+"""A project's workflow status, derived from its template fill and its workdir.
 
-The git checkout inside the project workdir is the source of truth, the project row only
-caches what was observed from it (`workflow_url` from `origin`, `workflow_sha` from
-`HEAD`). A second clone on a populated dir is a no-op. Status is derived from disk, the
-open `clone` job and the project's last clone error.
+The project row only caches what was observed from the checkout (`workflow_url` from
+`origin`, `workflow_sha` from `HEAD`). A template-bound project reports its fill, any
+other project reports whether its workflow is on disk.
 """
 
 from __future__ import annotations
 
-import contextlib
-import logging
 from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
-from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import ConflictError, ErrorCode, UnprocessableError
-from pypsa_app.backend.jobs import queue
-from pypsa_app.backend.models import Project, ProjectRole, SourceState
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
-from pypsa_app.backend.services.access.policy import require
-from pypsa_app.backend.services.networks.reconcile import reconcile
-from pypsa_app.backend.services.projects.publish import request_publish, workdir_lock
-from pypsa_app.backend.services.projects.source import supersede_template
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir import paths as workdir_paths
-from pypsa_app.backend.workflows.selection import resolve_clone
+from pypsa_app.backend.workdir.paths import not_ready_error
 
 if TYPE_CHECKING:
-    import uuid
-
-    from sqlalchemy.orm import Session
-
-    from pypsa_app.backend.services.access.policy import Access
-
-logger = logging.getLogger(__name__)
+    from pypsa_app.backend.models import Project
 
 
-class WorkflowReadyError(ConflictError):
-    """A clone was requested for a project whose workflow is already ready."""
-
-    code = ErrorCode.WORKFLOW_READY
-
-    def __init__(self) -> None:
-        super().__init__("project already has a workflow")
+WorkflowState = Literal["absent", "unfilled", "ready", "failed"]
 
 
-def clone_workflow(project_id: uuid.UUID) -> str:
-    """Clone a project's workflow into its workdir, returning HEAD's sha.
-
-    The request is read off the project row (`workflow_url`, `workflow_ref`). Runs in a
-    worker, its job sharing the project's group key with the project's runs.
-    Idempotent, an existing `.git` dir is read and never recloned into. Raises
-    `UnprocessableError` on a clone failure.
-    """
-    with new_session() as db:
-        project = db.get(Project, project_id)
-        if project is None:
-            msg = f"project {project_id} not found"
-            raise ValueError(msg)
-        if project.workflow_url is None:
-            msg = f"project {project_id} has no workflow url to clone"
-            raise ValueError(msg)
-        url = project.workflow_url
-        ref = project.workflow_ref
-        dest = workdir_paths.project_dir(project)
-
-    if workdir_paths.is_checkout(dest):
-        sha = workdir_git.head_sha_at(dest)
-        if sha is not None:
-            with new_session() as db:
-                project = db.get(Project, project_id)
-                if project is None:
-                    msg = f"project {project_id} not found"
-                    raise ValueError(msg)
-                if project.workflow_sha is None or project.workflow_url is None:
-                    # A checkout that landed but was never recorded (a worker crash,
-                    # or a pre-fix row) is repaired here.
-                    project.workflow_url = workdir_git.origin_url(dest) or url
-                    project.workflow_sha = sha
-                    _publish_over_snapshot(db, project)
-                    db.commit()
-            return sha
-
-    if not workdir_paths.dir_holds_only_app_dir(dest):
-        msg = "project directory already contains files"
-        raise ConflictError(msg)
-
-    workdir_git.clone_repo(url, dest, ref)
-    workdir_paths.exclude_app_dir(dest)
-    workdir_paths.ensure_app_dir(project)
-
-    sha = workdir_git.head_sha_at(dest)
-    if sha is None:
-        msg = f"clone of {url} produced no commit sha"
-        raise UnprocessableError(msg)
-
-    with new_session() as db:
-        project = db.get(Project, project_id)
-        if project is None:
-            msg = f"project {project_id} not found"
-            raise ValueError(msg)
-        project.workflow_url = workdir_git.origin_url(dest) or url
-        project.workflow_sha = sha
-        _publish_over_snapshot(db, project)
-        db.commit()
-        db.refresh(project)
-        db.expunge(project)
-    _convert_checkout(project)
-    return sha
-
-
-def _publish_over_snapshot(db: Session, project: Project) -> None:
-    """Request a publish when the project has a snapshot, which predates the clone."""
-    if project.snapshot_version is not None:
-        request_publish(db, project.id, cause="write")
-
-
-def _convert_checkout(project: Project) -> None:
-    """Convert the network files a fresh checkout brought, never failing the clone."""
-    try:
-        reconcile(project, quiet=True)
-    except Exception:
-        logger.warning(
-            "Converting networks after clone failed",
-            extra={"project_id": str(project.id)},
-            exc_info=True,
-        )
-
-
-CloneState = Literal["absent", "cloning", "unfilled", "ready", "failed"]
-
-
-def _template_state(project: Project) -> tuple[CloneState, str | None]:
+def _template_state(project: Project) -> tuple[WorkflowState, str | None]:
     if not is_unfilled(project):
         return "ready", None
     if project.workflow_error is not None:
@@ -142,31 +33,26 @@ def _template_state(project: Project) -> tuple[CloneState, str | None]:
     return "unfilled", None
 
 
-def clone_state(db: Session, project: Project) -> tuple[CloneState, str | None]:
-    """Return the project's workflow-clone state and error.
+def workflow_state(project: Project) -> tuple[WorkflowState, str | None]:
+    """Return the project's workflow state and error.
 
-    The state is `ready` on disk, else `cloning` for an open `clone` job,
-    `failed` for a recorded error, else `absent`. A template-bound project is
-    `unfilled` until filled, `failed` with the error when a fill failed, and
-    `ready` once filled.
+    A template-bound project is `unfilled` until filled, `failed` with the error when a
+    fill failed, and `ready` once filled. Any other project is `ready` when its workflow
+    is on disk, else `absent`.
     """
-    if project.template_id is not None and project.source_state is not None:
+    if project.source_state is not None:
         return _template_state(project)
     if workdir_paths.has_workflow(project):
         return "ready", None
-    if queue.open_job(db, "clone", project.id) is not None:
-        return "cloning", None
-    if project.workflow_error is not None:
-        return "failed", project.workflow_error
-    return "absent", None
+    return "absent", not_ready_error(project).detail
 
 
-async def workflow_status(db: Session, project: Project) -> WorkflowStatusResponse:
+async def workflow_status(project: Project) -> WorkflowStatusResponse:
     """Return the project's workflow status.
 
-    That is `clone_state` plus the branch when ready.
+    That is `workflow_state` plus the branch when ready.
     """
-    state, error = await run_in_threadpool(clone_state, db, project)
+    state, error = await run_in_threadpool(workflow_state, project)
     branch = None
     if state == "ready":
         # An unborn HEAD (a registered project's bare `git init` dir) or a
@@ -182,84 +68,4 @@ async def workflow_status(db: Session, project: Project) -> WorkflowStatusRespon
         workflow_url=project.workflow_url,
         workflow_sha=project.workflow_sha if state == "ready" else None,
         branch=branch,
-    )
-
-
-def _detach_template(project: Project) -> None:
-    """Make an unfilled project look model-only again, as the clone owns the source."""
-    dest = workdir_paths.project_dir(project)
-    if not workdir_paths.dir_holds_only_app_dir(dest):
-        # The clone job would refuse it, and a detached project cannot fill.
-        msg = "project directory already contains files"
-        raise ConflictError(msg)
-    project.template_id = None
-    project.source_state = None
-    project.workflow_url = None
-    project.workflow_ref = None
-    project.workflow_sha = None
-
-
-def _request_clone(
-    db: Session, project: Project, workflow: str | None, ref: str | None
-) -> str:
-    """Detach an unfilled project, open its `clone` job and return the url."""
-    unfilled = is_unfilled(project)
-    # A fill holds the lock throughout, so the state read under it is settled.
-    with workdir_lock(project.id) if unfilled else contextlib.nullcontext():
-        if unfilled:
-            db.refresh(project)
-            if project.source_state == SourceState.FILLED:
-                raise WorkflowReadyError
-        try:
-            if is_unfilled(project):
-                _detach_template(project)
-            target = resolve_clone(project, workflow, ref)
-        except Exception:
-            db.rollback()
-            raise
-        if project.workflow_url is None:
-            project.model_id = target.model_id
-        project.workflow_url = target.url
-        project.workflow_ref = target.ref
-        project.workflow_error = None
-        queue.enqueue(db, "clone", project.id, group_key=f"project:{project.id}")
-        try:
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-            msg = "workflow clone already running"
-            raise workdir_paths.WorkflowNotReadyError(msg) from None
-        if unfilled:
-            # After the commit, as a project still unfilled must fill from its template.
-            supersede_template(db, project)
-    return target.url
-
-
-async def clone_project_workflow(
-    db: Session, access: Access, workflow: str | None, ref: str | None
-) -> WorkflowStatusResponse:
-    """Record a workflow-clone request on the project and open its `clone` job.
-
-    `uq_jobs_ref_open` refuses a second open clone, as `WORKFLOW_NOT_READY`. The
-    first request binds the project's model, a conflicting later one is a 409.
-    """
-    require(access, ProjectRole.EDITOR)
-    project = access.project
-    # The agent branches on the refusal codes (WORKFLOW_READY, WORKFLOW_NOT_READY).
-    if project.path is not None:
-        msg = "registered projects use their own checkout"
-        raise ConflictError(msg)
-    info = await workflow_status(db, project)
-    if info.status == "ready":
-        raise WorkflowReadyError
-    if info.status == "cloning":
-        msg = "workflow clone already running"
-        raise workdir_paths.WorkflowNotReadyError(msg)
-    url = await run_in_threadpool(_request_clone, db, project, workflow, ref)
-    return WorkflowStatusResponse(
-        status="cloning",
-        error=None,
-        workflow_url=url,
-        workflow_sha=None,
-        branch=None,
     )

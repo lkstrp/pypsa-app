@@ -16,7 +16,6 @@ type Resource = Literal[
     "runs",
     "session",
     "project-contents",
-    "workflow",
     "workdir",
     "networks",
     "reports",

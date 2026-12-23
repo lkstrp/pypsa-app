@@ -106,7 +106,6 @@ export type NetworkChartDefinition = Extract<ChartDefinition, { networks: string
 export type FeedbackReport = Schemas["FeedbackReport"]
 export type FeedbackAssistantContext = Schemas["FeedbackAssistantContext"]
 export type MessagePart = NonNullable<Schemas["AgentMessageParts"]["parts"]>[number]
-export type CloneRefPart = Extract<MessagePart, { type: "clone-ref" }>
 export type ChangeCardPart = Extract<MessagePart, { type: "change-card" }>
 export type ChartPart = Extract<MessagePart, { type: "chart" }>
 export type ChartRefPart = Extract<MessagePart, { type: "chart-ref" }>

@@ -287,7 +287,7 @@ def _turn_for(db: Session, workflow_url: str | None) -> TurnInput:
     seed_agent_models(db, "default-model")
     _, project, session = _session(db, workflow_url)
     if workflow_url is not None:
-        # The landed clone's checkout and sha, so the turn carries the workflow.
+        # The filled checkout and sha, so the turn carries the workflow.
         git_dir = project_dir(project) / ".git"
         git_dir.mkdir(parents=True)
         (git_dir / "HEAD").write_text("ref: refs/heads/main\n")

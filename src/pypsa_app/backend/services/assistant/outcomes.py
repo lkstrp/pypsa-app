@@ -1,7 +1,7 @@
 """Model-facing prose for a settled monitor, read from the database only.
 
 ``outcome_text`` renders one monitor's outcome for the assistant: a run's status,
-networks, bundle verdict and failed jobs, or a workflow clone's result.
+networks, bundle verdict and failed jobs.
 ``early_wake_text`` renders a live run's first failed job. Nothing here writes.
 """
 
@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 
 from pypsa_app.backend.models import (
     AgentMonitor,
-    MonitorKind,
     MonitorState,
     Run,
     RunStatus,
@@ -64,13 +63,6 @@ def verdict_block(row: StudyRun | None) -> str:
         if verdict.findings:
             lines.append(verdict.fail_lines())
     return "\n".join(lines)
-
-
-def clone_failure(outcome: dict[str, Any]) -> tuple[bool, str | None]:
-    """Whether a fired clone-kind outcome counts as failed, and its error."""
-    if outcome.get("state") == "failed":
-        return True, outcome.get("error")
-    return False, None
 
 
 def _truncate_tail(text: str) -> str:
@@ -260,28 +252,6 @@ def _run_outcome_text(db: Session, monitor: AgentMonitor) -> str:
     return text
 
 
-def _clone_outcome_text(monitor: AgentMonitor) -> str:
-    outcome = monitor.outcome or {}
-    pid = monitor.subject_id
-    if monitor.state == MonitorState.EXPIRED:
-        return (
-            f"Monitor {monitor.id} on the workflow clone of project {pid} "
-            f"timed out; it is still cloning. Call monitor({pid}) to keep waiting."
-        )
-    if monitor.state == MonitorState.CLEARED:
-        state = outcome.get("state", "unknown")
-        return (
-            f"Monitor {monitor.id} on the workflow clone of project {pid} "
-            f"cleared: {state}."
-        )
-    failed, error = clone_failure(outcome)
-    if failed:
-        return f"Workflow clone of project {pid} failed: {error}"
-    return f"Workflow clone of project {pid} finished at commit {outcome.get('sha')}."
-
-
 def outcome_text(db: Session, monitor: AgentMonitor) -> str:
     """One model-facing paragraph reporting a settled monitor's outcome."""
-    if monitor.kind == MonitorKind.RUN:
-        return _run_outcome_text(db, monitor)
-    return _clone_outcome_text(monitor)
+    return _run_outcome_text(db, monitor)

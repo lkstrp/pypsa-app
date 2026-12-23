@@ -21,6 +21,9 @@ services:
       # store routes in local mode, so the cluster's lookups miss and it falls
       # back to its own tier.
       PYPSA_APP_APP_UPSTREAM_URL: http://localhost:${APP_PORT:-8000}
+    # A writable checkout of the fixture commit, registered by the suite.
+    volumes:
+    - ../data/fixture-checkout:/fixtures/checkout
     depends_on: !override
       slurm:
         condition: service_healthy

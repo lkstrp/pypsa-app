@@ -96,7 +96,6 @@ def test_build_worker_serves_the_task_and_io_capacity_kinds() -> None:
         Runtime(log=MemorySessionLog(), exec=None), nudge=MemoryJobNudge()
     )
     assert worker.kinds == {
-        "clone",
         "settle",
         "reconcile",
         "publish",

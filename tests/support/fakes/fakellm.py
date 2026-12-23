@@ -128,7 +128,7 @@ def parse_directive(text: str) -> ToolCall | None:
 
     `!shell <command>` -> `run_shell`. `!python` (script on the following
     lines) -> `run_python`. `!dryrun <configfile> [<extra arg> ...]` ->
-    `dry_run`. `!workflow <url>` -> `clone_workflow`.
+    `dry_run`.
     `!run <configfile> [<backend>]` -> `run_config`, `backend` left out when
     not given. `!next <target>` (the handover as a JSON mapping on the following
     lines, if any) -> the `<target>` Next tool. `!settle <key>` (a mapping of
@@ -168,10 +168,6 @@ def parse_directive(text: str) -> ToolCall | None:
         if backend:
             arguments["backend"] = backend[0]
         return ToolCall(name="run_config", arguments=arguments)
-
-    if first_line.startswith("!workflow "):
-        url = first_line.removeprefix("!workflow ")
-        return ToolCall(name="clone_workflow", arguments={"url": url})
 
     if first_line.startswith("!next "):
         target = first_line.removeprefix("!next ").strip()

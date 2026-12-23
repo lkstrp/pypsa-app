@@ -90,7 +90,7 @@ def _add_hpc_backend(db: Session) -> ComputeBackendRow:
 
 
 def add_pinned_project(db: Session, owner: User, workflow_url: str) -> Project:
-    """A provisioned project pinned to ``workflow_url``, with a marker clone on disk.
+    """A provisioned project pinned to ``workflow_url``, with a marker checkout on disk.
 
     Only ``has_workflow``'s presence check needs satisfying here, not a
     real git repository — the flow's own git operations on this empty ``.git``

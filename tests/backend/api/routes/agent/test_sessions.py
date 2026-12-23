@@ -290,7 +290,7 @@ def test_create_session_creates_its_dir_eagerly(
     agent_client: TestClient, db: Session
 ) -> None:
     """A session with a project gets its `sessions/{id}/` dir at create time,
-    with no clone gate. Artifacts are usable from turn one."""
+    with no workflow gate. Artifacts are usable from turn one."""
     project = _add_project(db, _caller(db))
     r = agent_client.post(
         f"{AGENT_PREFIX}/sessions/",
@@ -339,10 +339,10 @@ def test_get_session_attaches_monitors(
     monitor = monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.CLONE,
+        kind=MonitorKind.RUN,
         subject_id=uuid.uuid4(),
-        name="workflow clone",
-        message="watching the clone",
+        name="cfg.yaml",
+        message="watching the run",
     )
 
     body = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}").json()

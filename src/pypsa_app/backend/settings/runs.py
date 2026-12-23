@@ -50,7 +50,7 @@ class RunsSettings(BaseModel):
         default=2,
         ge=0,
         description=(
-            "How many short tasks (workflow clones, network reconciles) one "
+            "How many short tasks (network reconciles, publishes) one "
             "worker executes at once. 0 never claims tasks."
         ),
         json_schema_extra={
@@ -81,7 +81,7 @@ class RunsSettings(BaseModel):
         description=(
             "How many short outbound I/O jobs (backend stops and account "
             "emails) one worker executes at once. They are sized apart "
-            "from tasks so a stop never waits behind a clone. Must be above 0 "
+            "from tasks so a stop never waits behind a task. Must be above 0 "
             "on a worker that claims 'run' or 'task'."
         ),
         json_schema_extra={

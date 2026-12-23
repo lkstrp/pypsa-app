@@ -15,10 +15,9 @@ from pypsa_app.backend.agent.calls import CallFailure, CallRefusal
 from pypsa_app.backend.errors import DomainError, ErrorCode, UnavailableError
 from pypsa_app.backend.models import ProjectRole, User, UserRole, UserStatus
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
-from pypsa_app.backend.schemas.turn import ArmedMonitor, MonitorContext, ProjectDirInfo
+from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.services.assistant import turn_actions
-from pypsa_app.backend.services.assistant.monitors import WORKFLOW_CLONE_NAME
 from recordstats import ComponentNotFoundError
 from tests.support.agent import deps_for
 from tests.support.agent_monitors import add_session
@@ -270,56 +269,21 @@ async def test_an_admin_read_of_an_instance_visible_project_is_not_audited(
 
 
 def _status(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
-    async def fake(_db: Session, _project: Any) -> WorkflowStatusResponse:
+    async def fake(_project: Any) -> WorkflowStatusResponse:
         return WorkflowStatusResponse(**fields)
 
     monkeypatch.setattr(calls, "workflow_status", fake)
-
-
-def _with_clone_monitor(engine_db: Session) -> tuple[Any, ArmedMonitor]:
-    monitor = ArmedMonitor(
-        id="m1",
-        kind="clone",
-        subject_id="t1",
-        name=WORKFLOW_CLONE_NAME,
-        started_at="2026-01-01T00:00:00+00:00",
-    )
-    return deps_for(engine_db, monitors=MonitorContext(armed=[monitor])), monitor
-
-
-async def test_workflow_not_ready_halts_on_the_clone_monitor(
-    engine_db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    deps, _monitor = _with_clone_monitor(engine_db)
-    _status(monkeypatch, status="cloning")
-
-    out = await calls.workflow_not_ready(deps)
-
-    assert deps.halt == "the workflow clone"
-    assert "monitor m1" in out["error"]
-
-
-async def test_workflow_not_ready_while_cloning_without_a_monitor_waits(
-    engine_db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    deps = deps_for(engine_db)
-    _status(monkeypatch, status="cloning")
-
-    assert await calls.workflow_not_ready(deps) == {
-        "error": "workflow clone in progress, wait for it"
-    }
-    assert deps.halt is None
 
 
 @pytest.mark.parametrize(
     ("fields", "message"),
     [
         (
-            {"status": "failed", "error": "git said no"},
-            "workflow clone failed: git said no. Call clone_workflow to retry.",
+            {"status": "failed", "error": "bucket said no"},
+            "workflow source fill failed: bucket said no",
         ),
-        ({"status": "ready"}, "workflow clone just landed, retry the call"),
-        ({"status": "absent"}, "workflow not ready, call clone_workflow first"),
+        ({"status": "ready"}, "workflow source just landed, retry the call"),
+        ({"status": "absent", "error": "No source here."}, "No source here."),
     ],
 )
 async def test_workflow_not_ready_reads_the_status_in_process(
@@ -328,7 +292,7 @@ async def test_workflow_not_ready_reads_the_status_in_process(
     fields: dict[str, Any],
     message: str,
 ) -> None:
-    deps, _ = _with_clone_monitor(engine_db)
+    deps = deps_for(engine_db)
     _status(monkeypatch, **fields)
 
     assert await calls.workflow_not_ready(deps) == {"error": message}
@@ -355,7 +319,7 @@ async def test_a_not_ready_refusal_becomes_the_not_ready_result(
     engine_db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     deps = deps_for(engine_db)
-    _status(monkeypatch, status="absent")
+    _status(monkeypatch, status="absent", error="No source here.")
 
     class _NotReadyError(DomainError):
         status_code = 409
@@ -365,7 +329,7 @@ async def test_a_not_ready_refusal_becomes_the_not_ready_result(
         deps, calls.call(deps, _raising(_NotReadyError("no checkout")), action="p")
     )
 
-    assert out == {"error": "workflow not ready, call clone_workflow first"}
+    assert out == {"error": "No source here."}
 
 
 async def test_a_failed_status_read_is_reported_not_raised(
@@ -373,7 +337,7 @@ async def test_a_failed_status_read_is_reported_not_raised(
 ) -> None:
     deps = deps_for(engine_db)
 
-    async def broken(_db: Session, _project: Any) -> None:
+    async def broken(_project: Any) -> None:
         raise _CodedError("db gone")
 
     monkeypatch.setattr(calls, "workflow_status", broken)

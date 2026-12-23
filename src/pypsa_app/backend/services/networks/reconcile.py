@@ -643,7 +643,6 @@ def reconcile(
     project: Project,
     *,
     run: Run | None = None,
-    quiet: bool = False,
     retry_delays: Sequence[float] = CONVERSION_RETRY_DELAYS,
 ) -> frozenset[str] | None:
     """Bring the networks in line with the workdir, a no-op while a run is live.
@@ -652,7 +651,7 @@ def reconcile(
     it did nothing. ``retry_delays`` is the wait before each further conversion
     attempt, indexed by the attempts made so far.
     """
-    if not (quiet or run is not None):
+    if run is None:
         with new_session() as db:
             if live_run(db, project) is not None:
                 return None

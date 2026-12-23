@@ -1,6 +1,6 @@
 """Read-only git module, contracted against real fixture repos.
 
-Each test builds an origin repo, clones it into the project workdir itself, and
+Each test builds an origin repo, clones it into the project workdir, and
 drives the module the way the routes do. Nothing here touches a real working
 tree the module isn't allowed to mutate.
 """
@@ -16,7 +16,6 @@ from pypsa_app.backend.process.command import run_git
 from pypsa_app.backend.workdir.git import (
     ChangedFile,
     anchor_ref,
-    clone_repo,
     commit_tree_of,
     current_branch,
     diff_summary,
@@ -26,7 +25,6 @@ from pypsa_app.backend.workdir.git import (
     snapshot_tree,
 )
 from pypsa_app.backend.workdir.paths import app_dir, has_workflow, project_dir
-from runner._control import APP_DIR
 from tests.support.git import clone_seeded, git
 from tests.support.settings import settings_override
 
@@ -48,7 +46,7 @@ def project(tmp_path: Path) -> tuple[Project, Path]:
     return proj, wd
 
 
-def test_no_clone_project() -> None:
+def test_project_without_a_checkout() -> None:
     proj = Project(id=uuid.uuid4(), name="p")
 
     assert has_workflow(proj) is False
@@ -203,7 +201,7 @@ def test_git_failure_surfaces_as_git_error(
 def test_a_registered_project_reads_its_own_directory(
     project: tuple[Project, Path], tmp_path: Path
 ) -> None:
-    # The same clone, reached through Project.path instead of the id-keyed dir.
+    # The same checkout, reached through Project.path instead of the id-keyed dir.
     _proj, wd = project
     registered = Project(id=uuid.uuid4(), name="r", path=str(wd))
 
@@ -255,88 +253,6 @@ def test_origin_url_is_none_without_a_remote(tmp_path: Path) -> None:
     git("init", "-b", "main", cwd=solo)
 
     assert origin_url(solo) is None
-
-
-# --- clone_repo -------------------------------------------------------------
-
-
-@pytest.fixture
-def origin(tmp_path: Path) -> Path:
-    """An origin repo with one commit holding `a.txt`."""
-    repo = tmp_path / "origin"
-    repo.mkdir()
-    git("init", "-b", "main", cwd=repo)
-    (repo / "a.txt").write_text("hi\n")
-    git("add", ".", cwd=repo)
-    git("commit", "-m", "init", cwd=repo)
-    return repo
-
-
-def test_clone_repo_at_a_commit_sha_checks_out_detached(tmp_path: Path) -> None:
-    origin = tmp_path / "origin"
-    origin.mkdir()
-    git("init", "-b", "main", cwd=origin)
-    (origin / "a.txt").write_text("first\n")
-    git("add", ".", cwd=origin)
-    git("commit", "-m", "first", cwd=origin)
-    first_sha = git("rev-parse", "HEAD", cwd=origin)
-    (origin / "a.txt").write_text("second\n")
-    git("add", ".", cwd=origin)
-    git("commit", "-m", "second", cwd=origin)
-
-    dest = tmp_path / "clone"
-    clone_repo(str(origin), dest, first_sha)
-
-    assert git("rev-parse", "HEAD", cwd=dest) == first_sha
-    assert not (dest / ".git" / "HEAD").read_text().startswith("ref:")
-    assert (dest / "a.txt").read_text() == "first\n"
-
-
-def test_clone_repo_into_a_dir_holding_only_the_app_dir_keeps_it(
-    tmp_path: Path, origin: Path
-) -> None:
-    """A provisioned project's app dir exists before its first clone (eager
-    creation at project creation time), so `dest` already holds `.pypsa-app/`
-    when `clone_repo` runs. init+fetch populates the repo in place around it
-    rather than needing an empty-looking target the way `git clone` does, so
-    the dir must survive untouched.
-    """
-    dest = tmp_path / "clone"
-    (dest / APP_DIR).mkdir(parents=True)
-    (dest / APP_DIR / "project.json").write_text('{"project_id": "keep-me"}')
-
-    clone_repo(str(origin), dest)
-
-    assert (dest / "a.txt").read_text() == "hi\n"
-    assert (dest / APP_DIR / "project.json").read_text() == '{"project_id": "keep-me"}'
-    assert git("rev-parse", "HEAD", cwd=dest) == git("rev-parse", "HEAD", cwd=origin)
-
-
-def test_clone_repo_cleans_up_git_dir_on_failure_and_keeps_app_dir(
-    tmp_path: Path, origin: Path
-) -> None:
-    """A failed fetch (a ref that doesn't exist on the remote) must not wedge
-    the destination. A half-initialized `.git` with no commit would make
-    `clone_workflow` treat the clone as already under way forever, and a
-    retry would then hit `remote origin already exists`. `.pypsa-app/` must
-    survive untouched, and a second attempt into the same dir must succeed
-    cleanly.
-    """
-    dest = tmp_path / "clone"
-    (dest / APP_DIR).mkdir(parents=True)
-    (dest / APP_DIR / "project.json").write_text('{"project_id": "keep-me"}')
-
-    with pytest.raises(UnprocessableError):
-        clone_repo(str(origin), dest, "no-such-ref")
-
-    assert not (dest / ".git").exists()
-    assert (dest / APP_DIR / "project.json").read_text() == '{"project_id": "keep-me"}'
-
-    clone_repo(str(origin), dest)
-
-    assert (dest / "a.txt").read_text() == "hi\n"
-    assert (dest / APP_DIR / "project.json").read_text() == '{"project_id": "keep-me"}'
-    assert git("rev-parse", "HEAD", cwd=dest) == git("rev-parse", "HEAD", cwd=origin)
 
 
 def test_host_git_ignores_a_planted_fsmonitor_and_hooks(

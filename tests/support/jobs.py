@@ -10,14 +10,12 @@ from sqlalchemy import select
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import claim_job
-from pypsa_app.backend.models import Job, Project, Run, RunStatus
+from pypsa_app.backend.models import Job, Run, RunStatus
 from pypsa_app.backend.services.accounts.email_outbox import deliver_email
 from pypsa_app.backend.services.assistant.resume import deliver
-from pypsa_app.backend.services.projects.workflow import clone_workflow
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
 from pypsa_app.backend.settings import JobKind
 from pypsa_app.worker.jobs.archive_log import entry as archive_log_entry
-from pypsa_app.worker.jobs.clone import entry as clone_entry
 from pypsa_app.worker.jobs.reconcile import entry as reconcile_entry
 from pypsa_app.worker.jobs.run import execute_run
 from pypsa_app.worker.jobs.settle import execute_settle
@@ -45,24 +43,12 @@ _EXECUTORS: dict[JobKind, Callable[[uuid.UUID], object]] = {
     "settle": execute_settle,
     "delivery": deliver,
     "reconcile": reconcile_entry,
-    "clone": clone_entry,
     "email": deliver_email,
     "archive_log": archive_log_entry,
 }
 
 
-def run_clone(project_id: uuid.UUID, url: str, ref: str | None) -> str:
-    """Record the clone request on the project row, run the clone, return the sha."""
-    with new_session() as db:
-        project = db.get(Project, project_id)
-        assert project is not None
-        project.workflow_url = url
-        project.workflow_ref = ref
-        db.commit()
-    return clone_workflow(project_id)
-
-
-def drain_jobs(*, kinds: Sequence[JobKind] = ("clone",)) -> int:
+def drain_jobs(*, kinds: Sequence[JobKind]) -> int:
     """Claim every due job of ``kinds`` and execute it here, returning how many ran."""
     worker = uuid.uuid4()
     ran = 0

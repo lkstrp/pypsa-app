@@ -88,9 +88,9 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 |----------|-------------|---------|------|----------|
 | `PYPSA_APP_RUNS_WORKER_KINDS` | Comma-separated capacities this worker claims, a subset of 'run', 'task', 'turn' and 'io'. A worker claiming 'run' or 'task' must also claim 'io', the lane backend stops and account emails ride on. | `run,task,turn,io` | both | restart |
 | `PYPSA_APP_RUNS_WORKER_RUNS` | How many workflow runs one worker executes at once. Every run, local or HPC, only launches and polls a compute backend job, so a server worker can afford more than one. 0 never claims runs. | `2` | both | restart |
-| `PYPSA_APP_RUNS_WORKER_TASKS` | How many short tasks (workflow clones, network reconciles) one worker executes at once. 0 never claims tasks. | `2` | both | restart |
+| `PYPSA_APP_RUNS_WORKER_TASKS` | How many short tasks (network reconciles, publishes) one worker executes at once. 0 never claims tasks. | `2` | both | restart |
 | `PYPSA_APP_RUNS_WORKER_TURNS` | How many agent turns one worker executes at once. Turns run in the worker process and mostly wait on the model. 0 never claims turns. | `4` | both | restart |
-| `PYPSA_APP_RUNS_WORKER_IO` | How many short outbound I/O jobs (backend stops and account emails) one worker executes at once. They are sized apart from tasks so a stop never waits behind a clone. Must be above 0 on a worker that claims 'run' or 'task'. | `8` | both | restart |
+| `PYPSA_APP_RUNS_WORKER_IO` | How many short outbound I/O jobs (backend stops and account emails) one worker executes at once. They are sized apart from tasks so a stop never waits behind a task. Must be above 0 on a worker that claims 'run' or 'task'. | `8` | both | restart |
 
 ## Runs
 

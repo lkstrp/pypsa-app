@@ -29,7 +29,7 @@ from pypsa_app.backend.workflows.profile import (
     profiles,
     result_pattern,
 )
-from pypsa_app.backend.workflows.selection import CloneTarget, resolve_clone
+from pypsa_app.backend.workflows.selection import model_for_repo_url
 from tests.support.knowledge import FIXTURE_TREE
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -168,8 +168,9 @@ def test_a_second_model_is_added_by_data_alone(tmp_path: Path) -> None:
     install_overrides(app={"knowledge_dir": str(root)})
 
     assert set(profiles()) == {"pypsa-eur", "pypsa-earth"}
-    assert resolve_clone(Project(), "pypsa-earth", None) == CloneTarget(
-        "https://github.com/pypsa-meets-earth/pypsa-earth", "abc123", "pypsa-earth"
+    assert (
+        model_for_repo_url("https://github.com/pypsa-meets-earth/pypsa-earth")
+        == "pypsa-earth"
     )
 
 

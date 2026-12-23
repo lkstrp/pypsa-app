@@ -4,13 +4,13 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { expect, test } from "@playwright/test"
 
-import { cloneFixtureWorkflow } from "../helpers/api"
+import { fillFixtureWorkflow } from "../helpers/api"
 
 const STYLE_PATH = path.join(__dirname, "map.css")
 const REGIONS = path.join(__dirname, "..", "fixtures", "regions.geojson")
 const REGIONS_PATH = "inputs/regions.geojson"
 
-// The workflow clone dwarfs the 60s default from playwright.config.ts.
+// The workflow fill dwarfs the 60s default from playwright.config.ts.
 test.setTimeout(4 * 60_000)
 
 test("an input layer draws a choropleth of the uploaded regions", async ({ page, request }) => {
@@ -19,7 +19,7 @@ test("an input layer draws a choropleth of the uploaded regions", async ({ page,
   })
   expect(project.status(), await project.text()).toBe(201)
   const { id: projectId } = (await project.json()) as { id: string }
-  await cloneFixtureWorkflow(request, projectId)
+  await fillFixtureWorkflow(request, projectId)
 
   const upload = await request.post(`/api/v1/projects/${projectId}/workdir/files`, {
     multipart: {

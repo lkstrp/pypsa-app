@@ -1,10 +1,9 @@
 """The monitor state machine (arm, evaluate, fire, expire, clear, early wake).
 
-An ``AgentMonitor`` watches one run id or one project's workflow clone on behalf of
-a chat session. The tick's evaluate phase is the only evaluator, calling
-``evaluate_armed`` once per pass, deciding run-kind monitors from the ``runs``
-table (a study run also waits for its settled verdict) and clone-kind monitors from
-``clone_state``. A run monitor fired on a study verdict that settlement later
+An ``AgentMonitor`` watches one run id on behalf of a chat session. The tick's
+evaluate phase is the only evaluator, calling ``evaluate_armed`` once per pass,
+deciding monitors from the ``runs`` table (a study run also waits for its settled
+verdict). A run monitor fired on a study verdict that settlement later
 rewrites is re-armed, so the corrected verdict wakes the session again. The same pass
 enqueues one ``delivery`` job per session with a pending wake, which
 ``services/assistant/resume.py`` carries into the session as a turn.
@@ -62,7 +61,6 @@ from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.assistant import watch
 from pypsa_app.backend.services.assistant.watch import spawn_watch
 from pypsa_app.backend.services.networks.scan import scan
-from pypsa_app.backend.services.projects.workflow import clone_state
 from pypsa_app.backend.workdir import tree as workdir_tree
 
 if TYPE_CHECKING:
@@ -70,9 +68,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-CLONE_DEFAULT_TIMEOUT = timedelta(minutes=30)
-# Names the clone monitor so a not-ready site can find it in `deps.monitors`.
-WORKFLOW_CLONE_NAME = "workflow clone"
 MONITOR_MAX_TIMEOUT = timedelta(hours=2)
 # How long past `settled_at` a passing study run waits for its verify records.
 DELIVERY_WAIT = timedelta(minutes=30)
@@ -92,11 +87,9 @@ class PendingWakes(NamedTuple):
     early: list[AgentMonitor]
 
 
-def _resolve_deadline(kind: MonitorKind, timeout: timedelta | None) -> datetime | None:
+def _resolve_deadline(timeout: timedelta | None) -> datetime | None:
     if timeout is not None:
         return utcnow() + min(timeout, MONITOR_MAX_TIMEOUT)
-    if kind == MonitorKind.CLONE:
-        return utcnow() + CLONE_DEFAULT_TIMEOUT
     return None
 
 
@@ -114,11 +107,10 @@ def arm_monitor(
 
     Returns the existing row when one is already armed for this
     (session, subject_id) pair rather than arming a redundant second watch,
-    so a tool the model calls twice on the same run or clone never doubles up
+    so a tool the model calls twice on the same run never doubles up
     its delivery. ``timeout`` is capped at ``MONITOR_MAX_TIMEOUT``, and left
-    unset a clone gets ``CLONE_DEFAULT_TIMEOUT`` while a run gets
-    no deadline, since a run's own terminal states are the only signal it
-    needs.
+    unset a run gets no deadline, since a run's own terminal states are the only
+    signal it needs.
     """
     # Deferred: side_branch reaches resume, which imports this module.
     from pypsa_app.backend.services.assistant.side_branch import write_transaction  # noqa: PLC0415
@@ -147,7 +139,7 @@ def arm_monitor(
             kind=kind,
             name=name,
             message=message,
-            deadline=_resolve_deadline(kind, timeout),
+            deadline=_resolve_deadline(timeout),
         )
         db.add(monitor)
         db.flush()
@@ -167,7 +159,7 @@ def arm_by_subject(
     subject_id: uuid.UUID,
     timeout: timedelta | None,
 ) -> AgentMonitor:
-    """Arm a watch over a run in the turn's project, or its clone by project id.
+    """Arm a watch over a run in the turn's project.
 
     Anything else is a 404.
     """
@@ -187,27 +179,15 @@ def arm_by_subject(
             message=f"Watching run {subject_id} ({name}).",
             timeout=timeout,
         )
-    if subject_id == project.id:
-        return arm_monitor(
-            db,
-            session=session,
-            kind=MonitorKind.CLONE,
-            subject_id=subject_id,
-            name=WORKFLOW_CLONE_NAME,
-            message=f"Watching the workflow clone of project {subject_id}.",
-            timeout=timeout,
-        )
-    msg = f"No run or workflow clone {subject_id} to monitor"
+    msg = f"No run {subject_id} to monitor"
     raise NotFoundError(msg)
 
 
 def monitor_run_status(db: Session, monitor: AgentMonitor) -> RunStatus | None:
     """Return the watched run's current status.
 
-    None for a clone monitor or a run row that is gone.
+    None for a run row that is gone.
     """
-    if monitor.kind != MonitorKind.RUN:
-        return None
     run = db.get(Run, monitor.subject_id)
     return run.status if run is not None else None
 
@@ -324,21 +304,6 @@ def clear_monitor(
     monitor: AgentMonitor, outcome: dict[str, Any], now: datetime
 ) -> None:
     _settle(monitor, MonitorState.CLEARED, outcome, now)
-
-
-def _fire(monitor: AgentMonitor, outcome: dict[str, Any], now: datetime) -> None:
-    _settle(monitor, MonitorState.FIRED, outcome, now)
-
-
-def _maybe_expire(
-    monitor: AgentMonitor, current: dict[str, Any], now: datetime
-) -> None:
-    """Expire ``monitor`` once its deadline has passed.
-
-    ``current`` is folded into the outcome text.
-    """
-    if monitor.deadline is not None and monitor.deadline <= now:
-        _settle(monitor, MonitorState.EXPIRED, {"expired": True, **current}, now)
 
 
 def _stamp_early(db: Session, monitor: AgentMonitor, now: datetime) -> None:
@@ -566,22 +531,6 @@ def _apply_run_decision(
             monitor.settled_at = study_run.settled_at
 
 
-def _apply_clone_decision(db: Session, monitor: AgentMonitor, now: datetime) -> None:
-    project = db.get(Project, monitor.subject_id)
-    if project is None:
-        clear_monitor(monitor, {"state": "missing"}, now)
-        return
-    state, error = clone_state(db, project)
-    if state == "ready":
-        _fire(monitor, {"state": "ready", "sha": project.workflow_sha}, now)
-    elif state == "failed":
-        _fire(monitor, {"state": "failed", "error": error}, now)
-    elif state == "cloning":
-        _maybe_expire(monitor, {"state": "cloning"}, now)
-    else:
-        clear_monitor(monitor, {"state": "absent"}, now)
-
-
 def _rearm_corrected(db: Session) -> set[uuid.UUID]:
     """Re-arm one fired run monitor per session and run, returning their sessions.
 
@@ -697,10 +646,7 @@ def evaluate_armed(*, listing: Listing = live_entries) -> set[uuid.UUID]:
         cleared: dict[uuid.UUID, list[str]] = {}
         for monitor in monitors:
             try:
-                if monitor.kind == MonitorKind.RUN:
-                    _apply_run_decision(db, monitor, now, listings, listing)
-                else:
-                    _apply_clone_decision(db, monitor, now)
+                _apply_run_decision(db, monitor, now, listings, listing)
                 if monitor.state != MonitorState.ARMED:
                     changed.add(monitor.session_id)
                 if monitor.state == MonitorState.CLEARED and monitor.branch_id:
@@ -743,10 +689,8 @@ def _cancel_cleared(db: Session, cleared: dict[uuid.UUID, list[str]]) -> None:
 
 
 __all__ = [
-    "CLONE_DEFAULT_TIMEOUT",
     "MONITOR_MAX_TIMEOUT",
     "RUN_FIRE_STATUSES",
-    "WORKFLOW_CLONE_NAME",
     "PendingWakes",
     "active_monitors",
     "arm_by_subject",

@@ -25,8 +25,8 @@ from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.networks import conversion_staging_root, record_rel_for
 from pypsa_app.backend.workdir.paths import (
-    WorkflowNotReadyError,
     has_workflow,
+    not_ready_error,
     project_dir,
 )
 from pypsa_app.backend.workdir.tree import resolve_visible
@@ -224,7 +224,7 @@ def attach_registered_run(
     project = access.project
     require_workdir_writable(db, project)
     if not has_workflow(project):
-        raise WorkflowNotReadyError
+        raise not_ready_error(project)
     shared = _shared_root(model)
     workdir = project_dir(project).resolve()
     staging = conversion_staging_root(project) / uuid.uuid4().hex

@@ -333,6 +333,21 @@ async def test_infra_error_verdict_gives_infra() -> None:
     assert outcome.runs[0].verdict == "infra-error"
 
 
+@pytest.mark.parametrize("status", ["absent", "failed"])
+async def test_a_study_on_a_project_without_a_workflow_is_infra_before_any_turn(
+    status: str,
+) -> None:
+    fake = FakeApp()
+    fake.workflow = (status, "no source here")
+
+    outcome = await _interview(_cand(), fake, ["I need a study."], _config()).run()
+
+    assert outcome.status == "infra"
+    assert "no source here" in outcome.error
+    assert outcome.turns_used == 0
+    assert fake.sessions == set()
+
+
 async def test_turn_erroring_twice_gives_infra_with_turns_used_counting_once() -> None:
     fake = FakeApp()
     config = _config()
@@ -414,7 +429,7 @@ async def test_done_before_results_presented_is_sent_as_a_normal_turn() -> None:
     assert outcome.turns_used == 2
 
 
-async def test_project_id_given_skips_project_creation_and_workflow_setup() -> None:
+async def test_project_id_given_skips_project_creation() -> None:
     fake = FakeApp()
     config = _config(max_turns=1)
     project_id = uuid4()
@@ -427,7 +442,6 @@ async def test_project_id_given_skips_project_creation_and_workflow_setup() -> N
 
     assert outcome.project_id == project_id
     assert fake.projects == set()
-    assert fake.workflow_requested == set()
 
 
 async def test_resume_over_budget_still_records_its_run_and_post_oracle_check() -> None:

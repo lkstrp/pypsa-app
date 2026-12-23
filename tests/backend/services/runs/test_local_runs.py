@@ -11,7 +11,6 @@ errors, forced terminals) live in `tests/worker/jobs/run/` against a
 from __future__ import annotations
 
 import os
-import subprocess
 import threading
 import uuid
 from datetime import timedelta
@@ -21,7 +20,6 @@ from typing import TYPE_CHECKING
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from sqlalchemy.orm import object_session
 
 from pypsa_app.backend.api.routes.runs import router as runs_router
 from pypsa_app.backend.database import new_session
@@ -43,7 +41,7 @@ from runner.sitetier import (
     tier_root,
 )
 from tests.support.events import TS, job_finished, job_info, job_started
-from tests.support.git import git
+from tests.support.git import git, seed_workflow
 from tests.support.jobs import drain_jobs
 from tests.support.pixi import write_fake_pixi
 from tests.support.procs import wait_dead, wait_for_pid
@@ -85,18 +83,6 @@ def _project(db: Session, **kwargs: object) -> Project:
     db.add(project)
     db.commit()
     return project
-
-
-def _materialize_clone(project: Project, origin: Path) -> None:
-    """Clone ``origin`` into the project's workdir, standing in for the
-    workflow-clone step a real run now requires before submission."""
-    workdir = project_dir(project)
-    workdir.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        ["git", "clone", str(origin), str(workdir)], check=True, capture_output=True
-    )
-    project.workflow_sha = _head_sha(origin)
-    object_session(project).commit()
 
 
 def add_local_backend(app: FastAPI, db: Session) -> ComputeBackendRow:
@@ -167,8 +153,9 @@ def test_local_run_completes_end_to_end_through_the_api(
             job_finished(1, ts=TS + timedelta(seconds=1)),
         ],
     )
-    project = _project(db, workflow_url=str(origin_repo))
-    _materialize_clone(project, origin_repo)
+    project = _project(db)
+    seed_workflow(project.id, origin_repo)
+    db.refresh(project)
     run_id, row = _submit_and_settle(app, db, project)
     run_id = uuid.UUID(run_id)
     assert row.status is RunStatus.COMPLETED
@@ -204,8 +191,9 @@ def test_local_run_env_drops_settings_secrets_and_keeps_proxies(
         argv_log=argv_log,
         echo_env=["PYPSA_APP_AGENT_LLM_API_KEY", "HTTPS_PROXY"],
     )
-    project = _project(db, workflow_url=str(origin_repo))
-    _materialize_clone(project, origin_repo)
+    project = _project(db)
+    seed_workflow(project.id, origin_repo)
+    db.refresh(project)
     _, row = _submit_and_settle(app, db, project)
     assert row.status is RunStatus.COMPLETED
     lines = argv_log.read_text().splitlines()
@@ -226,8 +214,9 @@ def test_local_run_gets_cache_flags_and_env_before_configfile(
     run's snakemake invocation carries the between-workflow cache flags."""
     argv_log = tmp_path / "argv.log"
     write_fake_pixi(pixi_bin, argv_log=argv_log)
-    project = _project(db, workflow_url=str(origin_repo))
-    _materialize_clone(project, origin_repo)
+    project = _project(db)
+    seed_workflow(project.id, origin_repo)
+    db.refresh(project)
     configfile = project_dir(project) / "config" / "test.yaml"
     configfile.parent.mkdir()
     configfile.write_text("x: 1\n")
@@ -306,8 +295,9 @@ def test_cancel_kills_the_process_group_and_settles_the_run(
     route settles the row and stops the process group.
     """
     write_fake_pixi(pixi_bin, sleep=300)
-    project = _project(db, workflow_url=str(origin_repo))
-    _materialize_clone(project, origin_repo)
+    project = _project(db)
+    seed_workflow(project.id, origin_repo)
+    db.refresh(project)
     add_local_backend(app, db)
     client = TestClient(app)
     res = client.post(f"{API}/", headers=JSON, json={"project_id": str(project.id)})

@@ -33,7 +33,6 @@ import { RunChip } from "@/features/runs"
 import { ChartRefCard } from "./ChartRefCard"
 import { ChatChart } from "./ChatChart"
 import { CompactionMarker } from "./CompactionMarker"
-import { CloneChip } from "./CloneChip"
 import { partsText, type TurnView } from "./turn"
 import { AnswerCards } from "./AnswerCards"
 import { AskCards } from "./AskCards"
@@ -209,7 +208,7 @@ export const ChatMessage = memo(function ChatMessage({
   )
 })
 
-/** A system event, e.g. a settled run or clone resuming the chat.
+/** A system event, e.g. a settled run resuming the chat.
  * Only the first line renders here, full logs live on the run page. The text
  * line drops whenever any ref part is present, since its chip already covers
  * it. */
@@ -217,17 +216,13 @@ function EventMessage({ view }: { view: TurnView }) {
   const textPart = view.parts.find((p) => p.type === "text")
   const firstLine = textPart?.text.split("\n")[0] ?? ""
   const runRefs = view.parts.filter((p) => p.type === "run-ref")
-  const cloneRefs = view.parts.filter((p) => p.type === "clone-ref")
-  const showText = firstLine && runRefs.length === 0 && cloneRefs.length === 0
+  const showText = firstLine && runRefs.length === 0
 
   return (
     <div className="mx-auto flex w-fit max-w-80p flex-col items-center gap-1.5 py-1 text-xs text-muted-foreground">
       {showText && <span>{firstLine}</span>}
       {runRefs.map((p, i) => (
         <RunChip key={`${p.run_id}-${i}`} runId={p.run_id} name={p.name} />
-      ))}
-      {cloneRefs.map((p, i) => (
-        <CloneChip key={`${p.project_id}-${i}`} part={p} />
       ))}
     </div>
   )

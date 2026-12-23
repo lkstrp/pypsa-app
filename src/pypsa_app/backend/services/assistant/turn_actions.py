@@ -15,7 +15,6 @@ from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import MonitorKind, ProjectRole, Report
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.assistant.monitors import (
-    WORKFLOW_CLONE_NAME,
     arm_by_subject,
     arm_monitor,
     monitor_run_status,
@@ -31,13 +30,11 @@ from pypsa_app.backend.services.assistant.results import (
     AgentRunCancelResponse,
     AgentRunCreatedResponse,
     AgentRunStatusResponse,
-    AgentWorkflowClonedResponse,
 )
 from pypsa_app.backend.services.assistant.run_view import (
     build_run_view,
     get_project_run,
 )
-from pypsa_app.backend.services.projects.workflow import clone_project_workflow
 from pypsa_app.backend.services.reports import document
 from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.services.runs.dispatch import (
@@ -282,28 +279,6 @@ async def cancel_session_run_action(
         cancelled=outcome is not None,
         cancelling=outcome is not None and not outcome.settled,
     )
-
-
-async def clone_session_workflow(
-    db: Session,
-    access: Access,
-    session: AgentSession,
-    *,
-    workflow: str | None,
-    ref: str | None,
-) -> AgentWorkflowClonedResponse:
-    """Clone the session project's workflow into its workdir in the background."""
-    require(access, ProjectRole.EDITOR)
-    await clone_project_workflow(db, access, workflow, ref)
-    monitor = arm_monitor(
-        db,
-        session=session,
-        kind=MonitorKind.CLONE,
-        subject_id=access.project.id,
-        name=WORKFLOW_CLONE_NAME,
-        message="Started workflow clone.",
-    )
-    return AgentWorkflowClonedResponse(monitor_id=monitor.id)
 
 
 async def submit_session_bundle(

@@ -354,7 +354,7 @@ async def test_git_dir_is_readable_but_never_writable_from_the_guest(
     assert not (git_dir / "hooks" / "pre-commit").exists()
 
 
-async def test_guest_cannot_plant_a_git_dir_before_the_clone(
+async def test_guest_cannot_plant_a_git_dir_before_the_checkout(
     microvm_runtime, tmp_path: Path
 ) -> None:
     executor = microvm_runtime.surface().executor

@@ -381,6 +381,12 @@ jobs:
       id: stack
       run: make test-stack-up
 
+    # The stack start refills the checkout as the runner user, so the container's
+    # uid 1000 takes it over once the script has run.
+    - name: Own the fixture checkout as the image's appuser
+      if: matrix.stack == 'slurm-local'
+      run: sudo chown -R 1000:1000 data/fixture-checkout
+
     # A red first suite must not hide the second.
     - name: Run browser journeys
       if: ${{ !cancelled() && steps.stack.outcome == 'success' && matrix.stack == 'fakellm' }}

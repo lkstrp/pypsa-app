@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs"
 import path from "node:path"
 import { expect, test, type FrameLocator, type Page } from "@playwright/test"
 
-import { cloneFixtureWorkflow, followFileRedirect, uploadWorkdirFile } from "../helpers/api"
+import { fillFixtureWorkflow, followFileRedirect, uploadWorkdirFile } from "../helpers/api"
 
 const RICH = path.join(__dirname, "..", "fixtures", "rich")
 
@@ -68,7 +68,7 @@ for (const fixture of FIXTURES) {
     })
     expect(project.status(), await project.text()).toBe(201)
     const { id: projectId } = (await project.json()) as { id: string }
-    await cloneFixtureWorkflow(request, projectId)
+    await fillFixtureWorkflow(request, projectId)
 
     const workdirPath = `rich/${fixture.name}.html`
     await uploadWorkdirFile(

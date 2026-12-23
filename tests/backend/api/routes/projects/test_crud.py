@@ -59,12 +59,10 @@ def test_create_read_update_delete_a_project(app: FastAPI, db: Session) -> None:
     assert client.get(f"/projects/{project_id}").status_code == 404
 
 
-def test_create_leaves_an_app_dir_with_no_workflow_clone(
-    app: FastAPI, db: Session
-) -> None:
+def test_create_leaves_an_app_dir_with_no_workflow(app: FastAPI, db: Session) -> None:
     """A provisioned project's `.pypsa-app/` container exists the moment the row
-    does, with no clone needed, so the assistant's artifacts work before any
-    workflow is cloned.
+    does, with no workflow needed, so the assistant's artifacts work before any
+    workflow is filled.
     """
     client = TestClient(app)
 

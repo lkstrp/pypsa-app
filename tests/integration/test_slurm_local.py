@@ -14,10 +14,10 @@ import pytest
 from tests.integration.helpers import (
     RUN_TIMEOUT,
     TERMINAL,
-    ensure_workflow,
     list_project_files,
     poll_run,
     read_project_file,
+    register_fixture_checkout,
     service_shell,
     submit_run,
     wait_published,
@@ -70,10 +70,19 @@ def _complete_run(
 
 
 def test_local_hub_round_trip_and_unchanged_rerun_pushes_nothing(
-    api: httpx.Client, project: dict[str, Any], slurm_local_backend_id: str
+    api: httpx.Client, slurm_local_backend_id: str
 ) -> None:
     """A run publishes, lists and opens its outputs, and a second run pushes nothing."""
-    ensure_workflow(api, project)
+    project = register_fixture_checkout(api)
+    try:
+        _check_round_trip(api, project, slurm_local_backend_id)
+    finally:
+        api.delete(f"/api/v1/projects/{project['id']}")
+
+
+def _check_round_trip(
+    api: httpx.Client, project: dict[str, Any], slurm_local_backend_id: str
+) -> None:
     _complete_run(api, project, slurm_local_backend_id)
 
     paths = list_project_files(api, project, "results")

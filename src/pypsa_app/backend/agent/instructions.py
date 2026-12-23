@@ -10,8 +10,6 @@ from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.schemas.turn import BackendInfo
 from pypsa_app.backend.services.assistant.graph import chat_graph
-from pypsa_app.backend.services.projects.project import model_listing
-from pypsa_app.backend.settings import settings
 
 
 def _backends_notice(backends: list[BackendInfo]) -> str:
@@ -26,25 +24,6 @@ def _backends_notice(backends: list[BackendInfo]) -> str:
         f"- {b.name} ({b.type}{', default' if b.default else ''})" for b in backends
     )
     return TREE.render("backends", fallback=fallback, list=lines)
-
-
-def _choosing_rule(bound: str | None) -> str:
-    """How the assistant picks the model for an uncloned project, by registry size."""
-    shared = TREE.render("choose-model-shared")
-    models = model_listing().models
-    if len(models) <= 1:
-        return TREE.render("choose-model-one", shared=shared)
-    default = settings.app.default_model
-    lines = "\n".join(
-        f"- {m.id} ({m.display_name}{', default' if m.id == default else ''})"
-        for m in models
-    )
-    binding = bound or (
-        f"no model yet, a clone without arguments takes the default `{default}`"
-    )
-    return TREE.render(
-        "choose-model-several", models=lines, bound=binding, shared=shared
-    )
 
 
 def writing_instructions(ctx: RunContext[TurnDeps]) -> str:
@@ -69,10 +48,10 @@ def project_instructions(ctx: RunContext[TurnDeps]) -> str:
     else:
         checkout = TREE.render("no-checkout")
     project_context = TREE.render("project", root=str(root), checkout=checkout)
-    if not workflow and not bound:
-        return f"{project_context} {_choosing_rule(model_id)}"
     text = project_context
-    if model_id is None:
+    if deps.project.no_source is not None:
+        text = f"{text}\n\n{TREE.render('no-source', detail=deps.project.no_source)}"
+    elif model_id is None:
         text = f"{text}\n\n{TREE.render('unprofiled')}"
     return text
 

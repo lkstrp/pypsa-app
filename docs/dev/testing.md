@@ -123,12 +123,14 @@ falls through to `/auth/login`. Both read the credentials from `tests/fixtures/s
 so there is one place to change them.
 
 **Fixture workflow.** Runs are exercised against a fixture Snakemake workflow in
-`tests/integration/fixtures/workflow/`. `scripts/build_fixture_repo.sh` packs it into a bare repo
-under `data/fixture-repo/`, which the `gitserver` container in `compose/compose.test.yaml` serves
-over dumb HTTP as `http://gitserver/workflow.git`. The script rebuilds only the inner
-`workflow.git`, never `data/fixture-repo/` itself, so the `gitserver` bind mount stays valid and a
-rebuild goes live with no container restart. `make test-stack-up` re-runs it, safely, once the
-stack is already up.
+`tests/integration/fixtures/workflow/`. `scripts/build_fixture_template.sh` commits it with fixed
+dates and packs a depth-1 template tree under `data/fixture-templates/`, plus a knowledge tree
+registering `fixture-workflow` (identity `https://fixtures.invalid/workflow.git`, which nothing
+fetches) and a writable full checkout in `data/fixture-checkout/` that the slurm-local stack
+registers. The stack's default model is `fixture-workflow`, so a new project binds the template and
+fills on its first file read. The script empties and refills the mounted directories, never replaces
+them, so the bind mounts stay valid. `make test-stack-up` re-runs it, safely, once the stack is
+already up.
 
 **Re-runnable.** Both stack suites run against a stack that is never reset: unique names
 everywhere, no assertions on list length or emptiness.

@@ -75,7 +75,6 @@ from pypsa_app.backend.services.networks import ingest, records
 from pypsa_app.backend.services.projects import attach, delete, members, workdir
 from pypsa_app.backend.services.projects import project as project_service
 from pypsa_app.backend.services.projects.source import prepare_source
-from pypsa_app.backend.services.projects.workflow import clone_project_workflow
 from pypsa_app.backend.services.reports import document as report_service
 from pypsa_app.backend.services.runs import control, dispatch
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams
@@ -311,10 +310,6 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         EDITOR,
     ),
     "source.prepare_source": (lambda s, a: prepare_source(s.db, a), EDITOR),
-    "workflow.clone_project_workflow": (
-        lambda s, a: clone_project_workflow(s.db, a, "not-a-workflow", None),
-        EDITOR,
-    ),
     "session.create_session": (
         lambda s, a: create_session(
             s.db,
@@ -405,12 +400,6 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
     ),
     "turn_actions.cancel_session_run_action": (
         lambda s, a: turn_actions.cancel_session_run_action(s.db, a, s.session, _id()),
-        EDITOR,
-    ),
-    "turn_actions.clone_session_workflow": (
-        lambda s, a: turn_actions.clone_session_workflow(
-            s.db, a, s.session, workflow=None, ref=None
-        ),
         EDITOR,
     ),
     "turn_actions.submit_session_bundle": (
@@ -774,13 +763,6 @@ def _route_calls(project: Project, report: Report):
     editor_sentence = _sentence(EDITOR)
     owner_sentence = _sentence(OWNER)
     return [
-        (
-            "post",
-            f"/projects/{project.id}/workflow",
-            {},
-            editor_sentence,
-            "Project not found",
-        ),
         (
             "patch",
             f"/projects/{project.id}",

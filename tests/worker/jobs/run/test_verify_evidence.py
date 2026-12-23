@@ -16,7 +16,7 @@ from tests.support.users import add_user
 from tests.worker.jobs.run.helpers import (
     _backend,
     _execute,
-    _make_clone_dir,
+    _make_checkout_dir,
     _project,
     _queued_run,
 )
@@ -32,7 +32,7 @@ COLLECTED = "results/summary.csv"
 
 def _study_run(db: Session) -> Run:
     project = _project(db)
-    _make_clone_dir(project)
+    _make_checkout_dir(project)
     user = add_user(db)
     session = AgentSession(user_id=user.id, project_id=project.id)
     db.add(session)

@@ -8,7 +8,7 @@ lease, snooze and attempts are written only in ``queue``. Use it for any work th
 must survive a crash or a restart.
 
 Each kind counts under one capacity, the lanes a worker claims and caps. ``run``,
-``task`` and ``turn`` carry runs, long children such as clones and settles, and
+``task`` and ``turn`` carry runs, long children such as settles, and
 assistant turns. ``io`` is the lane for short outbound I/O, so a stop or email never
 waits behind long ``task`` children. It carries ``stop`` and the in-loop ``email``
 kind.

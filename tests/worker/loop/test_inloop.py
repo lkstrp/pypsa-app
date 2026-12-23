@@ -65,7 +65,6 @@ async def test_a_worker_without_a_runner_never_claims_the_kind(engine_db) -> Non
     worker = _worker(spawner, kinds=ALL_KINDS, caps=ALL_CAPS)
     assert worker.kinds == {
         "run",
-        "clone",
         "settle",
         "reconcile",
         "publish",

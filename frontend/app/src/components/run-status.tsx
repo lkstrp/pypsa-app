@@ -4,8 +4,6 @@ import { Badge } from "@/components/ui/badge"
 import type { BadgeVariant } from "@/components/ui/badge-variants"
 import { Progress } from "@/components/ui/progress"
 import { percentOf } from "@/lib/format"
-import { OUTCOME_LABEL } from "@/lib/monitor-status"
-import type { MonitorOutcomeStatus } from "@/lib/monitor-status"
 import { runStatusLabel } from "@/lib/run-status"
 import type { RunStatus } from "@/lib/api/types"
 import { cn } from "@/lib/utils"
@@ -87,25 +85,6 @@ export function RunStatusDot({
       focusable="false"
       className={cn("size-3.5 shrink-0", tint, className)}
     >
-      <title>{label}</title>
-    </Icon>
-  )
-}
-
-/** Mirrors STATUS_GLYPH, keyed on a settled monitor outcome instead of a live run status. */
-const OUTCOME_GLYPH: Record<MonitorOutcomeStatus, { icon: LucideIcon; className: string }> = {
-  finished: { icon: Check, className: "text-success" },
-  failed: { icon: CircleAlert, className: "text-destructive" },
-  timed_out: { icon: Clock, className: "text-muted-foreground" },
-  cancelled: { icon: Ban, className: "text-muted-foreground" },
-}
-
-/** Mirrors RunStatusDot's shape for a settled monitor outcome instead of a live run status. */
-export function OutcomeDot({ status }: { status: MonitorOutcomeStatus }) {
-  const { icon: Icon, className: tint } = OUTCOME_GLYPH[status]
-  const label = OUTCOME_LABEL[status]
-  return (
-    <Icon role="img" aria-label={label} focusable="false" className={cn("size-3.5 shrink-0", tint)}>
       <title>{label}</title>
     </Icon>
   )

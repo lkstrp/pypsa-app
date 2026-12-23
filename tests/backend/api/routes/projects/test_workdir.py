@@ -1,25 +1,20 @@
-"""Project routes: the working directory, upload and workflow clone."""
+"""Project routes: the working directory, upload and workflow files."""
 
 from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.errors import ErrorCode, UnprocessableError
+from pypsa_app.backend.errors import ErrorCode
 from pypsa_app.backend.models import (
-    Job,
-    Project,
     UserStatus,
 )
-from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir.paths import (
     project_dir,
 )
-from tests.support.git import git, mark_checkout
-from tests.support.jobs import drain_jobs, run_clone
+from tests.support.git import mark_checkout
 from tests.support.settings import settings_override
 from tests.support.users import (
     add_project,
@@ -111,155 +106,6 @@ def test_upload_to_an_unwritable_path_is_a_4xx(
 
     assert res.status_code == status, res.text
     assert (project_dir(project) / "adir").is_dir()
-
-
-def _clone_jobs(db: Session, project: Project) -> list[Job]:
-    db.expire_all()
-    return list(
-        db.scalars(select(Job).where(Job.kind == "clone", Job.ref_id == project.id))
-    )
-
-
-def test_clone_workflow_with_explicit_workflow_and_no_ref_queues_ref_none(
-    app: FastAPI, db: Session
-) -> None:
-    """A raw URL with no ref queues no ref."""
-    owner = add_user(db)
-    project = add_project(db, owner)
-    authenticate_as(app, owner)
-
-    res = TestClient(app).post(
-        f"/projects/{project.id}/workflow",
-        json={"workflow": "https://example.com/study.git"},
-    )
-
-    assert res.status_code == 202, res.text
-    [job] = _clone_jobs(db, project)
-    assert job.group_key == f"project:{project.id}"
-    db.refresh(project)
-    assert project.workflow_url == "https://example.com/study.git"
-    assert project.workflow_ref is None
-
-
-def test_clone_workflow_on_a_registered_project_is_409(
-    app: FastAPI, db: Session, tmp_path: Path
-) -> None:
-    """A registered project runs its own checkout in place; the app must
-    never clone into a directory that belongs to the user."""
-    owner = add_user(db)
-    project = add_project(db, owner)
-    project.path = str(tmp_path / "checkout")
-    db.commit()
-    authenticate_as(app, owner)
-
-    res = TestClient(app).post(
-        f"/projects/{project.id}/workflow",
-        json={"workflow": "https://example.com/study.git"},
-    )
-
-    assert res.status_code == 409, res.text
-    assert "own checkout" in res.json()["detail"]
-
-
-def test_clone_workflow_second_post_once_ready_is_409(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    authenticate_as(app, owner)
-
-    def fake_clone_repo(_url: str, dest: Path, _ref: str | None = None) -> None:
-        _init_git_repo(dest)
-
-    monkeypatch.setattr(workdir_git, "clone_repo", fake_clone_repo)
-    project_id = project.id
-
-    run_clone(project_id, "https://example.com/study.git", None)
-    client = TestClient(app)
-
-    res = client.post(
-        f"/projects/{project.id}/workflow",
-        json={"workflow": "https://github.com/other/repo"},
-    )
-
-    assert res.status_code == 409, res.text
-    assert res.json()["code"] == ErrorCode.WORKFLOW_READY
-
-
-def test_clone_workflow_post_while_cloning_is_a_conflict(
-    app: FastAPI, db: Session
-) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    authenticate_as(app, owner)
-    client = TestClient(app)
-
-    first = client.post(
-        f"/projects/{project.id}/workflow",
-        json={"workflow": "https://example.com/study.git"},
-    )
-    assert first.status_code == 202, first.text
-
-    second = client.post(
-        f"/projects/{project.id}/workflow",
-        json={"workflow": "https://example.com/study.git"},
-    )
-
-    assert second.status_code == 409, second.text
-    assert second.json()["code"] == ErrorCode.WORKFLOW_NOT_READY
-
-
-def _init_git_repo(dest: Path) -> None:
-    """A real, throwaway git repo at ``dest``, standing in for a landed clone."""
-    dest.mkdir(parents=True, exist_ok=True)
-    git("init", "-b", "main", cwd=dest)
-    git("commit", "--allow-empty", "-m", "i", cwd=dest)
-    (dest / ".git" / "info" / "exclude").write_text(".pypsa-app/\n")
-
-
-def test_clone_workflow_failure_keeps_the_url_and_a_retry_lands_ready(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    owner = add_user(db)
-    project = add_project(db, owner)
-    authenticate_as(app, owner)
-
-    calls = {"n": 0}
-
-    def flaky_clone(_url: str, dest: Path, _ref: str | None = None) -> None:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            msg = "repository not found"
-            raise UnprocessableError(msg)
-        _init_git_repo(dest)
-
-    monkeypatch.setattr(workdir_git, "clone_repo", flaky_clone)
-    client = TestClient(app)
-
-    first = client.post(
-        f"/projects/{project.id}/workflow",
-        json={"workflow": "https://example.invalid/study.git"},
-    )
-    assert first.status_code == 202, first.text
-    drain_jobs()
-    failed = client.get(f"/projects/{project.id}/workflow").json()
-    assert failed["status"] == "failed"
-    assert failed["error"] == "repository not found"
-    db.refresh(project)
-    assert project.workflow_url == "https://example.invalid/study.git"
-    assert project.workflow_sha is None
-    assert project.workflow_error == "repository not found"
-
-    retry = client.post(
-        f"/projects/{project.id}/workflow",
-        json={"workflow": "https://example.invalid/study.git"},
-    )
-    assert retry.status_code == 202, retry.text
-    drain_jobs()
-
-    final = client.get(f"/projects/{project.id}/workflow")
-    assert final.json()["status"] == "ready"
-    assert final.json()["error"] is None
 
 
 @pytest.mark.parametrize(

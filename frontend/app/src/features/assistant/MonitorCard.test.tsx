@@ -1,4 +1,4 @@
-/** MonitorCard's outer shell is the shared `EmbedCard`. A single clone monitor
+/** MonitorCard's outer shell is the shared `EmbedCard`. A single monitor
  * keeps the row header-less. */
 import { act, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -11,7 +11,7 @@ const render = (ui: React.ReactElement) => renderApp(ui, { stub: http })
 
 const MONITOR: MonitorResponse = {
   id: "m1",
-  kind: "clone",
+  kind: "run",
   name: "solve-network",
   started_at: new Date().toISOString(),
   state: "armed",
@@ -22,6 +22,8 @@ let http: FetchStub
 
 beforeEach(() => {
   http = stubFetch()
+  http.route("/api/v1/runs/", { data: [], meta: LIST_META })
+  http.route("/api/v1/runs/s1", { ...RUN, id: "s1" })
 })
 
 afterEach(() => {
@@ -40,46 +42,6 @@ describe("MonitorCard", () => {
       "border-border",
       "bg-card",
     )
-  })
-
-  it("shows a fired clone monitor as done rather than still waiting", () => {
-    render(
-      <MonitorCard
-        monitors={[{ ...MONITOR, state: "fired", settled_at: MONITOR.started_at }]}
-        sessionId="sess-1"
-      />,
-    )
-    expect(screen.getByText("Done")).toBeInTheDocument()
-  })
-
-  it("shows an expired clone monitor as timed out", () => {
-    render(
-      <MonitorCard
-        monitors={[{ ...MONITOR, state: "expired", settled_at: MONITOR.started_at }]}
-        sessionId="sess-1"
-      />,
-    )
-    expect(screen.getByText("Timed out")).toBeInTheDocument()
-  })
-
-  it("gives a fired clone a success check and an expired one a warning triangle, not the same glyph", () => {
-    const { container: fired } = render(
-      <MonitorCard
-        monitors={[{ ...MONITOR, state: "fired", settled_at: MONITOR.started_at }]}
-        sessionId="sess-2"
-      />,
-    )
-    expect(fired.querySelector("svg.text-success")).toBeInTheDocument()
-    expect(fired.querySelector("svg.text-warning")).not.toBeInTheDocument()
-
-    const { container: expired } = render(
-      <MonitorCard
-        monitors={[{ ...MONITOR, state: "expired", settled_at: MONITOR.started_at }]}
-        sessionId="sess-3"
-      />,
-    )
-    expect(expired.querySelector("svg.text-warning")).toBeInTheDocument()
-    expect(expired.querySelector("svg.text-success")).not.toBeInTheDocument()
   })
 
   it("freezes a settled row's elapsed clock at settled_at instead of counting past it", () => {
@@ -111,7 +73,7 @@ describe("MonitorCard", () => {
       <MonitorCard
         monitors={[
           { ...MONITOR, id: "m1", state: "fired", settled_at: MONITOR.started_at },
-          { ...MONITOR, id: "m2", kind: "clone", state: "expired", settled_at: MONITOR.started_at },
+          { ...MONITOR, id: "m2", state: "expired", settled_at: MONITOR.started_at },
         ]}
         sessionId="sess-5"
       />,
@@ -128,7 +90,7 @@ describe("MonitorCard", () => {
       <MonitorCard
         monitors={[
           { ...MONITOR, id: "m1", state: "fired", settled_at: MONITOR.started_at },
-          { ...MONITOR, id: "m2", kind: "clone", state: "armed" },
+          { ...MONITOR, id: "m2", state: "armed" },
         ]}
         sessionId="sess-6"
       />,
@@ -136,19 +98,17 @@ describe("MonitorCard", () => {
     expect(container.querySelector("svg.animate-spin")).toBeInTheDocument()
   })
 
-  it("counts monitors by kind in the summary", () => {
-    http.route("/api/v1/runs/", { data: [], meta: LIST_META })
-    http.route("/api/v1/runs/s1", { ...RUN, id: "s1" })
+  it("counts the watched runs in the summary", () => {
     render(
       <MonitorCard
         monitors={[
-          { ...MONITOR, id: "m1", kind: "run" },
+          { ...MONITOR, id: "m1" },
           { ...MONITOR, id: "m2" },
         ]}
         sessionId="sess-7"
       />,
     )
-    expect(screen.getByText("Waiting on 1 run and 1 clone")).toBeInTheDocument()
+    expect(screen.getByText("Waiting on 2 runs")).toBeInTheDocument()
   })
 })
 
@@ -162,14 +122,14 @@ const RUN_MONITOR: MonitorResponse = {
   run_status: "RUNNING",
 }
 
-const CLONE_MONITOR: MonitorResponse = {
+const SECOND_MONITOR: MonitorResponse = {
   id: "mon-2",
-  kind: "clone",
-  subject_id: "proj-1",
+  kind: "run",
+  subject_id: "run-1",
   name: "Import network",
   state: "armed",
   started_at: "2026-08-17T09:00:00Z",
-  run_status: null,
+  run_status: "RUNNING",
 }
 
 /** The card over the runs query a run row resolves its status and project through. */
@@ -193,17 +153,8 @@ describe("MonitorCard run rows", () => {
     expect(screen.getByText("Running")).toBeInTheDocument()
   })
 
-  it("renders a clone row inert, with no link and no badge", async () => {
-    mountWithRuns([RUN_MONITOR, CLONE_MONITOR])
-
-    const clone = await screen.findByText("Import network")
-    expect(clone.closest("a")).toBeNull()
-    // Only the run row is a link; the clone carries no status badge.
-    expect(await screen.findAllByRole("link")).toHaveLength(1)
-  })
-
   it("remembers the collapsed toggle across a remount, opening expanded on a fresh key", async () => {
-    const first = mountWithRuns([RUN_MONITOR, CLONE_MONITOR])
+    const first = mountWithRuns([RUN_MONITOR, SECOND_MONITOR])
     const header = await screen.findByRole("button", { name: /waiting on/i })
     // No stored value on the first arm, so the card opens expanded.
     expect(header).toHaveAttribute("aria-expanded", "true")
@@ -214,7 +165,7 @@ describe("MonitorCard run rows", () => {
     expect(screen.queryByText("Import network")).toBeNull()
 
     first.unmount()
-    mountWithRuns([RUN_MONITOR, CLONE_MONITOR])
+    mountWithRuns([RUN_MONITOR, SECOND_MONITOR])
     const restored = await screen.findByRole("button", { name: /waiting on/i })
     expect(restored).toHaveAttribute("aria-expanded", "false")
     expect(screen.queryByText("Import network")).toBeNull()

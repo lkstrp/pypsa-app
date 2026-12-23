@@ -111,28 +111,13 @@ class WorkdirEntryResponse(BaseModel):
     size: int | None = None
 
 
-class WorkflowCloneRequest(BaseModel):
-    """Clone ``workflow`` at ``ref`` into a project's workdir.
-
-    ``workflow`` accepts a registry model id or an http(s) git URL (unambiguous
-    since a URL has a scheme). A falsy value (absent or empty) means the
-    project's own model, or ``default_model`` for a project never cloned. An id
-    clones its manifest's repository at the pinned ``ref`` unless ``ref``
-    overrides it, a URL binds no model. Once cloned, the project's model is fixed
-    and a different id or URL is a conflict.
-    """
-
-    workflow: str | None = None
-    ref: str | None = None
-
-
 class WorkflowStatusResponse(BaseModel):
-    """A project's workflow clone status.
+    """A project's workflow status.
 
-    `failed` carries the last clone's error, `branch` is null before `ready`.
+    `failed` carries the last fill's error, `branch` is null before `ready`.
     """
 
-    status: Literal["absent", "cloning", "unfilled", "ready", "failed"]
+    status: Literal["absent", "unfilled", "ready", "failed"]
     error: str | None = None
     workflow_url: str | None = None
     workflow_sha: str | None = None

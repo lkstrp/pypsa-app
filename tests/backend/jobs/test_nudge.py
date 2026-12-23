@@ -160,7 +160,7 @@ async def test_publish_from_another_thread_wakes_the_memory_waiter() -> None:
     waiter = asyncio.create_task(_timed_wait(nudge, 10.0))
     await _until_waiting(nudge)
 
-    await asyncio.to_thread(nudge.publish, "clone")
+    await asyncio.to_thread(nudge.publish, "reconcile")
 
     assert await asyncio.wait_for(waiter, 5.0) < 1.0
 

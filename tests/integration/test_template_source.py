@@ -2,7 +2,7 @@
 
 The compose test overlay mounts a depth-1 checkout of the fixture commit as the
 `fixture-workflow` template, so this drives publish, bind, fill and a real run
-without any clone.
+without any git host.
 """
 
 from typing import Any

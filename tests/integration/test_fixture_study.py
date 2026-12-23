@@ -1,7 +1,7 @@
-"""A study on the fixture workflow, which has no workflow profile.
+"""A study on the fixture model, bound to the packed template.
 
-With no profile the study tools run their generic shape (core specs keys, no
-targets, no verify network) and must still pass.
+The fixture manifest declares the profiled spec key `countries`, so the study settles
+the core keys plus that one and must still pass.
 """
 
 import json
@@ -28,7 +28,8 @@ SPECS = {
         "Does the fixture workflow produce its output?",
         "the user's framing, kept verbatim",
     ),
-    "model": ("workflow", "the project's workflow has no profile"),
+    "model": ("fixture-workflow", "the project is bound to the fixture model"),
+    "countries": ("all", "the fixture covers no country in particular"),
     "scenarios": (None, "one case, no comparison"),
     "policy": (None, "no policy in scope"),
     "extraction": ("the output file", "the artifact that answers the question"),
@@ -37,8 +38,10 @@ SPECS = {
 
 BUNDLE = json.dumps(
     {
-        "model": "workflow",
+        "model": "fixture-workflow",
         "version_anchor": {"ref": "abc123", "date": "2026-01-01"},
+        # The fixture's output is a text file, which never becomes a network record.
+        "invocation": {"replace_verify_networks": []},
         "changes": [
             {
                 "key": "fail",
@@ -77,7 +80,7 @@ def _move(api: httpx.Client, session_id: str, target: str, handover: str = "") -
     )
 
 
-def test_an_unprofiled_workflow_runs_a_study_to_a_passing_verdict(
+def test_the_fixture_model_runs_a_study_to_a_passing_verdict(
     api: httpx.Client, project: dict[str, Any]
 ) -> None:
     ensure_workflow(api, project)

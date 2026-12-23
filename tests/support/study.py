@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 MODEL = "alpha"
 ALPHA_URL = "https://example.org/org/alpha"
 EUR_URL = "https://github.com/LukasFrankenQ/pypsa-eur"
-FIXTURE_URL = "http://gitserver/workflow.git"
+FIXTURE_URL = "https://fixtures.invalid/workflow.git"
 # The key the repo's default config and consumer script both carry.
 CHANGE_KEY = "renewable.onwind.capacity_per_sqkm"
 

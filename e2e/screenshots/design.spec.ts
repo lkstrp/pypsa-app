@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto"
 import { expect, test, type Page, type Route } from "@playwright/test"
 
 import {
-  cloneFixtureWorkflow,
+  fillFixtureWorkflow,
   E2E_USER,
   ensureUser,
   importFixtureNetwork,
@@ -62,7 +62,7 @@ const CHANGE_LINE = "Opened the report, run, map and network"
 
 const RUN_TIMEOUT_MS = 10 * 60_000
 
-// The workflow clone, the run on a cold stack and the capture passes.
+// The workflow fill, the run on a cold stack and the capture passes.
 test.setTimeout(RUN_TIMEOUT_MS + 10 * 60_000)
 
 /**
@@ -272,7 +272,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
   const { id: projectId } = (await project.json()) as { id: string }
 
   const network = await importFixtureNetwork(request, projectId, `design-network-${suffix}`)
-  await cloneFixtureWorkflow(request, projectId)
+  await fillFixtureWorkflow(request, projectId)
   const runId = await submitFixtureRun(request, projectId)
   expect(await waitForRunSettled(request, runId, RUN_TIMEOUT_MS)).toBe("COMPLETED")
 

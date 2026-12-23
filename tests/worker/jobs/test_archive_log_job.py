@@ -22,7 +22,7 @@ from tests.support.hubstore import hub_bucket
 from tests.support.log_segments import segment_rows
 from tests.worker.jobs.run.helpers import (
     _backend,
-    _make_clone_dir,
+    _make_checkout_dir,
     _project,
     _queued_run,
 )
@@ -42,7 +42,7 @@ def bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
 
 def _settled(db: Session) -> Run:
     project = _project(db)
-    _make_clone_dir(project)
+    _make_checkout_dir(project)
     run = _queued_run(db, project, _backend(db))
     db.commit()
     from pypsa_app.backend.services.runs.status import transition

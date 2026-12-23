@@ -1,7 +1,7 @@
 """Dispatching a new run: a QUEUED row and its job, local or HPC alike.
 
 The row and its ``run`` job are inserted in one commit, keyed on the project so a
-project's runs and clone never overlap. A submission failure surfaces as a FAILED or
+project's runs never overlap. A submission failure surfaces as a FAILED or
 CRASHED run once the job executes, never here.
 """
 
@@ -40,7 +40,7 @@ from pypsa_app.backend.services.runs.backends import (
 )
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
 from pypsa_app.backend.services.runs.config_snapshot import capture_config_snapshot
-from pypsa_app.backend.workdir.paths import WorkflowNotReadyError, has_workflow
+from pypsa_app.backend.workdir.paths import has_workflow, not_ready_error
 from pypsa_app.backend.workdir.tree import read_workflow_layout
 from runner.snakemake_args import SnakemakeArgsError, parse_client_args
 
@@ -93,7 +93,7 @@ def resolve_run_target(
     selection and workflow-readiness rules apply identically everywhere,
     down to the error details. Returns the workflow as ``project.path`` for a
     registered project (its own checkout, run in place) or
-    ``project.workflow_url`` for a provisioned one (its cloned workflow).
+    ``project.workflow_url`` for a provisioned one (its filled workflow).
     The human route picks a backend by id, the assistant by name. The EDITOR
     gate runs first, so a viewer is refused before any 409 or 422.
     """
@@ -118,7 +118,7 @@ def resolve_run_target(
         project.snapshot_version is not None and project.workflow_sha is not None
     )
     if project.workflow_url is None or not (restorable or has_workflow(project)):
-        raise WorkflowNotReadyError
+        raise not_ready_error(project)
     return backend, project.workflow_url
 
 
@@ -182,7 +182,7 @@ async def ensure_workdir(db: Session, project: Project) -> None:
         raise UnavailableError(msg) from exc
     # It may return without restoring, so a later layout read can be empty.
     if not has_workflow(project):
-        raise WorkflowNotReadyError
+        raise not_ready_error(project)
 
 
 async def dispatch_run(
@@ -211,9 +211,7 @@ async def dispatch_run(
     config_snapshot = await run_in_threadpool(
         capture_config_snapshot,
         project,
-        params.workflow,
         params.configfile,
-        project.workflow_sha,
     )
 
     run = await run_in_threadpool(

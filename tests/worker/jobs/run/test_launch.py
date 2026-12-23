@@ -69,7 +69,7 @@ from tests.worker.jobs.run.helpers import (
     _adopt,
     _backend,
     _execute,
-    _make_clone_dir,
+    _make_checkout_dir,
     _project,
     _queued_run,
     _running_run,
@@ -290,7 +290,7 @@ async def _run_with_events(
     db: Session, events: list[str], *, adopt: bool = False
 ) -> tuple[Run, FakeComputeBackend]:
     project = _project(db)
-    _make_clone_dir(project)
+    _make_checkout_dir(project)
     backend_row = _backend(db)
     run = (
         _running_run(db, project, backend_row)
@@ -664,7 +664,7 @@ async def test_transient_tail_error_on_the_exited_tick_retries_not_abandons(
 # --- preparation ---------------------------------------------------------
 
 
-async def test_missing_clone_fails_preparation_before_any_create_call(
+async def test_missing_checkout_fails_preparation_before_any_create_call(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = _project(db)
@@ -690,7 +690,7 @@ async def test_missing_clone_fails_preparation_before_any_create_call(
 
 async def test_a_run_never_moves_the_project_pin(db: Session, tmp_path: Path) -> None:
     project = _project(db, workflow_sha="sha1")
-    _make_clone_dir(project)
+    _make_checkout_dir(project)
     backend_row = _backend(db)
 
     second = _queued_run(db, project, backend_row)

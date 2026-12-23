@@ -1,8 +1,8 @@
 """Every way a network enters a project, through the one conversion path.
 
 Uploads (file and URL) land only a record in the project's `networks/` folder,
-a single file opened from disk becomes a project of its own, and a workflow
-clone converts the network files it brings. All of it is driven over the
+a single file opened from disk becomes a project of its own, and a filled
+workflow converts the network files it brings. All of it is driven over the
 project HTTP API and read back from the listing and the disk.
 """
 
@@ -38,7 +38,7 @@ from pypsa_app.backend.services.networks.tables import component_page
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.utils.uploads import stream_to_file_with_limit
 from pypsa_app.backend.workdir import uploads as workdir_uploads
-from pypsa_app.backend.workdir.paths import dir_holds_only_app_dir, project_dir
+from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workdir.record import read_stamp
 from pypsa_app.backend.workdir.uploads import (
     finish_staged_upload,
@@ -47,8 +47,8 @@ from pypsa_app.backend.workdir.uploads import (
     stage_upload,
 )
 from tests.support.flows import local_git_origin
-from tests.support.git import git
-from tests.support.jobs import drain_jobs, run_clone
+from tests.support.git import git, seed_workflow
+from tests.support.jobs import drain_jobs
 from tests.support.networks import listing, settled, unconvertible_network, upload
 from tests.support.settings import settings_override
 from tests.support.users import (
@@ -648,22 +648,17 @@ def test_an_upload_skips_a_name_a_source_file_would_convert_to(
     assert not (root / "networks" / "grid.record").exists()
 
 
-def test_an_upload_before_the_clone_leaves_an_empty_git_dir_empty(
-    app: FastAPI, sources: dict[str, Path], sample_network: pypsa.Network, db: Session
+def test_an_upload_before_the_fill_leaves_an_empty_git_dir_empty(
+    app: FastAPI, sources: dict[str, Path], db: Session
 ) -> None:
     client = TestClient(app)
     project = add_project(db, admin_user(db))
     root = workdir_of(project.id)
     (root / ".git").mkdir(parents=True)
+
     uploaded(client, sources[".nc"], project.id)
-    origin = Path(local_git_origin())
 
     assert not any((root / ".git").iterdir())
-    assert dir_holds_only_app_dir(root)
-    run_clone(project.id, str(origin), "main")
-
-    assert (root / ".git" / "HEAD").is_file()
-    assert (root / "networks" / "grid.record").is_dir()
 
 
 def test_a_staged_upload_under_a_live_run_converts_after_the_run_ends(
@@ -696,10 +691,10 @@ def test_a_staging_dir_without_a_file_is_not_listed(db: Session) -> None:
         workdir_uploads.staged_upload_path(project, upload_id)
 
 
-# --- workflow clone -------------------------------------------------------
+# --- workflow checkout -------------------------------------------------------
 
 
-def test_a_clone_after_an_upload_keeps_the_upload_and_converts_the_checkout(
+def test_a_checkout_after_an_upload_keeps_the_upload_and_converts_the_checkout(
     app: FastAPI, sources: dict[str, Path], sample_network: pypsa.Network, db: Session
 ) -> None:
     client = TestClient(app)
@@ -710,28 +705,14 @@ def test_a_clone_after_an_upload_keeps_the_upload_and_converts_the_checkout(
     git("add", "-A", cwd=origin)
     git("commit", "-q", "-m", "network", cwd=origin)
 
-    run_clone(project.id, str(origin), "main")
+    seed_workflow(project.id, origin)
 
+    base = settled(client, project.id, "base.record", "ready")
+    assert base["origin"] == "converted"
+    assert listing(client, project.id)["networks/grid.record"]["state"] == "ready"
     root = workdir_of(project.id)
     assert (root / "networks" / "grid.record").is_dir()
     assert (root / "base.record").is_dir()
-    entries = listing(client, project.id)
-    assert entries["networks/grid.record"]["state"] == "ready"
-    assert entries["base.record"]["origin"] == "converted"
-
-
-def test_a_directory_holding_only_records_still_counts_as_empty(
-    app: FastAPI, sources: dict[str, Path], db: Session
-) -> None:
-    client = TestClient(app)
-    project = add_project(db, admin_user(db))
-    uploaded(client, sources[".nc"], project.id)
-    root = workdir_of(project.id)
-
-    assert dir_holds_only_app_dir(root)
-
-    (root / "networks" / "notes.txt").write_text("x")
-    assert not dir_holds_only_app_dir(root)
 
 
 # --- deletion -------------------------------------------------------------

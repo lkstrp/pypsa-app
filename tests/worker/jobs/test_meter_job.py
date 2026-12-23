@@ -19,7 +19,7 @@ from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.users import add_user
 from tests.worker.jobs.run.helpers import (
     _backend,
-    _make_clone_dir,
+    _make_checkout_dir,
     _project,
     _queued_run,
 )
@@ -37,7 +37,7 @@ def _sample(seconds: float) -> UsageSample:
 
 def _handed_over(db: Session) -> Run:
     project = _project(db)
-    _make_clone_dir(project)
+    _make_checkout_dir(project)
     backend = _backend(db)
     backend.type = "slurm-ssh"
     user = add_user(db)

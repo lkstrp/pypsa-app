@@ -1,7 +1,7 @@
 """Result shapes the agent's session actions and tools return."""
 
 from datetime import datetime
-from typing import Any, Literal, Self
+from typing import Any, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
@@ -146,11 +146,6 @@ class AgentRunStatusResponse(BaseModel):
     @property
     def ref(self) -> str:
         return run_ref(self.run_id)
-
-
-class AgentWorkflowClonedResponse(BaseModel):
-    status: Literal["cloning"] = "cloning"
-    monitor_id: UUID
 
 
 class AgentLiveRunResponse(BaseModel):

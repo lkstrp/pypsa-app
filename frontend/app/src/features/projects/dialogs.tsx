@@ -43,7 +43,7 @@ import { MembersPanel } from "./MembersPanel"
 
 /**
  * Adopt a checkout, or open a network file as a new project. Both are synchronous
- * and offline, so unlike a clone this waits for its answer before closing.
+ * and offline, so this waits for its answer before closing.
  */
 export function OpenLocalDialog({ onOpenChange }: DialogProps<"open-local">) {
   const registerProject = useRegisterProject()

@@ -239,7 +239,7 @@ def tool_volumes(
     It creates the scratch dirs it binds. `.git` is mounted read-only so the model
     cannot plant a hook the api process would run, and a workdir with no checkout
     yet gets an empty read-only shadow so the guest cannot pre-plant one for a
-    later clone. A read-only workdir has its `.pypsa-app` and `.git` mountpoints
+    later checkout. A read-only workdir has its `.pypsa-app` and `.git` mountpoints
     created host-side, since the guest cannot create them.
     """
     quota = settings.workdir_quota_mib

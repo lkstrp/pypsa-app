@@ -64,6 +64,5 @@ describe("assistantStatus", () => {
     expect(
       assistantStatus({ ...base, monitors: [{ kind: "run", run_status: "COMPLETED" }] }).phrase,
     ).toBe("ready")
-    expect(assistantStatus({ ...base, monitors: [{ kind: "clone" }] }).phrase).toBe("ready")
   })
 })

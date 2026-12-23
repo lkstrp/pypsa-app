@@ -45,6 +45,8 @@ from pypsa_app.backend.workdir.paths import (
     APP_DIR,
     SNAPSHOT_STATE_DIR,
     exclude_app_dir,
+    has_source,
+    not_ready_error,
     project_dir,
 )
 from runner.plugin.pypsa_app_snapshot import Producer
@@ -103,8 +105,13 @@ def ensure_source(project_id: uuid.UUID) -> bool:
 
 
 def prepare_source(_db: Session, access: Access) -> bool:
-    """Run `ensure_source` for an editor of the project."""
+    """Run `ensure_source` for an editor of the project.
+
+    A project that has no source raises `WorkflowNotReadyError`.
+    """
     require(access, ProjectRole.EDITOR)
+    if not has_source(access.project):
+        raise not_ready_error(access.project)
     return ensure_source(access.project.id)
 
 
@@ -190,17 +197,6 @@ def _fill_locked(project_id: uuid.UUID) -> bool:
         extra={"project_id": str(project_id), "version": version},
     )
     return True
-
-
-def supersede_template(db: Session, project: Project) -> None:
-    """Mark the template snapshot of a failed fill as held by the workdir.
-
-    A project detached from its template keeps that snapshot. Without the marker a
-    sync would restore it over the clone. The caller holds the workdir lock.
-    """
-    version = project.snapshot_version
-    if version is not None and _has_template_snapshot(db, project.id):
-        _write_marker(project_dir(project), version)
 
 
 def _anchor_turn_bases(project_id: uuid.UUID) -> None:

@@ -201,7 +201,7 @@ describe("ProjectsListPage", () => {
     expect(screen.getAllByRole("button", { name: "New project" })).toHaveLength(1)
     expect(screen.queryByRole("button", { name: /create project/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument()
-    // Server mode has no filesystem to clone into, so no caret sits beside it.
+    // Server mode has no filesystem to register, so no caret sits beside it.
     expect(
       screen.queryByRole("button", { name: /more ways to create a project/i }),
     ).not.toBeInTheDocument()
@@ -283,7 +283,7 @@ describe("ProjectsListPage with local files and no auth", () => {
     expect(screen.queryByText(/share them as one/i)).not.toBeInTheDocument()
   })
 
-  it("offers a plain New project button with no split-button caret or clone dialog", async () => {
+  it("offers a plain New project button with no split-button caret or registration dialog", async () => {
     setup({ localFiles: true, authEnabled: false, projects: [registered] })
     await screen.findByText("wf")
 

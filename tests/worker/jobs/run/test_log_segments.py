@@ -25,7 +25,7 @@ from tests.worker.jobs.run.helpers import (
     _adopt,
     _backend,
     _execute,
-    _make_clone_dir,
+    _make_checkout_dir,
     _queued_run,
     _running_run,
 )
@@ -278,7 +278,7 @@ async def test_a_hanging_cut_does_not_hold_up_the_status_polls(world) -> None:
 
 async def test_an_adopting_worker_without_the_local_log_keeps_cutting(world) -> None:
     db, project, _bkt = world
-    _make_clone_dir(project)
+    _make_checkout_dir(project)
     run = _running_run(db, project, _backend(db))
     console.append(run.id, "first\n")
     console.flush_segment(run.id)
@@ -311,7 +311,7 @@ class _UnlinksTheLog(FakeComputeBackend):
 
 async def test_a_log_lost_mid_run_regrows_at_its_offset_and_is_not_cut(world) -> None:
     db, project, _bkt = world
-    _make_clone_dir(project)
+    _make_checkout_dir(project)
     run = _running_run(db, project, _backend(db))
     console.append(run.id, "first\n")
     console.flush_segment(run.id)

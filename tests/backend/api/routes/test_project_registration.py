@@ -1,7 +1,7 @@
 """Registering a user-owned checkout as a project, and browsing for one.
 
 The local-mode entry point, the app adopts an existing workflow checkout
-without copying, cloning, or checking anything out.
+without copying or checking anything out.
 """
 
 from __future__ import annotations
@@ -184,10 +184,10 @@ def test_reregistering_a_moved_directory_reattaches_the_same_project(
     assert len(db.scalars(select(Project)).all()) == 1
 
 
-def test_recloning_into_a_known_path_reattaches_the_same_project(
+def test_reregistering_a_known_path_reattaches_the_same_project(
     app: FastAPI, tmp_path: Path, db: Session
 ) -> None:
-    """Deleted and cloned again: the row survives, its stamp does not."""
+    """Deleted and registered again: the row survives, its stamp does not."""
     repo = make_repo(tmp_path / "study")
     client = TestClient(app)
     first = client.post("/projects/register", json={"path": str(repo)}).json()
@@ -343,8 +343,8 @@ def test_register_with_a_stray_workflow_key_still_adopts_synchronously(
     app: FastAPI, tmp_path: Path
 ) -> None:
     """Registration is synchronous only. A `workflow` key in the body is a
-    leftover from an older client and is ignored, never queuing a clone
-    (there is nothing to clone, the directory must already be a checkout)."""
+    leftover from an older client and is ignored, never queuing a fill
+    (the directory must already be a checkout)."""
     target = make_repo(tmp_path / "already-a-checkout")
     client = TestClient(app)
 

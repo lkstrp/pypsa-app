@@ -113,7 +113,6 @@ async def test_concept_interview_runs_until_done_without_a_workflow() -> None:
     assert outcome.charts == 1
     assert outcome.report_ids == ["11111111-1111-1111-1111-111111111111"]
     assert outcome.session_id == session_id
-    assert fake.workflow_requested == set()
     assert len(interview.turns) == 2
     assert interview.turns[1].charts == 1
     assert interview.dialog[-1] == ("user", "DONE")

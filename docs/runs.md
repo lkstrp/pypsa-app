@@ -116,7 +116,7 @@ A worker claims only the capacities in `PYPSA_APP_RUNS_WORKER_KINDS` (default `r
 and `PYPSA_APP_RUNS_WORKER_TASKS` short `task` jobs at once (default 2 each; 0 never claims that kind);
 `PYPSA_APP_RUNS_WORKER_TURNS` caps assistant turns and `PYPSA_APP_RUNS_WORKER_IO` (default 8) the
 backend stops of cancelled runs and account emails. A worker claiming `run` or `task` must also claim `io`, with `PYPSA_APP_RUNS_WORKER_IO` above 0. A project has at most one
-live job: a second run, or a workflow clone, on the same project waits QUEUED.
+live job: a second run on the same project waits QUEUED.
 
 Compute backends themselves (`compose/backends.yaml`, `slurm-ssh`) are covered in
 [backends.md](backends.md), and the terms they use (store, site tier, snapshot, proposal) in the
@@ -148,9 +148,9 @@ The run's Inputs board holds these figures. A pending figure re-renders once its
 
 Runs are created via `POST /api/v1/runs/` with a JSON body. The `Accept: application/json` header
 is required, otherwise the SPA catch-all serves HTML. Every run belongs to a project and executes in
-that project's workdir. A project needs a workflow before its first run:
-`POST /api/v1/projects/{id}/workflow` with `{"workflow": ...}` clones it in the background, then
-poll `GET /api/v1/projects/{id}/workflow` until its status is `ready`. Key fields:
+that project's workdir. In server mode dispatch fills an unfilled project from its template, so a new
+project of a registered model needs no setup call. In local mode the project must be a registered
+checkout. `GET /api/v1/projects/{id}/workflow` reports its status. Key fields:
 
 - `project_id` (required): UUID of the project the run belongs to
 - `configfile`: path to a config file in the workflow repo
@@ -167,12 +167,6 @@ In local mode auth is off and no auth header is needed; in server mode log in th
 # server mode: log in first
 curl -c cookies.txt -X POST http://localhost:8000/api/v1/auth/login \
   -H "Content-Type: application/json" -d '{"identifier": "...", "password": "..."}'
-curl -X POST http://localhost:8000/api/v1/projects/<project-uuid>/workflow \
-  -H "Accept: application/json" \
-  -b cookies.txt \
-  -H "Content-Type: application/json" \
-  -d '{"workflow": "https://github.com/PyPSA/pypsa-eur"}'
-# poll GET /api/v1/projects/<project-uuid>/workflow until status is "ready"
 curl -X POST http://localhost:8000/api/v1/runs/ \
   -H "Accept: application/json" \
   -b cookies.txt \

@@ -184,7 +184,7 @@ logs:
 # A second stack beside a running one: set COMPOSE_PROJECT_NAME, APP_PORT and DEX_PORT.
 test-stack-up: $(GUEST_IMAGE_DEP) $(STACK_DEP)
 	mkdir -p data/projects data-exec/guest-image data-exec/runner
-	scripts/build_fixture_repo.sh
+	scripts/build_fixture_template.sh
 	cd frontend/app && { [ -d node_modules ] || npm ci; }
 	cd frontend/app && npx vite build
 	PYPSA_APP_VERSION="$$($(SCM_VERSION))" $(COMPOSE_STACK) up -d --build --wait

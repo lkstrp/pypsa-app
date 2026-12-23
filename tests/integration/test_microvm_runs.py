@@ -141,7 +141,7 @@ def test_two_concurrent_runs_share_the_pixi_and_snakemake_locks(
 ) -> None:
     """Two projects, one run each submitted back to back, both complete cleanly.
 
-    Both runs clone the same fixture workflow, so they contend for the same
+    Both runs use the same fixture workflow, so they contend for the same
     pixi environment cache and runner's between-workflow output cache
     (`build_shared`'s `results/shared.txt`). Neither run should block, corrupt
     the other's env, or duplicate the shared cache entry. Each run's own jobs

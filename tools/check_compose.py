@@ -13,9 +13,7 @@ from typing import Any
 
 EXEC_HOST = "exec-host"
 CORE_SERVICES = frozenset({"api", "worker", "exec-host", "postgres", "redis"})
-TEST_SERVICES = frozenset(
-    {"dex", "fakellm", "garage", "garage-init", "gitserver", "slurm"}
-)
+TEST_SERVICES = frozenset({"dex", "fakellm", "garage", "garage-init", "slurm"})
 RUNNER_VOLUME = "runner"
 EXEC_ONLY_ENV = re.compile(r"^(VM_|KVM_GID$)")
 # The exec host reads no app setting, no database, Redis, LLM key or backends file.

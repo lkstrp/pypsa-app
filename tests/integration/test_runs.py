@@ -196,38 +196,27 @@ def test_failing_run_reaches_a_failed_status(
 
 
 def test_run_without_a_workflow_is_rejected(
-    api: httpx.Client, project: dict[str, Any], local_backend_id: str
+    api: httpx.Client, local_backend_id: str
 ) -> None:
-    """A fresh project has no workflow yet, so `POST /runs/` refuses the run."""
-    response = api.post(
-        "/api/v1/runs/",
-        json={
-            "project_id": project["id"],
-            "configfile": "config/config.yaml",
-            "backend_id": local_backend_id,
-        },
+    """A project bound to no model has no workflow, so `POST /runs/` refuses the run."""
+    created = api.post(
+        "/api/v1/projects/", json={"name": f"it-{uuid4().hex[:8]}", "model": None}
     )
-    assert response.status_code == 409, response.text
-    assert response.json()["code"] == "workflow_not_ready"
-
-
-def test_second_workflow_clone_is_a_conflict(
-    api: httpx.Client, project: dict[str, Any]
-) -> None:
-    """A project's workflow, once cloned, cannot be replaced by a second POST.
-
-    The endpoint's readiness check fires before it would compare the new
-    workflow URL against the cloned one, so even an unrelated workflow gets
-    the same `workflow_ready` code rather than a pin conflict.
-    """
-    ensure_workflow(api, project)
-
-    conflicting = api.post(
-        f"/api/v1/projects/{project['id']}/workflow",
-        json={"workflow": "https://example.invalid/other-workflow.git"},
-    )
-    assert conflicting.status_code == 409, conflicting.text
-    assert conflicting.json()["code"] == "workflow_ready"
+    assert created.status_code == 201, created.text
+    project = created.json()
+    try:
+        response = api.post(
+            "/api/v1/runs/",
+            json={
+                "project_id": project["id"],
+                "configfile": "config/config.yaml",
+                "backend_id": local_backend_id,
+            },
+        )
+        assert response.status_code == 409, response.text
+        assert response.json()["code"] == "workflow_not_ready"
+    finally:
+        api.delete(f"/api/v1/projects/{project['id']}")
 
 
 # The test stack's exec host paths (compose/compose.yaml): the hub's local cache tier
@@ -249,7 +238,7 @@ def test_second_project_run_obtains_the_shared_step_from_the_cache(
     """A second, unrelated project's `build_shared` job is a between-workflow cache hit.
 
     `build_shared` has no inputs and no params, so its provenance hash is the
-    same for every project that clones this workflow, and runner's
+    same for every project filled from this workflow, and runner's
     `site_tier` is a host-persisted, never-reset directory shared by every
     project and every test in this suite. So the first run below only proves
     that `build_shared` is cache-classified at all (`cache` is `"STORED"` the

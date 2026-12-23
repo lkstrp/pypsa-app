@@ -361,7 +361,7 @@ def test_tool_volumes_mounts_the_real_git_dir_read_only(
 def test_tool_volumes_shadows_a_missing_git_dir_with_an_empty_read_only_scratch(
     tmp_path: Path, vm_settings: Callable[..., VmSettings]
 ) -> None:
-    """No checkout yet (a provisioned project before its workflow clone), so the guest cannot pre-plant a `.git`."""
+    """No checkout yet (a provisioned project before its fill), so the guest cannot pre-plant a `.git`."""
     cwd = tmp_path / "project"
     cwd.mkdir()
     shadow_root = tmp_path / "shadow"

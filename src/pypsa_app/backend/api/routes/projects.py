@@ -32,7 +32,6 @@ from pypsa_app.backend.schemas.project import (
     ProjectResponse,
     ProjectUpdate,
     WorkdirEntryResponse,
-    WorkflowCloneRequest,
     WorkflowStatusResponse,
 )
 from pypsa_app.backend.services.assistant.session_view import session_summaries
@@ -53,9 +52,6 @@ from pypsa_app.backend.services.projects.project import (
 )
 from pypsa_app.backend.services.projects.workdir import (
     upload_workdir_file,
-)
-from pypsa_app.backend.services.projects.workflow import (
-    clone_project_workflow as queue_workflow_clone,
 )
 from pypsa_app.backend.services.projects.workflow import (
     workflow_status,
@@ -176,26 +172,12 @@ def browse_directories(
     return browse_directory(path)
 
 
-@router.post("/{project_id}/workflow", status_code=202)
-async def clone_project_workflow(
-    body: WorkflowCloneRequest,
-    auth: Annotated[Authorized[Project], Depends(require_project)],
-    db: Annotated[Session, Depends(get_db)],
-) -> WorkflowStatusResponse:
-    """Clone the project's workflow into its workdir in the background.
-
-    Needs the EDITOR role, a viewer is refused.
-    """
-    return await queue_workflow_clone(db, auth.access, body.workflow, body.ref)
-
-
 @router.get("/{project_id}/workflow")
 async def get_project_workflow(
     auth: Annotated[Authorized[Project], Depends(require_project)],
-    db: Annotated[Session, Depends(get_db)],
 ) -> WorkflowStatusResponse:
     """Report the project's workflow status."""
-    return await workflow_status(db, auth.model)
+    return await workflow_status(auth.model)
 
 
 @router.post("/{project_id}/workdir/files", status_code=201)

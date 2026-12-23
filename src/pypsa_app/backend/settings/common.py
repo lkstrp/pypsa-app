@@ -35,7 +35,6 @@ EDITABLE_CLASSES: tuple[Editable, ...] = ("boot", "restart", "live")
 # The job kinds a worker can claim, one per business row type.
 JobKind = Literal[
     "run",
-    "clone",
     "turn",
     "settle",
     "delivery",
@@ -49,7 +48,6 @@ JobKind = Literal[
 ]
 JOB_KINDS: tuple[JobKind, ...] = (
     "run",
-    "clone",
     "turn",
     "settle",
     "delivery",

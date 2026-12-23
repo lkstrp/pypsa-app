@@ -53,26 +53,6 @@ class RunRefPart(BaseModel):
     name: str
 
 
-# A settled monitor's outcome, collapsed onto one status a chip renders
-# without reading the model-facing outcome text.
-MonitorOutcomeStatus = Literal["finished", "failed", "timed_out", "cancelled"]
-
-
-class CloneRefPart(BaseModel):
-    """A watched workflow clone's settled outcome, as the parent session sees it.
-
-    Replayed as a chip instead of the model's own text.
-    """
-
-    type: Literal["clone-ref"]
-    project_id: UUID
-    name: str
-    status: MonitorOutcomeStatus
-    error: str | None
-    started_at: datetime
-    finished_at: datetime | None
-
-
 class ChangedFileEntry(BaseModel):
     """One touched file in a change card. Counts are null for binary files."""
 
@@ -304,7 +284,6 @@ MessagePart = Annotated[
     TextPart
     | ToolCallPart
     | RunRefPart
-    | CloneRefPart
     | ChangeCardPart
     | ChartPart
     | ReportRefPart
@@ -329,12 +308,12 @@ class AgentMessageParts(BaseModel):
 MessageRole = Literal["user", "assistant", "event"]
 
 
-MonitorKindName = Literal["run", "clone"]
+MonitorKindName = Literal["run"]
 MonitorStateName = Literal["armed", "fired", "expired", "cleared"]
 
 
 class MonitorResponse(BaseModel):
-    """One armed or settled watch over a run or workflow clone."""
+    """One armed or settled watch over a run."""
 
     id: UUID
     kind: MonitorKindName

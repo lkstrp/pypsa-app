@@ -340,32 +340,6 @@ describe("event text line with no ref part", () => {
   })
 })
 
-describe("clone-ref chip", () => {
-  const PROJECT_ID = "55555555-5555-5555-5555-555555555555"
-
-  it("renders Failed, the duration and the error detail for a failed clone", () => {
-    renderTurn(
-      eventTurn([
-        {
-          type: "clone-ref",
-          project_id: PROJECT_ID,
-          name: "Sync catalog",
-          status: "failed",
-          error: "boom",
-          started_at: "2026-01-01T00:00:00",
-          finished_at: "2026-01-01T00:05:00",
-        } as MessagePart,
-      ]),
-    )
-
-    expect(screen.getByText("Sync catalog")).toBeInTheDocument()
-    expect(screen.getByText("Failed", { selector: "span" })).toBeInTheDocument()
-    expect(screen.getByText("5m")).toBeInTheDocument()
-    expect(screen.getByText("boom")).toBeInTheDocument()
-    expect(screen.getByRole("link")).toHaveAttribute("href", `/projects/${PROJECT_ID}`)
-  })
-})
-
 describe("tool entries", () => {
   it("renders an ordinary tool entry unchanged", async () => {
     const user = userEvent.setup()

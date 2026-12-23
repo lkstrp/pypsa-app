@@ -42,7 +42,7 @@ export function PathBar({
         onFocus={(e) => e.target.select()}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
-            // Otherwise Enter also submits an ancestor form, e.g. clone's "Clone and register".
+            // Otherwise Enter also submits an ancestor form, e.g. the registration dialog.
             e.preventDefault()
             setEditing(false)
             onNavigate(value)

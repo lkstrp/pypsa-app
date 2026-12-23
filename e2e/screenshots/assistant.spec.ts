@@ -385,15 +385,6 @@ test("thread-parts", async ({ page }) => {
           report_id: randomUUID(),
         },
         {
-          type: "clone-ref",
-          error: null,
-          finished_at: now,
-          name: "Base workflow",
-          project_id: projectId,
-          started_at: now,
-          status: "finished",
-        },
-        {
           type: "chart-ref",
           gist: "Congestion rent by country",
           project_id: projectId,

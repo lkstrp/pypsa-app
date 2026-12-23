@@ -61,7 +61,7 @@ async def workdir_file(db: Session, project: Project, path: str) -> Path:
     """
     await asyncio.to_thread(_refuse_escape, project, path)
     state = await files.materialize_file(db, project, path)
-    files.raise_unless_servable(state)
+    files.raise_unless_servable(project, state)
     return await asyncio.to_thread(
         functools.partial(resolve_workdir_file, project, path)
     )

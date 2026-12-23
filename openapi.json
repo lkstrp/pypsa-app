@@ -533,7 +533,6 @@
          "change-card": "#/components/schemas/ChangeCardPart",
          "chart": "#/components/schemas/ChartPart",
          "chart-ref": "#/components/schemas/ChartRefPart",
-         "clone-ref": "#/components/schemas/CloneRefPart",
          "compaction": "#/components/schemas/CompactionPart",
          "feedback-draft": "#/components/schemas/FeedbackDraftPart",
          "layout": "#/components/schemas/LayoutPart",
@@ -553,9 +552,6 @@
         },
         {
          "$ref": "#/components/schemas/RunRefPart"
-        },
-        {
-         "$ref": "#/components/schemas/CloneRefPart"
         },
         {
          "$ref": "#/components/schemas/ChangeCardPart"
@@ -3129,74 +3125,6 @@
      "message"
     ],
     "title": "ClientError",
-    "type": "object"
-   },
-   "CloneRefPart": {
-    "description": "A watched workflow clone's settled outcome, as the parent session sees it.\n\nReplayed as a chip instead of the model's own text.",
-    "properties": {
-     "error": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Error"
-     },
-     "finished_at": {
-      "anyOf": [
-       {
-        "format": "date-time",
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Finished At"
-     },
-     "name": {
-      "title": "Name",
-      "type": "string"
-     },
-     "project_id": {
-      "format": "uuid",
-      "title": "Project Id",
-      "type": "string"
-     },
-     "started_at": {
-      "format": "date-time",
-      "title": "Started At",
-      "type": "string"
-     },
-     "status": {
-      "enum": [
-       "finished",
-       "failed",
-       "timed_out",
-       "cancelled"
-      ],
-      "title": "Status",
-      "type": "string"
-     },
-     "type": {
-      "const": "clone-ref",
-      "title": "Type",
-      "type": "string"
-     }
-    },
-    "required": [
-     "type",
-     "project_id",
-     "name",
-     "status",
-     "error",
-     "started_at",
-     "finished_at"
-    ],
-    "title": "CloneRefPart",
     "type": "object"
    },
    "ColumnAttribute": {
@@ -7944,7 +7872,7 @@
     "type": "object"
    },
    "MonitorResponse": {
-    "description": "One armed or settled watch over a run or workflow clone.",
+    "description": "One armed or settled watch over a run.",
     "properties": {
      "id": {
       "format": "uuid",
@@ -7952,10 +7880,7 @@
       "type": "string"
      },
      "kind": {
-      "enum": [
-       "run",
-       "clone"
-      ],
+      "const": "run",
       "title": "Kind",
       "type": "string"
      },
@@ -8513,7 +8438,6 @@
         "change-card": "#/components/schemas/ChangeCardPart",
         "chart": "#/components/schemas/ChartPart",
         "chart-ref": "#/components/schemas/ChartRefPart",
-        "clone-ref": "#/components/schemas/CloneRefPart",
         "compaction": "#/components/schemas/CompactionPart",
         "feedback-draft": "#/components/schemas/FeedbackDraftPart",
         "layout": "#/components/schemas/LayoutPart",
@@ -8533,9 +8457,6 @@
        },
        {
         "$ref": "#/components/schemas/RunRefPart"
-       },
-       {
-        "$ref": "#/components/schemas/CloneRefPart"
        },
        {
         "$ref": "#/components/schemas/ChangeCardPart"
@@ -9996,7 +9917,6 @@
      "runs",
      "session",
      "project-contents",
-     "workflow",
      "workdir",
      "networks",
      "reports",
@@ -14609,37 +14529,8 @@
     "title": "WorkdirEntryResponse",
     "type": "object"
    },
-   "WorkflowCloneRequest": {
-    "description": "Clone ``workflow`` at ``ref`` into a project's workdir.\n\n``workflow`` accepts a registry model id or an http(s) git URL (unambiguous\nsince a URL has a scheme). A falsy value (absent or empty) means the\nproject's own model, or ``default_model`` for a project never cloned. An id\nclones its manifest's repository at the pinned ``ref`` unless ``ref``\noverrides it, a URL binds no model. Once cloned, the project's model is fixed\nand a different id or URL is a conflict.",
-    "properties": {
-     "ref": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Ref"
-     },
-     "workflow": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Workflow"
-     }
-    },
-    "title": "WorkflowCloneRequest",
-    "type": "object"
-   },
    "WorkflowStatusResponse": {
-    "description": "A project's workflow clone status.\n\n`failed` carries the last clone's error, `branch` is null before `ready`.",
+    "description": "A project's workflow status.\n\n`failed` carries the last fill's error, `branch` is null before `ready`.",
     "properties": {
      "branch": {
       "anyOf": [
@@ -14666,7 +14557,6 @@
      "status": {
       "enum": [
        "absent",
-       "cloning",
        "unfilled",
        "ready",
        "failed"
@@ -19890,60 +19780,6 @@
      }
     },
     "summary": "Get Project Workflow",
-    "tags": [
-     "projects"
-    ]
-   },
-   "post": {
-    "description": "Clone the project's workflow into its workdir in the background.\n\nNeeds the EDITOR role, a viewer is refused.",
-    "operationId": "clone_project_workflow_api_v1_projects__project_id__workflow_post",
-    "parameters": [
-     {
-      "description": "Project UUID",
-      "in": "path",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "Project UUID",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/WorkflowCloneRequest"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "202": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/WorkflowStatusResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Clone Project Workflow",
     "tags": [
      "projects"
     ]

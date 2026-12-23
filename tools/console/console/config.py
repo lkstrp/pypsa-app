@@ -28,8 +28,6 @@ class ConsoleConfig(BaseSettings):
     app_user: str | None = None
     app_email: str | None = None
     app_password: str | None = None
-    workflow_url: str = "https://github.com/PyPSA/pypsa-eur"
-    workflow_ref: str | None = None
     # Node id -> catalogue model id, pinned over the instance's per-node models.
     node_models: dict[str, str] = {}
     # A provider the sim falls back on when `sim_api_key` is unset: one

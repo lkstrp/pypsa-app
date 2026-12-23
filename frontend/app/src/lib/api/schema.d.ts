@@ -1722,13 +1722,7 @@ export interface paths {
          */
         get: operations["get_project_workflow_api_v1_projects__project_id__workflow_get"];
         put?: never;
-        /**
-         * Clone Project Workflow
-         * @description Clone the project's workflow into its workdir in the background.
-         *
-         *     Needs the EDITOR role, a viewer is refused.
-         */
-        post: operations["clone_project_workflow_api_v1_projects__project_id__workflow_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2509,7 +2503,7 @@ export interface components {
          */
         AgentMessageParts: {
             /** Parts */
-            parts?: (components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["CloneRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"])[];
+            parts?: (components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"])[];
             /**
              * Version
              * @default 1
@@ -3541,40 +3535,6 @@ export interface components {
             kind: string;
             /** Message */
             message: string;
-        };
-        /**
-         * CloneRefPart
-         * @description A watched workflow clone's settled outcome, as the parent session sees it.
-         *
-         *     Replayed as a chip instead of the model's own text.
-         */
-        CloneRefPart: {
-            /** Error */
-            error: string | null;
-            /** Finished At */
-            finished_at: string | null;
-            /** Name */
-            name: string;
-            /**
-             * Project Id
-             * Format: uuid
-             */
-            project_id: string;
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "finished" | "failed" | "timed_out" | "cancelled";
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            type: "clone-ref";
         };
         /**
          * ColumnAttribute
@@ -5431,7 +5391,7 @@ export interface components {
         };
         /**
          * MonitorResponse
-         * @description One armed or settled watch over a run or workflow clone.
+         * @description One armed or settled watch over a run.
          */
         MonitorResponse: {
             /**
@@ -5441,9 +5401,9 @@ export interface components {
             id: string;
             /**
              * Kind
-             * @enum {string}
+             * @constant
              */
-            kind: "run" | "clone";
+            kind: "run";
             /** Name */
             name: string;
             run_status?: components["schemas"]["RunStatus"] | null;
@@ -5644,7 +5604,7 @@ export interface components {
              */
             message_id: string;
             /** Part */
-            part: components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["CloneRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"];
+            part: components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["ReportRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"];
         };
         /**
          * PasswordChangeRequest
@@ -6287,7 +6247,7 @@ export interface components {
             email: string;
         };
         /** @enum {string} */
-        Resource: "runs" | "session" | "project-contents" | "workflow" | "workdir" | "networks" | "reports" | "boards" | "study";
+        Resource: "runs" | "session" | "project-contents" | "workdir" | "networks" | "reports" | "boards" | "study";
         /** ResourceUsage */
         ResourceUsage: {
             /** Amount */
@@ -7964,27 +7924,10 @@ export interface components {
             size?: number | null;
         };
         /**
-         * WorkflowCloneRequest
-         * @description Clone ``workflow`` at ``ref`` into a project's workdir.
-         *
-         *     ``workflow`` accepts a registry model id or an http(s) git URL (unambiguous
-         *     since a URL has a scheme). A falsy value (absent or empty) means the
-         *     project's own model, or ``default_model`` for a project never cloned. An id
-         *     clones its manifest's repository at the pinned ``ref`` unless ``ref``
-         *     overrides it, a URL binds no model. Once cloned, the project's model is fixed
-         *     and a different id or URL is a conflict.
-         */
-        WorkflowCloneRequest: {
-            /** Ref */
-            ref?: string | null;
-            /** Workflow */
-            workflow?: string | null;
-        };
-        /**
          * WorkflowStatusResponse
-         * @description A project's workflow clone status.
+         * @description A project's workflow status.
          *
-         *     `failed` carries the last clone's error, `branch` is null before `ready`.
+         *     `failed` carries the last fill's error, `branch` is null before `ready`.
          */
         WorkflowStatusResponse: {
             /** Branch */
@@ -7995,7 +7938,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "absent" | "cloning" | "unfilled" | "ready" | "failed";
+            status: "absent" | "unfilled" | "ready" | "failed";
             /** Workflow Sha */
             workflow_sha?: string | null;
             /** Workflow Url */
@@ -11120,42 +11063,6 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["WorkflowStatusResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    clone_project_workflow_api_v1_projects__project_id__workflow_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Project UUID */
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["WorkflowCloneRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
                 headers: {
                     [name: string]: unknown;
                 };

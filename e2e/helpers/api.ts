@@ -1,4 +1,4 @@
-/** The few HTTP calls a journey makes outside the browser: account, network seed and workflow clone. */
+/** The few HTTP calls a journey makes outside the browser: account, network seed and workflow fill. */
 import { readFileSync } from "node:fs"
 import path from "node:path"
 
@@ -78,25 +78,27 @@ export async function importFixtureNetwork(
   return entry as NetworkEntry
 }
 
-/** An empty body would clone the default model from GitHub. */
-const WORKFLOW_URL = "http://gitserver/workflow.git"
-
 const WORKFLOW_TIMEOUT_MS = 2 * 60_000
 
-/** Clone the fixture workflow at `main` and wait for its checkout. The Accept header keeps the SPA catch-all from answering with HTML. */
-export async function cloneFixtureWorkflow(
+/**
+ * Fill a project from its template and wait until it is ready. The first file read triggers the
+ * fill, so request `Snakefile` without following the redirect.
+ */
+export async function fillFixtureWorkflow(
   request: APIRequestContext,
   projectId: string,
 ): Promise<void> {
-  const clone = await request.post(`/api/v1/projects/${projectId}/workflow`, {
-    headers: { Accept: "application/json", "Content-Type": "application/json" },
-    data: { workflow: WORKFLOW_URL, ref: "main" },
+  const read = await request.get(`/api/v1/projects/${projectId}/files/Snakefile?as=text`, {
+    headers: { Accept: "application/json" },
+    maxRedirects: 0,
   })
-  expect(clone.ok(), await clone.text()).toBeTruthy()
+  expect(read.status(), await read.text()).toBe(307)
   await expect
     .poll(
       async () => {
-        const res = await request.get(`/api/v1/projects/${projectId}/workflow`)
+        const res = await request.get(`/api/v1/projects/${projectId}/workflow`, {
+          headers: { Accept: "application/json" },
+        })
         return res.ok() ? ((await res.json()).status as string) : "error"
       },
       { timeout: WORKFLOW_TIMEOUT_MS, intervals: [POLL_INTERVAL_MS] },
@@ -104,7 +106,7 @@ export async function cloneFixtureWorkflow(
     .toBe("ready")
 }
 
-/** Upload a file into the project workdir through the (unchanged) upload route. Needs a workflow checkout. */
+/** Upload a file into the project workdir through the upload route. Needs a filled workflow. */
 export async function uploadWorkdirFile(
   request: APIRequestContext,
   projectId: string,
@@ -142,7 +144,6 @@ const JSON_HEADERS = { Accept: "application/json", "Content-Type": "application/
 
 /**
  * Submit a run of the fixture workflow on the app's `local` backend and return its id.
- * The project needs its workflow first (`cloneFixtureWorkflow`).
  */
 export async function submitFixtureRun(
   request: APIRequestContext,

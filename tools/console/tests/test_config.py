@@ -24,7 +24,6 @@ def test_defaults_load_with_empty_env(monkeypatch: pytest.MonkeyPatch) -> None:
     config = ConsoleConfig()
     assert config.app_url == "http://localhost:8000"
     assert config.app_user is None
-    assert config.workflow_url == "https://github.com/PyPSA/pypsa-eur"
     assert config.sim_model == "claude-sonnet-4-5"
     assert config.max_turns == 22
     assert config.max_oracle == 2

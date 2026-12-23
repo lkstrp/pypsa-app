@@ -72,7 +72,7 @@ def test_session_monitors_empty_without_armed_monitors(
     assert _session_row(agent_client, session_id)["monitors"] == []
 
 
-def test_session_monitors_lists_run_and_task_ordered_by_arming_time(
+def test_session_monitors_lists_monitors_ordered_by_arming_time(
     agent_client, db: Session, project, session_id
 ) -> None:
     session = db.get(AgentSession, uuid.UUID(session_id))
@@ -85,22 +85,22 @@ def test_session_monitors_lists_run_and_task_ordered_by_arming_time(
         name="cfg.yaml",
         message="watching the run",
     )
-    clone_monitor = monitors_module.arm_monitor(
+    gone_monitor = monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.CLONE,
+        kind=MonitorKind.RUN,
         subject_id=uuid.uuid4(),
-        name="workflow clone",
-        message="watching the clone",
+        name="gone.yaml",
+        message="watching a run whose row is gone",
     )
 
     monitors = _session_row(agent_client, session_id)["monitors"]
 
-    assert [m["id"] for m in monitors] == [str(run_monitor.id), str(clone_monitor.id)]
+    assert [m["id"] for m in monitors] == [str(run_monitor.id), str(gone_monitor.id)]
     assert monitors[0]["kind"] == "run"
     assert monitors[0]["subject_id"] == str(run.id)
     assert monitors[0]["run_status"] == "RUNNING"
-    assert monitors[1]["kind"] == "clone"
+    assert monitors[1]["kind"] == "run"
     assert monitors[1]["run_status"] is None
 
 

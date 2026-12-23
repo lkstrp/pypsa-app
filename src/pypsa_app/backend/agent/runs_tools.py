@@ -119,10 +119,7 @@ async def get_run_status_impl(
             return body
         server_run_id = body.get("run_id", run_id)
         armed = deps.monitors.armed if deps.monitors is not None else []
-        monitor = next(
-            (m for m in armed if m.kind == "run" and m.subject_id == server_run_id),
-            None,
-        )
+        monitor = next((m for m in armed if m.subject_id == server_run_id), None)
         if monitor is None:
             body["hint"] = f"call monitor({server_run_id}) to be woken when it settles"
         elif server_run_id in deps.run_reads:
@@ -149,7 +146,7 @@ async def run_config(
 ) -> dict[str, Any]:
     """Dispatch a one-off run of a chosen workflow config through the app.
 
-    Pick configfile from the clone's config files: glob config/ and the root
+    Pick configfile from the project's config files: glob config/ and the root
     config YAMLs when exec is available, else use a path the user names.
     backend is a name from the backends listed in the context. Left out, the
     run uses the default. targets are snakemake targets.
@@ -198,12 +195,12 @@ async def monitor(
     subject_id: str,
     timeout: int | None = None,  # noqa: ASYNC109 seconds, wire field, not asyncio
 ) -> dict[str, Any]:
-    """Arm a watch over a run, or this project's workflow clone (pass the project id).
+    """Arm a watch over a run.
 
-    Use it for a run id learned some other way, e.g. one the user names. A run or
-    clone this session dispatched already carries its own monitor, never call this
-    for one of those. timeout is in seconds, left out a clone gets its default
-    deadline and a run none. Ends the turn, the session resumes once the watch fires.
+    Use it for a run id learned some other way, e.g. one the user names. A run this
+    session dispatched already carries its own monitor, never call this for one.
+    timeout is in seconds, left out a run has none. Ends the turn, the session
+    resumes once the watch fires.
     """
     try:
         subject = calls.uuid_arg(subject_id, "subject_id")
@@ -222,10 +219,7 @@ async def monitor(
         return await calls.error_result(ctx.deps, e)
     await ctx.deps.events.put(MonitorsChanged())
     body = armed.model_dump(mode="json")
-    halt_turn(
-        ctx.deps,
-        f"run {body['name']}" if body["kind"] == "run" else f"the {body['name']}",
-    )
+    halt_turn(ctx.deps, f"run {body['name']}")
     return body
 
 

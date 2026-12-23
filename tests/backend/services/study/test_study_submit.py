@@ -683,24 +683,6 @@ async def test_session_submit_lands_on_the_cluster_or_local_backend(
     assert db.get(Run, body.run_id).backend_id == rows[lands_on].id
 
 
-@pytest.mark.parametrize("workflow_error", [None, "clone failed"])
-async def test_a_project_mid_clone_or_with_a_failed_clone_is_workflow_not_ready(
-    db: Session, tmp_path: Path, workflow_error: str | None
-) -> None:
-    """The enqueue records `workflow_url` before any checkout (mid-clone or failed),
-    so it can't gate."""
-    user = db.scalar(select(User).where(User.username == "system"))
-    project = Project(name="p", workflow_url=FIXTURE_URL, workflow_error=workflow_error)
-    db.add(project)
-    db.commit()
-    session = AgentSession(user_id=user.id, project_id=project.id)
-    db.add(session)
-    db.commit()
-
-    with pytest.raises(WorkflowNotReadyError):
-        await _submit(db, project, user, session)
-
-
 # --- the review gate ------------------------------------------------------------
 
 

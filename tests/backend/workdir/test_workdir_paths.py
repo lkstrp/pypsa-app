@@ -218,15 +218,15 @@ def test_create_project_route_leaves_only_the_app_dir(app: FastAPI) -> None:
     assert response.status_code == 201
     project_id = response.json()["id"]
     workdir = settings.projects_path / project_id
-    # The app-owned container exists the moment the row does, no clone needed.
+    # The app-owned container exists the moment the row does, no fill needed.
     assert (workdir / ".pypsa-app" / "project.json").is_file()
-    # But no workflow content yet, the clone still needs an empty-of-repo target.
+    # But no workflow content yet, a fill still needs an empty-of-repo target.
     assert not (workdir / ".git").exists()
 
 
 async def test_cascade_delete_removes_the_workdir(nc_workdir_env) -> None:
     db, _user, project, _source = nc_workdir_env
-    reconcile(project, quiet=True)
+    reconcile(project)
     db.commit()
     workdir = project_dir(project)
 
@@ -259,7 +259,7 @@ async def test_cascade_delete_keeps_a_registered_directory(
     source = Path(project.path) / "results" / "net.nc"
     source.parent.mkdir(parents=True)
     shutil.copy(nc_file, source)
-    reconcile(project, quiet=True)
+    reconcile(project)
     promoted = Path(project.path) / "results" / "net.record"
     db.commit()
     owned = Path(project.path)

@@ -1,16 +1,12 @@
 """Capture the config file a run launched with, as a text snapshot.
 
-Fetched once at creation and never refreshed. Failures return None so a snapshot
+Read once at creation and never refreshed. Failures return None so a snapshot
 can never break the run creation path.
 """
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING
-from urllib.parse import urlparse
-
-import httpx
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError
 from pypsa_app.backend.workdir.paths import app_dir_file, is_study_run_configfile
@@ -19,78 +15,30 @@ from pypsa_app.backend.workdir.tree import resolve_workdir_file
 if TYPE_CHECKING:
     from pypsa_app.backend.models import Project, Run
 
-logger = logging.getLogger(__name__)
 
-_TIMEOUT = 5.0
-_GITHUB_HOSTS = frozenset({"github.com", "www.github.com"})
+def capture_config_snapshot(project: Project, configfile: str | None) -> str | None:
+    """Snapshot the config the run launches with, read from the project's tree.
 
-
-# ponytail: GitHub raw only, shallow-clone fallback if non-GitHub workflows appear
-def fetch_config_snapshot(
-    workflow_url: str, configfile: str | None, ref: str | None
-) -> str | None:
-    """Fetch the run's config file from GitHub raw, or None on any failure.
-
-    Non-GitHub hosts and missing configfiles return None without a request.
+    A missing, undecodable or unreadable file gives None, and so does an app-dir
+    file that is not a study run's folded config. Any failure returns None and
+    never breaks run creation.
     """
     if not configfile:
         return None
-
-    parsed = urlparse(workflow_url)
-    if parsed.hostname not in _GITHUB_HOSTS:
-        return None
-
+    # Only a study run's folded config is snapshotted from the app dir: it also
+    # holds run credentials, which a caller-supplied configfile must never copy out.
     try:
-        owner, repo = parsed.path.strip("/").split("/")[:2]
-    except ValueError:
+        app_file = app_dir_file(project, configfile)
+        if app_file is not None:
+            if not is_study_run_configfile(configfile):
+                return None
+            return app_file.read_text()
+    except (NotFoundError, OSError, UnicodeError):
         return None
-    repo = repo.removesuffix(".git")
-
-    raw_url = (
-        f"https://raw.githubusercontent.com/{owner}/{repo}/{ref or 'HEAD'}/{configfile}"
-    )
     try:
-        response = httpx.get(raw_url, timeout=_TIMEOUT, follow_redirects=True)
-        response.raise_for_status()
-    except httpx.HTTPError:
-        logger.warning("Config snapshot fetch failed for %s", raw_url, exc_info=True)
+        return resolve_workdir_file(project, configfile).read_text()
+    except (NotFoundError, ForbiddenError, OSError, UnicodeError):
         return None
-    return response.text
-
-
-def capture_config_snapshot(
-    project: Project,
-    workflow_url: str,
-    configfile: str | None,
-    ref: str | None,
-) -> str | None:
-    """Snapshot the config the run launches with, preferring the local tree.
-
-    If the configfile already exists in the project's checkout, that is the tree
-    that actually runs, so snapshot it, and an undecodable one snapshots to None.
-    Only a missing file falls back to the remote fetch. Any failure returns None and
-    never breaks run creation.
-    """
-    if configfile:
-        # The GitHub tree never holds app-dir files, so a miss there skips the fetch.
-        # Only a study run's folded config is snapshotted: the app dir also holds
-        # run credentials, which a caller-supplied configfile must never copy out.
-        try:
-            app_file = app_dir_file(project, configfile)
-            if app_file is not None:
-                if not is_study_run_configfile(configfile):
-                    return None
-                return app_file.read_text()
-        except (NotFoundError, OSError, UnicodeError):
-            return None
-        try:
-            local = resolve_workdir_file(project, configfile)
-            return local.read_text()
-        except (NotFoundError, FileNotFoundError):
-            pass
-        except (ForbiddenError, OSError, UnicodeError):
-            return None
-    return fetch_config_snapshot(workflow_url, configfile, ref)
 
 
 def read_config_snapshot(run: Run) -> str:
