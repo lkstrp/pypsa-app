@@ -1,6 +1,6 @@
 # People who brought their own PyPSA network. The harness uploads `network`
 # (relative to the app repo) into the project before the first turn; the
-# session is a plain chat (no tile travels with it).
+# session is a plain chat.
 
 - slug: eur-mini-overview
   tier: capability

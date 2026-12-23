@@ -146,7 +146,6 @@ def outcome_to_record(
         key=outcome.key,
         topic=outcome.topic,
         country=outcome.country,
-        seeded=outcome.seeded,
         assistant_models=(
             models_label(outcome.assistant_models) if outcome.assistant_models else None
         ),
@@ -191,7 +190,6 @@ def record_to_outcome(record: TrialRecord) -> Outcome:
         key=record.key,
         topic=record.topic,
         country=record.country,
-        seeded=record.seeded,
         assistant_models=parse_models_label(record.assistant_models) or None,
         session_id=UUID(record.session_id) if record.session_id else None,
         project_id=UUID(record.project_id) if record.project_id else None,

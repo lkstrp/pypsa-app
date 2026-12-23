@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from typing import TYPE_CHECKING
 
 import pytest
@@ -354,3 +355,44 @@ def test_migration_8_moves_the_request_parameters_tool_lists(
     assert conn.execute(
         "SELECT definitions FROM tool_definitions WHERE hash = ?", (digest,)
     ).fetchall() == [(json.dumps(tools, separators=(",", ":")),)]
+
+
+def test_migration_9_drops_seeded_and_keeps_the_rows_other_values(
+    conn: sqlite3.Connection,
+) -> None:
+    import console.store.migrations as m
+
+    original = m.MIGRATIONS
+    m.MIGRATIONS = [x for x in MIGRATIONS if x[0] <= 8]
+    try:
+        migrate(conn)
+    finally:
+        m.MIGRATIONS = original
+    conn.execute(
+        "INSERT INTO outcomes (trial_id, key, topic, country, seeded, "
+        "assistant_models, report_ids, status, passed, expectations, turns_used, "
+        "bundle_produced, runs, charts, checks, closure, wall_seconds, tokens, "
+        "sim_tokens, judge_tokens, judges, cost_eur) "
+        "VALUES ('t1', 'case', 'wind', 'FR', 1, 'chat=model-a', '[\"r1\"]', "
+        "'stalled', 0, '[]', 7, 1, '[\"run\"]', 3, '{}', '{}', 12.5, '{\"in\": 1}', "
+        "'{\"in\": 2}', '{\"in\": 3}', '[]', 0.25)"
+    )
+    conn.commit()
+    before = _outcome_row(conn)
+    assert before.pop("seeded") == 1
+
+    migrate(conn)
+
+    assert _outcome_row(conn) == before
+    with closing(sqlite3.connect(":memory:")) as fresh:
+        migrate(fresh)
+        table_info = "PRAGMA table_info(outcomes)"
+        assert (
+            conn.execute(table_info).fetchall() == fresh.execute(table_info).fetchall()
+        )
+
+
+def _outcome_row(conn: sqlite3.Connection) -> dict[str, object]:
+    cursor = conn.execute("SELECT * FROM outcomes")
+    [row] = cursor.fetchall()
+    return dict(zip([c[0] for c in cursor.description], row, strict=True))

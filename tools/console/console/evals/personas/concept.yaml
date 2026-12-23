@@ -1,8 +1,7 @@
 # People who want an energy-system idea explained. They open a plain chat;
 # the assistant has to recognise the concept question and load the
-# playground itself (`seeded: true` makes the opener quote the playground
-# tile's sentence instead); `goal` is what the sim steers toward,
-# `must_not` the tools the assistant should not call.
+# playground itself; `goal` is what the sim steers toward, `must_not` the
+# tools the assistant should not call.
 
 - slug: merit-order
   tier: capability

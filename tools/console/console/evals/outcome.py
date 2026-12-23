@@ -147,8 +147,6 @@ class Outcome(BaseModel):
     key: str
     topic: str | None = None
     country: str | None = None
-    # Whether the opener quoted a landing tile's seed sentence.
-    seeded: bool = False
     assistant_models: dict[str, str] | None
     session_id: UUID | None
     project_id: UUID | None

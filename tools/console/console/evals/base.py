@@ -213,7 +213,6 @@ class BaseInterview:
             key=self.persona.key,
             topic=self.persona.topic,
             country=self.persona.country,
-            seeded=self.persona.seeded,
             assistant_models=self._session_models,
             session_id=self._session_id,
             project_id=self._project_id,

@@ -109,7 +109,6 @@ async def test_concept_interview_runs_until_done_without_a_workflow() -> None:
     assert outcome.status == "complete"
     assert outcome.kind == "concept"
     assert outcome.name == "b-concept-merit"
-    assert outcome.seeded is False
     assert outcome.turns_used == 2
     assert outcome.charts == 1
     assert outcome.report_ids == ["11111111-1111-1111-1111-111111111111"]
@@ -137,7 +136,6 @@ async def test_network_interview_uploads_the_file_before_the_first_turn(
     outcome = await interview.run()
 
     assert outcome.status == "complete"
-    assert outcome.seeded is False
     assert len(fake.uploads) == 1
     assert fake.uploads[0][1] == "mini.nc"
     upload_path = next(

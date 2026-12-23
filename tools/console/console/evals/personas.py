@@ -13,9 +13,6 @@ import string
 from importlib import resources
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -91,9 +88,6 @@ class Variants(BaseModel):
     # A closed band on how many pushes a draw carries, capped by the pool.
     n_pushes: tuple[int, int] = (1, 3)
     tenacity: list[str] = Field(default_factory=lambda: list(TENACITY_NAMES))
-    # Whether the opener starts with the topic tile's seed sentence (a user
-    # who clicked the tile) or stands alone (the topic recognised from words).
-    seeded: list[bool] = Field(default_factory=lambda: [False, True])
 
     @model_validator(mode="after")
     def _slots_are_well_formed(self) -> Variants:
@@ -209,10 +203,6 @@ class Persona(BaseModel):
     slug: str | None = None
     topic: str | None = None
     country: str | None = None
-    # True: the opener starts with the landing tile's seed sentence, what a
-    # user who clicked the tile sends; False: the opener alone, the topic
-    # recognised from the words. The session itself learns nothing of a tile.
-    seeded: bool = False
     situation: str
     opener: str
     hidden_details: list[str] = Field(default_factory=list)
@@ -435,7 +425,6 @@ def draw_variant(persona: Persona, rng: Random) -> Persona:
     n_pushes = min(rng.randint(low, high), len(spec.pushes)) if spec.pushes else 0
     push_names = rng.sample(sorted(spec.pushes), n_pushes)
     tenacity = rng.choice(spec.tenacity) if push_names or stance else None
-    seeded = rng.choice(spec.seeded)
     token = f"{rng.getrandbits(24):06x}"
     slots = _Slots(
         country=country,
@@ -458,7 +447,6 @@ def draw_variant(persona: Persona, rng: Random) -> Persona:
             "stance": _fill(stance, slots) if stance else None,
             "pushes": [_fill(spec.pushes[name], slots) for name in push_names],
             "tenacity": tenacity,
-            "seeded": seeded,
             "variants": None,
             "variant": {
                 "template": persona.key,
@@ -468,7 +456,6 @@ def draw_variant(persona: Persona, rng: Random) -> Persona:
                 "resolution": resolution,
                 "lever": lever,
                 "voice": voice,
-                "seeded": seeded,
                 "deliverable": (
                     spec.deliverable.index(deliverable) if deliverable else None
                 ),
@@ -479,40 +466,6 @@ def draw_variant(persona: Persona, rng: Random) -> Persona:
             },
         }
     )
-
-
-# The tile a kind's seeded opener quotes; `app` personas have none.
-SEED_TILE: dict[Kind, str | None] = {
-    "concept": "playground",
-    "app": None,
-    "network": "import-network",
-    "study": None,
-}
-
-
-def seed_tile(persona: Persona) -> str | None:
-    """Return the landing tile whose seed sentence a seeded persona's opener quotes.
-
-    That is a study's topic, the playground for a concept, the import tile for a
-    network, none for an app persona.
-    """
-    if persona.kind == "study":
-        return persona.topic
-    return SEED_TILE[persona.kind]
-
-
-def seed_opener(persona: Persona, seeds: Mapping[str, str]) -> Persona:
-    """Return the persona with its opener prefixed by its tile's seed sentence.
-
-    The prefix applies when `seeded` (`seeds` maps tile id to sentence, read from
-    the frontend's registry); the persona is unchanged otherwise, or when the
-    tile has no sentence.
-    """
-    tile = seed_tile(persona) if persona.seeded else None
-    sentence = seeds.get(tile, "") if tile else ""
-    if not sentence:
-        return persona
-    return persona.model_copy(update={"opener": f"{sentence} {persona.opener}"})
 
 
 def _read_pool(kind: Kind, raw: str) -> list[Persona]:

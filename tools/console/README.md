@@ -59,7 +59,7 @@ All settings are environment variables with the `CONSOLE_` prefix, loaded by `co
 | `CONSOLE_BEHIND_PROXY` | `false` | Must be `true` to bind a non-loopback `CONSOLE_HOST`, as a statement that a proxy guards the address; otherwise `python -m console` refuses to start |
 | `CONSOLE_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Comma-separated proxy addresses uvicorn trusts `X-Forwarded-*` headers from |
 | `CONSOLE_SWEEP_INTERVAL_S` | `3600` | Seconds between sweeps (the first runs at startup) |
-| `CONSOLE_APP_REPO` | the repo root | The pypsa-app checkout the console reads network pins and landing tiles from |
+| `CONSOLE_APP_REPO` | the repo root | The pypsa-app checkout the console reads network pins and persona network files from |
 | `CONSOLE_APP_BOOT_TIMEOUT` | `180` | Seconds a network upload retries while the app's task backend is still starting |
 
 Auth (`app_user`/`app_email`/`app_password`) is all-or-nothing: a partial set raises at load.
@@ -235,20 +235,19 @@ The packaged persona pool is listed by `GET /api/personas`: `kind`, `key`, `topi
 
 One YAML file per kind under `console/evals/personas/`, read in kind order:
 
-| Kind | Who | Setup | Tile | Turn cap |
-|---|---|---|---|---|
-| `concept` | wants an energy-system idea explained | a fresh project | `playground` | 6 |
-| `app` | a new user asking how the app works | a fresh project | none | 6 |
-| `network` | brought a PyPSA network (`network:`, a path under the app repo), wants it read | the file uploaded before the first turn | `import-network` | 10 |
-| `study` | wants a study built and run (the original interview candidates) | the workflow cloned | the topic | `CONSOLE_MAX_TURNS` |
+| Kind | Who | Setup | Turn cap |
+|---|---|---|---|
+| `concept` | wants an energy-system idea explained | a fresh project | 6 |
+| `app` | a new user asking how the app works | a fresh project | 6 |
+| `network` | brought a PyPSA network (`network:`, a path under the app repo), wants it read | the file uploaded before the first turn | 10 |
+| `study` | wants a study built and run (the original interview candidates) | the workflow cloned | `CONSOLE_MAX_TURNS` |
 
 Every persona has a `situation`, an `opener`, `hidden_details` it reveals only when asked and
 a `goal` the sim and the fidelity judge work from; `must_not` lists tools the assistant should not call, as
 `tool:<name>[:<args substring>]` entries the metrics check (`tool:study_scope` flags a
-concept chat that moved into the study); any other entry is read by nothing. `seeded: true`
-makes the opener quote the landing tile's sentence (what a user who clicked the tile sends; a
-study template draws it per variant), `max_turns` sets the cap. A study persona keeps its `topic`,
-`country` and optional `followup`; the others need a `slug`. The sim's instructions come from
+concept chat that moved into the study); any other entry is read by nothing. `max_turns`
+sets the cap. A study persona keeps its `topic`, `country` and optional `followup`; the others
+need a `slug`. The sim's instructions come from
 one template per kind (`console/evals/sim.py`); every kind ends its interview with the single
 word DONE, a study also says CONFIRMED to the plan.
 
@@ -329,7 +328,7 @@ One `console.evals.outcome.Outcome` per interview, stored as one `outcomes` row:
 
 | Field | Meaning |
 |---|---|
-| `name`, `batch`, `kind`, `key`, `topic`, `country`, `tile` | Identity - `key` is the persona's slug (a study's topic when it has none), `tile` the landing tile the session opened from |
+| `name`, `batch`, `kind`, `key`, `topic`, `country` | Identity - `key` is the persona's slug (a study's topic when it has none) |
 | `assistant_models` | The session's resolved model per node (`node_models`), e.g. `{"chat": "model-id"}`; results show and group by the sorted `node=model` label |
 | `session_id`, `project_id`, `report_ids` | The session and project this interview ran in, and the reports its messages linked |
 | `status` | See "Status vocabulary" below |

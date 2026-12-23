@@ -3,9 +3,8 @@
 Concept, app and network personas share this loop - sim reply, assistant
 turn, repeat until the sim says DONE or the kind's turn cap is reached. The
 only kind-specific step is setup: a network persona's file is uploaded into
-the project before the first turn. A seeded persona's opener quotes a
-landing tile's sentence, nothing else distinguishes it. Nothing here clones
-a workflow; these interviews never run anything.
+the project before the first turn. Nothing here clones a workflow; these
+interviews never run anything.
 """
 
 from __future__ import annotations

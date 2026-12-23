@@ -13,8 +13,6 @@ from console.evals.personas import (
     Persona,
     load_personas,
     pick,
-    seed_opener,
-    seed_tile,
 )
 
 
@@ -82,31 +80,6 @@ def test_chat_kinds_need_a_slug_and_get_their_kinds_turn_cap() -> None:
         Persona(kind="network", slug="x", situation="s", opener="o")
     with pytest.raises(ValidationError, match="study persona's field"):
         Persona(kind="app", slug="x", situation="s", opener="o", followup="more")
-
-
-def test_a_seeded_opener_quotes_its_kinds_tile_sentence() -> None:
-    """A seeded persona sends what a user who clicked the tile would: the
-    tile's sentence, then the opener; the session learns nothing of it."""
-    seeds = {
-        "playground": "Explain a concept to me.",
-        "capacity-expansion": "I want to plan the mix.",
-    }
-    plain = Persona(kind="concept", slug="m", situation="s", opener="How?")
-    assert seed_tile(plain) == "playground"
-    assert seed_opener(plain, seeds).opener == "How?"
-
-    seeded = plain.model_copy(update={"seeded": True})
-    assert seed_opener(seeded, seeds).opener == "Explain a concept to me. How?"
-
-    study = _study(seeded=True)
-    assert seed_tile(study) == "capacity-expansion"
-    assert seed_opener(study, seeds).opener.startswith("I want to plan the mix. ")
-
-    app = Persona(kind="app", slug="a", situation="s", opener="o", seeded=True)
-    assert seed_tile(app) is None
-    assert seed_opener(app, seeds).opener == "o"
-    # A tile the registry does not know seeds nothing.
-    assert seed_opener(seeded, {}).opener == "How?"
 
 
 def test_a_tool_rule_in_must_not_is_kept_verbatim() -> None:

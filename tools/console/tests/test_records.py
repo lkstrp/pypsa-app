@@ -52,7 +52,6 @@ def _full_outcome() -> Outcome:
         "key": "case",
         "topic": "wind",
         "country": "FR",
-        "seeded": True,
         "assistant_models": {"chat": "model-a"},
         "session_id": uuid4(),
         "project_id": uuid4(),

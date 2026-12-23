@@ -167,6 +167,9 @@ CREATE TABLE review_weeks (week TEXT PRIMARY KEY);
 INSERT INTO review_weeks (week) SELECT DISTINCT week FROM review_samples;
 """
 
+# Dropped without a backfill, as nothing reads the value.
+_SCHEMA_9 = "ALTER TABLE outcomes DROP COLUMN seeded;"
+
 
 # A step is a SQL script or, for a data backfill, a function of the connection.
 type Migration = tuple[int, str | Callable[[sqlite3.Connection], None]]
@@ -181,6 +184,7 @@ MIGRATIONS: list[Migration] = [
     (7, _SCHEMA_7),
     # Migration 5 again, for stores it reached before it moved the request's copy.
     (8, _move_inline_tool_definitions),
+    (9, _SCHEMA_9),
 ]
 
 

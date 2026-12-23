@@ -603,7 +603,6 @@ def test_run_concept_persona_records_metrics_and_report_charts() -> None:
     outcome = _outcomes("b5")["b5-concept-merit-order"]
     assert outcome.kind == "concept"
     assert outcome.status == "complete"
-    assert outcome.seeded is False
     assert outcome.report_ids == [str(report_id)]
     assert outcome.charts == 1
     assert outcome.metrics is not None

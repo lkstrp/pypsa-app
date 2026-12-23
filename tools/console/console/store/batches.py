@@ -26,7 +26,7 @@ BatchState = Literal["queued", "running", "finished", "failed", "cancelled", "sk
 _ROW_SQL = """
 SELECT i.batch, i.name, i.session_id, i.project_id, i.reused, t.trial_id,
   t.trial_key, t.case_name, t.kind, t.tier, t.trial_index, t.origin_batch,
-  t.recorded_at, t.branch_path, o.key, o.topic, o.country, o.seeded,
+  t.recorded_at, t.branch_path, o.key, o.topic, o.country,
   o.assistant_models, o.report_ids, o.status, o.passed, o.expectations, o.error,
   o.turns_used, o.bundle_produced, o.runs, o.run_dispatched, o.charts, o.checks,
   o.closure, o.post_result_turns, o.wall_seconds, o.tokens, o.sim_tokens,
@@ -138,7 +138,6 @@ class OutcomeRecord(BaseModel):
     key: str
     topic: str | None = None
     country: str | None = None
-    seeded: bool = False
     # The node -> model map as `pins.models_label` text.
     assistant_models: str | None = None
     session_id: str | None = None
@@ -243,7 +242,6 @@ def _to_record(raw: sqlite3.Row) -> TrialRecord:
         key=raw["key"],
         topic=raw["topic"],
         country=raw["country"],
-        seeded=bool(raw["seeded"]),
         assistant_models=raw["assistant_models"],
         report_ids=raw["report_ids"],
         status=raw["status"],
@@ -364,19 +362,18 @@ class BatchStore:
                 ),
             )
             self._conn.execute(
-                "INSERT INTO outcomes (trial_id, key, topic, country, seeded, "
+                "INSERT INTO outcomes (trial_id, key, topic, country, "
                 "assistant_models, report_ids, status, passed, expectations, error, "
                 "turns_used, bundle_produced, runs, run_dispatched, charts, checks, "
                 "closure, post_result_turns, wall_seconds, tokens, sim_tokens, "
                 "assistant_cost, judge_tokens, metrics, judges, cost_parts, cost_eur) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     trial_id,
                     record.key,
                     record.topic,
                     record.country,
-                    int(record.seeded),
                     record.assistant_models,
                     record.report_ids,
                     record.status,

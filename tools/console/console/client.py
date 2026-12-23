@@ -511,8 +511,7 @@ class AppClient:
         """Create a session, returning the app's full `AgentSessionResponse` row.
 
         `name` is omitted from the request body when `None` - the app's
-        schema rejects an explicit null and defaults the name itself. No
-        landing tile travels: a tile only seeds the user's first sentence.
+        schema rejects an explicit null and defaults the name itself.
         """
         body: dict[str, Any] = {
             "model_overrides": model_overrides or {},
