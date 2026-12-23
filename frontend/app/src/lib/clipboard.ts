@@ -14,8 +14,3 @@ export async function copyToClipboard(
     return false
   }
 }
-
-/** True when err is a DOMException from an aborted request. */
-export function isAbortError(err: unknown): boolean {
-  return err instanceof DOMException && err.name === "AbortError"
-}

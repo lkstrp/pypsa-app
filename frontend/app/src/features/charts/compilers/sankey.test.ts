@@ -5,7 +5,6 @@ import { formatQuantity } from "@/lib/chart-style"
 import { compileChart } from "./index"
 import type { ChartRenderResponse } from "@/lib/api/types"
 import { wrapLabel } from "./labels"
-import { sankeyColumns } from "./sankey"
 import { compileOptions, fixture, one, seriesOf, WIDTH } from "@/test/fixtures/charts/test-fixtures"
 
 describe("compileSankey", () => {
@@ -86,8 +85,6 @@ describe("compileSankey", () => {
     const [series] = seriesOf(option)
     if (series.type !== "sankey" || payload.data.kind !== "sankey")
       throw new Error("expected a sankey series")
-    // wind -> AC -> {AC load, battery net charge}: three columns
-    expect(sankeyColumns(payload.data.links)).toBe(3)
     const room = Math.floor((WIDTH - 24 - 12) / 2 - 12 - 6)
     expect(series.label?.width).toBe(room)
     expect(series.label?.overflow).toBe("truncate")

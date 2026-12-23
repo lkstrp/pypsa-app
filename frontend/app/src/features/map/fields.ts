@@ -7,8 +7,8 @@ import type { FieldDef } from "@/workspace"
  * overrides the map's saved clock while it is set.
  */
 export const MAP_TAB_FIELDS = [
-  { name: "cam", default: null, history: "replace", codec: camera },
-  { name: "t", default: "", history: "replace", codec: text },
+  { name: "cam", default: null, codec: camera },
+  { name: "t", default: "", codec: text },
 ] as const satisfies readonly FieldDef[]
 
 /** The map's one selection, store-only: the layer that owns it and its picked keys. */

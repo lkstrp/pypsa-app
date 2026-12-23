@@ -1,6 +1,9 @@
-import { isMapPayload, type MapPayload } from "@/features/charts/input"
-import type { PayloadOf } from "@/features/charts/compilers/types"
+import type { ChartPayload, PayloadOf } from "@/features/charts/compilers/types"
+import type { MapPayload } from "@/lib/geo-core"
 import { fixture } from "@/test/fixtures/charts/test-fixtures"
+
+const isMapPayload = (p: ChartPayload): p is MapPayload =>
+  p.data.kind === "grid" || p.data.kind === "geometry" || p.data.kind === "geo"
 
 /** A named chart fixture, which must be a map payload. */
 export function payloadOf(name: string): MapPayload {

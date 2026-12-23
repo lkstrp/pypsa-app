@@ -8,8 +8,6 @@ import type { FieldName, ScratchSection, TabDescriptor } from "./kinds"
 export interface FieldDef<T = unknown> {
   name: string
   default: T
-  /** `push` changes are history entries, `replace` refine the current one. */
-  history: "push" | "replace"
   codec: FieldCodec<T>
 }
 

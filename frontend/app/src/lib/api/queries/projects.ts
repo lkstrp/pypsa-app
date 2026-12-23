@@ -1,5 +1,5 @@
 /**
- * Projects: their metadata, workdir tree, workflow diffs, and membership.
+ * Projects: their metadata, workflow diffs, and membership.
  */
 import {
   keepPreviousData,
@@ -150,25 +150,6 @@ export const projectFilesQuery = (projectId: string | undefined, path: string, a
 
 /** Poll every 5s while the run is live. */
 export const workdirPollInterval = (live: boolean) => (live ? 5000 : false)
-
-/**
- * One directory of the project workdir, `""` for the root. The tree mounts one
- * query per expanded directory, so a run page mounting with `live` polls exactly
- * the directories on screen, at the same cadence the run itself polls.
- */
-export function useWorkdirDir(
-  projectId: string | undefined,
-  path: string,
-  live = false,
-  opts?: ReadOptions,
-) {
-  const query = projectFilesQuery(projectId, path)
-  return useQuery({
-    ...query,
-    refetchInterval: workdirPollInterval(live),
-    ...gated(query, opts),
-  })
-}
 
 /** Marks a just-created project as holding nothing, so it mounts chat-only without a loading flash. */
 export function seedEmptyProject(qc: QueryClient, id: string) {

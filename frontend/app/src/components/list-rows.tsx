@@ -24,7 +24,6 @@ export function Row({
   menu,
   title,
   role = "button",
-  expanded,
   ariaSelected,
   disabled,
   className,
@@ -56,8 +55,6 @@ export function Row({
   /** Overrides the default "button" role, e.g. "option" inside a listbox. */
   role?: string
   ariaSelected?: boolean
-  /** Sets `aria-expanded`, for a row that discloses content such as a folder. */
-  expanded?: boolean
   /** Greys the row out and drops its click handlers, e.g. an unpickable file. */
   disabled?: boolean
   className?: string
@@ -103,7 +100,6 @@ export function Row({
       // A colour change alone says nothing to a screen reader.
       aria-current={role === "button" && active ? "true" : undefined}
       aria-selected={ariaSelected}
-      aria-expanded={expanded}
       aria-disabled={disabled || undefined}
       className={cn(
         "w-full flex-nowrap gap-1.5 rounded-none border-0 px-5 py-0 text-panel focus-visible:ring-2 focus-visible:ring-inset",
@@ -190,19 +186,5 @@ export function ErrorState({
         </AlertDescription>
       )}
     </Alert>
-  )
-}
-
-export function InfoRow({ label, value }: { label: string; value: string }) {
-  return (
-    <Item
-      size="xs"
-      className="h-6 flex-nowrap items-baseline gap-2 rounded-none border-0 px-5 py-0 text-panel"
-    >
-      <span className="shrink-0 text-muted-foreground">{label}</span>
-      <span className="ml-auto truncate" title={value}>
-        {value}
-      </span>
-    </Item>
   )
 }

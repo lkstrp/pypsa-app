@@ -67,12 +67,6 @@ function sankeyDepths(links: Link[]): Map<string, number> | null {
   return order.length === pending.size ? depth : null
 }
 
-/** The columns a sankey lays its nodes on: one more than the longest path, 0 when not a DAG. */
-export function sankeyColumns(links: Link[]): number {
-  const depth = sankeyDepths(links)
-  return depth ? Math.max(0, ...depth.values()) + 1 : 0
-}
-
 /** Display names, with the nodes that would letter alike given their own raw names back. */
 function distinctNames(named: Map<string, string>): Map<string, string> {
   const count = new Map<string, number>()

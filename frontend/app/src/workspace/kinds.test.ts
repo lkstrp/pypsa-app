@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { NetworkEntry, RunListResponse, RunResponse } from "@/lib/api/types"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { EMPTY_CONTENTS, stubFetch } from "@/test/query-harness"
-import { pushFields, resolveLocation, resolveTab, tabHref, tabKey } from "./codec"
+import { resolveLocation, resolveTab, tabHref, tabKey } from "./codec"
 import { parseStoredProject } from "./layout/persistence"
 import { refKey } from "./layout/model"
 import { refOf } from "./layout/store"
@@ -364,27 +364,6 @@ describe("registry", () => {
 
   it("leaves the run section open without a loaded run", () => {
     expect(KINDS.run.defaultSection(undefined)).toBeUndefined()
-  })
-
-  it("pushes history on the map fields only", () => {
-    expect(pushFields(kindOf(SAMPLES.network.desc))).toEqual([
-      "carrier",
-      "size",
-      "buscolor",
-      "width",
-      "branchcolor",
-      "buscmap",
-      "branchcmap",
-      "flow",
-      "pie",
-      "split",
-      "scale",
-      "hidden",
-      "hiddencarriers",
-      "geometry",
-    ])
-    expect(pushFields(kindOf(SAMPLES.run.desc))).toEqual([])
-    expect(pushFields(kindOf(SAMPLES.report.desc))).toEqual([])
   })
 
   it("serializes a network href with several fields in a fixed order", () => {

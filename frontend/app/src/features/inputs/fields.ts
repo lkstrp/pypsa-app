@@ -3,5 +3,5 @@ import type { FieldDef } from "@/workspace"
 
 /** The inputs tab's one field: the board item in focus. */
 export const INPUTS_FIELDS = [
-  { name: "item", default: "", history: "replace", codec: itemId },
+  { name: "item", default: "", codec: itemId },
 ] as const satisfies readonly FieldDef[]

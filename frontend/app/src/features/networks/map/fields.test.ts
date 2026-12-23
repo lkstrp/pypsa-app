@@ -26,11 +26,11 @@ describe("cameraCodec", () => {
 describe("MAP_FIELDS", () => {
   const field = (name: string) => MAP_FIELDS.find((f) => f.name === name)
 
-  it("replaces history for the camera and pushes it for hidden layers", () => {
-    expect(field("v")).toMatchObject({ history: "replace", default: null })
-    expect(field("hidden")).toMatchObject({ history: "push", default: [] })
-    expect(field("hiddencarriers")).toMatchObject({ history: "push", default: [] })
-    expect(field("geometry")).toMatchObject({ history: "push", default: false })
+  it("starts with no camera, nothing hidden and geometry off", () => {
+    expect(field("v")).toMatchObject({ default: null })
+    expect(field("hidden")).toMatchObject({ default: [] })
+    expect(field("hiddencarriers")).toMatchObject({ default: [] })
+    expect(field("geometry")).toMatchObject({ default: false })
   })
 })
 

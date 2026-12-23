@@ -359,18 +359,6 @@ export interface MapValuesKey {
   window: TimeWindow | null
 }
 
-/** Whether two requests read the same source of the same network, so one's frame can stand in for the other while it loads. */
-function sameSource(a: MapValuesKey, b: MapValuesKey): boolean {
-  return (
-    a.projectId === b.projectId &&
-    a.path === b.path &&
-    a.version === b.version &&
-    a.carrier === b.carrier &&
-    a.target === b.target &&
-    a.source?.ref === b.source?.ref
-  )
-}
-
 export const networkMapSourcesQuery = (
   projectId: string | undefined,
   path: string | undefined,
@@ -434,34 +422,3 @@ export const mapValuesQuery = (
     enabled: !!params.projectId && !!params.path && !!params.source,
     staleTime: Infinity,
   })
-
-/** One source's values for a target at a step and window, bridging a time move but never a source change with `placeholderData`. */
-export function useMapValues(
-  projectId: string | undefined,
-  path: string | undefined,
-  carrier: string | undefined,
-  target: MapTarget,
-  source: Pick<SourceEntry, "ref" | "kind"> | undefined,
-  step: Step | undefined,
-  window: TimeWindow | null,
-  opts?: ReadOptions,
-) {
-  const { ready, version } = useRecordVersion(projectId, path, opts)
-  const params: MapValuesKey = {
-    projectId,
-    path,
-    version,
-    carrier: source?.kind === "statistic" ? carrier || undefined : undefined,
-    target,
-    source: source && { ref: source.ref, kind: source.kind },
-    step,
-    window,
-  }
-  const query = mapValuesQuery(params, target, step, window)
-  return useQuery({
-    ...query,
-    placeholderData: (previousData, previousQuery) =>
-      previousQuery && sameSource(previousQuery.queryKey[5], params) ? previousData : undefined,
-    ...gated(query, opts, ready),
-  })
-}

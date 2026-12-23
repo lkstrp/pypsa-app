@@ -4,22 +4,22 @@ import type { FieldDef } from "@/workspace"
 
 /** The map section's URL-carried state. `hidden` lists branch layer keys (`component:carrier`). */
 export const MAP_FIELDS = [
-  { name: "carrier", default: "", history: "push", codec: text },
-  { name: "size", default: "", history: "push", codec: text },
-  { name: "buscolor", default: "", history: "push", codec: text },
-  { name: "width", default: "", history: "push", codec: text },
-  { name: "branchcolor", default: "", history: "push", codec: text },
-  { name: "buscmap", default: "", history: "push", codec: text },
-  { name: "branchcmap", default: "", history: "push", codec: text },
-  { name: "flow", default: true, history: "push", codec: flag },
-  { name: "pie", default: true, history: "push", codec: flag },
-  { name: "split", default: false, history: "push", codec: flag },
-  { name: "scale", default: "1", history: "push", codec: text },
-  { name: "t", default: "", history: "replace", codec: text },
-  { name: "v", default: null, history: "replace", codec: camera },
-  { name: "hidden", default: [] as string[], history: "push", codec: list() },
-  { name: "hiddencarriers", default: [] as string[], history: "push", codec: list() },
-  { name: "geometry", default: false, history: "push", codec: flag },
+  { name: "carrier", default: "", codec: text },
+  { name: "size", default: "", codec: text },
+  { name: "buscolor", default: "", codec: text },
+  { name: "width", default: "", codec: text },
+  { name: "branchcolor", default: "", codec: text },
+  { name: "buscmap", default: "", codec: text },
+  { name: "branchcmap", default: "", codec: text },
+  { name: "flow", default: true, codec: flag },
+  { name: "pie", default: true, codec: flag },
+  { name: "split", default: false, codec: flag },
+  { name: "scale", default: "1", codec: text },
+  { name: "t", default: "", codec: text },
+  { name: "v", default: null, codec: camera },
+  { name: "hidden", default: [] as string[], codec: list() },
+  { name: "hiddencarriers", default: [] as string[], codec: list() },
+  { name: "geometry", default: false, codec: flag },
 ] as const satisfies readonly FieldDef[]
 
 /** The map section's store-only state: the layer that owns the picked keys, and the keys themselves. */
