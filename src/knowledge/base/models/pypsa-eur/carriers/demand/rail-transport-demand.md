@@ -15,19 +15,19 @@ levers:
   provenance: config/config.default.yaml:energy_totals_year;scripts/build_transport_demand.py:energy_totals_year
 boundary:
 - variant: scale rail demand independently of road
-  rung: L3
+  how: edit
   note: No config key; edit the rail columns of the energy_totals.csv resource (or
     the JRC-IDEES-derived pipeline in build_energy_totals.py).
 - variant: model rail electrification over time (shift diesel rail to electricity)
-  rung: L2
+  how: edit
   note: Small edit in build_transport_demand.py (reduce the 'total rail' - 'electricity
     rail' term) plus a matching addition to the electricity load; no key exists.
 - variant: add an explicit rail load with its own profile
-  rung: L4
+  how: out_of_reach
   note: Pop-weighted rail columns already reach prepare_sector_network via pop_weighted_energy_totals;
     a new load needs code there plus (for a profile) a new rule/input.
 - variant: hydrogen trains
-  rung: L5
+  how: out_of_reach
   note: No carrier/option; bespoke component logic.
 where:
 - change: fold of non-electric rail into land transport

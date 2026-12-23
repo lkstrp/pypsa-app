@@ -21,29 +21,29 @@ levers:
 boundary:
 - variant: Let the model choose how food process heat is supplied (heat pumps, e-boilers,
     biomass, gas, H2)
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous): food,
     beverages and tobacco heat split by the Fleiter et al. 2025 row of data/industry_heat_temperature_shares.csv
     (largely below 200 °C) into bands with heat pumps, electric boilers, biomass and
     gas competing — industry-process-heat-endogenous.'
 - variant: Faster/slower efficiency transformation of the sector
-  rung: L1
+  how: config
   note: industry.sector_ratios_fraction_future per-year values.
 - variant: Change food-sector production trajectory
-  rung: L2
+  how: edit
   note: No config key — build_industrial_production_per_country_tomorrow leaves this
     sector untouched; add a scaling for its column there (small localised edit).
 - variant: Change the exogenous future carrier assumption (e.g. steam to hydrogen
     instead of biomass)
-  rung: L2
+  how: edit
   note: Edit food_beverages_tobacco() in build_industry_sector_ratios.py.
 - variant: Site-based spatial allocation (food factories instead of population)
-  rung: L3
+  how: edit
   note: Needs a facility dataset plus a sector_mapping entry in build_industrial_production_per_node.py
     / build_industrial_energy_demand_per_node_today.py and a matching key column in
     build_industrial_distribution_key.py.
 - variant: Disaggregate into sub-branches (dairy, brewing, ...) with own processes
-  rung: L5
+  how: out_of_reach
   note: Bespoke; JRC-IDEES aggregate is the finest resolution wired in.
 where:
 - change: Production trajectory

@@ -35,37 +35,37 @@ levers:
   provenance: config/config.default.yaml:grouping_years_heat; scripts/add_existing_baseyear.py:add_heating_capacities_installed_before_baseyear
 boundary:
 - variant: GSHP competes for rural heat supply
-  rung: L0
+  how: config
   note: default — rural list holds [air, ground], both offered at every rural heat
     bus
 - variant: offer GSHP in urban decentral (or urban central district heating)
-  rung: L1
+  how: config
   note: append 'ground' to the respective sector.heat_pump_sources list; the COP chain
     resolves temp_soil automatically (urban central then uses the Jensen central approximator
     with soil temperature)
 - variant: change sink/flow temperature
-  rung: L1
+  how: config
   note: sector.heat_pump_sink_T_individual_heating (decentral systems)
 - variant: different soil COP regression
-  rung: L2
+  how: edit
   note: coefficients hardcoded in _approximate_cop_ground_source (scripts/build_cop_profiles/decentral_heating_cop_approximator.py)
 - variant: existing GSHP stock (brownfield)
-  rung: L0
+  how: config
   note: automatic in myopic runs; note build_existing_heating_distribution forces
     ALL existing ground heat pumps into rural systems
 - variant: borehole/ground potential limit per node
-  rung: L2
+  how: edit
   note: no key; set p_nom_max on the GSHP n.add in add_heat (static cap) — the limited_heat_sources
     potential machinery only serves urban central sources and would need rule plumbing
-    (L4) to feed a ground potential CSV
+    (out of reach) to feed a ground potential CSV
 - variant: drilling-cost supply curve / depth-dependent cost
-  rung: L5
+  how: out_of_reach
   note: 'single capital cost per technology; a supply curve needs multiple cost tranches
     (new links) or bespoke code — the deep geothermal heat steps are the nearest template:
     per-cell costs grouped by scripts/lib/geothermal.py:bin_supply_curve and added
     as one component per region and step by scripts/prepare_sector_network.py:add_geothermal_heat_steps'
 - variant: seasonal ground thermal depletion / regeneration
-  rung: L5
+  how: out_of_reach
   note: 'soil temperature is exogenous weather data; feedback of extraction on source
     temperature is not modelled anywhere (closest analogue: ptes temperature machinery
     in build_ptes_operations)'

@@ -87,51 +87,51 @@ levers:
   provenance: config/config.default.yaml:emission_prices; scripts/prepare_sector_network.py:add_co2_tracking
 boundary:
 - variant: run with CO2 pipelines, regional potentials and sequestration
-  rung: L0
+  how: config
   note: 'all default: co2_spatial + co2_network + regional potentials + 250 Mt/a cap
     by 2050'
 - variant: tighten/relax the annual sequestration limit
-  rung: L1
+  how: config
   note: sector.co2_sequestration_potential year-dict (for sweeps, vary it per scenario
     in run.scenarios)
 - variant: no CCS at all
-  rung: L1
+  how: config
   note: set co2_sequestration_potential to 0 for all years — capture techs then only
     feed utilisation; (removing the co2 stored layer itself is not switchable)
 - variant: free (copperplate) CO2 transport
-  rung: L1
+  how: config
   note: 'co2_spatial: false AND co2_network: false — one EU co2 stored bus; do NOT
     leave co2_network true, its pipelines reference per-node bus names'
 - variant: no inter-regional CO2 transport (local balancing only)
-  rung: L1
+  how: config
   note: 'co2_spatial: true, co2_network: false — captured CO2 must be used or sequestered
     at its own node'
 - variant: onshore storage / optimistic potentials
-  rung: L1
+  how: config
   note: 'regional_co2_sequestration_potential.include_onshore: true and/or swap the
     attribute list to neutral/optimistic estimate columns (rebuilds the clustered
     potentials CSV)'
 - variant: allow venting captured CO2
-  rung: L0
+  how: config
   note: 'sector.co2_vent: true'
 - variant: CO2 price instead of / on top of the cap
-  rung: L1
+  how: config
   note: costs.emission_prices.enable + co2 (applied as marginal_cost on the atmosphere
     store in sector runs)
 - variant: per-country or per-site sequestration limits
-  rung: L2
+  how: edit
   note: regional e_nom_max already exists; a country-level ANNUAL cap needs a bespoke
     constraint patterned on add_co2_sequestration_limit (or e_nom_max edits per store)
 - variant: site-specific storage costs (aquifer vs depleted field)
-  rung: L3
+  how: edit
   note: replace the scalar co2_sequestration_cost with per-store capital_cost — needs
     authored cost data per region plus a small edit in add_co2_tracking
 - variant: CO2 shipping / import-export of CO2 outside the pipeline topology
-  rung: L5
+  how: out_of_reach
   note: not modelled; needs new links/components (create_network_topology only follows
     the electricity grid)
 - variant: dedicated storage-site nodes (offshore injection hubs)
-  rung: L4
+  how: out_of_reach
   note: sequestration lives on model nodes; separate injection-site buses need new
     buses/links and potential re-allocation — rule + script changes
 where:

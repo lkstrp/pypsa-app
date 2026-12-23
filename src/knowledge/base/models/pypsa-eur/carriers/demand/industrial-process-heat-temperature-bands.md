@@ -16,17 +16,17 @@ levers:
   provenance: config/config.default.yaml:industry; scripts/prepare_sector_network.py:add_industry
 boundary:
 - variant: faster or slower exogenous fuel switching of process heat
-  rung: L0
+  how: config
   note: industry.sector_ratios_fraction_future per-year values.
 - variant: change which carrier a process is assumed to use in the future (e.g. steam
     to hydrogen instead of biomass)
-  rung: L2
+  how: edit
   note: edit the per-sector functions in build_industry_sector_ratios.py (iron_and_steel,
     chemicals_industry, nonmetalic_mineral_products, pulp_paper_printing, food_beverages_tobacco,
     non_ferrous_metals, ...).
 - variant: introduce temperature bands with competing supply technologies (heat pumps,
     e-boilers, H2, biomass, gas per band)
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous): rule
     build_industry_sector_ratios_endogenous splits the covered sectors'' fuel use
     by the shares of data/industry_heat_temperature_shares.csv (mostly Fleiter et
@@ -35,16 +35,16 @@ boundary:
     boiler, hydrogen firing; CC twins); today''s intensities, steel excluded, sector.industry_heat.exclude_sectors
     leaves sectors out (default pulp) — see industry-process-heat-endogenous'
 - variant: band-endogenise steel process heat
-  rung: L5
+  how: out_of_reach
   note: the bands exclude steel by design, and with sector.endogenous_sectors the
     primary steel heat is inside the route links (BOF coal, DRI reduction agent, EAF
     electricity; [[steel-routes-endogenous]]), so splitting it into bands as well
     would double count; band heat for the exogenous secondary EAF route is bespoke.
 - variant: country-specific temperature splits from national data
-  rung: L3
+  how: edit
   note: the bands exist with EU-wide shares (no country dimension); national splits
     need a country column in data/industry_heat_temperature_shares.csv and its use
-    in build_industry_sector_ratios_endogenous.py (L2 code, L3 data).
+    in build_industry_sector_ratios_endogenous.py (code edit, data edit).
 where:
 - change: per-carrier industry loads
   anchor: add_industry in prepare_sector_network.py

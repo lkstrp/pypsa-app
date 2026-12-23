@@ -43,36 +43,36 @@ levers:
   provenance: config/config.default.yaml:hbi_relocation; scripts/prepare_sector_network.py:hbi_relocation
 boundary:
 - variant: faster/slower H2-DRI rollout
-  rung: L1
+  how: config
   note: reshape the industry.DRI_fraction ramp (with St_primary_fraction controlling
     how much primary steel survives)
 - variant: different DRI hydrogen or electricity intensity
-  rung: L1
+  how: config
   note: industry.H2_DRI / industry.elec_DRI
 - variant: green-only DRI hydrogen (exclude SMR)
-  rung: L1
+  how: config
   note: 'acts on the H2 supply side, not on steel: sector.SMR / sector.SMR_cc false
     removes fossil hydrogen options network-wide'
 - variant: natural-gas DRI as bridge technology
-  rung: L0
+  how: config
   note: with steel in sector.endogenous_sectors the '<node> gas DRI reduction' link
     feeds the same DRI furnace from the gas bus (CO2 vented or captured); on the exogenous
     path there is still no NG-DRI column
 - variant: country-specific DRI shares
-  rung: L2
+  how: edit
   note: DRI_fraction is one EU-wide scalar per horizon, applied via EU-total scaling
     in build_industrial_production_per_country_tomorrow
 - variant: site DRI at green-field hydrogen hubs instead of legacy steel sites
-  rung: L1
+  how: config
   note: 'sector.hbi_relocation: true together with the routes switch (one EU hbi bus,
     the DRI goes where hydrogen is cheapest, hbi moves free of cost); on the exogenous
-    path edit the ''DRI + EAF'' branch of build_nodal_distribution_key (L2)'
+    path edit the ''DRI + EAF'' branch of build_nodal_distribution_key (code edit)'
 - variant: endogenous blast-furnace vs H2-DRI choice
-  rung: L0
+  how: config
   note: with steel in sector.endogenous_sectors (see [[steel-routes-endogenous]] and
     the method [[industry-routes-endogenous]])
 - variant: DRI plant with H2 storage flexibility on-site
-  rung: L5
+  how: out_of_reach
   note: the steel load is flat and there is no hbi or steel store; nodal H2 stores
     already buffer supply, but explicit DRI flexibility needs a bespoke Link+Store
     demand model

@@ -31,7 +31,7 @@ levers:
     dsm
 - key: solving.options.rolling_horizon
   effect: true dispatches with limited foresight in windows of solving.options.horizon
-    snapshots (default 365) and overlap (default 0) — the L1 approximation of imperfect
+    snapshots (default 365) and overlap (default 0) — the config approximation of imperfect
     aggregator foresight.
   default: 'false'
   provenance: config/config.default.yaml:rolling_horizon; scripts/solve_network.py:optimize_with_rolling_horizon
@@ -50,34 +50,34 @@ levers:
   provenance: config/config.default.yaml:adjustments; scripts/prepare_network.py:modify_attribute
 boundary:
 - variant: represent a fully effective VPP (coordinated DER dispatch)
-  rung: L0
+  how: config
   note: already the default — the central LP co-optimises every enabled flexible asset
 - variant: vary EV participation rate of the pool
-  rung: L1
+  how: config
   note: sector.bev_dsm_availability (energy AND V2G power scale with it)
 - variant: participation share for home batteries / rooftop PV
-  rung: L1
+  how: config
   note: no dedicated share key, but adjustments.sector factor on Store 'home battery'
     e_nom_max / Generator 'solar rooftop' p_nom_max does it from config; a proper
-    share parameter inside insert_electricity_distribution_grid is L2
+    share parameter inside insert_electricity_distribution_grid is a code edit
 - variant: uncoordinated counterfactual (no VPP)
-  rung: L1
+  how: config
   note: switch flexibility off (sector.bev_dsm/v2g false, residential_heat.dsm false)
     and zero home batteries via adjustments.sector; the system-cost delta against
     the default is the coordination value
 - variant: limited-foresight operation of the pool
-  rung: L1
+  how: config
   note: 'solving.options.rolling_horizon: true with horizon/overlap — eur has this
     natively (optimize_with_rolling_horizon); note capacities must be fixed for a
     pure dispatch run'
 - variant: aggregator constraints (portfolio bid caps, joint ramp limits, regional
     pooling)
-  rung: L5
+  how: out_of_reach
   note: bespoke constraints on grouped variables — but the delivery vehicle is the
     shipped custom_extra_functionality module (a data-path Python file), so no repo
     code edit; only a new file plus the config path
 - variant: explicit market agent / bidding behaviour
-  rung: L5
+  how: out_of_reach
   note: the model is a social planner; agent-based or bilevel constructs are outside
     the LP formulation entirely
 where:
@@ -112,7 +112,7 @@ data_dependencies:
 
 ## Approach
 
-The EFFECT a VPP delivers — coordinated, system-optimal dispatch of all distributed assets — is the model's default behaviour, so "VPP" as a business construct has no separate model meaning: rule solve_network builds ONE linear program in which every flexible component is co-optimised against total system cost, i.e. the whole system already behaves like a perfectly coordinated aggregator (grounded absence: no "aggregator" or "VPP" concept exists in scripts or config). The distributed pool itself is rich in sector runs: home batteries and "solar rooftop" on low-voltage buses (insert_electricity_distribution_grid — see behind-the-meter-der carrier card), EV batteries with smart charging and V2G (add_EVs, with sector.bev_dsm_availability = 0.5 as the one native participation-rate knob), residential heat DSM stores (sector.residential_heat.dsm), thermal storage, and the synthetic-fuel links with their sector.min_part_load_* duty floors (industrial process heat itself is a flat inflexible load). Two eur-specific pieces of machinery matter for VPP studies: (1) limited-foresight OPERATION is L1 — solving.options.rolling_horizon: true dispatches the network via optimize_with_rolling_horizon with solving.options.horizon/overlap windows, giving a myopic-operation counterfactual without any code; (2) bespoke aggregator constraints have a shipped user hook — solving.options.custom_extra_functionality points to data/custom_extra_functionality.py, which extra_functionality imports and calls at solve time, so portfolio-level constraints need no repo edit.
+The EFFECT a VPP delivers — coordinated, system-optimal dispatch of all distributed assets — is the model's default behaviour, so "VPP" as a business construct has no separate model meaning: rule solve_network builds ONE linear program in which every flexible component is co-optimised against total system cost, i.e. the whole system already behaves like a perfectly coordinated aggregator (grounded absence: no "aggregator" or "VPP" concept exists in scripts or config). The distributed pool itself is rich in sector runs: home batteries and "solar rooftop" on low-voltage buses (insert_electricity_distribution_grid — see behind-the-meter-der carrier card), EV batteries with smart charging and V2G (add_EVs, with sector.bev_dsm_availability = 0.5 as the one native participation-rate knob), residential heat DSM stores (sector.residential_heat.dsm), thermal storage, and the synthetic-fuel links with their sector.min_part_load_* duty floors (industrial process heat itself is a flat inflexible load). Two eur-specific pieces of machinery matter for VPP studies: (1) limited-foresight OPERATION is config — solving.options.rolling_horizon: true dispatches the network via optimize_with_rolling_horizon with solving.options.horizon/overlap windows, giving a myopic-operation counterfactual without any code; (2) bespoke aggregator constraints have a shipped user hook — solving.options.custom_extra_functionality points to data/custom_extra_functionality.py, which extra_functionality imports and calls at solve time, so portfolio-level constraints need no repo edit.
 
 ## Mechanism
 

@@ -25,22 +25,22 @@ levers:
   provenance: config/config.default.yaml:energy_totals_year; rules/build_sector.smk:energy_totals_year
 boundary:
 - variant: Scale services space heat per horizon
-  rung: L0
+  how: config
   note: Shared reduce_space_heat_exogenously_factor dict (services-only factor is
-    L2 — split the sectors loop).
+    code edit — split the sectors loop).
 - variant: Services-only reduction factor
-  rung: L2
+  how: edit
   note: The loop in prepare_sector_network applies one dE to both sectors; key it
     by sector.
 - variant: Different services profile
-  rung: L3
+  how: edit
   note: Edit services columns of data/heat_load_profile_BDEW.csv.
 - variant: Floor-area or employment-based spatial allocation
-  rung: L3
+  how: edit
   note: build_population_weighted_energy_totals distributes by population; an alternative
-    key needs a new data layer plus a small change there (L2 code + L3 data).
+    key needs a new data layer plus a small change there (code edit + data edit).
 - variant: Services sub-sector detail
-  rung: L5
+  how: out_of_reach
   note: JRC Tertiary sheets carry more detail than is extracted, but network-side
     sub-loads and carriers do not exist.
 where:

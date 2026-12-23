@@ -42,62 +42,62 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:prepare_costs
 boundary:
 - variant: kiln fuel choice (biomass, waste, gas)
-  rung: L0
+  how: config
   note: cement in sector.endogenous_sectors, the method industry-routes-endogenous;
     the fuels compete on price, the CO2 constraint and the biomass limit
 - variant: carbon capture on cement kilns
-  rung: L0
+  how: config
   note: the cement CC link is built with the switch while industry.process_emissions_cc
     is true (the default)
 - variant: endogenise cement only (keep steel exogenous)
-  rung: L1
+  how: config
   note: 'sector.endogenous_sectors: [cement]'
 - variant: different calcination factor
-  rung: L2
+  how: edit
   note: 'no knob: the kiln takes the process emission ratio of the Cement sector per
     country; scale it in cement_kiln_parameters (scripts/prepare_sector_network.py)'
 - variant: kiln, finishing or capture capex, lifetime or fixed O&M
-  rung: L1
+  how: config
   note: 'costs.overwrites {investment|lifetime|FOM|VOM: {cement dry clinker|cement
     finishing|cement carbon capture retrofit: value}}; the kiln capex combines dry
     clinker and finishing per t cement'
 - variant: lower clinker ratio (blended cements)
-  rung: L2
+  how: edit
   note: a 'cement finishing,clinker-input' row in data/custom_costs.csv only lowers
     the kiln capex; lowering energy and process CO2 per t cement needs a scaling in
     cement_kiln_parameters (scripts/prepare_sector_network.py)
 - variant: different capture rate
-  rung: L3
+  how: edit
   note: row 'cement carbon capture retrofit,capture_rate' in data/custom_costs.csv
 - variant: different kiln heat intensity
-  rung: L2
+  how: edit
   note: the heat per t cement is the country's Cement fuel ratio of the exogenous
     case; change it in cement_kiln_parameters
 - variant: forbid a kiln fuel (e.g. no gas)
-  rung: L2
+  how: edit
   note: the three cement heat links are pass-throughs with no flag; drop the n.add
     call in the cement block of add_industry
 - variant: hydrogen or electricity firing the existing kiln heat bus
-  rung: L2
+  how: edit
   note: a further pass-through link onto '<node> cement heat' in the cement block
     of add_industry, like cement heat gas; the kiln capex stays the dry-clinker row
 - variant: clinker or cement transport between regions, or clinker imports
-  rung: L2
+  how: edit
   note: links between the cement buses in the cement block of add_industry; a clinker
     bus needs the kiln split into kiln and grinding links first; transport cost rows
-    via data/custom_costs.csv (L3)
+    via data/custom_costs.csv (data edit)
 - variant: existing grinding-only sites as separate grinding capacity
-  rung: L2
+  how: edit
   note: prepare_gem_database in build_industry_plants keeps integrated plants only
     (Plant type); grinding sites would need a separate grinding link in add_industry
     and add_existing_industry
 - variant: electric or hydrogen kiln as its own technology (electric calciner, plasma
     kiln)
-  rung: L5
+  how: out_of_reach
   note: a distinct process with its own capex, heat profile and calcination CO2 stream;
     no cost data or structure exists
 - variant: clinker substitution technologies (calcined clay, LC3, slag)
-  rung: L5
+  how: out_of_reach
   note: needs a clinker bus, supplementary-material buses, potentials and process
     chains
 where:

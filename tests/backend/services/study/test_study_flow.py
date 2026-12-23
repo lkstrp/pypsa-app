@@ -55,7 +55,7 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.models import Project
 
-SPECS_CITATION = {"book": "specs", "card": "extraction", "rung": "L0"}
+SPECS_CITATION = {"book": "specs", "card": "extraction"}
 
 _PIXI_SHIM = """#!/bin/bash
 if [ "$2" = "python" ]; then
@@ -202,7 +202,7 @@ def test_the_gate_holds_its_refusals_at_the_service_seam(
 
     # A profiled project with the fixture knowledge misses a citation.
     project, study, _ = _gated(db, tmp_path / "a", ALPHA_URL, GOOD_SPECS)
-    cited = {"book": "generation_conversion", "card": "nope", "rung": "L1"}
+    cited = {"book": "generation_conversion", "card": "nope"}
     study.bundle = bundle_doc(justified_by=cited)
     db.commit()
     missing = gate(db, study, project).verdict

@@ -23,21 +23,21 @@ levers:
 boundary:
 - variant: Endogenise process-heat supply of the OIS aggregate (incl. mining & construction
     share)
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous): the
     OIS aggregate''s heat is split by the ''Other industrial sectors'' row of data/industry_heat_temperature_shares.csv
     (10/65/25% in <100 / 100-200 / 200-500 °C) into bands with competing supply links
     — industry-process-heat-endogenous.'
 - variant: Tune transformation speed
-  rung: L1
+  how: config
   note: industry.sector_ratios_fraction_future.
 - variant: Scale the OIS aggregate (rough proxy for mining/construction growth)
-  rung: L2
+  how: edit
   note: No config key — add a scaling for the 'Other industrial sectors' column in
     build_industrial_production_per_country_tomorrow.py; mining cannot be scaled separately
     from construction and non-specified.
 - variant: Keep mining & quarrying and construction as separate subsectors
-  rung: L4
+  how: out_of_reach
   note: 'The fold happens in build_industrial_energy_demand_per_country_today (sel
     = Mining and quarrying + Construction + Non-specified summed into Other industrial
     sectors and dropped); undoing it means carrying the new subsector names through
@@ -46,9 +46,9 @@ boundary:
 
     '
 - variant: Mine-site spatial allocation or commodity-linked mining demand
-  rung: L5
+  how: out_of_reach
   note: Absent at any granularity; needs new data plus new subsector plumbing (see
-    L4 entry) — no anchor exists today.
+    out-of-reach entry) — no anchor exists today.
 where:
 - change: The mining/construction fold into OIS
   anchor: industrial_energy_demand_per_country in build_industrial_energy_demand_per_country_today.py

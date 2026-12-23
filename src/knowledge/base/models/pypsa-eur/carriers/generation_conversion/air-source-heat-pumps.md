@@ -63,38 +63,47 @@ levers:
   default: '{} (empty)'
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
+- variant: heat pumps in a power-only run such as nwe-power-50
+  how: out_of_reach
+  note: 'not runnable as a change to a power-only run. Heating needs sector mode with
+    heating on, which adds three to five heat buses per node, the existing fossil boilers
+    and a reduced electricity load (existing electric heating moves to the heat side):
+    a different system, not power plus heat pumps. Do not switch sector mode on for
+    this.'
+  nearest: 'demand growth on the electricity-load card sized from the heat pumps'' expected
+    electricity use: load.scaling_factor for every country, or the one-country edit'
 - variant: heat pumps compete for all building and district heat
-  rung: L0
+  how: config
   note: default — 'air' in every heat_pump_sources list, extendable at all heat nodes
 - variant: no air-source heat pumps (or none in one system type)
-  rung: L1
+  how: config
   note: remove 'air' from the relevant sector.heat_pump_sources list(s)
 - variant: lower/higher flow temperature (radiators vs underfloor)
-  rung: L1
+  how: config
   note: sector.heat_pump_sink_T_individual_heating (decentral); urban central via
     sector.district_heating.supply_temperature_approximation (district-heating carrier
     card)
 - variant: static instead of weather-dependent COP
-  rung: L0
+  how: config
   note: 'sector.time_dep_hp_cop: false'
 - variant: different empirical COP curve for household heat pumps
-  rung: L2
+  how: edit
   note: Staffell coefficients are hardcoded in _approximate_cop_air_source (scripts/build_cop_profiles/decentral_heating_cop_approximator.py)
 - variant: cap or force heat pump adoption per country/horizon
-  rung: L5
+  how: out_of_reach
   note: no config hook for heat-link capacity limits; either set p_nom_max/p_nom_min
-    on the n.add call in add_heat (L2, static) or write a custom constraint in solve_network.py
+    on the n.add call in add_heat (code edit, static) or write a custom constraint in solve_network.py
     extra_functionality
 - variant: existing heat pump stock with vintages
-  rung: L0
+  how: config
   note: automatic in myopic/perfect foresight (add_existing_baseyear inside compose_network);
     overnight runs are greenfield
 - variant: hybrid heat pump + boiler unit
-  rung: L5
+  how: out_of_reach
   note: not modelled; heat pumps and gas boilers exist as independent links on the
     same heat bus — a coupled unit needs a new component plus a linking constraint
 - variant: reversible heat pump providing space cooling
-  rung: L5
+  how: out_of_reach
   note: no cooling demand carrier exists in the heat systems (see demand book space-cooling-demand)
 where:
 - change: heat pump link creation (all systems, all sources)

@@ -27,24 +27,24 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: electric boilers in district/building heating
-  rung: L0
+  how: config
   note: 'default (sector.resistive_heaters: true)'
 - variant: change electric boiler cost/efficiency
-  rung: L1
-  note: costs.overwrites, or data/custom_costs.csv rows (L3)
+  how: config
+  note: costs.overwrites, or data/custom_costs.csv rows (data edit)
 - variant: exogenously electrified industrial steam
-  rung: L1
+  how: config
   note: raise industry.sector_ratios_fraction_future — shifts the fixed industry loads
     from gas/biomass towards 'industry electricity' following the JRC-IDEES future
     ratios; no boiler asset, no dispatch
 - variant: industrial electric steam boiler competing for process steam
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous): ''<node>
     heat100-200 industry electric boiler'' (cost row ''electric boiler steam'', low-voltage
     bus with the distribution grid) competes with the industrial heat pump, gas and
     biomass steam boilers for the 100-200 °C band — industry-process-heat-endogenous'
 - variant: hybrid gas-electric boiler switching on price
-  rung: L0
+  how: config
   note: with sector.industry_heat.enable the gas and electric boilers share the band
     bus and dispatch splits by marginal cost, within the minimum part load each newly
     built plant carries (sector.industry_heat.min_part_load)

@@ -5,7 +5,7 @@ levers:
   default: "1.0"
 boundary:
 - variant: scale the load
-  rung: L1
+  how: config
 demand_dimensions:
   sectors: [electricity]
 ---

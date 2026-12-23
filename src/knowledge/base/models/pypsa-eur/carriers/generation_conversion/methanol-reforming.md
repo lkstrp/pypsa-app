@@ -25,29 +25,29 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: enable methanol-to-hydrogen (with or without CC)
-  rung: L0
+  how: config
   note: flip sector.methanol.methanol_reforming and/or methanol_reforming_cc — both
     variants can coexist and the optimizer picks
 - variant: methanol as an import vector for hydrogen
-  rung: L1
+  how: config
   note: combine with green energy imports of methanol (sector.imports, see green-energy-imports
     carrier card) or with any domestic methanol supply (methanolisation, biomass-to-methanol,
     e-biomethanol, the biogas routes, grey/blue methanol) — no extra code
 - variant: change reformer cost, conversion ratio or capture rate
-  rung: L1
+  how: config
   note: costs.overwrites or data/custom_costs.csv row; capture rate is the shared
     'cement capture' capture_rate (changing it also affects CCGT methanol CC, SMR
     CC and industry capture)
 - variant: reforming-specific capture rate (decoupled from cement capture)
-  rung: L2
+  how: edit
   note: swap the cost row referenced in add_methanol_reforming_cc, or add a custom
     row and point the function at it
 - variant: add electricity/heat demand of the process
-  rung: L2
+  how: edit
   note: extend the Link with additional buses/efficiencies in add_methanol_reforming
     / add_methanol_reforming_cc — the in-code TODO gives literature values
 - variant: restrict reformers to port/import nodes
-  rung: L2
+  how: edit
   note: the functions build at all spatial.h2.locations; subset the index there
 where:
 - change: the reforming links (both variants), their efficiency and CO2 split

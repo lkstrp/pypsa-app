@@ -1,9 +1,9 @@
 ---
 id: offshore-wind
-title: Offshore wind (fixed-bottom)
-summary: 'Fixed-bottom wind generation in maritime zones, split into near-shore (AC-connected)
-  and far-shore (DC-connected) carriers with depth-, shore- distance- and shipping-lane-limited
-  potentials and endogenous grid-connection cost adders.
+title: Offshore wind (fixed-bottom and floating)
+summary: 'Wind generation at sea: fixed-bottom near-shore (AC-connected) and far-shore
+  (DC-connected) carriers and a floating carrier for deep water, with depth-, shore-distance-
+  and shipping-lane-limited potentials and grid-connection cost adders.
 
   '
 when_to_use:
@@ -18,6 +18,7 @@ when_to_use:
 - 'pypsa-eur carrier names: offwind-ac, offwind-dc, offshore wind (AC), offshore wind
   (DC)'
 - country has a coastline, model sea wind
+- floating offshore wind / deep-water wind (offwind-float)
 - 'known in pypsa-eur as: offwind, offshore wind, offwind-ac, offshore wind (AC),
   offshore wind ac, offwind-dc, offshore wind (DC), offshore wind dc'
 ---

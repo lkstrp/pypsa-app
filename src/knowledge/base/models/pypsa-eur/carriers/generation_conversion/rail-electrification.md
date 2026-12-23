@@ -22,30 +22,30 @@ levers:
   provenance: config/config.default.yaml:energy_totals_year; rules/build_sector.smk:energy_totals_year
 boundary:
 - variant: status-quo rail electrification level
-  rung: L0
+  how: config
   note: automatic — the 2023 statistical split flows through energy totals and the
     measured load
 - variant: decarbonise remaining diesel rail along with road transport
-  rung: L1
+  how: config
   note: already happens via land_transport_electric_share (or fuel_cell share for
     H2) since diesel rail is inside the aggregate — crude but energy-consistent
 - variant: explicit electric-rail load with a target electrification share
-  rung: L2
+  how: edit
   note: no key exists; smallest edit is in build_transport_demand — carve 'total rail'
     - 'electricity rail' out of the aggregate and emit a separate flat/profiled series,
     then add a plain AC Load in add_land_transport with a share parameter (new config
     key threaded through options)
 - variant: rail-specific demand profile (timetable shape instead of road traffic shape)
-  rung: L3
+  how: edit
   note: the folded rail energy inherits the BASt road weekly profile; a rail profile
-    needs external timetable/traction data feeding the L2 split
+    needs external timetable/traction data feeding the code edit split
 - variant: passenger vs freight rail with separate electrification pace
-  rung: L3
+  how: edit
   note: energy_totals.csv already carries 'total rail passenger'/'total rail freight'
     and their electricity counterparts (unused) — the split data exists, the demand
     plumbing does not
 - variant: hydrogen or battery trains, catenary investment on specific lines
-  rung: L5
+  how: out_of_reach
   note: no rail infrastructure representation at all; bespoke components and network
     data
 where:

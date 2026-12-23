@@ -16,11 +16,11 @@ levers:
   provenance: config/config.default.yaml:sector_ratios_fraction_future; scripts/build_industry_sector_ratios_intermediate.py:sector_ratios_fraction_future
 boundary:
 - variant: scale cooling intensity of a sector
-  rung: L2
+  how: edit
   note: edit the cooling end-use terms in the relevant sector function of build_industry_sector_ratios
     (the JRC-IDEES rows are already isolated there).
 - variant: carry cooling as its own carrier row through the pipeline
-  rung: L3
+  how: edit
   note: 'Add a ''cooling'' entry to the carrier index in build_industry_sector_ratios
     and stop summing the cooling end-uses into elec — the data (JRC-IDEES end-use
     rows) already exists in the inputs, so this is mostly re-plumbing plus a new column
@@ -28,12 +28,12 @@ boundary:
 
     '
 - variant: distinct 'industry cooling' load in the network
-  rung: L4
+  how: out_of_reach
   note: new column must survive build_industrial_energy_demand_per_node (incl. the
     endogenous block copy-over) and get a Load in add_industry.
 - variant: endogenous chiller choice (electric vs absorption from waste heat) or flexible
     cold storage
-  rung: L5
+  how: out_of_reach
   note: needs cold buses + supply links (the add_heat pattern in prepare_sector_network
     is the nearest template); nothing to copy exists.
 where:

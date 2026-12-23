@@ -29,24 +29,24 @@ levers:
   provenance: config/config.default.yaml:extendable_carriers; scripts/add_electricity.py:attach_stores
 boundary:
 - variant: keep reserves/headroom online as renewables grow
-  rung: L0
+  how: config
   note: 'electricity.operational_reserve.activate: true — a static headroom proxy,
     no dynamics'
 - variant: capacity reserve margin from synchronous plant
-  rung: L1
+  how: config
   note: 'solving.constraints.SAFE: true plus adding electricity.SAFE_reservemargin
     (e.g. 0.1) to the config — conventional-only by construction'
 - variant: cost premium for grid-forming-capable inverters
-  rung: L3
+  how: edit
   note: adjust the 'battery inverter' (or related) cost row via costs.overwrites or
     data/custom_costs.csv; changes economics only, no behavioural difference
 - variant: minimum grid-forming/synchronous capacity share per snapshot
-  rung: L5
+  how: out_of_reach
   note: bespoke constraint via solving.options.custom_extra_functionality (preferred,
     config-wired) or directly in extra_functionality in solve_network.py; needs a
     user-defined carrier labelling and requirement level
 - variant: actual inverter dynamics / EMT or RMS stability studies
-  rung: L5
+  how: out_of_reach
   note: outside the model family — requires an external stability tool fed by the
     LP dispatch
 where:
@@ -67,7 +67,7 @@ data_dependencies:
   availability: exists by default (technology-data); grid-forming-specific rows absent
     — must be added
 - input: system-strength requirement parameters (minimum share per region/snapshot)
-  required_for: custom L5 constraint
+  required_for: custom out-of-reach constraint
   availability: absent — user-provided assumption
 ---
 

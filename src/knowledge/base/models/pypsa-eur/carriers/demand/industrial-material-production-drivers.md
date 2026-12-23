@@ -34,21 +34,21 @@ levers:
   provenance: config/config.default.yaml:hotmaps_locate_missing; scripts/build_industrial_distribution_key.py:hotmaps_locate_missing
 boundary:
 - variant: route/recycling scenario (more EAF, more plastics recycling)
-  rung: L1
+  how: config
   note: the per-year fraction dicts.
 - variant: scale a sector's production for a scenario
-  rung: L3
+  how: edit
   note: no per-sector production scaler in config (only HVC_demand_factor at the load);
     edit the produced industrial_production_per_country csv or override it.
 - variant: material efficiency (fewer tonnes per service)
-  rung: L3
+  how: edit
   note: same as above — production csv is the entry point.
 - variant: new production route for an existing sector
-  rung: L4
+  how: out_of_reach
   note: new column through _tomorrow + a ratios column in build_industry_sector_ratios
     + distribution-key sector mapping.
 - variant: endogenous production siting / trade
-  rung: L5
+  how: out_of_reach
   note: requires production capacity components and material flows — none exist.
 where:
 - change: today's tonnage baseline

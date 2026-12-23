@@ -327,8 +327,8 @@ def test_carrier_parses_levers_and_ladder():
     assert carrier.part_of is None
     assert section.levers[0].key == "renewable.onwind.capacity_per_sqkm"
     assert section.levers[0].default == "3"
-    assert [(b.rung, b.variant) for b in section.boundary] == [
-        ("L1", "raise/lower onshore wind land-use intensity")
+    assert [(b.how, b.variant) for b in section.boundary] == [
+        ("config", "raise/lower onshore wind land-use intensity")
     ]
 
 
@@ -773,32 +773,36 @@ def test_a_pointer_with_a_body_raises(tree: Path):
 @pytest.mark.parametrize(
     "entry",
     [
-        {"variant": "v", "rung": "L1", "config": {"a.b": 1, "a.c.<year>": "<share>"}},
-        {"variant": "v", "rung": "L2", "edit": {"file": "scripts/x.py", "place": "f"}},
-        {"variant": "v", "rung": "L3", "edit": {"file": "data/x.csv"}},
         {
             "variant": "v",
-            "rung": "L2",
+            "how": "config",
+            "config": {"a.b": 1, "a.c.<year>": "<share>"},
+        },
+        {"variant": "v", "how": "edit", "edit": {"file": "scripts/x.py", "place": "f"}},
+        {"variant": "v", "how": "edit", "edit": {"file": "data/x.csv"}},
+        {
+            "variant": "v",
+            "how": "edit",
             "edit": [{"file": "scripts/x.py", "place": "f"}, {"file": "data/x.csv"}],
             "config": {"a.b": True},
         },
-        {"variant": "v", "rung": "L5", "nearest": "the share entry"},
+        {"variant": "v", "how": "out_of_reach", "nearest": "the share entry"},
     ],
 )
-def test_a_ladder_entry_carries_the_content_its_rung_allows(entry: dict):
-    rung = knowledge.cards.BoundaryRung.model_validate(entry)
+def test_a_ladder_entry_carries_the_content_its_kind_allows(entry: dict):
+    parsed = knowledge.cards.BoundaryEntry.model_validate(entry)
 
-    assert rung.rung == entry["rung"]
+    assert parsed.how == entry["how"]
 
 
 def test_a_ladder_entry_lists_its_edit_places():
-    one = knowledge.cards.BoundaryRung.model_validate(
-        {"variant": "v", "rung": "L3", "edit": {"file": "data/x.csv"}}
+    one = knowledge.cards.BoundaryEntry.model_validate(
+        {"variant": "v", "how": "edit", "edit": {"file": "data/x.csv"}}
     )
-    two = knowledge.cards.BoundaryRung.model_validate(
+    two = knowledge.cards.BoundaryEntry.model_validate(
         {
             "variant": "v",
-            "rung": "L2",
+            "how": "edit",
             "edit": [{"file": "scripts/x.py", "place": "f"}, {"file": "data/x.csv"}],
         }
     )
@@ -810,22 +814,31 @@ def test_a_ladder_entry_lists_its_edit_places():
 @pytest.mark.parametrize(
     ("entry", "match"),
     [
-        ({"variant": "v", "rung": "L2", "config": {"a": 1}}, "config only on L0/L1"),
-        ({"variant": "v", "rung": "L2", "edit": []}, "edit names no place"),
         (
-            {"variant": "v", "rung": "L3", "edit": [{"file": "rules/x.smk"}]},
+            {"variant": "v", "how": "edit", "config": {"a": 1}},
+            "config only on a config entry",
+        ),
+        ({"variant": "v", "how": "edit", "edit": []}, "edit names no place"),
+        (
+            {"variant": "v", "how": "edit", "edit": [{"file": "rules/x.smk"}]},
             "not under scripts/ or data/",
         ),
-        ({"variant": "v", "rung": "L1", "edit": {"file": "scripts/x.py"}}, "edit only"),
         (
-            {"variant": "v", "rung": "L2", "edit": {"file": "rules/x.smk"}},
+            {"variant": "v", "how": "config", "edit": {"file": "scripts/x.py"}},
+            "edit only",
+        ),
+        (
+            {"variant": "v", "how": "edit", "edit": {"file": "rules/x.smk"}},
             "not under scripts/ or data/",
         ),
-        ({"variant": "v", "rung": "L1", "nearest": "x"}, "nearest only on L4/L5"),
+        (
+            {"variant": "v", "how": "config", "nearest": "x"},
+            "nearest only on an out_of_reach entry",
+        ),
     ],
 )
-def test_a_ladder_entry_refuses_content_its_rung_does_not_allow(
+def test_a_ladder_entry_refuses_content_its_kind_does_not_allow(
     entry: dict, match: str
 ):
     with pytest.raises(ValueError, match=match):
-        knowledge.cards.BoundaryRung.model_validate(entry)
+        knowledge.cards.BoundaryEntry.model_validate(entry)

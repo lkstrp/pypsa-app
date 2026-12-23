@@ -37,39 +37,39 @@ levers:
   provenance: config/config.default.yaml:endogenous_sectors; scripts/prepare_sector_network.py:add_industry
 boundary:
 - variant: more/less scrap-EAF steel (change secondary share)
-  rung: L1
+  how: config
   note: lower/raise industry.St_primary_fraction for the relevant horizons — EAF production
     is the residual
 - variant: full EAF steel system by 2040
-  rung: L1
+  how: config
   note: 'St_primary_fraction: {2040: 0} (all steel secondary) or combine with DRI_fraction:
     {2040: 1} to keep primary but make it DRI+EAF'
 - variant: country-specific route shares
-  rung: L2
+  how: edit
   note: the fractions are EU-wide scalars applied uniformly (fraction_persistent_primary
     uses EU totals in build_industrial_production_per_country_tomorrow); per-country
     shares need a small edit there
 - variant: change EAF electricity intensity
-  rung: L2
+  how: edit
   note: no config key — the intensity is computed from JRC-IDEES in iron_and_steel
     (build_industry_sector_ratios.py); edit that function or post-process the industry_sector_ratios.csv
-    resource (L3)
+    resource (data edit)
 - variant: site EAF at different/new locations
-  rung: L3
+  how: edit
   note: distribution follows the GEM steel tracker xlsx (retrieve_gem_steel_plant_tracker);
     supply an edited data/gem_gspt file or adjust prepare_gem_steel_database filters
-    (L2)
+    (code edit)
 - variant: endogenous EAF vs blast-furnace choice on cost/CO2
-  rung: L0
+  how: config
   note: 'primary steel only: sector.endogenous_sectors: [steel] (see [[steel-routes-endogenous]]
     and the method [[industry-routes-endogenous]]); the secondary (scrap) EAF stays
     an exogenous electricity demand'
 - variant: scrap availability constraint on secondary steel
-  rung: L5
+  how: out_of_reach
   note: no scrap resource exists anywhere in the chain; needs new data and either
     a production-side constraint or network components
 - variant: flexible / load-shifting EAF operation
-  rung: L5
+  how: out_of_reach
   note: steel demand is a flat Load in both modes (the routes switch puts a flat steel
     load behind the EAF link, with no hbi or steel store); flexibility needs a Link+Store
     structure (bespoke)

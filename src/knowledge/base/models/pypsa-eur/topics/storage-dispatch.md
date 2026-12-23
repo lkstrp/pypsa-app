@@ -41,7 +41,7 @@ defaults:
     zero).
 - aspect: no-degradation
   is: no cycle limits, degradation or state-of-charge-dependent behaviour anywhere
-  note: an L5 custom constraint in extra_functionality; add_battery_constraints is
+  note: an out-of-reach custom constraint in extra_functionality; add_battery_constraints is
     the pattern.
 ---
 

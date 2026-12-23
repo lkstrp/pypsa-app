@@ -62,44 +62,44 @@ levers:
   provenance: config/config.default.yaml:co2_budget; scripts/prepare_network.py:apply_co2_budget_constraints
 boundary:
 - variant: default fossil supply (entry-limited gas, unlimited EU oil/coal)
-  rung: L0
+  how: config
   note: sector.fossil_fuels true, sector.gas_network true
 - variant: no fossil fuel supply (forced synfuel/biogas system)
-  rung: L0
+  how: config
   note: 'sector.fossil_fuels: false — buses and stores remain, supply generators are
     not built'
 - variant: change fossil fuel prices
-  rung: L1
-  note: 'costs.overwrites {fuel: {...}} (config) or data/custom_costs.csv (L3); electricity
+  how: config
+  note: 'costs.overwrites {fuel: {...}} (config) or data/custom_costs.csv (data edit); electricity
     workflow can instead use conventional.dynamic_fuel_price for historical monthly
     prices'
 - variant: copperplate gas (ignore gas infrastructure)
-  rung: L0
+  how: config
   note: 'sector.gas_network: false — one EU gas bus, unlimited extendable supply'
 - variant: cap total fossil gas offtake (volume, not CO2)
-  rung: L2
+  how: edit
   note: no key; set e_sum_max on the gas supply generators (they are plain Generators
     after add_h2_gas_infrastructure) or add a GlobalConstraint — in the elec workflow
     electricity.gaslimit_enable does this for gas plants only
 - variant: finite oil/coal reserves
-  rung: L2
+  how: edit
   note: no fossil_reserves mechanism; set e_initial on the carrier Store and drop
     the supply generator in add_carrier_buses
 - variant: differentiated gas supply prices by route (LNG premium vs pipeline)
-  rung: L2
+  how: edit
   note: entry capacities are per type in gas_input_nodes (lng/pipeline/production
     columns) but one price is applied; split the generator per type in add_h2_gas_infrastructure
     and price each
 - variant: exclude specific supply origins (e.g. no Russian gas)
-  rung: L0
+  how: config
   note: already the default — build_gas_input_locations drops entry points from RU
-    and BY; excluding others is an L2 edit of its query
+    and BY; excluding others is a code edit of its query
 - variant: new LNG terminal or production site
-  rung: L3
+  how: edit
   note: edit/extend the Global Energy Monitor workbook input or patch gas_input_locations
     output (rule build_gas_input_locations inputs)
 - variant: regional coal/oil supply with transport
-  rung: L5
+  how: out_of_reach
   note: requires reworking define_spatial namespaces and adding transport topology
     + data — nothing exists
 where:

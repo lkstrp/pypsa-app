@@ -1,25 +1,23 @@
 ---
 id: gas-power-plants
-title: Gas power plants (OCGT / CCGT)
-summary: 'Natural-gas-fired power stations — open-cycle (OCGT) peakers and combined-cycle
-  (CCGT) plants — as dispatchable thermal generation, with an existing fleet, greenfield
-  expansion, and (in sector runs) explicit fuel supply from the gas network.
-
-  '
+title: 'Thermal power plants: gas, coal, oil, nuclear — fleet, phase-outs, fuel and
+  carbon prices'
+summary: Dispatchable thermal plants (gas OCGT/CCGT, hard coal, lignite, oil, nuclear
+  including small modular reactors) — the existing fleet and its retirement, a country's
+  coal exit, adding a named plant, new build, fuel prices (gas price) and the carbon
+  price.
 when_to_use:
-- add gas power plants
-- gas turbines / gas peakers
-- OCGT / CCGT capacity expansion
-- model existing gas-fired fleet
-- remove gas / gas phase-out
-- limit gas generation or gas fuel use
-- change gas fuel price or gas plant efficiency
-- natural gas in the power mix
-- backup generation for renewables
-- unit commitment / ramping for gas plants
-- gas-to-power in sector-coupled runs
-- 'pypsa-eur carrier names: OCGT, CCGT, allam gas, H2 turbine'
-- gas-fired power in sector-coupled runs (gas bus, fuel supply)
-- 'known in pypsa-eur as: OCGT, OCGT marginal, OCGT-heat, CCGT, CCGT marginal, allam,
-  gas-to-power/heat'
+- gas price / fuel price / coal price for power plants
+- carbon price / CO2 price on power generation
+- coal phase-out or coal exit in one country / lignite / hard coal
+- nuclear phase-out, nuclear availability, new nuclear build
+- small modular reactors (nuclear SMRs, not steam methane reforming)
+- add a new gas, coal, oil or nuclear plant at a place
+- existing thermal fleet and which plants retire by the run's year
+- oil-fired or diesel plants, backup capacity
+- must-run, minimum load, ramping, unit commitment of thermal plants
+- limit or force thermal capacity per country
+- gas burnt for power / gas budget
+- coal with carbon capture, gas turbine hydrogen retrofit
+- 'known in pypsa-eur as: OCGT, CCGT, coal, lignite, oil, nuclear, uranium, gas'
 ---

@@ -22,25 +22,25 @@ levers:
   provenance: config/config.default.yaml:classes; scripts/build_biomass_potentials.py:grouper
 boundary:
 - variant: fold estimated LFG energy into the modelled biogas supply
-  rung: L3
+  how: edit
   note: add the recoverable LFG energy (MWh/a per region) to the 'biogas' column of
     the biomass_potentials CSV (or its unsustainable-biogas column) — a DATA edit,
     because pypsa-eur has no biogas-potential scalar and LFG is absent from ENSPRESO
-    (contrast a scalar-potential model where this is L1)
+    (contrast a scalar-potential model where this is config)
 - variant: distinct 'landfill gas' carrier with its own cost/potential
-  rung: L2
+  how: edit
   note: duplicate the biogas Store/Generator + 'biogas to gas' Link pattern in add_biomass
     under a new carrier reading an LFG potential column; needs a cost row
 - variant: site-level LFG with per-node capture capacities
-  rung: L3
+  how: edit
   note: needs a landfill-inventory dataset mapped to the clustered regions, plus the
-    L2 edit to consume it in place of the equal ENSPRESO-derived distribution
+    code edit to consume it in place of the equal ENSPRESO-derived distribution
 - variant: direct LFG-to-power engine (not via the gas grid)
-  rung: L2
+  how: edit
   note: no biogas/LFG engine link exists; add an LFG -> AC Link in add_biomass beside
     the upgrading Link; needs a cost row
 - variant: avoided-methane credit for captured LFG (CO2e accounting)
-  rung: L5
+  how: out_of_reach
   note: the co2 atmosphere accounting has no CH4/GWP term; crediting capture requires
     bespoke emission terms on the new links (cf. methane-abatement carrier card)
 where:

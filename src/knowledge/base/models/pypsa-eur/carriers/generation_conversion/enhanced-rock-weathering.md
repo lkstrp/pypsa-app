@@ -20,26 +20,26 @@ levers:
   provenance: config/config.default.yaml:emission_prices; scripts/prepare_sector_network.py:add_co2_tracking
 - key: costs.custom_cost_fn
   effect: data/custom_costs.csv can introduce a brand-new 'enhanced rock weathering'
-    technology row (overwrite_costs concatenates unknown technologies) — the L3 half
+    technology row (overwrite_costs concatenates unknown technologies) — the data edit half
     of any implementation.
   default: data/custom_costs.csv
   provenance: config/config.default.yaml:custom_cost_fn; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: 'crude stand-in: ERW as a cost-tuned DAC-like backstop inside the geological
     budget'
-  rung: L2
+  how: edit
   note: Clone the add_dac link with electricity-only input and ERW cost/energy numbers
-    (authored rows in data/custom_costs.csv, L3), delivering into the local co2 stored
+    (authored rows in data/custom_costs.csv, data edit), delivering into the local co2 stored
     bus — acceptable only if lumping ERW into sector.co2_sequestration_potential is
     tolerable.
 - variant: 'faithful ERW: own sink, own annual-rate/total cap outside geological storage'
-  rung: L5
+  how: out_of_reach
   note: New removal link from "co2 atmosphere" plus a new store carrier (escapes the
     co2 sequestered GlobalConstraint automatically) with its own e_nom_max or a new
     constraint in solve_network.py::prepare_network alongside add_co2_sequestration_limit;
     needs a regional deployment-potential estimate (data absent).
 - variant: ERW techno-economics
-  rung: L3
+  how: edit
   note: no cost row exists anywhere in technology-data v0.14.0 — author rows (EUR
     per tCO2/h investment, electricity-input) in data/custom_costs.csv
 where:
@@ -56,7 +56,7 @@ where:
   provenance: scripts/process_cost_data.py:overwrite_costs; config/config.default.yaml:custom_cost_fn
 data_dependencies:
 - input: ERW techno-economics (EUR/tCO2, kWh electricity per tCO2 for grinding/logistics)
-  required_for: the L2/L5 pathway
+  required_for: the code edit/out-of-reach pathway
   availability: absent — must be supplied (no technology-data row)
 - input: regional deployment potential (suitable cropland, basalt availability)
   required_for: a defensible removal cap on the faithful variant

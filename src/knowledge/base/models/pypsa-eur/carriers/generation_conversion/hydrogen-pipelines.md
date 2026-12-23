@@ -36,40 +36,40 @@ levers:
     H2
 boundary:
 - variant: co-optimise a greenfield H2 network
-  rung: L0
+  how: config
   note: 'default (sector.H2_network: true)'
 - variant: no H2 network (each region self-supplies)
-  rung: L0
+  how: config
   note: 'sector.H2_network: false — but this also kills retrofitted pipes (remove_h2_network
     matches any ''H2 pipeline'' carrier)'
 - variant: H2 network from repurposed gas pipes
-  rung: L0
+  how: config
   note: 'sector.H2_retrofit: true (own carrier card); greenfield candidates remain
     available alongside'
 - variant: change or disable compression losses
-  rung: L1
+  how: config
   note: edit the sector.transmission_efficiency 'H2 pipeline' entry
 - variant: discretise pipeline capacities to unit sizes
-  rung: L1
+  how: config
   note: solving.options.post_discretization enable + link_unit_size
 - variant: add a specific corridor outside the elec/gas topology
-  rung: L2
+  how: edit
   note: append rows to the h2_pipes frame in the H2_network block of add_h2_gas_infrastructure
     (bus0/bus1/length) — candidates are generated in code, not read from a data file
 - variant: restrict which corridors are allowed
-  rung: L2
+  how: edit
   note: filter the create_network_topology output in the same block (e.g. drop cross-border
     pairs)
 - variant: cap total H2 network expansion (volume or cost)
-  rung: L5
+  how: out_of_reach
   note: no global-constraint hook for H2 pipes; custom constraint over Link-p_nom
     of carrier 'H2 pipeline' via custom_extra_functionality
 - variant: existing H2 pipelines with today's capacities
-  rung: L3
+  how: edit
   note: no dataset wired; set p_nom/p_nom_min on chosen corridors from user data (edit
     in the H2_network block)
 - variant: linepack / pressure modelling
-  rung: L5
+  how: out_of_reach
   note: transport links only — no gas-flow physics anywhere in the workflow
 where:
 - change: candidate generation, costs, corridor filtering

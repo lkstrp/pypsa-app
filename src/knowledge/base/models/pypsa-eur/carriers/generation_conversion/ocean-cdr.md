@@ -23,25 +23,25 @@ levers:
   provenance: config/config.default.yaml:include_onshore; scripts/build_clustered_co2_sequestration_potentials.py:include_onshore
 - key: costs.custom_cost_fn
   effect: data/custom_costs.csv can introduce new ocean-CDR technology rows (overwrite_costs
-    concatenates unknown technologies) — the L3 half of any implementation.
+    concatenates unknown technologies) — the data edit half of any implementation.
   default: data/custom_costs.csv
   provenance: config/config.default.yaml:custom_cost_fn; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: 'crude stand-in: cost-tuned DAC-like backstop inside the geological budget'
-  rung: L2
+  how: edit
   note: Clone the add_dac link with ocean-CDR cost/energy numbers (authored rows in
-    data/custom_costs.csv, L3), delivering into the local co2 stored bus — acceptable
+    data/custom_costs.csv, data edit), delivering into the local co2 stored bus — acceptable
     only if lumping marine removal into sector.co2_sequestration_potential (itself
     offshore-geological) is tolerable.
 - variant: any faithful ocean-CDR representation
-  rung: L5
+  how: out_of_reach
   note: 'Bespoke Python: new removal link(s) from "co2 atmosphere" with energy inputs,
     a new marine store carrier (escapes the co2 sequestered GlobalConstraint automatically)
     and its own rate/total cap in solve_network.py::prepare_network alongside add_co2_sequestration_limit;
     coastal siting could filter nodes by the regions_offshore geometries but nothing
     is wired.'
 - variant: ocean-CDR techno-economics
-  rung: L3
+  how: edit
   note: no rows anywhere in technology-data v0.14.0 — author per-pathway rows (EUR
     per tCO2/h, energy per tCO2) in data/custom_costs.csv
 where:
@@ -59,7 +59,7 @@ where:
   provenance: scripts/process_cost_data.py:overwrite_costs; config/config.default.yaml:custom_cost_fn
 data_dependencies:
 - input: ocean-CDR techno-economics (EUR/tCO2, energy per tCO2) per pathway
-  required_for: the L2/L5 pathway
+  required_for: the code edit/out-of-reach pathway
   availability: absent — must be supplied (no technology-data rows)
 - input: regional marine deployment potential (alkalinity dosing limits, cultivation
     area)

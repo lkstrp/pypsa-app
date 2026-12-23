@@ -54,37 +54,37 @@ levers:
   provenance: config/config.default.yaml:hbi_relocation;scripts/prepare_sector_network.py:hbi_relocation
 boundary:
 - variant: change primary vs recycled steel share
-  rung: L0
+  how: config
   note: industry.St_primary_fraction per-year dict.
 - variant: hydrogen-DRI rollout speed
-  rung: L1
+  how: config
   note: reshape the industry.DRI_fraction per-year ramp (exogenous route mode only;
     dormant for primary steel with steel in sector.endogenous_sectors); H2_DRI / elec_DRI
     tune the intensity.
 - variant: faster efficiency progress toward best-in-class intensities
-  rung: L0
+  how: config
   note: industry.sector_ratios_fraction_future.
 - variant: scale total steel production volume
-  rung: L3
+  how: edit
   note: no steel demand factor in config — override resources/industrial_production_per_country.csv
     (or edit build_industrial_production_per_country_tomorrow.py).
 - variant: change per-route energy intensity assumptions beyond H2_DRI/elec_DRI
-  rung: L2
+  how: edit
   note: iron_and_steel() in build_industry_sector_ratios.py encodes the JRC-sheet
     slicing and electrification assumptions.
 - variant: different steel plant siting (e.g. announced plants only)
-  rung: L2
+  how: edit
   note: status/retirement filters per process hardcoded in prepare_gem_steel_database
     / build_nodal_distribution_key.
 - variant: endogenous route choice (model optimises BF vs DRI)
-  rung: L0
+  how: config
   note: 'with steel in sector.endogenous_sectors (see [[steel-routes-endogenous]]
     and the method [[industry-routes-endogenous]]): add_industry builds BOF, H2 DRI,
     gas DRI, DRI and EAF links on a per-node steel bus, at technology-data intensities
     that do not match JRC-IDEES.'
 - variant: existing steel plants sited from the GEM Global Iron and Steel Tracker
     (brownfield blast furnaces and gas DRI, announced retirement)
-  rung: L0
+  how: config
   note: 'with steel in sector.endogenous_sectors and existing_capacities.industry_plants:
     true under foresight myopic or perfect: build_industry_plants locates the units,
     add_existing_industry adds them as dated non-extendable links in the first horizon;

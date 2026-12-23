@@ -144,57 +144,57 @@ levers:
   provenance: config/config.default.yaml:adjustments; scripts/prepare_network.py:maybe_adjust_costs_and_potentials
 boundary:
 - variant: enable EGS in a sector run
-  rung: L0
+  how: config
   note: 'sector.enhanced_geothermal.enable: true; var_cf and flexible work at their
     defaults (method geothermal-geology)'
 - variant: EGS without reservoir flexibility (must-run wells)
-  rung: L0
+  how: config
   note: 'sector.enhanced_geothermal.flexible: false — no reservoir StorageUnits and
     no reservoir constraint'
 - variant: size the flexibility (hours / boost)
-  rung: L0
+  how: config
   note: sector.enhanced_geothermal.max_hours / max_boost
 - variant: cheaper or dearer EGS (optimism / pessimism case)
-  rung: L0
+  how: config
   note: usd2021_to_eur scales every EGS cost; parasitic_fraction, availability, min_temperature
     and the cost-model keys move individual terms; the adjustments.sector.factor.Link.<carrier>.capital_cost
     levers scale one part of the chain (carriers 'geothermal heat' for drilling, 'geothermal
     organic rankine cycle' for the plant, 'geothermal district heat' and 'geothermal
     industry heat' for the heat delivery)
 - variant: geothermal heat into the industrial heat loads
-  rung: L0
+  how: config
   note: 'sector.enhanced_geothermal.industry_heat.enable: true beside enable: true
     — a ''geothermal industry heat'' Link per region into the low-temperature industry
     heat bus and, with sector.industry_heat.enable (method industry-heat-endogenous),
     the 100-200 °C band bus; bands narrows it, efficiency and surcharge reprice it;
     hotter bands are not offered (150 °C wellhead floor)'
 - variant: cut the potential (e.g. a national ceiling or only sites below a cost)
-  rung: L0
+  how: config
   note: lower the single lcoe_bins edge to cut expensive columns out of the regional
-    average; a hard national ceiling on the well Links needs a custom constraint (L2)
+    average; a hard national ceiling on the well Links needs a custom constraint (code edit)
 - variant: EGS as combined heat and power vs electricity-only
-  rung: L0
+  how: config
   note: automatic — the district heat link appears wherever the region has an 'urban
     central heat' bus; no separate switch
 - variant: cost reductions over planning horizons (learning)
-  rung: L2
+  how: edit
   note: the cost model has no year dimension; a per-horizon factor needs code in build_egs_potentials
     or per-scenario adjustments
 - variant: different subsurface temperature data
-  rung: L3
+  how: edit
   note: replace the Limberger temperature model with a netCDF of the same shape (temperature
     over depth_m in 250 m steps on x/y columns) via a data.limberger_temperature version
-    row; the md5 in retrieve_limberger_temperature must change with it (L2)
+    row; the md5 in retrieve_limberger_temperature must change with it (code edit)
 - variant: hydrothermal / flash power plants above 250 °C
-  rung: L3
+  how: edit
   note: new plant fits and a feasibility branch in column_costs; the shipped cost
     model is binary EGS only
 - variant: geological constraint on potentials (sediments, permeability, faults)
-  rung: L4
+  how: out_of_reach
   note: no such map is wired; it would be a new dataset and a column attribute in
     build_geothermal_columns plus a filter in column_costs
 - variant: EGS in the electricity-only workflow
-  rung: L4
+  how: out_of_reach
   note: the chain is sector-only; would need the EGS rules wired into the electricity
     plumbing plus an attach step in add_electricity
 where:

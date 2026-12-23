@@ -25,30 +25,35 @@ levers:
     grid]'
   provenance: config/config.default.yaml:transmission_efficiency; scripts/prepare_sector_network.py:lossy_bidirectional_links
 boundary:
+- variant: distribution losses in a power-only run (nwe-power-50)
+  how: out_of_reach
+  nearest: electricity-load (scale demand by the loss share)
+  note: the distribution grid layer exists in sector runs only; the measured load
+    already includes the losses
 - variant: turn the distribution grid layer off
-  rung: L0
+  how: config
   note: 'sector.electricity_distribution_grid: false'
 - variant: change the loss rate
-  rung: L0
+  how: config
   note: sector.transmission_efficiency.'electricity distribution grid'.efficiency_static
 - variant: keep the LV layer but make it lossless
-  rung: L1
+  how: config
   note: remove 'electricity distribution grid' from sector.transmission_efficiency.enable
     (also disables the demand deduction)
 - variant: losses as pure demand deduction without flow-dependent link losses (earth-style)
-  rung: L2
+  how: edit
   note: decouple the two uses of efficiency_static — needs a small edit in insert_electricity_distribution_grid
     / the lossy loop, since one key drives both
 - variant: per-country loss rates
-  rung: L2
+  how: edit
   note: efficiency_static is one scalar per carrier; make it bus-dependent in lossy_bidirectional_links
     or scale loads per country in insert_electricity_distribution_grid
 - variant: explicit loss Load as separate demand carrier
-  rung: L5
+  how: out_of_reach
   note: losses are link conversion losses; a tracking Load is flow-dependent — custom
     component/constraint logic
 - variant: distribution grid cost sensitivity
-  rung: L1
+  how: config
   note: adjustments.sector factor on the 'electricity distribution grid' Link capital_cost
     (the shipped config example); there is no dedicated cost-factor key
 where:

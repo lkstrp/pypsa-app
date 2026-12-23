@@ -25,27 +25,27 @@ levers:
   provenance: config/config.default.yaml:autarky; scripts/solve_network.py:enforce_autarky
 boundary:
 - variant: aggregate decentralised solar+storage at every node (grid-connected)
-  rung: L0
+  how: config
   note: default in sector runs — solar rooftop + home battery on the LV buses of insert_electricity_distribution_grid
 - variant: self-sufficient country (macro islanding)
-  rung: L0
+  how: config
   note: 'electricity.autarky.enable: true, by_country: true'
 - variant: keep small disconnected grid fragments instead of deleting them
-  rung: L2
+  how: edit
   note: the 6-bus cut-off is a default argument of _remove_unconnected_components
     in base_network.py — not exposed in config; lower it (or skip the call) locally
 - variant: model one specific island/community as its own node
-  rung: L2
+  how: edit
   note: depends on the base data containing it; then prevent merging via clustering
     (focus_weights / administrative mode in the clustering config) or edits in simplify_network
     — no per-place keep-list exists
 - variant: mini-grid vs grid-extension competition per settlement
-  rung: L4
+  how: out_of_reach
   note: needs settlement demand points and candidate connection links — new rules
     and wildcard plumbing; no population-to-settlement demand machinery exists (demand
     enters per NUTS3/cluster region via build_electricity_demand_base)
 - variant: islanded operational detail (autonomy, reliability targets)
-  rung: L5
+  how: out_of_reach
   note: bespoke components/constraints; outside what the continental-scale LP resolves
 where:
 - change: disconnected-component removal threshold
@@ -66,7 +66,7 @@ data_dependencies:
   required_for: any representation of a specific small grid
   availability: region-dependent (OSM prebuilt coverage)
 - input: settlement-level demand and electrification data
-  required_for: mini-grid vs grid-extension variant (L4)
+  required_for: mini-grid vs grid-extension variant (out of reach)
   availability: absent — not part of a European workflow; user-provided
 - input: solar rooftop potentials + population layouts
   required_for: the LV solar/battery stand-in

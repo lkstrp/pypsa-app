@@ -82,23 +82,23 @@ levers:
   provenance: config/config.default.yaml:use_fuel_cell_waste_heat; scripts/prepare_sector_network.py:add_waste_heat
 boundary:
 - variant: district heating expands along the default trajectory
-  rung: L0
+  how: config
   note: default — share grows from today's IDEES level towards potential 0.6 per the
     progress schedule
 - variant: freeze or accelerate DH expansion
-  rung: L1
+  how: config
   note: edit sector.district_heating.progress (all years 0.0 for a freeze); potential
     caps the end point
 - variant: per-country DH ambition
-  rung: L1
+  how: config
   note: 'sector.district_heating.potential as dict {DE: 0.8, default: 0.4, ...} —
     a ''default'' entry is required for uncovered countries'
 - variant: correct today's DH share for a country
-  rung: L3
+  how: edit
   note: row in data/district_heat_share.csv (build_energy_totals takes the min of
     it and IDEES)
 - variant: geothermal district heat (heat pump + direct utilisation)
-  rung: L1
+  how: config
   note: 'append ''geothermal'' to sector.heat_pump_sources.urban central — the geology
     supply steps and source temperature auto-build from the Limberger temperature
     model (rules build_geothermal_columns, build_geothermal_heat_potential; method
@@ -106,32 +106,32 @@ boundary:
     the Fraunhofer ISI potentials; direct utilisation already in the default list;
     expect the harmless duplicate-link warning'
 - variant: river or sea water source heat pumps
-  rung: L1
+  how: config
   note: append 'river_water' / 'sea_water' to the urban central list; needs the HERA
     (river) / seawater temperature datasets, retrieved per snapshot year (rules retrieve_hera_data,
     retrieve_seawater_temperature); sea_water has no potential cap
 - variant: change supply temperatures / low-temperature network scenario
-  rung: L1
+  how: config
   note: sector.district_heating.supply_temperature_approximation keys (per-country
     baseyear temps, reduction rate)
 - variant: price the DH network itself (connection cost)
-  rung: L2
+  how: edit
   note: no component carries it (the add_heat NB comment flags exactly this); add
     capital cost to the urban central heat techs or a per-MW connection surcharge
     in add_heat
 - variant: heat transport between neighbouring nodes / DH transmission
-  rung: L5
+  how: out_of_reach
   note: no inter-node heat links exist anywhere; requires new Link components between
     urban central buses plus cost data
 - variant: optimise the DH connection share endogenously
-  rung: L5
+  how: out_of_reach
   note: share is data (build_district_heat_share) baked into the load split before
     optimisation; endogenising it means restructuring urban decentral vs central demand
     allocation
 - variant: seasonal pit storage / ATES in the network
-  rung: L0
+  how: config
   note: water pits are on by default at urban central; ATES via sector.district_heating.ates.enable
-    — details in the thermal-storage / long-duration-storage family
+    — details in the thermal-storage / aquifer-thermal-storage cards
 where:
 - change: urban central bus, load, loss, vent, and all supply-tech creation
   anchor: scripts/prepare_sector_network.py::add_heat (HeatSystem.URBAN_CENTRAL branch;

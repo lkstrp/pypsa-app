@@ -80,35 +80,35 @@ levers:
   provenance: config/config.default.yaml:meoh_to_oa;scripts/prepare_sector_network.py:add_meoh_to_oa
 boundary:
 - variant: scale plastics/HVC demand
-  rung: L0
+  how: config
   note: sector.HVC_demand_factor (naphtha load) and/or industry.HVC_production_today.
 - variant: recycling-heavy plastics scenario
-  rung: L0
+  how: config
   note: HVC_primary/mechanical/chemical fraction dicts.
 - variant: ammonia endogenous vs converted to H2+elec
-  rung: L0
-  note: sector.ammonia true/false; 'regional' for nodal NH3 buses (L1 value choice).
+  how: config
+  note: sector.ammonia true/false; 'regional' for nodal NH3 buses (config value choice).
 - variant: country-specific chlorine/methanol production
-  rung: L2
+  how: edit
   note: proportional allocation in separate_basic_chemicals uses EU scalars; per-country
     data needs a script edit.
 - variant: endogenous process-heat supply for HVC
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous): HVC
     and pharmaceutical heat is split into temperature bands with competing supply
     links (industry-process-heat-endogenous); the HVC recycling routes and the naphtha
     feedstock stay exogenous.'
 - variant: HVC from methanol (methanol-to-olefins/aromatics)
-  rung: L0
+  how: config
   note: 'sector.methanol.meoh_to_oa: true'
 - variant: existing ammonia and methanol plants as brownfield
-  rung: L0
+  how: config
   note: 'existing_capacities.industry_plants: true under foresight myopic or perfect:
     Haber-Bosch (with sector.ammonia) and fossil grey methanol plants from the GEM
     Global Chemicals Tracker; new grey (or blue) methanol is extendable with sector.methanol.grey_methanol
     / blue_methanol, at the same parameters'
 - variant: add a new named chemical product (e.g. adipic acid) as its own demand
-  rung: L4
+  how: out_of_reach
   note: needs a new production column + sector ratio + distribution key through the
     whole rule chain.
 where:

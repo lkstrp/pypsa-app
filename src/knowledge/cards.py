@@ -58,7 +58,9 @@ if TYPE_CHECKING:
 
 CarrierBook = Literal["generation_conversion", "demand"]
 CARRIER_BOOKS: tuple[CarrierBook, ...] = get_args(CarrierBook)
-Rung = Literal["L0", "L1", "L2", "L3", "L4", "L5"]
+# How a ladder entry is reached: by config keys, by an edit of workflow files
+# (code or data), or not without new development.
+How = Literal["config", "edit", "out_of_reach"]
 Across = Literal["horizon", "weather_year", "region", "run"]
 
 TOPIC_SECTIONS = ("Approach", "Trade-offs", "Limitations")
@@ -273,9 +275,6 @@ class Lever(_Card):
     provenance: str = ""
 
 
-CONFIG_RUNGS: tuple[Rung, ...] = ("L0", "L1")
-EDIT_RUNGS: tuple[Rung, ...] = ("L2", "L3")
-OUT_OF_REACH_RUNGS: tuple[Rung, ...] = ("L4", "L5")
 EDIT_ROOTS = ("scripts/", "data/")
 
 
@@ -286,19 +285,19 @@ class EditPlace(_Card):
     place: str = ""
 
 
-class BoundaryRung(_Card):
-    """A variant of a carrier and the rung of the ladder it sits on.
+class BoundaryEntry(_Card):
+    """A variant of a carrier and how it is reached in this model.
 
     The entry's content is data where it can be: `config` is the change of a
-    config rung (dotted key to value; `<name>` marks a value the user sets, a
+    config entry (dotted key to value; `<name>` marks a value the user sets, a
     `<year>` key segment the run's horizon), `edit` the file and place of an
-    edit rung (one place or several), and `nearest` the route that does run for
+    edit entry (one place or several), and `nearest` the route that does run for
     a variant out of reach. An edit entry may carry the config that goes with
-    its edits; a bundle cites those keys at a config rung of the same card.
+    its edits.
     """
 
     variant: str
-    rung: Rung
+    how: How
     note: str = ""
     config: dict[str, Any] | None = None
     edit: EditPlace | list[EditPlace] | None = None
@@ -312,16 +311,13 @@ class BoundaryRung(_Card):
         return self.edit if isinstance(self.edit, list) else [self.edit]
 
     @model_validator(mode="after")
-    def _content_fits_the_rung(self) -> Self:
-        if self.config is not None and self.rung not in CONFIG_RUNGS and not self.edits:
-            msg = (
-                f"'{self.variant}': config only on {'/'.join(CONFIG_RUNGS)}, "
-                "or beside an edit"
-            )
+    def _content_fits_the_kind(self) -> Self:
+        if self.config is not None and self.how != "config" and not self.edits:
+            msg = f"'{self.variant}': config only on a config entry, or beside an edit"
             raise ValueError(msg)
         if self.edit is not None:
-            if self.rung not in EDIT_RUNGS:
-                msg = f"'{self.variant}': edit only on {'/'.join(EDIT_RUNGS)}"
+            if self.how != "edit":
+                msg = f"'{self.variant}': edit only on an edit entry"
                 raise ValueError(msg)
             if not self.edits:
                 msg = f"'{self.variant}': edit names no place"
@@ -333,8 +329,8 @@ class BoundaryRung(_Card):
                         f"under {' or '.join(EDIT_ROOTS)}"
                     )
                     raise ValueError(msg)
-        if self.nearest and self.rung not in OUT_OF_REACH_RUNGS:
-            msg = f"'{self.variant}': nearest only on {'/'.join(OUT_OF_REACH_RUNGS)}"
+        if self.nearest and self.how != "out_of_reach":
+            msg = f"'{self.variant}': nearest only on an out_of_reach entry"
             raise ValueError(msg)
         return self
 
@@ -384,7 +380,7 @@ class CarrierSection(_Card):
     part_of: str | None = None
     out_of_box: OutOfBox = OutOfBox()
     levers: list[Lever] = []
-    boundary: list[BoundaryRung] = []
+    boundary: list[BoundaryEntry] = []
     where: list[dict[str, Any]] = []
     data_dependencies: list[Any] = []
     demand_dimensions: dict[str, Any] | None = None

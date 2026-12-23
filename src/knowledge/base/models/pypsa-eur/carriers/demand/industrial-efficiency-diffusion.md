@@ -24,24 +24,24 @@ levers:
   provenance: config/config.default.yaml:HVC_mechanical_recycling_fraction; scripts/build_industrial_production_per_country_tomorrow.py:HVC_mechanical_recycling_fraction
 boundary:
 - variant: faster/slower efficiency improvement
-  rung: L1
+  how: config
   note: reshape the sector_ratios_fraction_future dict per year.
 - variant: sector-specific efficiency speeds
-  rung: L2
+  how: edit
   note: fraction_future is a single scalar per year across all sectors; per-sector
     weights need an edit in build_industry_sector_ratios_intermediate.
 - variant: different best-in-class endpoint (e.g. less electrified future ratios)
-  rung: L2
+  how: edit
   note: edit the electrification assumptions in the sector functions of build_industry_sector_ratios.
 - variant: endogenous heat-tech uptake in industry with a diffusion-speed brake
-  rung: L1
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous) gives
     the covered sectors competing heat links (industry-process-heat-endogenous); sector.limit_max_growth
     is then the blunt per-carrier growth brake and sector.industry_heat.min_part_load
     the part-load floor. Note those sectors drop the fraction_future blend (today''s
     intensities).'
 - variant: explicit EEM catalogue with stock turnover and vintage retirement
-  rung: L5
+  how: out_of_reach
   note: 'honest answer: not implementable by config or data — needs a vintage-tracked
     demand-side model (FORECAST soft-link) or bespoke myopic-foresight components
     per industry.'
@@ -72,7 +72,7 @@ data_dependencies:
   availability: exists by default — encoded in build_industry_sector_ratios code,
     not data
 - input: EEM/diffusion datasets (measure costs, adoption curves)
-  required_for: L5 explicit diffusion modelling
+  required_for: out-of-reach explicit diffusion modelling
   availability: absent
 demand_dimensions:
   driver: intensity (MWh/t) interpolated between today and best-in-class; activity

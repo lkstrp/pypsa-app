@@ -22,26 +22,26 @@ levers:
   provenance: config/config.default.yaml:sector_ratios_fraction_future; scripts/build_industry_sector_ratios_intermediate.py:sector_ratios_fraction_future
 boundary:
 - variant: heat pumps serving industrial low-temperature heat via district heating
-  rung: L0
+  how: config
   note: default — emergent dispatch of the heat-bus heat pumps against the 'low-temperature
     heat for industry' load
 - variant: exogenously electrified industrial heat
-  rung: L1
+  how: config
   note: raise industry.sector_ratios_fraction_future; no heat pump asset, demand simply
     moves to 'industry electricity'
 - variant: dedicated industrial heat pump for 100-200 °C process heat/steam
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous) adds
     ''<node> heat100-200 industry heat pump'' per node (cost row ''industrial heat
     pump high temperature'', fixed COP, low-voltage bus with the distribution grid,
     free source heat) competing with the electric steam boiler, gas and biomass boilers
     in the 100-200 °C band — industry-process-heat-endogenous'
 - variant: temperature-dependent industrial COP time series
-  rung: L5
+  how: out_of_reach
   note: the build_cop_profiles chain is keyed to heat systems and sources, not industrial
-    processes; a dynamic industrial COP is bespoke on top of the L4 variant
+    processes; a dynamic industrial COP is bespoke on top of the out-of-reach variant
 - variant: waste-heat-source industrial heat pumps
-  rung: L5
+  how: out_of_reach
   note: no industrial waste-heat source exists to draw from (see waste-heat-recovery
     carrier card)
 where:

@@ -38,26 +38,26 @@ levers:
   provenance: config/config.default.yaml:residential_heat; scripts/prepare_sector_network.py:residential_heat
 boundary:
 - variant: Scale space heat demand per planning horizon
-  rung: L0
+  how: config
   note: reduce_space_heat_exogenously_factor per-year dict is already active by default.
 - variant: Endogenous retrofit
-  rung: L0
+  how: config
   note: Flip sector.retrofitting.retro_endogen; rule build_retro_cost supplies the
     cost/saving curves from shipped TABULA/hotmaps data.
 - variant: Different retrofit strength steps
-  rung: L2
+  how: edit
   note: The insulation-thickness list l_strength is hardcoded in scripts/build_retro_cost.py,
     not a config key.
 - variant: Replace intraday profile
-  rung: L3
+  how: edit
   note: Swap data/heat_load_profile_BDEW.csv keeping column names ('residential space
     weekday' etc.).
 - variant: Different demand-level source than JRC-IDEES/Eurostat
-  rung: L3
+  how: edit
   note: Provide alternative energy_totals/heat_totals csv rows; build_heat_totals
     regresses space heat on HDD per country for non-IDEES weather years.
 - variant: Country outside Europe
-  rung: L4
+  how: out_of_reach
   note: Energy-totals chain (JRC-IDEES, Eurostat, Swiss balances) and NUTS3 spatial
     data are Europe-specific; new data plumbing and rule inputs required.
 where:

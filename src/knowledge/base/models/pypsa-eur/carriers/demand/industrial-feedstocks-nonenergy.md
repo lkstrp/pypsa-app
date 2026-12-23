@@ -60,29 +60,29 @@ levers:
   provenance: config/config.default.yaml:HVC_production_today; scripts/build_industrial_production_per_country.py:HVC_production_today
 boundary:
 - variant: scale HVC/naphtha demand
-  rung: L0
+  how: config
   note: sector.HVC_demand_factor.
 - variant: shift plastics to recycling routes across years
-  rung: L1
+  how: config
   note: the three HVC route-fraction dicts.
 - variant: green vs grey ammonia competition
-  rung: L0
+  how: config
   note: 'endogenous already — Haber-Bosch vs SMR routes compete given sector.ammonia:
     true.'
 - variant: country-specific HVC production baseline
-  rung: L3
+  how: edit
   note: production separation uses EU-level *_production_today totals distributed
-    proportionally; per-country overrides need edited production data (or L2 in separate_basic_chemicals).
+    proportionally; per-country overrides need edited production data (or code edit in separate_basic_chemicals).
 - variant: bio-naphtha or e-naphtha supply routes
-  rung: L2
+  how: edit
   note: 'supply-side: the naphtha bus already exists; add links from biomass/FT —
     several exist via Fischer-Tropsch feeding spatial.oil.'
 - variant: methanol-based HVC (methanol-to-olefins/aromatics)
-  rung: L0
+  how: config
   note: 'sector.methanol.meoh_to_oa: true — the link draws from the methanol bus onto
     the naphtha-for-industry bus at 12.622 MWh naphtha per tonne HVC'
 - variant: endogenous HVC production siting/relocation
-  rung: L5
+  how: out_of_reach
   note: production tonnages are exogenous inputs; endogenising means new production
     components and re-expressing demand in tonnes.
 where:

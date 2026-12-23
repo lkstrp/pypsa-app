@@ -39,45 +39,45 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: ammonia synthesis, cracking, storage + industrial NH3 demand
-  rung: L0
+  how: config
   note: 'default (sector.ammonia: true) — single EU NH3 bus'
 - variant: nodal/national ammonia balancing
-  rung: L1
+  how: config
   note: 'sector.ammonia: ''regional'' — but beware: NO NH3 transport links exist,
     so regional NH3 buses are islanded (each region must synthesise or crack locally)'
 - variant: remove the ammonia sector
-  rung: L1
+  how: config
   note: 'sector.ammonia: false — removes supply chain AND the industrial NH3 load
     together'
 - variant: guarantee the ammonia is green
-  rung: L1
+  how: config
   note: disable fossil H2 routes (sector.SMR/SMR_cc false, see green-hydrogen); certification-grade
-    accounting is L5 there
+    accounting is out of reach there
 - variant: ammonia imports
-  rung: L0
+  how: config
   note: 'sector.imports.enable: true (green-energy-imports carrier card documents
     the family)'
 - variant: ammonia as shipping fuel
-  rung: L5
+  how: out_of_reach
   note: no NH3 shipping share exists — add_shipping only knows hydrogen/methanol/oil
     shares; needs a new share + load block in add_shipping (the methanol share block
     is the template)
 - variant: custom ammonia demand (e.g. new fertiliser plant, export contract)
-  rung: L3
+  how: edit
   note: demand descends from the USGS table in rule build_ammonia_production and the
     industrial production/sector-ratio chain — override the ammonia_production.csv
-    resource or add a Load on the NH3 bus (L2 in add_industry)
+    resource or add a Load on the NH3 bus (code edit in add_industry)
 - variant: inter-regional ammonia transport (regional mode)
-  rung: L2
+  how: edit
   note: add NH3 transport Links in add_ammonia (create_network_topology is the template
     used for H2 pipelines/biomass transport)
 - variant: cap Haber-Bosch build-out or represent existing plants
-  rung: L2
+  how: edit
   note: no config key — set p_nom_max / add non-extendable vintaged links in add_ammonia
 - variant: fossil (gas-based) ammonia production as a network technology
-  rung: L2
+  how: edit
   note: not modelled (only demand-side sector ratios use MWh_CH4_per_tNH3_SMR); add
-    a gas->NH3 link in add_ammonia plus a cost row (L3)
+    a gas->NH3 link in add_ammonia plus a cost row (data edit)
 where:
 - change: Haber-Bosch / cracker / store creation, NH3 bus resolution
   anchor: scripts/prepare_sector_network.py::add_ammonia and ::define_spatial (spatial.ammonia

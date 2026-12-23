@@ -70,47 +70,47 @@ levers:
   provenance: config/config.default.yaml:custom_cost_fn; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: run with DAC available everywhere with heat buses
-  rung: L0
+  how: config
   note: 'default — sector.dac: true; deployment happens only once the co2_budget /
     carbon price makes removal worthwhile and the sequestration budget is nonzero
     (2030 onwards with defaults)'
 - variant: disable DAC
-  rung: L0
+  how: config
   note: 'sector.dac: false'
 - variant: change the removal ceiling per horizon
-  rung: L0
+  how: config
   note: edit the sector.co2_sequestration_potential dict (Mt/a per planning year)
 - variant: drive DAC with a CO2 price instead of a cap
-  rung: L1
+  how: config
   note: 'costs.emission_prices: {enable: true, co2: <price>} — the atmosphere store
     pays that price per tonne withdrawn'
 - variant: allow onshore geological storage
-  rung: L1
+  how: config
   note: 'sector.regional_co2_sequestration_potential.include_onshore: true (rule build_clustered_co2_sequestration_potentials
     re-allocates over onshore + offshore regions)'
 - variant: non-regional (unlimited per-node) storage
-  rung: L1
+  how: config
   note: 'sector.regional_co2_sequestration_potential.enable: false — only the global
     yearly cap binds'
 - variant: different DAC CAPEX / energy demand assumptions
-  rung: L3
+  how: edit
   note: rows for technology 'direct air capture' in data/custom_costs.csv (costs.custom_cost_fn)
     — raw attributes incl. electricity-input / heat-input are overridable there; costs.overwrites
     (config) cannot reach them
 - variant: electricity-only DAC or DAC at every AC bus regardless of heat
-  rung: L2
+  how: edit
   note: edit add_dac — drop the heat term from the efficiencies and widen the bus
     selection beyond the two heat carriers
 - variant: second DAC technology (e.g. solid sorbent vs liquid solvent)
-  rung: L2
+  how: edit
   note: clone the add_dac block under a new carrier + author its cost rows in data/custom_costs.csv
-    (overwrite_costs concatenates technologies that do not yet exist) (L3 for the
+    (overwrite_costs concatenates technologies that do not yet exist) (data edit for the
     rows)
 - variant: CO2 shipping / non-pipeline CO2 transport
-  rung: L5
+  how: out_of_reach
   note: no such mode; new link/route logic beyond the pipeline topology of add_co2_network
 - variant: DAC fleet with build years / existing plants
-  rung: L5
+  how: out_of_reach
   note: add_existing_baseyear has no DAC branch; bespoke brownfield logic needed
 where:
 - change: DAC placement, energy inputs, cost

@@ -11,7 +11,6 @@ from knowledge import VerifyStage
 from pypsa_app.backend.models import RunJobCauseClass
 from pypsa_app.backend.schemas import study
 from pypsa_app.backend.schemas.study import (
-    CONFIG_RUNGS,
     Bundle,
     ConfigChange,
     Finding,
@@ -20,7 +19,7 @@ from pypsa_app.backend.schemas.study import (
     VerifyNetwork,
 )
 
-JUSTIFIED = {"book": "specs", "card": "countries", "rung": "L0"}
+JUSTIFIED = {"book": "specs", "card": "countries"}
 ANCHOR = {"ref": "abc", "date": "2026-01-01"}
 
 
@@ -107,10 +106,6 @@ def test_verify_network_stage_admits_exactly_the_profile_stages() -> None:
         assert VerifyNetwork(stage=member, path="x").stage == member
     with pytest.raises(ValidationError):
         VerifyNetwork.model_validate({"stage": "bogus", "path": "x"})
-
-
-def test_config_rungs_are_the_first_two() -> None:
-    assert CONFIG_RUNGS == ("L0", "L1")
 
 
 def test_the_cause_vocabulary_is_the_models_enum() -> None:

@@ -31,32 +31,32 @@ levers:
   provenance: config/config.default.yaml:gas_network; scripts/prepare_sector_network.py:define_spatial
 boundary:
 - variant: include Allam cycle in the technology portfolio
-  rung: L0
+  how: config
   note: 'sector.allam_cycle_gas: true — extendable candidates at all nodes; nothing
     else needed since the CO2 and gas layers exist by default'
 - variant: sensitivity on Allam cost/efficiency
-  rung: L1
+  how: config
   note: 'costs.overwrites (e.g. {investment: {allam: 2500}}) or a data/custom_costs.csv
     row — recommended given the own-assumption provenance'
 - variant: change the 98/2 capture split
-  rung: L2
+  how: edit
   note: edit the hardcoded 0.98/0.02 factors in add_allam_gas (and in add_methanol_to_power
     for the methanol twin)
 - variant: restrict Allam to nodes with sequestration access
-  rung: L2
+  how: edit
   note: no config key; subset `nodes` in add_allam_gas — though with co2_spatial +
     regional sequestration potentials the optimizer already internalises transport/storage
     scarcity
 - variant: Allam on methanol
-  rung: L0
+  how: config
   note: separate switch sector.methanol.methanol_to_power.allam (see methanol-to-power
     carrier card)
 - variant: represent a planned first-of-a-kind plant (fixed site/capacity)
-  rung: L2
+  how: edit
   note: no brownfield path; set p_nom_min on the specific link (adjustments mechanism
     or edit in add_allam_gas)
 - variant: unit commitment / ramping on Allam
-  rung: L5
+  how: out_of_reach
   note: conventional.unit_commitment only covers electricity-workflow Generators (OCGT/CCGT/coal/nuclear);
     committable attributes on this sector Link need bespoke code
 where:

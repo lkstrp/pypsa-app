@@ -68,46 +68,46 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: water-tank heat storage at all heat nodes
-  rung: L0
+  how: config
   note: default via sector.ttes
 - variant: pit storage (PTES) for district heating
-  rung: L0
+  how: config
   note: default at urban central nodes via sector.district_heating.ptes.enable (needs
     a nonzero district heating share, see district-heating carrier card)
 - variant: temperature-dependent PTES capacity and discharge
-  rung: L1
+  how: config
   note: 'ptes.dynamic_capacity: true and/or ptes.supplemental_heating.enable: true
     (+ booster_heat_pump with ''ptes'' added to sector.heat_pump_sources.''urban central'')'
 - variant: run without thermal storage
-  rung: L0
+  how: config
   note: 'sector.ttes: false and sector.district_heating.ptes.enable: false (ATES is
     off by default)'
 - variant: change storage losses or the fixed energy-to-power ratio
-  rung: L3
+  how: edit
   note: standing_losses and 'energy to power ratio' live in the costs file — author
     rows in data/custom_costs.csv; there is no config time-constant (no tes_tau in
     pypsa-eur)
 - variant: free (endogenous) TES duration
-  rung: L2
+  how: edit
   note: comment out / gate add_TES_energy_to_power_ratio_constraints in solve_network.py
     extra_functionality — store and charger investments are already independent variables
 - variant: Carnot battery / pumped-thermal electricity storage
-  rung: L2
+  how: edit
   note: cost rows Pumped-Heat-store/charger/discharger exist unconsumed; add an elec->heat-store->elec
     chain (the STORE_LOOKUP pattern in add_electricity.py or a new block in prepare_sector_network)
     — no data gap
 - variant: molten salt / sand / concrete high-temperature storage
-  rung: L2
+  how: edit
   note: LowT/HighT-Molten-Salt, Sand and Concrete store/charger/discharger rows exist
     unconsumed; needs a code branch and a bus to serve (the industry_heat band buses
     exist behind sector.industry_heat.enable and are the natural bus to serve)
 - variant: industrial process-heat storage
-  rung: L2
+  how: edit
   note: with sector.industry_heat.enable the band buses exist but carry no Store;
     a store/charger/discharger on a band bus is a code branch in add_industry_heat
     using the unconsumed molten-salt / sand / concrete cost rows
 - variant: borehole thermal storage (BTES)
-  rung: L5
+  how: out_of_reach
   note: no code, no cost rows, no geodata; nearest template is the ATES chain (aquifer-thermal-storage
     carrier card)
 where:
@@ -148,7 +148,7 @@ data_dependencies:
     temperature approximation chain)
 - input: cost rows 'Pumped-Heat-*', 'LowT-Molten-Salt-*', 'HighT-Molten-Salt-*', 'Sand-*',
     'Concrete-*'
-  required_for: the L2 Carnot-battery / high-temperature variants
+  required_for: the code edit Carnot-battery / high-temperature variants
   availability: exists by default in the technology-data costs file (verified in a
     locally built processed costs file); unconsumed by code at this ref
 ---

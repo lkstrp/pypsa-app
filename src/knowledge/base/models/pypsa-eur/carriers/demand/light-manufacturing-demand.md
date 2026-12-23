@@ -21,25 +21,25 @@ levers:
 boundary:
 - variant: Let the model choose how light-industry process heat is supplied (heat
     pumps, e-boilers, biomass, gas, H2)
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous): machinery,
     transport equipment, textiles and wood heat split by their rows of data/industry_heat_temperature_shares.csv
     (energyinnovation.org, USDA and IFC sources, mostly below 200 °C) into bands with
     competing supply links — industry-process-heat-endogenous.'
 - variant: Faster/slower efficiency transformation
-  rung: L1
+  how: config
   note: industry.sector_ratios_fraction_future per-year values.
 - variant: Change production trajectory (e.g. automotive expansion, textile decline)
-  rung: L2
+  how: edit
   note: No config key — build_industrial_production_per_country_tomorrow leaves these
     sectors untouched; add scalings for their columns there (small localised edit).
 - variant: Change the exogenous future carrier assumption (e.g. steam to hydrogen
     instead of biomass)
-  rung: L2
+  how: edit
   note: Edit machinery_equipment / transport_equipment / textiles_and_leather / wood_and_wood_products
     in build_industry_sector_ratios.py.
 - variant: Site-based spatial allocation (e.g. car plants)
-  rung: L3
+  how: edit
   note: Needs a facility dataset plus a sector_mapping entry in build_industrial_production_per_node.py
     / build_industrial_energy_demand_per_node_today.py and a matching key column in
     build_industrial_distribution_key.py.

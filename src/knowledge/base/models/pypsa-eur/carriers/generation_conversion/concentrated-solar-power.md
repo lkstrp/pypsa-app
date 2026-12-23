@@ -30,12 +30,12 @@ levers:
     thermal
 boundary:
 - variant: 'cheapest screening proxy: treat CSP as PV-like firm-ish solar'
-  rung: L1
+  how: config
   note: no honest config proxy exists; the closest is the existing 'solar'/'solar-hsat'
     carriers (no storage coupling, wrong resource physics — CSP uses direct irradiation
     only). Use only to bound total solar buildout, not to study dispatchability
 - variant: CSP as a plain (storage-less) generator carrier
-  rung: L4
+  how: out_of_reach
   note: 'new renewable.csp block (atlite conversion method + eligibility params) +
     carrier registration is NOT enough: the onshore-region routing tuples in rules/build_electricity.smk
     determine_availability_matrix and build_renewable_profiles rules must be extended
@@ -43,17 +43,17 @@ boundary:
     (csp-tower values are already in the retrieved costs data); attach_wind_and_solar
     then handles it like any onshore carrier'
 - variant: CSP with optimisable TES (collector field -> heat store -> power block)
-  rung: L5
+  how: out_of_reach
   note: no component machinery exists; needs bespoke construction (dedicated csp heat
     bus per node, Store from 'csp-tower TES', Link from 'csp-tower power block') —
     the earth model's add_extra_components attach_stores csp branch is a design template,
     but none of that code exists in pypsa-eur
 - variant: parabolic trough vs tower
-  rung: L5
+  how: out_of_reach
   note: same as above plus trough cost rows (only csp-tower rows ship in technology-data);
     collector-geometry-specific resource conversion is an atlite-side question
 - variant: solar heat for district heating (often confused with CSP)
-  rung: L0
+  how: config
   note: already covered by sector.solar_thermal collectors on heat buses — heat only,
     no power block; see the solar-thermal carrier card
 where:

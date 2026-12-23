@@ -25,20 +25,20 @@ levers:
   provenance: config/config.default.yaml:custom_cost_fn; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: any biochar representation at all
-  rung: L2
-  note: 'Localised edit, NOT L5 as in pypsa-earth, because the cost row already ships:
+  how: edit
+  note: 'Localised edit, NOT out of reach as in pypsa-earth, because the cost row already ships:
     add a pyrolysis Link block in add_biomass (solid biomass bus0, heat co-product,
     negative atmosphere efficiency) using the "biochar pyrolysis" row''s efficiency-biochar
     / yield-biochar / efficiency-heat attributes, sinking into the existing co2 stored
     chain if lumping char into the geological budget is tolerable.'
 - variant: faithful biochar with own permanence/budget outside geological storage
-  rung: L5
+  how: out_of_reach
   note: New "biochar" store carrier (escapes the co2 sequestered GlobalConstraint
     automatically) plus its own removal-rate/total cap — a new e_nom_max and/or a
     constraint alongside add_co2_sequestration_limit in solve_network.py::prepare_network;
     plus a defensible regional application potential (data absent).
 - variant: different biochar techno-economics
-  rung: L3
+  how: edit
   note: rows for technology 'biochar pyrolysis' in data/custom_costs.csv (overwrite_costs
     also concatenates brand-new technologies)
 where:
@@ -60,13 +60,13 @@ where:
 data_dependencies:
 - input: 'cost row ''biochar pyrolysis'' (technology-data v0.14.0: investment, efficiency-biochar,
     yield-biochar, efficiency-heat)'
-  required_for: the L2 pathway's techno-economics
+  required_for: the code edit pathway's techno-economics
   availability: exists by default — shipped but unconsumed by any script
 - input: carbon-stability / permanence fraction of the char
   required_for: an honest removal accounting (the cost row has no such attribute)
   availability: absent — must be supplied
 - input: regional soil-application / residue potential
-  required_for: a defensible cap on the faithful (L5) variant
+  required_for: a defensible cap on the faithful (out of reach) variant
   availability: absent — must be supplied
 - input: clustered biomass potentials (rule build_biomass_potentials)
   required_for: feedstock bound (shared with all biomass uses)

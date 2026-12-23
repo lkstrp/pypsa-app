@@ -96,7 +96,7 @@ async def test_check_study_adds_the_fail_lines_of_both_verdicts(env) -> None:
     db, *_rest, study, deps = env
     settle_all(db, study, {k: v for k, v in GOOD_SPECS.items() if k != "foresight"})
     study.bundle = bundle_doc(
-        justified_by={"book": "generation_conversion", "card": "nope", "rung": "L1"}
+        justified_by={"book": "generation_conversion", "card": "nope"}
     )
     db.commit()
 

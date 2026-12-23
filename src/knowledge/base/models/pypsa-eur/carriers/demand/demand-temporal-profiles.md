@@ -34,28 +34,32 @@ levers:
   default: 'true'
   provenance: config/config.default.yaml:temporal_electricity_industry_load ; scripts/prepare_sector_network.py:temporal_electricity_industry_load
 boundary:
+- variant: the electricity demand profile or year in a power-only run (nwe-power-50)
+  how: out_of_reach
+  nearest: electricity-load (another demand year, or a country's own series)
+  note: the profiles on this card belong to sector runs (heat, transport, industry)
 - variant: Tune vehicle heating correction or EV DSM window
-  rung: L0
+  how: config
   note: sector.transport_heating_deadband_* / bev_* keys.
 - variant: Different intraday heat profiles
-  rung: L3
+  how: edit
   note: Replace data/heat_load_profile_BDEW.csv (input heat_profile of rule build_hourly_heat_demand).
 - variant: Country-specific traffic shape
-  rung: L3
+  how: edit
   note: Replace the traffic_data_KFZ/Pkw count inputs of rule build_transport_demand;
-    per-country differentiation would additionally need a small code edit (L2).
+    per-country differentiation would additionally need a small code edit.
 - variant: Hourly industry electricity load
-  rung: L0
+  how: config
   note: 'industry.temporal_electricity_industry_load: true, the default (method [[industry-load-profiles]]);
     German 2017 FfE branch shapes projected to every country. Set false for a flat
     load.'
 - variant: Time-varying industry fuel and heat loads
-  rung: L2
+  how: edit
   note: add_industry sets p_set as annual / nhours constants for every non-electricity
     carrier and the sector.industry_heat bands; introducing profiles means editing
     those n.add calls in prepare_sector_network.py.
 - variant: Change the HDD threshold or use hourly heat conversion
-  rung: L2
+  how: edit
   note: build_daily_heat_demand.py calls cutout.heat_demand with defaults on daily-resampled
     snapshots; parameters/resolution are edited there.
 where:

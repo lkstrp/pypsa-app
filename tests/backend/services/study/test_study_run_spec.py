@@ -248,12 +248,8 @@ def test_build_run_spec_folds_a_change_and_renders_targets_and_verify(
 ) -> None:
     profile = _eur()
     bundle = make_bundle(
-        make_change(
-            "planning_horizons", [2040], rung="L0", book="specs", card="countries"
-        ),
-        make_change(
-            "solving.solver.name", "gurobi", rung="L0", book="specs", card="countries"
-        ),
+        make_change("planning_horizons", [2040], book="specs", card="countries"),
+        make_change("solving.solver.name", "gurobi", book="specs", card="countries"),
     )
 
     before = yaml.safe_dump(profile.run.base_config)
@@ -282,7 +278,7 @@ def test_build_run_spec_folds_the_reference_between_the_base_and_the_changes(
 ) -> None:
     profile = _eur()
     bundle = make_bundle(
-        make_change("run.name", "mine", rung="L0", book="specs", card="scenarios"),
+        make_change("run.name", "mine", book="specs", card="scenarios"),
         reference="some-run",
     )
     reference = {
@@ -314,7 +310,7 @@ def test_build_run_spec_writes_a_year_key_as_the_defaults_int(tmp_path: Path) ->
         )
     )
     bundle = make_bundle(
-        make_change("sector.share.2030", 0.2, rung="L0", book="specs", card="scenarios")
+        make_change("sector.share.2030", 0.2, book="specs", card="scenarios")
     )
 
     spec = build_run_spec(workdir, _eur(), bundle)
@@ -335,7 +331,6 @@ def test_build_run_spec_types_the_year_keys_of_a_mapping_value(tmp_path: Path) -
         make_change(
             "sector.land_transport_electric_share",
             {"2030": 0.2},
-            rung="L0",
             book="specs",
             card="scenarios",
         )
@@ -362,7 +357,7 @@ def test_build_run_spec_without_a_profile_uses_the_invocation_only(
         _workdir(tmp_path),
         None,
         make_bundle(
-            make_change("run.name", "z", rung="L0", book="specs", card="countries"),
+            make_change("run.name", "z", book="specs", card="countries"),
             invocation=invocation,
         ),
     )

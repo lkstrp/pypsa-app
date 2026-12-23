@@ -37,34 +37,40 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: include the existing PHS fleet
-  rung: L0
+  how: config
   note: default — 'hydro' in renewable_carriers, 'PHS' in renewable.hydro.carriers
 - variant: change assumed PHS storage duration
-  rung: L0
+  how: config
   note: renewable.hydro.PHS_max_hours (only fills plants with missing/zero max_hours;
     data-carried durations win)
 - variant: exclude PHS
-  rung: L1
+  how: config
   note: remove 'PHS' from renewable.hydro.carriers
 - variant: add missing or planned PHS plants
-  rung: L3
-  note: 'rows in data/custom_powerplants.csv (technology ''Pumped Storage'') + electricity.custom_powerplants:
-    true'
+  how: edit
+  note: 'Tested on nwe-power-50 (2026-12-23, 1,400 MW with 13 h in the southern Black Forest,
+    network built, not solved): the PHS unit of the region the coordinates fall in rises
+    by exactly the plant''s MW, and its hours become the energy-weighted mix, so the plant''s
+    MWh arrive too; no unit of its own appears. One row in data/custom_powerplants.csv,
+    columns as the file has them: Fueltype Hydro, Technology Pumped Storage, Set Store,
+    Country (two-letter), Capacity (MW), Duration (hours), lat, lon; electricity.custom_powerplants:
+    Name == ''<name>'' selects it (true adds every row of the file). Custom rows skip
+    the date filter'
 - variant: extendable new-build PHS at every bus
-  rung: L2
+  how: edit
   note: add a 'PHS' entry to STORE_LOOKUP in scripts/add_electricity.py pointing at
     the existing 'Pumped-Storage-Hydro-store'/'Pumped-Storage-Hydro-bicharger' cost
     rows, add 'PHS' to electricity.extendable_carriers.StorageUnit and an electricity.max_hours
     entry — no data work needed
 - variant: make the existing fleet expandable in place
-  rung: L2
+  how: edit
   note: set p_nom_extendable/p_nom_min in the PHS n.add call of attach_hydro
 - variant: site-constrained PHS potential (topography-based caps)
-  rung: L4
+  how: out_of_reach
   note: no potential assessment exists; needs a new data input + rule and plumbing
     into attach_hydro or the new extendable branch
 - variant: natural inflow into PHS reservoirs
-  rung: L2
+  how: edit
   note: the PHS block sets no inflow; the reservoir-hydro block directly below it
     in attach_hydro (inflow_t from profile_hydro) is the template
 where:
@@ -92,7 +98,7 @@ data_dependencies:
   required_for: fleet capital cost and round-trip efficiency
   availability: exists by default via retrieve_costs + rule process_cost_data
 - input: cost rows 'Pumped-Storage-Hydro-store' / 'Pumped-Storage-Hydro-bicharger'
-  required_for: the L2 extendable-PHS wiring
+  required_for: the code edit extendable-PHS wiring
   availability: exists by default in the technology-data costs file (verified in a
     locally built processed costs file); unconsumed by code at this ref
 - input: data/custom_powerplants.csv

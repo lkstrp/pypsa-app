@@ -1,23 +1,14 @@
-"""Bundle checks a type system cannot express: rungs and the trigger chain."""
+"""Bundle checks a type system cannot express: the trigger chain."""
 
 from collections.abc import Collection
 from uuid import UUID
 
-from pypsa_app.backend.schemas.study import CONFIG_RUNGS, Bundle, Verdict
+from pypsa_app.backend.schemas.study import Bundle, Verdict
 
 
 def check_cross_field(bundle: Bundle, *, prior_run_ids: Collection[UUID]) -> Verdict:
-    """Rung per change, and the trigger against the study's earlier runs."""
+    """Check the trigger against the study's earlier runs."""
     verdict = Verdict(checker="bundle")
-    for index, change in enumerate(bundle.changes):
-        rung = change.justified_by.rung
-        if rung not in CONFIG_RUNGS:
-            verdict.fail(
-                "rung-not-config",
-                f"changes/{index}: a config change cannot be justified by "
-                f"{rung} (allowed: {list(CONFIG_RUNGS)})",
-            )
-
     trigger = bundle.trigger
     if prior_run_ids and trigger is None:
         verdict.fail(

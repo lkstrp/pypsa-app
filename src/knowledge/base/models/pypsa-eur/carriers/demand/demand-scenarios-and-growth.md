@@ -37,27 +37,32 @@ levers:
   default: 'false'
   provenance: config/config.default.yaml:scenarios ; Snakefile:rule create_scenarios
 boundary:
+- variant: electricity demand growth in a power-only run (nwe-power-50)
+  how: out_of_reach
+  nearest: electricity-load (scale everywhere, one country, or named scenarios)
+  note: the keys on this card act in sector runs; a power-only run has the measured
+    load and load.scaling_factor only
 - variant: Change technology-uptake trajectory (EVs, H2 shipping, steel routes)
-  rung: L0
+  how: config
   note: Edit the year-keyed dicts; get() clamps outside the given range.
 - variant: Define named demand scenarios (high/low demand)
-  rung: L1
+  how: config
   note: run.scenarios.enable + scenarios file entries overriding e.g. load.scaling_factor
     and the sector dicts per scenario name.
 - variant: Use a different historical base year
-  rung: L0
+  how: config
   note: energy.energy_totals_year (within years covered by JRC-IDEES/eurostat retrievals).
 - variant: Absolute demand growth (e.g. +30% residential energy by 2050)
-  rung: L2
+  how: edit
   note: 'No growth-factor hook on energy totals; smallest change is scaling in build_energy_totals.py
     outputs or a patch between build_energy_totals and build_population_weighted_energy_totals
-    (data-only alternative: edit resources/energy_totals.csv = L3).'
+    (data-only alternative: edit resources/energy_totals.csv = data edit).'
 - variant: Country-specific uptake shares
-  rung: L2
+  how: edit
   note: get() returns one scalar per year for all countries; add_land_transport would
     need per-country share logic.
 - variant: New scenario dimension with its own wildcard (earth-style demand tags)
-  rung: L4
+  how: out_of_reach
   note: Needs a new wildcard through the sector rules; the supported route is run.scenarios
     config overrides instead.
 where:

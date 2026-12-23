@@ -15,26 +15,26 @@ levers:
   provenance: config/config.default.yaml:industry; scripts/prepare_sector_network.py:add_industry
 boundary:
 - variant: exogenous MVR savings (reduced fuel, added electricity)
-  rung: L2
+  how: edit
   note: no config hook — adjust the affected sector functions in build_industry_sector_ratios.py
     (food_beverages_tobacco, pulp_paper_printing) or post-process industry_sector_ratios_{year}.csv
-    (L3)
+    (data edit)
 - variant: electric steam upgrading competing against fuel boilers (MVR-adjacent)
-  rung: L0
+  how: config
   note: 'sector.industry_heat.enable: true (method industry-heat-endogenous): the
     heat100-200 industry bus per node with the industrial heat pump and the electric
     steam boiler competing against gas and biomass steam boilers — industry-process-heat-endogenous'
 - variant: MVR as a distinct technology in that steam band
-  rung: L2
+  how: edit
   note: 'on top of the band: an MVR entry in the supply dict of add_industry_heat
     plus the allowed technologies literal of sector.industry_heat in the config validation;
-    needs an MVR cost row (L3 — none exists in technology-data, supply via data/custom_costs.csv)'
+    needs an MVR cost row (data edit — none exists in technology-data, supply via data/custom_costs.csv)'
 - variant: cap MVR to the evaporation/drying share of a sector's steam
-  rung: L4
+  how: out_of_reach
   note: requires an applicability split of steam demand per sector — data plus the
     demand-rule code
 - variant: true vapour-stream model (recompression of a process's own output vapour)
-  rung: L5
+  how: out_of_reach
   note: needs process-level mass/heat flows that do not exist in any PyPSA-Eur structure
 where:
 - change: exogenous fuel/electricity rebalancing per sector

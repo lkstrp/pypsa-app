@@ -22,7 +22,7 @@ execution:
   key: sector.methanol.e_biogas_methanol
   value: true
   note: '"<biogas bus> <node> e-biogas-methanol" links; the biogas CO2 that upgrading
-    vents becomes methanol with hydrogen. Constants under sector.biogas_methanol (L1
+    vents becomes methanol with hydrogen. Constants under sector.biogas_methanol (config
     to change; a route binding more carbon than biogas_carbon_intensity 0.33 tCO2/MWh
     is refused at compose time).'
 - kind: invocation

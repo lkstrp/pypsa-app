@@ -50,49 +50,49 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:overwrite_costs
 boundary:
 - variant: run with biomass-to-methanol production
-  rung: L0
+  how: config
   note: 'default — sector.methanol.biomass_to_methanol: true with sector.biomass:
     true'
 - variant: add the carbon-capture (BECCS) variant
-  rung: L0
+  how: config
   note: 'sector.methanol.biomass_to_methanol_cc: true; captured CO2 lands on the node''s
     co2 stored bus and competes with sequestration/utilisation (see co2-transport-and-sequestration
     carrier card)'
 - variant: hydrogen-boosted variant (e-biomethanol)
-  rung: L0
+  how: config
   note: 'sector.methanol.e_biomethanol: true (method [[biogenic-carbon-routes]]);
     competes with the plain route for the same biomass'
 - variant: use (more, less or none of) the plant's waste heat in district heating
-  rung: L0
+  how: config
   note: sector.use_biomethanol_waste_heat (0.25 default, 0 = off); needs sector.heating
     and nodal biomass buses (biomass_spatial true)
 - variant: remove the route entirely
-  rung: L1
+  how: config
   note: 'biomass_to_methanol and biomass_to_methanol_cc both false (or sector.biomass:
     false, which also removes all other biomass technologies)'
 - variant: change conversion efficiency, capture rate or investment cost
-  rung: L1
+  how: config
   note: costs.overwrites or a row in data/custom_costs.csv (costs.custom_cost_fn);
     the 'capture rate' and 'CO2 stored' columns drive the CO2 split
 - variant: single aggregated European plant (no siting)
-  rung: L1
+  how: config
   note: 'sector.biomass_spatial: false — feedstock and plant collapse to the EU biomass
     bus'
 - variant: regionalised methanol PRODUCT buses (transport-constrained methanol)
-  rung: L2
+  how: edit
   note: spatial.methanol.nodes is hardcoded ['EU methanol'] in define_spatial; regionalising
     supply means editing define_spatial plus every consumer of spatial.methanol.nodes
     and adding a methanol transport representation — no config key
 - variant: restrict siting to specific countries/nodes
-  rung: L2
+  how: edit
   note: add_biomass_to_methanol builds at ALL spatial.biomass.nodes; subset the index
     in that function (or post-process p_nom_max)
 - variant: represent an existing bio-methanol plant
-  rung: L2
+  how: edit
   note: no brownfield path; set p_nom/p_nom_min on the corresponding link in add_biomass_to_methanol
     or via the adjustments mechanism
 - variant: add process electricity/heat demand
-  rung: L2
+  how: edit
   note: extend the Link with extra buses/efficiencies in add_biomass_to_methanol (methanolisation
     and add_waste_heat show the pattern)
 where:

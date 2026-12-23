@@ -26,31 +26,31 @@ levers:
   provenance: config/config.default.yaml:regional_oil_demand; scripts/prepare_sector_network.py:define_spatial
 boundary:
 - variant: decarbonise aviation with drop-in e-kerosene (no aircraft change)
-  rung: L0
+  how: config
   note: automatic under a tight CO2 budget — Fischer-Tropsch fuel enters the same
     oil bus the kerosene Link draws from; see the e-kerosene-saf carrier card
 - variant: reduced/grown aviation demand
-  rung: L1
+  how: config
   note: sector.aviation_demand_factor
 - variant: hydrogen share of aviation demand
-  rung: L2
+  how: edit
   note: 'no key exists; localised edit in add_aviation mirroring add_shipping''s H2
     block: an aviation_hydrogen_share read via get(), an H2 Load on spatial.h2.nodes
     (or an LH2 bus) with an H2-aircraft efficiency assumption, and the kerosene p_set
     scaled to the remainder; new config key threaded through options'
 - variant: liquid hydrogen supply at airports
-  rung: L2
+  how: edit
   note: pattern-copy the hydrogen entry of add_shipping's supply dict (H2 bus to a
     demand bus, 'H2 liquefaction' capital cost and electricity input on the link,
     cost row exists) into the aviation load's bus choice
 - variant: grounded H2-aircraft efficiency/cost and airport-resolved demand
-  rung: L3
+  how: edit
   note: needs an H2-aircraft assumption row (nothing in the referenced cost data)
     and an airports dataset for spatial placement (none in the repo — aviation is
     population-weighted)
 - variant: endogenous kerosene-vs-H2 aircraft competition, fleet turnover
-  rung: L5
-  note: demand shares would be exogenous even after the L2 edit; real competition
+  how: out_of_reach
+  note: demand shares would be exogenous even after the code edit; real competition
     needs new decision variables/constraints and fleet dynamics
 where:
 - change: aviation demand construction and where an H2 share would be carved out

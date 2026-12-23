@@ -55,67 +55,67 @@ levers:
   provenance: config/config.default.yaml:overwrites; scripts/process_cost_data.py:prepare_costs
 boundary:
 - variant: endogenous route choice (blast furnace vs DRI + EAF)
-  rung: L0
+  how: config
   note: steel in sector.endogenous_sectors, the method industry-routes-endogenous;
     the routes compete on capex, fuel and the CO2 constraint
 - variant: natural-gas DRI as a bridge to hydrogen DRI
-  rung: L0
+  how: config
   note: 'part of the menu once the switch is on: the DRI furnace takes its reduction
     agent from gas or hydrogen, hour by hour'
 - variant: carbon capture on blast furnaces and gas DRI
-  rung: L0
+  how: config
   note: the steel emission CC links are built with the switch while industry.process_emissions_cc
     is true (the default)
 - variant: endogenise steel only (keep cement exogenous)
-  rung: L1
+  how: config
   note: 'sector.endogenous_sectors: [steel]'
 - variant: blast-furnace phase-out at announced dates or at end of lifetime
-  rung: L1
+  how: config
   note: 'existing_capacities.industry_plants: true with existing_capacities.blast_furnace_announced_retirement
     true or false; acts on the brownfield plants, so myopic or perfect foresight only'
 - variant: delay or bring forward the announced blast-furnace retirements
-  rung: L2
+  how: edit
   note: 'no knob: shift the BOF Out year in add_existing_industry (scripts/add_existing_baseyear.py)'
 - variant: relocate iron reduction to cheap-hydrogen regions
-  rung: L1
+  how: config
   note: 'sector.hbi_relocation: true (one EU hbi bus, free HBI transport)'
 - variant: route capex, lifetime or fixed O&M sensitivity
-  rung: L1
+  how: config
   note: 'costs.overwrites {investment|lifetime|FOM: {<route row>: value}}'
 - variant: different EU-wide iron ore price or DRI hydrogen intensity
-  rung: L3
+  how: edit
   note: rows 'iron ore DRI-ready,commodity' or 'hydrogen direct iron reduction furnace,hydrogen-input'
     in data/custom_costs.csv (costs.custom_cost_fn); costs.overwrites only reaches
     investment, lifetime, FOM, VOM, efficiency, fuel, standing losses, marginal_cost
     and capital_cost, and industry.H2_DRI no longer acts
 - variant: country-specific iron ore cost
-  rung: L2
+  how: edit
   note: the ore marginal cost is one EU-wide row in the steel block of add_industry
     (and add_existing_industry); a per-country price needs an edit there
 - variant: forbid a route (e.g. no new blast furnaces)
-  rung: L2
+  how: edit
   note: 'no flag: a solving.options.custom_extra_functionality hook (a staged file
     the bundle''s data change points the key at; its function, named like the file''s
     stem, takes n, snapshots, snakemake) adds n.model.add_constraints(n.model[''Link-p_nom''].loc[<the
     route''s links>] <= 0); never an add_industry edit, never a staged solve rule'
 - variant: steel or HBI transport between regions
-  rung: L2
+  how: edit
   note: add links between the steel or hbi buses in the steel block of add_industry;
-    hbi_relocation (L1) is the free-transport extreme
+    hbi_relocation (config) is the free-transport extreme
 - variant: capture retrofit with its regeneration heat
-  rung: L2
+  how: edit
   note: add the catalogue gas-input as a further input on the emission CC links in
     the steel block of add_industry
 - variant: endogenous scrap (secondary) EAF
-  rung: L5
+  how: out_of_reach
   note: secondary steel is an exogenous electricity load; a scrap route needs a scrap
     resource bus and a second EAF chain
 - variant: scrap availability constraint
-  rung: L5
+  how: out_of_reach
   note: no scrap resource exists in the model; needs scrap potentials per country
     plus the scrap route
 - variant: flexible EAF operation
-  rung: L5
+  how: out_of_reach
   note: the steel load is flat with no steel or HBI store; a flexible EAF needs stores
     plus plant-level operating constraints
 where:

@@ -17,31 +17,31 @@ levers:
 boundary:
 - variant: 'crude proxy: remove the ferry fraction from shipping demand (treat it
     as part of base electric load growth)'
-  rung: L1
+  how: config
   note: let the three shipping shares sum to < 1 by the electric fraction — add_shipping
     only warns; the electricity side is then unaccounted (add it via a load scaling
     elsewhere)
 - variant: any electric shipping share at all
-  rung: L2
+  how: edit
   note: 'no key exists; smallest edit in add_shipping: add a shipping_electric_share
     read via get(), and n.add a Load on the AC nodes for that fraction of p_set converted
     with an electric-propulsion efficiency (pattern-copy the H2 share block, dropping
     the fuel-cell conversion); new config key threaded through options'
 - variant: domestic-only (ferry/short-sea) electrification
-  rung: L2
+  how: edit
   note: domestic_navigation and international_navigation are separate series inside
     add_shipping before being summed — apply the electric share to the domestic term
     only; the data split exists out of the box
 - variant: route-resolved ferry demand (which crossings, what schedule)
-  rung: L3
+  how: edit
   note: needs ferry route/traffic data mapped to ports — the attributed-ports outflow
     data regionalises international freight, not ferry crossings
 - variant: vessel batteries and port charging power as investable components
-  rung: L4
+  how: out_of_reach
   note: new Store/Link components at port nodes plus cost rows and config keys — no
     scaffold exists
 - variant: endogenous electric-vs-fuel vessel competition
-  rung: L5
+  how: out_of_reach
   note: shipping shares are exogenous; competition needs new decision variables/constraints
 where:
 - change: where an electric shipping share/load would be added

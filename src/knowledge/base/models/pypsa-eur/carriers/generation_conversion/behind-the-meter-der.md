@@ -66,47 +66,47 @@ levers:
   provenance: config/config.default.yaml:bev_dsm; scripts/prepare_sector_network.py:add_EVs
 boundary:
 - variant: run with rooftop PV + home batteries + LV grid
-  rung: L0
+  how: config
   note: default — sector.electricity_distribution_grid true and 'solar' in renewable_carriers
     is all it takes
 - variant: run without any BTM layer
-  rung: L0
+  how: config
   note: 'sector.electricity_distribution_grid: false'
 - variant: residential heat DSM (overheat/undercool flexibility)
-  rung: L0
+  how: config
   note: 'sector.residential_heat.dsm.enable: true; tune direction/restriction_value/restriction_time
-    at L1'
+    by config'
 - variant: building-level micro gas CHP
-  rung: L0
+  how: config
   note: 'sector.chp.micro_chp: true (see combined-heat-and-power carrier card)'
 - variant: scale distribution grid cost
-  rung: L1
+  how: config
   note: adjustments.sector.factor.Link.'electricity distribution grid'.capital_cost
     (ships as the config example)
 - variant: cap home battery or rooftop adoption (policy scenario)
-  rung: L1
+  how: config
   note: adjustments.sector absolute/factor on Store 'home battery' e_nom_max or Generator
     'solar rooftop' p_nom_max; per-node caps need an edit in insert_electricity_distribution_grid
-    (L2)
+    (code edit)
 - variant: change rooftop potential assumptions (kW/m2, m2/person)
-  rung: L2
+  how: edit
   note: hardcoded '0.1 * 20 * pop' in build_solar_rooftop_potentials.py — no config
     key exists (pypsa-earth has one; eur does not)
 - variant: rooftop potential from building footprints or an external dataset
-  rung: L3
+  how: edit
   note: author resources/solar_rooftop_potentials.csv in the (bus, bin) format the
     rule outputs — data swap, no new components
 - variant: retail tariff / net-metering behaviour
-  rung: L5
+  how: out_of_reach
   note: no tariff concept; needs bespoke cost/constraint logic distinguishing BTM
     flows from grid flows (custom_extra_functionality is the hook, see virtual-power-plants
     carrier card)
 - variant: feeder-level distribution constraints / hosting capacity
-  rung: L5
+  how: out_of_reach
   note: one LV bus per cluster region; sub-regional topology needs new network-building
     logic
 - variant: BTM assets in the electricity-only workflow
-  rung: L5
+  how: out_of_reach
   note: the whole block lives in prepare_sector_network; replicating it in add_electricity
     is bespoke
 where:

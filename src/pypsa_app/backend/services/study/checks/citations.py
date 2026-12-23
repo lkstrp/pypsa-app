@@ -1,9 +1,9 @@
 """Citation checks: does each change's `justified_by` resolve?
 
-A citation names a book, a card and a rung. A `specs` book cites a settled specs
-key, a carrier book resolves through the caller's `CardResolver` and the rung is
-checked against the carrier's boundary ladder. Every failure lands on the
-returned Verdict, never raised past this module.
+A citation names a book and a card. A `specs` book cites a settled specs key, a
+carrier book resolves through the caller's `CardResolver` and the change's key
+is matched against the card's levers and ladder entries. Every failure lands on
+the returned Verdict, never raised past this module.
 """
 
 from collections.abc import Mapping, Sequence
@@ -11,7 +11,7 @@ from typing import Any, Protocol, TypeIs
 
 from knowledge import (
     CARRIER_BOOKS,
-    BoundaryRung,
+    BoundaryEntry,
     Carrier,
     CarrierBook,
     CarrierSection,
@@ -73,15 +73,15 @@ def _key_matches(pattern: str, key: str) -> bool:
     )
 
 
-def entry_covers(boundary: Sequence[BoundaryRung], key: str) -> str | None:
+def entry_covers(boundary: Sequence[BoundaryEntry], key: str) -> str | None:
     """Return the variant of the first ladder entry whose `config` names `key`.
 
     The result is None when there is none.
     """
-    for rung in boundary:
-        for pattern in rung.config or {}:
+    for entry in boundary:
+        for pattern in entry.config or {}:
             if _key_matches(pattern, key):
-                return rung.variant
+                return entry.variant
     return None
 
 
@@ -129,20 +129,6 @@ def _check_carrier_citation(
             "anchor-mismatch",
             f"{addr}: carrier '{jb.card}' is anchored at {ref[:8]} but the "
             f"project checkout is {sha[:8]} -- the card may not describe this workflow",
-        )
-
-    ladder = {entry.rung for entry in section.boundary}
-    if not ladder:
-        verdict.warn(
-            "ladder-missing",
-            f"{addr}: carrier '{jb.card}' carries no boundary ladder for "
-            f"{cards.model} -- rung {jb.rung} is unverifiable",
-        )
-    elif jb.rung not in ladder:
-        verdict.fail(
-            "rung-not-on-ladder",
-            f"{addr}: cites {jb.rung} but the carrier's boundary ladder for "
-            f"{cards.model} only has {sorted(ladder)}",
         )
 
     lever = lever_covers(section.levers, change.key)
