@@ -29,11 +29,12 @@ const SLOW = { timeout: 15_000 }
 describe("ChatPane composer", () => {
   const failed = [userMessage("Compare my networks"), assistantMessage({ status: "error" })]
 
-  it("renders the attach and dictate affordances in the toolbar", async () => {
+  it("renders no attach or dictate button", async () => {
     setup({ messages: [] })
 
-    expect(await screen.findByRole("button", { name: "Attach" })).toBeTruthy()
-    expect(screen.getByRole("button", { name: "Dictate" })).toBeTruthy()
+    expect(await screen.findByRole("button", { name: "Send" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Attach" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull()
   })
 
   it("has no Study toggle or slash menu, and sends `/study x` as literal text", async () => {
@@ -161,7 +162,7 @@ describe("ChatPane composer", () => {
     await userEvent.type(box, "First question{enter}")
     await waitFor(() => expect(box).toBeDisabled())
 
-    const elsewhere = screen.getByRole("button", { name: "Attach" })
+    const elsewhere = document.body.appendChild(document.createElement("button"))
     elsewhere.focus()
 
     await waitFor(() => expect(box).toHaveValue(""))

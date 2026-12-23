@@ -12,6 +12,7 @@ import {
   LIST_META,
   RUN,
   renderApp,
+  stubClipboard,
   stubFetch,
   type FetchStub,
   type RenderAppOptions,
@@ -67,6 +68,63 @@ afterEach(() => {
 })
 
 describe("ChatMessage parts", () => {
+  it("renders a user message's answers above its text", () => {
+    const { container } = renderTurn({
+      id: "u2",
+      sessionId: "s1",
+      role: "user",
+      parts: [
+        {
+          type: "answer",
+          question_id: "q1",
+          key: "scope",
+          values: ["de"],
+          other: false,
+        },
+        { type: "text", text: "Keep it small" },
+      ],
+      status: "complete",
+    })
+    const cards = screen.getByTestId("answer-cards")
+    const bubble = container.querySelector('[data-slot="ai-message-content"]')!
+    expect(bubble).toHaveTextContent("Keep it small")
+    expect(cards.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it("renders no bubble for a user row holding only answers", () => {
+    const { container } = renderTurn({
+      id: "u3",
+      sessionId: "s1",
+      role: "user",
+      parts: [
+        {
+          type: "answer",
+          question_id: "q1",
+          key: "scope",
+          values: ["de"],
+          other: false,
+        },
+      ],
+      status: "complete",
+    })
+    expect(screen.getByTestId("answer-cards")).toBeInTheDocument()
+    expect(container.querySelector('[data-slot="ai-message-content"]')).toBeNull()
+  })
+
+  it("copies a user turn's text", async () => {
+    renderTurn({
+      id: "u4",
+      sessionId: "s1",
+      role: "user",
+      parts: [{ type: "text", text: "Show me DE-gas" }],
+      status: "complete",
+    })
+    const clip = stubClipboard()
+    restoreClipboard = clip.restore
+    await userEvent.click(screen.getByRole("button", { name: "Copy" }))
+    expect(clip.writeText).toHaveBeenCalledWith("Show me DE-gas")
+  })
+
   it("renders no bubble for a user row with no text", () => {
     const { container } = renderTurn({
       id: "u1",

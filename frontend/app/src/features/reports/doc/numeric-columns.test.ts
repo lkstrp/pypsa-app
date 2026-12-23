@@ -1,17 +1,6 @@
 /** Which report table columns read as numbers, and the `data-numeric` mark their cells carry. */
 import { describe, expect, it } from "vitest"
 import { newReportEditor } from "./editor"
-import { isNumericCell } from "./numeric-columns"
-
-describe("isNumericCell", () => {
-  it.each(["1,234.5", "-3 %", "12 GW", "€40/MWh", "−0.2"])("accepts %s", (text) => {
-    expect(isNumericCell(text)).toBe(true)
-  })
-
-  it.each(["Wind", "2030 target"])("rejects %s", (text) => {
-    expect(isNumericCell(text)).toBe(false)
-  })
-})
 
 const render = (md: string, editable = true) => {
   const editor = newReportEditor({ content: md, editable })

@@ -13,7 +13,7 @@ interface MessageProps {
   children?: ReactNode
 }
 
-/** One turn. User turns hug the left edge in a bubble, assistant turns run the full width. */
+/** One turn. User turns sit at the right edge in a bubble, assistant turns run the full width. */
 function Message({ from, className, children }: MessageProps) {
   return (
     <RoleContext.Provider value={from}>
@@ -42,7 +42,10 @@ function MessageContent({ className, children }: MessageContentProps) {
       <Item
         variant="bubble"
         data-slot="ai-message-content"
-        className={cn("w-fit max-w-full min-w-0 text-thread", className)}
+        className={cn(
+          "w-fit max-w-6/7 min-w-0 text-thread wrap-anywhere whitespace-pre-wrap",
+          className,
+        )}
       >
         {children}
       </Item>

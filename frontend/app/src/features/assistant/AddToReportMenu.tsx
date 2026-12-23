@@ -1,5 +1,5 @@
 /** "Add to report" menu for a chart pill's extra slot, appending `block` to the chosen report. */
-import { useState } from "react"
+import { useState, type ComponentProps } from "react"
 import { useNavigate } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
 import { FilePlus2, FileText } from "lucide-react"
@@ -69,7 +69,17 @@ function ReportItems({
   )
 }
 
-export function AddToReportMenu({ projectId, block }: { projectId: string; block: string }) {
+export function AddToReportMenu({
+  projectId,
+  block,
+  size,
+  variant,
+}: {
+  projectId: string
+  block: string
+  size?: ComponentProps<typeof IconButton>["size"]
+  variant?: ComponentProps<typeof IconButton>["variant"]
+}) {
   const { data: project } = useProject(projectId)
   const { data: contents } = useProjectContents(projectId)
   const qc = useQueryClient()
@@ -110,7 +120,13 @@ export function AddToReportMenu({ projectId, block }: { projectId: string; block
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <IconButton label="Add to report" type="button" disabled={append.isPending || creating} />
+          <IconButton
+            label="Add to report"
+            type="button"
+            size={size}
+            variant={variant}
+            disabled={append.isPending || creating}
+          />
         }
       >
         <FilePlus2 className="size-3.5" />

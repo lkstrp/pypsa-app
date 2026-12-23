@@ -1,12 +1,16 @@
 /** ChatPane tests: ChatPane.markdown.test.tsx. */
 import { screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
-import { assistantMessage, setup, installChatPaneLifecycle } from "./chat-pane.test.fixtures"
+import { PROJECT, routeProject } from "@/test/query-harness"
+import { assistantMessage, http, setup, installChatPaneLifecycle } from "./chat-pane.test.fixtures"
 
 installChatPaneLifecycle()
 
 describe("ChatPane markdown", () => {
   it("renders a table and a fenced code block from a persisted text part", async () => {
+    // The table's Add to report menu reads the chat's project.
+    routeProject(http, { ...PROJECT, id: "p1" })
     setup({
       messages: [
         assistantMessage({
@@ -64,5 +68,63 @@ describe("ChatPane markdown", () => {
     const image = await screen.findByAltText("The proposed cable")
     expect(image.getAttribute("src")).toBe("/api/v1/projects/p1/files/figures/cable.png?as=inline")
     expect(screen.queryByText(/Image blocked/)).toBeNull()
+  })
+
+  it("renders headings of three levels as headings with their text", async () => {
+    setup({
+      messages: [
+        assistantMessage({
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "# Alpha\n\n## Beta\n\n### Gamma\n" }],
+          },
+        }),
+      ],
+    })
+
+    for (const [level, name] of [
+      [1, "Alpha"],
+      [2, "Beta"],
+      [3, "Gamma"],
+    ] as const) {
+      expect(await screen.findByRole("heading", { level, name })).toBeDefined()
+    }
+  })
+
+  it("renders a nested list as nested lists", async () => {
+    setup({
+      messages: [
+        assistantMessage({
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "- outer\n  - inner\n" }],
+          },
+        }),
+      ],
+    })
+
+    const inner = await screen.findByText("inner")
+    expect(inner.closest("ul")?.parentElement?.closest("ul")).not.toBeNull()
+  })
+
+  it("copies a code block from the keyboard and offers no download", async () => {
+    const user = userEvent.setup()
+    setup({
+      messages: [
+        assistantMessage({
+          parts: {
+            version: 1,
+            parts: [{ type: "text", text: "```python\nn.statistics()\n```\n" }],
+          },
+        }),
+      ],
+    })
+
+    const copy = await screen.findByRole("button", { name: "Copy Code" })
+    for (let i = 0; i < 20 && document.activeElement !== copy; i++) await user.tab()
+    expect(document.activeElement).toBe(copy)
+    await user.keyboard("{Enter}")
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe("n.statistics()\n"))
+    expect(screen.queryByRole("button", { name: /download/i })).toBeNull()
   })
 })

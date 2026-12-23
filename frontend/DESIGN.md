@@ -131,6 +131,12 @@ above its body. There is no second card surface. A card never holds another card
   chips (`Surface variant="chip"`) that wrap under the composer, then recent projects. Recent projects are a
   header row ("Recent projects", an "All projects" link to `/projects`) over up to 3 `Surface variant="row"` rows;
   nothing renders when there are none. A topic chip starts the session on its study.
+- Chat thread (`features/assistant/`), text at `--text-thread` (13.5px):
+  - User message: right-aligned, at most about 86% of the column, on the shell surface (`Item variant="bubble"`: `--card`, the pane shadow's hairline ring, the surface radius). Agent prose is unboxed on the ground.
+  - Agent markdown (`Response.tsx`, the `ai-response` rules in `src/index.css`) has one scale: blocks are 8px apart (`space-y-2`); every heading level is the thread size and line height at weight 600, 16px above and 4px below, 0 above when first (the `h1` to `h6` elements stay for screen readers); lists have outside markers, 20px left padding and no item padding, nested the same; inline code is `--text-caption` (12.5px).
+  - Code block: a rounded block (`--radius-md`) on `--muted`, clipped by the outer element, with a transparent 12.5px mono body and no header strip; the language label sits bottom right. Copy is a 24px target at full muted ink in the top right corner, shown on hover, on `:focus-visible` anywhere in the block and always on coarse pointers; on single-line blocks the label yields then. No download button.
+  - Answer table (`AnswerTable.tsx`): hairline rows, no outer border and no filled header; the header is 12px, medium, muted and the cells `text-panel` (13px). The first column is flush left, the last flush right. Header and number cells stay on one line, text cells wrap at spaces with a minimum of `min-w-24`, and a wider table, or one taller than 384px (`max-h-96`, which cuts a row midway to show there is more), scrolls inside `ui/table`'s own container. Rows tint on hover with `TableRow variant="ground"`.
+  - Block actions: a table carries a 28px chip above its top right corner (`Surface variant="actions"`) holding Copy table (tab-separated text) and, in a project, Add to report (the table's own markdown). The chip touches the table, outside its scroll box. It shows on hover of the block, on `:focus-visible` inside it, while its menu is open and always on coarse pointers, where the block gains `mt-8`; hidden, it takes no clicks but stays in the tab order.
 - Composer: a subtle brand-green border and a faint green glow (`InputGroup variant="composer"`, `shadow-composer`),
   everywhere it appears; it is the one control whose focus stays green (a stronger green border, no ring). It is one of the only two places brand green is a surface colour.
 - Colour rules: brand green marks the primary action and the composer, and nothing else. Focus rings and text
@@ -199,12 +205,12 @@ above its body. There is no second card surface. A card never holds another card
   | Tabs        | `pill`                                         | 30px, `0 12px`, 9px radius, 13px. Inactive muted, active a filled pill on `--accent`, no dividers. `data-preview` is italic; `data-more` is the 11px "N more" pill, 18px high, radius 999, on `--accent`               |
   | Tabs        | `nav` (vertical)                               | 30px. Active filled with `--foreground` 10%, no border; the list sits on `--ground`                                                                                                                  |
   | Button      | `dock`                                         | 28x28, `--radius-control`. Idle muted. Hover foreground 8%; current (Home while the home or the empty stage shows) is primary 14% with primary text                                                                                                                        |
-  | Button      | `solid`                                        | `--foreground` fill, `--background` text, fades to 85% on hover. The composer's Stop, a filled square in a 30px pill                                                                                          |
+  | Button      | `solid`                                        | `--foreground` fill, `--background` text, fades to 85% on hover. The composer's Stop, a filled square in a 28px pill                                                                                          |
   | Button      | `send`                                         | the `default` primary fill that stays at full strength while disabled, so an empty composer's Send does not dim                                                                                                  |
   | Button      | `link-destructive`                             | destructive text, underlined, no fill, for an action inside an error line                                                                                                                                |
   | Button      | `command`                                      | 380x28, `--radius-control`, `--background`, `--pane-shadow`, `0 9px`, muted placeholder, `Kbd` on the right                                                                                                     |
-  | InputGroup  | `composer`                                     | `--radius-dialog`, `12px 10px 8px 14px`, `--card`, `shadow-composer`. Disabled: keeps `--card`, takes `--pane-shadow`; placeholder at opacity .7, the button row at .5 and Send at .45                           |
-  | Item        | `bubble`                                       | `--muted`, radius 16, `7px 12px`                                                                                                                                                                              |
+  | InputGroup  | `composer`                                     | `--radius-dialog`, one row, `8px 8px 8px 14px`, `--card`, `shadow-composer`. Disabled: keeps `--card`, takes `--pane-shadow`; placeholder at opacity .7, the Send button area at .5 and Send at .45                           |
+  | Item        | `bubble`                                       | `--card`, pane shadow, surface radius, `7px 12px`                                                                                                                                                             |
   | ItemMedia   | `tile`                                         | 28x28, radius 8, `--muted` fill, muted-foreground `size-4` glyph; a card's leading icon (`asst-thread-parts` chart reference)                                                                                                  |
   | Item        | `row`                                          | `6px 12px`, gap 9, `--accent` when current                                                                                                                                                                   |
   | Skeleton    | `ground`                                       | `--foreground` at 9%, radius 6, for bars on the ground                                                                                                                                                        |
@@ -215,7 +221,7 @@ above its body. There is no second card surface. A card never holds another card
   | Badge       | `secondary` (default, neutral), `success`, `destructive`, `warning`, `outline` | radius 6px, 11px text                                                                                                                                                                                    |
 
   `Surface` also carries the map chrome: `float` (radius `lg` on the floating-control surface), `float-pill`
-  (the same, `rounded-full p-1`) and `hit` (radius `md`, `--muted` on hover, a clickable row). `Swatch` has a
+  (the same, `rounded-full p-1`) and `hit` (radius `md`, `--muted` on hover, a clickable row). `actions` is the chip that holds the icon buttons of an answer table: `--card`, `shadow-pane`, radius `lg`, 2px padding. `Swatch` has a
   `ramp` variant, a full-width gradient bar for a colour ramp. `Empty` has a `float` variant for the empty map, which takes its radius, border and fill from a `Surface` `float` around it.
 
   `Legend` (`components/map/Legend.tsx`) is the one map legend: swatch rows, bands, ramps and the ladder. The
@@ -249,7 +255,7 @@ above its body. There is no second card surface. A card never holds another card
   - `Input` `command`: the `Button` `command` look on a typed field, no border, `--background`, `--pane-shadow` (the
     library search, through `SearchInput`).
   - `Item` `option`: radius 4, `4px 6px`, gap 8, `--muted` on hover (a checkbox row in a popover).
-  - `Table`: `TableHeader` `sticky` pins at the top on `--card` over `shadow-header-rule`; `TableRow` `canvas` is a
+  - `Table`: `TableHeader` `sticky` pins at the top on `--card` over `shadow-header-rule`; `TableRow` `ground` tints from `--foreground` (`bg-row-hover-ground`) for a table on the page ground, where the `--muted` mix is nearly invisible; `TableRow` `canvas` is a
     row on the page background, `--accent` while `aria-current`, with `PINNED_CELL_CANVAS` for its pinned column.
   - Hairlines are `Separator`; a library group header is an `Item` `row`.
 
@@ -376,7 +382,8 @@ ECharts theme is registered, the compilers still set options by hand.
   vertical rules, a muted regular-weight `--text-report-caption` header, cells in the report body size.
 - Numeric columns are right-aligned with `tabular-nums`, in report tables and in the network data tables
   alike. Network tables decide by dtype (`lib/dtype.ts`, `isNumericDtype`); report tables by cell text
-  (`features/reports/doc/numeric-columns.ts`).
+  (`features/reports/doc/numeric-columns.ts`). Answer tables in chat share that rule through `lib/numeric-cells.ts`
+  (`isNumericColumn`): a `remark` plugin right-aligns the columns it finds.
 - Checkboxes only when bulk actions exist.
 
 ## 5. Forms and feedback

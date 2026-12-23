@@ -16,7 +16,7 @@ function walk(dir: string): string[] {
 }
 
 const BG =
-  /^bg-(background|card|popover|ground|chrome|editor|canvas|muted|accent|secondary|surface-low|sidebar|list-item-hover|row-hover|row-hover-canvas)(\/\S+)?$/
+  /^bg-(background|card|popover|ground|chrome|editor|canvas|muted|accent|secondary|surface-low|sidebar|list-item-hover|row-hover|row-hover-canvas|row-hover-ground)(\/\S+)?$/
 const SHADOW = /^shadow-(?!none$)\S+$|^shadow$/
 const ROUNDED = /^rounded(-(?!full$|none$)\S+)?$/
 const BORDER = /^border(-[tblrxy])?$/

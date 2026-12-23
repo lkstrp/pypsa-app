@@ -8,15 +8,24 @@ import { cn } from "@/lib/utils"
 import { ReferenceChip } from "@/workspace/references/ReferenceChip"
 import { isRefKind } from "@/workspace/references/kinds"
 import { remarkEntityRefs } from "@/workspace/references/remark-entity-refs"
+import {
+  AnswerBlock,
+  AnswerTableRoot,
+  AnswerTbody,
+  AnswerTd,
+  AnswerTh,
+  AnswerThead,
+  AnswerTr,
+} from "./AnswerTable"
 import { ChatProjectContext } from "./chat-project"
+import { remarkNumericColumns } from "./remark-numeric-columns"
 
 // Shiki lives behind streamdown's code plugin since v2. Its default pair is
 // [github-light, github-dark] and every token carries both colors, so the
 // `dark:` variant on `.dark` picks the right one without a theme prop here.
 const plugins = { code }
 
-// Download control adds noise in chat. Tables stay plain markdown: no
-// copy/download/fullscreen toolbar (complex tables are a future concept).
+// Chat has no download control, and `AnswerTable` draws its own table actions.
 const controls = {
   code: { download: false },
   table: { copy: false, download: false, fullscreen: false },
@@ -25,7 +34,11 @@ const controls = {
 // Replaces, not merges, streamdown's own remark pipeline (gfm + its code-meta
 // plugin) so `remarkEntityRefs` still turns `:run{…}` / `:network{…}` /
 // `:report{…}` directives into `entityRef` nodes on top of it.
-const remarkPlugins = [...Object.values(defaultRemarkPlugins), remarkEntityRefs]
+const remarkPlugins = [
+  ...Object.values(defaultRemarkPlugins),
+  remarkEntityRefs,
+  remarkNumericColumns,
+]
 
 /** Points an image written as a workdir path, `![caption](figures/x.png)`, at that file of
  * the chat's project, as a report does. Left as written, streamdown's URL check finds no
@@ -52,7 +65,15 @@ function EntityRefElement({ kind, refid, children }: Record<string, unknown> & E
   return <>{children as ReactNode}</>
 }
 
-const components = { "entity-ref": EntityRefElement }
+const components = {
+  "entity-ref": EntityRefElement,
+  table: AnswerTableRoot,
+  thead: AnswerThead,
+  tbody: AnswerTbody,
+  tr: AnswerTr,
+  th: AnswerTh,
+  td: AnswerTd,
+}
 
 interface ResponseProps {
   children: string
@@ -93,6 +114,7 @@ function Response({ children, className }: ResponseProps) {
   return (
     <div ref={ref} data-slot="ai-response" className={cn("text-thread break-words", className)}>
       <Streamdown
+        className="space-y-2"
         parseIncompleteMarkdown
         lineNumbers={false}
         plugins={plugins}
@@ -100,6 +122,7 @@ function Response({ children, className }: ResponseProps) {
         remarkPlugins={remark}
         allowedTags={allowedTags}
         components={components}
+        BlockComponent={AnswerBlock}
       >
         {children}
       </Streamdown>

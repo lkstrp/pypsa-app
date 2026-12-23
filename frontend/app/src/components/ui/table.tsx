@@ -75,13 +75,14 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
 }
 
 /**
- * `row` sits on the page card, `canvas` on the page background and is accented while `aria-current`.
+ * `row` sits on the page card, `canvas` on the page background and is accented while `aria-current`,
+ * `ground` is a faint ink tint for a table on the page ground.
  */
 function TableRow({
   className,
   variant = "default",
   ...props
-}: React.ComponentProps<"tr"> & { variant?: "default" | "row" | "canvas" }) {
+}: React.ComponentProps<"tr"> & { variant?: "default" | "row" | "canvas" | "ground" }) {
   return (
     <tr
       data-slot="table-row"
@@ -90,6 +91,8 @@ function TableRow({
         variant === "row" && "group/row hover:bg-row-hover has-aria-expanded:bg-row-hover",
         variant === "canvas" &&
           "group/row hover:bg-muted/50 has-aria-expanded:bg-muted/50 aria-[current=true]:bg-accent",
+        variant === "ground" &&
+          "group/row hover:bg-row-hover-ground has-aria-expanded:bg-row-hover-ground",
         variant === "default" && "hover:bg-muted/50 has-aria-expanded:bg-muted/50",
         className,
       )}

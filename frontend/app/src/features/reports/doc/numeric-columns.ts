@@ -4,18 +4,7 @@ import type { Node as PMNode } from "@tiptap/pm/model"
 import { Plugin, PluginKey } from "@tiptap/pm/state"
 import { Decoration, DecorationSet } from "@tiptap/pm/view"
 import { TableMap } from "@tiptap/pm/tables"
-
-// Letter units stay short (`GW`, `MWh`) so a trailing word like `target` does not pass as one.
-const UNIT = "(?:\\p{L}{1,4}(?!\\p{L})|[€$£/²³·])+"
-const NUMBER = new RegExp(
-  `^[+\\-−±]?[€$£]?\\d+(?:[,\u202f\u2009 ]\\d{3})*(?:[.,]\\d+)?(?:\\s*(?:%|${UNIT}))?$`,
-  "u",
-)
-const EMPTY = /^(?:[-–—]|n\/a)?$/i
-
-export function isNumericCell(text: string): boolean {
-  return NUMBER.test(text.trim())
-}
+import { isNumericColumn } from "@/lib/numeric-cells"
 
 function columnDecorations(doc: PMNode): Decoration[] {
   const out: Decoration[] = []
@@ -23,11 +12,10 @@ function columnDecorations(doc: PMNode): Decoration[] {
     if (table.type.name !== "table") return true
     const map = TableMap.get(table)
     for (let col = 0; col < map.width; col++) {
-      let numeric = false
-      let ok = true
       const cells: { node: PMNode; pos: number }[] = []
+      const bodyText: string[] = []
       const seen = new Set<number>()
-      for (let row = 0; row < map.height && ok; row++) {
+      for (let row = 0; row < map.height; row++) {
         const rel = map.map[row * map.width + col]
         if (seen.has(rel)) continue
         seen.add(rel)
@@ -35,13 +23,9 @@ function columnDecorations(doc: PMNode): Decoration[] {
         if (!node) continue
         if (Number(node.attrs.colspan ?? 1) > 1) continue
         cells.push({ node, pos: tablePos + 1 + rel })
-        if (node.type.name === "tableHeader") continue
-        const text = node.textContent.trim()
-        if (EMPTY.test(text)) continue
-        if (isNumericCell(text)) numeric = true
-        else ok = false
+        if (node.type.name !== "tableHeader") bodyText.push(node.textContent)
       }
-      if (numeric && ok) {
+      if (isNumericColumn(bodyText)) {
         for (const { node, pos } of cells) {
           out.push(Decoration.node(pos, pos + node.nodeSize, { "data-numeric": "" }))
         }

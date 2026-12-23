@@ -1,7 +1,7 @@
-import { ArrowUp, Mic, Plus } from "lucide-react"
+import { ArrowUp } from "lucide-react"
 import { useEffect, useImperativeHandle, useRef } from "react"
 import type { FormEvent, KeyboardEvent, ReactNode, Ref } from "react"
-import { Button } from "@/components/ui/button"
+import { IconButton } from "@/components/icon-button"
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from "@/components/ui/input-group"
 import type { OutgoingMessage } from "@/lib/api/queries"
 import { cn } from "@/lib/utils"
@@ -88,66 +88,45 @@ function PromptInput({
             autoFocus={autoFocus}
             onChange={(event) => onChange(event.target.value)}
             onKeyDown={handleKeyDown}
-            className="max-h-48 min-h-5 p-0 text-sm disabled:opacity-100 disabled:placeholder:opacity-70 md:text-sm"
+            className="max-h-48 min-h-7 py-1 px-0 text-sm disabled:opacity-100 disabled:placeholder:opacity-70 md:text-sm"
           />
           <InputGroupAddon
-            align="block-end"
-            className="mt-3.5 gap-1 p-0 group-has-[textarea:disabled]/input-group:opacity-50"
+            align="inline-end"
+            className="mr-0 gap-1.5 self-end p-0 has-[>button]:mr-0 group-has-[textarea:disabled]/input-group:opacity-50"
           >
-            {/* Visual stubs until file upload and dictation are wired up. */}
-            <Button
-              type="button"
-              size="icon"
-              variant="muted"
-              shape="pill"
-              className="size-6.5"
-              aria-label="Attach"
-            >
-              <Plus />
-            </Button>
-            <div className="ml-auto flex items-center gap-1.5">
-              <Button
+            {streaming ? (
+              <IconButton
+                key="stop"
+                data-slot="ai-prompt-input-stop"
                 type="button"
                 size="icon"
-                variant="muted"
+                variant="solid"
                 shape="pill"
-                className="size-7.5"
-                aria-label="Dictate"
+                label="Stop"
+                onClick={onStop}
               >
-                <Mic />
-              </Button>
-              {streaming ? (
-                <Button
-                  data-slot="ai-prompt-input-stop"
-                  type="button"
+                <svg viewBox="0 0 24 24" className="size-3.5" aria-hidden="true">
+                  <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />
+                </svg>
+              </IconButton>
+            ) : (
+              <span
+                key="send"
+                className="flex group-has-[textarea:disabled]/input-group:opacity-45"
+              >
+                <IconButton
+                  data-slot="ai-prompt-input-submit"
+                  type="submit"
                   size="icon"
-                  variant="solid"
+                  variant="send"
                   shape="pill"
-                  className="size-7.5"
-                  aria-label="Stop"
-                  onClick={onStop}
+                  label="Send"
+                  disabled={!canSubmit}
                 >
-                  <svg viewBox="0 0 24 24" className="size-3.5" aria-hidden="true">
-                    <rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" />
-                  </svg>
-                </Button>
-              ) : (
-                <span className="flex group-has-[textarea:disabled]/input-group:opacity-45">
-                  <Button
-                    data-slot="ai-prompt-input-submit"
-                    type="submit"
-                    size="icon"
-                    variant="send"
-                    shape="pill"
-                    className="size-7.5"
-                    aria-label="Send"
-                    disabled={!canSubmit}
-                  >
-                    <ArrowUp />
-                  </Button>
-                </span>
-              )}
-            </div>
+                  <ArrowUp />
+                </IconButton>
+              </span>
+            )}
           </InputGroupAddon>
         </InputGroup>
       </form>

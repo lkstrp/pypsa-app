@@ -184,6 +184,51 @@ test("long", async ({ page }) => {
   await captureAll(page, "asst-long")
 })
 
+test("markdown", async ({ page }) => {
+  const network =
+    "pypsa_eur_elec_s_128_ll_v1.5_opt_with_an_unbroken_name_that_has_no_break_points_and_runs_well_past_the_width_of_the_column.nc"
+  await open(page, {
+    messages: [
+      user(
+        `Compare the capacity expansion of ${network} against the base case and tell me where the cost difference comes from, split by carrier. `.repeat(
+          3,
+        ),
+      ),
+      assistant([
+        text(
+          [
+            "## Capacity by carrier",
+            "",
+            "| Carrier | Capacity (GW) | Cost (EUR/MWh) | Note |",
+            "| --- | --- | --- | --- |",
+            "| Solar | 112 | 38.5 | Built where the resource is best, mostly in the south |",
+            "| Onshore wind | 87 | 41.2 | Limited by the land-use constraint |",
+            "| Gas | 24 | 96.0 | Kept as backup |",
+            "",
+            "The cost gap comes from three places:",
+            "",
+            "- Solar and wind replace gas generation",
+            "- Storage shifts energy between days",
+            "  - batteries for the daily cycle",
+            "- Transmission relieves the congested corridors",
+            "",
+            "```python",
+            "n.statistics.optimal_capacity(groupby='carrier')",
+            "n.statistics.energy_balance()",
+            "```",
+          ].join("\n"),
+        ),
+      ]),
+    ],
+  })
+  await expect(page.getByRole("table").first()).toBeVisible()
+  await captureAll(page, "asst-markdown")
+  const row = page.getByRole("row", { name: /Onshore wind/ }).first()
+  await captureAll(page, "asst-markdown-table-hover", async () => {
+    await row.hover()
+  })
+})
+
 test("gate", async ({ page }) => {
   await open(page, { messages: [], agent: "unconfigured" })
   await expect(page.getByText(/model/i).first()).toBeVisible()

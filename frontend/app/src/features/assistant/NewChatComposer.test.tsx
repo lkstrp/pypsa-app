@@ -186,6 +186,13 @@ describe("NewChatComposer", () => {
     expect(screen.queryByRole("link", { name: "Manage models" })).toBeNull()
   })
 
+  it("renders no attach or dictate button", async () => {
+    await renderComposer({ projectId: PROJECT, onStarted: vi.fn() })
+    expect(await screen.findByRole("button", { name: "Send" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Attach" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull()
+  })
+
   it("renders no model control", async () => {
     await renderComposer({ projectId: PROJECT, onStarted: vi.fn() })
 

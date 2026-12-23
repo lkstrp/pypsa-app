@@ -6,7 +6,7 @@
  * with Copy directive and Add to report as trailing actions. The part's `title` frames
  * the canvas.
  */
-import { useContext, useEffect, useRef, useState } from "react"
+import { useContext, useState } from "react"
 import { Check, Copy } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import type { ECharts } from "@/components/chart"
@@ -18,7 +18,7 @@ import {
   chartDirective,
 } from "@/features/charts"
 import type { ChartPart, ChartRenderResponse } from "@/lib/api/types"
-import { copyToClipboard } from "@/lib/clipboard"
+import { useCopied } from "@/lib/use-copied"
 import { AddToReportMenu } from "./AddToReportMenu"
 import { ChatProjectContext } from "./chat-project"
 import { requestChatMessage } from "./sessions"
@@ -26,19 +26,10 @@ import { requestChatMessage } from "./sessions"
 export function ChatChart({ part }: { part: ChartPart }) {
   const [chart, setChart] = useState<ECharts | null>(null)
   const [payload, setPayload] = useState<ChartRenderResponse | null>(null)
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopied()
   const projectId = useContext(ChatProjectContext)
-  const resetTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => clearTimeout(resetTimer.current), [])
 
   const directive = chartDirective(part.definition)
-  const copyDirective = async () => {
-    if (await copyToClipboard(directive, null)) {
-      setCopied(true)
-      clearTimeout(resetTimer.current)
-      resetTimer.current = setTimeout(() => setCopied(false), 1500)
-    }
-  }
 
   return (
     <div className="group/chart relative w-full">
@@ -55,7 +46,7 @@ export function ChatChart({ part }: { part: ChartPart }) {
               <IconButton
                 label={copied ? "Copied" : "Copy directive"}
                 type="button"
-                onClick={copyDirective}
+                onClick={() => void copy(directive, null)}
               >
                 {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
               </IconButton>
