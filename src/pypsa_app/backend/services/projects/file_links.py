@@ -482,6 +482,8 @@ async def _mint_item(
     walk: _WalkState,
 ) -> Claims:
     await _check_path(db, project, path, at)
+    if _settled(db, project, at) is None:
+        await files.fill_for_paths(db, project, [files.normalize(path)])
     current_run = current_run_id(db, project)
     if as_ == "zip":
         return await _mint_zip(

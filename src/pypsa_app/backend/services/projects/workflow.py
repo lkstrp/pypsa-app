@@ -8,6 +8,7 @@ open `clone` job and the project's last clone error.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import TYPE_CHECKING, Literal
 
@@ -17,10 +18,13 @@ from starlette.concurrency import run_in_threadpool
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError, ErrorCode, UnprocessableError
 from pypsa_app.backend.jobs import queue
-from pypsa_app.backend.models import Project, ProjectRole
+from pypsa_app.backend.models import Project, ProjectRole, SourceState
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.networks.reconcile import reconcile
+from pypsa_app.backend.services.projects.publish import request_publish, workdir_lock
+from pypsa_app.backend.services.projects.source import supersede_template
+from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir import paths as workdir_paths
 from pypsa_app.backend.workflows.selection import resolve_clone
@@ -77,6 +81,7 @@ def clone_workflow(project_id: uuid.UUID) -> str:
                     # or a pre-fix row) is repaired here.
                     project.workflow_url = workdir_git.origin_url(dest) or url
                     project.workflow_sha = sha
+                    _publish_over_snapshot(db, project)
                     db.commit()
             return sha
 
@@ -100,11 +105,18 @@ def clone_workflow(project_id: uuid.UUID) -> str:
             raise ValueError(msg)
         project.workflow_url = workdir_git.origin_url(dest) or url
         project.workflow_sha = sha
+        _publish_over_snapshot(db, project)
         db.commit()
         db.refresh(project)
         db.expunge(project)
     _convert_checkout(project)
     return sha
+
+
+def _publish_over_snapshot(db: Session, project: Project) -> None:
+    """Request a publish when the project has a snapshot, which predates the clone."""
+    if project.snapshot_version is not None:
+        request_publish(db, project.id, cause="write")
 
 
 def _convert_checkout(project: Project) -> None:
@@ -119,15 +131,27 @@ def _convert_checkout(project: Project) -> None:
         )
 
 
-CloneState = Literal["absent", "cloning", "ready", "failed"]
+CloneState = Literal["absent", "cloning", "unfilled", "ready", "failed"]
+
+
+def _template_state(project: Project) -> tuple[CloneState, str | None]:
+    if not is_unfilled(project):
+        return "ready", None
+    if project.workflow_error is not None:
+        return "failed", project.workflow_error
+    return "unfilled", None
 
 
 def clone_state(db: Session, project: Project) -> tuple[CloneState, str | None]:
     """Return the project's workflow-clone state and error.
 
     The state is `ready` on disk, else `cloning` for an open `clone` job,
-    `failed` for a recorded error, else `absent`.
+    `failed` for a recorded error, else `absent`. A template-bound project is
+    `unfilled` until filled, `failed` with the error when a fill failed, and
+    `ready` once filled.
     """
+    if project.template_id is not None and project.source_state is not None:
+        return _template_state(project)
     if workdir_paths.has_workflow(project):
         return "ready", None
     if queue.open_job(db, "clone", project.id) is not None:
@@ -161,6 +185,56 @@ async def workflow_status(db: Session, project: Project) -> WorkflowStatusRespon
     )
 
 
+def _detach_template(project: Project) -> None:
+    """Make an unfilled project look model-only again, as the clone owns the source."""
+    dest = workdir_paths.project_dir(project)
+    if not workdir_paths.dir_holds_only_app_dir(dest):
+        # The clone job would refuse it, and a detached project cannot fill.
+        msg = "project directory already contains files"
+        raise ConflictError(msg)
+    project.template_id = None
+    project.source_state = None
+    project.workflow_url = None
+    project.workflow_ref = None
+    project.workflow_sha = None
+
+
+def _request_clone(
+    db: Session, project: Project, workflow: str | None, ref: str | None
+) -> str:
+    """Detach an unfilled project, open its `clone` job and return the url."""
+    unfilled = is_unfilled(project)
+    # A fill holds the lock throughout, so the state read under it is settled.
+    with workdir_lock(project.id) if unfilled else contextlib.nullcontext():
+        if unfilled:
+            db.refresh(project)
+            if project.source_state == SourceState.FILLED:
+                raise WorkflowReadyError
+        try:
+            if is_unfilled(project):
+                _detach_template(project)
+            target = resolve_clone(project, workflow, ref)
+        except Exception:
+            db.rollback()
+            raise
+        if project.workflow_url is None:
+            project.model_id = target.model_id
+        project.workflow_url = target.url
+        project.workflow_ref = target.ref
+        project.workflow_error = None
+        queue.enqueue(db, "clone", project.id, group_key=f"project:{project.id}")
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            msg = "workflow clone already running"
+            raise workdir_paths.WorkflowNotReadyError(msg) from None
+        if unfilled:
+            # After the commit, as a project still unfilled must fill from its template.
+            supersede_template(db, project)
+    return target.url
+
+
 async def clone_project_workflow(
     db: Session, access: Access, workflow: str | None, ref: str | None
 ) -> WorkflowStatusResponse:
@@ -181,24 +255,7 @@ async def clone_project_workflow(
     if info.status == "cloning":
         msg = "workflow clone already running"
         raise workdir_paths.WorkflowNotReadyError(msg)
-    target = resolve_clone(project, workflow, ref)
-    url = target.url
-
-    def _enqueue() -> None:
-        if project.workflow_url is None:
-            project.model_id = target.model_id
-        project.workflow_url = url
-        project.workflow_ref = target.ref
-        project.workflow_error = None
-        queue.enqueue(db, "clone", project.id, group_key=f"project:{project.id}")
-        try:
-            db.commit()
-        except IntegrityError:
-            db.rollback()
-            msg = "workflow clone already running"
-            raise workdir_paths.WorkflowNotReadyError(msg) from None
-
-    await run_in_threadpool(_enqueue)
+    url = await run_in_threadpool(_request_clone, db, project, workflow, ref)
     return WorkflowStatusResponse(
         status="cloning",
         error=None,

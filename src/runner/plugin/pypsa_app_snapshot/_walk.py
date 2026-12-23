@@ -223,7 +223,7 @@ def _under(path: str, root: str) -> str | None:
     return None if rel == ".." or rel.startswith("../") else rel
 
 
-def _link_text(path: Path) -> str | None:
+def link_text(path: Path) -> str | None:
     """Return the target text of the real or guest pseudo-symlink at `path`.
 
     Otherwise the result is None.
@@ -257,7 +257,7 @@ def _resolve(start: Path, links: list[Path] | None = None) -> Path | None:
             current = current.parent
             continue
         candidate = current / part
-        text = _link_text(candidate)
+        text = link_text(candidate)
         if text is None:
             if not os.path.lexists(candidate):
                 return None
@@ -330,7 +330,7 @@ def _project_destination(
 
 def _is_tier_link(path: Path, root: str, objects: Path) -> bool:
     """Whether `path` lies in the project and links straight to a tier object."""
-    text = _link_text(path)
+    text = link_text(path)
     return (
         text is not None
         and _under(str(path), root) is not None
@@ -357,7 +357,7 @@ def _ends_in_tier(path: Path, objects: Path) -> bool:
     """
     seen: set[Path] = set()
     for _ in range(_MAX_HOPS):
-        text = None if path in seen else _link_text(path)
+        text = None if path in seen else link_text(path)
         if text is None:
             return False
         seen.add(path)

@@ -42,6 +42,8 @@ from pypsa_app.backend.models.projects import (
     Project,
     ProjectMember,
     ProjectRole,
+    SourceState,
+    WorkflowTemplate,
 )
 from pypsa_app.backend.models.reports import (
     Report,
@@ -121,6 +123,7 @@ __all__ = [
     "SnapshotCause",
     "SnapshotEntryKind",
     "SourceOrigin",
+    "SourceState",
     "StoreGcCandidate",
     "StoreGcState",
     "StoreName",
@@ -139,6 +142,7 @@ __all__ = [
     "UserStatus",
     "VerdictKind",
     "Wallet",
+    "WorkflowTemplate",
     "backend_allowlist",
     "email_matches",
     "stamp_matches",

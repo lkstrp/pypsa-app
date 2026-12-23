@@ -166,6 +166,21 @@ class AppSettings(BaseModel):
         },
     )
 
+    templates_dir: str | None = Field(
+        default=None,
+        description=(
+            "Directory holding one packed source tree per registry model at "
+            "`<templates_dir>/<model_id>/`. In server mode the app publishes "
+            "each as the model's template on start. The image packs its trees "
+            "at `/app/workflows`, which `compose/compose.yaml` sets."
+        ),
+        json_schema_extra={
+            "scope": "server",
+            "editable": "boot",
+            "category": "Application",
+        },
+    )
+
     cors_origins: str = Field(
         default="http://localhost:5173,http://localhost:5174",
         description=(

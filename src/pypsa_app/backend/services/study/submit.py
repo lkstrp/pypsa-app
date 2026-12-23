@@ -66,7 +66,7 @@ async def submit_bundle(
     """
     backend_row, workflow = resolve_run_target(db, access=access, backend_name=backend)
     project = access.project
-    await ensure_workdir(project)
+    await ensure_workdir(db, project)
 
     study = open_study(db, session)
     gated = gate(db, study, project)

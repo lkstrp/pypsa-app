@@ -38,6 +38,7 @@ from pypsa_app.backend.services.llm import (
     sync_on_boot,
     verify_model_tiers,
 )
+from pypsa_app.backend.services.projects.template_publish import publish_templates
 from pypsa_app.backend.services.runs.backend_sync import (
     OrphanedRuns,
     fail_orphaned_runs,
@@ -358,6 +359,8 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
 
         _verify_workflow_profiles()
         _prepare_database()
+        if settings.store_bucket_enabled:
+            await asyncio.to_thread(publish_templates)
         mark_hub_dirs()
         _start_auth()
         # Local mode hands this same nudge to its in-process worker.

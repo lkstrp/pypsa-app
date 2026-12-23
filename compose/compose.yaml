@@ -17,6 +17,8 @@ services:
       PYPSA_APP_INFRA_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       PYPSA_APP_INFRA_REDIS_URL: redis://redis:6379/0
       PYPSA_APP_APP_DATA_DIR: /data
+      # The model trees packed into the image, published as templates on start.
+      PYPSA_APP_APP_TEMPLATES_DIR: /app/workflows
       # The public app origin: file-host CORS, embedding and the site check read it.
       PYPSA_APP_APP_BASE_URL: ${PYPSA_APP_APP_BASE_URL:-http://localhost:${APP_PORT:-8000}}
       # Runs reach the store through the forwarded loopback port, not the public URL.

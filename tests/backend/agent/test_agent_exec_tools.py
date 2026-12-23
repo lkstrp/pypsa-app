@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from knowledge import Registry
 from knowledge.quantities import extraction_script
-from pypsa_app.backend.agent import calls, exec_tools
+from pypsa_app.backend.agent import calls, exec_tools, knowledge_tools
 from pypsa_app.backend.agent.calls import workflow_not_ready
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.tree import TREE
@@ -60,9 +60,15 @@ from tests.support.fakes.executor import (
     RecordingExecutor,
 )
 from tests.support.hubstore import hub_bucket
-from tests.support.knowledge import FIXTURE_TREE, METHOD_SCRIPT, add_method_script
+from tests.support.knowledge import (
+    FIXTURE_TREE,
+    METHOD_SCRIPT,
+    add_method_script,
+    fixture_knowledge,
+)
 from tests.support.pixi import write_fake_pixi
 from tests.support.settings import settings_override
+from tests.support.template import downloads_fail, source_state
 from tests.support.users import add_member, add_user
 from tests.support.workdir import add_live_run, put_file
 
@@ -889,11 +895,13 @@ async def test_file_writes_refuse_while_a_run_is_live(
     assert (_project_path(deps) / "a.txt").read_text() == "old"
 
 
-@pytest.mark.parametrize(
-    "pin", ["run_python", "n.statistics", "clone_workflow", "git status"]
-)
+@pytest.mark.parametrize("pin", ["run_python", "n.statistics", "git status"])
 def test_exec_family_text_teaches(pin: str) -> None:
     assert pin in TREE.family("exec")
+
+
+def test_the_clone_family_text_holds_the_clone_sentence() -> None:
+    assert "clone_workflow" in TREE.family("clone")
 
 
 @pytest.fixture
@@ -1226,3 +1234,114 @@ async def test_copying_refuses_while_a_run_is_live(
     assert f"cancel_run({run.id})" in copied["error"]
     assert copied["written"] == []
     assert not (_project_path(deps) / "analysis").exists()
+
+
+async def test_dry_run_fills_an_unfilled_project(
+    unfilled_deps: TurnDeps, unfilled_env
+) -> None:
+    db, _user, project = unfilled_env
+    recorder = RecordingExecutor()
+    unfilled_deps.exec = replace(unfilled_deps.exec, executor=recorder)
+
+    await exec_tools.dry_run(run_context(unfilled_deps))
+
+    assert source_state(db, project) == "filled"
+    assert (project_dir(project) / "Snakefile").exists()
+    assert recorder.calls[0].job == "dryrun"
+
+
+async def test_a_dry_run_by_a_former_editor_leaves_the_project_unfilled(
+    unfilled_deps: TurnDeps, unfilled_env
+) -> None:
+    db, _user, project = unfilled_env
+    viewer = add_user(db)
+    add_member(db, project, viewer, ProjectRole.VIEWER)
+    unfilled_deps.user_id = viewer.id
+
+    refused = await exec_tools.dry_run(run_context(unfilled_deps))
+
+    assert "error" in refused
+    assert source_state(db, project) == "unfilled"
+
+
+async def test_edit_file_of_a_template_path_fills_and_applies_the_edit(
+    unfilled_deps: TurnDeps, unfilled_env
+) -> None:
+    db, _user, project = unfilled_env
+    snakefile = project_dir(project) / "Snakefile"
+
+    result = await exec_tools.edit_file(
+        run_context(unfilled_deps), "Snakefile", "rule", "# edited\nrule"
+    )
+
+    assert result == {"path": "Snakefile", "replacements": 1}
+    assert source_state(db, project) == "filled"
+    assert snakefile.read_text().startswith("# edited\nrule")
+
+
+async def test_workflow_not_ready_on_a_template_project_reads_the_status(
+    unfilled_deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_workflow(monkeypatch, status="failed", error="bucket down")
+    failed = await calls.workflow_not_ready(unfilled_deps)
+    assert failed == {"error": "workflow source fill failed: bucket down"}
+
+    stub_workflow(monkeypatch, status="ready")
+    ready = await calls.workflow_not_ready(unfilled_deps)
+    assert "just landed" in ready["error"]
+    assert "retry" in ready["error"]
+
+    stub_workflow(monkeypatch, status="unfilled")
+    other = await calls.workflow_not_ready(unfilled_deps)
+    assert other["error"] == TREE.render("template-not-ready")
+
+
+async def test_a_failing_fill_in_a_dry_run_is_a_retry_for_the_model(
+    unfilled_deps: TurnDeps, unfilled_env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, _user, project = unfilled_env
+
+    with (
+        downloads_fail(monkeypatch),
+        pytest.raises(ModelRetry, match="workflow source could not be prepared"),
+    ):
+        await exec_tools.dry_run(run_context(unfilled_deps))
+
+    assert source_state(db, project) == "unfilled"
+
+
+async def test_a_failing_fill_in_a_write_is_a_retry_for_the_model(
+    unfilled_deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with (
+        downloads_fail(monkeypatch),
+        pytest.raises(ModelRetry, match="workflow source could not be prepared"),
+    ):
+        await exec_tools.write_file(run_context(unfilled_deps), "notes.txt", "x")
+
+
+async def test_shell_python_and_attach_run_leave_a_project_unfilled(
+    unfilled_deps: TurnDeps, unfilled_env
+) -> None:
+    db, _user, project = unfilled_env
+    unfilled_deps.exec = replace(unfilled_deps.exec, executor=RecordingExecutor())
+    unfilled_deps.knowledge = fixture_knowledge("alpha")
+
+    await exec_tools.run_shell(run_context(unfilled_deps), "ls")
+    await exec_tools.run_python(run_context(unfilled_deps), "print(1)")
+    attached = await exec_tools.attach_run(run_context(unfilled_deps), "alpha-base")
+    assert "read or change a workflow file" in attached["error"]
+
+    assert source_state(db, project) == "unfilled"
+    assert not (project_dir(project) / "Snakefile").exists()
+
+
+async def test_a_knowledge_tool_leaves_a_project_unfilled(
+    unfilled_deps: TurnDeps, unfilled_env
+) -> None:
+    db, _user, project = unfilled_env
+    unfilled_deps.knowledge = fixture_knowledge("alpha")
+
+    await knowledge_tools.list_topics(run_context(unfilled_deps))
+
+    assert source_state(db, project) == "unfilled"

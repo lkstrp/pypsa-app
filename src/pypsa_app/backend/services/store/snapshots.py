@@ -29,6 +29,7 @@ from pypsa_app.backend.models import (
     StoreSnapshot,
     StoreSnapshotEntry,
     StoreTier,
+    WorkflowTemplate,
 )
 from pypsa_app.backend.schemas.store import (
     SnapshotEntry,
@@ -341,6 +342,54 @@ def publish_snapshot(
             return SnapshotPublished(version=body.version, written=False)
         raise _conflict() from None
     return SnapshotPublished(version=body.version, written=True)
+
+
+def adopt_template(
+    db: Session, tier: BlobTier, project_id: uuid.UUID, template: WorkflowTemplate
+) -> int:
+    """Write the project's next snapshot as the template's, under its own rows.
+
+    The files and entries are the template snapshot's overlaid by the project's
+    current ones, the project winning a clash. The git fields are the template's.
+    No blob is copied, as blobs are content-addressed. Return the new version.
+    """
+    project = lock_project(db, project_id)
+    source = (
+        _header(db, template.project_id, template.version)
+        if template.version is not None
+        else None
+    )
+    if source is None:
+        msg = "The template snapshot is missing"
+        raise NotFoundError(msg)
+    current = project.snapshot_version or 0
+    latest = _header(db, project_id, current) if current else None
+    rows = _all_rows(db, source)
+    if latest is not None:
+        own = _all_rows(db, latest)
+        rows.update(own)
+        _resolve_subtrees(rows, set(own), set())
+    files = [r for r in rows.values() if isinstance(r, SnapshotFile)]
+    entries = [r for r in rows.values() if isinstance(r, SnapshotEntry)]
+    _check_files(files, entries)
+    _check_count(len(rows))
+    version = current + 1
+    body = SnapshotPublish(version=version, cause="template", files=files)
+    _write_snapshot(
+        db,
+        tier,
+        project,
+        body,
+        git=source,
+        files=files,
+        entries=entries,
+        version=version,
+        base_version=current,
+        delivery=None,
+        # Both snapshots committed these rows, so their blobs were checked then.
+        site_held=_kept_blobs(rows, rows),
+    )
+    return version
 
 
 def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths

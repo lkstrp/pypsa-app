@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import (
     Mapped,
@@ -36,6 +37,40 @@ class ProjectRole(enum.StrEnum):
     OWNER = "owner"
     EDITOR = "editor"
     VIEWER = "viewer"
+
+
+class SourceState(enum.StrEnum):
+    """Whether a template-bound project holds its source yet."""
+
+    UNFILLED = "unfilled"
+    FILLED = "filled"
+
+
+class WorkflowTemplate(Base):
+    """A registry model's source at one pinned commit, held by a holder project.
+
+    The holder project owns the one published snapshot; `version` is null until
+    that snapshot exists.
+    """
+
+    __tablename__ = "workflow_templates"
+    __table_args__ = (
+        UniqueConstraint(
+            "model_id", "commit", name="uq_workflow_templates_model_commit"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    model_id: Mapped[str] = mapped_column(String(255))
+    commit: Mapped[str] = mapped_column(String(40))
+    pinned_ref: Mapped[str] = mapped_column(Text)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), unique=True
+    )
+    version: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
+    )
 
 
 class Project(Base):
@@ -69,6 +104,20 @@ class Project(Base):
 
     # Immutable commit the diff story measures against, read from origin/HEAD.
     workflow_sha: Mapped[str | None] = mapped_column(String(40))
+
+    # The template this project's source comes from, null outside the scheme.
+    template_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "workflow_templates.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_projects_template_id",
+        ),
+        index=True,
+    )
+
+    # Null means the project sits outside the template scheme.
+    source_state: Mapped[SourceState | None] = mapped_column(str_enum(SourceState))
 
     # Latest published snapshot version, null until the first publish.
     snapshot_version: Mapped[int | None] = mapped_column(Integer)

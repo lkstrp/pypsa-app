@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ValidationError
 
 from pypsa_app.backend.agent.deps import TurnDeps, halt_turn
+from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.errors import DomainError, ErrorCode, recordstats_status
 from pypsa_app.backend.services.assistant.monitors import WORKFLOW_CLONE_NAME
 from pypsa_app.backend.services.assistant.turn_scope import (
@@ -191,6 +192,13 @@ async def workflow_not_ready(deps: TurnDeps) -> dict[str, Any]:
         )
     except CallError as e:
         return {"error": f"Could not read the workflow status: {e}"}
+    if deps.project.source_state is not None:
+        # A template-bound project fills on a read or change, so name no clone.
+        if status.status == "failed":
+            return {"error": f"workflow source fill failed: {status.error}"}
+        if status.status == "ready":
+            return {"error": "workflow source just landed, retry the call"}
+        return {"error": TREE.render("template-not-ready")}
     armed = deps.monitors.armed if deps.monitors is not None else []
     clone_monitor = next(
         (m for m in armed if m.kind == "clone" and m.name == WORKFLOW_CLONE_NAME),

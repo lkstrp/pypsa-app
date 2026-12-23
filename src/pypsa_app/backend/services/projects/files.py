@@ -17,6 +17,8 @@ from pypsa_app.backend.errors import (
     NotFoundError,
 )
 from pypsa_app.backend.services.projects.file_state import FileState
+from pypsa_app.backend.services.projects.source import ensure_source_for_paths
+from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.runs.live import current_run_id
 from pypsa_app.backend.workdir.tree import (
     is_lazy_link,
@@ -230,6 +232,17 @@ def _materialize(
     ]
 
 
+def _fill_and_refresh(db: Session, project: Project, paths: list[str]) -> None:
+    if ensure_source_for_paths(db, project, paths):
+        db.refresh(project)
+
+
+async def fill_for_paths(db: Session, project: Project, paths: list[str]) -> None:
+    """Fill an unfilled project when the template holds one of the current `paths`."""
+    if is_unfilled(project):
+        await asyncio.to_thread(_fill_and_refresh, db, project, paths)
+
+
 async def materialize(
     db: Session, project: Project, paths: list[str], *, file_only: bool = False
 ) -> list[FileState]:
@@ -241,6 +254,7 @@ async def materialize(
     `UnavailableError`.
     """
     wanted = [normalize(p) for p in paths]
+    await fill_for_paths(db, project, wanted)
     live = current_run_id(db, project)
     states = await asyncio.to_thread(
         _materialize, project, wanted, file_only=file_only, fetch=live is None

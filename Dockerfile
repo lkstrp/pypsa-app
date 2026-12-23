@@ -29,6 +29,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     g++ \
+    ca-certificates \
     git \
     curl \
     libhdf5-dev \
@@ -54,7 +55,22 @@ COPY MANIFEST.in ./
 RUN export SETUPTOOLS_SCM_PRETEND_VERSION_FOR_PYPSA_APP \
     && uv sync --frozen --extra server --extra policy --no-dev
 
-# Stage 3: Runtime stage (pypsa-app backend)
+# Stage 3: the packed model trees the app publishes as templates on start.
+# Each manifest's pinned commit is fetched shallow and detached under
+# /app/workflows/<model_id>.
+# Not built on `builder`, so a source edit does not refetch the trees.
+FROM python:3.13-slim@sha256:09a17cad02668ae61ece136b4fd36ac3849e14f670ebedb637ea3e15580525bc AS pins
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+COPY pins.toml ./
+COPY scripts/fetch_pins.py scripts/fetch_pins.py
+COPY src/knowledge/base/models/ src/knowledge/base/models/
+RUN python3 scripts/fetch_pins.py
+
+# Stage 4: Runtime stage (pypsa-app backend)
 FROM python:3.13-slim@sha256:09a17cad02668ae61ece136b4fd36ac3849e14f670ebedb637ea3e15580525bc AS backend
 
 ARG PIXI_VERSION
@@ -85,6 +101,7 @@ RUN groupadd -r appuser -g 1000 && \
 # Copy from builder stage with correct ownership
 COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv
 COPY --from=builder --chown=appuser:appuser /app/src /app/src
+COPY --from=pins --chown=appuser:appuser /app/workflows /app/workflows
 COPY --from=frontend --chown=appuser:appuser /app/src/pypsa_app/backend/static/app /app/src/pypsa_app/backend/static/app
 
 # Pixi resolves the conda env of dispatched Snakemake workflows (pypsa-eur et al).
@@ -113,7 +130,7 @@ EXPOSE 8000
 ENTRYPOINT ["tini", "--"]
 CMD ["pypsa-app"]
 
-# Stage 4: Guest stage (guest image for both workflow-run and tool-call microVMs)
+# Stage 5: Guest stage (guest image for both workflow-run and tool-call microVMs)
 #
 # Pixi brings the workflow's own Python, so no interpreter, app code or logger
 # plugin lives here on the default PATH. Built straight off the Debian release

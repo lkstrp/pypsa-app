@@ -44,6 +44,7 @@ class SnapshotCause(enum.StrEnum):
     UPLOAD = "upload"
     WRITE = "write"
     BACKFILL = "backfill"
+    TEMPLATE = "template"
 
 
 class SnapshotEntryKind(enum.StrEnum):

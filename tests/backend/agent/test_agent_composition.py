@@ -488,6 +488,39 @@ def test_project_sentence_renders_no_checkout_without_a_workflow_url() -> None:
     assert "an empty project directory" in text
 
 
+def test_an_unfilled_bound_project_names_its_model_and_commit_without_clone() -> None:
+    project = ProjectDirInfo(
+        project_id=PROJECT_ID,
+        workdir="/nonexistent/x",
+        model_id="alpha",
+        source_state="unfilled",
+        workflow_sha="abc123",
+    )
+
+    text = project_instructions(run_context(bare_deps(project=project)))
+
+    assert "alpha" in text
+    assert "abc123" in text
+    assert "read or change a workflow file" in text
+    assert "clone" not in text.lower()
+
+
+def test_a_filled_bound_project_renders_the_checkout_line() -> None:
+    project = ProjectDirInfo(
+        project_id=PROJECT_ID,
+        workdir="/nonexistent/x",
+        workflow_url="http://repo",
+        model_id="alpha",
+        source_state="filled",
+        workflow_sha="abc123",
+    )
+
+    text = project_instructions(run_context(bare_deps(project=project)))
+
+    assert "a checkout of http://repo (alpha)" in text
+    assert "clone" not in text.lower()
+
+
 def test_an_uncloned_project_on_one_model_gets_the_clone_now_rule(
     tmp_path: Path,
 ) -> None:

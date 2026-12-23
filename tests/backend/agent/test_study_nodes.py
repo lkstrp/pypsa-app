@@ -55,6 +55,7 @@ TABLE: dict[str, tuple[str, ...]] = {
     "chat": (
         "exec",
         "runs",
+        "clone",
         "reports",
         "charts",
         "networks",
@@ -97,6 +98,7 @@ TABLE: dict[str, tuple[str, ...]] = {
         "networks",
         "exec",
         "runs",
+        "clone",
         "backends",
         "stage",
         "feedback",

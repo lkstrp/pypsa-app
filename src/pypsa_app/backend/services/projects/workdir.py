@@ -15,6 +15,8 @@ from pypsa_app.backend.schemas.project import (
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.publish import request_publish
+from pypsa_app.backend.services.projects.source import ensure_source
+from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.utils.uploads import max_upload_bytes
 from pypsa_app.backend.workdir import tree
@@ -80,6 +82,9 @@ def _write(
 ) -> WorkdirEntryResponse:
     require(access, ProjectRole.EDITOR)
     project = access.project
+    if is_unfilled(project):
+        ensure_source(project.id)
+        db.refresh(project)
     require_workdir_writable(db, project)
     # An upload shares its bytes with the snapshot via the tier; a write stays a file.
     entry = tree.write_workdir_file(

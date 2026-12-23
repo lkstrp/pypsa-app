@@ -26,6 +26,12 @@ services:
       # The worker makes the turn's model calls, the api reads the same settings.
       PYPSA_APP_AGENT_LLM_BASE_URL: http://fakellm:8080/v1
       PYPSA_APP_AGENT_LLM_API_KEY: fake
+      # Registers `fixture-workflow` with a packed template, see build_fixture_repo.sh.
+      PYPSA_APP_APP_KNOWLEDGE_DIR: /fixtures/knowledge
+      PYPSA_APP_APP_TEMPLATES_DIR: /fixtures/templates
+    volumes:
+    - ../data/fixture-knowledge:/fixtures/knowledge:ro
+    - ../data/fixture-templates:/fixtures/templates:ro
     depends_on:
       dex:
         condition: service_healthy
@@ -36,6 +42,11 @@ services:
     environment:
       PYPSA_APP_AGENT_LLM_BASE_URL: http://fakellm:8080/v1
       PYPSA_APP_AGENT_LLM_API_KEY: fake
+      PYPSA_APP_APP_KNOWLEDGE_DIR: /fixtures/knowledge
+      PYPSA_APP_APP_TEMPLATES_DIR: /fixtures/templates
+    volumes:
+    - ../data/fixture-knowledge:/fixtures/knowledge:ro
+    - ../data/fixture-templates:/fixtures/templates:ro
     depends_on:
       fakellm:
         condition: service_healthy

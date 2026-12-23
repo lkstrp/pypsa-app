@@ -19,17 +19,20 @@ from pypsa_app.backend.models import (
     AgentSession,
     Job,
     MessageStatus,
+    Project,
     User,
     UserStatus,
 )
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.assistant.status import settle_message
+from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.turn import run_turn
 from tests.support.agent import enqueue_turn, session_frames
 from tests.support.agent_monitors import add_session
 from tests.support.fakes.fakellm import open_gate, release_gate
 from tests.support.fakes.fakellm_endpoint import make_fakellm_ready
 from tests.support.settings import settings_override
+from tests.support.template import source_state
 from tests.support.users import add_project, add_user
 from tests.support.waiting import async_wait_for
 from tests.support.worker import serving_worker
@@ -146,6 +149,23 @@ async def test_a_turn_completes_with_parts_usage_history_and_a_settled_frame(
     assert frames[-1]["message"]["id"] == str(reply.id)
     assert frames[-1]["message"]["status"] == "complete"
     assert frames[-1]["message"]["failure"] is None
+
+
+async def test_a_turn_leaves_an_unfilled_project_empty(
+    unfilled_env: tuple[Session, User, Project],
+    fakellm_server: str,
+    log: MemorySessionLog,
+) -> None:
+    db, user, project = unfilled_env
+    make_fakellm_ready(fakellm_server)
+    reply = enqueue_turn(db, add_session(db, user, project), "hello")
+
+    async with _worker(log):
+        row = await _settled(reply.id)
+
+    assert row.status == MessageStatus.COMPLETE
+    assert source_state(db, project) == "unfilled"
+    assert [p.name for p in project_dir(project).iterdir()] == [".pypsa-app"]
 
 
 async def test_a_claim_publishes_the_streaming_row_then_the_monitors(

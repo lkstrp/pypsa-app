@@ -74,6 +74,7 @@ from pypsa_app.backend.services.metering import run_cost
 from pypsa_app.backend.services.networks import ingest, records
 from pypsa_app.backend.services.projects import attach, delete, members, workdir
 from pypsa_app.backend.services.projects import project as project_service
+from pypsa_app.backend.services.projects.source import prepare_source
 from pypsa_app.backend.services.projects.workflow import clone_project_workflow
 from pypsa_app.backend.services.reports import document as report_service
 from pypsa_app.backend.services.runs import control, dispatch
@@ -309,6 +310,7 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda s, a: dispatch.resolve_run_target(s.db, access=a),
         EDITOR,
     ),
+    "source.prepare_source": (lambda s, a: prepare_source(s.db, a), EDITOR),
     "workflow.clone_project_workflow": (
         lambda s, a: clone_project_workflow(s.db, a, "not-a-workflow", None),
         EDITOR,

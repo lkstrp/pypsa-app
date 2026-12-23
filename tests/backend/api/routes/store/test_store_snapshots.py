@@ -1600,6 +1600,11 @@ def _session_names_a_run(*, proposal: bool) -> Callable[[Env], Response]:
     return send
 
 
+def _session_claims_the_template_cause(*, proposal: bool) -> Callable[[Env], Response]:
+    body = _proposal(0, None, []) if proposal else _body(1, [])
+    return lambda e: e.post({**body, "cause": "template"})
+
+
 def _token_direct_publish(run: Callable[[], dict]) -> Callable[[Env], Response]:
     return lambda e: e.post(
         _body(1, [_entry("a", b"a")], cause="upload"), e.run(**run())[0]
@@ -1657,6 +1662,16 @@ def _token_proposal(run: Callable[[], dict]) -> Callable[[Env], Response]:
             _session_names_a_run(proposal=True),
             "only a run token names a run",
             id="session-proposal-names-a-run",
+        ),
+        pytest.param(
+            _session_claims_the_template_cause(proposal=False),
+            "only the hub publishes a snapshot with cause template",
+            id="session-publish-claims-the-template-cause",
+        ),
+        pytest.param(
+            _session_claims_the_template_cause(proposal=True),
+            "only the hub publishes a snapshot with cause template",
+            id="session-proposal-claims-the-template-cause",
         ),
     ],
 )

@@ -19,6 +19,7 @@ BOOT = {
     "app.data_dir",
     "app.base_url",
     "app.port",
+    "app.templates_dir",
     "store.app_url",
     "store.file_host_url",
     "store.file_host_port",

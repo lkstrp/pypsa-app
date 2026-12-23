@@ -1,0 +1,427 @@
+"""Filling a template-bound project's source, the seam every trigger goes through."""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+import threading
+from typing import TYPE_CHECKING
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.orm import Session as OrmSession
+
+from pypsa_app.backend.bucket import require_bucket
+from pypsa_app.backend.database import new_session
+from pypsa_app.backend.models import (
+    Project,
+    StorePublishRequest,
+    StoreSnapshot,
+    WorkflowTemplate,
+)
+from pypsa_app.backend.services.projects.fork import copy_project, copy_project_files
+from pypsa_app.backend.services.projects.publish import (
+    ensure_current,
+    publish_project,
+    request_publish,
+)
+from pypsa_app.backend.services.projects.source import (
+    aensure_source,
+    ensure_source,
+    ensure_source_for_paths,
+)
+from pypsa_app.backend.services.projects.workflow import (
+    WorkflowReadyError,
+    clone_project_workflow,
+    clone_state,
+    clone_workflow,
+)
+from pypsa_app.backend.services.store.snapshots import (
+    adopt_template,
+    current_files,
+)
+from pypsa_app.backend.services.store.tier import durable_tier
+from pypsa_app.backend.workdir.paths import project_dir
+from tests.support.git import git
+from tests.support.template import evict_bundles, failed_fill
+from tests.support.users import admin_user, editor_access
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from sqlalchemy.orm import Session
+
+    from pypsa_app.backend.models import User
+
+
+@pytest.fixture
+def world(
+    unfilled_env: tuple[Session, User, Project],
+) -> tuple[Session, Project, str]:
+    db, _user, project = unfilled_env
+    return db, project, project.workflow_sha
+
+
+def _snapshots(db: Session, project: Project) -> list[StoreSnapshot]:
+    db.expire_all()
+    return list(
+        db.scalars(
+            sa.select(StoreSnapshot)
+            .where(StoreSnapshot.project_id == project.id)
+            .order_by(StoreSnapshot.version)
+        )
+    )
+
+
+def test_fill_places_the_pinned_tree_with_a_clean_git_state(world) -> None:
+    db, project, commit = world
+
+    assert ensure_source(project.id) is True
+
+    db.refresh(project)
+    root = project_dir(project)
+    assert (root / "Snakefile").read_text() == "rule all:\n    input: []\n"
+    assert (root / "config" / "config.yaml").read_text() == "run: {}\n"
+    assert git("rev-parse", "HEAD", cwd=root) == commit
+    assert git("status", "--porcelain", cwd=root) == ""
+    assert project.source_state == "filled"
+    assert project.workflow_error is None
+    snaps = _snapshots(db, project)
+    assert [(s.version, s.cause.value) for s in snaps] == [(1, "template")]
+    assert project.snapshot_version == 1
+    assert clone_state(db, project) == ("ready", None)
+
+
+def test_adoption_checks_no_file_blob_the_template_committed(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, _commit = world
+    heads: list[str] = []
+    tier = durable_tier()
+    real = tier.head_blob
+
+    def head(digest: str) -> int | None:
+        heads.append(digest)
+        return real(digest)
+
+    monkeypatch.setattr(tier, "head_blob", head)
+
+    template = db.get(WorkflowTemplate, project.template_id)
+    adopt_template(db, tier, project.id, template)
+
+    bundle = _snapshots(db, project)[0].bundle_hash
+    assert set(heads) == {bundle}
+
+
+def test_a_second_call_fills_nothing(world) -> None:
+    db, project, _commit = world
+    ensure_source(project.id)
+
+    assert ensure_source(project.id) is False
+
+    assert len(_snapshots(db, project)) == 1
+
+
+def test_a_file_written_before_the_fill_wins_over_the_template(world) -> None:
+    db, project, _commit = world
+    root = project_dir(project)
+    (root / "Snakefile").write_text("mine\n")
+    (root / "notes.txt").write_text("keep\n")
+
+    assert ensure_source(project.id) is True
+
+    assert (root / "Snakefile").read_text() == "mine\n"
+    assert (root / "notes.txt").read_text() == "keep\n"
+    assert (root / "config" / "config.yaml").exists()
+    db.refresh(project)
+    snaps = _snapshots(db, project)
+    assert snaps[-1].cause.value == "template"
+    assert snaps[-1].version == project.snapshot_version
+
+
+def test_a_first_fill_keeps_the_app_dirs_unpublished_files(world) -> None:
+    _db, project, _commit = world
+    app = project_dir(project) / ".pypsa-app"
+    staged = app / "uploads" / "a" / "net.nc"
+    staged.parent.mkdir(parents=True)
+    staged.write_text("staged\n")
+    identity = (app / "project.json").read_text()
+
+    assert ensure_source(project.id) is True
+
+    assert staged.read_text() == "staged\n"
+    assert (app / "project.json").read_text() == identity
+
+
+def test_a_file_at_a_template_folders_path_wins_over_the_folder(world) -> None:
+    _db, project, _commit = world
+    (project_dir(project) / "config").write_text("mine\n")
+
+    assert ensure_source(project.id) is True
+
+    assert (project_dir(project) / "config").read_text() == "mine\n"
+    assert (project_dir(project) / "Snakefile").exists()
+
+
+def test_a_file_beneath_a_template_files_path_wins_over_the_file(world) -> None:
+    _db, project, _commit = world
+    (project_dir(project) / "Snakefile").mkdir()
+    (project_dir(project) / "Snakefile" / "a.smk").write_text("mine\n")
+
+    assert ensure_source(project.id) is True
+
+    assert (project_dir(project) / "Snakefile" / "a.smk").read_text() == "mine\n"
+    assert (project_dir(project) / "config" / "config.yaml").exists()
+
+
+def test_a_fork_of_an_unfilled_project_fills(world) -> None:
+    db, project, _commit = world
+    request_publish(db, project.id, cause="turn")
+    db.commit()
+    publish_project(project.id)
+    db.refresh(project)
+    fork, _ids = copy_project(db, project, admin_user(db))
+    db.commit()
+    copy_project_files(project, fork, session_ids={})
+
+    assert ensure_source(fork.id) is True
+
+    assert (project_dir(fork) / "Snakefile").exists()
+    assert (project_dir(fork) / ".pypsa-app" / "project.json").exists()
+
+
+async def test_the_async_wrapper_fills(world) -> None:
+    _db, project, _commit = world
+
+    assert await aensure_source(project.id) is True
+
+    assert (project_dir(project) / "Snakefile").exists()
+
+
+def test_a_failed_fill_records_the_error_and_a_retry_succeeds(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, _commit = world
+    refused = failed_fill(project.id, monkeypatch)
+    assert "bucket down" not in refused.detail
+    db.refresh(project)
+    assert project.source_state == "unfilled"
+    shown = "An unexpected error occurred"
+    assert project.workflow_error == shown
+    assert clone_state(db, project) == ("failed", shown)
+
+    assert ensure_source(project.id) is True
+
+    db.refresh(project)
+    assert project.source_state == "filled"
+    assert project.workflow_error is None
+    assert [s.cause.value for s in _snapshots(db, project)].count("template") == 1
+
+
+def test_a_retry_keeps_a_file_written_after_a_failed_fill(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, _commit = world
+    root = project_dir(project)
+    failed_fill(project.id, monkeypatch)
+    (root / "notes.txt").write_text("keep\n")
+
+    assert ensure_source(project.id) is True
+
+    assert (root / "notes.txt").read_text() == "keep\n"
+    assert (root / "Snakefile").exists()
+    publish_project(project.id)
+    assert "notes.txt" in current_files(db, project.id)
+
+
+def test_a_pending_publish_request_does_not_fail_the_fill(world) -> None:
+    db, project, _commit = world
+    (project_dir(project) / "notes.txt").write_text("keep\n")
+    request_publish(db, project.id, cause="turn")
+    db.commit()
+
+    assert ensure_source(project.id) is True
+
+    assert (project_dir(project) / "Snakefile").exists()
+    db.refresh(project)
+    assert project.source_state == "filled"
+    left = db.scalar(
+        sa.select(sa.func.count(StorePublishRequest.id)).where(
+            StorePublishRequest.project_id == project.id
+        )
+    )
+    assert left == 0
+
+
+def test_a_request_on_an_empty_project_does_not_fail_the_fill(world) -> None:
+    db, project, _commit = world
+    request_publish(db, project.id, cause="turn")
+    db.commit()
+
+    assert ensure_source(project.id) is True
+
+    assert (project_dir(project) / "Snakefile").exists()
+
+
+def test_an_edit_and_its_request_during_a_fill_survive_it(world) -> None:
+    db, project, _commit = world
+    snakefile = project_dir(project) / "Snakefile"
+
+    def edit(_session: Session) -> None:
+        if snakefile.exists():
+            return
+        with new_session() as other:
+            if other.get_one(Project, project.id).snapshot_version is None:
+                return
+            snakefile.write_text("mine\n")
+            request_publish(other, project.id, cause="turn")
+            other.commit()
+
+    # The first commit that gives the project a snapshot adopts the template.
+    sa.event.listen(OrmSession, "after_commit", edit)
+    try:
+        assert ensure_source(project.id) is True
+    finally:
+        sa.event.remove(OrmSession, "after_commit", edit)
+
+    assert snakefile.read_text() == "mine\n"
+    assert (project_dir(project) / "config" / "config.yaml").exists()
+    publish_project(project.id)
+    db.expire_all()
+    assert current_files(db, project.id)["Snakefile"].size == len("mine\n")
+
+
+@pytest.mark.parametrize("job_first", [False, True])
+def test_a_retry_publishes_the_edits_of_an_open_request(
+    world, monkeypatch: pytest.MonkeyPatch, *, job_first: bool
+) -> None:
+    db, project, _commit = world
+    failed_fill(project.id, monkeypatch)
+    (project_dir(project) / "Snakefile").write_text("mine\n")
+    request_publish(db, project.id, cause="turn")
+    db.commit()
+    if job_first:
+        publish_project(project.id)
+
+    assert ensure_source(project.id) is True
+
+    assert (project_dir(project) / "Snakefile").read_text() == "mine\n"
+    assert (project_dir(project) / "config" / "config.yaml").exists()
+    db.expire_all()
+    assert current_files(db, project.id)["Snakefile"].size == len("mine\n")
+
+
+def test_concurrent_triggers_fill_once(world) -> None:
+    db, project, _commit = world
+    results: list[bool] = []
+
+    def run() -> None:
+        results.append(ensure_source(project.id))
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert sorted(results) == [False, True]
+    assert [s.cause.value for s in _snapshots(db, project)] == ["template"]
+
+
+@pytest.mark.parametrize("publish_first", [False, True])
+async def test_a_clone_after_a_failed_fill_outlives_the_template_snapshot(
+    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, publish_first: bool
+) -> None:
+    db, project, _commit = world
+    failed_fill(project.id, monkeypatch)
+    other = tmp_path / "other"
+    other.mkdir()
+    git("init", "-q", "-b", "main", cwd=other)
+    (other / "Snakefile").write_text("# other\n")
+    git("add", ".", cwd=other)
+    git("commit", "-q", "-m", "one", cwd=other)
+    db.refresh(project)
+
+    await clone_project_workflow(
+        db, editor_access(project), "https://example.invalid/other", None
+    )
+    project.workflow_url = f"file://{other}"
+    db.commit()
+    clone_workflow(project.id)
+    if publish_first:
+        publish_project(project.id)
+        shutil.rmtree(project_dir(project))
+    ensure_current(project.id)
+
+    assert (project_dir(project) / "Snakefile").read_text() == "# other\n"
+    assert not (project_dir(project) / "config").exists()
+    requested = sa.select(StorePublishRequest.id).where(
+        StorePublishRequest.project_id == project.id
+    )
+    assert (db.scalar(requested) is None) is publish_first
+
+
+async def test_a_clone_requested_during_a_fill_waits_and_is_refused(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, _commit = world
+    evict_bundles()
+    store = require_bucket()
+    real = store.download
+    entered, go = threading.Event(), threading.Event()
+
+    def held(digest: str, dest: Path) -> None:
+        entered.set()
+        go.wait(20)
+        real(digest, dest)
+
+    monkeypatch.setattr(store, "download", held)
+    fill = asyncio.create_task(aensure_source(project.id))
+    assert await asyncio.to_thread(entered.wait, 20)
+    clone = asyncio.create_task(
+        clone_project_workflow(
+            db, editor_access(project), "https://example.invalid/other", None
+        )
+    )
+    # Lets a clone that takes no lock finish before the fill does.
+    await asyncio.wait({clone}, timeout=0.5)
+    go.set()
+
+    assert await fill is True
+    with pytest.raises(WorkflowReadyError):
+        await clone
+    db.refresh(project)
+    assert project.source_state == "filled"
+    assert project.template_id is not None
+
+
+def test_paths_fill_only_when_the_template_has_one(world) -> None:
+    db, project, _commit = world
+
+    assert ensure_source_for_paths(db, project, ["results/net.nc"]) is False
+    assert not (project_dir(project) / "Snakefile").exists()
+
+    assert ensure_source_for_paths(db, project, ["results/net.nc", "config"]) is True
+    assert (project_dir(project) / "config" / "config.yaml").exists()
+
+
+def test_a_project_without_a_template_is_a_no_op(world) -> None:
+    db, project, _commit = world
+    project.template_id = None
+    project.source_state = None
+    db.commit()
+
+    assert ensure_source(project.id) is False
+    assert ensure_source_for_paths(db, project, ["Snakefile"]) is False
+    assert _snapshots(db, project) == []
+
+
+def test_a_registered_project_is_a_no_op(world, tmp_path: Path) -> None:
+    db, project, _commit = world
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    project.path = str(checkout)
+    db.commit()
+
+    assert ensure_source(project.id) is False
+    assert _snapshots(db, project) == []

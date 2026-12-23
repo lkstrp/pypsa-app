@@ -6,6 +6,8 @@
 !README.md
 !MANIFEST.in
 !alembic.ini
+!pins.toml
+!scripts/fetch_pins.py
 !src/
 !frontend/app/
 !docker/

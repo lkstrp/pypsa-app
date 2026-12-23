@@ -11,7 +11,7 @@ import stat
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 from . import _gitbundle as gitbundle
@@ -27,6 +27,7 @@ from ._uses import touch_use
 from ._walk import (
     fs_now_ns,
     hash_file,
+    link_text,
     load_other,
     load_state,
     save_state,
@@ -182,6 +183,15 @@ def _remove_stale(workdir: Path, keep: set[str], only: set[str] | None) -> None:
         return holds
 
     scan(workdir, "")
+
+
+def _unlink_parents(workdir: Path, paths: set[str]) -> None:
+    """Remove each real or guest link standing where a folder above `paths` belongs."""
+    parents = {p for path in paths for p in PurePosixPath(path).parents if p.name}
+    # Top down, so no lookup below goes through a link.
+    for parent in sorted(parents, key=lambda p: len(p.parts)):
+        if link_text(workdir / parent) is not None:
+            (workdir / parent).unlink()
 
 
 def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> None:
@@ -597,14 +607,18 @@ def materialise(  # noqa: PLR0913
     `optional` selects whose blob the store lacks is left absent. A symlink the git
     state tracks is recreated when its relative target stays inside `workdir`. `prune`
     is `all` for every path outside the snapshot, `known` for those the walk state
-    knows, `none` for no path. `keep_local` leaves a path edited since the last walk, or
-    one the walk never saw that holds other bytes, in place and counts it as skipped.
+    knows, `none` for no path. Unless `none`, a link above a snapshot path goes too, so
+    nothing is placed through it. `keep_local` leaves a path edited since the last walk,
+    or one the walk never saw that holds other bytes, in place and counts it as skipped.
     """
     workdir.mkdir(parents=True, exist_ok=True)
     started = fs_now_ns(workdir)
     written_ns, known = load_state(workdir)
     header = snapshot.header
     tracked, links, fetched = _restore_git(header, workdir, tier, store)
+    if prune != "none":
+        # The walk skips a link that leaves the project, so the prune may not know it.
+        _unlink_parents(workdir, {r.path for r in (*snapshot.files, *snapshot.entries)})
 
     plan: list[tuple[FileRow, bool, bool]] = []  # row, copy, kept
     blobs: dict[str, int | None] = {}

@@ -18,6 +18,8 @@ from pydantic import ValidationError
 
 from knowledge import GENERIC_CONFIG
 from pypsa_app.backend.schemas.study import Bundle, Verdict
+from pypsa_app.backend.services.projects.source import ensure_source
+from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.study.bundle import check_bundle
 from pypsa_app.backend.services.study.checks.config_static import grep_consumers
 from pypsa_app.backend.services.study.checks.reference import reference_config
@@ -146,6 +148,9 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
             f"'{project.model_id}'",
         )
 
+    if is_unfilled(project):
+        ensure_source(project.id)
+        db.refresh(project)
     model_root = project_dir(project)
     layout = profile.config if profile is not None else GENERIC_CONFIG
     default_cfg = _load_default_config(

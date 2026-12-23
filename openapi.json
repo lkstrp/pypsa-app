@@ -11986,7 +11986,8 @@
        "turn",
        "upload",
        "write",
-       "backfill"
+       "backfill",
+       "template"
       ],
       "title": "Cause",
       "type": "string"
@@ -12148,7 +12149,8 @@
        "turn",
        "upload",
        "write",
-       "backfill"
+       "backfill",
+       "template"
       ],
       "title": "Cause",
       "type": "string"
@@ -14624,6 +14626,7 @@
       "enum": [
        "absent",
        "cloning",
+       "unfilled",
        "ready",
        "failed"
       ],
