@@ -304,3 +304,125 @@ def test_the_driver_refuses_a_quantity_it_has_no_recipe_for(
 
     with pytest.raises(SystemExit):
         ns["main"]()
+
+
+# --- the site quantities: prices where one site sits ----------------------------------
+
+
+def _site_file(*, capped: bool = True, gas: bool = True) -> xr.Dataset:
+    """Two German regions and a French one; gas is priced at the western German one."""
+    t = ("snapshots",)
+    buses = ["DE0 0", "DE0 1", "FR0 0", *(["DE0 1 gas"] if gas else [])]
+    prices = [[10, 20, 30, 40], [20, 40, 60, 80], [50, 50, 50, 50]]
+    data: dict[str, Any] = {
+        "snapshots_snapshot": (
+            t,
+            np.array(
+                ["2013-01-01T00", "2013-01-01T03", "2013-01-01T06", "2013-01-01T09"],
+                dtype="datetime64[ns]",
+            ),
+        ),
+        "snapshots_objective": (t, np.full(STEPS, HOURS)),
+        "buses_carrier": (("buses_i",), ["AC", "AC", "AC", *(["gas"] if gas else [])]),
+        "buses_country": (("buses_i",), ["DE", "DE", "FR", *([""] if gas else [])]),
+        "buses_location": (("buses_i",), ["", "", "", *(["DE0 1"] if gas else [])]),
+        "buses_x": (("buses_i",), [13.4, 7.0, 2.3, *([7.0] if gas else [])]),
+        "buses_y": (("buses_i",), [52.5, 51.4, 48.9, *([51.4] if gas else [])]),
+        "buses_t_marginal_price": (
+            ("snapshots", "buses_t_marginal_price_i"),
+            np.array([*prices, *([[30.0, 30.1, 30.0, 30.1]] if gas else [])]).T,
+        ),
+    }
+    coords: dict[str, Any] = {
+        "snapshots": np.arange(STEPS),
+        "buses_i": buses,
+        "buses_t_marginal_price_i": buses,
+    }
+    if capped:
+        data["global_constraints_mu"] = (("global_constraints_i",), [3.0, -85.0])
+        coords["global_constraints_i"] = ["lv_limit", "CO2Limit-2030"]
+    return xr.Dataset(data, coords=coords)
+
+
+ESSEN = {"site": "7.01,51.45,de"}
+
+
+def test_the_site_price_is_that_of_the_nearest_bus_of_its_country_step_by_step(
+    recipes: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    rows = recipes["site_electricity_price"](_site_file(), ESSEN)
+
+    assert rows == [
+        {"step": step, "hours": HOURS, "value": value}
+        for step, value in enumerate([20.0, 40.0, 60.0, 80.0])
+    ]
+    with (tmp_path / "analysis/quantities/site-electricity-price.meta.csv").open() as f:
+        (meta,) = csv.DictReader(f)
+    assert (meta["buses"], meta["mean"], meta["min"], meta["max"]) == (
+        "DE0 1",
+        "50.0",
+        "20.0",
+        "80.0",
+    )
+    assert float(meta["bus_distance_km"]) < 10
+    assert float(meta["zone_mean"]) == pytest.approx(37.5)
+
+
+def test_the_site_price_can_average_the_nearest_buses(
+    recipes: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    rows = recipes["site_electricity_price"](_site_file(), {"site": "7.01,51.45,DE,2"})
+
+    assert [row["value"] for row in rows] == [15.0, 30.0, 45.0, 60.0]
+
+
+@pytest.mark.parametrize(
+    ("site", "match"),
+    [("", "pass --arg site=lon,lat,country"), ("7,51,PL", "no priced electricity bus")],
+)
+def test_a_site_that_cannot_be_placed_stops_the_extraction(
+    recipes: dict[str, Any], site: str, match: str
+) -> None:
+    with pytest.raises(SystemExit, match=match):
+        recipes["site_electricity_price"](_site_file(), {"site": site})
+
+
+def test_the_gas_price_is_one_value_at_the_site_s_region(
+    recipes: dict[str, Any],
+) -> None:
+    assert recipes["gas_price"](_site_file(), ESSEN) == [{"value": 30.05}]
+    # no gas bus where the site is: no row, never another region's price
+    assert recipes["gas_price"](_site_file(), {"site": "13.4,52.5,DE"}) == []
+    assert recipes["gas_price"](_site_file(gas=False), ESSEN) == []
+
+
+def test_a_gas_price_that_moves_through_the_year_is_refused(
+    recipes: dict[str, Any],
+) -> None:
+    ds = _site_file()
+    prices = ds["buses_t_marginal_price"].values.copy()
+    prices[0, 3] = 45.0
+    ds["buses_t_marginal_price"] = (ds["buses_t_marginal_price"].dims, prices)
+
+    with pytest.raises(SystemExit, match="it is not one fuel price"):
+        recipes["gas_price"](ds, ESSEN)
+
+
+def test_the_carbon_price_is_the_cap_s_shadow_price_else_the_configured_one(
+    recipes: dict[str, Any], tmp_path: Path
+) -> None:
+    assert recipes["carbon_price"](_site_file(), {}) == [{"value": 85.0}]
+
+    networks = tmp_path / "results" / "syn-run" / "networks"
+    networks.mkdir(parents=True)
+    _site_file(capped=False).to_netcdf(networks / "solved_2030.nc")
+    with xr.open_dataset(networks / "solved_2030.nc") as ds:
+        assert recipes["carbon_price"](ds, {}) == []
+        (networks.parent / "config.yaml").write_text(
+            "costs:\n  emission_prices:\n    co2:\n      2030: 120\n      2040: 200\n"
+        )
+        assert recipes["carbon_price"](ds, {}) == [{"value": 120.0}]

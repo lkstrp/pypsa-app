@@ -178,3 +178,22 @@ def test_a_script_that_does_not_load_is_a_reference_error(
         "methods/flat: The knowledge card 'methods/flat' names the script "
         "flat_program.py, which is not beside it"
     )
+
+
+def test_two_topics_ask_one_key_with_one_question(tmp_path: Path) -> None:
+    handle = _copy(tmp_path)
+    add_method_script(handle.root)
+    _answer(handle, FITTING)
+    alpha = handle.root / "general" / "topics" / "alpha.md"
+    same = (
+        "user_inputs:\n"
+        "- {kind: number, key: site_heat, question: How much heat?, default: 40}\n"
+        "when_to_use:"
+    )
+    alpha.write_text(alpha.read_text().replace("when_to_use:", same))
+    assert reference_errors(handle) == []
+
+    alpha.write_text(alpha.read_text().replace("default: 40", "default: 50"))
+    assert reference_errors(handle) == [
+        "topics/beta: user input site_heat differs from the one topics/alpha asks"
+    ]

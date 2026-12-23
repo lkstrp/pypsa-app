@@ -5,9 +5,15 @@ here before it ships.
 """
 
 import pytest
+from pydantic import TypeAdapter
 
 from knowledge import CARRIER_BOOKS, Registry, default_root
+from pypsa_app.backend.agent.knowledge_tools import ask_draft
 from pypsa_app.backend.schemas.chart_inputs import GeometryQuery, GridQuery, TableQuery
+from pypsa_app.backend.schemas.charts import TableChart
+from pypsa_app.backend.schemas.questions import QuestionDraft
+from pypsa_app.backend.services.study import asks
+from pypsa_app.backend.services.study.specs import KEYS
 from tests.support.knowledge import real_knowledge
 
 MODELS = Registry.open(default_root()).ids()
@@ -74,3 +80,38 @@ def test_input_queries_match_the_chart_schemas(model: str):
 
     for file in real_knowledge(model).input_files():
         schemas[file.source].model_validate(file.query)
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_a_figure_drawn_from_a_file_is_a_table_chart_of_the_app(model: str):
+    for topic in real_knowledge(model).topics():
+        for item in topic.deliverables:
+            if item.chart is None:
+                continue
+            TableChart.model_validate(
+                {
+                    "source": "table",
+                    "form": item.chart.form,
+                    "files": [item.file],
+                    "query": item.chart.query,
+                    "facet": item.chart.facet,
+                }
+            )
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_every_user_input_is_a_question_card_the_app_accepts(model: str):
+    draft = TypeAdapter(QuestionDraft)
+
+    for topic in real_knowledge(model).topics():
+        for item in topic.user_inputs:
+            card = draft.validate_python(ask_draft(item).model_dump())
+            asks._check_draft(card)
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_no_user_input_takes_the_key_of_a_study_spec(model: str):
+    taken = {key.id for key in KEYS}
+
+    for topic in real_knowledge(model).topics():
+        assert not taken & {item.key for item in topic.user_inputs}, topic.id

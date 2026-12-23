@@ -52,6 +52,9 @@ provides:
 - system-cost
 - energy-balance
 - electricity-price
+- site-electricity-price
+- gas-price
+- carbon-price
 limitations:
 - 2025 is a free investment step on top of the existing fleet, not a back-cast of today's
   system.

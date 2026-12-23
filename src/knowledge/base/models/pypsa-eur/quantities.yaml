@@ -262,3 +262,315 @@ recipes:
   - 'Time-weighted, not load-weighted: what a consumer pays on average is the load-weighted
     price.'
   - 'Marginal prices of a linear model: no scarcity pricing, few spikes.'
+- id: site-electricity-price
+  how: 'marginal price of the AC bus nearest to the site within its country (great-circle
+    distance on the bus coordinates), per snapshot, with the snapshot''s hours; pass
+    --arg site=lon,lat,country[,k] to average the k nearest buses. Also writes site-electricity-price.meta.csv
+    (buses, distance, mean, min, max and the mean over the country''s buses).'
+  code: |
+    def _site(ds, args):
+        """The AC buses nearest to args['site'] = 'lon,lat,country[,k]' as [(bus, km)]."""
+        parts = [p.strip() for p in str(args.get("site", "")).split(",")]
+        if len(parts) not in (3, 4):
+            raise SystemExit("pass --arg site=lon,lat,country[,k], e.g. site=7.0,51.45,DE")
+        lon, lat, country = float(parts[0]), float(parts[1]), parts[2].upper()
+        nearest = int(parts[3]) if len(parts) == 4 else 1
+        priced = set(np.asarray(ds["buses_t_marginal_price_i"].values).astype(str))
+        where = country_of(ds)
+        carrier = static(ds, "buses", "carrier", "AC")
+        x, y = static(ds, "buses", "x", 0.0), static(ds, "buses", "y", 0.0)
+        found = []
+        for bus, kind, bx, by in zip(names(ds, "buses"), carrier, x, y):
+            if kind != "AC" or where[bus] != country or bus not in priced:
+                continue
+            a, b = np.radians([lat, by])
+            half = np.sin((b - a) / 2) ** 2 + np.cos(a) * np.cos(b) * np.sin(np.radians(bx - lon) / 2) ** 2
+            found.append((bus, float(2 * 6371.0 * np.arcsin(np.sqrt(half)))))
+        if not found:
+            raise SystemExit(f"no priced electricity bus in {country}")
+        found.sort(key=lambda item: item[1])
+        return found[:nearest], [bus for bus, _ in found]
+
+
+    def _prices(ds, buses):
+        """Marginal prices of `buses` as snapshots x buses."""
+        columns = list(np.asarray(ds["buses_t_marginal_price_i"].values).astype(str))
+        values = np.asarray(ds["buses_t_marginal_price"].values, dtype=float)
+        return values[:, [columns.index(bus) for bus in buses]]
+
+
+    def site_electricity_price(ds, args):
+        """Electricity price at the site per time step, EUR/MWh, with the step's hours."""
+        site, zone = _site(ds, args)
+        buses = [bus for bus, _ in site]
+        price = np.round(_prices(ds, buses).mean(axis=1), 1)
+        hours = weights(ds, "objective")
+        run, horizon = _describe(ds.encoding.get("source", ""))
+        meta = OUT / "site-electricity-price.meta.csv"
+        key = (str(run), str(_snapshot_year(ds)), str(horizon))
+        fields = ["run", "weather_year", "horizon", "buses", "bus_distance_km", "mean", "min", "max", "zone_mean"]
+        kept = []
+        if meta.exists():
+            with meta.open(newline="") as handle:
+                kept = [r for r in csv.DictReader(handle) if (r["run"], r["weather_year"], r["horizon"]) != key]
+        kept.append({
+            "run": key[0], "weather_year": key[1], "horizon": key[2],
+            "buses": " + ".join(buses),
+            "bus_distance_km": round(max(km for _, km in site), 1),
+            "mean": round(float((hours * price).sum() / hours.sum()), 2),
+            "min": float(price.min()), "max": float(price.max()),
+            "zone_mean": round(float((hours[:, None] * _prices(ds, zone)).sum() / (hours.sum() * len(zone))), 2),
+        })
+        OUT.mkdir(parents=True, exist_ok=True)
+        with meta.open("w", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(kept)
+        return [{"step": i, "hours": float(h), "value": float(v)} for i, (h, v) in enumerate(zip(hours, price))]
+  caveats:
+  - The price is a regional marginal price of a cost-minimising dispatch, not a retail
+    or contract price; network charges, levies and taxes come on top.
+  - Steps are as long as the run's time resolution (three hours in the reference configs);
+    name the node used and its distance from the site.
+  - The runs' prices are smoother than day-ahead prices, with few spikes and no scarcity
+    pricing.
+- id: gas-price
+  how: mean marginal price of the bus with carrier gas located at the site's electricity
+    node; one value per file, refused when it moves by 0.2 EUR/MWh or more over the
+    year.
+  requires:
+  - site-electricity-price
+  code: |
+    def gas_price(ds, args):
+        """Price of gas at the site's region, EUR/MWh of fuel; no row where gas is not modelled."""
+        site, _ = _site(ds, args)
+        location = bus_attr(ds, "location", "")
+        carrier = bus_attr(ds, "carrier", "")
+        priced = set(np.asarray(ds["buses_t_marginal_price_i"].values).astype(str))
+        at_site = {bus for bus, _ in site}
+        buses = [bus for bus in names(ds, "buses") if carrier[bus] == "gas" and location[bus] in at_site and bus in priced]
+        if not buses:
+            return []
+        price = np.round(_prices(ds, buses).mean(axis=1), 1)
+        if price.max() - price.min() >= 0.2:
+            raise SystemExit(f"the gas price at {buses} moves by {price.max() - price.min():.1f} EUR/MWh over the year; it is not one fuel price")
+        return [{"value": round(float(price.mean()), 2)}]
+  caveats:
+  - A power-only config has no gas bus and yields no row; use the sector-coupled run's
+    value for the same horizon and say so.
+  - The value is the cost-table fuel price, flat through the year, not a market curve.
+- id: carbon-price
+  how: absolute shadow price of the global constraint whose name starts with CO2Limit;
+    where the run has no cap, costs.emission_prices.co2 for the horizon from results/<run>/config.yaml.
+  code: |
+    def carbon_price(ds, args):
+        """Carbon price, EUR/t CO2: the emission cap's shadow price, else the price set in the run's config."""
+        constraints = names(ds, "global_constraints")
+        shadow = static(ds, "global_constraints", "mu", 0.0)
+        for name, value in zip(constraints, shadow):
+            if name.startswith("CO2Limit"):
+                return [{"value": round(abs(float(value)), 2)}]
+        source = Path(ds.encoding.get("source", ""))
+        run, horizon = _describe(source)
+        config = source.parent.parent / "config.yaml"
+        if not config.exists():
+            return []
+        import yaml
+
+        prices = (yaml.safe_load(config.read_text()).get("costs", {}).get("emission_prices", {}) or {}).get("co2")
+        if isinstance(prices, dict):
+            prices = prices.get(horizon)
+        return [] if prices is None else [{"value": float(prices)}]
+  caveats:
+  - With a cap the value is what the cap makes a tonne worth in that run, not a market
+    forecast; without one it is the price path the config sets. Say which of the two
+    applied.
+- id: run-frame
+  how: 'counts and sums read off the file: snapshots, summed objective weights, AC buses
+    (detail: sha1 of their sorted names, first 12 characters), countries of the AC buses,
+    load by carrier (generator weights x loads_t_p), mean marginal cost per fossil carrier
+    over generators and links, the constant of every global constraint, and from results/<run>/config.yaml
+    when present: losses option, solver, sector switch, carbon price of the horizon.'
+  code: |
+    FOSSIL = ("CCGT", "OCGT", "coal", "lignite", "oil", "gas")
+
+
+    def _config_of(ds):
+        source = Path(ds.encoding.get("source", ""))
+        config = source.parent.parent / "config.yaml"
+        if not config.exists():
+            return None
+        import yaml
+
+        return yaml.safe_load(config.read_text()) or {}
+
+
+    def run_frame(ds, args):
+        """What a run is, row by row: (aspect, detail, value)."""
+        import hashlib
+
+        rows = []
+        w = weights(ds, "objective")
+        rows.append({"aspect": "snapshots", "detail": "", "value": float(ds.sizes["snapshots"])})
+        rows.append({"aspect": "hours", "detail": "", "value": float(w.sum())})
+        carrier = static(ds, "buses", "carrier", "AC")
+        ac = sorted(b for b, c in zip(names(ds, "buses"), carrier) if c == "AC")
+        fingerprint = hashlib.sha1("\n".join(ac).encode()).hexdigest()[:12]
+        rows.append({"aspect": "ac-buses", "detail": fingerprint, "value": float(len(ac))})
+        where = country_of(ds)
+        countries = sorted({where[b] for b in ac})
+        rows.append({"aspect": "countries", "detail": " ".join(countries), "value": float(len(countries))})
+        if len(names(ds, "loads")):
+            wg = weights(ds, "generators")
+            energy = (wg[:, None] * series(ds, "loads", "p")).sum(axis=0)
+            if not energy.any():
+                energy = (wg[:, None] * varying(ds, "loads", "p_set", 0.0)).sum(axis=0)
+            by = {}
+            for c, e in zip(static(ds, "loads", "carrier", ""), energy):
+                by[c] = by.get(c, 0.0) + float(e)
+            rows += [{"aspect": "load", "detail": c, "value": v} for c, v in sorted(by.items())]
+        for component in ("generators", "links"):
+            if not len(names(ds, component)):
+                continue
+            cost = varying(ds, component, "marginal_cost", 0.0).mean(axis=0)
+            for fuel in FOSSIL:
+                mask = static(ds, component, "carrier", "") == fuel
+                if mask.any():
+                    rows.append({"aspect": "marginal-cost", "detail": f"{component} {fuel}", "value": round(float(cost[mask].mean()), 2)})
+        for name, value in zip(names(ds, "global_constraints"), static(ds, "global_constraints", "constant", 0.0)):
+            rows.append({"aspect": "global-constraint", "detail": name, "value": float(value)})
+        config = _config_of(ds)
+        if config is not None:
+            options = (config.get("solving") or {}).get("options") or {}
+            rows.append({"aspect": "losses", "detail": str(options.get("transmission_losses")), "value": 0.0})
+            rows.append({"aspect": "solver", "detail": str(((config.get("solving") or {}).get("solver") or {}).get("name")), "value": 0.0})
+            rows.append({"aspect": "sector", "detail": str((config.get("sector") or {}).get("enabled")), "value": 0.0})
+        return rows
+  caveats:
+  - The fossil marginal cost carries fuel and carbon price together; in a sector-coupled
+    run the plants are links whose marginal cost leaves the fuel out.
+  - Losses, solver and sector switch appear only when the run's config.yaml sits beside
+    its networks folder.
+- id: components
+  how: names, carrier, bus0/bus1 (bus for one-port components), p_nom_extendable, capital_cost
+    and p_nom_opt (s_nom_opt for lines, e_nom_opt for stores) of generators, storage units,
+    stores, links and lines.
+  code: |
+    def components(ds, args):
+        """Every asset: (component, name, carrier, bus0, bus1, extendable, capital_cost, value)."""
+        rows = []
+        for component, size, ext in (("generators", "p_nom_opt", "p_nom_extendable"), ("storage_units", "p_nom_opt", "p_nom_extendable"), ("stores", "e_nom_opt", "e_nom_extendable"), ("links", "p_nom_opt", "p_nom_extendable"), ("lines", "s_nom_opt", "s_nom_extendable")):
+            if not len(names(ds, component)):
+                continue
+            two = component in ("links", "lines")
+            bus0 = static(ds, component, "bus0" if two else "bus", "")
+            bus1 = static(ds, component, "bus1", "") if two else np.full(len(bus0), "", dtype=object)
+            carrier = static(ds, component, "carrier", "")
+            extendable = static(ds, component, ext, 0.0)
+            capital = static(ds, component, "capital_cost", 0.0)
+            capacity = static(ds, component, size, 0.0)
+            for row in zip(names(ds, component), carrier, bus0, bus1, extendable, capital, capacity):
+                name, c, b0, b1, e, k, v = row
+                rows.append({"component": component, "name": str(name), "carrier": str(c or ("AC" if component == "lines" else "")), "bus0": str(b0), "bus1": str(b1), "extendable": int(bool(e)), "capital_cost": float(k), "value": float(v) if np.isfinite(v) else 0.0})
+        return rows
+  caveats:
+  - Store capacities are energy (MWh), all others power (MW, link capacity at bus0).
+- id: link-flows
+  how: 'links_t_p0 with the objective weights: positive flow is forward (bus0 to bus1),
+    negative backward; hours at the limit where |p0| >= 99.9 % of p_nom_opt; prices from
+    buses_t_marginal_price at both ends; rent = sum of weight x |price1 - price0| x |p0|.
+    Links are those with carrier DC, or --arg links=a,b.'
+  code: |
+    def link_flows(ds, args):
+        """Per link: flows both ways, hours at limit, prices at both ends, congestion rent."""
+        w = weights(ds, "objective")
+        wanted = [x for x in str(args.get("links", "")).split(",") if x]
+        link_names = names(ds, "links")
+        carrier = static(ds, "links", "carrier", "")
+        pick = [i for i, (n, c) in enumerate(zip(link_names, carrier)) if (n in wanted if wanted else c == "DC")]
+        if not pick:
+            return []
+        p0 = series(ds, "links", "p0")
+        size = static(ds, "links", "p_nom_opt", 0.0)
+        bus0, bus1 = static(ds, "links", "bus0", ""), static(ds, "links", "bus1", "")
+        price_names = list(np.asarray(ds["buses_t_marginal_price_i"].values).astype(str)) if "buses_t_marginal_price_i" in ds else []
+        prices = np.asarray(ds["buses_t_marginal_price"].values, dtype=float) if price_names else None
+
+        def price(bus):
+            if prices is None or bus not in price_names:
+                return np.full(len(w), np.nan)
+            return prices[:, price_names.index(bus)]
+
+        rows = []
+        for i in pick:
+            flow, cap = p0[:, i], float(size[i])
+            a, b = price(bus0[i]), price(bus1[i])
+            values = {
+                "p_nom_mw": cap,
+                "forward_mwh": float((w * np.clip(flow, 0, None)).sum()),
+                "backward_mwh": float((w * np.clip(-flow, 0, None)).sum()),
+                "hours_at_limit": float(w[np.abs(flow) >= 0.999 * cap].sum()) if cap > 0 else 0.0,
+                "price0": float((w * a).sum() / w.sum()),
+                "price1": float((w * b).sum() / w.sum()),
+                "congestion_rent_eur": float(np.nansum(w * np.abs(b - a) * np.abs(flow))),
+            }
+            rows += [{"link": str(link_names[i]), "bus0": str(bus0[i]), "bus1": str(bus1[i]), "quantity": q, "value": v} for q, v in values.items()]
+        return rows
+  caveats:
+  - A sector-coupled run splits a DC link into a link and a "-reversed" twin; name both.
+  - The rent is what the price gap earns on the flow, not the link owner's income after
+    losses and charges.
+- id: co2-emissions
+  how: 'with a store of carrier co2 whose name contains atmosphere: its energy at the last
+    step minus the first; otherwise generators: weight x p / efficiency x co2_emissions
+    of the carrier, plus links with a fuel bus: weight x p0 x co2_emissions of bus0''s
+    carrier.'
+  code: |
+    def co2_emissions(ds, args):
+        """CO2 emitted in the year, t/a, by carrier, with how it was counted."""
+        stores = names(ds, "stores")
+        atmosphere = [i for i, n in enumerate(stores) if "atmosphere" in n]
+        if atmosphere:
+            e = series(ds, "stores", "e")
+            i = atmosphere[0]
+            return [{"source": "atmosphere store", "carrier": "all", "value": float(e[-1, i] - e[0, i])}]
+        factor = dict(zip(names(ds, "carriers"), static(ds, "carriers", "co2_emissions", 0.0)))
+        wg = weights(ds, "generators")
+        totals = {}
+        if len(names(ds, "generators")):
+            p = series(ds, "generators", "p")
+            eff = static(ds, "generators", "efficiency", 1.0)
+            for c, energy, e in zip(static(ds, "generators", "carrier", ""), (wg[:, None] * p).sum(axis=0), eff):
+                if factor.get(c, 0.0):
+                    totals[c] = totals.get(c, 0.0) + float(energy / (e or 1.0) * factor[c])
+        if len(names(ds, "links")):
+            bus_carrier = bus_attr(ds, "carrier", "")
+            p0 = series(ds, "links", "p0")
+            for c, b0, energy in zip(static(ds, "links", "carrier", ""), static(ds, "links", "bus0", ""), (wg[:, None] * p0).sum(axis=0)):
+                fuel = bus_carrier.get(b0, "")
+                if factor.get(fuel, 0.0) and energy > 0:
+                    totals[c] = totals.get(c, 0.0) + float(energy * factor[fuel])
+        return [{"source": "fuel x emission factor", "carrier": c, "value": v} for c, v in sorted(totals.items()) if v]
+  caveats:
+  - Emission factors are the carriers' co2_emissions in t per MWh of fuel.
+  - A sector-coupled run counts every sector's emissions through its atmosphere store.
+- id: curtailment
+  how: 'generators of carrier onwind, offwind-*, solar* and ror: weight x (p_max_pu x p_nom_opt
+    - p), summed by carrier.'
+  code: |
+    def curtailment(ds, args):
+        """Available but unused renewable energy, MWh/a, by carrier."""
+        if not len(names(ds, "generators")):
+            return []
+        w = weights(ds, "generators")
+        carrier = static(ds, "generators", "carrier", "")
+        size = static(ds, "generators", "p_nom_opt", 0.0)
+        available = varying(ds, "generators", "p_max_pu", 1.0) * size[None, :]
+        lost = (w[:, None] * np.clip(available - series(ds, "generators", "p"), 0, None)).sum(axis=0)
+        totals = {}
+        for c, v in zip(carrier, lost):
+            if c.startswith(("onwind", "offwind", "solar", "ror")):
+                totals[c] = totals.get(c, 0.0) + float(v)
+        return [{"carrier": c, "value": v} for c, v in sorted(totals.items())]
+  caveats:
+  - Counts what the model chose not to use, for any reason (grid limits, no demand).

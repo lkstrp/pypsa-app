@@ -9,9 +9,9 @@ methods:
   role: the reference grid's substrate — control which pre-built fleet the with/without
     pair sees before trusting any delta
 - id: single-asset-cba
-  role: 'the headline: PINT/TOOT run set against the fixed reference; B1 system-cost,
-    B2 CO2 and B3 RES deltas monetise the asset mechanically, its own capex compared
-    off-model'
+  role: 'the headline: a with and a without run against one reference, compared by
+    the asset_cba program over their solved networks (check table first); B1 system-cost,
+    B2 CO2 and B3 RES deltas, its own capex compared with the B1 saving'
 - id: market-resolution
   role: the market view of the pair — both runs at one region per country when the
     user asks for a market run; never mix resolutions between the with and without
@@ -23,22 +23,23 @@ methods:
   role: the timing dimension — does the benefit persist across horizons as the system
     decarbonises around the asset
 defaults:
-- aspect: overnight-foresight
-  is: 'one target year, all capacity decided at once (foresight: overnight); the CBA
-    run set inherits it'
+- aspect: one-horizon
+  is: 'one target year, all capacity decided at once; the pair inherits the reference''s
+    foresight and year (a registered run such as nwe-power-50 is one 2030 step)'
   note: reach for a pathway method only when timing is the question — a single-horizon
     benefit does not need one.
 - aspect: transmission-expansion
   is: the shipped config co-optimises line/link expansion under transmission_limit,
-    so the rest of the grid adapts around the assessed asset; the asset itself is
-    pinned non-extendable by the CBA method
+    so the rest of the grid adapts around the assessed asset unless the reference
+    holds it fixed (nwe-power-50 does, with transmission_limit v1.0); the asset enters at
+    its fixed size, not extendable
   note: a strict fixed-reference-grid reading wants expansion frozen — see the transmission-expansion-projects
     carrier card for the levers.
 ---
 
 ## Approach
 
-One of pypsa-eur's strongest topics, and since the single-asset-cba method landed the canonical study is a verified mechanical pipeline, not a sketch of steps: declare the asset (any component, or a composite like bus + conversion link + load), solve reference and perturbed variants with the model's own solver, and B1/B2/B3 fall out direction-signed against the reference, with real TYNDP/NEP candidates loadable via transmission_projects when the asset is a listed project. The intervention is not confined to supply: a production pathway lands as a composite add and a demand change as set/scale ops that reach the time-varying load series, so B1 reads as the (negative) cost of serving it. System design under a whole demand scenario stays the capacity-expansion topic; this card prices the delta of one named intervention.
+One of pypsa-eur's strongest topics. The canonical study solves the system with and without the asset and reads B1/B2/B3 as the difference against the reference. Here the reference is a registered run or one of the project's own solved runs, and the asset is put in or taken out through its carrier's boundary ladder: a user's interconnector as a row in the manual project list plus the edit that makes it two-way, a listed TYNDP/NEP project by its row in the transmission project files. The two solved networks are then compared by the single-asset-cba method's program, which warns when they differ by more than the asset. System design under a whole demand scenario stays the capacity-expansion topic; this card prices the delta of one named intervention.
 
 ## Trade-offs
 

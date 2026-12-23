@@ -17,4 +17,4 @@ known_issues:
   newer pixi, and scripts/build_availability_raster.py repairing self-crossing region borders
   (make_valid) before their union, which the unrepaired script refuses.'
 - A link added from a transmission project list carries power one way only in a power-only run
-  (p_min_pu is never set); the hvdc-interconnectors card names the edit that makes it two-way.
+  (p_min_pu is never set); the transmission-expansion-projects card names the edit that makes it two-way.

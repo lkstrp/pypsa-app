@@ -39,3 +39,86 @@ quantities:
   - value
   definition: The time-weighted mean of the wholesale electricity price at each electricity
     node, with the node's country.
+- id: site-electricity-price
+  title: Electricity price at a site
+  unit: EUR/MWh
+  columns:
+  - step
+  - hours
+  - value
+  definition: The wholesale electricity price at the place of one site, for every time
+    step of the year in order, with the hours the step stands for; the hours of a year
+    sum to 8,760.
+- id: gas-price
+  title: Gas price at a site
+  unit: EUR/MWh
+  columns:
+  - value
+  definition: The price of natural gas as a fuel at the place of one site, before network
+    charges, taxes and the cost of carbon, as one value for the year.
+- id: carbon-price
+  title: Carbon price
+  unit: EUR/t
+  columns:
+  - value
+  definition: What emitting a tonne of CO2 costs in the modelled year.
+- id: run-frame
+  title: Run frame
+  unit: mixed
+  columns:
+  - aspect
+  - detail
+  - value
+  definition: 'What a run is, for checking that two runs can be compared: time steps and
+    hours, the electricity nodes (count, and a fingerprint of their names in detail),
+    the countries, the load by carrier (MWh/a), the mean marginal cost of each fossil
+    technology (EUR/MWh, carrying the carbon and fuel prices), any emissions cap, and
+    what the run''s config says on losses, solver and sectors when the config is beside
+    the file.'
+- id: components
+  title: Components
+  unit: MW
+  columns:
+  - component
+  - name
+  - carrier
+  - bus0
+  - bus1
+  - extendable
+  - capital_cost
+  - value
+  definition: Every asset of the network by name, with its carrier, the buses it connects,
+    whether the model could size it (extendable 1), its annualised capital cost per unit
+    of capacity (EUR/MW/a) and its capacity after optimisation (MW, MWh for stores).
+- id: link-flows
+  title: Link flows
+  unit: mixed
+  columns:
+  - link
+  - bus0
+  - bus1
+  - quantity
+  - value
+  definition: 'For each DC link (or the links named with --arg links=a,b): the energy carried
+    each way over the year (forward_mwh from bus0 to bus1, backward_mwh the other way), the
+    capacity (p_nom_mw), the hours at its limit (hours_at_limit), the time-weighted mean
+    price at each end (price0, price1, EUR/MWh) and the congestion rent (congestion_rent_eur:
+    price difference times flow, EUR/a).'
+- id: co2-emissions
+  title: CO2 emissions
+  unit: t/a
+  columns:
+  - source
+  - carrier
+  - value
+  definition: The carbon dioxide emitted in the year, t/a, by technology; source says how
+    it was counted (fuel burnt times the fuel's emission factor, or the atmosphere store
+    of a sector-coupled run).
+- id: curtailment
+  title: Curtailment
+  unit: MWh/a
+  columns:
+  - carrier
+  - value
+  definition: Wind, solar and run-of-river energy that was available but not used in the
+    year, MWh/a, by carrier.

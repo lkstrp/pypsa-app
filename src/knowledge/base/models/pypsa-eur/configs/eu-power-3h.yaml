@@ -61,6 +61,8 @@ provides:
 - system-cost
 - energy-balance
 - electricity-price
+- site-electricity-price
+- carbon-price
 limitations:
 - 'The carbon path is borrowed: 2035 and 2040 take the sector-coupled run''s shadow prices.'
 - Prices in 2035 and 2040 sit on two levels, with little in between.

@@ -30,6 +30,8 @@ def reference_errors(handle: Knowledge) -> list[str]:
     """Every id a topic, config, run or recipe names resolves in the tree.
 
     A topic's `quantities` are in the vocabulary and its `analysis` is a method.
+    Two topics that ask the same user-input key ask the same question, since a
+    question card is matched to its card by key.
     A method's `script` loads; a topic whose analysis has one fits it: every
     user-input key is one of its `INPUTS`, the topic lists every quantity it
     reads, and a deliverable's file and columns are among its `OUTPUTS`.
@@ -54,8 +56,16 @@ def reference_errors(handle: Knowledge) -> list[str]:
             continue
         if script is not None:
             scripts[method] = script
+    asked: dict[str, tuple[str, object]] = {}
     for topic in handle.topics():
         where = f"topics/{topic.id}"
+        for item in topic.user_inputs:
+            first, other = asked.setdefault(item.key, (topic.id, item))
+            if other != item:
+                errors.append(
+                    f"{where}: user input {item.key} differs from the one "
+                    f"topics/{first} asks"
+                )
         errors.extend(
             f"{where}: quantity {ref.id} is not a quantity"
             for ref in topic.quantities

@@ -2,6 +2,7 @@
 id: single-asset-cba
 title: single-asset CBA — TOOT/PINT run set against a fixed reference grid
 family: grid-and-security
+script: asset_cba.py
 when_to_use:
 - cost-benefit analysis of a specific project, asset, or intervention
 - is this line / plant / interconnector worth building — with/without counterfactual

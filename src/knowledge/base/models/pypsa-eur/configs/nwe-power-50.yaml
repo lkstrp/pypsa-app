@@ -69,6 +69,8 @@ provides:
 - system-cost
 - energy-balance
 - electricity-price
+- site-electricity-price
+- carbon-price
 limitations:
 - 'Today''s grid, fixed: lines and links do not expand (transmission_limit v1.0) and no planned
   project is added, so there is no Germany to Great Britain link.'
