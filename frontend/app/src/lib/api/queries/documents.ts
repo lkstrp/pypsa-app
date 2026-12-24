@@ -10,19 +10,23 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query"
+import { citesAddress } from "@/lib/directive"
 import { api, unwrapSchema, unwrapVoid } from "../client"
 import { isNotFound } from "../errors"
 import type {
+  ChartDefinition,
   DocumentCreate,
   DocumentKind,
   DocumentListItem,
   DocumentResponse,
   DocumentSave,
+  DocumentUse,
   DocumentVersion,
   MapDocument,
   ReportDocument,
 } from "../types"
 import { boardKeys } from "./boards"
+import { chartKeys, markListed, rereadPinned } from "./charts"
 import { projectKeys } from "./projects"
 import { gated, showApiError, toast, type ReadOptions } from "./shared"
 
@@ -44,6 +48,8 @@ export const documentKeys = {
   details: () => ["document"] as const,
   detail: (id: string | undefined) => ["document", id] as const,
   versions: (id: string | undefined) => ["documents", "versions", id] as const,
+  uses: (projectId: string, address: string, sessionId: string | undefined) =>
+    ["document-uses", projectId, address, sessionId] as const,
 }
 
 export const isReportDocument = (doc: DocumentResponse | undefined): doc is ReportDocument =>
@@ -147,6 +153,29 @@ export function useDocumentVersions(
   return useQuery({ ...query, ...gated(query, opts) })
 }
 
+/** The places that show the chart at an address, leaving out the chat `sessionId`. */
+export function useUses(
+  projectId: string,
+  address: string,
+  { sessionId, enabled }: { sessionId?: string; enabled: boolean },
+) {
+  return useQuery({
+    queryKey: documentKeys.uses(projectId, address, sessionId),
+    queryFn: async ({ signal }) =>
+      unwrapSchema<DocumentUse[]>(
+        await api.GET("/api/v1/projects/{project_id}/uses", {
+          signal,
+          params: {
+            path: { project_id: projectId },
+            query: { address, session_id: sessionId },
+          },
+        }),
+      ),
+    enabled,
+    throwOnError: false,
+  })
+}
+
 /** Cache `doc` as its detail unless a newer version is already cached. */
 function cacheIfNewer(qc: QueryClient, doc: DocumentResponse): void {
   const cached = qc.getQueryData<DocumentResponse>(documentKeys.detail(doc.id))
@@ -154,13 +183,24 @@ function cacheIfNewer(qc: QueryClient, doc: DocumentResponse): void {
     qc.setQueryData(documentKeys.detail(doc.id), doc)
 }
 
-function refreshLists(qc: QueryClient, doc: Pick<DocumentResponse, "project_id" | "kind">) {
+function refreshLists(qc: QueryClient, doc: DocumentResponse) {
   // The version histories sit under this root too.
   qc.invalidateQueries({ queryKey: documentKeys.lists() })
   // The sidebar lists reports and maps from the project's contents.
   qc.invalidateQueries({ queryKey: projectKeys.contents(doc.project_id) })
-  // A board figure draws from its chart document.
-  if (doc.kind === "chart") qc.invalidateQueries({ queryKey: boardKeys.all(doc.project_id) })
+  // A report that cites a chart lists it.
+  if (doc.kind === "report") {
+    const { markdown } = doc.body
+    rereadPinned(
+      qc,
+      (chart) => !chart.listed && !!chart.document_id && markdown.includes(chart.document_id),
+    )
+  }
+  // Board figures and cited charts draw from their chart document.
+  if (doc.kind === "chart") {
+    qc.invalidateQueries({ queryKey: boardKeys.all(doc.project_id) })
+    qc.invalidateQueries({ queryKey: chartKeys.latest() })
+  }
 }
 
 /** Cache a write's answer over any read that started before it. */
@@ -288,7 +328,30 @@ export function useDeleteDocument() {
       // Reset, not remove: a mounted pane refetches and meets the 404.
       qc.resetQueries({ queryKey: documentKeys.detail(id) })
       qc.invalidateQueries({ queryKey: documentKeys.lists() })
+      if (kind === "chart") {
+        qc.invalidateQueries({ queryKey: boardKeys.all(projectId) })
+        qc.invalidateQueries({ queryKey: chartKeys.latest() })
+        rereadPinned(qc, (chart) => chart.document_id === id)
+      }
       qc.invalidateQueries({ queryKey: projectKeys.contents(projectId) })
+    },
+    onError: showApiError,
+  })
+}
+
+/** List a document a chat made, so it stays when the chat is deleted. */
+export function useKeepDocument(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (id: string) =>
+      unwrapSchema<DocumentResponse>(
+        await api.POST("/api/v1/projects/{project_id}/documents/{document_id}/keep", {
+          params: { path: { project_id: projectId, document_id: id } },
+        }),
+      ),
+    onSuccess: async (doc) => {
+      markListed(qc, doc.id)
+      await cacheWritten(qc, doc)
     },
     onError: showApiError,
   })
@@ -310,6 +373,23 @@ export async function createDocument(
   void qc.invalidateQueries({ queryKey: documentKeys.lists() })
   await qc.invalidateQueries({ queryKey: projectKeys.contents(projectId) })
   return doc
+}
+
+/** Create the chart document of an inline definition, which the server names if untitled. */
+export function useCreateChart(projectId: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (chart: {
+      definition: ChartDefinition
+      title?: string | null
+      caption?: string | null
+    }) =>
+      createDocument(qc, projectId, {
+        kind: "chart",
+        name: chart.title?.trim().slice(0, 255) || undefined,
+        body: { definition: chart.definition, caption: chart.caption ?? null },
+      }),
+  })
 }
 
 /** Create an empty report, toasting the outcome, and return undefined on failure. */
@@ -362,12 +442,16 @@ const hasBlock = (text: string, block: string): boolean =>
 
 const APPEND_ATTEMPTS = 3
 
-/** Append `markdown` to a report as a new block unless it has it, saving against a fresh read. */
+/**
+ * Append `markdown` to a report as a new block unless it has it, saving against a fresh read. A
+ * chart's line is had once the report cites `cites`, since saving rewrites the line.
+ */
 export async function appendToReport(
   qc: QueryClient,
   projectId: string,
   reportId: string,
   markdown: string,
+  cites?: string,
 ): Promise<{ report: ReportDocument; appended: boolean }> {
   for (let attempt = 1; ; attempt++) {
     const read = unwrapSchema<DocumentResponse>(
@@ -377,7 +461,9 @@ export async function appendToReport(
     )
     if (read.kind !== "report") throw new Error("This document is not a report.")
     const stored = read.body.markdown
-    if (hasBlock(stored, markdown.trim())) {
+    const held =
+      cites === undefined ? hasBlock(stored, markdown.trim()) : citesAddress(stored, cites)
+    if (held) {
       cacheIfNewer(qc, read)
       return { report: read, appended: false }
     }
@@ -401,7 +487,7 @@ export async function appendToReport(
 export function useAppendToReport(projectId: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ reportId, markdown }: { reportId: string; markdown: string }) =>
-      appendToReport(qc, projectId, reportId, markdown),
+    mutationFn: (to: { reportId: string; markdown: string; cites?: string }) =>
+      appendToReport(qc, projectId, to.reportId, to.markdown, to.cites),
   })
 }

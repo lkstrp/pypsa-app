@@ -90,7 +90,6 @@
   },
   "source": "table"
  },
- "directive": "::chart{source=\"table\" form=\"heatmap\" files='[\"costs.csv\"]' query='{\"unit\":\"EUR/kW\",\"x\":\"year\",\"series\":\"technology\",\"value\":\"cost\",\"filters\":{\"scenario\":\"ambitious\"}}'}",
  "lint": {
   "facet": null,
   "notes": [],

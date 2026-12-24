@@ -183,6 +183,7 @@ beforeEach(() => {
     figures: [],
     hidden: [],
     skipped: [],
+    missing: [],
   })
   fetchStub.route("/api/v1/projects/A/networks/components/Carrier", {
     columns: [],

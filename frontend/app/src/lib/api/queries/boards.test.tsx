@@ -18,6 +18,7 @@ const board = (version: string): Board => ({
   figures: [],
   hidden: [],
   skipped: [],
+  missing: [],
 })
 
 describe("useBoard", () => {

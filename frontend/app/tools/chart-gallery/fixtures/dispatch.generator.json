@@ -143,7 +143,6 @@
   },
   "source": "dispatch"
  },
- "directive": "::chart{source=\"dispatch\" form=\"generator\" networks='[\"network-a\"]'}",
  "lint": {
   "facet": null,
   "notes": [

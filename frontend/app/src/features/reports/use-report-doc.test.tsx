@@ -23,6 +23,7 @@ import { documentKeys } from "@/lib/api/queries"
 import { REPORT_KIND } from "./kind"
 import { clearAgentEdit, markAgentEdit, takeAgentEdit } from "@/lib/report-edits"
 import { useReportDoc } from "./use-report-doc"
+import { editorMarkdown } from "./doc/editor"
 
 const DESC = { kind: "report", reportId: "r1", projectId: "p1" } as const
 
@@ -885,6 +886,116 @@ describe("useReportDoc", () => {
     await waitFor(() => expect(result.current.editor).toBeTruthy())
     const { result: pill } = renderHook(() => REPORT_KIND.useRename!(DESC))
     expect(pill.current).toBeNull()
+  })
+})
+
+describe("useReportDoc chart lines", () => {
+  const inline = `::chart{source="statistics" form="bar" networks='["a.record"]'}`
+  const cited = (n: number) =>
+    `::chart{address="chart:00000000-0000-4000-8000-00000000000${n}" id="0000000${n}"}`
+
+  const saveAfterTyping = async (markdown: string, stored: string) => {
+    http.route("/api/v1/projects/p1/documents/r1", report({ markdown }))
+    const { result } = setup()
+    await waitFor(() => expect(result.current.editor).toBeTruthy())
+    type(result, " More.")
+    http.reply(report({ markdown: stored, version: 2 }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900)
+    })
+    await waitFor(() => expect(result.current.report?.version.number).toBe(2))
+    return result
+  }
+  const sent = () => (puts()[0].body as { body: { markdown: string } }).body.markdown
+
+  it("an inline line becomes a citation after save, with no second save", async () => {
+    const stored = `${cited(1)}\n\nBody. More.`
+    const result = await saveAfterTyping(`${inline}\n\nBody.`, stored)
+
+    expect(sent()).toBe(`${inline}\n\nBody. More.`)
+    expect(editorMarkdown(result.current.editor!)).toBe(stored)
+    expect(result.current.report?.body.markdown).toBe(stored)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(puts()).toHaveLength(1)
+
+    // The update is no undo step, so undo takes back the typing and keeps the citation.
+    act(() => {
+      result.current.editor!.commands.undo()
+    })
+    expect(editorMarkdown(result.current.editor!)).toBe(`${cited(1)}\n\nBody.`)
+  })
+
+  it("sends no body with a rename after a save rewrote a chart line", async () => {
+    const result = await saveAfterTyping(`${inline}\n\nBody.`, `${cited(1)}\n\nBody. More.`)
+
+    act(() => result.current.rename("Renamed"))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900)
+    })
+
+    expect(puts()).toHaveLength(2)
+    expect(puts()[1].body).toMatchObject({ name: "Renamed" })
+    expect(puts()[1].body).not.toHaveProperty("body")
+  })
+
+  it("pairs like lines in order, in a row too, past one quoted in a code block", async () => {
+    const quoted = "```\n" + inline + "\n```"
+    const row = (...lines: string[]) => `:::row\n\n${lines.join("\n\n")}\n\n:::`
+    const stored = `${quoted}\n\n${cited(1)}\n\n${row(cited(2), "Side.")}\n\nBody. More.`
+    const result = await saveAfterTyping(
+      `${quoted}\n\n${inline}\n\n${row(inline, "Side.")}\n\nBody.`,
+      stored,
+    )
+
+    expect(editorMarkdown(result.current.editor!)).toBe(stored)
+  })
+
+  it("a chart edited while saving keeps the local edit", async () => {
+    const markdown = `${inline}\n\n${inline}\n\nBody.`
+    const putBodies: { body: { markdown: string } }[] = []
+    let answer!: (response: Response) => void
+    const gate = new Promise<Response>((resolve) => {
+      answer = resolve
+    })
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } })
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: Request | string, init?: RequestInit) => {
+        const request = typeof input === "string" ? new Request(input, init) : input
+        if (request.method !== "PUT") {
+          const path = new URL(request.url).pathname
+          return json(path.endsWith("/r1") ? report({ markdown }) : getBody(request.url))
+        }
+        putBodies.push(await request.clone().json())
+        return putBodies.length === 1 ? gate : json(report({ version: 3 }))
+      }),
+    )
+    const { result } = setup()
+    await waitFor(() => expect(result.current.editor).toBeTruthy())
+    type(result, " More.")
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900)
+    })
+    await waitFor(() => expect(putBodies).toHaveLength(1))
+
+    // The second chart, one position after the first.
+    act(() => {
+      result.current.editor!.commands.command(({ tr }) => {
+        tr.setNodeAttribute(1, "title", "Mine")
+        return true
+      })
+    })
+    await act(async () => {
+      answer(json(report({ markdown: `${cited(1)}\n\n${cited(2)}\n\nBody. More.`, version: 2 })))
+      await vi.advanceTimersByTimeAsync(900)
+    })
+    await waitFor(() => expect(putBodies).toHaveLength(2))
+
+    const edited = `::chart{source="statistics" form="bar" networks='["a.record"]' title="Mine"}`
+    expect(putBodies[1].body.markdown).toBe(`${cited(1)}\n\n${edited}\n\nBody. More.`)
   })
 })
 

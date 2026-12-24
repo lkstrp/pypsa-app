@@ -196,7 +196,6 @@
   "query": {},
   "source": "conversion_graph"
  },
- "directive": "::chart{source=\"conversion_graph\" form=\"conversion_graph\" networks='[\"network-a\"]'}",
  "lint": {
   "facet": null,
   "notes": [],

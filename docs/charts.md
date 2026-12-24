@@ -48,6 +48,53 @@ files are drawn from the files in its workdir (see [runs.md](runs.md#input-chart
 - **Reports**: a chart is a block of the report. The pill's Add to report menu appends a chat or
   board chart to one.
 
+## One chart, one address
+
+A chart is one thing with one address. A chat card, a board figure and a report that show it all
+hold that address, not a copy of the chart. `chart:<id>` means the newest version, `chart:<id>@3`
+means version 3 and stays as it is. A board figure that nobody has adjusted is one of the built-in
+figures and is named by its place, such as `network:<path>#results/<figure>`, which always means
+what that place shows now.
+
+### In a report
+
+A report cites a chart with one line:
+
+```md
+::chart{address="chart:<id>"}
+```
+
+The line can also carry `title`, `subtitle`, `caption`, `credit` and `width`, which change how this
+report frames the chart. Without them the report shows the chart's own title and caption. Saving
+the report gives the line an `id`, which names that place in the report.
+
+You can still write a chart out in the line (`source`, `form` and the rest). Saving the report
+turns it into a chart of its own and rewrites the line to cite it.
+
+**Add to report** writes the citing line, and **Copy directive** copies it. From a chat card of an
+older version they cite that version, otherwise the newest, so the report shows later changes.
+Adding a chart to a report that already cites the address changes nothing.
+
+### Keep
+
+A chart drawn in chat is not listed among the project's charts. Any project member can open it by
+its address. Adding it to a board or a report lists it, and so does **Keep** on the chat card,
+which then says Kept.
+
+Deleting a conversation also deletes the charts made in it that were never listed. Listed charts
+stay. Deleting a chart itself leaves a "Missing figure" placeholder where a board or a report
+showed it, which you can remove. A built-in board figure that was adjusted shows its original again.
+
+### Change everywhere or only here
+
+Adjusting a chart saves a new version of it, which every place showing its newest version then
+draws. When such a place exists besides the one you are adjusting, the box lists where the chart is
+used and offers **Change everywhere** and **Change only here**. An older pinned version of a listed
+chart always offers the choice and starts at only here. Only here gives this place a copy of
+its own and leaves the others as they are. Other places that pin a version never change, but a
+pinned report line you adjust from moves to the new version. Another person's conversation is named
+only as "Chat by <name>".
+
 ## The pill
 
 Hovering a chart, or selecting it in a report, shows its pill. What it offers depends on the chart
@@ -59,6 +106,8 @@ and the surface:
 - **Adjust in chat** opens a small box where you say what to change; the message goes to the
   assistant naming the chart. The boards show it as a button labelled Adjust.
 - **Add to report** appends the chart to a report.
+- On a chat card, **Copy directive** copies the line a report cites the chart with, and **Keep**
+  lists the chart.
 - In a report, the pill also has a width control (1/3, 1/2, 2/3 inside a row), **Edit directive**
   and **Delete**.
 

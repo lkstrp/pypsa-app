@@ -23,7 +23,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.id_generator import IdGenerator
 from pydantic import TypeAdapter
-from pydantic_ai import Agent, ModelRetry, RunContext
+from pydantic_ai import Agent, ModelRetry
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import (
     ModelMessage,
@@ -42,7 +42,10 @@ from pypsa_app.backend.schemas.charts import (
     Encoding,
     TableData,
 )
-from pypsa_app.backend.schemas.directive import chart_directive, definition_payload
+from pypsa_app.backend.schemas.directive import (
+    cite_directive,
+    definition_payload,
+)
 from pypsa_app.backend.services.assistant import graph
 from pypsa_app.backend.services.assistant.results import AgentDocument
 from pypsa_app.backend.services.assistant.versions import render_answers
@@ -65,6 +68,7 @@ SERVICE_NAME = "dev"
 INSTANCE_ID = "00000000-0000-4000-8000-0000000000c1"
 TOOL_CALL_LIMIT = 3
 REPORT_ID = uuid.UUID("c0de0000-0000-4000-8000-000000000001")
+CHART_ID = uuid.UUID("c0de0000-0000-4000-8000-000000000002")
 INSTRUCTIONS = "You are the PyPSA assistant. Be terse."
 CHART_DEFINITION = {
     "source": "statistics",
@@ -163,7 +167,7 @@ def _report_saved(name: str, markdown: str = "", version: int = 1) -> dict[str, 
     ).model_dump(mode="json", exclude_none=True)
 
 
-def _chart_result(chart_id: str | None, definition: dict[str, Any]) -> dict[str, Any]:
+def _chart_result(definition: dict[str, Any]) -> dict[str, Any]:
     """What `charts_tools.create_chart` returns, built from the app's own models."""
     chart: ChartDefinition = TypeAdapter(ChartDefinition).validate_python(definition)
     rows: list[list[str | float | None]] = [[f"gen{i}", 100.0 + i] for i in range(12)]
@@ -174,7 +178,6 @@ def _chart_result(chart_id: str | None, definition: dict[str, Any]) -> dict[str,
         ),
         unit="MW",
         networks=[],
-        directive=chart_directive(chart),
         title="Generation capacity",
         lint=ChartLint(
             x="carrier",
@@ -187,11 +190,12 @@ def _chart_result(chart_id: str | None, definition: dict[str, Any]) -> dict[str,
             panels=1,
         ),
     )
-    shown = rendered.model_dump(mode="json", include={"directive", "title", "lint"})
+    shown = rendered.model_dump(mode="json", include={"title", "lint"})
     shown["lint"]["sample"] = row_sample(rendered.data)
     return {
         **shown,
-        "chart_id": chart_id,
+        "address": f"chart:{CHART_ID}@1",
+        "directive": cite_directive(f"chart:{CHART_ID}"),
         "definition": definition_payload(chart),
         "project_id": str(PROJECT_ID),
     }
@@ -227,12 +231,10 @@ def _build_agent(state: dict[str, Any]) -> Agent[Any, Any]:
         """Submit the written bundle as a run."""
         return {"run_id": "7a110000-0000-4000-8000-000000000001", "name": "de-2030"}
 
-    @agent.tool
-    def create_chart(
-        ctx: RunContext[Any], definition: dict[str, Any]
-    ) -> dict[str, Any]:
+    @agent.tool_plain
+    def create_chart(definition: dict[str, Any]) -> dict[str, Any]:
         """Draw a chart."""
-        return _chart_result(ctx.tool_call_id, definition)
+        return _chart_result(definition)
 
     @agent.tool_plain
     def create_report(name: str) -> dict[str, Any]:

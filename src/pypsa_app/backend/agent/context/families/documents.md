@@ -19,8 +19,9 @@ run changes or invalidates a finding, offer the revision and edit after the user
 says yes.
 
 A finding is `### <headline>`, a gist of at most two sentences, then one chart
-directive: the `::chart{...}` directive `create_chart` returned, pasted as is;
-never inline chart data or a table of numbers posed as a chart. A figure no
+directive: the `::chart{...}` directive `create_chart` returned, pasted as is,
+or one citing an existing chart's address; change a report's chart with
+`adjust_chart`, not by editing its line; never inline chart data or a table of numbers posed as a chart. A figure no
 chart can draw is a project PNG, `![caption](figures/<name>.png)`, never SVG.
 `:::row` ... `:::` puts two or three charts side by side, each with
 width="1/3", "1/2" or "2/3"; a row of charts counts as its finding's one chart

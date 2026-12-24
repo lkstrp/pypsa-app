@@ -42,6 +42,7 @@ _SESSION = re.compile(r"^/api/v1/agent/sessions/(?P<sid>[0-9a-fA-F-]{36})$")
 _REPORT = re.compile(
     r"^/api/v1/projects/(?P<pid>[0-9a-fA-F-]{36})/documents/(?P<rid>[0-9a-fA-F-]{36})$"
 )
+_CHART = re.compile(r"^/api/v1/projects/(?P<pid>[0-9a-fA-F-]{36})/charts/by-address$")
 _NETWORKS_UPLOAD = re.compile(
     r"^/api/v1/projects/(?P<pid>[0-9a-fA-F-]{36})/networks/upload$"
 )
@@ -86,21 +87,16 @@ class FakeTurn:
 
 
 def chart_part(
-    *, title: str = "chart", source: str = "dispatch", project_id: UUID | None = None
+    *,
+    title: str = "chart",
+    project_id: UUID | None = None,
 ) -> dict[str, Any]:
-    """A `ChartPart` as main stores it: the inline `ChartDefinition`, a dispatch
-    chart by default."""
+    """A `ChartPart`, drawn once `FakeApp.set_chart` names its pinned address."""
     return {
         "type": "chart",
         "project_id": str(project_id or UUID(int=0)),
-        "definition": {
-            "source": source,
-            "form": "storage",
-            "networks": ["network.nc"],
-            "query": {},
-        },
+        "address": f"chart:{uuid4()}@1",
         "title": title,
-        "directive": f'::chart{{source="{source}"}}',
     }
 
 
@@ -299,6 +295,7 @@ class FakeApp:
         self.reports: dict[UUID, dict[str, Any]] = {}
         # Boards by (scope kind, scope id): their `BoardFigure` rows.
         self.boards: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        self.charts: dict[str, dict[str, Any]] = {}
         self.uploads: list[tuple[UUID, str, int]] = []
         # Each project's `NetworkEntry` rows, by file stem.
         self.networks: dict[UUID, dict[str, dict[str, Any]]] = {}
@@ -437,6 +434,8 @@ class FakeApp:
             return httpx.Response(200, json={"study": study})
         if method == "GET" and (match := _BOARD.match(path)):
             return self._board(match.group("kind"), request)
+        if method == "GET" and _CHART.match(path):
+            return self._chart(request)
         if match := _RUN.match(path):
             return self._run_status(UUID(match.group("rid")))
         if match := _RUN_CONFIG.match(path):
@@ -835,6 +834,16 @@ class FakeApp:
         if record is None or record.get("project_id", project_id) != project_id:
             return httpx.Response(404, json={"detail": "Document not found"})
         return httpx.Response(200, json=record)
+
+    def set_chart(self, address: str, source: str) -> None:
+        """Make `address` draw a chart of `source`."""
+        self.charts[address] = {"source": source, "networks": [], "query": {}}
+
+    def _chart(self, request: httpx.Request) -> httpx.Response:
+        address = request.url.params.get("address", "")
+        if (definition := self.charts.get(address)) is None:
+            return httpx.Response(404, json={"detail": "Chart not found"})
+        return httpx.Response(200, json={"address": address, "definition": definition})
 
     def set_board(
         self, scope_kind: str, scope_id: str, figures: list[tuple[str, str, str]]

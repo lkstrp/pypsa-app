@@ -278,7 +278,9 @@ class BaseInterview:
         charts: list[ChartEvidence] = []
         for part in self._charts:
             if part.get("type") == "chart":
-                definition, title = part["definition"], part["title"]
+                if (drawn := await self._read_chart(part)) is None:
+                    continue
+                definition, title = drawn["definition"], part["title"]
             else:
                 address = part["address"]
                 # The section is the board's scope kind, the surface names its scope.
@@ -303,6 +305,13 @@ class BaseInterview:
                 definition, title = found["definition"], found["title"]
             charts.append(ChartEvidence(kind=definition["source"], title=title))
         return charts
+
+    async def _read_chart(self, part: dict[str, Any]) -> dict[str, Any] | None:
+        try:
+            return await self.client.chart(UUID(part["project_id"]), part["address"])
+        except AppError as exc:
+            self.log(f"could not fetch the chart {part['address']}: {exc}")
+            return None
 
     async def _read_board(
         self, project_id: str, scope_kind: str, scope_id: str

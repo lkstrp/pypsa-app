@@ -41,6 +41,7 @@ import { tabHref } from "@/workspace"
 import { copyToClipboard } from "@/lib/clipboard"
 import { useAtItems } from "./at-items"
 import { clearStash, peekStash, stashDraft } from "./drafts"
+import { adoptChartLines } from "./doc/chart-node"
 import { editorMarkdown, newReportEditor } from "./doc/editor"
 import { endReplay, replayPlan, startReplay } from "./doc/agent-caret"
 import { useReducedMotion } from "@/lib/hooks/use-reduced-motion"
@@ -116,8 +117,9 @@ export function useReportDoc(
   // The editor's markdown when its content was last loaded or saved. The body is sent only when
   // it differs. The stored text is no baseline, since the editor's form of it is not byte-equal
   // and a rename that carried it would add a version. Neither is `onUpdate`, which a first focus
-  // can fire through the trailing paragraph the editor appends.
-  const savedMarkdown = useRef<string | null>(null)
+  // can fire through the trailing paragraph the editor appends. After a save rewrote chart lines
+  // it holds the text as sent too, which a save queued meanwhile still carries.
+  const savedMarkdown = useRef<string[]>([])
 
   const saveRef = useRef(save)
   saveRef.current = save
@@ -158,7 +160,7 @@ export function useReportDoc(
         // just-completed one and wipe whatever the user typed in between.
         const token = current.current?.version.number ?? meta.version.number
         const sentName = nameDirty.current ? (current.current?.name ?? meta.name) : undefined
-        const body = markdown === savedMarkdown.current ? undefined : { markdown }
+        const body = savedMarkdown.current.includes(markdown) ? undefined : { markdown }
         const saved = await saveRef.current.mutateAsync({
           projectId: meta.project_id,
           id: meta.id,
@@ -170,17 +172,25 @@ export function useReportDoc(
             ...(sentName === undefined ? {} : { name: sentName }),
           },
         })
-        savedMarkdown.current = markdown
+        savedMarkdown.current = [markdown]
         // Keep the local metadata and take the new token. A rename typed since stays pending.
         const latest = current.current
         if (latest && latest.id === saved.id) {
+          // The stored body can differ from the sent one, a save rewrites chart lines.
+          const stored = isReportDocument(saved) ? saved.body.markdown : markdown
+          const liveEditor = editorRef.current
+          if (body && liveEditor && !liveEditor.isDestroyed) {
+            const unedited = editorMarkdown(liveEditor) === markdown
+            adoptChartLines(liveEditor, markdown, stored)
+            if (unedited) savedMarkdown.current.push(editorMarkdown(liveEditor))
+          }
           if (sentName !== undefined && latest.name === sentName) nameDirty.current = false
           apply({
             ...latest,
             name: nameDirty.current ? latest.name : saved.name,
             version: saved.version,
             updated_at: saved.updated_at,
-            ...(body && { body }),
+            ...(body && { body: { markdown: stored } }),
           })
         }
         setSaveError(null)
@@ -226,7 +236,7 @@ export function useReportDoc(
               contentType: "markdown",
               emitUpdate: false,
             })
-            savedMarkdown.current = editorMarkdown(liveEditor)
+            savedMarkdown.current = [editorMarkdown(liveEditor)]
           }
           setSaveError(null)
           markDirty({ kind: "report", reportId: server.id, projectId: server.project_id })
@@ -386,11 +396,10 @@ export function useReportDoc(
       slashMenu: true,
       atPicker: { getItems: () => atItemsRef.current },
       projectId: fetched.project_id,
-      getReportName: () => current.current?.name,
-      getReportSlug: () => current.current?.slug ?? undefined,
+      getReportId: () => current.current?.id,
       onUpdate: () => schedule(),
     })
-    savedMarkdown.current = editorMarkdown(created)
+    savedMarkdown.current = [editorMarkdown(created)]
     editorRef.current = created
     setEditor(created)
     // ProseMirror measures the DOM, which jsdom does not do, so tests drive
@@ -456,7 +465,7 @@ export function useReportDoc(
         contentType: "markdown",
         emitUpdate: false,
       })
-      savedMarkdown.current = editorMarkdown(liveEditor)
+      savedMarkdown.current = [editorMarkdown(liveEditor)]
       // Taken on every arrival so a hidden or reduced-motion edit never plays later.
       if (takeAgentEdit(fetched.id, fetched.version.number)) {
         unmarked.current = null

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from pypsa_app.backend.models.boards import EntryOrigin
 from pypsa_app.backend.schemas.chart_style import ChartStyle
-from pypsa_app.backend.services.boards.merge import fingerprint, merge
+from pypsa_app.backend.services.boards.merge import fingerprint, merge, missing
 from pypsa_app.backend.services.boards.stored import StoredRow
 from pypsa_app.backend.services.charts import render
 from pypsa_app.backend.services.charts.registry import title_of
@@ -75,6 +75,15 @@ def test_appended_row_comes_after_the_catalogue() -> None:
     assert last.slug is None
     assert last.title == title_of(other)
     assert last.gist == "mine"
+
+
+def test_appended_rows_without_a_document_are_missing_in_board_order() -> None:
+    items = entries()
+    later, earlier = row(position=2), row(position=1)
+    rows = [later, row(slug=drawable(items)[0].slug), earlier]
+
+    assert missing(rows) == [str(earlier.id), str(later.id)]
+    assert missing([row(definition=variant(items))]) == []
 
 
 def test_slug_row_with_definition_replaces_its_slot() -> None:

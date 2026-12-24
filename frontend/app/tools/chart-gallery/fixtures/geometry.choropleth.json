@@ -154,7 +154,6 @@
   },
   "source": "geometry"
  },
- "directive": "::chart{source=\"geometry\" form=\"choropleth\" files='[\"regions.geojson\",\"plants.csv\"]' query='{\"unit\":\"MW\",\"join\":{\"file\":\"plants.csv\",\"on\":\"region\",\"value\":\"mw\",\"aggregate\":\"sum\"}}'}",
  "lint": {
   "facet": null,
   "notes": [],

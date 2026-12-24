@@ -918,7 +918,6 @@
    "sort": null
   }
  },
- "directive": "::chart{source=\"table\" form=\"line\" files='[\"hours.csv\"]' query='{\"x\":\"hour\",\"series\":\"series\",\"value\":\"value\"}' facet=\"panel\" style='{\"height\":520}'}",
  "lint": {
   "facet": "panel",
   "notes": [

@@ -6,7 +6,7 @@
       ["network", "results/a.record"],
       ["report", "7c1e2d3f-0000-4000-8000-000000000001"]
     ],
-    "charts": 3
+    "charts": 5
   },
   "footnotes.md": { "refs": [], "charts": 0 },
   "fallback.md": { "refs": [], "charts": 0 },

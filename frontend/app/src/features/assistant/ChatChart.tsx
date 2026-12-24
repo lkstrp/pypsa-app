@@ -1,80 +1,133 @@
 /**
- * Renders a `chart` chat part with the same `ChartView` a report's `::chart` node uses,
- * read-only and full width. No card, no border, so it reads as part of the chat rather
- * than an attachment. `ChartPill` floats above it in view-only form (no width control,
- * no edit actions, no Delete), hidden until hover, focus or a coarse pointer reveals it,
- * with Copy directive and Add to report as trailing actions. The part's `title` frames
- * the canvas.
+ * Renders a `chart` chat part, the version its address pins, read-only with a view-only `ChartPill`.
  */
 import { useContext, useState } from "react"
-import { Check, Copy } from "lucide-react"
+import { useQueryClient } from "@tanstack/react-query"
+import { Bookmark, Check, Copy } from "lucide-react"
 import { IconButton } from "@/components/icon-button"
 import type { ECharts } from "@/components/chart"
 import {
   CHART_PILL_HOVER_REVEAL_CLASSES,
-  AdjustPrompt,
   ChartPill,
   ChartView,
-  chartDirective,
+  citeDirective,
+  isOlderPin,
+  MissingFigure,
 } from "@/features/charts"
+import {
+  markListed,
+  missingReason,
+  useKeepDocument,
+  useProject,
+  useNewestVersion,
+  useResolvedChart,
+} from "@/lib/api/queries"
 import type { ChartPart, ChartRenderResponse } from "@/lib/api/types"
+import { canEdit } from "@/lib/roles"
 import { useCopied } from "@/lib/use-copied"
+import { cn } from "@/lib/utils"
 import { AddToReportMenu } from "./AddToReportMenu"
+import { AdjustInChat } from "./AdjustInChat"
 import { ChatProjectContext } from "./chat-project"
-import { requestChatMessage } from "./sessions"
 
 export function ChatChart({ part }: { part: ChartPart }) {
   const [chart, setChart] = useState<ECharts | null>(null)
   const [payload, setPayload] = useState<ChartRenderResponse | null>(null)
   const { copied, copy } = useCopied()
   const projectId = useContext(ChatProjectContext)
+  const qc = useQueryClient()
+  const resolved = useResolvedChart(part.project_id, part.address)
+  const { data: project } = useProject(part.project_id)
+  const keep = useKeepDocument(part.project_id)
 
-  const directive = chartDirective(part.definition)
+  const unpinned = part.address.replace(/@\d+$/, "")
+  const newest = useNewestVersion(part.project_id, part.address)
+  const version = resolved.data?.version
+  const cited =
+    version == null || newest == null ? null : version < newest ? part.address : unpinned
+  const title = part.title || "chart"
+  const documentId = resolved.data?.document_id
+  const unlisted = resolved.data?.listed === false
+
+  const missing = missingReason(resolved.error)
+  if (missing) return <MissingFigure reason={missing} onRemove={undefined} />
 
   return (
     <div className="group/chart relative w-full">
-      <ChartPill
-        inRow={false}
-        widthValue="full"
-        onWidth={() => {}}
-        actions={{
-          chart,
-          payload,
-          title: part.title || "chart",
-          extra: (
-            <>
-              <IconButton
-                label={copied ? "Copied" : "Copy directive"}
-                type="button"
-                onClick={() => void copy(directive, null)}
-              >
-                {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-              </IconButton>
-              {projectId && part.chart_id && (
-                <AdjustPrompt
-                  variant="icon"
-                  title={part.title || "chart"}
-                  target={{ surface: "chat", chartId: part.chart_id }}
-                  onSend={(message) => requestChatMessage(projectId, message)}
-                />
-              )}
-              {projectId && <AddToReportMenu projectId={projectId} block={directive} />}
-            </>
-          ),
-        }}
-        className={CHART_PILL_HOVER_REVEAL_CLASSES}
-      />
-      {part.title && (
-        <div className="mb-1 pr-24 text-sm font-medium text-foreground">{part.title}</div>
+      {/* The pill takes its own room in the title row, so it never covers the title. */}
+      <div className="mb-1 flex items-center gap-2 text-sm">
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground" title={part.title}>
+          {part.title}
+        </span>
+        {resolved.data?.listed && <span className="text-xs text-muted-foreground">Kept</span>}
+        <ChartPill
+          inRow={false}
+          widthValue="full"
+          onWidth={() => {}}
+          actions={{
+            chart,
+            payload,
+            title,
+            extra: (
+              <>
+                {cited && (
+                  <IconButton
+                    label={copied ? "Copied" : "Copy directive"}
+                    type="button"
+                    onClick={() => void copy(citeDirective(cited), null)}
+                  >
+                    {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+                  </IconButton>
+                )}
+                {projectId && (
+                  <AdjustInChat
+                    variant="icon"
+                    projectId={projectId}
+                    target={{
+                      address: part.address,
+                      place: part.address,
+                      title,
+                      older: isOlderPin(resolved.data, newest),
+                    }}
+                  />
+                )}
+                {projectId && cited && (
+                  <AddToReportMenu
+                    projectId={projectId}
+                    address={cited}
+                    onAdded={() => documentId && markListed(qc, documentId)}
+                  />
+                )}
+                {unlisted && documentId && project && canEdit(project.effective_role) && (
+                  <IconButton
+                    label="Keep chart"
+                    type="button"
+                    disabled={keep.isPending}
+                    onClick={() => keep.mutate(documentId)}
+                  >
+                    <Bookmark className="size-3.5" />
+                  </IconButton>
+                )}
+              </>
+            ),
+          }}
+          className={cn(CHART_PILL_HOVER_REVEAL_CLASSES, "static shrink-0")}
+        />
+      </div>
+      {resolved.error && !resolved.data ? (
+        <div role="alert" className="text-sm text-destructive">
+          {resolved.error.message}
+        </div>
+      ) : (
+        <ChartView
+          projectId={part.project_id}
+          definition={resolved.data?.definition ?? null}
+          onChart={(c, res) => {
+            setChart(c)
+            setPayload(res)
+          }}
+        />
       )}
-      <ChartView
-        projectId={part.project_id}
-        definition={part.definition}
-        onChart={(c, res) => {
-          setChart(c)
-          setPayload(res)
-        }}
-      />
     </div>
   )
 }

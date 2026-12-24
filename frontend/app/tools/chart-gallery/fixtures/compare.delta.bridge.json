@@ -90,7 +90,6 @@
   },
   "source": "compare"
  },
- "directive": "::chart{source=\"compare\" form=\"delta\" networks='[\"network-a\",\"network-b\"]' query='{\"metric\":\"system_cost\",\"by\":\"carrier\",\"relative\":\"change\"}'}",
  "lint": {
   "facet": null,
   "notes": [

@@ -195,7 +195,6 @@
   },
   "source": "statistics"
  },
- "directive": "::chart{source=\"statistics\" form=\"line\" networks='[\"network-a\"]' query='{\"metric\":\"energy_balance\",\"groupby\":[\"carrier\"],\"filters\":{\"bus_carrier\":\"AC\"},\"groupby_time\":\"none\"}' echarts='{\"series\":[{\"name\":\"wind\",\"lineStyle\":{\"type\":\"dashed\"},\"areaStyle\":{\"opacity\":0.2}}],\"xAxis\":{\"name\":\"Snapshot\"},\"grid\":{\"right\":80,\"top\":48}}'}",
  "lint": {
   "facet": null,
   "notes": [],

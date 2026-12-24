@@ -153,7 +153,6 @@
   },
   "source": "statistics"
  },
- "directive": "::chart{source=\"statistics\" form=\"duration_curve\" networks='[\"network-a\",\"network-b\"]' query='{\"metric\":\"energy_balance\",\"groupby\":[\"bus_carrier\"],\"filters\":{\"carrier\":\"wind\"},\"groupby_time\":\"none\"}'}",
  "lint": {
   "facet": null,
   "notes": [

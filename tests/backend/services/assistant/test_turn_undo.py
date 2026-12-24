@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import subprocess
 import uuid
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import delete, event, select
 
+from pypsa_app.backend.agent import charts_tools
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError, ErrorCode, UnprocessableError
 from pypsa_app.backend.jobs import queue
@@ -26,11 +28,22 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
+    CardUndone,
     ChangeCardPart,
     ChangedFileEntry,
+    ChartPart,
 )
-from pypsa_app.backend.schemas.boards import PlaceDefinition
-from pypsa_app.backend.schemas.documents import ChartBody
+from pypsa_app.backend.schemas.boards import (
+    PlaceAddress,
+    PlaceDefinition,
+    RowChange,
+)
+from pypsa_app.backend.schemas.directive import (
+    chart_directive,
+    cite_directive,
+    definition_payload,
+)
+from pypsa_app.backend.schemas.documents import ChartBody, ReportBody
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.assistant.turn_sink import (
@@ -38,14 +51,17 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     snapshot_turn_base,
 )
 from pypsa_app.backend.services.assistant.turn_undo import undo_turn
+from pypsa_app.backend.services.boards.service import resolve_figure
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.documents import store
+from pypsa_app.backend.services.pointers import resolve_chart
 from pypsa_app.backend.workdir.git import (
     diff_summary,
     head_sha_at,
     restore_paths,
     snapshot_tree,
 )
+from tests.support.agent import deps_for, run_context
 from tests.support.agent_monitors import add_run, add_session
 from tests.support.git import clone_seeded
 from tests.support.networks import add_example_project
@@ -57,6 +73,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from sqlalchemy.orm import ORMExecuteState, Session
+
+    from pypsa_app.backend.schemas.boards import Board, PlaceItem
+    from pypsa_app.backend.schemas.charts import ChartDefinition
 
 
 class _Chat:
@@ -272,120 +291,593 @@ def test_a_second_undo_is_refused_and_changes_nothing(chat: _Chat) -> None:
     assert [v.number for v in store.versions_of(chat.db, edited)] == [3, 2, 1]
 
 
-def test_undo_takes_back_a_report_and_a_figure_the_turn_placed(
-    engine_db: Session,
+class _BoardTurn:
+    """A network's Results board and a reply whose placed figures are noted."""
+
+    SLOT = "balance-horizon"
+
+    def __init__(self, db: Session) -> None:
+        self.db = db
+        record = add_example_project(db, admin_user(db))
+        assert record.project is not None
+        self.project = record.project
+        self.path = record.path
+        self.access = editor_access(record.project)
+        self.session = add_session(db, admin_user(db), record.project)
+        self.changes = TurnChanges()
+        self.row = add_reply(db, add_prompt(db, self.session), self.changes)
+
+    def definition(self, fold: int) -> ChartDefinition:
+        found = resolve_figure(
+            self.db, self.access, "results", self.path, self.SLOT, draw_hidden=True
+        )
+        return found.definition.model_copy(update={"fold": fold})
+
+    def chart(self, fold: int, message_id: uuid.UUID | None = None) -> uuid.UUID:
+        """Make a chart document no board shows."""
+        return documents.create(
+            self.db,
+            self.access,
+            "chart",
+            "C",
+            ChartBody(definition=self.definition(fold)),
+            message_id=message_id,
+            listed=False,
+        ).id
+
+    def point_at(self, document_id: uuid.UUID) -> RowChange:
+        place = boards.address_of("results", self.path, self.SLOT)
+        return boards.point_at(self.db, self.access, place, document_id)
+
+    def place(self, fold: int) -> boards.PlacedEntry:
+        """Add a figure as the reply."""
+        item = PlaceDefinition(definition=self.definition(fold))
+        return self._placed(item)
+
+    def place_address(self, document_id: uuid.UUID) -> boards.PlacedEntry:
+        return self._placed(PlaceAddress(address=f"chart:{document_id}"))
+
+    def adjust(self, fold: int) -> uuid.UUID:
+        """Give the slot a chart the reply made."""
+        document_id = self.chart(fold, self.row.id)
+        self.changes.note_document(document_id, "created")
+        self._note(self.point_at(document_id))
+        return document_id
+
+    def _placed(self, item: PlaceItem) -> boards.PlacedEntry:
+        [placed] = boards.place_charts(
+            self.db, self.access, "results", self.path, [item], self.row.id
+        )
+        assert placed.row is not None
+        assert placed.document_id is not None
+        if placed.document is not None:
+            self.changes.note_document(placed.document_id, placed.document)
+        self._note(placed.row)
+        return placed
+
+    def _note(self, change: RowChange) -> None:
+        self.changes.note_row(change)
+        self.row.turn_changes = self.changes.to_record()
+        self.db.commit()
+
+    def undo(self) -> CardUndone:
+        return undo_turn(self.db, self.access, self.session.id, self.row.id).undone
+
+    def board(self) -> Board:
+        return boards.board(self.db, self.access, "results", self.path)
+
+    def rows(self) -> list[BoardEntry]:
+        self.db.expire_all()
+        return list(self.db.scalars(select(BoardEntry)))
+
+
+@pytest.fixture
+def turn(engine_db: Session) -> _BoardTurn:
+    return _BoardTurn(engine_db)
+
+
+def test_undo_takes_back_a_report_and_the_figures_the_turn_placed(
+    turn: _BoardTurn,
 ) -> None:
-    db = engine_db
-    record = add_example_project(db, admin_user(db))
-    assert record.project is not None
-    access = editor_access(record.project)
-    session = add_session(db, admin_user(db), record.project)
-    row = add_reply(db, add_prompt(db, session), TurnChanges())
-    shown = boards.board(db, access, "results", record.path).figures
-    default = next(f for f in shown if f.slug == "balance-horizon")
-    slugs = [f.slug for f in shown]
-
-    def place(
-        item: PlaceDefinition, message: AgentMessage | None
-    ) -> boards.PlacedEntry:
-        [placed] = boards.place_charts(
-            db,
-            access,
-            "results",
-            record.path,
-            [item],
-            None if message is None else message.id,
-        )
-        return placed
-
-    def variant(fold: int) -> PlaceDefinition:
-        definition = default.definition.model_copy(update={"fold": fold})
-        return PlaceDefinition(
-            definition=definition, caption=f"fold {fold}", replace="balance-horizon"
-        )
-
-    # The user adjusted the stored figure first, then the turn adjusted it again.
-    before = place(variant(2), None)
-    assert before.document_id is not None
-    after = place(variant(5), row)
-    assert after.document_id == before.document_id
+    slugs = [f.slug for f in turn.board().figures]
+    users = turn.chart(2)
+    turn.point_at(users)
+    turn.db.commit()
+    adjusted = turn.adjust(5)
     report = documents.create(
-        db, access, "report", "R", {"markdown": "agent"}, message_id=row.id
+        turn.db,
+        turn.access,
+        "report",
+        "R",
+        {"markdown": "agent"},
+        message_id=turn.row.id,
     )
-    appended = place(
-        PlaceDefinition(definition=default.definition.model_copy(update={"fold": 7})),
-        row,
+    appended = turn.place(7)
+
+    turn.undo()
+
+    turn.db.expire_all()
+    for made in (report.id, adjusted, appended.document_id):
+        assert turn.db.get(Document, made) is None
+    assert [r.document_id for r in turn.rows()] == [users]
+    assert [f.slug for f in turn.board().figures] == slugs
+    shown = resolve_figure(turn.db, turn.access, "results", turn.path, turn.SLOT)
+    assert shown.definition.model_dump()["fold"] == 2
+
+
+@pytest.mark.parametrize("at_slot", [False, True])
+def test_undo_removes_a_placed_figure_and_its_chart(
+    turn: _BoardTurn, *, at_slot: bool
+) -> None:
+    before = turn.board()
+    made = turn.adjust(7) if at_slot else turn.place(7).document_id
+
+    undone = turn.undo()
+
+    assert undone.deleted_documents == [made]
+    assert undone.kept_documents == []
+    assert turn.rows() == []
+    assert turn.board().figures == before.figures
+
+
+def test_undo_removes_a_row_placed_by_address_and_keeps_the_chart(
+    turn: _BoardTurn,
+) -> None:
+    chart = turn.chart(7)
+    before = turn.board()
+    turn.place_address(chart)
+
+    undone = turn.undo()
+
+    assert undone.deleted_documents == []
+    assert turn.rows() == []
+    assert turn.db.get(Document, chart) is not None
+    assert turn.board().figures == before.figures
+
+
+def test_undo_leaves_a_drawn_and_placed_chart_in_its_message_unlisted(
+    turn: _BoardTurn,
+) -> None:
+    chart = turn.chart(7, turn.row.id)
+    shown = ChartPart(
+        type="chart",
+        project_id=turn.project.id,
+        address=f"chart:{chart}@1",
+        title="C",
     )
-    assert appended.document == "created"
+    turn.row.parts = AgentMessageParts(parts=[shown]).model_dump(mode="json")
+    turn.place_address(chart)
 
-    undo_turn(db, access, session.id, row.id)
+    undone = turn.undo()
 
-    db.expire_all()
-    assert db.get(Document, report.id) is None
-    assert appended.document_id is not None
-    assert db.get(Document, appended.document_id) is None
-    body = ChartBody.model_validate(
-        store.current(db, [before.document_id])[before.document_id].body
-    )
-    assert body.caption == "fold 2"
-    assert body.definition.model_dump()["fold"] == 2
-    rows = db.scalars(select(BoardEntry)).all()
-    assert {r.document_id for r in rows} == {before.document_id}
-    assert [
-        f.slug for f in boards.board(db, access, "results", record.path).figures
-    ] == slugs
+    turn.db.expire_all()
+    assert turn.rows() == []
+    assert undone.deleted_documents == []
+    assert turn.db.get(Document, chart).listed is False
+    drawn = resolve_chart(turn.db, turn.access, shown.address)
+    assert drawn.definition.model_dump()["fold"] == 7
 
 
-def test_undo_brings_back_an_adjustment_the_turn_reset(engine_db: Session) -> None:
-    db = engine_db
-    record = add_example_project(db, admin_user(db))
-    assert record.project is not None
-    access = editor_access(record.project)
-    session = add_session(db, admin_user(db), record.project)
-    row = add_reply(db, add_prompt(db, session), TurnChanges())
-    slot = "balance-horizon"
-
-    def shown() -> dict:
-        found = boards.figure(db, access, "results", record.path, slot)
-        return found.definition.model_dump()
-
-    default = boards.figure(db, access, "results", record.path, slot).definition
-    adjusted = default.model_copy(update={"fold": 2})
-    for definition, message_id in ((adjusted, None), (default, row.id)):
-        item = PlaceDefinition(definition=definition, replace=slot)
-        boards.place_charts(db, access, "results", record.path, [item], message_id)
-    assert shown() == default.model_dump()
-
-    undo_turn(db, access, session.id, row.id)
-
-    assert shown() == adjusted.model_dump()
+def _earlier_reply(turn: _BoardTurn) -> AgentMessage:
+    prompt = add_prompt(turn.db, turn.session)
+    reply = add_reply(turn.db, prompt, None)
+    prompt.created_at = turn.row.created_at - timedelta(minutes=2)
+    reply.created_at = turn.row.created_at - timedelta(minutes=1)
+    turn.db.commit()
+    turn.db.expire_all()
+    return reply
 
 
-def test_undo_takes_back_the_adjusted_label_of_a_figure(engine_db: Session) -> None:
-    db = engine_db
-    record = add_example_project(db, admin_user(db))
-    assert record.project is not None
-    access = editor_access(record.project)
-    session = add_session(db, admin_user(db), record.project)
-    row = add_reply(db, add_prompt(db, session), TurnChanges())
-    default = boards.figure(db, access, "results", record.path, "balance-horizon")
+def _earlier_chart(turn: _BoardTurn) -> uuid.UUID:
+    """A chart an earlier reply of the chat drew."""
+    reply = _earlier_reply(turn)
+    chart = turn.chart(7, reply.id)
+    turn.db.get(DocumentVersion, (chart, 1)).created_at = reply.created_at
+    turn.db.commit()
+    return chart
 
-    def place(fold: int, replace: str | None = None) -> boards.PlacedEntry:
-        definition = default.definition.model_copy(update={"fold": fold})
-        item = PlaceDefinition(definition=definition, replace=replace)
-        message_id = row.id if replace else None
-        [placed] = boards.place_charts(
-            db, access, "results", record.path, [item], message_id
+
+def _use(turn: _BoardTurn, chart: uuid.UUID, used: str) -> None:
+    """Let the reply place or cite the chart, which lists it."""
+    if used == "placed":
+        turn.place_address(chart)
+    else:
+        markdown = cite_directive(f"chart:{chart}", "c0")
+        documents.create(
+            turn.db,
+            turn.access,
+            "report",
+            "R",
+            {"markdown": markdown},
+            message_id=turn.row.id,
         )
-        return placed
+    turn.db.expire_all()
+    assert turn.db.get(Document, chart).listed
 
-    entry_id = place(2).entry_id
-    assert place(5, replace=entry_id).origin == "adjusted"
 
-    undo_turn(db, access, session.id, row.id)
+@pytest.mark.parametrize("used", ["placed", "cited"])
+@pytest.mark.parametrize("refined", [False, True])
+def test_undo_unlists_an_earlier_chat_chart_the_turn_listed(
+    turn: _BoardTurn, *, refined: bool, used: str
+) -> None:
+    chart = _earlier_chart(turn)
+    if refined:
+        body = ChartBody(definition=turn.definition(3))
+        documents.save(
+            turn.db, turn.access, chart, version=1, body=body, message_id=turn.row.id
+        )
+    _use(turn, chart, used)
 
-    undone = boards.figure(db, access, "results", record.path, entry_id)
-    assert undone.origin == "asked"
+    undone = turn.undo()
+
+    turn.db.expire_all()
+    assert undone.kept_documents == []
+    assert not turn.db.get(Document, chart).listed
+    documents.delete_unlisted_of_session(turn.db, turn.session.id)
+    turn.db.commit()
+    assert turn.db.scalar(select(Document.id).where(Document.id == chart)) is None
+
+
+@pytest.mark.parametrize("since", ["before", "kept", "edited", "placed", "cited"])
+def test_undo_leaves_an_earlier_chart_listed_that_others_listed_or_use(
+    turn: _BoardTurn, since: str
+) -> None:
+    chart = _earlier_chart(turn)
+    if since == "before":
+        item = PlaceAddress(address=f"chart:{chart}")
+        [mine] = boards.place_charts(
+            turn.db, turn.access, "results", turn.path, [item], None
+        )
+        boards.remove_entry(turn.db, turn.access, "results", turn.path, mine.entry_id)
+    _use(turn, chart, "cited" if since == "placed" else "placed")
+    if since == "kept":
+        documents.keep(turn.db, turn.access, chart)
+    elif since == "edited":
+        body = ChartBody(definition=turn.definition(3))
+        documents.save(turn.db, turn.access, chart, version=1, body=body)
+    elif since == "placed":
+        turn.point_at(chart)
+        turn.db.commit()
+    elif since == "cited":
+        markdown = cite_directive(f"chart:{chart}", "c0")
+        documents.create(turn.db, turn.access, "report", "Mine", {"markdown": markdown})
+
+    turn.undo()
+
+    turn.db.expire_all()
+    assert turn.db.get(Document, chart).listed
+
+
+def test_undo_keeps_a_drawn_chart_the_user_kept_since(turn: _BoardTurn) -> None:
+    chart = turn.chart(7, turn.row.id)
+    turn.place_address(chart)
+    documents.keep(turn.db, turn.access, chart)
+
+    undone = turn.undo()
+
+    assert turn.rows() == []
+    assert undone.kept_documents == [chart]
+    assert turn.db.get(Document, chart).listed
+
+
+async def _adjust_by_tool(
+    turn: _BoardTurn, address: str, fold: int, scope: str
+) -> None:
+    """Adjust through the assistant's tool, keeping what the turn keeps of it."""
+    deps = deps_for(
+        turn.db,
+        user=admin_user(turn.db),
+        project_row=turn.project,
+        session=turn.session,
+        turn_changes=turn.changes,
+    )
+    deps.message_id = turn.row.id
+    result = await charts_tools.adjust_chart(
+        run_context(deps),
+        address,
+        definition_payload(turn.definition(fold)),
+        scope=scope,
+    )
+    assert "error" not in result, result
+    part = ChartPart.model_validate(
+        {"type": "chart", **{k: result[k] for k in ("project_id", "address", "title")}}
+    )
+    turn.row.parts = AgentMessageParts(parts=[part]).model_dump(mode="json")
+    turn.row.turn_changes = turn.changes.to_record()
+    turn.db.commit()
+
+
+@pytest.mark.parametrize("only_here", [False, True])
+async def test_undo_takes_back_an_assistant_adjustment(
+    turn: _BoardTurn, *, only_here: bool
+) -> None:
+    item = PlaceDefinition(definition=turn.definition(7))
+    [placed] = boards.place_charts(
+        turn.db, turn.access, "results", turn.path, [item], None
+    )
+    chart = f"chart:{placed.document_id}"
+    place = f"network:{turn.path}#results/{placed.entry_id}"
+    report = documents.create(
+        turn.db,
+        turn.access,
+        "report",
+        "R",
+        {"markdown": cite_directive(chart, "c0")},
+    )
+    shown = (place, f"{report.address}#charts/c0")
+
+    def folds() -> list[int]:
+        turn.db.expire_all()
+        found = [resolve_chart(turn.db, turn.access, a) for a in shown]
+        return [f.definition.model_dump()["fold"] for f in found]
+
+    await _adjust_by_tool(turn, chart, 3, place if only_here else "everywhere")
+    assert folds() == ([3, 7] if only_here else [3, 3])
+
+    undone = turn.undo()
+
+    assert folds() == [7, 7]
+    assert [r.document_id for r in turn.rows()] == [placed.document_id]
+    assert undone.kept_documents == []
+
+
+@pytest.mark.parametrize("at_slot", [False, True])
+def test_undo_leaves_a_figure_whose_chart_changed_since_on_the_board(
+    turn: _BoardTurn, *, at_slot: bool
+) -> None:
+    if at_slot:
+        chart, entry = turn.adjust(7), turn.SLOT
+    else:
+        placed = turn.place(7)
+        chart, entry = placed.document_id, placed.entry_id
+    body = ChartBody(definition=turn.definition(3))
+    documents.save(turn.db, turn.access, chart, version=1, body=body.model_dump())
+
+    undone = turn.undo()
+
+    assert undone.kept_documents == [chart]
+    shown = resolve_figure(turn.db, turn.access, "results", turn.path, entry)
+    assert shown.definition.model_dump()["fold"] == 3
+
+
+def test_undo_hides_a_slot_again_that_the_turn_filled(turn: _BoardTurn) -> None:
+    boards.remove_entry(turn.db, turn.access, "results", turn.path, turn.SLOT)
+    made = turn.adjust(7)
+
+    turn.undo()
+
+    assert turn.db.get(Document, made) is None
+    assert turn.SLOT in [h.slug for h in turn.board().hidden]
+
+
+def test_undo_keeps_a_chart_that_a_report_edited_after_the_turn_still_cites(
+    turn: _BoardTurn,
+) -> None:
+    line = chart_directive(turn.definition(7), {"title": "T"})
+    report = documents.create(
+        turn.db,
+        turn.access,
+        "report",
+        "R",
+        {"markdown": line},
+        message_id=turn.row.id,
+    )
+    [chart] = turn.db.scalars(select(Document.id).where(Document.kind == "chart"))
+    assert isinstance(report.body, ReportBody)
+    edited = f"{report.body.markdown}\n\nThe user's prose."
+    documents.save(
+        turn.db, turn.access, report.id, version=1, body={"markdown": edited}
+    )
+
+    undone = turn.undo()
+
+    assert set(undone.kept_documents) == {report.id, chart}
+    assert turn.db.get(Document, chart) is not None
+
+
+def test_undo_keeps_a_chart_the_user_has_since_put_on_another_board(
+    turn: _BoardTurn,
+) -> None:
+    placed = turn.place(7)
+    elsewhere = BoardEntry(
+        project_id=turn.project.id,
+        scope_kind="compare",
+        scope_id="another run",
+        position=0,
+        document_id=placed.document_id,
+        origin="added",
+    )
+    turn.db.add(elsewhere)
+    turn.db.commit()
+
+    undone = turn.undo()
+
+    assert undone.kept_documents == [placed.document_id]
+    assert [r.id for r in turn.rows()] == [elsewhere.id]
+    assert turn.db.get(Document, placed.document_id) is not None
+
+
+def test_the_row_changes_survive_a_delete_that_lands_while_undo_takes_its_locks(
+    turn: _BoardTurn, request: pytest.FixtureRequest
+) -> None:
+    placed = turn.place(7)
+    report = documents.create(
+        turn.db, turn.access, "report", "R", {"markdown": ""}, message_id=turn.row.id
+    )
+
+    landed: list[bool] = []
+
+    def concurrent_delete(state: ORMExecuteState) -> None:
+        # Another request deletes the report before undo takes its first lock.
+        if landed or not state.is_update or state.bind_mapper.class_ is not Document:
+            return
+        landed.append(True)
+        with new_session() as other:
+            other.execute(delete(Document).where(Document.id == report.id))
+            other.commit()
+
+    event.listen(turn.db, "do_orm_execute", concurrent_delete)
+    request.addfinalizer(
+        lambda: event.remove(turn.db, "do_orm_execute", concurrent_delete)
+    )
+
+    turn.undo()
+
+    assert turn.rows() == []
+    assert turn.db.get(Document, placed.document_id) is None
+    assert turn.db.get(Document, report.id) is None
+
+
+def _repointed(turn: _BoardTurn, *, at_slot: bool = False) -> tuple[str, RowChange]:
+    """A row showing one chart, as if a reply had repointed it from another."""
+    if at_slot:
+        entry_id, made = turn.SLOT, turn.point_at(turn.chart(7))
+        turn.db.commit()
+    else:
+        [placed] = boards.place_charts(
+            turn.db,
+            turn.access,
+            "results",
+            turn.path,
+            [PlaceDefinition(definition=turn.definition(7))],
+            None,
+        )
+        assert placed.row is not None
+        entry_id, made = placed.entry_id, placed.row
+    change = RowChange(
+        entry_id=made.entry_id, before=turn.chart(5), after=made.after, made=False
+    )
+    return entry_id, change
+
+
+def test_undo_points_a_repointed_row_back_to_the_chart_it_showed(
+    turn: _BoardTurn,
+) -> None:
+    _, change = _repointed(turn)
+
+    documents.undo_message(turn.db, turn.access, turn.row.id, rows=[change])
+    turn.db.commit()
+
+    assert [r.document_id for r in turn.rows()] == [change.before]
+    # Listed, so deleting the chat that drew it leaves the board its chart.
+    assert turn.db.get(Document, change.before).listed
+
+
+@pytest.mark.parametrize("gone", ["deleted", "already on the board"])
+@pytest.mark.parametrize("at_slot", [False, True])
+def test_undo_takes_a_chart_off_a_row_that_cannot_point_back(
+    turn: _BoardTurn, *, at_slot: bool, gone: str
+) -> None:
+    entry_id, change = _repointed(turn, at_slot=at_slot)
+    assert change.before is not None
+    if gone == "deleted":
+        documents.delete(turn.db, turn.access, change.before)
+    else:
+        turn.db.add(
+            BoardEntry(
+                project_id=turn.project.id,
+                scope_kind="results",
+                scope_id=turn.path,
+                position=9,
+                document_id=change.before,
+                origin="added",
+            )
+        )
+        turn.db.commit()
+
+    documents.undo_message(turn.db, turn.access, turn.row.id, rows=[change])
+    turn.db.commit()
+
+    missing = [] if at_slot else [entry_id]
+    assert turn.board().missing == missing
+    assert [r.slug for r in turn.rows() if r.slug is not None] == []
+
+
+def test_undo_leaves_a_row_that_has_moved_on_since(turn: _BoardTurn) -> None:
+    _, change = _repointed(turn)
+    stale = change.model_copy(update={"after": uuid.uuid4(), "made": True})
+
+    documents.undo_message(turn.db, turn.access, turn.row.id, rows=[stale])
+    turn.db.commit()
+
+    assert [r.document_id for r in turn.rows()] == [change.after]
+
+
+def test_undo_locks_every_chart_in_id_order_before_it_writes(
+    turn: _BoardTurn,
+) -> None:
+    charts = [
+        documents.create(
+            turn.db,
+            turn.access,
+            "chart",
+            "C",
+            ChartBody(definition=turn.definition(fold)),
+        )
+        for fold in (5, 7)
+    ]
+    before, after = sorted(c.id for c in charts)
+    document = store.lock(turn.db, after)
+    body = ChartBody(definition=turn.definition(3))
+    store.append(turn.db, document, body, author_id=None, message_id=turn.row.id)
+    row = BoardEntry(
+        project_id=turn.project.id,
+        scope_kind="results",
+        scope_id=turn.path,
+        position=0,
+        document_id=after,
+        origin="added",
+    )
+    turn.db.add(row)
+    turn.db.commit()
+    change = RowChange(entry_id=row.id, before=before, after=after, made=False)
+    steps: list[object] = []
+    ids = {before.hex: before, after.hex: after}
+
+    def capture(_conn, _cursor, statement: str, params, *_rest) -> None:
+        if statement.startswith("UPDATE documents SET name=documents.name"):
+            values = params.values() if isinstance(params, dict) else params
+            steps.extend(
+                ids[h] for v in values if (h := str(v).replace("-", "")) in ids
+            )
+        elif statement.startswith(("INSERT", "UPDATE", "DELETE")):
+            steps.append("write")
+
+    engine = turn.db.get_bind()
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        documents.undo_message(turn.db, turn.access, turn.row.id, rows=[change])
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+    assert steps[: steps.index("write")] == [before, after]
+    assert before not in steps[steps.index("write") :]
+
+
+@pytest.mark.parametrize("only_here", [False, True])
+async def test_undo_takes_back_the_adjusted_label_of_a_figure(
+    turn: _BoardTurn, *, only_here: bool
+) -> None:
+    item = PlaceDefinition(definition=turn.definition(2))
+    [placed] = boards.place_charts(
+        turn.db, turn.access, "results", turn.path, [item], None
+    )
+    place = f"network:{turn.path}#results/{placed.entry_id}"
+
+    def origin() -> str:
+        turn.db.expire_all()
+        return resolve_figure(
+            turn.db, turn.access, "results", turn.path, placed.entry_id
+        ).origin
+
+    await _adjust_by_tool(
+        turn, f"chart:{placed.document_id}", 5, place if only_here else "everywhere"
+    )
+    assert origin() == "adjusted"
+
+    turn.undo()
+
+    assert origin() == "asked"
 
 
 def test_undo_cancels_an_active_run_keeps_its_row_and_leaves_finished_work(

@@ -55,7 +55,6 @@
   },
   "source": "attribute"
  },
- "directive": "::chart{source=\"attribute\" form=\"heatmap\" networks='[\"network-a\"]' query='{\"component\":\"Link\",\"attribute\":\"p0\",\"step\":\"D\"}'}",
  "lint": {
   "facet": null,
   "notes": [],

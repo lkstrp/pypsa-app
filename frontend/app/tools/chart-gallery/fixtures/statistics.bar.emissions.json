@@ -62,7 +62,6 @@
   },
   "source": "statistics"
  },
- "directive": "::chart{source=\"statistics\" form=\"bar\" networks='[\"network-a\"]' query='{\"metric\":\"emissions\",\"groupby\":[\"carrier\"]}'}",
  "lint": {
   "facet": null,
   "notes": [

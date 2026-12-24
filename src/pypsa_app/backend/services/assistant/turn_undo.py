@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -16,10 +17,12 @@ from pypsa_app.backend.models import (
     Run,
     utcnow,
 )
+from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
     CardUndone,
     ChangeCardPart,
+    ChartPart,
     TurnUndoResponse,
 )
 from pypsa_app.backend.services.access.policy import require
@@ -34,8 +37,6 @@ from pypsa_app.backend.workdir.git import restore_paths
 from pypsa_app.backend.workdir.paths import has_workflow
 
 if TYPE_CHECKING:
-    import uuid
-
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.services.access.policy import Access
@@ -97,7 +98,9 @@ def undo_turn(
     # The cancel's commit dropped the row lock, so lock again and claim the undo first.
     # Documents commit with the record, so a failed file restore undoes neither.
     _lock_unless_undone(db, row)
-    undone.kept_documents = undo_message(db, access, row.id)
+    undone.kept_documents = undo_message(
+        db, access, row.id, rows=changes.rows, shown=_drawn(envelope)
+    )
     db.flush()
     left = set(
         db.scalars(select(Document.id).where(Document.id.in_(changes.documents)))
@@ -125,6 +128,15 @@ def undo_turn(
     session.updated_at = utcnow()
     db.commit()
     return TurnUndoResponse(undone=undone)
+
+
+def _drawn(envelope: AgentMessageParts) -> set[uuid.UUID]:
+    """Return the chart documents the reply shows."""
+    return {
+        uuid.UUID(Address.parse(part.address).id)
+        for part in envelope.parts
+        if isinstance(part, ChartPart)
+    }
 
 
 # The runs an undo attempt stopped, kept across a refused attempt.

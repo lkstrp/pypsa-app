@@ -1,31 +1,19 @@
-/** `adjustMessage`: the three exact chat messages the backend family text quotes. */
+/** The exact `adjustMessage` chat messages the backend family text quotes. */
 import { describe, expect, it } from "vitest"
 import { adjustMessage } from "./adjust"
 
+const target = { address: "chart:c1", place: "report:r1#charts/d1", title: "Capacity" }
+
 describe("adjustMessage", () => {
-  it("formats a chat chart", () => {
-    expect(adjustMessage({ surface: "chat", chartId: "c1" }, "Capacity", "group by carrier")).toBe(
-      'Adjust the chat chart "Capacity" (chart c1): group by carrier',
+  it("names the chart alone for a change everywhere", () => {
+    expect(adjustMessage(target, "group by carrier", "everywhere")).toBe(
+      'Adjust the chart "Capacity" (chart chart:c1): group by carrier',
     )
   })
 
-  it("formats a board figure", () => {
-    expect(
-      adjustMessage(
-        { surface: "board", board: "network", scopeId: "a/b.nc", boardName: "base", entryId: "e1" },
-        "Capacity",
-        "winter",
-      ),
-    ).toBe('Adjust the figure "Capacity" on base (board network a/b.nc, entry e1): winter')
-  })
-
-  it("formats a report chart", () => {
-    expect(
-      adjustMessage(
-        { surface: "report", report: "q3", reportName: "Q3 review", chart: 2 },
-        "Capacity",
-        "stack it",
-      ),
-    ).toBe('Adjust the chart "Capacity" in report Q3 review (report q3, chart 2): stack it')
+  it("adds the place for a change only here", () => {
+    expect(adjustMessage(target, "stack it", "here")).toBe(
+      'Adjust the chart "Capacity" (chart chart:c1, scope report:r1#charts/d1): stack it',
+    )
   })
 })

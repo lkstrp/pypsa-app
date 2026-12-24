@@ -151,6 +151,8 @@ def test_run_inputs_open_the_inputs_board_of_its_folder(db: Session) -> None:
     [
         ("results", "results/a.nc", "network:results/a.nc#results/e1"),
         ("inputs", "runs/test", "inputs:runs/test#inputs/e1"),
+        ("results", "./results//a.nc/", "network:results/a.nc#results/e1"),
+        ("inputs", "./runs//test/", "inputs:runs/test#inputs/e1"),
         (
             "compare",
             "11111111-2222-3333-4444-555555555555",

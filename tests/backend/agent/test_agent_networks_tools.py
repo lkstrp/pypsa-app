@@ -9,6 +9,7 @@ from pypsa_app.backend.agent.calls import workflow_not_ready
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.models import User, UserStatus
+from pypsa_app.backend.schemas.documents import DocumentListItem
 from pypsa_app.backend.schemas.network import NetworkEntry, ProjectNetworkListResponse
 from tests.support.agent import run_context
 from tests.support.agent_services import stub_service
@@ -207,6 +208,7 @@ def _board(*, hidden: bool = False):
             "figures": figures,
             "hidden": [] if not hidden else [{"slug": "b", "title": "B"}],
             "skipped": [],
+            "missing": [],
         }
     )
 
@@ -276,8 +278,31 @@ async def test_describe_network_gives_entry_ids_and_appended_figures(
 
     by_slug = {e["slug"]: e for e in result["entries"]}
     assert by_slug["b"]["entry_id"] == "b"
+    assert by_slug["b"]["address"] == "network:results/base.record#results/b"
     assert "entry_id" not in by_slug["a"]
-    assert result["board"] == [{"entry_id": "u-1", "title": "Asked", "origin": "asked"}]
+    assert "address" not in by_slug["a"]
+    assert result["board"] == [
+        {
+            "entry_id": "u-1",
+            "title": "Asked",
+            "origin": "asked",
+            "address": "network:results/base.record#results/u-1",
+        }
+    ]
+
+
+async def test_describe_network_gives_a_figure_with_a_chart_its_chart_address(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    board = _board()
+    address = "chart:7b0f3f2e-52a4-4a0b-9a2f-2f9d1c0e4a11"
+    chart = DocumentListItem.model_construct(address=address)
+    board.figures[0] = board.figures[0].model_copy(update={"document": chart})
+
+    result = await _described(deps, monkeypatch, board)
+
+    by_slug = {e["slug"]: e for e in result["entries"]}
+    assert by_slug["b"]["address"] == address
 
 
 async def test_describe_network_shows_an_adjusted_slot_its_adjusted_definition(
@@ -309,3 +334,4 @@ async def test_describe_network_marks_hidden_entries(
     by_slug = {e["slug"]: e for e in result["entries"]}
     assert by_slug["b"]["entry_id"] == "b"
     assert by_slug["b"]["hidden"] is True
+    assert "address" not in by_slug["b"]

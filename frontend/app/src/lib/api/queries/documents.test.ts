@@ -12,6 +12,7 @@ import {
   toasts,
 } from "@/test/query-harness"
 import { mapDoc, reportDoc, versionInfo } from "@/test/fixtures/documents"
+import { boardKeys } from "./boards"
 import { projectKeys } from "./projects"
 import {
   DocumentConflictError,
@@ -266,6 +267,16 @@ describe("useDeleteDocument", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(reset).toHaveBeenCalledWith({ queryKey: documentKeys.detail("rep1") })
   })
+
+  it("refreshes the boards that drew a deleted chart", async () => {
+    const http = stubFetch()
+    http.route(`${DOCS}/c1`, null, 204)
+    const { result, client } = renderAppHook(() => useDeleteDocument(), { stub: http })
+    const invalidate = vi.spyOn(client, "invalidateQueries")
+    result.current.mutate({ projectId: "p1", id: "c1", kind: "chart" })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: boardKeys.all("p1") })
+  })
 })
 
 describe("createDocument", () => {
@@ -343,5 +354,58 @@ describe("appendToReport", () => {
       DocumentConflictError,
     )
     expect(http.requests.filter((r) => r.method === "PUT")).toHaveLength(3)
+  })
+})
+
+describe("appendToReport of a chart's address", () => {
+  const ADDRESS = "network:networks/base.nc#results/capacity"
+  const LINE = `::chart{address="${ADDRESS}"}`
+
+  /** A report holding `markdown`, which a save replaces, and the writes it got. */
+  function report(markdown: string) {
+    const http = stubFetch()
+    let stored = markdown
+    http.route(`${DOCS}/r1`, (req: { method: string; body: unknown }) => {
+      // Saving gives each chart line its id.
+      if (req.method === "PUT")
+        stored = (req.body as { body: { markdown: string } }).body.markdown.replace(
+          /"\}$/,
+          '" id="c1"}',
+        )
+      return reportDoc({ markdown: stored })
+    })
+    const qc = testQueryClient()
+    return {
+      add: () => appendToReport(qc, "p1", "r1", LINE, ADDRESS),
+      writes: () => http.requests.filter((r) => r.method === "PUT"),
+      stored: () => stored,
+    }
+  }
+
+  it("leaves one citation when the same chart is added twice", async () => {
+    const { add, writes, stored } = report("# Costs")
+
+    expect((await add()).appended).toBe(true)
+    expect((await add()).appended).toBe(false)
+
+    expect(writes()).toHaveLength(1)
+    expect(stored()).toBe(`# Costs\n\n::chart{address="${ADDRESS}" id="c1"}`)
+  })
+
+  it("leaves a report that cites the address under a frame of its own", async () => {
+    const { add, writes } = report(`::chart{address="${ADDRESS}" id="c4" caption="Ours"}`)
+
+    expect((await add()).appended).toBe(false)
+    expect(writes()).toEqual([])
+  })
+
+  it.each([
+    ["another version of it", `::chart{address="${ADDRESS}@1" id="c1"}`],
+    ["a code block showing the line", `\`\`\`md\n${LINE}\n\`\`\``],
+  ])("adds the chart to a report holding only %s", async (_, markdown) => {
+    const { add, stored } = report(markdown)
+
+    expect((await add()).appended).toBe(true)
+    expect(stored().startsWith(`${markdown}\n\n`)).toBe(true)
   })
 })

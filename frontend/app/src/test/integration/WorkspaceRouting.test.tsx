@@ -117,6 +117,7 @@ beforeEach(() => {
     figures: [],
     hidden: [],
     skipped: [],
+    missing: [],
   })
   fetchStub.route("/api/v1/projects/A/networks/map", EMPTY_MAP_GEO)
   fetchStub.route("/api/v1/projects/A/networks/map/sources", EMPTY_MAP_SOURCES)

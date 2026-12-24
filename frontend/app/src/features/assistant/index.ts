@@ -1,7 +1,7 @@
 export { AddToReportMenu } from "./AddToReportMenu"
+export { AdjustInChat } from "./AdjustInChat"
 export { default as AssistantColumn } from "./AssistantColumn"
 export {
-  requestChatMessage,
   requestMessageFocus,
   requestNewChat,
   useActiveSessions,

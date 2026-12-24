@@ -42,7 +42,7 @@ const itemVariants = cva(
         bubble: "rounded-(--radius-surface) border-transparent bg-card shadow-pane",
         option: "rounded-sm border-transparent hover:bg-muted",
         panel:
-          "border-transparent hover:bg-accent aria-disabled:hover:bg-transparent [&[aria-current]:not([aria-current=false])]:bg-accent [&[aria-current]:not([aria-current=false])]:text-accent-foreground data-current:bg-accent data-current:text-accent-foreground",
+          "border-transparent hover:bg-accent [a]:hover:bg-accent aria-disabled:hover:bg-transparent [&[aria-current]:not([aria-current=false])]:bg-accent [&[aria-current]:not([aria-current=false])]:text-accent-foreground data-current:bg-accent data-current:text-accent-foreground",
         row: "border-transparent hover:bg-list-item-hover aria-disabled:hover:bg-transparent data-[link=fill]:bg-list-item-hover [&[aria-current]:not([aria-current=false])]:bg-accent [&[aria-current]:not([aria-current=false])]:text-accent-foreground data-current:bg-accent data-current:text-accent-foreground data-[link=fill]:data-current:bg-accent",
       },
       size: {

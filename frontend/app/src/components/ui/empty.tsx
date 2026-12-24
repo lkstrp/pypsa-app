@@ -8,6 +8,8 @@ const emptyVariants = cva(
     variants: {
       variant: {
         default: "rounded-xl border-dashed p-6",
+        /** The default with its dashed outline drawn, for a placeholder among other content. */
+        framed: "flex-none rounded-xl border border-dashed p-6",
         /** Takes its radius, border and fill from a `Surface variant="float"` around or on it. */
         float: "w-auto flex-none p-4",
       },

@@ -1,4 +1,4 @@
-"""Surfaces opened or switched, runs started and documents made or edited in a turn."""
+"""Surfaces opened or switched, runs started, documents and board rows a turn wrote."""
 
 import uuid
 from collections.abc import Iterable
@@ -16,6 +16,7 @@ from pypsa_app.backend.schemas.agent import (
     ChangedFileEntry,
     LayoutAdd,
 )
+from pypsa_app.backend.schemas.boards import RowChange
 from pypsa_app.backend.services.access.policy import Access, require
 from pypsa_app.backend.services.runs.live import run_label
 
@@ -35,6 +36,7 @@ class TurnChanges:
 
     ``documents`` maps each document the turn made or edited to which. Undo
     reads the document versions the turn wrote, not this map.
+    ``rows`` are the board rows the turn made or repointed, oldest first.
     ``paths`` are the workflow paths that changed while the turn's own tool
     calls ran, so Undo leaves what other writers changed between them.
     ``untracked`` is set once a snapshot around a tool call failed, after
@@ -47,6 +49,7 @@ class TurnChanges:
     documents: dict[uuid.UUID, Literal["created", "edited"]] = field(
         default_factory=dict
     )
+    rows: list[RowChange] = field(default_factory=list)
     study_steps: list[str] = field(default_factory=list)
     paths: set[str] = field(default_factory=set)
     untracked: bool = False
@@ -81,6 +84,10 @@ class TurnChanges:
             self.documents[document_id] = action
             self._dirty = True
 
+    def note_row(self, change: RowChange) -> None:
+        self.rows.append(change)
+        self._dirty = True
+
     def note_study(self, tool_name: str) -> None:
         self.study_steps.append(tool_name)
         self._dirty = True
@@ -107,6 +114,7 @@ class TurnChanges:
             or self.switched
             or self.runs
             or self.documents
+            or self.rows
             or self.study_steps
         )
 
@@ -135,8 +143,13 @@ class TurnChanges:
             runs.append(
                 CardRun(run_id=run_id, name=run_label(run) if run else str(run_id))
             )
+        noted: dict[uuid.UUID, Literal["created", "edited", "placed"]] = dict(
+            self.documents
+        )
+        for change in self.rows:
+            noted.setdefault(change.after, "placed")
         documents = []
-        for document_id, action in self.documents.items():
+        for document_id, action in noted.items():
             document = db.get(Document, document_id)
             if document is not None:
                 documents.append(
@@ -170,6 +183,7 @@ class TurnChanges:
             "switched": list(self.switched),
             "runs": [str(r) for r in self.runs],
             "documents": {str(k): v for k, v in self.documents.items()},
+            "rows": [r.model_dump(mode="json") for r in self.rows],
             "study_steps": list(self.study_steps),
             "paths": sorted(self.paths),
             "untracked": self.untracked,
@@ -182,6 +196,7 @@ class TurnChanges:
             switched=list(record["switched"]),
             runs=[uuid.UUID(r) for r in record["runs"]],
             documents={uuid.UUID(k): v for k, v in record["documents"].items()},
+            rows=[RowChange.model_validate(r) for r in record["rows"]],
             study_steps=list(record["study_steps"]),
             paths=set(record["paths"]),
             untracked=record["untracked"],

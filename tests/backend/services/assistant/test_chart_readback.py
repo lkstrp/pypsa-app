@@ -1,4 +1,4 @@
-"""`read_chart_action`: a chart's definition and frame read back by reference."""
+"""`read_chart_action` reads the chart an address shows back for the agent."""
 
 from __future__ import annotations
 
@@ -7,264 +7,177 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
-from pypsa_app.backend.models import AgentMessage, AgentSession, Project, User
-from pypsa_app.backend.schemas.agent import (
-    BoardChartRef,
-    ChatChartRef,
-    ReportChartRef,
-)
 from pypsa_app.backend.schemas.boards import PlaceDefinition
 from pypsa_app.backend.schemas.charts import StatisticsChart
-from pypsa_app.backend.schemas.directive import chart_directive, definition_payload
+from pypsa_app.backend.schemas.directive import (
+    chart_directive,
+    parse_chart_directives,
+    set_directive_id,
+)
+from pypsa_app.backend.schemas.documents import ChartBody
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant import chart_readback
-from pypsa_app.backend.services.documents import reports
-from tests.support.agent_monitors import add_session
+from pypsa_app.backend.services.documents import service
 from tests.support.documents import add_report
 from tests.support.networks import add_example_record
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
-    import uuid
-
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.schemas.charts import ChartDefinition
+    from pypsa_app.backend.models import Project, User
     from pypsa_app.backend.services.access.policy import Access
 
 NETWORK = "results/a.record"
 
 
-def _definition(metric: str = "optimal_capacity") -> StatisticsChart:
+def _definition(metric: str = "optimal_capacity", **extra: Any) -> StatisticsChart:
     return StatisticsChart.model_validate(
         {
             "source": "statistics",
             "form": "bar",
             "query": {"metric": metric},
             "networks": [NETWORK],
+            **extra,
         }
     )
 
 
-class _Turn:
+class _World:
     def __init__(self, db: Session) -> None:
         self.db = db
         self.user: User = add_user(db)
         self.project: Project = add_project(db, self.user)
-        self.session: AgentSession = add_session(db, self.user, self.project)
         self.access: Access = editor_access(self.project, self.user)
 
-    def message(
-        self,
-        chart_ids: list[str],
-        *,
-        active: bool = True,
-        session: AgentSession | None = None,
-        metric: str = "optimal_capacity",
-    ) -> AgentMessage:
-        parts: list[dict[str, Any]] = [
-            {
-                "type": "chart",
-                "project_id": str(self.project.id),
-                "definition": definition_payload(_definition(metric)),
-                "title": f"Chart {cid}",
-                "chart_id": cid,
-            }
-            for cid in chart_ids
-        ]
-        row = AgentMessage(
-            session_id=(session or self.session).id,
-            role="assistant",
-            active=active,
-            parts={"version": 1, "parts": parts},
+    def chart(self, definition: StatisticsChart) -> Any:
+        """An unlisted chart document, as drawing in chat stores one."""
+        return service.create(
+            self.db,
+            self.access,
+            "chart",
+            "Capacity",
+            ChartBody(definition=definition),
+            listed=False,
         )
-        self.db.add(row)
-        self.db.commit()
-        return row
 
-    def read(self, ref: Any, focused: uuid.UUID | None = None) -> dict[str, Any]:
-        return chart_readback.read_chart_action(
-            self.db, self.access, self.session.id, focused, ref
-        )
+    def read(self, address: str) -> dict[str, Any]:
+        return chart_readback.read_chart_action(self.db, self.access, address)
 
 
 @pytest.fixture
-def turn(engine_db: Session) -> _Turn:
-    return _Turn(engine_db)
+def world(engine_db: Session) -> _World:
+    return _World(engine_db)
 
 
-def test_a_chat_chart_reads_back_by_its_chart_id(turn: _Turn) -> None:
-    turn.message(["call_1"])
+def test_a_chat_chart_reads_back_at_its_pinned_version(world: _World) -> None:
+    drawn = world.chart(_definition())
+    service.save(
+        world.db,
+        world.access,
+        drawn.id,
+        version=1,
+        body=ChartBody(definition=_definition("curtailment")),
+    )
 
-    result = turn.read(ChatChartRef(surface="chat", chart="call_1"))
+    result = world.read(f"chart:{drawn.id}@1")
 
+    assert StatisticsChart.model_validate(result.pop("definition")) == _definition()
     assert result == {
-        "surface": "chat",
-        "chart": "call_1",
-        "definition": definition_payload(_definition()),
-        "frame": {"title": "Chart call_1"},
-        "directive": chart_directive(_definition(), {"title": "Chart call_1"}),
+        "address": f"chart:{drawn.id}@1",
+        "place": None,
+        "version": 1,
+        "newest": 2,
+        "title": "Capacity",
+        "caption": None,
+        "frame": {},
+        "directive": f'::chart{{address="chart:{drawn.id}@1"}}',
     }
 
 
-def test_a_chart_with_style_and_echarts_reads_back_unchanged(turn: _Turn) -> None:
+def test_style_and_echarts_read_back_unchanged(world: _World) -> None:
     extra = {"style": {"colors": {"wind": "blue"}}, "echarts": {"grid": {"top": 40}}}
-    definition = StatisticsChart.model_validate(
-        {**definition_payload(_definition()), **extra}
-    )
-    row = AgentMessage(
-        session_id=turn.session.id,
-        role="assistant",
-        parts={
-            "version": 1,
-            "parts": [
-                {
-                    "type": "chart",
-                    "project_id": str(turn.project.id),
-                    "definition": definition_payload(definition),
-                    "title": "T",
-                    "chart_id": "c1",
-                }
-            ],
-        },
-    )
-    turn.db.add(row)
-    turn.db.commit()
+    drawn = world.chart(_definition(**extra))
 
-    result = turn.read(ChatChartRef(surface="chat", chart="c1"))
+    result = world.read(f"chart:{drawn.id}")
 
-    assert result["definition"]["style"] == extra["style"]
-    assert result["definition"]["echarts"] == extra["echarts"]
-    assert result["directive"] == chart_directive(definition, {"title": "T"})
-    assert "style=" in result["directive"]
-    assert "echarts=" in result["directive"]
-
-
-def test_the_newest_chat_chart_with_the_id_wins(turn: _Turn) -> None:
-    turn.message(["same"], metric="prices")
-    turn.message(["same"], metric="curtailment")
-
-    result = turn.read(ChatChartRef(surface="chat", chart="same"))
-
-    assert result["definition"]["query"] == {"metric": "curtailment"}
-
-
-def test_an_inactive_message_chart_is_not_found(turn: _Turn) -> None:
-    turn.message(["old"], active=False)
-
-    with pytest.raises(NotFoundError, match="create_chart result from this turn"):
-        turn.read(ChatChartRef(surface="chat", chart="old"))
-
-
-def test_another_sessions_chart_is_not_found(turn: _Turn) -> None:
-    other = add_session(turn.db, turn.user, turn.project)
-    turn.message(["theirs"], session=other)
-
-    with pytest.raises(NotFoundError):
-        turn.read(ChatChartRef(surface="chat", chart="theirs"))
-
-
-def test_a_legacy_part_without_chart_id_never_matches(turn: _Turn) -> None:
-    row = turn.message(["x"])
-    row.parts["parts"][0].pop("chart_id")
-    turn.db.query(AgentMessage).filter_by(id=row.id).update({"parts": row.parts})
-    turn.db.commit()
-
-    with pytest.raises(NotFoundError):
-        turn.read(ChatChartRef(surface="chat", chart="x"))
+    assert StatisticsChart.model_validate(result["definition"]) == _definition(**extra)
 
 
 MARKDOWN = (
-    "# Doc\n\n"
-    f'::chart{{source="statistics" form="bar" networks=\'["{NETWORK}"]\' '
-    'query=\'{"metric":"prices"}\' title="First"}\n\n'
-    ":::row\n"
-    f'::chart{{source="statistics" form="bar" networks=\'["{NETWORK}"]\' '
-    'query=\'{"metric":"curtailment"}\' title="Second" caption="Cap"}\n'
-    ":::\n"
+    "## One\n\n"
+    f"{chart_directive(_definition())}\n\n"
+    "## Two\n\n"
+    f"{chart_directive(_definition('curtailment'), {'title': 'Second'})}\n"
 )
 
 
-def _report(turn: _Turn, markdown: str = MARKDOWN) -> Any:
-    return add_report(turn.db, turn.project, "Doc", markdown)
+def test_a_report_chart_reads_back_with_the_line_that_names_it(world: _World) -> None:
+    report = add_report(world.db, world.project, "Doc", MARKDOWN)
+    stored = report.body.markdown.splitlines()[6]
+    leaf = parse_chart_directives(stored)[0]
+
+    result = world.read(f"report:{report.slug}#charts/{leaf.attrs['id']}")
+
+    assert result["place"] == f"report:{report.id}#charts/{leaf.attrs['id']}"
+    assert result["address"] == leaf.attrs["address"]
+    assert result["definition"]["query"]["metric"] == "curtailment"
+    assert result["title"] == "Second"
+    assert result["frame"] == {"title": "Second"}
+    assert result["directive"] == stored
 
 
-def test_a_report_chart_reads_back_with_its_exact_line(turn: _Turn) -> None:
-    created = _report(turn)
+def test_a_definition_a_report_holds_reads_back_with_its_id(world: _World) -> None:
+    # The snapshot facet is refused, so the line stays inline.
+    line = set_directive_id(chart_directive(_definition(facet="snapshot")), "abc")
+    report = add_report(world.db, world.project, "Doc", line)
 
-    result = turn.read(ReportChartRef(surface="report", report=created.slug, chart=2))
+    result = world.read(f"report:{report.id}#charts/abc")
 
-    second = MARKDOWN.splitlines()[5]
-    assert result["surface"] == "report"
-    assert result["report"] == created.slug
-    assert result["chart"] == 2
-    assert result["line"] == second
-    assert result["line"] in MARKDOWN
-    assert result["definition"]["query"] == {"metric": "curtailment"}
-    assert result["frame"] == {"title": "Second", "caption": "Cap"}
-    assert result["version"] == created.version.number
-    assert "updated_at" not in result
-    assert result["directive"] == chart_directive(
-        _definition("curtailment"), {"title": "Second", "caption": "Cap"}
-    )
+    assert result["directive"] == line
 
 
-def test_an_empty_report_slug_is_not_the_focused_report(turn: _Turn) -> None:
-    created = _report(turn)
-
-    with pytest.raises(reports.ReportNotFoundError):
-        turn.read(
-            ReportChartRef(surface="report", report="", chart=1), focused=created.id
-        )
-
-
-def test_a_report_ordinal_out_of_range_names_the_count(turn: _Turn) -> None:
-    created = _report(turn)
-
-    with pytest.raises(UnprocessableError, match="holds 2 charts"):
-        turn.read(ReportChartRef(surface="report", report=created.slug, chart=3))
-
-
-def test_a_malformed_report_directive_names_the_attr(turn: _Turn) -> None:
-    created = _report(turn, '::chart{source="statistics" networks="{nope"}\n')
-
-    with pytest.raises(UnprocessableError, match="networks"):
-        turn.read(ReportChartRef(surface="report", report=created.slug, chart=1))
-
-
-def _board_entry(turn: _Turn) -> tuple[str, ChartDefinition]:
-    """A chart placed on a network's board, and its entry id."""
-    rel = add_example_record(turn.project, NETWORK)
-    definition = _definition()
+def test_a_board_figure_reads_back_by_its_address(world: _World) -> None:
+    rel = add_example_record(world.project, NETWORK)
     [placed] = boards.place_charts(
-        turn.db,
-        turn.access,
+        world.db,
+        world.access,
         "results",
         rel,
-        [PlaceDefinition(definition=definition, caption="Cap")],
+        [PlaceDefinition(definition=_definition(), caption="Cap")],
         None,
     )
-    figure = boards.figure(turn.db, turn.access, "results", rel, placed.entry_id)
-    return figure.entry_id, figure.definition
+    place = f"network:{rel}#results/{placed.entry_id}"
+
+    result = world.read(place)
+
+    assert result["place"] == place
+    assert result["address"] == f"chart:{placed.document_id}"
+    assert result["caption"] == "Cap"
+    assert result["definition"]["query"]["metric"] == "optimal_capacity"
+    assert result["directive"] == f'::chart{{address="chart:{placed.document_id}"}}'
 
 
-def test_a_board_entry_reads_back_by_id(turn: _Turn) -> None:
-    entry_id, definition = _board_entry(turn)
+@pytest.mark.parametrize(
+    ("address", "error", "missing"),
+    [
+        ("chart:{chart}@5", NotFoundError, "names no version; the newest is 1"),
+        (
+            "chart:00000000-0000-0000-0000-000000000000",
+            NotFoundError,
+            "chart shown here was deleted",
+        ),
+        ("report:{report}#charts/nope", NotFoundError, "has no chart 'nope'"),
+        (f"network:{NETWORK}#results/nope", NotFoundError, "not on this board"),
+        ("call_1", UnprocessableError, "call_1"),
+    ],
+)
+def test_a_stale_address_fails_and_names_what_is_missing(
+    world: _World, address: str, error: type[Exception], missing: str
+) -> None:
+    add_example_record(world.project, NETWORK)
+    drawn = world.chart(_definition())
+    report = add_report(world.db, world.project)
 
-    result = turn.read(
-        BoardChartRef(surface="board", board="results", scope=NETWORK, entry=entry_id)
-    )
-
-    assert result["surface"] == "board"
-    assert result["board"] == "results"
-    assert result["scope"] == NETWORK
-    assert result["entry_id"] == entry_id
-    assert result["definition"] == definition_payload(definition)
-
-
-def test_an_unknown_board_entry_is_not_found(turn: _Turn) -> None:
-    add_example_record(turn.project, NETWORK)
-    with pytest.raises(NotFoundError, match="not on this board"):
-        turn.read(
-            BoardChartRef(surface="board", board="results", scope=NETWORK, entry="nope")
-        )
+    with pytest.raises(error, match=missing):
+        world.read(address.format(chart=drawn.id, report=report.id))

@@ -40,7 +40,7 @@ export function BoardFigure({
   /** Where the Adjust button goes. */
   adjust?: ReactNode
   /** Fills the pill's extra slot once the chart has rendered. */
-  extra?: (payload: ChartRenderResponse) => ReactNode
+  extra?: ReactNode
   /** Called when the figure opens full screen. */
   onFullscreen?: () => void
   /** Absent for a viewer: the pill then has no Delete. */
@@ -92,7 +92,7 @@ export function BoardFigure({
                     <Info />
                   </IconButton>
                 )}
-                {payload && extra ? extra(payload) : null}
+                {payload && extra}
               </>
             ),
             edit: onRemove && { onDelete: onRemove },

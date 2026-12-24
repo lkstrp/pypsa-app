@@ -110,7 +110,6 @@
   },
   "source": "statistics"
  },
- "directive": "::chart{source=\"statistics\" form=\"bar\" networks='[\"network-a\",\"network-b\"]' query='{\"metric\":\"installed_capacity\",\"groupby\":[\"carrier\"]}'}",
  "lint": {
   "facet": null,
   "notes": [],

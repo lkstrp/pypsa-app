@@ -1,7 +1,7 @@
 """Agent chat schemas. Message parts are a discriminated union like report blocks."""
 
 from datetime import datetime
-from typing import Annotated, Any, Literal, Self, cast
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -9,23 +9,13 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
-    GetJsonSchemaHandler,
-    PositiveInt,
-    SerializationInfo,
-    SerializerFunctionWrapHandler,
-    model_serializer,
     model_validator,
 )
-from pydantic.json_schema import JsonSchemaValue
-from pydantic_core import CoreSchema
 
 from pypsa_app.backend.models import DEFAULT_SESSION_NAME, MessageStatus, RunStatus
 from pypsa_app.backend.schemas.address import Address
-from pypsa_app.backend.schemas.boards import ScopeKind
-from pypsa_app.backend.schemas.charts import ChartDefinition
 from pypsa_app.backend.schemas.common import ListMeta
 from pypsa_app.backend.schemas.cost import CostBlock
-from pypsa_app.backend.schemas.directive import definition_payload
 from pypsa_app.backend.schemas.documents import DocumentKind
 from pypsa_app.backend.schemas.feedback import COMMENT_MAX, FeedbackAssistantContext
 from pypsa_app.backend.schemas.questions import AnswerPart, AskPart, QuestionAnswer
@@ -109,7 +99,8 @@ class CardDocument(BaseModel):
     document_id: UUID
     kind: DocumentKind
     title: str
-    action: Literal["created", "edited"]
+    # placed means the turn put or pointed a board row on it without writing it.
+    action: Literal["created", "edited", "placed"]
 
 
 class CardUndone(BaseModel):
@@ -152,31 +143,12 @@ class ChangeCardPart(BaseModel):
 
 
 class ChartPart(BaseModel):
-    """A chart a turn created: its definition, drawn live in chat."""
+    """A chart a turn drew, shown in chat at the version its address pins."""
 
     type: Literal["chart"]
     project_id: UUID
-    definition: ChartDefinition
+    address: str
     title: str
-    chart_id: str | None = None
-
-    @model_serializer(mode="wrap")
-    def _dump(
-        self, handler: SerializerFunctionWrapHandler, info: SerializationInfo
-    ) -> dict[str, Any]:
-        """Dump the definition's `query` and `marks` as set."""
-        dumped: dict[str, Any] = handler(self)
-        mode: Literal["json", "python"] = "python" if info.mode == "python" else "json"
-        dumped["definition"] = definition_payload(self.definition, mode)
-        return dumped
-
-    @classmethod
-    def __get_pydantic_json_schema__(
-        cls, core_schema: CoreSchema, handler: GetJsonSchemaHandler
-    ) -> JsonSchemaValue:
-        """Keep the model's schema, not the serializer's `dict` return annotation."""
-        plain = {k: v for k, v in core_schema.items() if k != "serialization"}
-        return handler(cast("CoreSchema", plain))
 
 
 class DocumentRefPart(BaseModel):
@@ -602,32 +574,3 @@ class AgentCancelResponse(BaseModel):
 class ActiveVersionRequest(BaseModel):
     # 1-based position among the last reply's completed versions, oldest first.
     index: int = Field(ge=1)
-
-
-class ChatChartRef(BaseModel):
-    """A chart of this chat, by the `chart_id` its create_chart result carried."""
-
-    surface: Literal["chat"]
-    chart: str
-
-
-class BoardChartRef(BaseModel):
-    """A figure on a board, by slug or entry id."""
-
-    surface: Literal["board"]
-    board: ScopeKind
-    scope: str
-    entry: str
-
-
-class ReportChartRef(BaseModel):
-    """A chart of a report: its slug and the 1-based place among its `::chart` lines."""
-
-    surface: Literal["report"]
-    report: str
-    chart: PositiveInt
-
-
-ChartRef = Annotated[
-    ChatChartRef | BoardChartRef | ReportChartRef, Discriminator("surface")
-]

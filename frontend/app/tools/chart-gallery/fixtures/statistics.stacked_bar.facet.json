@@ -110,7 +110,6 @@
   },
   "source": "statistics"
  },
- "directive": "::chart{source=\"statistics\" form=\"stacked_bar\" networks='[\"network-a\",\"network-b\"]' query='{\"metric\":\"optimal_capacity\",\"groupby\":[\"carrier\"]}' facet=\"network\"}",
  "lint": {
   "facet": "network",
   "notes": [

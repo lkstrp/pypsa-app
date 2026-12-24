@@ -49,13 +49,12 @@ export interface ChangeCardPart {
   to_tree?: string | null
 }
 
-/** An inline chart a turn made: the console names it, the app draws it. */
+/** A chart a turn drew, which the console names and the app draws. */
 export interface ChartPart {
   type: "chart"
   project_id: string
-  definition: Record<string, unknown>
+  address: string
   title: string
-  directive: string
 }
 
 /** A board figure a turn placed, resolved through the project's board. */

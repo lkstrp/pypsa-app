@@ -77,7 +77,6 @@
   },
   "source": "sankey"
  },
- "directive": "::chart{source=\"sankey\" form=\"sankey\" networks='[\"network-a\"]'}",
  "lint": {
   "facet": null,
   "notes": [

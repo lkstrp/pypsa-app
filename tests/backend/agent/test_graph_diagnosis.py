@@ -97,6 +97,7 @@ EMPTY_BOARD = Board(
     figures=[],
     hidden=[],
     skipped=[],
+    missing=[],
 )
 REPORT = {
     "outcome": "diagnosed",

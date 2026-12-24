@@ -463,16 +463,23 @@ describe("useSessionView", () => {
     const { result } = await mounted(SESSION, PROJECT)
 
     act(() => source().emit(toolResult("t1", ["documents", "project-contents"]), "6-0"))
-    await waitFor(() => expect(seen).toEqual([documentKeys.lists(), projectKeys.contents(PROJECT)]))
+    await waitFor(() =>
+      expect(seen).toEqual([
+        documentKeys.lists(),
+        documentKeys.details(),
+        ["chart-address", "latest"],
+        projectKeys.contents(PROJECT),
+      ]),
+    )
 
     // A reconnect may redeliver the same tool result; the effects fired already.
     act(() => source().emit(toolResult("t1", ["documents", "runs"]), "7-0"))
     await waitFor(() => expect(result.current.data?.seq).toBe("7-0"))
-    expect(seen).toHaveLength(2)
+    expect(seen).toHaveLength(4)
 
     act(() => source().emit(toolResult("t2", ["runs"]), "8-0"))
-    await waitFor(() => expect(seen).toHaveLength(4))
-    expect(seen.slice(2)).toEqual([runKeys.lists(), adminKeys.runs()])
+    await waitFor(() => expect(seen).toHaveLength(6))
+    expect(seen.slice(4)).toEqual([runKeys.lists(), adminKeys.runs()])
   })
 
   describe("document-ref parts", () => {

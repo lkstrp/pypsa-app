@@ -41,7 +41,7 @@ from tests.support.users import add_member, add_project, add_user, editor_access
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import Project, User
+    from pypsa_app.backend.models import AgentSession, Project, User
     from pypsa_app.backend.schemas.documents import DocumentResponse
     from pypsa_app.backend.services.access.policy import Access
 
@@ -118,6 +118,26 @@ def test_a_chart_is_created_saved_and_takes_a_derived_name(world: World) -> None
 
     assert saved.body.caption == "a note"
     assert saved.name == "Capex"
+
+
+def test_a_chart_without_a_name_takes_the_derived_one(world: World) -> None:
+    created = service.create(world.db, world.access, "chart", None, compare_body())
+    definition = compare_body().definition
+    other = definition.model_copy(update={"query": CompareQuery(metric="opex")})
+    saved = service.save(
+        world.db,
+        world.access,
+        created.id,
+        version=1,
+        body=ChartBody(definition=other),
+    )
+
+    assert (created.name, saved.name) == ("Capex", "Opex")
+
+
+def test_a_map_needs_a_name(world: World) -> None:
+    with pytest.raises(UnprocessableError, match="needs a name"):
+        service.create(world.db, world.access, "map", None, None)
 
 
 def test_a_chart_needs_a_body(world: World) -> None:
@@ -218,6 +238,24 @@ def test_a_body_equal_to_the_current_adds_no_version(world: World) -> None:
 
     assert same.version.number == 1
     assert numbers(world, doc) == [1]
+
+
+def test_write_version_leaves_the_commit_to_the_caller(world: World) -> None:
+    created = world.report("before")
+    document = store.get(world.db, world.project.id, created.id)
+
+    version = service.write_version(
+        world.db,
+        world.access,
+        document,
+        ReportBody(markdown="after"),
+        message_id=None,
+    )
+
+    assert version.number == 2
+    world.db.rollback()
+    found = service.resolve(world.db, world.access, Address.parse(created.address))
+    assert found.body == ReportBody(markdown="before")
 
 
 def test_a_name_only_save_checks_the_version_and_adds_none(world: World) -> None:
@@ -463,7 +501,6 @@ def test_another_projects_document_is_not_found(world: World) -> None:
         lambda: service.restore(world.db, other.access, doc.id, 1),
         lambda: service.duplicate(world.db, other.access, doc.id),
         lambda: service.delete(world.db, other.access, doc.id),
-        lambda: service.uses(world.db, other.access, doc.id),
     ):
         with pytest.raises(NotFoundError):
             call()
@@ -480,7 +517,6 @@ def test_a_viewer_reads_and_cannot_write(world: World) -> None:
     _, viewer = world.as_member(ProjectRole.VIEWER)
 
     assert service.read(world.db, viewer, doc.id).id == doc.id
-    assert service.uses(world.db, viewer, doc.id) == []
     with pytest.raises(ForbiddenError):
         service.save(world.db, viewer, doc.id, version=1, name="x")
 
@@ -576,3 +612,90 @@ def test_an_address_resolves_by_id_slug_and_version(world: World) -> None:
         at("map:not-an-id")
     with pytest.raises(UnprocessableError, match="no document"):
         service.resolve(world.db, world.access, Address.parse("network:a.nc"))
+
+
+def chart(world: World, *, listed: bool = True, message_id=None) -> DocumentResponse:
+    return service.create(
+        world.db,
+        world.access,
+        "chart",
+        "C",
+        ChartBody(definition=compare_body().definition),
+        listed=listed,
+        message_id=message_id,
+    )
+
+
+def test_an_unlisted_document_is_read_by_address_and_not_listed(world: World) -> None:
+    doc = chart(world, listed=False)
+
+    found = service.resolve(world.db, world.access, Address.parse(doc.address))
+
+    assert (found.id, found.listed) == (doc.id, False)
+    assert service.list_documents(world.db, world.access, "chart") == []
+
+
+def test_keep_lists_a_document_and_a_second_keep_changes_nothing(world: World) -> None:
+    doc = chart(world, listed=False)
+
+    kept = service.keep(world.db, world.access, doc.id)
+    again = service.keep(world.db, world.access, doc.id)
+
+    assert kept.listed
+    assert again == kept
+    [item] = service.list_documents(world.db, world.access, "chart")
+    assert (item.id, item.version.number) == (doc.id, 1)
+
+
+def test_a_viewer_cannot_keep_a_document(world: World) -> None:
+    doc = chart(world, listed=False)
+    _, viewer = world.as_member(ProjectRole.VIEWER)
+
+    with pytest.raises(ForbiddenError):
+        service.keep(world.db, viewer, doc.id)
+
+    assert not service.read(world.db, viewer, doc.id).listed
+
+
+def reply(world: World, session: AgentSession) -> AgentMessage:
+    message = AgentMessage(session_id=session.id, role="assistant", parts={})
+    world.db.add(message)
+    world.db.commit()
+    return message
+
+
+def test_undo_leaves_a_shown_chart_unlisted_and_readable(world: World) -> None:
+    message = world.message(world.user)
+    shown = chart(world, message_id=message.id)
+
+    kept = service.undo_message(world.db, world.access, message.id, shown={shown.id})
+    world.db.commit()
+
+    assert kept == []
+    found = service.resolve(world.db, world.access, Address.parse(shown.address))
+    assert (found.id, found.listed) == (shown.id, False)
+
+
+def test_undoing_a_refinement_leaves_the_chart_to_go_with_its_conversation(
+    world: World,
+) -> None:
+    session = add_session(world.db, world.user, world.project)
+    drawn = chart(world, listed=False, message_id=reply(world, session).id)
+    refining = reply(world, session)
+    service.save(
+        world.db,
+        world.access,
+        drawn.id,
+        version=1,
+        body=ChartBody(definition=drawn.body.definition, caption="Refined"),
+        message_id=refining.id,
+    )
+
+    service.undo_message(world.db, world.access, refining.id)
+    world.db.commit()
+
+    assert service.read(world.db, world.access, drawn.id).body == drawn.body
+    service.delete_unlisted_of_session(world.db, session.id)
+    world.db.commit()
+    with pytest.raises(NotFoundError):
+        service.read(world.db, world.access, drawn.id)

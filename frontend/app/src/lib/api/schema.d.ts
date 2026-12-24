@@ -1204,6 +1204,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/charts/by-address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Chart By Address
+         * @description Return the chart an address shows, also one hidden on its board.
+         */
+        get: operations["get_chart_by_address_api_v1_projects__project_id__charts_by_address_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/contents": {
         parameters: {
             query?: never;
@@ -1292,20 +1312,20 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/projects/{project_id}/documents/{document_id}/uses": {
+    "/api/v1/projects/{project_id}/documents/{document_id}/keep": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Document Uses
-         * @description Return where the document is used.
-         */
-        get: operations["document_uses_api_v1_projects__project_id__documents__document_id__uses_get"];
+        get?: never;
         put?: never;
-        post?: never;
+        /**
+         * Keep Document
+         * @description List a document made in a chat, so it stays when the chat is deleted.
+         */
+        post: operations["keep_document_api_v1_projects__project_id__documents__document_id__keep_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1746,6 +1766,26 @@ export interface paths {
          * @description Stage a network file URL for download and conversion.
          */
         post: operations["upload_network_from_url_api_v1_projects__project_id__networks_upload_url_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/uses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Uses
+         * @description Return the places showing what an address shows, without chat `session_id`.
+         */
+        get: operations["get_uses_api_v1_projects__project_id__uses_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2308,20 +2348,28 @@ export interface components {
         };
         /**
          * AddEntry
-         * @description A figure the user adds to a board by hand, with the title they gave it.
+         * @description What the user adds to a board by hand.
+         *
+         *     Either a definition with the title they gave it, or an existing chart's address.
          */
         AddEntry: {
+            /**
+             * Address
+             * @description An existing chart as `chart:<uuid>[@<n>]`.
+             */
+            address?: string | null;
             /** Caption */
             caption?: string | null;
-            definition: components["schemas"]["ChartDefinition"];
+            definition?: components["schemas"]["ChartDefinition"] | null;
             /** Title */
-            title: string;
+            title?: string | null;
         };
         /**
          * Address
          * @description A surface (`<kind>:<id>`), optionally a section of it and an item in that.
          *
-         *     A document surface instead takes an optional version.
+         *     A document surface instead takes an optional version, or, for a report, one of
+         *     its charts.
          */
         Address: {
             /** Item */
@@ -2956,12 +3004,16 @@ export interface components {
         /**
          * Board
          * @description A record's board: its figures, the hidden slots and the skipped entries.
+         *
+         *     `missing` are the entry ids of added figures whose chart was deleted.
          */
         Board: {
             /** Figures */
             figures: components["schemas"]["BoardFigure"][];
             /** Hidden */
             hidden: components["schemas"]["HiddenFigure"][];
+            /** Missing */
+            missing: string[];
             /** Name */
             name: string;
             /** Scope Id */
@@ -3163,7 +3215,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "created" | "edited";
+            action: "created" | "edited" | "placed";
             /**
              * Document Id
              * Format: uuid
@@ -3352,7 +3404,10 @@ export interface components {
         };
         ChartData: components["schemas"]["TableData"] | components["schemas"]["SankeyData"] | components["schemas"]["TreeData"] | components["schemas"]["GraphData"] | components["schemas"]["GeoData"] | components["schemas"]["GridData"] | components["schemas"]["GeometryData"];
         ChartDefinition: components["schemas"]["StatisticsChart"] | components["schemas"]["CompareChart"] | components["schemas"]["AttributeChart"] | components["schemas"]["DispatchChart"] | components["schemas"]["SankeyChart"] | components["schemas"]["CostTreemapChart"] | components["schemas"]["CapacityMapChart"] | components["schemas"]["ConversionGraphChart"] | components["schemas"]["GridChart"] | components["schemas"]["GeometryChart"] | components["schemas"]["TableChart"];
-        /** ChartDocumentCreate */
+        /**
+         * ChartDocumentCreate
+         * @description A chart without a name takes the one its definition implies.
+         */
         ChartDocumentCreate: {
             body: components["schemas"]["ChartBody"];
             /**
@@ -3361,7 +3416,7 @@ export interface components {
              */
             kind: "chart";
             /** Name */
-            name: string;
+            name?: string | null;
         };
         /** ChartDocumentResponse */
         ChartDocumentResponse: {
@@ -3384,6 +3439,8 @@ export interface components {
              * @enum {string}
              */
             kind: "chart";
+            /** Listed */
+            listed: boolean;
             /** Name */
             name: string;
             /**
@@ -3457,12 +3514,11 @@ export interface components {
         };
         /**
          * ChartPart
-         * @description A chart a turn created: its definition, drawn live in chat.
+         * @description A chart a turn drew, shown in chat at the version its address pins.
          */
         ChartPart: {
-            /** Chart Id */
-            chart_id?: string | null;
-            definition: components["schemas"]["ChartDefinition"];
+            /** Address */
+            address: string;
             /**
              * Project Id
              * Format: uuid
@@ -3515,7 +3571,7 @@ export interface components {
          * ChartRenderResponse
          * @description A rendered chart: the canonical definition, the payload flattened in.
          *
-         *     It also carries the networks' names, the title, the directive and the lint.
+         *     It also carries the networks' names, the title and the lint.
          */
         ChartRenderResponse: {
             /** Carriers */
@@ -3526,8 +3582,6 @@ export interface components {
             credit?: string | null;
             data: components["schemas"]["ChartData"];
             definition: components["schemas"]["ChartDefinition"];
-            /** Directive */
-            directive: string;
             ground?: components["schemas"]["MapContext"] | null;
             lint: components["schemas"]["ChartLint"];
             /** Networks */
@@ -4071,6 +4125,8 @@ export interface components {
              */
             id: string;
             kind: components["schemas"]["DocumentKind"];
+            /** Listed */
+            listed: boolean;
             /** Name */
             name: string;
             /**
@@ -4111,13 +4167,25 @@ export interface components {
         DocumentResponse: components["schemas"]["ReportDocumentResponse"] | components["schemas"]["MapDocumentResponse"] | components["schemas"]["ChartDocumentResponse"];
         /**
          * DocumentUse
-         * @description One place a document is used: which holder, and the address there.
+         * @description One place that shows a chart or a document.
+         *
+         *     `address` names the place on a board or in a report. `session_id` is set only
+         *     for the conversation's owner.
          */
         DocumentUse: {
             /** Address */
-            address: string;
-            /** Holder */
-            holder: string;
+            address: string | null;
+            /**
+             * Holder
+             * @enum {string}
+             */
+            holder: "board" | "report" | "chat" | "layout";
+            /** Pinned */
+            pinned: boolean;
+            /** Session Id */
+            session_id: string | null;
+            /** Title */
+            title: string;
         };
         /**
          * DurationMarks
@@ -5115,6 +5183,8 @@ export interface components {
              * @enum {string}
              */
             kind: "map";
+            /** Listed */
+            listed: boolean;
             /** Name */
             name: string;
             /**
@@ -6342,6 +6412,8 @@ export interface components {
              * @enum {string}
              */
             kind: "report";
+            /** Listed */
+            listed: boolean;
             /** Name */
             name: string;
             /**
@@ -6386,6 +6458,39 @@ export interface components {
              * Format: email
              */
             email: string;
+        };
+        /**
+         * ResolvedChart
+         * @description A chart as an address shows it.
+         *
+         *     `address` is what the pointer cites and `place` the board figure or report
+         *     chart that was asked for. A chart without a document, such as an unadjusted
+         *     recipe slot, has no `document_id` and no versions.
+         */
+        ResolvedChart: {
+            /** Address */
+            address: string;
+            /** Caption */
+            caption: string | null;
+            definition: components["schemas"]["ChartDefinition"];
+            /** Document Id */
+            document_id: string | null;
+            /** Frame */
+            frame: {
+                [key: string]: string;
+            };
+            /** Listed */
+            listed: boolean;
+            /** Newest */
+            newest: number | null;
+            /** Pinned */
+            pinned: boolean;
+            /** Place */
+            place: string | null;
+            /** Title */
+            title: string;
+            /** Version */
+            version: number | null;
         };
         /** @enum {string} */
         Resource: "runs" | "session" | "project-contents" | "workdir" | "networks" | "documents" | "boards" | "study";
@@ -10194,6 +10299,40 @@ export interface operations {
             };
         };
     };
+    get_chart_by_address_api_v1_projects__project_id__charts_by_address_get: {
+        parameters: {
+            query: {
+                address: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResolvedChart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_project_contents_api_v1_projects__project_id__contents_get: {
         parameters: {
             query?: never;
@@ -10432,7 +10571,7 @@ export interface operations {
             };
         };
     };
-    document_uses_api_v1_projects__project_id__documents__document_id__uses_get: {
+    keep_document_api_v1_projects__project_id__documents__document_id__keep_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -10451,7 +10590,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DocumentUse"][];
+                    "application/json": components["schemas"]["DocumentResponse"];
                 };
             };
             /** @description Validation Error */
@@ -11265,6 +11404,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NetworkEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_uses_api_v1_projects__project_id__uses_get: {
+        parameters: {
+            query: {
+                address: string;
+                session_id?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentUse"][];
                 };
             };
             /** @description Validation Error */

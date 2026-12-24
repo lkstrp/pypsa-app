@@ -13,7 +13,7 @@ export interface FileLine {
 }
 
 /** Null for a document the turn linked without changing. */
-type DocumentAction = "created" | "edited" | null
+type DocumentAction = ChangeCardPart["documents"][number]["action"] | null
 
 export type TurnRow =
   | {
@@ -104,6 +104,8 @@ const isKeptTab = ({ kind, id }: CardTab, undone: Undone) =>
 
 function documentOutcome(id: string, action: DocumentAction, undone: Undone): string | null {
   if (!action || undone.kept_documents.includes(id)) return "kept"
+  // Undo changes the board row, not the chart on it.
+  if (action === "placed") return "taken off"
   if (!undone.deleted_documents.includes(id)) return "restored"
   // Undo deletes only what the turn created, so an edited one was gone before it.
   return action === "created" ? "removed" : null
@@ -169,8 +171,7 @@ const countedDocuments = (documents: ChangeCardPart["documents"], lead = "") =>
   )
 
 export function undoSentence(card: ChangeCardPart, activeRunIds: string[]): string {
-  const documents = (action: "created" | "edited") =>
-    card.documents.filter((d) => d.action === action)
+  const documents = (action: DocumentAction) => card.documents.filter((d) => d.action === action)
   const tabs = (action: CardTab["action"]) => card.tabs.filter((t) => t.action === action).length
   const active = card.runs.filter((r) => activeRunIds.includes(r.run_id)).length
 
@@ -181,10 +182,12 @@ export function undoSentence(card: ChangeCardPart, activeRunIds: string[]): stri
   ])
   const deletes = present(countedDocuments(documents("created"), "new "))
   const closes = counted(tabs("opened"), "the tab", "tabs")
+  const takesOff = present(countedDocuments(documents("placed")))
   const stops = counted(active, "the run", "runs")
   const does = present([
     restores.length > 0 ? `restores ${listed(restores)}` : null,
     deletes.length > 0 ? `deletes ${listed(deletes)}` : null,
+    takesOff.length > 0 ? `takes ${listed(takesOff)} off the board` : null,
     closes && `closes ${closes}`,
     stops && `stops ${stops}`,
   ])

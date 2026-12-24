@@ -6,17 +6,17 @@ import re
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import false, func, or_, select, tuple_, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
 from pypsa_app.backend.errors import NotFoundError
-from pypsa_app.backend.models import Document, DocumentVersion, utcnow
+from pypsa_app.backend.models import AgentMessage, Document, DocumentVersion, utcnow
 from pypsa_app.backend.services.documents.kinds import KINDS
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
     from pydantic import BaseModel
     from sqlalchemy.engine import CursorResult
@@ -24,12 +24,26 @@ if TYPE_CHECKING:
 
     from pypsa_app.backend.schemas.documents import DocumentKind
 
-__all__ = ["add", "append", "current", "dump", "get", "lock", "versions_of"]
+__all__ = [
+    "add",
+    "append",
+    "current",
+    "dump",
+    "get",
+    "hold_message",
+    "lock",
+    "set_listed",
+    "try_lock",
+    "versions_at",
+    "versions_of",
+]
 
 # An autosave replaces the autosave before it while both sit inside this window.
 THIN_WINDOW = timedelta(minutes=10)
 _SLUG_MAX = 240
 _SLUG_ATTEMPTS = 3
+# The highest number the version column holds.
+_NUMBER_MAX = 2**31 - 1
 
 
 def dump(body: BaseModel) -> dict[str, Any]:
@@ -62,7 +76,7 @@ def _free_slug(db: Session, project_id: uuid.UUID, kind: str, base: str) -> str:
     return f"{base}-{n}"
 
 
-def add(
+def add(  # noqa: PLR0913 - one keyword per column a new document takes
     db: Session,
     project_id: uuid.UUID,
     kind: DocumentKind,
@@ -71,18 +85,23 @@ def add(
     *,
     author_id: uuid.UUID | None,
     message_id: uuid.UUID | None = None,
+    listed: bool = True,
 ) -> Document:
     """Add a document with its version 1, flushed so the id exists.
 
     A report's slug derives from its name, suffixed on a collision in the project.
     """
     base = _slug_base(name) if KINDS[kind].slugged else None
+    # pysqlite begins a transaction only before a write, and a savepoint that opens
+    # one itself commits on release, out of reach of the caller's rollback.
+    db.execute(update(Document).where(false()).values(name=Document.name))
     for attempt in range(_SLUG_ATTEMPTS):
         document = Document(
             project_id=project_id,
             kind=kind,
             name=name,
             slug=None if base is None else _free_slug(db, project_id, kind, base),
+            listed=listed,
         )
         try:
             with db.begin_nested():
@@ -127,6 +146,24 @@ def get(
     return document
 
 
+def set_listed(
+    db: Session,
+    document_id: uuid.UUID,
+    listed: bool = True,  # noqa: FBT001, FBT002 - the value being set
+    *,
+    message_id: uuid.UUID | None = None,
+) -> None:
+    """Put the document into its kind's list, or take it out.
+
+    `message_id` is the reply that does it, noted unless the document is there already.
+    """
+    db.execute(
+        update(Document)
+        .where(Document.id == document_id, Document.listed != listed)
+        .values(listed=listed, listed_by_message_id=message_id)
+    )
+
+
 def current(db: Session, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, DocumentVersion]:
     """Return the highest version of each document in ``ids``."""
     if not ids:
@@ -147,6 +184,50 @@ def current(db: Session, ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, DocumentVe
     return {v.document_id: v for v in rows}
 
 
+def versions_at(
+    db: Session,
+    project_id: uuid.UUID,
+    kind: DocumentKind,
+    wanted: Collection[tuple[uuid.UUID, int | None]],
+) -> dict[tuple[uuid.UUID, int | None], tuple[bool, dict[str, Any]]]:
+    """Return `listed` and the body of each wanted (document, version), in one query.
+
+    A None version is the newest. What the project's `kind` documents do not have is
+    left out.
+    """
+    pinned = [(i, n) for i, n in wanted if n is not None and n <= _NUMBER_MAX]
+    unpinned = [i for i, n in wanted if n is None]
+    version = tuple_(DocumentVersion.document_id, DocumentVersion.number)
+    clauses = []
+    if pinned:
+        clauses.append(version.in_(pinned))
+    if unpinned:
+        newest = (
+            select(DocumentVersion.document_id, func.max(DocumentVersion.number))
+            .where(DocumentVersion.document_id.in_(unpinned))
+            .group_by(DocumentVersion.document_id)
+        )
+        clauses.append(version.in_(newest))
+    if not clauses:
+        return {}
+    rows = db.execute(
+        select(
+            Document.id, DocumentVersion.number, Document.listed, DocumentVersion.body
+        )
+        .join(DocumentVersion, DocumentVersion.document_id == Document.id)
+        .where(Document.project_id == project_id, Document.kind == kind, or_(*clauses))
+        .order_by(DocumentVersion.number)
+    ).all()
+    found = {(i, number): (listed, body) for i, number, listed, body in rows}
+    # ascending, so the last number of a document is its newest
+    last = {i: number for i, number, _, _ in rows}
+    return {
+        (i, n): found[key]
+        for i, n in wanted
+        if (key := (i, last.get(i) if n is None else n)) in found
+    }
+
+
 def versions_of(db: Session, document_id: uuid.UUID) -> list[DocumentVersion]:
     """Return a document's versions, newest first. A body loads when it is read."""
     return list(
@@ -159,11 +240,25 @@ def versions_of(db: Session, document_id: uuid.UUID) -> list[DocumentVersion]:
     )
 
 
-def lock(db: Session, document_id: uuid.UUID) -> Document:
-    """Take the document row's write lock and return it, fresh.
+def hold_message(db: Session, message_id: uuid.UUID | None) -> None:
+    """Keep the message a write is noted under from being deleted until it commits.
+
+    Call it before the first document lock. Deleting a conversation locks its messages
+    and then its documents, so the other order can deadlock with it.
+    """
+    if message_id is not None:
+        db.execute(
+            select(AgentMessage.id)
+            .where(AgentMessage.id == message_id)
+            .with_for_update(read=True, key_share=True)
+        )
+
+
+def try_lock(db: Session, document_id: uuid.UUID) -> Document | None:
+    """Take the document row's write lock and return it fresh, or None when gone.
 
     A no-op ``UPDATE`` holding the row lock (Postgres) or write lock (SQLite) until
-    the transaction ends. Raises `NotFoundError` when the document is gone.
+    the transaction ends.
     """
     hit = cast(
         "CursorResult[Any]",
@@ -173,15 +268,18 @@ def lock(db: Session, document_id: uuid.UUID) -> Document:
             .values(name=Document.name)
         ),
     ).rowcount
-    document = (
-        db.scalars(
-            select(Document)
-            .where(Document.id == document_id)
-            .execution_options(populate_existing=True)
-        ).first()
-        if hit
-        else None
-    )
+    if not hit:
+        return None
+    return db.scalars(
+        select(Document)
+        .where(Document.id == document_id)
+        .execution_options(populate_existing=True)
+    ).first()
+
+
+def lock(db: Session, document_id: uuid.UUID) -> Document:
+    """`try_lock`, rolling back and raising `NotFoundError` when it is gone."""
+    document = try_lock(db, document_id)
     if document is None:
         db.rollback()
         msg = "Document not found"

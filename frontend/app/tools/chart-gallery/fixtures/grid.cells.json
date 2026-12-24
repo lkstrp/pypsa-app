@@ -100,7 +100,6 @@
   },
   "source": "grid"
  },
- "directive": "::chart{source=\"grid\" form=\"cells\" files='[\"cells.nc\"]' query='{\"credit\":\"Synthetic data\",\"variable\":\"wind\",\"reduce\":{\"time\":\"first\"}}'}",
  "lint": {
   "facet": null,
   "notes": [],

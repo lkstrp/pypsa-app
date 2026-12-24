@@ -23,7 +23,8 @@ afterEach(() => {
   useLayoutStore.setState({ projects: {}, activeProjectId: null })
 })
 
-const BLOCK = '::chart{source="statistics" form="bar" caption="What is built"}'
+const BLOCK = "| Carrier | GW |\n| --- | --- |\n| Solar | 3 |"
+const ADDRESS = "chart:00000000-0000-4000-8000-0000000000c1"
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
 
 const ref = (n: number, name: string, updated: string) => ({
@@ -64,7 +65,13 @@ function openTabs(focusedId: string | null, otherIds: string[]) {
   for (const id of otherIds) store.open(desc(id), { background: true })
 }
 
-function mount(opts: { role?: "editor" | "viewer"; contents?: ProjectContentsResponse } = {}) {
+function mount(
+  opts: {
+    role?: "editor" | "viewer"
+    contents?: ProjectContentsResponse
+    addition?: { address: string } | { block: string }
+  } = {},
+) {
   const http = stubFetch()
   routeProject(
     http,
@@ -73,7 +80,8 @@ function mount(opts: { role?: "editor" | "viewer"; contents?: ProjectContentsRes
       contents: opts.contents ?? CONTENTS,
     },
   )
-  renderApp(<AddToReportMenu projectId={PROJECT.id} block={BLOCK} />, { stub: http })
+  const addition = opts.addition ?? { block: BLOCK }
+  renderApp(<AddToReportMenu projectId={PROJECT.id} {...addition} />, { stub: http })
   return http
 }
 
@@ -133,6 +141,18 @@ describe("AddToReportMenu", () => {
       body: { kind: "report", version: 1, body: { markdown: BLOCK } },
     })
     expect(toasts()).toEqual([{ kind: "success", message: "Added to Bravo", action: "Open" }])
+  })
+
+  it("adds a chart as the citation of its address, without a definition", async () => {
+    const http = mount({ addition: { address: ADDRESS } })
+    routeReport(http, 2, "Bravo")
+    const user = await openMenu()
+    await user.click(await screen.findByRole("menuitem", { name: "Bravo" }))
+
+    await waitFor(() => expect(appends(http)).toHaveLength(1))
+    expect(appends(http)[0]).toMatchObject({
+      body: { body: { markdown: `::chart{address="${ADDRESS}"}` } },
+    })
   })
 
   it("says Already in when nothing was appended", async () => {

@@ -44,8 +44,8 @@ def version_infos(
     """Return the versions' info, in order.
 
     A version's chat shows while its message exists. The ids show only to the owner
-    of the conversation, and only in its own project: a fork keeps the versions'
-    messages but has none of the chats.
+    of the conversation, and only in its own project. In a fork, a version from a
+    message it did not copy still names the original's, whose chat it does not have.
     """
     author_ids = {v.author_id for v in versions if v.author_id is not None}
     authors = (
@@ -99,6 +99,7 @@ def _fields(
         "kind": document.kind,
         "name": document.name,
         "slug": document.slug,
+        "listed": document.listed,
         "address": address_of(document.kind, document.id),
         "version": info,
         "effective_role": resolved_role(access),

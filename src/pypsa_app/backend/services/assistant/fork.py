@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,8 @@ from pypsa_app.backend.models import (
     AgentMessage,
     AgentRun,
     AgentSession,
+    Document,
+    DocumentVersion,
     MessageStatus,
     ProjectRole,
     Study,
@@ -32,6 +35,7 @@ from pypsa_app.backend.services.assistant.turn_open import (
     open_fork_reply_turn,
 )
 from pypsa_app.backend.services.assistant.versions import PROMPT_ROLES
+from pypsa_app.backend.services.documents.chat_uses import pinned_versions
 from pypsa_app.backend.services.projects.fork import (
     IdMap,
     copy_project,
@@ -41,6 +45,8 @@ from pypsa_app.backend.services.projects.project import owner_project_response
 from pypsa_app.backend.workdir.paths import create_session_dir, project_dir
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project, User
@@ -104,6 +110,60 @@ def _thread_to(session: AgentSession, target: AgentMessage) -> list[AgentMessage
     return kept
 
 
+def _pins(kept: list[AgentMessage]) -> dict[tuple[uuid.UUID, int], uuid.UUID]:
+    """Return each document version the messages pin, with the first that does."""
+    pins: dict[tuple[uuid.UUID, int], uuid.UUID] = {}
+    for message in kept:
+        for pin in pinned_versions(message.parts):
+            pins.setdefault(pin, message.id)
+    return pins
+
+
+def _shown_versions(
+    db: Session,
+    kept_ids: Collection[uuid.UUID],
+    pins: Collection[tuple[uuid.UUID, int]],
+) -> dict[uuid.UUID, set[int]]:
+    """Return the versions the kept messages made or pin, by document."""
+    made = db.execute(
+        select(DocumentVersion.document_id, DocumentVersion.number).where(
+            DocumentVersion.message_id.in_(kept_ids)
+        )
+    )
+    found: defaultdict[uuid.UUID, set[int]] = defaultdict(set)
+    for document_id, number in (*made.tuples(), *pins):
+        found[document_id].add(number)
+    return found
+
+
+def _move_versions(
+    db: Session,
+    project: Project,
+    new_ids: dict[uuid.UUID, uuid.UUID],
+    pins: dict[tuple[uuid.UUID, int], uuid.UUID],
+    id_map: IdMap,
+) -> None:
+    """Point the copied versions at the copied messages.
+
+    An unlisted one that no kept message made goes to the copy that pins it, so that
+    deleting the branch's conversation takes it along.
+    """
+    pinned = {
+        (id_map.get(document_id), number): new_ids[message_id]
+        for (document_id, number), message_id in pins.items()
+    }
+    rows = db.execute(
+        select(DocumentVersion, Document.listed)
+        .join(Document, Document.id == DocumentVersion.document_id)
+        .where(Document.project_id == project.id)
+    )
+    for version, listed in rows.tuples():
+        if version.message_id is not None and version.message_id in new_ids:
+            version.message_id = new_ids[version.message_id]
+        elif not listed:
+            version.message_id = pinned[str(version.document_id), version.number]
+
+
 def fork_session(
     db: Session,
     access: Access,
@@ -133,7 +193,14 @@ def fork_session(
     holder: list[Project] = []
 
     def copy_rows() -> tuple[AgentSession, uuid.UUID]:
-        project, _ = copy_project(db, session.project, user, id_map=id_map)
+        pins = _pins(kept)
+        project, _ = copy_project(
+            db,
+            session.project,
+            user,
+            id_map=id_map,
+            keep_unlisted=_shown_versions(db, new_ids, pins),
+        )
         holder.append(project)
         branch = AgentSession(
             id=new_session_id,
@@ -160,6 +227,7 @@ def fork_session(
                 )
             )
             db.flush()
+        _move_versions(db, project, new_ids, pins, id_map)
         _copy_runs(db, session, new_ids, new_session_id, id_map)
         _copy_studies(db, session, project, new_session_id, id_map)
         db.flush()

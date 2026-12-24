@@ -20,30 +20,18 @@ export function newReportEditor(opts: {
   atPicker?: AtPickerOptions
   /** The project charts render against; without it a chart node shows no canvas. */
   projectId?: string
-  /** The report's title, the origin line of a figure added to the map from it. */
-  getReportName?: () => string | undefined
-  /** The report's slug, for "Adjust in chat". */
-  getReportSlug?: () => string | undefined
+  /** The report's id, for Adjust in chat. */
+  getReportId?: () => string | undefined
 }): Editor {
-  const {
-    content,
-    editable,
-    onUpdate,
-    placeholder,
-    slashMenu,
-    atPicker,
-    projectId,
-    getReportName,
-    getReportSlug,
-  } = opts
+  const { content, editable, onUpdate, placeholder, slashMenu, atPicker, projectId, getReportId } =
+    opts
   return new Editor({
     extensions: reportExtensions({
       placeholder,
       slashMenu,
       atPicker,
       projectId,
-      getReportName,
-      getReportSlug,
+      getReportId,
     }),
     content,
     contentType: "markdown",

@@ -76,7 +76,6 @@
   },
   "source": "statistics"
  },
- "directive": "::chart{source=\"statistics\" form=\"area\" networks='[\"network-a\"]' query='{\"metric\":\"energy_balance\",\"groupby\":[\"carrier\"],\"filters\":{\"bus_carrier\":\"AC\"}}'}",
  "lint": {
   "facet": null,
   "notes": [],

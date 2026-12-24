@@ -17,8 +17,21 @@
    },
    "AddEntry": {
     "additionalProperties": false,
-    "description": "A figure the user adds to a board by hand, with the title they gave it.",
+    "description": "What the user adds to a board by hand.\n\nEither a definition with the title they gave it, or an existing chart's address.",
     "properties": {
+     "address": {
+      "anyOf": [
+       {
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "An existing chart as `chart:<uuid>[@<n>]`.",
+      "title": "Address"
+     },
      "caption": {
       "anyOf": [
        {
@@ -31,24 +44,34 @@
       "title": "Caption"
      },
      "definition": {
-      "$ref": "#/components/schemas/ChartDefinition"
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ChartDefinition"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "title": {
-      "maxLength": 255,
-      "minLength": 1,
-      "title": "Title",
-      "type": "string"
+      "anyOf": [
+       {
+        "maxLength": 255,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
      }
     },
-    "required": [
-     "definition",
-     "title"
-    ],
     "title": "AddEntry",
     "type": "object"
    },
    "Address": {
-    "description": "A surface (`<kind>:<id>`), optionally a section of it and an item in that.\n\nA document surface instead takes an optional version.",
+    "description": "A surface (`<kind>:<id>`), optionally a section of it and an item in that.\n\nA document surface instead takes an optional version, or, for a report, one of\nits charts.",
     "properties": {
      "item": {
       "anyOf": [
@@ -1751,7 +1774,7 @@
     "type": "object"
    },
    "Board": {
-    "description": "A record's board: its figures, the hidden slots and the skipped entries.",
+    "description": "A record's board: its figures, the hidden slots and the skipped entries.\n\n`missing` are the entry ids of added figures whose chart was deleted.",
     "properties": {
      "figures": {
       "items": {
@@ -1765,6 +1788,13 @@
        "$ref": "#/components/schemas/HiddenFigure"
       },
       "title": "Hidden",
+      "type": "array"
+     },
+     "missing": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Missing",
       "type": "array"
      },
      "name": {
@@ -1797,7 +1827,8 @@
      "version",
      "figures",
      "hidden",
-     "skipped"
+     "skipped",
+     "missing"
     ],
     "title": "Board",
     "type": "object"
@@ -2202,7 +2233,8 @@
      "action": {
       "enum": [
        "created",
-       "edited"
+       "edited",
+       "placed"
       ],
       "title": "Action",
       "type": "string"
@@ -2699,6 +2731,7 @@
    },
    "ChartDocumentCreate": {
     "additionalProperties": false,
+    "description": "A chart without a name takes the one its definition implies.",
     "properties": {
      "body": {
       "$ref": "#/components/schemas/ChartBody"
@@ -2709,14 +2742,20 @@
       "type": "string"
      },
      "name": {
-      "maxLength": 255,
-      "minLength": 1,
-      "title": "Name",
-      "type": "string"
+      "anyOf": [
+       {
+        "maxLength": 255,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
      }
     },
     "required": [
-     "name",
      "kind",
      "body"
     ],
@@ -2749,6 +2788,10 @@
       "const": "chart",
       "title": "Kind",
       "type": "string"
+     },
+     "listed": {
+      "title": "Listed",
+      "type": "boolean"
      },
      "name": {
       "title": "Name",
@@ -2785,6 +2828,7 @@
      "name",
      "slug",
      "address",
+     "listed",
      "version",
      "effective_role",
      "created_at",
@@ -2959,21 +3003,11 @@
     "type": "object"
    },
    "ChartPart": {
-    "description": "A chart a turn created: its definition, drawn live in chat.",
+    "description": "A chart a turn drew, shown in chat at the version its address pins.",
     "properties": {
-     "chart_id": {
-      "anyOf": [
-       {
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Chart Id"
-     },
-     "definition": {
-      "$ref": "#/components/schemas/ChartDefinition"
+     "address": {
+      "title": "Address",
+      "type": "string"
      },
      "project_id": {
       "format": "uuid",
@@ -2993,7 +3027,7 @@
     "required": [
      "type",
      "project_id",
-     "definition",
+     "address",
      "title"
     ],
     "title": "ChartPart",
@@ -3073,7 +3107,7 @@
     "type": "object"
    },
    "ChartRenderResponse": {
-    "description": "A rendered chart: the canonical definition, the payload flattened in.\n\nIt also carries the networks' names, the title, the directive and the lint.",
+    "description": "A rendered chart: the canonical definition, the payload flattened in.\n\nIt also carries the networks' names, the title and the lint.",
     "properties": {
      "carriers": {
       "additionalProperties": {
@@ -3098,10 +3132,6 @@
      },
      "definition": {
       "$ref": "#/components/schemas/ChartDefinition"
-     },
-     "directive": {
-      "title": "Directive",
-      "type": "string"
      },
      "ground": {
       "anyOf": [
@@ -3167,7 +3197,6 @@
      "data",
      "networks",
      "title",
-     "directive",
      "lint"
     ],
     "title": "ChartRenderResponse",
@@ -4472,6 +4501,10 @@
      "kind": {
       "$ref": "#/components/schemas/DocumentKind"
      },
+     "listed": {
+      "title": "Listed",
+      "type": "boolean"
+     },
      "name": {
       "title": "Name",
       "type": "string"
@@ -4507,6 +4540,7 @@
      "name",
      "slug",
      "address",
+     "listed",
      "version",
      "effective_role",
      "created_at",
@@ -4573,20 +4607,56 @@
     ]
    },
    "DocumentUse": {
-    "description": "One place a document is used: which holder, and the address there.",
+    "description": "One place that shows a chart or a document.\n\n`address` names the place on a board or in a report. `session_id` is set only\nfor the conversation's owner.",
     "properties": {
      "address": {
-      "title": "Address",
-      "type": "string"
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Address"
      },
      "holder": {
+      "enum": [
+       "board",
+       "report",
+       "chat",
+       "layout"
+      ],
       "title": "Holder",
+      "type": "string"
+     },
+     "pinned": {
+      "title": "Pinned",
+      "type": "boolean"
+     },
+     "session_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Session Id"
+     },
+     "title": {
+      "title": "Title",
       "type": "string"
      }
     },
     "required": [
      "holder",
-     "address"
+     "address",
+     "title",
+     "pinned",
+     "session_id"
     ],
     "title": "DocumentUse",
     "type": "object"
@@ -7053,6 +7123,10 @@
       "title": "Kind",
       "type": "string"
      },
+     "listed": {
+      "title": "Listed",
+      "type": "boolean"
+     },
      "name": {
       "title": "Name",
       "type": "string"
@@ -7088,6 +7162,7 @@
      "name",
      "slug",
      "address",
+     "listed",
      "version",
      "effective_role",
      "created_at",
@@ -10293,6 +10368,10 @@
       "title": "Kind",
       "type": "string"
      },
+     "listed": {
+      "title": "Listed",
+      "type": "boolean"
+     },
      "name": {
       "title": "Name",
       "type": "string"
@@ -10328,6 +10407,7 @@
      "name",
      "slug",
      "address",
+     "listed",
      "version",
      "effective_role",
      "created_at",
@@ -10400,6 +10480,108 @@
      "email"
     ],
     "title": "ResendVerificationRequest",
+    "type": "object"
+   },
+   "ResolvedChart": {
+    "description": "A chart as an address shows it.\n\n`address` is what the pointer cites and `place` the board figure or report\nchart that was asked for. A chart without a document, such as an unadjusted\nrecipe slot, has no `document_id` and no versions.",
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "caption": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Caption"
+     },
+     "definition": {
+      "$ref": "#/components/schemas/ChartDefinition"
+     },
+     "document_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Document Id"
+     },
+     "frame": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Frame",
+      "type": "object"
+     },
+     "listed": {
+      "title": "Listed",
+      "type": "boolean"
+     },
+     "newest": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Newest"
+     },
+     "pinned": {
+      "title": "Pinned",
+      "type": "boolean"
+     },
+     "place": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Place"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
+     }
+    },
+    "required": [
+     "address",
+     "place",
+     "document_id",
+     "version",
+     "newest",
+     "pinned",
+     "listed",
+     "title",
+     "caption",
+     "definition",
+     "frame"
+    ],
+    "title": "ResolvedChart",
     "type": "object"
    },
    "Resource": {
@@ -18516,6 +18698,61 @@
     ]
    }
   },
+  "/api/v1/projects/{project_id}/charts/by-address": {
+   "get": {
+    "description": "Return the chart an address shows, also one hidden on its board.",
+    "operationId": "get_chart_by_address_api_v1_projects__project_id__charts_by_address_get",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "address",
+      "required": true,
+      "schema": {
+       "title": "Address",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ResolvedChart"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Chart By Address",
+    "tags": [
+     "charts"
+    ]
+   }
+  },
   "/api/v1/projects/{project_id}/contents": {
    "get": {
     "description": "Everything the project holds, with only the caller's own chats.",
@@ -18950,10 +19187,10 @@
     ]
    }
   },
-  "/api/v1/projects/{project_id}/documents/{document_id}/uses": {
-   "get": {
-    "description": "Return where the document is used.",
-    "operationId": "document_uses_api_v1_projects__project_id__documents__document_id__uses_get",
+  "/api/v1/projects/{project_id}/documents/{document_id}/keep": {
+   "post": {
+    "description": "List a document made in a chat, so it stays when the chat is deleted.",
+    "operationId": "keep_document_api_v1_projects__project_id__documents__document_id__keep_post",
     "parameters": [
      {
       "in": "path",
@@ -18983,11 +19220,7 @@
       "content": {
        "application/json": {
         "schema": {
-         "items": {
-          "$ref": "#/components/schemas/DocumentUse"
-         },
-         "title": "Response Document Uses Api V1 Projects  Project Id  Documents  Document Id  Uses Get",
-         "type": "array"
+         "$ref": "#/components/schemas/DocumentResponse"
         }
        }
       },
@@ -19004,7 +19237,7 @@
       "description": "Validation Error"
      }
     },
-    "summary": "Document Uses",
+    "summary": "Keep Document",
     "tags": [
      "documents"
     ]
@@ -20538,6 +20771,82 @@
     "summary": "Upload Network From Url",
     "tags": [
      "projects"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/uses": {
+   "get": {
+    "description": "Return the places showing what an address shows, without chat `session_id`.",
+    "operationId": "get_uses_api_v1_projects__project_id__uses_get",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "address",
+      "required": true,
+      "schema": {
+       "title": "Address",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "session_id",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "format": "uuid",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Session Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/DocumentUse"
+         },
+         "title": "Response Get Uses Api V1 Projects  Project Id  Uses Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Uses",
+    "tags": [
+     "charts"
     ]
    }
   },

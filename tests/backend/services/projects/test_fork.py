@@ -250,6 +250,38 @@ def test_copy_project_keeps_document_history_and_leaves_the_source_alone(
     assert id_map.get(chart.id) == str(new_chart.id)
 
 
+def test_copy_project_takes_only_the_named_versions_of_unlisted_documents(
+    db: Session, tmp_path: Path
+) -> None:
+    owner, source = _source(db, tmp_path)
+    charts = [
+        Document(project_id=source.id, kind="chart", name=name, listed=False)
+        for name in ("named", "unnamed", "stale")
+    ]
+    db.add_all(charts)
+    db.flush()
+    db.add_all(
+        DocumentVersion(document_id=chart.id, number=number, body={"definition": {}})
+        for chart in charts
+        for number in (1, 2, 3)
+    )
+    db.flush()
+    named, unnamed, stale = charts
+
+    copy, id_map = fork.copy_project(
+        db, source, owner, keep_unlisted={named.id: {2}, stale.id: {7}}
+    )
+
+    (new_chart,) = db.scalars(select(Document).where(Document.project_id == copy.id))
+    assert (new_chart.name, new_chart.listed) == ("named", False)
+    assert db.scalars(
+        select(DocumentVersion.number).where(
+            DocumentVersion.document_id == new_chart.id
+        )
+    ).all() == [2]
+    assert id_map.get(unnamed.id) is id_map.get(stale.id) is None
+
+
 def _git(cwd: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],

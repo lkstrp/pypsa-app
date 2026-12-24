@@ -148,7 +148,6 @@
   },
   "source": "compare"
  },
- "directive": "::chart{source=\"compare\" form=\"lines\" networks='[\"network-a\",\"network-b\"]' query='{\"metric\":\"prices\",\"bus_carrier\":\"AC\"}'}",
  "lint": {
   "facet": null,
   "notes": [

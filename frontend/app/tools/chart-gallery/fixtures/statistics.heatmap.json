@@ -80,7 +80,6 @@
   },
   "source": "statistics"
  },
- "directive": "::chart{source=\"statistics\" form=\"heatmap\" networks='[\"network-a\"]' query='{\"metric\":\"energy_balance\",\"groupby\":[\"carrier\"],\"filters\":{\"bus_carrier\":\"AC\"},\"step\":\"D\"}'}",
  "lint": {
   "facet": null,
   "notes": [],

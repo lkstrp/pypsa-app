@@ -86,6 +86,12 @@ export function requestChatMessage(projectId: string, text: string): void {
   showChat()
 }
 
+/** Show a project's chat on `sessionId`. */
+export function requestSession(projectId: string, sessionId: string): void {
+  useActiveSessions.getState().setActiveSession(projectId, sessionId)
+  showChat()
+}
+
 /** Show a project's chat on `sessionId` and scroll to `messageId` once it is on screen. */
 export function requestMessageFocus(projectId: string, sessionId: string, messageId: string): void {
   const { setActiveSession, setFocusMessage } = useActiveSessions.getState()

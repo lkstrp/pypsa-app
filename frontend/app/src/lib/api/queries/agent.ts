@@ -32,6 +32,7 @@ import type { paths } from "../schema"
 import { apply, isAfter, merge } from "../session-view"
 import { openStream } from "../stream"
 import { adminKeys } from "./admin"
+import { chartKeys, rereadPinned } from "./charts"
 import { boardKeys } from "./boards"
 import { networkKeys } from "./networks"
 import { projectFilterQ, projectKeys } from "./projects"
@@ -67,9 +68,9 @@ const resourceStales = {
       ? [projectKeys.workdirRoot(ctx.projectId), [...boardKeys.all(ctx.projectId), "inputs"]]
       : [],
   networks: (ctx) => (ctx.projectId ? [networkKeys.list(ctx.projectId)] : []),
-  documents: () => [documentKeys.lists()],
+  documents: () => [documentKeys.lists(), documentKeys.details(), chartKeys.latest()],
   study: (ctx) => [agentKeys.study(ctx.sessionId)],
-  boards: (ctx) => (ctx.projectId ? [boardKeys.all(ctx.projectId)] : []),
+  boards: (ctx) => (ctx.projectId ? [boardKeys.all(ctx.projectId), chartKeys.latest()] : []),
 } satisfies Record<Resource, (ctx: ToolEffectContext) => QueryKeys>
 
 /** The union of each touched resource's keys, deduplicated by key identity. */
@@ -85,6 +86,15 @@ export function effectKeys(touched: readonly Resource[], ctx: ToolEffectContext)
     }
   }
   return out
+}
+
+/** The name of the tool a result answers, from the call's part in the view. */
+function calledTool(
+  view: AgentSessionView | undefined,
+  result: { message_id: string; id: string },
+): string | undefined {
+  const parts = view?.messages?.find((m) => m.id === result.message_id)?.parts.parts
+  return parts?.flatMap((p) => (p.type === "tool-call" && p.id === result.id ? [p.name] : []))[0]
 }
 
 /** The session's open study with its newest stored bundle review. */
@@ -265,6 +275,12 @@ export function useSessionView(
               projectId: projectIdRef.current,
             }))
               void qc.invalidateQueries({ queryKey: key })
+            // A report or board write can list a chart the chat has drawn, drawing one lists none.
+            if (
+              (frame.touched.includes("documents") || frame.touched.includes("boards")) &&
+              calledTool(qc.getQueryData(queryKey), frame) !== "create_chart"
+            )
+              rereadPinned(qc, (chart) => !chart.listed)
             break
           case "part": {
             const { part } = frame
@@ -529,6 +545,8 @@ export function invalidateUndoneTurn(qc: QueryClient, ctx: ToolEffectContext) {
   ))
     void qc.invalidateQueries({ queryKey })
   void qc.invalidateQueries({ queryKey: documentKeys.details() })
+  // An undo can also unlist a chart.
+  rereadPinned(qc, () => true)
 }
 
 export function useSendAgentMessage(sessionId: string) {

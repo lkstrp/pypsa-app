@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 
 from pypsa_app.backend.schemas.agent import CardTab, LayoutAdd, StageSurface
+from pypsa_app.backend.schemas.boards import RowChange
+from pypsa_app.backend.schemas.documents import ChartBody
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
+from pypsa_app.backend.services.documents import service as documents
+from tests.support.users import add_project, admin_user, editor_access
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
 
 RID = uuid.UUID("4f2a0000-0000-4000-8000-000000000001")
 RUN = uuid.UUID("9c1b0000-0000-4000-8000-000000000002")
@@ -32,6 +40,7 @@ def test_each_note_lands_in_the_record() -> None:
         "switched": [],
         "runs": [str(RUN)],
         "documents": {str(RID): "created"},
+        "rows": [],
         "study_steps": ["study_specs"],
         "paths": [],
         "untracked": False,
@@ -88,11 +97,49 @@ def test_the_record_round_trips() -> None:
     changes.note_run(RUN)
     changes.note_document(RID, "edited")
     changes.note_study("study_specs")
+    row = RowChange(entry_id=RUN, before=None, after=RID, made=True)
+    changes.note_row(row)
 
     again = TurnChanges.from_record(changes.to_record())
 
     assert again.to_record() == changes.to_record()
     assert again.documents == {RID: "edited"}
+    assert again.rows == [row]
+
+
+def test_a_turn_that_only_changed_a_board_row_has_a_card() -> None:
+    changes = TurnChanges()
+
+    changes.note_row(RowChange(entry_id=RUN, before=RID, after=RUN, made=False))
+
+    assert changes.take_dirty()
+    assert not changes.is_empty()
+
+
+def test_the_card_names_a_chart_the_turn_only_placed(db: Session) -> None:
+    project = add_project(db, admin_user(db))
+    chart = documents.create(
+        db,
+        editor_access(project),
+        "chart",
+        "Capacity",
+        ChartBody.model_validate(
+            {
+                "definition": {
+                    "source": "statistics",
+                    "query": {"metric": "optimal_capacity"},
+                    "networks": ["n.record"],
+                }
+            }
+        ),
+    )
+    changes = TurnChanges()
+    changes.note_row(RowChange(entry_id=RUN, before=None, after=chart.id, made=True))
+
+    card = changes.card(db, [], None, None, live=False)
+
+    assert card is not None
+    assert [(d.title, d.action) for d in card.documents] == [("Capacity", "placed")]
 
 
 def test_paths_and_an_untracked_window_land_in_the_record_once() -> None:

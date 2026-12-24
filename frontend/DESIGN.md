@@ -220,7 +220,7 @@ above its body. There is no second card surface. A card never holds another card
 
   `Surface` also carries the map chrome: `float` (radius `lg` on the floating-control surface), `float-pill`
   (the same, `rounded-full p-1`) and `hit` (radius `md`, `--muted` on hover, a clickable row). `actions` is the chip that holds the icon buttons of an answer table: `--card`, `shadow-pane`, radius `lg`, 2px padding. `Swatch` has a
-  `ramp` variant, a full-width gradient bar for a colour ramp. `Empty` has a `float` variant for the empty map, which takes its radius, border and fill from a `Surface` `float` around it.
+  `ramp` variant, a full-width gradient bar for a colour ramp. `Empty` has a `float` variant for the empty map, which takes its radius, border and fill from a `Surface` `float` around it, and a `framed` variant, a dashed outline for a placeholder among other content (`MissingFigure`).
 
   `Legend` (`components/map/Legend.tsx`) is the one map legend: swatch rows, bands, ramps and the ladder. The
   map tab's legend card, the layer sheet and the network layer all render it; none draws its own. Map-layer

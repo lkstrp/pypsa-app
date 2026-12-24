@@ -46,6 +46,7 @@ const board = (ids: string[], version = "v1"): Board => ({
   })),
   hidden: [],
   skipped: [],
+  missing: [],
 })
 
 const FAKE_KIND = {

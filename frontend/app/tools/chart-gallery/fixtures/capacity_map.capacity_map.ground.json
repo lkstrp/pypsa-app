@@ -68,7 +68,6 @@
   },
   "source": "capacity_map"
  },
- "directive": "::chart{source=\"capacity_map\" form=\"capacity_map\" networks='[\"network-a\"]'}",
  "ground": {
   "areas": {
    "builtUp": {

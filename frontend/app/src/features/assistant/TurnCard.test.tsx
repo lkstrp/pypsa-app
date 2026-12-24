@@ -93,7 +93,7 @@ const CHART: ChartRefPart = {
 }
 const chartDoc = (
   document_id: string,
-  action: "created" | "edited",
+  action: ChangeCardPart["documents"][number]["action"],
 ): ChangeCardPart["documents"][number] => ({
   document_id,
   kind: "chart",
@@ -230,18 +230,13 @@ describe("turn card rows", () => {
 
   it("keeps an inline chart out of the rows", () => {
     http.route("/api/v1/projects/p1/contents", { detail: "no" }, 404)
-    http.route("/api/v1/charts/render", () => new Promise(() => {}))
+    http.route("/api/v1/projects/p1/charts/by-address", () => new Promise(() => {}))
     renderTurn([
       {
         type: "chart",
         project_id: "p1",
         title: "Capacity",
-        definition: {
-          source: "sankey",
-          form: "sankey",
-          query: { threshold: 0.01, merge_chains: true },
-          networks: ["a.record"],
-        },
+        address: "chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f@1",
       },
       card({ files: FILES }),
     ])
@@ -587,6 +582,19 @@ describe("undone turn card", () => {
     expect(row("adjusted")).toHaveTextContent("restored")
     expect(row("changed since")).toHaveTextContent("kept")
     expect(footer()).toHaveTextContent("Turn undone. Kept the chart.")
+  })
+
+  it("says Undo takes a chart the turn only placed off the board", () => {
+    const placed = { ...CHART, document_id: "c1" }
+    const documents = [chartDoc("c1", "placed")]
+    const { unmount } = renderTurn([placed, card({ documents })])
+    expect(row("Capacity")).toHaveTextContent("placed")
+    expect(footer()).toHaveTextContent("Takes the chart off the board.")
+    unmount()
+
+    renderTurn([placed, card({ documents, undone: UNDONE })])
+    expect(row("Capacity")).toHaveTextContent("taken off")
+    expect(row("Capacity")).not.toHaveAttribute("href")
   })
 
   it("links a report the turn created that Undo restored to the user's text", () => {

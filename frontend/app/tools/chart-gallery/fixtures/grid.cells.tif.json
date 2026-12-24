@@ -789,7 +789,6 @@
   },
   "source": "grid"
  },
- "directive": "::chart{source=\"grid\" form=\"cells\" files='[\"cells.tif\"]' query='{\"credit\":\"Synthetic data\"}'}",
  "lint": {
   "facet": null,
   "notes": [],

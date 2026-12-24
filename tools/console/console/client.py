@@ -707,6 +707,17 @@ class AppClient:
         body: dict[str, Any] = response.json()
         return body
 
+    async def chart(self, project_id: UUID, address: str) -> dict[str, Any]:
+        """Return the chart at `address`, with its definition."""
+        response = await self._request(
+            "chart",
+            path_params={"project_id": str(project_id)},
+            params={"address": address},
+        )
+        _raise_for_status(response)
+        body: dict[str, Any] = response.json()
+        return body
+
     async def board(
         self, project_id: UUID, scope_kind: str, scope_id: str
     ) -> dict[str, Any]:

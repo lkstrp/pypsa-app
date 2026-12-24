@@ -1,7 +1,7 @@
 """The address of a figure, board or document.
 
 `<kind>:<id>[#<section>[/<item>]]` for a board or figure, `<kind>:<id>[@<version>]`
-for a document.
+for a document, `report:<id>#charts/<directive id>` for one chart of a report.
 """
 
 from __future__ import annotations
@@ -25,7 +25,8 @@ _WORD = re.compile(r"^[a-z][a-z-]{0,31}\Z")
 class Address(BaseModel, frozen=True):
     """A surface (`<kind>:<id>`), optionally a section of it and an item in that.
 
-    A document surface instead takes an optional version.
+    A document surface instead takes an optional version, or, for a report, one of
+    its charts.
     """
 
     surface: str
@@ -50,7 +51,10 @@ class Address(BaseModel, frozen=True):
         An id may be a path holding `#`: what follows the last one is a section only
         when it is shaped like one, so `network:c#d.record` is a surface alone.
         """
-        if text.partition(":")[0] in DOCUMENT_KINDS:
+        kind = text.partition(":")[0]
+        if kind == "report" and "#" in text:
+            return cls._parse_report_chart(text)
+        if kind in DOCUMENT_KINDS:
             return cls._parse_document(text)
         surface, hash_, rest = text.rpartition("#")
         section, slash, item = rest.partition("/")
@@ -68,6 +72,25 @@ class Address(BaseModel, frozen=True):
             msg = f"Address {text!r} must read '#<section>' or '#<section>/<item>'."
             raise UnprocessableError(msg)
         return cls(surface=surface, section=section, item=item if slash else None)
+
+    @classmethod
+    def _parse_report_chart(cls, text: str) -> Address:
+        """Parse `report:<id>#charts/<directive id>`, which names no version."""
+        surface, _, rest = text.partition("#")
+        section, _, item = rest.partition("/")
+        if (
+            not surface.partition(":")[2]
+            or section != "charts"
+            or not item
+            or any(c in item for c in "/#")
+            or "@" in text
+        ):
+            msg = (
+                f"Address {text!r} must read 'report:<id>#charts/<directive id>': "
+                "'charts' is a report's only section and takes no '@<version>'."
+            )
+            raise UnprocessableError(msg)
+        return cls(surface=surface, section=section, item=item)
 
     @classmethod
     def _parse_document(cls, text: str) -> Address:

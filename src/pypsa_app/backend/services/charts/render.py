@@ -1,7 +1,7 @@
 """Rendering a chart definition.
 
 Records come from its networks, through the cache, flattened into the response
-with its title, directive and lint.
+with its title and lint.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from pypsa_app.backend.schemas.charts import (
     ChartRenderResponse,
     ReferenceLine,
 )
-from pypsa_app.backend.schemas.directive import chart_directive
 from pypsa_app.backend.services.charts.bind import bind, materialize, materialize_now
 from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.cache import cached_payload
@@ -135,7 +134,7 @@ def chart_response(
 ) -> ChartRenderResponse:
     """Return `payload` flattened into the response.
 
-    The response carries the title, directive and lint of `definition`.
+    The response carries the title and lint of `definition`.
     """
     query = definition.query
     return ChartRenderResponse(
@@ -150,7 +149,6 @@ def chart_response(
         networks=networks,
         title=getattr(query, "title", None) or payload.title or title_of(definition),
         credit=getattr(query, "credit", None),
-        directive=chart_directive(definition),
         lint=lint_of(definition, payload),
     )
 

@@ -91,7 +91,7 @@ def project_contents_response(
         .where(AgentSession.project_id == project.id, AgentSession.user_id != user.id)
     )
     linked = report_documents.network_paths(
-        {r.id: newest[r.id].body["markdown"] for r in reports}
+        db, project.id, {r.id: newest[r.id].body["markdown"] for r in reports}
     )
     return ProjectContentsResponse(
         runs=[ProjectRunRef.model_validate(r) for r in runs],
