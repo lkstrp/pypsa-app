@@ -18,7 +18,7 @@ type Resource = Literal[
     "project-contents",
     "workdir",
     "networks",
-    "reports",
+    "documents",
     "boards",
     "study",
 ]

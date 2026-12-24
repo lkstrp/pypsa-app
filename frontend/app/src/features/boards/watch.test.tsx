@@ -41,6 +41,7 @@ const board = (ids: string[], version = "v1"): Board => ({
     title: id,
     gist: "",
     origin: "catalogue",
+    document: null,
     definition: fixture("statistics.bar").definition,
   })),
   hidden: [],

@@ -19,7 +19,7 @@
  * The only bypasses are the ones the lint rules permit; keys.test.ts
  * checks the key side structurally.
  *
- * One file per domain (auth, networks, projects, reports, runs, admin, agent,
+ * One file per domain (auth, networks, projects, documents, runs, admin, agent,
  * feedback, settings, charts, boards, me), and shared.ts for the filter AST and the error
  * toast. This barrel is the module's public surface: every caller imports
  * `@/lib/api/queries` rather than a file underneath it.
@@ -28,7 +28,7 @@ export * from "./shared"
 export * from "./auth"
 export * from "./networks"
 export * from "./projects"
-export * from "./reports"
+export * from "./documents"
 export * from "./runs"
 export * from "./admin"
 export * from "./me"

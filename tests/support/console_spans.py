@@ -12,7 +12,6 @@ import json
 import sys
 import uuid
 from dataclasses import asdict, replace
-from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -45,7 +44,7 @@ from pypsa_app.backend.schemas.charts import (
 )
 from pypsa_app.backend.schemas.directive import chart_directive, definition_payload
 from pypsa_app.backend.services.assistant import graph
-from pypsa_app.backend.services.assistant.results import AgentReportSaved
+from pypsa_app.backend.services.assistant.results import AgentDocument
 from pypsa_app.backend.services.assistant.versions import render_answers
 from pypsa_app.backend.services.charts.sample import row_sample
 from pypsa_app.backend.services.study import asks
@@ -151,14 +150,17 @@ def _questions() -> list[dict[str, Any]]:
     ]
 
 
-def _report_saved(name: str) -> dict[str, Any]:
-    """What `create_report` and `save_report` return in the app."""
-    return AgentReportSaved(
-        report_id=REPORT_ID,
-        slug=name.lower(),
+def _report_saved(name: str, markdown: str = "", version: int = 1) -> dict[str, Any]:
+    """What `create_report` and `save_document` return in the app."""
+    return AgentDocument(
+        document_id=REPORT_ID,
+        kind="report",
         name=name,
-        updated_at=datetime(2026, 12, 18, tzinfo=UTC),
-    ).model_dump(mode="json")
+        slug=name.lower(),
+        address=f"report:{REPORT_ID}@{version}",
+        version=version,
+        body={"markdown": markdown},
+    ).model_dump(mode="json", exclude_none=True)
 
 
 def _chart_result(chart_id: str | None, definition: dict[str, Any]) -> dict[str, Any]:
@@ -238,9 +240,11 @@ def _build_agent(state: dict[str, Any]) -> Agent[Any, Any]:
         return _report_saved(name)
 
     @agent.tool_plain
-    def save_report(markdown: str, report: str) -> dict[str, Any]:
-        """Save a report's markdown."""
-        return _report_saved(report)
+    def save_document(
+        version: int, body: dict[str, Any], document: str
+    ) -> dict[str, Any]:
+        """Save a document's body."""
+        return _report_saved("Capacity", body["markdown"], version + 1)
 
     @agent.tool_plain
     async def delegate(target: str, task: str) -> str:
@@ -423,9 +427,13 @@ async def _run_report_session() -> None:
             [_call("create_report", {"name": "Capacity"}, "call_create_report")],
             [
                 _call(
-                    "save_report",
-                    {"markdown": "# Capacity\n\n- coal\n- gas", "report": "Capacity"},
-                    "call_save_report",
+                    "save_document",
+                    {
+                        "version": 1,
+                        "body": {"markdown": "# Capacity\n\n- coal\n- gas"},
+                        "document": f"report:{REPORT_ID}",
+                    },
+                    "call_save_document",
                 )
             ],
             [TextPart("The capacity report is saved.")],

@@ -8,13 +8,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.models import (
+    Document,
     Project,
-    Report,
     utcnow,
 )
 from pypsa_app.backend.schemas.charts import StatisticsChart
 from pypsa_app.backend.schemas.directive import chart_directive
-from tests.backend.api.routes.projects.helpers import add_report, add_run, add_session
+from pypsa_app.backend.schemas.documents import ReportDocumentResponse
+from tests.backend.api.routes.projects.helpers import add_run, add_session
+from tests.support.documents import add_report
 from tests.support.users import (
     add_project,
     add_user,
@@ -32,7 +34,7 @@ def test_contents_lists_runs_reports_and_sessions_newest_first(
     older_run = add_run(db, project, workflow="older-wf")
     older_run.created_at = utcnow() - timedelta(minutes=10)
     older_report = add_report(db, project, name="older-rep")
-    older_report.created_at = utcnow() - timedelta(minutes=10)
+    db.get(Document, older_report.id).created_at = utcnow() - timedelta(minutes=10)
     db.commit()
     run = add_run(db, project, workflow="in-wf")
     report = add_report(db, project, name="in-rep")
@@ -107,11 +109,8 @@ def _chart(networks: list[str]) -> str:
     )
 
 
-def _report_with(db: Session, project: Project, body: str) -> Report:
-    report = add_report(db, project)
-    report.markdown = body
-    db.commit()
-    return report
+def _report_with(db: Session, project: Project, body: str) -> ReportDocumentResponse:
+    return add_report(db, project, markdown=body)
 
 
 def _contents(app: FastAPI, project: Project) -> dict:
@@ -120,7 +119,9 @@ def _contents(app: FastAPI, project: Project) -> dict:
     return res.json()
 
 
-def _report_network_paths(app: FastAPI, project: Project, report: Report) -> list[str]:
+def _report_network_paths(
+    app: FastAPI, project: Project, report: ReportDocumentResponse
+) -> list[str]:
     [entry] = [
         r for r in _contents(app, project)["reports"] if r["id"] == str(report.id)
     ]

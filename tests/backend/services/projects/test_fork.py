@@ -6,6 +6,7 @@ import json
 import shutil
 import subprocess
 import uuid
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,11 +16,11 @@ from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
     BoardEntry,
+    Document,
+    DocumentVersion,
     EntryOrigin,
-    MapDocument,
     NetworkSourceVerdict,
     ProjectRole,
-    Report,
     SourceOrigin,
     VerdictKind,
 )
@@ -78,22 +79,35 @@ def test_copy_project_copies_rows_with_remapped_ids(
 ) -> None:
     owner, source = _source(db, tmp_path)
     other = add_user(db)
-    report = Report(
-        project_id=source.id,
-        name="r",
-        slug="r",
-        markdown=f"project {source.id}",
-    )
+    report = Document(project_id=source.id, kind="report", name="r", slug="r")
     db.add(report)
     db.flush()
+    db.add(
+        DocumentVersion(
+            document_id=report.id,
+            number=1,
+            body={"markdown": f"project {source.id}"},
+        )
+    )
     message_id = uuid.uuid4()
+    chart = Document(project_id=source.id, kind="chart", name="c")
+    db.add(chart)
+    db.flush()
+    db.add(
+        DocumentVersion(
+            document_id=chart.id,
+            number=1,
+            body={"definition": {"p": str(source.id)}},
+        )
+    )
     entry = BoardEntry(
         project_id=source.id,
         scope_kind="results",
         scope_id=str(report.id),
         position=0,
         slug="s",
-        definition={"p": str(source.id)},
+        document_id=chart.id,
+        flipped=True,
         origin=EntryOrigin.ADDED,
     )
     db.add_all(
@@ -133,10 +147,17 @@ def test_copy_project_copies_rows_with_remapped_ids(
     ]
     assert id_map.get(str(source.id)) == str(copy.id)
 
-    (new_report,) = db.scalars(select(Report).where(Report.project_id == copy.id))
+    (new_report,) = db.scalars(
+        select(Document).where(
+            Document.project_id == copy.id, Document.kind == "report"
+        )
+    )
     assert new_report.id != report.id
     assert id_map.get(str(report.id)) == str(new_report.id)
-    assert new_report.markdown == f"project {copy.id}"
+    (report_version,) = db.scalars(
+        select(DocumentVersion).where(DocumentVersion.document_id == new_report.id)
+    )
+    assert report_version.body == {"markdown": f"project {copy.id}"}
 
     (new_entry,) = db.scalars(
         select(BoardEntry).where(BoardEntry.project_id == copy.id)
@@ -144,8 +165,16 @@ def test_copy_project_copies_rows_with_remapped_ids(
     assert new_entry.id != entry.id
     assert id_map.get(str(entry.id)) == str(new_entry.id)
     assert new_entry.scope_id == str(new_report.id)
-    assert new_entry.definition == {"p": str(copy.id)}
-    assert new_entry.message_id is None
+    assert new_entry.flipped is True
+    (new_chart,) = db.scalars(
+        select(Document).where(Document.project_id == copy.id, Document.kind == "chart")
+    )
+    assert new_entry.document_id == new_chart.id != chart.id
+    assert id_map.get(str(chart.id)) == str(new_chart.id)
+    (new_version,) = db.scalars(
+        select(DocumentVersion).where(DocumentVersion.document_id == new_chart.id)
+    )
+    assert new_version.body == {"definition": {"p": str(copy.id)}}
     verdicts = db.scalars(
         select(NetworkSourceVerdict).where(NetworkSourceVerdict.project_id == copy.id)
     ).all()
@@ -153,7 +182,7 @@ def test_copy_project_copies_rows_with_remapped_ids(
         ("a.nc", VerdictKind.FAILED, SourceOrigin.UPLOAD)
     ]
     # The source keeps its own rows.
-    assert db.scalar(select(Report).where(Report.project_id == source.id)) is report
+    assert db.get(Document, report.id) is report
     assert owner.id != other.id
 
 
@@ -169,36 +198,56 @@ def test_copy_project_keeps_the_fork_name_within_the_column(
     assert len(copy.name) == 255
 
 
-def test_copy_project_leaves_the_board_entry_message_unset(
+def test_copy_project_keeps_document_history_and_leaves_the_source_alone(
     db: Session, tmp_path: Path
 ) -> None:
     owner, source = _source(db, tmp_path)
+    other = add_user(db)
     session = AgentSession(user_id=owner.id, project_id=source.id)
     db.add(session)
     db.flush()
-    old_msg = AgentMessage(session_id=session.id, role="user")
-    new_msg = AgentMessage(session_id=session.id, role="user")
-    db.add_all([old_msg, new_msg])
+    message = AgentMessage(session_id=session.id, role="user")
+    db.add(message)
     db.flush()
-    db.add(
-        BoardEntry(
-            project_id=source.id,
-            scope_kind="results",
-            scope_id="n",
-            position=0,
-            origin=EntryOrigin.ADDED,
-            message_id=old_msg.id,
+    chart = Document(project_id=source.id, kind="chart", name="c")
+    db.add(chart)
+    db.flush()
+    stamp = datetime(2026, 1, 2, 3, 4, 5)  # noqa: DTZ001 - columns are naive UTC
+    db.add_all(
+        DocumentVersion(
+            document_id=chart.id,
+            number=number,
+            body={"definition": {}, "n": number},
+            author_id=owner.id,
+            by_assistant=number == 2,
+            message_id=message.id if number == 2 else None,
+            created_at=stamp,
         )
+        for number in (1, 2, 3)
     )
     db.flush()
-    id_map = IdMap()
-    id_map.add(str(old_msg.id), str(new_msg.id))
 
-    copy, _ = fork.copy_project(db, source, owner, id_map=id_map)
+    copy, id_map = fork.copy_project(db, source, other)
 
-    entry = db.scalar(select(BoardEntry).where(BoardEntry.project_id == copy.id))
-    assert entry is not None
-    assert entry.message_id is None
+    (new_chart,) = db.scalars(
+        select(Document).where(Document.project_id == copy.id, Document.kind == "chart")
+    )
+    assert new_chart.id != chart.id
+    versions = db.scalars(
+        select(DocumentVersion)
+        .where(DocumentVersion.document_id == new_chart.id)
+        .order_by(DocumentVersion.number)
+    ).all()
+    assert [v.number for v in versions] == [1, 2, 3]
+    assert [v.author_id for v in versions] == [owner.id] * 3
+    assert [v.created_at for v in versions] == [stamp] * 3
+    assert [v.message_id for v in versions] == [None, message.id, None]
+    assert [v.by_assistant for v in versions] == [False, True, False]
+    kept = db.scalars(
+        select(DocumentVersion).where(DocumentVersion.document_id == chart.id)
+    ).all()
+    assert len(kept) == 3
+    assert id_map.get(chart.id) == str(new_chart.id)
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -291,18 +340,21 @@ def test_copy_project_copies_map_documents(db: Session, tmp_path: Path) -> None:
     _, source = _source(db, tmp_path)
     other = add_user(db)
     spec = {"version": 1, "camera": None, "basemap": None, "layers": []}
-    doc = MapDocument(project_id=source.id, name="m", spec=spec)
+    doc = Document(project_id=source.id, kind="map", name="m", slug="m")
     db.add(doc)
+    db.flush()
+    db.add(DocumentVersion(document_id=doc.id, number=1, body=spec))
     db.flush()
 
     copy, id_map = fork.copy_project(db, source, other)
 
     (new_doc,) = db.scalars(
-        select(MapDocument).where(MapDocument.project_id == copy.id)
+        select(Document).where(Document.project_id == copy.id, Document.kind == "map")
     )
     assert new_doc.id != doc.id
     assert id_map.get(str(doc.id)) == str(new_doc.id)
-    assert (new_doc.name, new_doc.spec) == ("m", spec)
-    assert (
-        db.scalar(select(MapDocument).where(MapDocument.project_id == source.id)) is doc
+    (version,) = db.scalars(
+        select(DocumentVersion).where(DocumentVersion.document_id == new_doc.id)
     )
+    assert (new_doc.name, version.body) == ("m", spec)
+    assert db.get(Document, doc.id) is doc

@@ -52,7 +52,7 @@ async def test_policy_tools_hide_without_a_policy_handle(deps: TurnDeps) -> None
     names = await tool_names(deps)
 
     assert names & POLICY_TOOLS == set()
-    assert {"read_report", "save_report"} <= names
+    assert {"read_document", "save_document"} <= names
 
 
 # --- coverage -----------------------------------------------------------

@@ -7,6 +7,8 @@
 import { randomUUID } from "node:crypto"
 import { expect, test } from "@playwright/test"
 
+import { createDocument } from "../helpers/api"
+
 test("report bullet lists show discs and numbered lists show decimals", async ({
   page,
   request,
@@ -16,15 +18,9 @@ test("report bullet lists show discs and numbered lists show decimals", async ({
   expect(project.status(), await project.text()).toBe(201)
   const { id: projectId } = (await project.json()) as { id: string }
 
-  const report = await request.post("/api/v1/reports/", {
-    data: {
-      name: `e2e-lists-${suffix}`,
-      project_id: projectId,
-      markdown: "Intro\n\n- alpha\n- beta\n\n1. one\n2. two\n",
-    },
+  const reportId = await createDocument(request, projectId, "report", `e2e-lists-${suffix}`, {
+    markdown: "Intro\n\n- alpha\n- beta\n\n1. one\n2. two\n",
   })
-  expect(report.status(), await report.text()).toBe(201)
-  const { id: reportId } = (await report.json()) as { id: string }
 
   await page.goto(`/projects/${projectId}/reports/${reportId}`)
 

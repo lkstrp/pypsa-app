@@ -9,11 +9,13 @@ import {
   toasts,
   type FetchStub,
 } from "@/test/query-harness"
-import type { MapLayerSpec, MapResponse, MapSpec } from "@/lib/api/types"
-import { mapKeys } from "@/lib/api/queries/maps"
+import type { MapDocument, MapLayerSpec, MapSpec } from "@/lib/api/types"
+import { documentKeys } from "@/lib/api/queries"
+import { mapDoc, versionInfo } from "@/test/fixtures/documents"
 import {
   CONFLICT_MESSAGE,
   discardDraft,
+  flushMapDraft,
   hasDraft,
   holdDraft,
   useMapDocStore,
@@ -31,24 +33,23 @@ const layer = (id: string): MapLayerSpec => ({
   visible: true,
 })
 
-const map = (partial: Partial<MapResponse> = {}): MapResponse => ({
-  id: "m1",
-  name: "Map",
-  project_id: "p1",
-  spec: { version: 1, layers: [] },
-  created_at: "2026-08-04T10:00:00",
-  updated_at: "2026-08-04T10:00:00",
-  ...partial,
-})
+const map = (partial: { name?: string; spec?: MapSpec; version?: number } = {}): MapDocument => {
+  const { spec, ...rest } = partial
+  return mapDoc({ ...rest, ...(spec ? { body: spec } : {}) })
+}
 
 const puts = () => http.requests.filter((r) => r.method === "PUT")
 
 function setup(role: "editor" | "viewer" = "editor", client = testQueryClient()) {
-  http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1", effective_role: role })
-  http.route("/api/v1/maps/m1", (req: { method: string; body: unknown }) =>
-    req.method === "PUT" ? { ...map(), updated_at: "2026-08-04T10:00:05" } : map(),
+  http.route("/api/v1/projects/p1", {
+    ...PROJECT,
+    id: "p1",
+    effective_role: role,
+  })
+  http.route("/api/v1/projects/p1/documents/m1", (req: { method: string; body: unknown }) =>
+    req.method === "PUT" ? map({ version: 2 }) : map(),
   )
-  return renderAppHook(() => useMapDoc("m1"), { stub: http, client })
+  return renderAppHook(() => useMapDoc("p1", "m1"), { stub: http, client })
 }
 
 /** An editor's hook once the role and the map have loaded. */
@@ -80,9 +81,15 @@ describe("useMapDoc", () => {
     })
 
     await waitFor(() => expect(puts()).toHaveLength(1))
-    const body = puts()[0]!.body as { updated_at: string; spec: MapSpec }
-    expect(body.updated_at).toBe("2026-08-04T10:00:00")
-    expect(body.spec.layers!.map((l) => l.id)).toEqual(["a", "b"])
+    const body = puts()[0]!.body as {
+      version: number
+      body: MapSpec
+      autosave: boolean
+    }
+    expect(body.version).toBe(1)
+    expect(body.autosave).toBe(true)
+    expect(body.body.layers!.map((l) => l.id)).toEqual(["a", "b"])
+    expect(body).not.toHaveProperty("name")
   })
 
   it("sends the new name on rename", async () => {
@@ -96,10 +103,59 @@ describe("useMapDoc", () => {
     expect(puts()[0]!.body).toMatchObject({ name: "Wind" })
   })
 
+  it("sends no name on an autosave, so a colleague's rename survives and shows", async () => {
+    const { result } = await ready()
+    http.route("/api/v1/projects/p1/documents/m1", (req: { method: string }) =>
+      req.method === "PUT" ? map({ name: "Renamed by a colleague", version: 2 }) : map(),
+    )
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    expect(puts()[0]!.body).not.toHaveProperty("name")
+    await waitFor(() =>
+      expect(useMapDocStore.getState().drafts.m1!.name).toBe("Renamed by a colleague"),
+    )
+  })
+
+  it("takes a colleague's rename from a refetch at the same version, spec untouched", async () => {
+    const client = testQueryClient()
+    const { result } = setup("editor", client)
+    await waitFor(() => expect(result.current.spec).toBeTruthy())
+    const spec = useMapDocStore.getState().drafts.m1!.spec
+    http.route("/api/v1/projects/p1/documents/m1", map({ name: "Renamed by a colleague" }))
+    await act(async () => {
+      await client.refetchQueries({ queryKey: documentKeys.detail("m1") })
+    })
+    await waitFor(() =>
+      expect(useMapDocStore.getState().drafts.m1!.name).toBe("Renamed by a colleague"),
+    )
+    const draft = useMapDocStore.getState().drafts.m1!
+    expect(draft.spec).toBe(spec)
+    expect(draft.dirty).toBe(false)
+    expect(result.current.spec).toBe(spec)
+    await advance(5000)
+    expect(puts()).toHaveLength(0)
+  })
+
+  it("sends the name once, with the save that carries a rename", async () => {
+    const { result } = await ready()
+    act(() => result.current.rename("Wind"))
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(1))
+    http.route("/api/v1/projects/p1/documents/m1", (req: { method: string }) =>
+      req.method === "PUT" ? map({ name: "Wind", version: 3 }) : map({ name: "Wind" }),
+    )
+    act(() => result.current.update((s) => addLayer(s, layer("a"))))
+    await advance(700)
+    await waitFor(() => expect(puts()).toHaveLength(2))
+    expect(puts()[0]!.body).toMatchObject({ name: "Wind" })
+    expect(puts()[1]!.body).not.toHaveProperty("name")
+  })
+
   it("adopts the server copy on a 409 and says so", async () => {
     const theirs = map({
       spec: { version: 1, layers: [layer("theirs")] },
-      updated_at: "2026-08-04T11:00:00",
+      version: 5,
     })
     const { result } = setup()
     await waitFor(() => expect(result.current.editable).toBe(true))
@@ -107,7 +163,7 @@ describe("useMapDoc", () => {
 
     act(() => result.current.update((s) => addLayer(s, layer("mine"))))
     // The route answers every request with one status, so the 409 is a queued reply for the PUT.
-    http.reply({ detail: "changed", map: theirs }, 409)
+    http.reply({ detail: "changed", document: theirs }, 409)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(700)
     })
@@ -124,19 +180,23 @@ describe("useMapDoc", () => {
         m1: {
           name: "Map",
           spec: { version: 1, layers: [layer("saved")] },
-          token: "2026-08-04T10:00:05",
+          token: 2,
+          nameDirty: false,
+          projectId: "p1",
           dirty: false,
           saving: false,
         },
       },
     })
     const { result } = setup()
-    await waitFor(() => expect(http.requests.some((r) => r.path === "/api/v1/maps/m1")).toBe(true))
+    await waitFor(() =>
+      expect(http.requests.some((r) => r.path === "/api/v1/projects/p1/documents/m1")).toBe(true),
+    )
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100)
     })
     expect(result.current.spec?.layers?.map((l) => l.id)).toEqual(["saved"])
-    expect(useMapDocStore.getState().drafts.m1!.token).toBe("2026-08-04T10:00:05")
+    expect(useMapDocStore.getState().drafts.m1!.token).toBe(2)
   })
 
   it("drops the draft when the last view closes, so a later rename uses the list token", async () => {
@@ -176,10 +236,24 @@ describe("useMapDoc", () => {
   })
 })
 
+describe("flushMapDraft", () => {
+  it("sends a failing save once and resolves false", async () => {
+    const hook = await ready()
+    http.route("/api/v1/projects/p1/documents/m1", { detail: "down" }, 503)
+    act(() => hook.result.current.update((s) => addLayer(s, layer("a"))))
+    await expect(flushMapDraft(hook.client, "m1")).resolves.toBe(false)
+    expect(puts()).toHaveLength(1)
+  })
+})
+
 describe("a refused or failed save", () => {
   it("shows the server's message when a save is refused", async () => {
     const { result } = await ready()
-    http.route("/api/v1/maps/m1", { detail: "You need the editor role on this project." }, 403)
+    http.route(
+      "/api/v1/projects/p1/documents/m1",
+      { detail: "You need the editor role on this project." },
+      403,
+    )
     act(() => result.current.update((s) => ({ ...s, basemap: "dark" })))
     await advance(700)
     await waitFor(() => expect(toasts().length).toBeGreaterThan(0))
@@ -188,7 +262,7 @@ describe("a refused or failed save", () => {
 
   it("puts the saved name back when a rename is refused", async () => {
     const { result } = await ready()
-    http.route("/api/v1/maps/m1", { detail: "too long" }, 422)
+    http.route("/api/v1/projects/p1/documents/m1", { detail: "too long" }, 422)
     act(() => result.current.rename("y".repeat(400)))
     await advance(700)
     await waitFor(() => expect(puts()).toHaveLength(1))
@@ -202,7 +276,7 @@ describe("a refused or failed save", () => {
     let answer!: () => void
     const answered = new Promise<void>((resolve) => (answer = resolve))
     http.route(
-      "/api/v1/maps/m1",
+      "/api/v1/projects/p1/documents/m1",
       async () => {
         await answered
         return { detail: "too long" }
@@ -233,7 +307,7 @@ describe("a refused or failed save", () => {
 
   it("stops after three retries of a 5xx", async () => {
     const { result } = await ready()
-    http.route("/api/v1/maps/m1", { detail: "down" }, 503)
+    http.route("/api/v1/projects/p1/documents/m1", { detail: "down" }, 503)
     act(() => result.current.update((s) => addLayer(s, layer("a"))))
     await advance(700)
     await advance(2000)
@@ -246,7 +320,7 @@ describe("a refused or failed save", () => {
 
   it("does not retry a 4xx", async () => {
     const { result } = await ready()
-    http.route("/api/v1/maps/m1", { detail: "nope" }, 403)
+    http.route("/api/v1/projects/p1/documents/m1", { detail: "nope" }, 403)
     act(() => result.current.update((s) => addLayer(s, layer("a"))))
     await advance(700)
     await advance(60_000)
@@ -256,7 +330,7 @@ describe("a refused or failed save", () => {
 
   it("starts the backoff over after a new edit", async () => {
     const { result } = await ready()
-    http.route("/api/v1/maps/m1", { detail: "down" }, 503)
+    http.route("/api/v1/projects/p1/documents/m1", { detail: "down" }, 503)
     act(() => result.current.update((s) => addLayer(s, layer("a"))))
     await advance(700)
     await advance(2000)
@@ -273,35 +347,28 @@ describe("a refused or failed save", () => {
 
 describe("a 409", () => {
   it("stores the adopted server copy in the detail cache", async () => {
-    const theirs = map({ name: "Theirs", updated_at: "2026-08-04T11:00:00" })
+    const theirs = map({ name: "Theirs", version: 5 })
     const client = testQueryClient()
     const { result } = setup("editor", client)
     await waitFor(() => expect(result.current.editable).toBe(true))
     act(() => result.current.update((s) => addLayer(s, layer("a"))))
-    http.reply({ detail: "changed", map: theirs }, 409)
+    http.reply({ detail: "changed", document: theirs }, 409)
     await advance(700)
-    await waitFor(() => expect(useMapDocStore.getState().drafts.m1?.token).toBe(theirs.updated_at))
-    expect(client.getQueryData<MapResponse>(mapKeys.detail("m1"))?.updated_at).toBe(
-      theirs.updated_at,
-    )
+    await waitFor(() => expect(useMapDocStore.getState().drafts.m1?.token).toBe(5))
+    expect(client.getQueryData<MapDocument>(documentKeys.detail("m1"))?.version.number).toBe(5)
   })
 
   it("matching what was sent adopts the token, keeps the edits and saves again without a toast", async () => {
     const { result } = await ready()
     act(() => result.current.update((s) => addLayer(s, layer("a"))))
-    const sent = { ...map(), spec: { version: 1, layers: [layer("a")] } }
-    http.reply(
-      { detail: "changed", map: { ...sent, updated_at: "2026-08-04T10:00:05.000007" } },
-      409,
-    )
-    http.reply({ ...sent, updated_at: "2026-08-04T10:00:09" })
+    const sent = map({ spec: { version: 1, layers: [layer("a")] } })
+    http.reply({ detail: "changed", document: { ...sent, version: versionInfo(2) } }, 409)
+    http.reply({ ...sent, version: versionInfo(3) })
     await advance(700)
     await waitFor(() => expect(puts()).toHaveLength(1))
     await advance(700)
     await waitFor(() => expect(puts()).toHaveLength(2))
-    expect((puts()[1]!.body as { updated_at: string }).updated_at).toBe(
-      "2026-08-04T10:00:05.000007",
-    )
+    expect((puts()[1]!.body as { version: number }).version).toBe(2)
     expect(toasts().map((t) => t.message)).not.toContain(CONFLICT_MESSAGE)
     await waitFor(() => expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(false))
     expect(useMapDocStore.getState().drafts.m1!.spec.layers).toHaveLength(1)
@@ -312,12 +379,11 @@ describe("a 409", () => {
     act(() => result.current.update((s) => addLayer(s, layer("a"))))
     // The server dumps every optional field, so a picker-added layer comes back with nulls.
     const echoed = { ...layer("a"), name: null, opacity: null }
-    const sent = { ...map(), spec: { version: 1, layers: [echoed] } } as unknown as MapResponse
-    http.reply(
-      { detail: "changed", map: { ...sent, updated_at: "2026-08-04T10:00:05.000007" } },
-      409,
-    )
-    http.reply({ ...sent, updated_at: "2026-08-04T10:00:09" })
+    const sent = map({
+      spec: { version: 1, layers: [echoed] } as unknown as MapSpec,
+    })
+    http.reply({ detail: "changed", document: { ...sent, version: versionInfo(2) } }, 409)
+    http.reply({ ...sent, version: versionInfo(3) })
     await advance(700)
     await waitFor(() => expect(puts()).toHaveLength(1))
     await advance(700)
@@ -337,18 +403,25 @@ describe("a lost response followed by a newer edit", () => {
     await advance(700)
     await waitFor(() => expect(puts()).toHaveLength(1))
     act(() => result.current.update((s) => addLayer(s, layer("b"))))
-    const committed = { ...map(), spec: { version: 1, layers: [layer("a")] } }
-    http.reply({ detail: "changed", map: { ...committed, updated_at: "2026-08-04T10:00:05" } }, 409)
-    http.reply({
-      ...map(),
-      spec: { version: 1, layers: [layer("a"), layer("b")] },
-      updated_at: "2026-08-04T10:00:09",
-    })
+    const committed = map({ spec: { version: 1, layers: [layer("a")] } })
+    http.reply(
+      {
+        detail: "changed",
+        document: { ...committed, version: versionInfo(2) },
+      },
+      409,
+    )
+    http.reply(
+      map({
+        spec: { version: 1, layers: [layer("a"), layer("b")] },
+        version: 3,
+      }),
+    )
     await advance(700)
     await waitFor(() => expect(puts()).toHaveLength(2))
     await advance(700)
     await waitFor(() => expect(puts()).toHaveLength(3))
-    expect((puts()[2]!.body as { updated_at: string }).updated_at).toBe("2026-08-04T10:00:05")
+    expect((puts()[2]!.body as { version: number }).version).toBe(2)
     await waitFor(() => expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(false))
     expect(useMapDocStore.getState().drafts.m1!.spec.layers!.map((l) => l.id)).toEqual(["a", "b"])
     expect(toasts().map((t) => t.message)).not.toContain(CONFLICT_MESSAGE)
@@ -368,12 +441,18 @@ describe("a lost response followed by a newer edit", () => {
     })
     await advance(700)
     await waitFor(() => expect(puts()).toHaveLength(2))
-    const committed = { ...map(), spec: { version: 1, layers: [layer("a")] } }
-    http.reply({ detail: "changed", map: { ...committed, updated_at: "2026-08-04T10:00:05" } }, 409)
+    const committed = map({ spec: { version: 1, layers: [layer("a")] } })
+    http.reply(
+      {
+        detail: "changed",
+        document: { ...committed, version: versionInfo(2) },
+      },
+      409,
+    )
     // The retry gets the 409, adopts the token and sends B again.
     await advance(3000)
     await waitFor(() => expect(puts()).toHaveLength(4))
-    expect((puts()[3]!.body as { updated_at: string }).updated_at).toBe("2026-08-04T10:00:05")
+    expect((puts()[3]!.body as { version: number }).version).toBe(2)
     await waitFor(() => expect(useMapDocStore.getState().drafts.m1!.dirty).toBe(false))
     expect(useMapDocStore.getState().drafts.m1!.spec.layers!.map((l) => l.id)).toEqual(["a", "b"])
     expect(toasts().map((t) => t.message)).not.toContain(CONFLICT_MESSAGE)
@@ -390,7 +469,7 @@ describe("deleting a map whose last save failed", () => {
     expect(hasDraft("m1")).toBe(true)
 
     // DeleteMapConfirm closes the map's tabs after the DELETE succeeded.
-    http.route("/api/v1/maps/m1", { detail: "Map not found" }, 404)
+    http.route("/api/v1/projects/p1/documents/m1", { detail: "Map not found" }, 404)
     const before = toasts().length
     discardDraft("m1")
     unmount()
@@ -417,7 +496,7 @@ describe("a save response arriving after the draft was discarded", () => {
     const gate = new Promise<void>((r) => (release = r))
     http.reply(async () => {
       await gate
-      return { detail: "changed", map: { ...map(), updated_at: "2026-08-04T10:00:03" } }
+      return { detail: "changed", document: map({ version: 2 }) }
     }, 409)
     await advance(700)
     await waitFor(() => expect(puts()).toHaveLength(1))
@@ -425,12 +504,12 @@ describe("a save response arriving after the draft was discarded", () => {
     // DeleteMapConfirm discards the draft, closes the tabs and resets the detail query.
     discardDraft("m1")
     unmount()
-    client.removeQueries({ queryKey: mapKeys.detail("m1") })
+    client.removeQueries({ queryKey: documentKeys.detail("m1") })
     expect(hasDraft("m1")).toBe(false)
     release()
     await advance(10)
     expect(hasDraft("m1")).toBe(false)
-    expect(client.getQueryData(mapKeys.detail("m1"))).toBeUndefined()
+    expect(client.getQueryData(documentKeys.detail("m1"))).toBeUndefined()
     expect(toasts().map((t) => t.message)).not.toContain(CONFLICT_MESSAGE)
   })
 

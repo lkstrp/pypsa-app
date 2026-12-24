@@ -4,7 +4,11 @@ import shutil
 from pathlib import Path
 
 from knowledge import Registry
-from pypsa_app.backend.services.charts.recipes import RunFolderSubject, filled_files
+from pypsa_app.backend.services.charts.recipes import (
+    RunFolderSubject,
+    filled_files,
+    run_folder_outcomes,
+)
 from tests.support.knowledge import FIXTURE_TREE
 
 # Two rows share one path pattern and differ in their window, as the onshore and
@@ -59,3 +63,22 @@ def test_a_file_another_row_sharing_the_pattern_claims_is_not_listed_twice(
         ("resources/r/factor_offwind-ac.nc", "Offshore?"),
         ("resources/r/factor_solar.nc", "Offshore?"),
     ]
+
+
+def test_resolving_the_board_slots_lists_each_folder_once(tmp_path: Path) -> None:
+    root = tmp_path / "knowledge"
+    shutil.copytree(FIXTURE_TREE, root)
+    (root / "models" / "alpha" / "inputs" / "factors.yaml").write_text(CARD)
+    listed: list[str] = []
+
+    def list_files(folder: str) -> list[str]:
+        listed.append(folder)
+        return ["factor_onwind.nc", "onshore.geojson"]
+
+    outcomes = run_folder_outcomes(
+        RunFolderSubject("r", Registry.open(root).knowledge("alpha"), list_files)
+    )
+
+    assert outcomes.present
+    assert listed.count("resources/r") == 1
+    assert len(listed) == len(set(listed))

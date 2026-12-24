@@ -3,15 +3,15 @@
 import enum
 import uuid
 from datetime import datetime
-from typing import Any
 
 from sqlalchemy import (
-    JSON,
     TIMESTAMP,
+    Boolean,
     ForeignKey,
     Index,
     String,
     Text,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func, text
@@ -38,8 +38,10 @@ class BoardKindName(enum.StrEnum):
 class BoardEntry(Base):
     """One stored change to a board: an added, adjusted or hidden figure.
 
-    A row with a ``slug`` overrides that catalogue slot (no ``definition`` hides
-    it). A row without one is appended after the catalogue.
+    A row with a ``slug`` overrides that catalogue slot. ``flipped`` marks a slot
+    shown or hidden against its default, which an adjustment's ``document_id``
+    covers and its removal brings back. A row without a slug is appended after the
+    catalogue and points to the chart document it shows.
     """
 
     __tablename__ = "board_entries"
@@ -55,14 +57,14 @@ class BoardEntry(Base):
             postgresql_where=text("slug IS NOT NULL"),
         ),
         Index(
-            "uq_board_entries_fingerprint",
+            "uq_board_entries_document",
             "project_id",
             "scope_kind",
             "scope_id",
-            "fingerprint",
+            "document_id",
             unique=True,
-            sqlite_where=text("fingerprint IS NOT NULL"),
-            postgresql_where=text("fingerprint IS NOT NULL"),
+            sqlite_where=text("document_id IS NOT NULL"),
+            postgresql_where=text("document_id IS NOT NULL"),
         ),
         Index("ix_board_entries_scope", "project_id", "scope_kind", "scope_id"),
     )
@@ -79,14 +81,13 @@ class BoardEntry(Base):
     scope_id: Mapped[str] = mapped_column(Text, nullable=False)
     position: Mapped[int] = mapped_column(nullable=False)
     slug: Mapped[str | None] = mapped_column(String, nullable=True)
-    definition: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
-    fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    caption: Mapped[str | None] = mapped_column(Text, nullable=True)
-    title: Mapped[str | None] = mapped_column(Text, nullable=True)
-    origin: Mapped[EntryOrigin] = mapped_column(str_enum(EntryOrigin), nullable=False)
-    message_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("agent_messages.id", ondelete="SET NULL"), nullable=True
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), index=True, nullable=True
     )
+    flipped: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+    origin: Mapped[EntryOrigin] = mapped_column(str_enum(EntryOrigin), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
     )

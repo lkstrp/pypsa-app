@@ -26,6 +26,7 @@ from pypsa_app.backend.schemas.charts import ChartDefinition
 from pypsa_app.backend.schemas.common import ListMeta
 from pypsa_app.backend.schemas.cost import CostBlock
 from pypsa_app.backend.schemas.directive import definition_payload
+from pypsa_app.backend.schemas.documents import DocumentKind
 from pypsa_app.backend.schemas.feedback import COMMENT_MAX, FeedbackAssistantContext
 from pypsa_app.backend.schemas.questions import AnswerPart, AskPart, QuestionAnswer
 from pypsa_app.backend.schemas.study import BundleReview, Stage
@@ -74,8 +75,9 @@ class CardRun(BaseModel):
     name: str
 
 
-class CardReport(BaseModel):
-    report_id: UUID
+class CardDocument(BaseModel):
+    document_id: UUID
+    kind: DocumentKind
     title: str
     action: Literal["created", "edited"]
 
@@ -85,15 +87,17 @@ class CardUndone(BaseModel):
 
     stopped_runs: list[UUID] = []
     kept_runs: list[UUID] = []
-    # Reports and workflow files changed since the turn, which undo leaves as they are.
-    kept_reports: list[UUID] = []
+    # Documents and files changed since the turn, which undo leaves as they are.
+    kept_documents: list[UUID] = []
+    # The turn's documents that are gone, by the undo or deleted before it.
+    deleted_documents: list[UUID] = []
     kept_files: list[str] = []
     study_steps: list[str] = []
     restored_files: int = 0
 
 
 class ChangeCardPart(BaseModel):
-    """What a turn changed: workflow files, surfaces, runs, reports, study steps.
+    """What a turn changed: workflow files, surfaces, runs, documents, study steps.
 
     Live while the turn runs, final once it settles. The tree SHAs are null for
     a turn without workdir changes. ``restorable`` is true only when
@@ -111,7 +115,7 @@ class ChangeCardPart(BaseModel):
     opened: list[CardOpened] = []
     switched: int = 0
     runs: list[CardRun] = []
-    reports: list[CardReport] = []
+    documents: list[CardDocument] = []
     study_steps: list[str] = []
     live: bool = False
     undoable: bool = False
@@ -146,11 +150,12 @@ class ChartPart(BaseModel):
         return handler(cast("CoreSchema", plain))
 
 
-class ReportRefPart(BaseModel):
-    """A write to a report, rendered as a chip linking it."""
+class DocumentRefPart(BaseModel):
+    """A write to a document, rendered as a chip linking it."""
 
-    type: Literal["report-ref"]
-    report_id: UUID
+    type: Literal["document-ref"]
+    document_id: UUID
+    kind: DocumentKind
     name: str
 
 
@@ -179,12 +184,6 @@ class StageSurface(BaseModel):
     # Open-ended, as the frontend may add kinds the backend has not seen.
     kind: str = Field(pattern=STAGE_KIND_PATTERN)
     id: str = Field(max_length=1024)
-
-    @model_validator(mode="after")
-    def _report_id_is_uuid(self) -> Self:
-        if self.kind == "report":
-            UUID(self.id)
-        return self
 
 
 class StageTab(StageSurface):
@@ -286,7 +285,7 @@ MessagePart = Annotated[
     | RunRefPart
     | ChangeCardPart
     | ChartPart
-    | ReportRefPart
+    | DocumentRefPart
     | ChartRefPart
     | CompactionPart
     | LayoutPart

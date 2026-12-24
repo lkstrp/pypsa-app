@@ -2,7 +2,7 @@
 import { useEffect, useRef } from "react"
 import { create } from "zustand"
 import { persist } from "zustand/middleware"
-import { projectFilterQ, useAgentSessions } from "@/lib/api/queries"
+import { projectFilterQ, sessionShowsMessage, toast, useAgentSessions } from "@/lib/api/queries"
 import type { AgentSessionSummary } from "@/lib/api/types"
 import { isRecord, persisted } from "@/lib/persisted"
 import { useAuth } from "@/lib/stores/auth"
@@ -13,7 +13,13 @@ export interface ActiveSessionsState {
   activeSessions: Record<string, string | null>
   /** Per project id, a message waiting for the mounted chat surface to send it; never persisted. */
   pendingMessage: Record<string, string>
+  /** Per project id, a message the mounted chat should scroll to; never persisted. */
+  focusMessage: Record<string, { sessionId: string; messageId: string }>
   setActiveSession: (projectId: string, sessionId: string) => void
+  setFocusMessage: (
+    projectId: string,
+    target: { sessionId: string; messageId: string } | null,
+  ) => void
   startNewChat: (projectId: string) => void
   setPendingMessage: (projectId: string, text: string | null) => void
 }
@@ -38,6 +44,13 @@ export const useActiveSessions = create<ActiveSessionsState>()(
     (set) => ({
       activeSessions: {},
       pendingMessage: {},
+      focusMessage: {},
+
+      setFocusMessage: (projectId, target) =>
+        set((s) => {
+          const { [projectId]: _drop, ...rest } = s.focusMessage
+          return { focusMessage: target === null ? rest : { ...rest, [projectId]: target } }
+        }),
 
       setPendingMessage: (projectId, text) =>
         set((s) => {
@@ -71,6 +84,50 @@ export function requestNewChat(projectId: string): void {
 export function requestChatMessage(projectId: string, text: string): void {
   useActiveSessions.getState().setPendingMessage(projectId, text)
   showChat()
+}
+
+/** Show a project's chat on `sessionId` and scroll to `messageId` once it is on screen. */
+export function requestMessageFocus(projectId: string, sessionId: string, messageId: string): void {
+  const { setActiveSession, setFocusMessage } = useActiveSessions.getState()
+  setActiveSession(projectId, sessionId)
+  setFocusMessage(projectId, { sessionId, messageId })
+  showChat()
+}
+
+/**
+ * Scrolls to the message an origin link asked for once `ready`, then clears the request. `release`
+ * runs first. A message the thread no longer shows, as after a regenerate, clears it with a notice.
+ */
+export function useFocusedMessage(
+  projectId: string,
+  sessionId: string,
+  ready: unknown,
+  release?: () => void,
+): void {
+  const target = useActiveSessions((s) => s.focusMessage[projectId])
+  const checked = useRef<typeof target>(undefined)
+  useEffect(() => {
+    if (!target || target.sessionId !== sessionId || !ready) return
+    const el = document.querySelector(`[data-message-id="${CSS.escape(target.messageId)}"]`)
+    if (!el) {
+      if (checked.current === target) return
+      checked.current = target
+      sessionShowsMessage(sessionId, target.messageId).then(
+        (shown) => {
+          const { focusMessage, setFocusMessage } = useActiveSessions.getState()
+          if (shown || focusMessage[projectId] !== target) return
+          setFocusMessage(projectId, null)
+          toast.info("The chat no longer shows this message.")
+        },
+        // The session's own read reports a failing server.
+        () => {},
+      )
+      return
+    }
+    release?.()
+    el.scrollIntoView({ block: "center" })
+    useActiveSessions.getState().setFocusMessage(projectId, null)
+  }, [projectId, sessionId, target, ready, release])
 }
 
 /**

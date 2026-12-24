@@ -26,7 +26,7 @@ import { FLUSH_MS, useSessionView } from "./agent"
 import { adminKeys } from "./admin"
 import { agentKeys } from "./agent"
 import { projectKeys } from "./projects"
-import { reportKeys } from "./reports"
+import { documentKeys } from "./documents"
 import { runKeys } from "./runs"
 
 const SESSION = "s1"
@@ -462,11 +462,11 @@ describe("useSessionView", () => {
     const seen = recordInvalidations(client)
     const { result } = await mounted(SESSION, PROJECT)
 
-    act(() => source().emit(toolResult("t1", ["reports", "project-contents"]), "6-0"))
-    await waitFor(() => expect(seen).toEqual([reportKeys.lists(), projectKeys.contents(PROJECT)]))
+    act(() => source().emit(toolResult("t1", ["documents", "project-contents"]), "6-0"))
+    await waitFor(() => expect(seen).toEqual([documentKeys.lists(), projectKeys.contents(PROJECT)]))
 
     // A reconnect may redeliver the same tool result; the effects fired already.
-    act(() => source().emit(toolResult("t1", ["reports", "runs"]), "7-0"))
+    act(() => source().emit(toolResult("t1", ["documents", "runs"]), "7-0"))
     await waitFor(() => expect(result.current.data?.seq).toBe("7-0"))
     expect(seen).toHaveLength(2)
 
@@ -475,18 +475,18 @@ describe("useSessionView", () => {
     expect(seen.slice(2)).toEqual([runKeys.lists(), adminKeys.runs()])
   })
 
-  it("invalidates the named report's detail once per report-ref part", async () => {
+  it("invalidates the named report's detail once per document-ref part", async () => {
     const seen = recordInvalidations(client)
     const { result } = await mounted(SESSION, PROJECT)
     const reportRef = (index: number): WireFrame => ({
       event: "part",
       message_id: "m1",
       index,
-      part: { type: "report-ref", report_id: "r7", name: "Overview" },
+      part: { type: "document-ref", document_id: "r7", kind: "report", name: "Overview" },
     })
 
     act(() => source().emit(reportRef(0), "6-0"))
-    await waitFor(() => expect(seen).toEqual([reportKeys.detail("r7")]))
+    await waitFor(() => expect(seen).toEqual([documentKeys.detail("r7")]))
 
     act(() => source().emit(reportRef(0), "7-0"))
     await waitFor(() => expect(result.current.data?.seq).toBe("7-0"))

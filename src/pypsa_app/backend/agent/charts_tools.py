@@ -322,7 +322,7 @@ async def describe_file(ctx: RunContext[TurnDeps], path: str) -> dict[str, Any]:
     return described.model_dump(mode="json")
 
 
-@effects.tool(toolset, touches=frozenset({"boards"}), part=ChartRefPart)
+@effects.tool(toolset, touches=frozenset({"boards", "documents"}), part=ChartRefPart)
 async def place_charts(
     ctx: RunContext[TurnDeps],
     items: list[dict[str, Any]],
@@ -387,13 +387,16 @@ async def place_charts(
         )
     except CallError as e:
         return await calls.error_result(ctx.deps, e)
+    for p in placed:
+        if p.document_id is not None and p.document is not None:
+            ctx.deps.turn_changes.note_document(p.document_id, p.document)
     project_id = ctx.deps.project.project_id
     return {
         "placed": [
             {
                 "project_id": project_id,
                 "address": boards.address_of(kind, scope_id, p.entry_id).model_dump(
-                    mode="json"
+                    mode="json", exclude_none=True
                 ),
                 **p.model_dump(mode="json"),
             }
@@ -417,7 +420,7 @@ async def read_chart(ctx: RunContext[TurnDeps], ref: ChartRef) -> dict[str, Any]
     rows included. The result is the `definition`, its `frame`
     (title, caption and so on) and the `directive` line. A report chart also
     returns its stored `line`, to use as `old_string` in `edit_report`, and
-    `updated_at`. To modify, send the whole definition again: create_chart for a
+    `version`. To modify, send the whole definition again: create_chart for a
     chat chart, `place_charts` with `replace` for a board entry, `edit_report`
     for a report line. Check the returned title matches the chart you mean.
     """

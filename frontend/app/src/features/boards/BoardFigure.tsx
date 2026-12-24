@@ -1,9 +1,20 @@
 /** One figure on a board: title, gist, origin line, an Adjust slot and the chart with its pill. */
+import { Info } from "lucide-react"
 import { useState, type ReactNode } from "react"
 import type { ECharts } from "@/components/chart"
 import { CHART_PILL_HOVER_REVEAL_CLASSES, ChartPill, ChartView } from "@/features/charts"
 import type { BoardFigure as Figure, ChartRenderResponse } from "@/lib/api/types"
+import { IconButton } from "@/components/icon-button"
 import { Surface } from "@/components/ui/surface"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { DocumentHistory } from "@/features/documents"
+import { canEdit } from "@/lib/roles"
 
 /** A figure the board draws by default says nothing about where it came from. */
 const ORIGIN_LABEL: Partial<Record<Figure["origin"], string>> = {
@@ -37,6 +48,8 @@ export function BoardFigure({
 }) {
   const [chart, setChart] = useState<ECharts | null>(null)
   const [payload, setPayload] = useState<ChartRenderResponse | null>(null)
+  const [about, setAbout] = useState(false)
+  const doc = figure.document
 
   return (
     <Surface
@@ -66,7 +79,22 @@ export function BoardFigure({
             chart,
             payload,
             title: figure.title,
-            extra: payload && extra ? extra(payload) : null,
+            extra: (
+              <>
+                {doc && (
+                  <IconButton
+                    label="About this figure"
+                    variant="ghost"
+                    size="icon-sm"
+                    shape="pill"
+                    onClick={() => setAbout(true)}
+                  >
+                    <Info />
+                  </IconButton>
+                )}
+                {payload && extra ? extra(payload) : null}
+              </>
+            ),
             edit: onRemove && { onDelete: onRemove },
           }}
           className={CHART_PILL_HOVER_REVEAL_CLASSES}
@@ -81,6 +109,22 @@ export function BoardFigure({
           }}
         />
       </div>
+      {doc && (
+        <Dialog open={about} onOpenChange={setAbout}>
+          <DialogContent className="max-h-viewport-85 overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>About this figure</DialogTitle>
+              <DialogDescription>{figure.title}</DialogDescription>
+            </DialogHeader>
+            <DocumentHistory
+              projectId={doc.project_id}
+              documentId={doc.id}
+              canRestore={canEdit(doc.effective_role)}
+              onOriginOpened={() => setAbout(false)}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
     </Surface>
   )
 }

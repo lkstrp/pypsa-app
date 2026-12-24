@@ -13,8 +13,8 @@ export interface SourceActions {
   onRepair?(): void
 }
 
-export function useSourceActions(mapId: string) {
-  const { update } = useMapDoc(mapId)
+export function useSourceActions(projectId: string, mapId: string) {
+  const { update } = useMapDoc(projectId, mapId)
   const { openPicker } = useMapUi(mapId)
   const host = useContext(PickerHostContext)
   return (row: LayerRowModel, state: LayerState<unknown> | undefined): SourceActions => ({

@@ -17,6 +17,7 @@ from pypsa_app.backend.models import (
     AgentMonitor,
     AgentRun,
     AgentSession,
+    Document,
     Job,
     MessageStatus,
     MonitorKind,
@@ -24,7 +25,6 @@ from pypsa_app.backend.models import (
     Project,
     ProjectMember,
     ProjectRole,
-    Report,
     Run,
     RunJob,
     RunJobStatus,
@@ -69,7 +69,7 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     db.add(
         RunJob(run_id=run.id, snakemake_job_id=1, rule="r", status=RunJobStatus.QUEUED)
     )
-    report = Report(project_id=pid, name="rep", slug="rep")
+    report = Document(project_id=pid, kind="report", name="rep", slug="rep")
     db.add(report)
     db.flush()
     session = AgentSession(user_id=owner.id, project_id=pid)
@@ -123,7 +123,7 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     held_id, unheld_id = held_job.id, unheld_job.id
     child_ids = {
         Run: run.id,
-        Report: report.id,
+        Document: report.id,
         AgentSession: session.id,
         AgentMonitor: monitor.id,
         AgentRun: agent_run.id,
@@ -143,7 +143,7 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     assert _count(db, Project, Project.id, pid) == 0
     assert _count(db, ProjectMember, ProjectMember.project_id, pid) == 0
     assert _count(db, Run, Run.project_id, pid) == 0
-    assert _count(db, Report, Report.project_id, pid) == 0
+    assert _count(db, Document, Document.project_id, pid) == 0
     assert _count(db, AgentSession, AgentSession.project_id, pid) == 0
     assert _count(db, Study, Study.project_id, pid) == 0
     assert _count(db, NetworkSourceVerdict, NetworkSourceVerdict.project_id, pid) == 0

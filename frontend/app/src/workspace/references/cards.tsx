@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import { FileText } from "lucide-react"
 import { isTerminalRun, useNetworkDetail, useProjectNetworks, useRun } from "@/lib/api/queries"
-import type { ReportResponse, RunResponse } from "@/lib/api/types"
+import type { ReportDocument, RunResponse } from "@/lib/api/types"
 import { PypsaIcon } from "@/components/PypsaIcon"
 import { RunProgress, RunStatusDot } from "@/components/run-status"
 import { formatDate, formatDuration, formatRelative } from "@/lib/format"
@@ -109,8 +109,8 @@ function excerptLine(lines: string[]): string | undefined {
   return lines.find((line) => line.length > 0 && !line.startsWith("#") && !line.startsWith("::"))
 }
 
-export function ReportCard({ entity: report }: { entity: ReportResponse }) {
-  const lines = report.markdown.split("\n").map((line) => line.trim())
+export function ReportCard({ entity: report }: { entity: ReportDocument }) {
+  const lines = report.body.markdown.split("\n").map((line) => line.trim())
   const sections = lines.filter((line) => line.startsWith("## ")).length
   const charts = lines.filter((line) => line.startsWith("::chart")).length
   const excerpt = excerptLine(lines)

@@ -824,7 +824,7 @@ async def test_exec_tools_hidden_without_exec_config(deps: TurnDeps) -> None:
     names = await tool_names(deps)
 
     assert names & EXEC_TOOLS == set()
-    assert {"list_networks", "save_report"} <= names
+    assert {"list_networks", "save_document"} <= names
 
 
 async def test_exec_tools_exposed_with_exec_config_and_project(deps: TurnDeps) -> None:

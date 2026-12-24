@@ -13,28 +13,44 @@ from limits.aio.storage import MemoryStorage
 
 from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.api.ratelimit import build_rate_limiter
+from pypsa_app.backend.api.routes.project_maps import router as maps_router
 from pypsa_app.backend.api.routes.project_networks import router as networks_router
+from pypsa_app.backend.models import Project, ProjectRole
 from pypsa_app.backend.services.map.catalog import (
     network_map_sources,
 )
 from pypsa_app.backend.services.map.values import (
     network_source_values,
 )
+from pypsa_app.backend.workdir.paths import project_dir
+from tests.backend.services.charts.inputs import write_project_grid
 from tests.backend.services.map.helpers import (
     _dispatch_network,
 )
+from tests.support.door import add_pypsa_eur_run
+from tests.support.maps import map_layer_json
 from tests.support.networks import (
     RecordedNetwork,
+    add_record_network,
+    dispatch_network,
     solved,
     write_record_network,
 )
 from tests.support.settings import settings_override
+from tests.support.users import (
+    add_member,
+    add_project,
+    add_user,
+    admin_user,
+    authenticate_as,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     import httpx
     from fastapi import APIRouter, FastAPI
+    from sqlalchemy.orm import Session
 
 
 # --- HTTP wiring: GET .../map/sources and GET .../map/values --------------
@@ -48,7 +64,7 @@ if TYPE_CHECKING:
 
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
-    return ((networks_router, "/projects"),)
+    return ((networks_router, "/projects"), (maps_router, "/projects"))
 
 
 @dataclass(frozen=True)
@@ -223,3 +239,139 @@ def test_a_rate_limited_map_values_read_is_429(
     ]
 
     assert codes[-1] == 429, codes
+
+
+def test_the_project_map_sources_and_render_routes_answer(
+    app: FastAPI, db: Session
+) -> None:
+    user = add_user(db)
+    project = add_project(db, user)
+    authenticate_as(app, user)
+    client = TestClient(app)
+
+    sources = client.get(f"/projects/{project.id}/map-sources")
+    layer = {**map_layer_json(), "source": {"kind": "file", "path": "gone.nc"}}
+    render = client.post(
+        f"/projects/{project.id}/map-layers/render", json={"layer": layer}
+    )
+
+    assert sources.status_code == 200, sources.text
+    assert sources.json()["networks"] == []
+    assert render.status_code == 200, render.text
+    assert render.json() == {"state": "missing", "path": "gone.nc"}
+
+
+# --- layer render and picker sources, through the project routes ----------
+
+
+def grid_layer(id_: str = "l1", **over: Any) -> dict[str, Any]:
+    return {**map_layer_json(id_=id_), **over}
+
+
+def _render(client: TestClient, project: Project, layer: dict[str, Any]) -> Any:
+    return client.post(
+        f"/projects/{project.id}/map-layers/render", json={"layer": layer}
+    )
+
+
+@pytest.fixture
+def client(app: FastAPI) -> TestClient:
+    return TestClient(app)
+
+
+@pytest.fixture
+def project(db: Session) -> Project:
+    return add_project(db, admin_user(db))
+
+
+def wind_layer(path: str = "data/wind.nc") -> dict[str, Any]:
+    return grid_layer(
+        source={"kind": "file", "path": path, "hash": None},
+        params={"form": "cells", "query": {"variable": "wind"}},
+    )
+
+
+@pytest.mark.parametrize("caller_role", ["owner", "viewer"])
+def test_render_a_ready_layer_returns_its_hash(
+    app: FastAPI,
+    client: TestClient,
+    db: Session,
+    project: Project,
+    caller_role: str,
+) -> None:
+    write_project_grid(project)
+    if caller_role == "viewer":
+        viewer = add_user(db)
+        add_member(db, project, viewer, ProjectRole.VIEWER)
+        authenticate_as(app, viewer)
+
+    res = _render(client, project, wind_layer())
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["state"] == "ready"
+    assert len(body["hash"]) == 64
+    assert body["chart"]["data"]["kind"] == "grid"
+
+
+@pytest.mark.parametrize(
+    ("layer", "path"),
+    [
+        (wind_layer("data/gone.nc"), "data/gone.nc"),
+        (
+            grid_layer(
+                type="capacity_map",
+                source={"kind": "network", "path": "networks/x.record", "hash": None},
+                params={},
+            ),
+            "networks/x.record",
+        ),
+    ],
+    ids=["file", "network"],
+)
+def test_render_a_missing_source_returns_missing_with_its_path(
+    client: TestClient, project: Project, layer: dict[str, Any], path: str
+) -> None:
+    res = _render(client, project, layer)
+
+    assert res.status_code == 200, res.text
+    assert res.json() == {"state": "missing", "path": path}
+
+
+def test_render_a_file_a_live_run_may_write_answers_409(app: FastAPI, door) -> None:
+    db, project, _fake = door
+    add_pypsa_eur_run(db, project)
+
+    res = _render(TestClient(app), project, wind_layer())
+
+    assert res.status_code == 409, res.text
+    assert res.json()["state"] == "live"
+
+
+def test_render_an_invalid_layer_is_422(client: TestClient, project: Project) -> None:
+    res = _render(client, project, grid_layer(type="nope"))
+
+    assert res.status_code == 422
+    assert "unknown layer type 'nope'" in res.text
+
+
+def test_sources_list_networks_and_workdir_files(
+    client: TestClient, project: Project
+) -> None:
+    write_project_grid(project, "data/wind.nc")
+    write_project_grid(project, "runs/out/solar.nc")
+    (project_dir(project) / "data" / "regions.json").write_text("{}")
+    (project_dir(project) / "data" / "notes.csv").write_text("a,b\n")
+    add_record_network(project, "networks/a.record", solved(dispatch_network()))
+
+    res = client.get(f"/projects/{project.id}/map-sources")
+
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert [n["path"] for n in body["networks"]] == ["networks/a.record"]
+    assert body["run_files"] == []
+    assert body["project_files"] == [
+        {"path": "data/regions.json", "name": "regions.json"},
+        {"path": "data/wind.nc", "name": "wind.nc"},
+        {"path": "runs/out/solar.nc", "name": "solar.nc"},
+    ]

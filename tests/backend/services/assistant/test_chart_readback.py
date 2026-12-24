@@ -18,8 +18,9 @@ from pypsa_app.backend.schemas.charts import StatisticsChart
 from pypsa_app.backend.schemas.directive import chart_directive, definition_payload
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant import chart_readback
-from pypsa_app.backend.services.reports import document
+from pypsa_app.backend.services.documents import reports
 from tests.support.agent_monitors import add_session
+from tests.support.documents import add_report
 from tests.support.networks import add_example_record
 from tests.support.users import add_project, add_user, editor_access
 
@@ -185,7 +186,7 @@ MARKDOWN = (
 
 
 def _report(turn: _Turn, markdown: str = MARKDOWN) -> Any:
-    return document.create_report(turn.db, turn.access, "Doc", markdown)
+    return add_report(turn.db, turn.project, "Doc", markdown)
 
 
 def test_a_report_chart_reads_back_with_its_exact_line(turn: _Turn) -> None:
@@ -201,7 +202,8 @@ def test_a_report_chart_reads_back_with_its_exact_line(turn: _Turn) -> None:
     assert result["line"] in MARKDOWN
     assert result["definition"]["query"] == {"metric": "curtailment"}
     assert result["frame"] == {"title": "Second", "caption": "Cap"}
-    assert result["updated_at"] == created.updated_at.isoformat()
+    assert result["version"] == created.version.number
+    assert "updated_at" not in result
     assert result["directive"] == chart_directive(
         _definition("curtailment"), {"title": "Second", "caption": "Cap"}
     )
@@ -210,7 +212,7 @@ def test_a_report_chart_reads_back_with_its_exact_line(turn: _Turn) -> None:
 def test_an_empty_report_slug_is_not_the_focused_report(turn: _Turn) -> None:
     created = _report(turn)
 
-    with pytest.raises(document.ReportNotFoundError):
+    with pytest.raises(reports.ReportNotFoundError):
         turn.read(
             ReportChartRef(surface="report", report="", chart=1), focused=created.id
         )

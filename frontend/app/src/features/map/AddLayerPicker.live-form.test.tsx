@@ -1,9 +1,10 @@
 /** A geometry file a run holds live when picked starts on the form its file draws once settled. */
+import { mapDoc } from "@/test/fixtures/documents"
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { act } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest"
-import type { MapLayerSpec, MapResponse, MapSources, MapSpec } from "@/lib/api/types"
+import type { MapLayerSpec, MapSources, MapSpec } from "@/lib/api/types"
 import {
   PROJECT,
   renderApp,
@@ -19,7 +20,11 @@ import { useMapUiStore } from "./ui"
 const SOURCES: MapSources = {
   networks: [{ name: "base", path: "networks/base.nc" }],
   run_files: [
-    { name: "cf.tif", path: "runs/cf.tif", run_id: "00000000-0000-0000-0000-000000000001" },
+    {
+      name: "cf.tif",
+      path: "runs/cf.tif",
+      run_id: "00000000-0000-0000-0000-000000000001",
+    },
   ],
   project_files: [
     { name: "regions.geojson", path: "geo/regions.geojson" },
@@ -32,18 +37,18 @@ const draft = () => useMapDocStore.getState().drafts.m1!.spec.layers!
 
 function setup(layers: MapLayerSpec[]) {
   const spec: MapSpec = { version: 1, layers }
-  const map: MapResponse = {
-    id: "m1",
-    name: "Plan",
-    project_id: "p1",
-    spec,
-    created_at: "2026-08-04T10:00:00",
-    updated_at: "2026-08-04T10:00:00",
-  }
-  http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1", effective_role: "editor" })
-  http.route("/api/v1/maps/m1", map)
-  http.route("/api/v1/maps/sources", SOURCES)
-  http.route("/api/v1/maps/layers/render", { state: "missing", path: "old.tif" })
+  const map = mapDoc({ name: "Plan", body: spec })
+  http.route("/api/v1/projects/p1", {
+    ...PROJECT,
+    id: "p1",
+    effective_role: "editor",
+  })
+  http.route("/api/v1/projects/p1/documents/m1", map)
+  http.route("/api/v1/projects/p1/map-sources", SOURCES)
+  http.route("/api/v1/projects/p1/map-layers/render", {
+    state: "missing",
+    path: "old.tif",
+  })
   seedMapTab()
   renderApp(
     <InMapTab>
@@ -73,14 +78,15 @@ it("starts a geometry layer on the form its file draws once the file has settled
     code: "live",
     path: "geo/regions.geojson",
   }
-  http.route("/api/v1/maps/layers/render", live, 409)
+  http.route("/api/v1/projects/p1/map-layers/render", live, 409)
   await openAdd()
   await userEvent.click(await screen.findByText("regions.geojson"))
   await waitFor(() => expect(draft()).toHaveLength(1))
-  const renders = () => http.requests.filter((r) => r.path === "/api/v1/maps/layers/render").length
+  const renders = () =>
+    http.requests.filter((r) => r.path === "/api/v1/projects/p1/map-layers/render").length
   await waitFor(() => expect(renders()).toBeGreaterThanOrEqual(3))
   // Only the points form draws Point features.
-  http.route("/api/v1/maps/layers/render", (request) => {
+  http.route("/api/v1/projects/p1/map-layers/render", (request) => {
     const { layer } = request.body as { layer: MapLayerSpec }
     if ((layer.params as { form: string }).form !== "points")
       throw new Error("the choropleth form cannot draw Point features")
@@ -94,15 +100,24 @@ it("starts a geometry layer on the form its file draws once the file has settled
 
 it("re-probes when the default form's query settles while a later probe is pending", async () => {
   setup([])
-  const live = { detail: "live", state: "live", code: "live", path: "geo/regions.geojson" }
+  const live = {
+    detail: "live",
+    state: "live",
+    code: "live",
+    path: "geo/regions.geojson",
+  }
   let releasePoints!: () => void
   const pointsGate = new Promise<void>((r) => (releasePoints = r))
   let choropleths = 0
   let settled = false
   http.route(
-    "/api/v1/maps/layers/render",
+    "/api/v1/projects/p1/map-layers/render",
     async (request: { body: unknown }) => {
-      const form = ((request.body as { layer: MapLayerSpec }).layer.params as { form: string }).form
+      const form = (
+        (request.body as { layer: MapLayerSpec }).layer.params as {
+          form: string
+        }
+      ).form
       if (form === "choropleth") {
         choropleths += 1
         // The first answer is the probe's; the layer's own poll then settles on a plain failure.
@@ -126,8 +141,12 @@ it("re-probes when the default form's query settles while a later probe is pendi
   })
   await waitFor(() => expect(settled).toBe(true))
   // Now the file is settled: only points draws.
-  http.route("/api/v1/maps/layers/render", (request: { body: unknown }) => {
-    const form = ((request.body as { layer: MapLayerSpec }).layer.params as { form: string }).form
+  http.route("/api/v1/projects/p1/map-layers/render", (request: { body: unknown }) => {
+    const form = (
+      (request.body as { layer: MapLayerSpec }).layer.params as {
+        form: string
+      }
+    ).form
     if (form !== "points") throw new Error("the choropleth form cannot draw Point features")
     return { state: "missing", path: "geo/regions.geojson" }
   })

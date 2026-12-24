@@ -22,7 +22,7 @@ from pypsa_app.backend.schemas.directive import (
     parse_chart_directives,
 )
 from pypsa_app.backend.services import boards
-from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant import document_actions
 
 if TYPE_CHECKING:
     import uuid
@@ -93,8 +93,8 @@ def _read_board(db: Session, access: Access, ref: BoardChartRef) -> dict[str, An
 def _read_report(
     db: Session, access: Access, focused: uuid.UUID | None, ref: ReportChartRef
 ) -> dict[str, Any]:
-    report = turn_actions.target_report(db, access, ref.report, focused)
-    markdown = report.markdown
+    report = document_actions.target_report(db, access, ref.report, focused)
+    markdown = report.body.markdown
     charts = parse_chart_directives(markdown)
     if ref.chart > len(charts):
         noun = "chart" if len(charts) == 1 else "charts"
@@ -111,7 +111,7 @@ def _read_report(
         "report": report.slug,
         "chart": ref.chart,
         "line": line,
-        "updated_at": report.updated_at.isoformat(),
+        "version": report.version.number,
     }
 
 

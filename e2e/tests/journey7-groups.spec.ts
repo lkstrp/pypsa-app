@@ -2,6 +2,8 @@
 import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 
+import { createDocument } from "../helpers/api"
+
 // Wide enough for two groups.
 test.use({ viewport: { width: 1600, height: 900 } })
 
@@ -27,11 +29,9 @@ test("mod+backslash opens Project on the left, closing it leaves one group", asy
   expect(project.status(), await project.text()).toBe(201)
   const { id: projectId } = (await project.json()) as { id: string }
 
-  const report = await request.post("/api/v1/reports/", {
-    data: { name: `e2e-report-${suffix}`, project_id: projectId, markdown: `Groups ${suffix}.` },
+  const reportId = await createDocument(request, projectId, "report", `e2e-report-${suffix}`, {
+    markdown: `Groups ${suffix}.`,
   })
-  expect(report.status(), await report.text()).toBe(201)
-  const { id: reportId } = (await report.json()) as { id: string }
 
   await page.goto(`/projects/${projectId}/reports/${reportId}`)
   await expect(page.locator('[data-pill^="report:"]')).toBeVisible()
@@ -85,17 +85,21 @@ test("edge drops open up to three groups, a narrow window folds to two, an old l
 
   const ids: string[] = []
   for (const n of ["a", "b", "c", "d"]) {
-    const report = await request.post("/api/v1/reports/", {
-      data: { name: `e2e-${n}-${suffix}`, project_id: projectId, markdown: `Report ${n}.` },
-    })
-    expect(report.status(), await report.text()).toBe(201)
-    ids.push(((await report.json()) as { id: string }).id)
+    ids.push(
+      await createDocument(request, projectId, "report", `e2e-${n}-${suffix}`, {
+        markdown: `Report ${n}.`,
+      }),
+    )
   }
   const [a, b, c, d] = ids
 
   // One group with four tabs, each right-edge drop moves the last tab out.
   await page.goto(`/projects/${projectId}#v2/report.${a}~report.${b}~report.${c}~report.${d}`)
   await expect(page.locator("[data-group-id]")).toHaveCount(1)
+  // A name that loads after a pill is measured shifts the pills under the drag.
+  for (const n of ["a", "b", "c", "d"]) {
+    await expect(page.getByRole("tab", { name: `e2e-${n}-${suffix}` })).toBeVisible()
+  }
 
   await dragPillToRightEdge(page, `report:${d}`)
   await expect(page.locator('[data-workspace-edge="right"]')).toBeVisible()

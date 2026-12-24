@@ -120,7 +120,7 @@ async def test_knowledge_tools_hidden_without_a_knowledge_handle(
     names = await tool_names(deps)
 
     assert names & KNOWLEDGE_TOOLS == set()
-    assert {"read_report", "save_report"} <= names
+    assert {"read_document", "save_document"} <= names
 
 
 @pytest.mark.parametrize("name", sorted(KNOWLEDGE_TOOLS))

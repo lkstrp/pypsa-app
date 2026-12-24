@@ -11,7 +11,9 @@ describe("collectEnvironment", () => {
         m1: {
           name: "m",
           spec: { version: 1, layers: [] },
-          token: "t",
+          token: 1,
+          nameDirty: false,
+          projectId: "p1",
           dirty: false,
           saving: false,
         },

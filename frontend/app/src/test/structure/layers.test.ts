@@ -144,6 +144,8 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/networks/map/NetworkPreview.tsx",
   "features/charts/ChartView.tsx",
   "features/map/MapStage.tsx",
+  "features/documents/DocumentHistory.tsx", // history is a side section; its load failure reads inline
+  "features/map/history.tsx", // same: a failed history shows inline beside the map
   "features/boards/BoardView.tsx",
   "features/map/MapTab.tsx",
   "features/map/LayersView.tsx", // a map that fails to load shows its error in the layer list

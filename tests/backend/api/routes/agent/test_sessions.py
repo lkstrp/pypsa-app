@@ -22,6 +22,8 @@ from pypsa_app.backend.models import (
     AgentModel,
     AgentSession,
     BoardEntry,
+    Document,
+    DocumentVersion,
     EntryOrigin,
     LedgerEntry,
     LedgerKind,
@@ -31,7 +33,6 @@ from pypsa_app.backend.models import (
     Project,
     ProjectMember,
     ProjectRole,
-    Report,
     Study,
     User,
 )
@@ -47,8 +48,9 @@ from pypsa_app.backend.services.assistant.session_view import message_frame
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.assistant.turn_input import build_turn_input
 from pypsa_app.backend.services.assistant.versions import BLANK_TOPIC_PROMPT, last_reply
+from pypsa_app.backend.services.documents import reports as document_reports
+from pypsa_app.backend.services.documents import service as document_service
 from pypsa_app.backend.services.metering import record_usage
-from pypsa_app.backend.services.reports.document import create_report, edit_report
 from pypsa_app.backend.services.study.asks import open_batch
 from pypsa_app.backend.workdir.paths import (
     session_dir,
@@ -62,6 +64,7 @@ from tests.backend.api.routes.agent.helpers import (
 )
 from tests.support.agent import instructions_text, networks_payload
 from tests.support.agent_llm import seed_agent_models
+from tests.support.documents import add_report
 from tests.support.graph_docs import store_study_document
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import settings_override
@@ -109,12 +112,14 @@ def test_concurrent_edits_on_different_snippets_both_persist(
 
     user = add_user(engine_db)
     project = _add_project(engine_db, user)
-    report = create_report(engine_db, editor_access(project, user), "R", "one two")
+    report = add_report(engine_db, project, "R", "one two")
 
     def work(old: str, new: str) -> None:
         with new_session() as db2:
-            row = db2.get(Report, report.id)
-            edit_report(db2, editor_access(row.project, user), row, old, new)
+            row = db2.get(Project, project.id)
+            document_reports.edit_text(
+                db2, editor_access(row, user), report.id, old, new
+            )
 
     with ThreadPoolExecutor(2) as pool:
         futures = [pool.submit(work, "one", "1"), pool.submit(work, "two", "2")]
@@ -122,7 +127,8 @@ def test_concurrent_edits_on_different_snippets_both_persist(
             f.result()
 
     engine_db.expire_all()
-    assert engine_db.get(Report, report.id).markdown == "1 2"
+    read = document_service.read(engine_db, editor_access(project, user), report.id)
+    assert read.body.markdown == "1 2"
 
 
 def test_session_create_pins_a_node_to_a_catalogue_model(
@@ -324,7 +330,7 @@ def test_get_session_returns_own_session(
     assert body["study"] is False
     assert not {"agent_options", "active_agent", "report_id"} & set(body)
     assert db.scalar(select(func.count()).select_from(Study)) == 0
-    assert db.scalar(select(func.count()).select_from(Report)) == 0
+    assert db.scalar(select(func.count()).select_from(Document)) == 0
     document = db.get(AgentSession, uuid.UUID(session_id)).graph_state
     assert list(document["branches"]) == ["main"]
     assert {key: step["node_id"] for key, step in document["steps"].items()} == {
@@ -890,13 +896,6 @@ def _turn_for(db: Session, message_id: uuid.UUID):
     return build_turn_input(db, message, networks_payload(db, message.session.project))
 
 
-def _add_report(db: Session, project: Project, name: str, slug: str) -> Report:
-    report = Report(project_id=project.id, name=name, slug=slug, markdown="")
-    db.add(report)
-    db.commit()
-    return report
-
-
 def _pane(*tabs: dict, active: int = 0) -> dict:
     return {"type": "pane", "tabs": list(tabs), "active": active}
 
@@ -931,7 +930,7 @@ async def test_the_turn_renders_the_stage_with_positions_and_every_kind(
     agent_client, db: Session
 ) -> None:
     project = _add_project(db, _caller(db))
-    focused = _add_report(db, project, "Scenario notes", "scenario-notes")
+    focused = add_report(db, project, "Scenario notes")
     session_id = _create_session(agent_client, str(project.id))
     message_id = _post_with_context(
         agent_client,
@@ -974,7 +973,7 @@ async def test_a_report_of_another_project_is_dropped(
 ) -> None:
     caller = _caller(db)
     project = _add_project(db, caller)
-    foreign = _add_report(db, _add_project(db, caller), "Elsewhere", "elsewhere")
+    foreign = add_report(db, _add_project(db, caller), "Elsewhere")
     session_id = _create_session(agent_client, str(project.id))
     message_id = _post_with_context(
         agent_client,
@@ -1009,9 +1008,8 @@ def _tab(i: int) -> dict:
             _pane(*[_tab(i) for i in range(26)]),
             _pane(*[_tab(i) for i in range(26, 51)]),
         ),
-        _pane({"kind": "report", "id": "not-a-uuid"}),
     ],
-    ids=["four groups", "fifty-one tabs", "report id not a uuid"],
+    ids=["four groups", "fifty-one tabs"],
 )
 def test_an_invalid_stage_is_rejected(
     agent_client, db: Session, stage: dict, project, session_id
@@ -1667,41 +1665,48 @@ def test_fork_refusals(agent_client, db: Session, other_user_client) -> None:
     assert _fork(other_user_client, sid, done.id).status_code == 404
 
 
-def test_fork_relinks_board_entries_to_the_copied_messages(
+def test_fork_copies_documents_and_keeps_the_original_message(
     agent_client, db: Session, project, session_id
 ) -> None:
     first = _seed_reply(db, session_id, "user", "one", seconds=0)
     reply = _seed_reply(db, session_id, "assistant", "a", prompt_id=first.id, seconds=1)
-    second = _seed_reply(db, session_id, "user", "two", seconds=2)
-    later = _seed_reply(
-        db, session_id, "assistant", "b", prompt_id=second.id, seconds=3
-    )
-    for position, message in enumerate((reply, later)):
-        db.add(
-            BoardEntry(
-                project_id=project.id,
-                scope_kind="results",
-                scope_id="n",
-                position=position,
-                origin=EntryOrigin.ADDED,
-                message_id=message.id,
-            )
+    chart = Document(project_id=project.id, kind="chart", name="c")
+    db.add(chart)
+    db.flush()
+    db.add(
+        DocumentVersion(
+            document_id=chart.id,
+            number=1,
+            body={"definition": {}},
+            by_assistant=True,
+            message_id=reply.id,
         )
+    )
+    db.add(
+        BoardEntry(
+            project_id=project.id,
+            scope_kind="results",
+            scope_id="n",
+            position=0,
+            origin=EntryOrigin.ADDED,
+            document_id=chart.id,
+        )
+    )
     db.commit()
 
     r = _fork(agent_client, session_id, reply.id)
 
     assert r.status_code == 201
-    body = r.json()
-    kept_reply = _forked_rows(db, body)[1]
-    entries = db.scalars(
-        select(BoardEntry)
-        .where(BoardEntry.project_id == uuid.UUID(body["project"]["id"]))
-        .order_by(BoardEntry.position)
-    ).all()
-    assert [e.message_id for e in entries] == [kept_reply.id, None]
+    branch_id = uuid.UUID(r.json()["project"]["id"])
+    (copy,) = db.scalars(select(Document).where(Document.project_id == branch_id))
+    assert copy.id != chart.id
+    (version,) = db.scalars(
+        select(DocumentVersion).where(DocumentVersion.document_id == copy.id)
+    )
+    assert version.message_id == reply.id
+    (entry,) = db.scalars(select(BoardEntry).where(BoardEntry.project_id == branch_id))
+    assert entry.document_id == copy.id
     # A chart added in the branch is absent from the parent.
-    branch_id = uuid.UUID(body["project"]["id"])
     db.add(
         BoardEntry(
             project_id=branch_id,
@@ -1712,7 +1717,7 @@ def test_fork_relinks_board_entries_to_the_copied_messages(
         )
     )
     db.commit()
-    assert _board_counts(db, project.id, branch_id) == (2, 3)
+    assert _board_counts(db, project.id, branch_id) == (1, 2)
 
 
 def _session_with_side_row(

@@ -11,6 +11,7 @@ import {
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
+import { reportDoc } from "@/test/fixtures/documents"
 import { ChatProjectContext } from "./chat-project"
 import { Response } from "./Response"
 
@@ -48,7 +49,8 @@ function mount(markdown: string, role: "editor" | "viewer" = "editor", withProje
   return http
 }
 
-const appends = (http: FetchStub) => http.requests.filter((r) => r.path.endsWith("/append"))
+const REPORT_PATH = `/api/v1/projects/${PROJECT.id}/documents/${REPORT_ID}` as const
+const saves = (http: FetchStub) => http.requests.filter((r) => r.method === "PUT")
 
 const TABLE = "| Carrier | GW |\n| --- | --- |\n| solar | 12 |\n| wind | **112** |\n"
 
@@ -95,39 +97,30 @@ describe("Copy table", () => {
 
 describe("Add to report", () => {
   async function addToAlpha(http: FetchStub) {
-    http.route(`/api/v1/reports/${REPORT_ID}/append` as const, {
-      report: {
-        id: REPORT_ID,
-        name: "Alpha",
-        slug: "alpha",
-        markdown: "",
-        created_at: "2026-08-01T10:00:00Z",
-        updated_at: "2026-08-01T10:00:00Z",
-        project_id: PROJECT.id,
-        effective_role: "owner",
-      },
-      appended: true,
-    })
+    http.route(
+      REPORT_PATH,
+      reportDoc({ id: REPORT_ID, name: "Alpha", slug: "alpha", project_id: PROJECT.id }),
+    )
     const user = userEvent.setup()
     await user.click(await screen.findByRole("button", { name: "Add to report" }))
     await user.click(await screen.findByRole("menuitem", { name: "Alpha" }))
-    await waitFor(() => expect(appends(http)).toHaveLength(1))
-    return appends(http)[0]
+    await waitFor(() => expect(saves(http)).toHaveLength(1))
+    return saves(http)[0]
   }
 
   it("posts the table's markdown with bold text and a reference intact", async () => {
     const http = mount(
       'Intro\n\n| Name | GW |\n| --- | ---: |\n| :network{id="base.nc"} | **112** |\n',
     )
-    expect((await addToAlpha(http)).body).toEqual({
-      markdown: '| Name | GW |\n| --- | ---: |\n| :network{id="base.nc"} | **112** |',
+    expect((await addToAlpha(http)).body).toMatchObject({
+      body: { markdown: '| Name | GW |\n| --- | ---: |\n| :network{id="base.nc"} | **112** |' },
     })
   })
 
   it("posts a quoted table without the quote marks", async () => {
     const http = mount("> | A | B |\n> | --- | --- |\n> | 1 | 2 |\n")
-    expect((await addToAlpha(http)).body).toEqual({
-      markdown: "| A | B |\n| --- | --- |\n| 1 | 2 |",
+    expect((await addToAlpha(http)).body).toMatchObject({
+      body: { markdown: "| A | B |\n| --- | --- |\n| 1 | 2 |" },
     })
   })
 

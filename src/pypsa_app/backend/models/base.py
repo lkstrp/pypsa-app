@@ -14,21 +14,9 @@ class Base(DeclarativeBase):
 def utcnow() -> datetime:
     """Naive UTC, matching the TIMESTAMP WITHOUT TIME ZONE columns.
 
-    Stamped in Python because a report's updated_at is its optimistic-concurrency token
-    and SQLite's CURRENT_TIMESTAMP has second resolution.
+    Stamped in Python because SQLite's CURRENT_TIMESTAMP has second resolution.
     """
     return datetime.now(UTC).replace(tzinfo=None)
-
-
-def stamp_matches(stored: datetime, token: datetime) -> bool:
-    """Whether a client-echoed ``updated_at`` matches the stored naive-UTC one.
-
-    A zoned echo is converted first, else it would never match and every save
-    would 409.
-    """
-    if token.tzinfo is not None:
-        token = token.astimezone(UTC).replace(tzinfo=None)
-    return token == stored
 
 
 def str_enum(enum_cls: type[enum.Enum]) -> Enum:

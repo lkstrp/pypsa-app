@@ -512,7 +512,7 @@ async def test_the_runs_tools_show_without_exec_config(deps: TurnDeps) -> None:
 
     assert "get_run_status" in names
     assert names & EXEC_TOOLS == set()
-    assert {"list_networks", "save_report"} <= names
+    assert {"list_networks", "save_document"} <= names
 
 
 async def test_cancel_run_returns_the_body_and_never_halts(

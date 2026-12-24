@@ -19,7 +19,6 @@ from pypsa_app.backend.models import (
     AgentMessage,
     AgentRun,
     AgentSession,
-    BoardEntry,
     MessageStatus,
     ProjectRole,
     Study,
@@ -161,7 +160,6 @@ def fork_session(
                 )
             )
             db.flush()
-        _link_board_entries(db, session, id_map)
         _copy_runs(db, session, new_ids, new_session_id, id_map)
         _copy_studies(db, session, project, new_session_id, id_map)
         db.flush()
@@ -185,25 +183,6 @@ def fork_session(
             shutil.rmtree(dest, ignore_errors=True)
         raise
     return ForkResult(session=branch, project=holder[0], message_id=reply_id)
-
-
-def _link_board_entries(db: Session, session: AgentSession, id_map: IdMap) -> None:
-    """Point the copied board entries at the copied messages, once those exist."""
-    old_entries = db.scalars(
-        select(BoardEntry).where(
-            BoardEntry.project_id == session.project_id,
-            BoardEntry.message_id.is_not(None),
-        )
-    )
-    for old in old_entries:
-        if old.message_id is None:
-            continue
-        new_message = id_map.get(old.message_id)
-        if not new_message:
-            continue
-        copy = db.get(BoardEntry, uuid.UUID(str(id_map.get(old.id))))
-        if copy is not None:
-            copy.message_id = uuid.UUID(new_message)
 
 
 def _copy_runs(

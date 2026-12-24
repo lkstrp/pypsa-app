@@ -42,7 +42,7 @@ function validPart(part: unknown): boolean {
       return part.text === undefined || isStr(part.text)
     case "tool-call":
     case "run-ref":
-    case "report-ref":
+    case "document-ref":
       return isStr(part.name)
     case "change-card":
       return Array.isArray(part.files) && optStr(part.from_tree) && optStr(part.to_tree)

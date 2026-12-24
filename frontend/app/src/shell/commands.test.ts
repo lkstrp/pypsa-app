@@ -4,6 +4,7 @@
  * declaration order — are stated only in a comment, and getting either wrong
  * shows the user an action the server will refuse.
  */
+import { reportDoc } from "@/test/fixtures/documents"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { stubFetch, testQueryClient, type FetchStub } from "@/test/query-harness"
 import { useDialogStore } from "@/lib/stores/dialogs"
@@ -204,13 +205,16 @@ describe("create.report", () => {
 
   it("names the active project in the create, then opens the report as a tab", async () => {
     useLayoutStore.getState().setActiveProject("p1")
-    fetchStub.reply({ id: "r1", updated_at: "t1", project_id: "p1" })
+    fetchStub.reply(reportDoc({ id: "r1", project_id: "p1" }))
 
     const routes = run({ inWorkspace: true })
 
     await vi.waitFor(() => expect(stageKeys()).toEqual(["report:r1"]))
     expect(fetchStub.requests.map((r) => r.method)).toEqual(["POST"])
-    expect(fetchStub.last()?.body).toMatchObject({ project_id: "p1" })
+    expect(fetchStub.last()).toMatchObject({
+      path: "/api/v1/projects/p1/documents",
+      body: { kind: "report", name: "New report" },
+    })
     expect(routes).toEqual([])
   })
 
@@ -593,7 +597,11 @@ describe("sessionCommands", () => {
 
 describe("tabCommands", () => {
   const REPORT = { kind: "report", reportId: "r1", projectId: "p1" } as const
-  const NETWORK = { kind: "network", path: "n1.record", projectId: "p1" } as const
+  const NETWORK = {
+    kind: "network",
+    path: "n1.record",
+    projectId: "p1",
+  } as const
   const RUN = { kind: "run", runId: "j1", projectId: "p1" } as const
   const tabCtx = (over: Partial<TabActionCtx> = {}): TabActionCtx => ({
     projectId: "p1",
@@ -629,7 +637,11 @@ describe("tabCommands", () => {
     seedTabs([REPORT])
     const startRename = vi.fn()
     tabCommands(REPORT, tabCtx({ startRename }))[0].run(FULL)
-    expect(startRename).toHaveBeenCalledWith({ kind: "report", key: "r1", where: "tab" })
+    expect(startRename).toHaveBeenCalledWith({
+      kind: "report",
+      key: "r1",
+      where: "tab",
+    })
   })
 
   it("omits Delete while the row is not loaded", () => {

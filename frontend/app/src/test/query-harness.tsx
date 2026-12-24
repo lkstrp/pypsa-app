@@ -427,6 +427,8 @@ export function routeProject(
   stub.route(base, project, 200)
   stub.route(`${base}/networks`, { data: opts.networks ?? [] }, 200)
   stub.route(`${base}/contents`, opts.contents ?? EMPTY_CONTENTS, 200)
+  // The map kind's explorer entry lists maps; an empty list unless a test routes its own.
+  if (!stub.hasRoute(`${base}/documents`)) stub.route(`${base}/documents`, [], 200)
 }
 
 /**
@@ -493,8 +495,6 @@ function appRig({ route = "/", stub, client, auth }: RenderAppOptions): AppRig {
   if (auth || !(rigStub.hasRoute("/api/v1/version/") && rigStub.hasRoute("/api/v1/auth/me"))) {
     routeAuth(rigStub, auth)
   }
-  // The map kind's explorer entry lists maps; an empty list unless a test routes its own.
-  if (!rigStub.hasRoute("/api/v1/maps/")) rigStub.route("/api/v1/maps/", () => [])
   return {
     client: rigClient,
     stub: rigStub,

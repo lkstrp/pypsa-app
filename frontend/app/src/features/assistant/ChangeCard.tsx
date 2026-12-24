@@ -66,14 +66,16 @@ function RunRow({ id, name, outcome }: { id: string; name: string; outcome: stri
   )
 }
 
-function ReportRow({
+function DocumentRow({
   id,
+  kind,
   title,
   deleted,
   kept,
   projectId,
 }: {
   id: string
+  kind: ChangeCardPart["documents"][number]["kind"]
   title: string
   deleted: boolean
   /** Saved after the turn, so the undo left it as it is. */
@@ -82,7 +84,7 @@ function ReportRow({
 }) {
   return (
     <div className={ROW}>
-      {deleted || !projectId ? (
+      {deleted || !projectId || kind !== "report" ? (
         <span className="min-w-0 grow truncate">{title}</span>
       ) : (
         <span className="flex min-w-0 grow">
@@ -110,7 +112,7 @@ function ReportRow({
 }
 
 /**
- * The turn's summary of what it changed: surfaces opened, runs, reports, workflow files and
+ * The turn's summary of what it changed: surfaces opened, runs, documents, workflow files and
  * the study steps. Undo is offered by the caller, only on the last settled reply.
  */
 export function ChangeCard({
@@ -134,7 +136,7 @@ export function ChangeCard({
     part.opened.length === 0 &&
     part.switched === 0 &&
     part.runs.length === 0 &&
-    part.reports.length === 0 &&
+    part.documents.length === 0 &&
     part.study_steps.length === 0
   if (empty) return null
 
@@ -198,15 +200,14 @@ export function ChangeCard({
             }
           />
         ))}
-        {part.reports.map((r) => (
-          <ReportRow
-            key={r.report_id}
-            id={r.report_id}
-            title={r.title}
-            deleted={
-              !!undone && r.action === "created" && !undone.kept_reports.includes(r.report_id)
-            }
-            kept={!!undone?.kept_reports.includes(r.report_id)}
+        {part.documents.map((d) => (
+          <DocumentRow
+            key={d.document_id}
+            id={d.document_id}
+            kind={d.kind}
+            title={d.title}
+            deleted={!!undone?.deleted_documents.includes(d.document_id)}
+            kept={!!undone?.kept_documents.includes(d.document_id)}
             projectId={projectId}
           />
         ))}

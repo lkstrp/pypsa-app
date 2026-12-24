@@ -1,7 +1,10 @@
 import { act, fireEvent, screen, within } from "@testing-library/react"
+import { mapDoc, reportDoc } from "@/test/fixtures/documents"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
+import { queryClient } from "@/lib/api/query-client"
+import { projectKeys } from "@/lib/api/queries"
+import { EMPTY_CONTENTS, PROJECT, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useShellStore } from "@/shell/store"
 import { activeSlice, useLayoutStore } from "@/workspace/layout/store"
 import { beginPicking } from "@/workspace/stage/picking"
@@ -99,17 +102,12 @@ const renderStage = () => renderApp(<Stage empty={null} />, { stub: http })
 beforeEach(() => {
   http = stubFetch()
   for (const id of ["r1", "r2", "r3", "r4", "r5", "r6"])
-    http.route(`/api/v1/reports/${id}`, () => ({
-      id,
-      name: `Report ${id}`,
-      project_id: "A",
-    }))
-  http.route("/api/v1/maps/m1", () => ({
-    id: "m1",
-    name: "Plan",
-    project_id: "A",
-    spec: { version: 1, layers: [] },
-  }))
+    http.route(`/api/v1/projects/A/documents/${id}`, () =>
+      reportDoc({ id, name: `Report ${id}`, project_id: "A" }),
+    )
+  http.route("/api/v1/projects/A", { ...PROJECT, id: "A" })
+  http.route("/api/v1/projects/A/documents/m1", () => mapDoc({ name: "Plan", project_id: "A" }))
+  queryClient.clear()
   metrics.value = null
   groups.props.length = 0
   useShellStore.setState(useShellStore.getInitialState())
@@ -147,15 +145,21 @@ describe("pills", () => {
     const pill = (await screen.findAllByRole("tab"))[1]
     fireEvent.contextMenu(pill)
     await user.click(await screen.findByRole("menuitem", { name: "Pin" }))
-    expect(present().groups[0]).toMatchObject({ tabs: [{}, { pinned: true }, {}] })
+    expect(present().groups[0]).toMatchObject({
+      tabs: [{}, { pinned: true }, {}],
+    })
 
     fireEvent.contextMenu(screen.getAllByRole("tab")[1])
     await user.click(await screen.findByRole("menuitem", { name: "Unpin" }))
-    expect(present().groups[0]).toMatchObject({ tabs: [{}, { pinned: false }, {}] })
+    expect(present().groups[0]).toMatchObject({
+      tabs: [{}, { pinned: false }, {}],
+    })
 
     fireEvent.contextMenu(screen.getAllByRole("tab")[1])
     await user.click(await screen.findByRole("menuitem", { name: "Close others" }))
-    expect(present().groups[0]).toMatchObject({ tabs: [{ ref: report("r2") }] })
+    expect(present().groups[0]).toMatchObject({
+      tabs: [{ ref: report("r2") }],
+    })
   })
 })
 
@@ -346,7 +350,9 @@ describe("more menu", () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole("button", { name: "More" }))
     await user.click(await screen.findByRole("menuitem", { name: "Close others" }))
-    expect(present().groups[0]).toMatchObject({ tabs: [{ ref: report("r2") }] })
+    expect(present().groups[0]).toMatchObject({
+      tabs: [{ ref: report("r2") }],
+    })
   })
 })
 
@@ -556,10 +562,18 @@ describe("library entry drops", () => {
     expect(document.querySelector("[data-workspace-edge=right]")!.className).toMatch(
       /\btop-10\.5\b/,
     )
-    act(() => config.onDrop?.({ source, location: { current: { dropTargets: [] } } } as never))
+    act(() =>
+      config.onDrop?.({
+        source,
+        location: { current: { dropTargets: [] } },
+      } as never),
+    )
     act(() =>
       monitors.configs.forEach((c) =>
-        c.onDrop?.({ source, location: { current: { dropTargets: [] } } } as never),
+        c.onDrop?.({
+          source,
+          location: { current: { dropTargets: [] } },
+        } as never),
       ),
     )
     expect(document.querySelector("[data-workspace-edge]")).toBeNull()
@@ -603,7 +617,7 @@ describe("library entry drops", () => {
 
 describe("pane states", () => {
   it("a deleted report shows the missing state and Close tab closes the tab", async () => {
-    http.route("/api/v1/reports/r1", { detail: "Report not found" }, 404)
+    http.route("/api/v1/projects/A/documents/r1", { detail: "Report not found" }, 404)
     stage([group("g1", [tab(report("r1")), tab(report("r2"))])])
     renderStage()
     expect(await screen.findByText("This report no longer exists")).toBeInTheDocument()
@@ -612,14 +626,16 @@ describe("pane states", () => {
   })
 
   it("a server error shows the error state, Details expands and Retry recovers", async () => {
-    http.route("/api/v1/reports/r1", { detail: "Database exploded" }, 500)
+    http.route("/api/v1/projects/A/documents/r1", { detail: "Database exploded" }, 500)
     stage([group("g1", [tab(report("r1"))])])
     renderStage()
     expect(await screen.findByText("Could not load this report")).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole("button", { name: /Details/ }))
     expect(await screen.findByText("Database exploded")).toBeVisible()
-    http.route("/api/v1/reports/r1", () => ({ id: "r1", name: "Report r1", project_id: "A" }))
+    http.route("/api/v1/projects/A/documents/r1", () =>
+      reportDoc({ id: "r1", name: "Report r1", project_id: "A" }),
+    )
     await user.click(screen.getByRole("button", { name: "Retry" }))
     expect(await screen.findByText("report pane")).toBeInTheDocument()
   })
@@ -735,6 +751,19 @@ describe("an assistant layout", () => {
   })
 
   it("is in place after a turn, with no New layout ready prompt", async () => {
+    queryClient.setQueryData(projectKeys.contents("A"), {
+      ...EMPTY_CONTENTS,
+      reports: [
+        {
+          id: "r2",
+          slug: "r2",
+          name: "R2",
+          network_paths: [],
+          created_at: "",
+          updated_at: "",
+        },
+      ],
+    })
     renderStage()
     await screen.findAllByRole("tab")
     act(() =>

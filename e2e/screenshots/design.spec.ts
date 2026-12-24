@@ -14,6 +14,8 @@ import { randomUUID } from "node:crypto"
 import { expect, test, type Page, type Route } from "@playwright/test"
 
 import {
+  createDocument,
+  documentPath,
   fillFixtureWorkflow,
   E2E_USER,
   ensureUser,
@@ -288,40 +290,26 @@ test("capture design reference screenshots", async ({ page, request }) => {
     },
   })
   expect(upload.status(), await upload.text()).toBe(201)
-  const map = await request.post("/api/v1/maps/", {
-    data: {
-      project_id: projectId,
-      name: `Design map ${suffix}`,
-      spec: {
-        version: 1,
-        layers: [
-          {
-            id: "regions",
-            type: "geometry",
-            name: "Regional demand",
-            source: { kind: "file", path: REGIONS_PATH },
-            params: { form: "choropleth", query: { value: "demand", unit: "MW" } },
-          },
-        ],
+  const mapId = await createDocument(request, projectId, "map", `Design map ${suffix}`, {
+    version: 1,
+    layers: [
+      {
+        id: "regions",
+        type: "geometry",
+        name: "Regional demand",
+        source: { kind: "file", path: REGIONS_PATH },
+        params: { form: "choropleth", query: { value: "demand", unit: "MW" } },
       },
-    },
+    ],
   })
-  expect(map.status(), await map.text()).toBeLessThan(300)
-  const { id: mapId } = (await map.json()) as { id: string }
 
   // `installed_capacity` needs no optimization results, so the fixture's unsolved network draws.
   const directive =
     `::chart{source="statistics" form="bar" networks='${JSON.stringify([network.path])}' ` +
     `query='${JSON.stringify({ metric: "installed_capacity" })}'}`
-  const report = await request.post("/api/v1/reports/", {
-    data: {
-      name: `Design report ${suffix}`,
-      project_id: projectId,
-      markdown: `Installed capacity of the fixture network.\n\n${REPORT_BODY}\n\n${directive}`,
-    },
+  const reportId = await createDocument(request, projectId, "report", `Design report ${suffix}`, {
+    markdown: `Installed capacity of the fixture network.\n\n${REPORT_BODY}\n\n${directive}`,
   })
-  expect(report.status(), await report.text()).toBe(201)
-  const { id: reportId } = (await report.json()) as { id: string }
 
   // Four more reports with long names, so the tab strip overflows.
   const extraNames = [
@@ -331,10 +319,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
     "Storage dispatch under the CO2 cap",
   ].map((name) => `${name} ${suffix}`)
   for (const name of extraNames) {
-    const extra = await request.post("/api/v1/reports/", {
-      data: { name, project_id: projectId, markdown: "Placeholder." },
-    })
-    expect(extra.status(), await extra.text()).toBe(201)
+    await createDocument(request, projectId, "report", name, { markdown: "Placeholder." })
   }
 
   // Held until Home is captured, since the reply's layout replaces the empty stage.
@@ -621,7 +606,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
   const gone = randomUUID()
   const link = new URL(stageUrl)
   link.hash = `#v2/${runTok}.${gone},${reportTok}.${reportId}`
-  const reportRead = new RegExp(`/api/v1/reports/${reportId}/?(\\?.*)?$`)
+  const reportRead = new RegExp(`${documentPath(projectId, reportId)}/?(\\?.*)?$`)
   await page.route(reportRead, (route) =>
     route.fulfill({ status: 500, json: { detail: "Internal Server Error" } }),
   )

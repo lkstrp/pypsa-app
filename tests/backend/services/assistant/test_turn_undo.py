@@ -1,10 +1,9 @@
-"""Undoing the last turn, so its reports, runs and workflow files go back."""
+"""Undoing the last turn, so its documents, runs and workflow files go back."""
 
 from __future__ import annotations
 
 import subprocess
 import uuid
-from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -16,25 +15,31 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import (
     AgentMessage,
+    BoardEntry,
+    Document,
+    DocumentVersion,
     MessageStatus,
     Project,
-    Report,
     Run,
     RunStatus,
     StorePublishRequest,
 )
-from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
     ChangeCardPart,
     ChangedFileEntry,
 )
+from pypsa_app.backend.schemas.boards import PlaceDefinition
+from pypsa_app.backend.schemas.documents import ChartBody
+from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.assistant.turn_sink import (
     snapshot_turn,
     snapshot_turn_base,
 )
 from pypsa_app.backend.services.assistant.turn_undo import undo_turn
+from pypsa_app.backend.services.documents import service as documents
+from pypsa_app.backend.services.documents import store
 from pypsa_app.backend.workdir.git import (
     diff_summary,
     head_sha_at,
@@ -43,6 +48,7 @@ from pypsa_app.backend.workdir.git import (
 )
 from tests.support.agent_monitors import add_run, add_session
 from tests.support.git import clone_seeded
+from tests.support.networks import add_example_project
 from tests.support.settings import settings_override
 from tests.support.turns import add_prompt, add_reply
 from tests.support.users import add_project, admin_user, editor_access
@@ -83,12 +89,37 @@ class _Chat:
             restorable=restorable,
         )
 
-    def report(self, markdown: str = "") -> Report:
-        report = Report(project_id=self.project.id, name="R", slug=uuid.uuid4().hex)
-        report.markdown = markdown
-        self.db.add(report)
-        self.db.commit()
-        return report
+    def report(
+        self, markdown: str = "", *, turn: AgentMessage | None = None
+    ) -> uuid.UUID:
+        """Create a report, as the turn's assistant save when ``turn`` is given."""
+        made = documents.create(
+            self.db,
+            self.access,
+            "report",
+            "R",
+            {"markdown": markdown},
+            message_id=None if turn is None else turn.id,
+        )
+        return made.id
+
+    def write(
+        self, document_id: uuid.UUID, markdown: str, *, turn: AgentMessage | None = None
+    ) -> None:
+        """Save a report's text on top of its newest version."""
+        newest = store.current(self.db, [document_id])[document_id].number
+        documents.save(
+            self.db,
+            self.access,
+            document_id,
+            version=newest,
+            body={"markdown": markdown},
+            message_id=None if turn is None else turn.id,
+        )
+
+    def text(self, document_id: uuid.UUID) -> str:
+        self.db.expire_all()
+        return store.current(self.db, [document_id])[document_id].body["markdown"]
 
     def run(self, status: RunStatus) -> Run:
         return add_run(self.db, project=self.project, status=status, exit_code=None)
@@ -111,108 +142,250 @@ def _card(row: AgentMessage) -> ChangeCardPart:
     return next(p for p in parts if isinstance(p, ChangeCardPart))
 
 
-def test_undo_deletes_the_reports_the_turn_created(chat: _Chat) -> None:
-    made = chat.report("fresh")
-    gone = chat.report("already deleted")
-    gone_id = gone.id
-    changes = TurnChanges()
-    changes.note_report_created(made.id)
-    changes.note_report_created(gone_id)
-    row = chat.reply(changes)
-    chat.db.delete(gone)
-    chat.db.commit()
-    made_id = made.id
-
-    undo_turn(chat.db, chat.access, chat.session.id, row.id)
-
-    assert chat.db.get(Report, made_id) is None
-
-
-def test_undo_restores_edited_text_and_skips_a_deleted_report(chat: _Chat) -> None:
-    edited = chat.report("agent text")
-    edited_id = edited.id
-    before = edited.updated_at
-    gone = chat.report("x")
-    gone_id = gone.id
-    changes = TurnChanges()
-    changes.note_report_edited(edited_id, "pre-turn text")
-    changes.note_report_edited(gone_id, "lost")
-    row = chat.reply(changes)
-    chat.db.delete(gone)
-    chat.db.commit()
-
-    undo_turn(chat.db, chat.access, chat.session.id, row.id)
-
-    chat.db.expire_all()
-    restored = chat.db.get(Report, edited_id)
-    assert restored.markdown == "pre-turn text"
-    assert restored.updated_at > before
-
-
-def test_undo_keeps_the_reports_saved_after_the_turn(chat: _Chat) -> None:
-    edited = chat.report("agent text")
-    made = chat.report("agent report")
-    changes = TurnChanges()
-    changes.note_report_created(made.id)
-    changes.note_report_edited(edited.id, "pre-turn text")
-    row = chat.reply(changes)
-    row.completed_at = utcnow()
-    chat.db.commit()
-    # The user saves both reports after the turn settled.
-    for report in (edited, made):
-        report.markdown = "user text"
-        report.updated_at = utcnow() + timedelta(seconds=1)
-    chat.db.commit()
-    ids = {edited.id, made.id}
+def test_undo_deletes_the_documents_the_turn_created(chat: _Chat) -> None:
+    row = chat.reply(TurnChanges())
+    made = chat.report("fresh", turn=row)
+    gone = chat.report("already deleted", turn=row)
+    documents.delete(chat.db, chat.access, gone)
 
     undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
 
     chat.db.expire_all()
-    assert set(undone.kept_reports) == ids
-    assert [chat.db.get(Report, i).markdown for i in ids] == ["user text"] * 2
+    assert chat.db.get(Document, made) is None
+    assert undone.kept_documents == []
 
 
-def test_undo_keeps_the_reports_the_user_saved_while_the_turn_ran(
+def test_undo_names_the_documents_that_are_gone(chat: _Chat) -> None:
+    changes = TurnChanges()
+    row = chat.reply(changes)
+    made = chat.report("agent text", turn=row)
+    restored = chat.report("first agent text", turn=row)
+    chat.write(restored, "user text")
+    chat.write(restored, "second agent text", turn=row)
+    for document_id in (made, restored):
+        changes.note_document(document_id, "created")
+    row.turn_changes = changes.to_record()
+    chat.db.commit()
+
+    undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
+
+    assert undone.deleted_documents == [made]
+    assert chat.text(restored) == "user text"
+
+
+def test_undo_restores_edited_text_and_skips_a_deleted_document(chat: _Chat) -> None:
+    edited = chat.report("pre-turn text")
+    gone = chat.report("x")
+    row = chat.reply(TurnChanges())
+    chat.write(edited, "agent text", turn=row)
+    chat.write(gone, "lost", turn=row)
+    documents.delete(chat.db, chat.access, gone)
+
+    undo_turn(chat.db, chat.access, chat.session.id, row.id)
+
+    assert chat.text(edited) == "pre-turn text"
+
+
+def test_undo_appends_the_earlier_text_as_a_new_version(chat: _Chat) -> None:
+    edited = chat.report("pre-turn text")
+    row = chat.reply(TurnChanges())
+    chat.write(edited, "agent text", turn=row)
+
+    undo_turn(chat.db, chat.access, chat.session.id, row.id)
+
+    chat.db.expire_all()
+    newest = store.versions_of(chat.db, edited)[0]
+    assert (newest.number, newest.message_id) == (3, None)
+    assert newest.author_id == chat.access.user.id
+    assert newest.by_assistant is False
+
+
+def test_undo_keeps_the_documents_saved_after_the_turn(chat: _Chat) -> None:
+    edited = chat.report("pre-turn text")
+    row = chat.reply(TurnChanges())
+    chat.write(edited, "agent text", turn=row)
+    made = chat.report("agent report", turn=row)
+    # The user saves both documents after the turn settled.
+    chat.write(edited, "user text")
+    chat.write(made, "user text")
+
+    undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
+
+    assert set(undone.kept_documents) == {edited, made}
+    assert [chat.text(edited), chat.text(made)] == ["user text"] * 2
+
+
+def test_undo_keeps_the_documents_renamed_after_the_turn(chat: _Chat) -> None:
+    edited = chat.report("pre-turn text")
+    row = chat.reply(TurnChanges())
+    chat.write(edited, "agent text", turn=row)
+    made = chat.report("agent report", turn=row)
+    for document_id, version in ((edited, 2), (made, 1)):
+        documents.save(chat.db, chat.access, document_id, version=version, name="Mine")
+
+    undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
+
+    assert set(undone.kept_documents) == {edited, made}
+    assert [chat.text(edited), chat.text(made)] == ["agent text", "agent report"]
+
+
+def test_a_user_save_between_two_turn_saves_becomes_the_current_text(
     chat: _Chat,
 ) -> None:
     edited = chat.report("pre-turn text")
-    made = chat.report("")
-    changes = TurnChanges()
-    changes.note_report_created(made.id)
-    changes.note_report_written(made.id, "")
-    changes.note_report_edited(edited.id, "pre-turn text")
-    changes.note_report_written(edited.id, "agent text")
-    # The user saves both reports after the agent's last write, mid-turn.
-    for report in (edited, made):
-        report.markdown = "user text"
-    chat.db.commit()
-    row = chat.reply(changes)
-    row.completed_at = utcnow() + timedelta(seconds=1)
-    chat.db.commit()
-    ids = {edited.id, made.id}
+    row = chat.reply(TurnChanges())
+    chat.write(edited, "first agent text", turn=row)
+    chat.write(edited, "user text")
+    chat.write(edited, "second agent text", turn=row)
 
     undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
 
-    chat.db.expire_all()
-    assert set(undone.kept_reports) == ids
-    assert [chat.db.get(Report, i).markdown for i in ids] == ["user text"] * 2
+    assert undone.kept_documents == []
+    assert chat.text(edited) == "user text"
 
 
-def test_undo_reverts_a_report_the_agent_wrote_last(chat: _Chat) -> None:
-    edited = chat.report("agent text")
-    edited_id = edited.id
-    changes = TurnChanges()
-    changes.note_report_edited(edited_id, "pre-turn text")
-    changes.note_report_written(edited_id, "agent text")
-    row = chat.reply(changes)
-    row.completed_at = utcnow() + timedelta(seconds=1)
-    chat.db.commit()
+def test_undo_deletes_a_document_whose_every_version_is_the_turns(
+    chat: _Chat,
+) -> None:
+    row = chat.reply(TurnChanges())
+    made = chat.report("one", turn=row)
+    chat.write(made, "two", turn=row)
 
-    undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
+    undo_turn(chat.db, chat.access, chat.session.id, row.id)
 
     chat.db.expire_all()
-    assert undone.kept_reports == []
-    assert chat.db.get(Report, edited_id).markdown == "pre-turn text"
+    assert chat.db.get(Document, made) is None
+    assert not chat.db.scalars(
+        select(DocumentVersion).where(DocumentVersion.document_id == made)
+    ).all()
+
+
+def test_a_second_undo_is_refused_and_changes_nothing(chat: _Chat) -> None:
+    edited = chat.report("pre-turn text")
+    row = chat.reply(TurnChanges())
+    chat.write(edited, "agent text", turn=row)
+    undo_turn(chat.db, chat.access, chat.session.id, row.id)
+
+    with pytest.raises(ConflictError):
+        undo_turn(chat.db, chat.access, chat.session.id, row.id)
+
+    assert [v.number for v in store.versions_of(chat.db, edited)] == [3, 2, 1]
+
+
+def test_undo_takes_back_a_report_and_a_figure_the_turn_placed(
+    engine_db: Session,
+) -> None:
+    db = engine_db
+    record = add_example_project(db, admin_user(db))
+    assert record.project is not None
+    access = editor_access(record.project)
+    session = add_session(db, admin_user(db), record.project)
+    row = add_reply(db, add_prompt(db, session), TurnChanges())
+    shown = boards.board(db, access, "results", record.path).figures
+    default = next(f for f in shown if f.slug == "balance-horizon")
+    slugs = [f.slug for f in shown]
+
+    def place(
+        item: PlaceDefinition, message: AgentMessage | None
+    ) -> boards.PlacedEntry:
+        [placed] = boards.place_charts(
+            db,
+            access,
+            "results",
+            record.path,
+            [item],
+            None if message is None else message.id,
+        )
+        return placed
+
+    def variant(fold: int) -> PlaceDefinition:
+        definition = default.definition.model_copy(update={"fold": fold})
+        return PlaceDefinition(
+            definition=definition, caption=f"fold {fold}", replace="balance-horizon"
+        )
+
+    # The user adjusted the stored figure first, then the turn adjusted it again.
+    before = place(variant(2), None)
+    assert before.document_id is not None
+    after = place(variant(5), row)
+    assert after.document_id == before.document_id
+    report = documents.create(
+        db, access, "report", "R", {"markdown": "agent"}, message_id=row.id
+    )
+    appended = place(
+        PlaceDefinition(definition=default.definition.model_copy(update={"fold": 7})),
+        row,
+    )
+    assert appended.document == "created"
+
+    undo_turn(db, access, session.id, row.id)
+
+    db.expire_all()
+    assert db.get(Document, report.id) is None
+    assert appended.document_id is not None
+    assert db.get(Document, appended.document_id) is None
+    body = ChartBody.model_validate(
+        store.current(db, [before.document_id])[before.document_id].body
+    )
+    assert body.caption == "fold 2"
+    assert body.definition.model_dump()["fold"] == 2
+    rows = db.scalars(select(BoardEntry)).all()
+    assert {r.document_id for r in rows} == {before.document_id}
+    assert [
+        f.slug for f in boards.board(db, access, "results", record.path).figures
+    ] == slugs
+
+
+def test_undo_brings_back_an_adjustment_the_turn_reset(engine_db: Session) -> None:
+    db = engine_db
+    record = add_example_project(db, admin_user(db))
+    assert record.project is not None
+    access = editor_access(record.project)
+    session = add_session(db, admin_user(db), record.project)
+    row = add_reply(db, add_prompt(db, session), TurnChanges())
+    slot = "balance-horizon"
+
+    def shown() -> dict:
+        found = boards.figure(db, access, "results", record.path, slot)
+        return found.definition.model_dump()
+
+    default = boards.figure(db, access, "results", record.path, slot).definition
+    adjusted = default.model_copy(update={"fold": 2})
+    for definition, message_id in ((adjusted, None), (default, row.id)):
+        item = PlaceDefinition(definition=definition, replace=slot)
+        boards.place_charts(db, access, "results", record.path, [item], message_id)
+    assert shown() == default.model_dump()
+
+    undo_turn(db, access, session.id, row.id)
+
+    assert shown() == adjusted.model_dump()
+
+
+def test_undo_takes_back_the_adjusted_label_of_a_figure(engine_db: Session) -> None:
+    db = engine_db
+    record = add_example_project(db, admin_user(db))
+    assert record.project is not None
+    access = editor_access(record.project)
+    session = add_session(db, admin_user(db), record.project)
+    row = add_reply(db, add_prompt(db, session), TurnChanges())
+    default = boards.figure(db, access, "results", record.path, "balance-horizon")
+
+    def place(fold: int, replace: str | None = None) -> boards.PlacedEntry:
+        definition = default.definition.model_copy(update={"fold": fold})
+        item = PlaceDefinition(definition=definition, replace=replace)
+        message_id = row.id if replace else None
+        [placed] = boards.place_charts(
+            db, access, "results", record.path, [item], message_id
+        )
+        return placed
+
+    entry_id = place(2).entry_id
+    assert place(5, replace=entry_id).origin == "adjusted"
+
+    undo_turn(db, access, session.id, row.id)
+
+    undone = boards.figure(db, access, "results", record.path, entry_id)
+    assert undone.origin == "asked"
 
 
 def test_undo_cancels_an_active_run_keeps_its_row_and_leaves_finished_work(
@@ -346,20 +519,18 @@ def test_undo_restores_the_changed_files_requests_a_publish_and_leaves_a_user_ed
 def test_undo_with_a_held_run_and_changed_files_is_refused_untouched(
     chat: _Chat, tmp_path: Path
 ) -> None:
-    made = chat.report("fresh")
-    edited = chat.report("agent text")
-    made_id, edited_id = made.id, edited.id
+    edited_id = chat.report("pre-turn text")
     run_id = chat.run(RunStatus.RUNNING).id
     queue.enqueue(chat.db, "run", run_id, group_key=f"project:{chat.project.id}")
     chat.db.commit()
     with new_session() as claimer:
         assert claim_job(claimer, kinds=("run",), claimed_by=uuid.uuid4()) is not None
     changes = TurnChanges()
-    changes.note_report_created(made_id)
-    changes.note_report_edited(edited_id, "pre-turn text")
     changes.note_run(run_id)
     wd, row = _edited_workdir(chat, tmp_path, changes)
     row_id = row.id
+    made_id = chat.report("fresh", turn=row)
+    chat.write(edited_id, "agent text", turn=row)
 
     with pytest.raises(ConflictError) as refused:
         undo_turn(chat.db, chat.access, chat.session.id, row_id)
@@ -367,8 +538,8 @@ def test_undo_with_a_held_run_and_changed_files_is_refused_untouched(
     # The client keeps the turn's undo for a retry on this code.
     assert refused.value.code == ErrorCode.RUN_IN_PROGRESS
     chat.db.expire_all()
-    assert chat.db.get(Report, made_id) is not None
-    assert chat.db.get(Report, edited_id).markdown == "agent text"
+    assert chat.db.get(Document, made_id) is not None
+    assert chat.text(edited_id) == "agent text"
     assert (wd / "config.yaml").read_text() == "scenario: agent\n"
     assert (wd / "added.txt").exists()
     assert chat.db.get(AgentMessage, row_id).turn_changes.get("undone") is None
@@ -385,15 +556,14 @@ def test_undo_with_a_held_run_and_changed_files_is_refused_untouched(
     # The refused attempt stopped the run, so the retry does not call it kept.
     assert (undone.stopped_runs, undone.kept_runs) == ([run_id], [])
     chat.db.expire_all()
-    assert chat.db.get(Report, made_id) is None
-    assert chat.db.get(Report, edited_id).markdown == "pre-turn text"
+    assert chat.db.get(Document, made_id) is None
+    assert chat.text(edited_id) == "pre-turn text"
     assert (wd / "config.yaml").read_text() == "scenario: base\n"
 
 
 def test_undo_of_a_reaped_turn_lists_its_edited_files_as_kept(chat: _Chat) -> None:
-    edited = chat.report("agent text")
     changes = _own("config.yaml", "added.txt")
-    changes.note_report_edited(edited.id, "pre-turn text")
+    changes.note_study("lock_scope")
     # A reaped turn settles its live card, which never diffed the files.
     row = chat.reply(changes, status=MessageStatus.INTERRUPTED)
 
@@ -626,45 +796,14 @@ def test_an_undo_that_another_undo_won_meanwhile_is_refused_untouched(
     assert (wd / "added.txt").exists()
 
 
-def test_a_second_undo_while_the_first_writes_its_reports_is_refused(
-    chat: _Chat, request: pytest.FixtureRequest
-) -> None:
-    made = chat.report("fresh")
-    changes = TurnChanges()
-    changes.note_report_created(made.id)
-    row = chat.reply(changes)
-    row_id, session_id = row.id, chat.session.id
-    refusals: list[ConflictError] = []
-
-    def retry_on_delete(db: Session, *_args: object) -> None:
-        if refusals or not any(isinstance(o, Report) for o in db.deleted):
-            return
-        with new_session() as other:
-            try:
-                undo_turn(other, chat.access, session_id, row_id)
-            except ConflictError as refused:
-                refusals.append(refused)
-
-    event.listen(chat.db, "before_flush", retry_on_delete)
-    request.addfinalizer(lambda: event.remove(chat.db, "before_flush", retry_on_delete))
-
-    undo_turn(chat.db, chat.access, session_id, row_id)
-
-    assert len(refusals) == 1
-    assert chat.db.get(Report, made.id) is None
-
-
-def test_a_failed_file_restore_leaves_the_reports_and_the_turn_undoable(
+def test_a_failed_file_restore_leaves_the_documents_and_the_turn_undoable(
     chat: _Chat, tmp_path: Path
 ) -> None:
-    made = chat.report("fresh")
-    edited = chat.report("agent text")
-    made_id, edited_id = made.id, edited.id
-    changes = TurnChanges()
-    changes.note_report_created(made_id)
-    changes.note_report_edited(edited_id, "pre-turn text")
-    _, row = _edited_workdir(chat, tmp_path, changes)
+    edited_id = chat.report("pre-turn text")
+    _, row = _edited_workdir(chat, tmp_path)
     row_id = row.id
+    made_id = chat.report("fresh", turn=row)
+    chat.write(edited_id, "agent text", turn=row)
     # The base tree is gone from the object store, so the restore fails.
     envelope = AgentMessageParts.model_validate(row.parts)
     for part in envelope.parts:
@@ -678,8 +817,8 @@ def test_a_failed_file_restore_leaves_the_reports_and_the_turn_undoable(
 
     chat.db.rollback()
     chat.db.expire_all()
-    assert chat.db.get(Report, made_id) is not None
-    assert chat.db.get(Report, edited_id).markdown == "agent text"
+    assert chat.db.get(Document, made_id) is not None
+    assert chat.text(edited_id) == "agent text"
     assert chat.db.get(AgentMessage, row_id).turn_changes.get("undone") is None
 
 

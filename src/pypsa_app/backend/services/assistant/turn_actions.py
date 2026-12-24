@@ -7,12 +7,11 @@ the session's monitor over what they started.
 from __future__ import annotations
 
 import logging
-import re
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.models import MonitorKind, ProjectRole, Report
+from pypsa_app.backend.models import MonitorKind, ProjectRole
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.assistant.monitors import (
     arm_by_subject,
@@ -23,10 +22,6 @@ from pypsa_app.backend.services.assistant.monitors import (
 from pypsa_app.backend.services.assistant.results import (
     AgentBundleSubmitResponse,
     AgentLiveRunResponse,
-    AgentReportList,
-    AgentReportListItem,
-    AgentReportResponse,
-    AgentReportSaved,
     AgentRunCancelResponse,
     AgentRunCreatedResponse,
     AgentRunStatusResponse,
@@ -35,7 +30,6 @@ from pypsa_app.backend.services.assistant.run_view import (
     build_run_view,
     get_project_run,
 )
-from pypsa_app.backend.services.reports import document
 from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.services.runs.dispatch import (
     RunCreateParams,
@@ -47,7 +41,6 @@ from pypsa_app.backend.services.study.submit import submit_bundle
 
 if TYPE_CHECKING:
     import uuid
-    from datetime import datetime
 
     from sqlalchemy.orm import Session
 
@@ -65,128 +58,6 @@ def _check_text(name: str, value: str, *, longest: int, shortest: int = 0) -> No
     if not shortest <= len(value) <= longest:
         msg = f"{name} must be {shortest} to {longest} characters, got {len(value)}"
         raise UnprocessableError(msg)
-
-
-class NoReportTargetError(UnprocessableError):
-    """No report named and none focused, carrying the project's reports."""
-
-    def __init__(self, candidates: list[document.ReportCandidate]) -> None:
-        listing = document.candidate_listing(candidates)
-        super().__init__(
-            f"No report is focused (reports: {listing}); "
-            "name one with the report argument, or ask the user which report."
-        )
-        self.candidates = candidates
-
-    def extras(self) -> dict[str, Any]:
-        return {"candidates": self.candidates}
-
-
-def target_report(
-    db: Session, access: Access, slug: str | None, focused: uuid.UUID | None
-) -> Report:
-    """Return the report a tool call addresses: the named slug, else the focused report.
-
-    A focused report that is gone from the project counts as none focused.
-    """
-    if slug is not None:
-        return document.resolve_report(db, access, slug)
-    if focused is not None:
-        report = db.get(Report, focused)
-        if report is not None and report.project_id == access.project.id:
-            return report
-    raise NoReportTargetError(document.report_candidates(db, access))
-
-
-_ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
-
-
-def _first_heading(markdown: str) -> str | None:
-    """Return the text of the first ATX heading of any level outside a code fence."""
-    fence = False
-    for line in markdown.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fence = not fence
-        elif not fence and (m := _ATX_HEADING.match(line)) and m.group(1):
-            return m.group(1)
-    return None
-
-
-def list_reports_action(db: Session, access: Access) -> AgentReportList:
-    """Return the project's reports, newest first, each with its first heading."""
-    return AgentReportList(
-        reports=[
-            AgentReportListItem(
-                slug=r.slug,
-                name=r.name,
-                updated_at=r.updated_at,
-                heading=_first_heading(r.markdown),
-            )
-            for r in document.project_reports(db, access)
-        ]
-    )
-
-
-def create_report_action(db: Session, access: Access, name: str) -> AgentReportSaved:
-    """Create an empty report, the editor requirement being the document's."""
-    _check_text("name", name, shortest=1, longest=255)
-    return AgentReportSaved.from_report(document.create_report(db, access, name, ""))
-
-
-def read_report_action(
-    db: Session, access: Access, slug: str | None, focused: uuid.UUID | None
-) -> AgentReportResponse:
-    """Return the addressed report.
-
-    It is the markdown plus the ``updated_at`` token a save must echo back. Project
-    visibility is all it needs.
-    """
-    report = target_report(db, access, slug, focused)
-    return AgentReportResponse.from_report(document.report_response(report, access))
-
-
-def save_report_action(
-    db: Session,
-    access: Access,
-    slug: str | None,
-    focused: uuid.UUID | None,
-    *,
-    expected: datetime | None,
-    markdown: str,
-) -> AgentReportSaved:
-    """Save the whole document of the addressed report.
-
-    ``expected`` must match its ``updated_at``, else the conflict carries the
-    current report.
-    """
-    report = target_report(db, access, slug, focused)
-    previous = report.markdown
-    saved = document.save_report(
-        db, access, report, expected=expected, name=None, markdown=markdown
-    )
-    logger.info(
-        "Agent report saved",
-        extra={"report_id": str(saved.id), "created_by": access.user.username},
-    )
-    return AgentReportSaved.from_report(saved, previous)
-
-
-def edit_report_action(
-    db: Session,
-    access: Access,
-    slug: str | None,
-    focused: uuid.UUID | None,
-    old: str,
-    new: str,
-) -> AgentReportResponse:
-    """Replace one unique snippet of the addressed report, no token needed."""
-    report = target_report(db, access, slug, focused)
-    edited, previous = document.edit_report(db, access, report, old, new)
-    logger.info(
-        "Agent report edited",
-        extra={"report_id": str(edited.id), "created_by": access.user.username},
-    )
-    return AgentReportResponse.from_report(edited, previous)
 
 
 async def start_session_run(

@@ -3,12 +3,12 @@
  * fuzzy-filters the command list, arrows plus Enter run the highlighted
  * command and close the dialog, and a hopeless query shows the empty state.
  */
+import { mapDoc, reportDoc } from "@/test/fixtures/documents"
 import type { ReactNode } from "react"
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useLocation } from "react-router"
-import type { MapListItem } from "@/lib/api/types"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { focusedRef, refOf, usePickingLit, useLayoutStore } from "@/workspace"
 import { resetLayoutStore, seedTabs, stageKeys } from "@/workspace/layout/test-support"
@@ -114,7 +114,9 @@ describe("CommandPalette", () => {
     useShortcutStore.getState().setBinding(ME.id, "shortcuts.list", "Mod+Shift+L")
     setup()
     await user.keyboard("{Control>}k{/Control}")
-    const option = await screen.findByRole("option", { name: /Show keyboard shortcuts/ })
+    const option = await screen.findByRole("option", {
+      name: /Show keyboard shortcuts/,
+    })
     expect(within(option).getByText(formatBinding("Mod+Shift+L"))).toBeInTheDocument()
     useShortcutStore.setState({ overrides: {} })
   })
@@ -302,16 +304,8 @@ const runRow = (id: string, projectId: string, configfile: string) => ({
 const setupScoped = (extra?: ReactNode) => {
   const http = stubFetch()
   http.route("/api/v1/projects/", projectList("A", "editor"))
-  const maps: MapListItem[] = [
-    {
-      id: "ma",
-      name: "Alpha map",
-      project_id: "A",
-      layer_count: 0,
-      updated_at: "2026-01-01T00:00:00",
-    },
-  ]
-  http.route("/api/v1/maps/", () => maps)
+  const maps = [mapDoc({ id: "ma", name: "Alpha map", project_id: "A" })]
+  http.route("/api/v1/projects/A/documents", () => maps)
   http.route("/api/v1/projects/A/contents", {
     ...EMPTY_CONTENTS,
     reports: [
@@ -527,7 +521,9 @@ describe("Command bar", () => {
 
   it("names the bar by its text and toggles the palette on Ctrl+K", async () => {
     setupScoped()
-    const bar = screen.getByRole("button", { name: "Type a command or search…" })
+    const bar = screen.getByRole("button", {
+      name: "Type a command or search…",
+    })
     expect(bar).toHaveTextContent("Type a command or search…")
     const user = userEvent.setup()
     await user.keyboard("{Control>}k{/Control}")
@@ -650,16 +646,15 @@ describe("Command bar", () => {
   })
 
   it("opens Project and Runs as surfaces and Home as a tab", async () => {
-    setupScoped().route("/api/v1/reports/ra", {
-      id: "ra",
-      name: "Alpha summary",
-      slug: "alpha-summary",
-      project_id: "A",
-      markdown: "",
-      effective_role: "editor",
-      ...REF,
-      updated_at: REF.created_at,
-    })
+    setupScoped().route(
+      "/api/v1/projects/A/documents/ra",
+      reportDoc({
+        id: "ra",
+        name: "Alpha summary",
+        slug: "alpha-summary",
+        project_id: "A",
+      }),
+    )
     seedTabs([{ kind: "report", reportId: "ra", projectId: "A" }])
     for (const [name, key] of [
       ["Open Project", "library:"],
@@ -678,7 +673,11 @@ describe("Command bar", () => {
 
 describe("Focused tab actions", () => {
   const report = { kind: "report", reportId: "ra", projectId: "A" } as const
-  const network = { kind: "network", path: "networks/na.record", projectId: "A" } as const
+  const network = {
+    kind: "network",
+    path: "networks/na.record",
+    projectId: "A",
+  } as const
   const openBar = async () => {
     const user = userEvent.setup()
     await user.keyboard("{Control>}k{/Control}")
@@ -687,16 +686,15 @@ describe("Focused tab actions", () => {
   }
 
   const routeReport = (http: ReturnType<typeof setupScoped>) =>
-    http.route("/api/v1/reports/ra", {
-      id: "ra",
-      name: "Alpha summary",
-      slug: "alpha-summary",
-      project_id: "A",
-      markdown: "",
-      effective_role: "editor",
-      ...REF,
-      updated_at: REF.created_at,
-    })
+    http.route(
+      "/api/v1/projects/A/documents/ra",
+      reportDoc({
+        id: "ra",
+        name: "Alpha summary",
+        slug: "alpha-summary",
+        project_id: "A",
+      }),
+    )
 
   it("lists the focused report's actions in an Actions group after On stage", async () => {
     routeReport(setupScoped())

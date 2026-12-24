@@ -75,6 +75,9 @@
 @utility h-viewport-85 {
   height: 85vh;
 }
+@utility max-h-viewport-85 {
+  max-height: 85vh;
+}
 @utility max-w-viewport-85 {
   max-width: 85vw;
 }
@@ -857,14 +860,6 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   display: grid;
   grid-template-columns: 150px 1fr;
   row-gap: 10px;
-}
-
-/* Inspector properties: label column sized to its widest label. */
-[data-slot="inspector-properties"] {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  column-gap: 24px;
-  row-gap: 6px;
 }
 
 ::selection {

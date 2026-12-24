@@ -4,7 +4,8 @@
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { ProjectContentsResponse, ReportResponse } from "@/lib/api/types"
+import type { ProjectContentsResponse, ReportDocument } from "@/lib/api/types"
+import { reportDoc } from "@/test/fixtures/documents"
 import { useLayoutStore } from "@/workspace"
 import { seedTabs } from "@/workspace/layout/test-support"
 import {
@@ -44,16 +45,15 @@ const CONTENTS: ProjectContentsResponse = {
   ],
 }
 
-const reportResponse = (n: number, name: string): ReportResponse => ({
-  id: ID(n),
-  name,
-  slug: name.toLowerCase(),
-  markdown: BLOCK,
-  created_at: "2026-08-04T10:00:00Z",
-  updated_at: "2026-08-04T10:00:00Z",
-  project_id: PROJECT.id,
-  effective_role: "owner",
-})
+const reportResponse = (n: number, name: string, markdown = "", version = 1): ReportDocument =>
+  reportDoc({
+    id: ID(n),
+    name,
+    slug: name.toLowerCase(),
+    markdown,
+    version,
+    project_id: PROJECT.id,
+  })
 
 function openTabs(focusedId: string | null, otherIds: string[]) {
   const desc = (id: string) => ({ kind: "report" as const, reportId: id, projectId: PROJECT.id })
@@ -77,7 +77,17 @@ function mount(opts: { role?: "editor" | "viewer"; contents?: ProjectContentsRes
   return http
 }
 
-const appends = (http: FetchStub) => http.requests.filter((r) => r.path.endsWith("/append"))
+const DOCS = `/api/v1/projects/${PROJECT.id}/documents`
+const appends = (http: FetchStub) => http.requests.filter((r) => r.method === "PUT")
+
+/** A report that reads empty and answers a save with the saved body. */
+function routeReport(http: FetchStub, n: number, name: string, markdown = "") {
+  http.route(`${DOCS}/${ID(n)}`, (req: { method: string; body: unknown }) =>
+    req.method === "PUT"
+      ? reportResponse(n, name, (req.body as { body: { markdown: string } }).body.markdown, 2)
+      : reportResponse(n, name, markdown),
+  )
+}
 
 async function openMenu() {
   const user = userEvent.setup()
@@ -112,28 +122,22 @@ describe("AddToReportMenu", () => {
 
   it("posts the block to the chosen report and toasts with Open", async () => {
     const http = mount()
-    http.route(`/api/v1/reports/${ID(2)}/append` as const, {
-      report: reportResponse(2, "Bravo"),
-      appended: true,
-    })
+    routeReport(http, 2, "Bravo")
     const user = await openMenu()
     await user.click(await screen.findByRole("menuitem", { name: "Bravo" }))
 
     await waitFor(() => expect(toasts()).toHaveLength(1))
     expect(appends(http)[0]).toMatchObject({
-      method: "POST",
-      path: `/api/v1/reports/${ID(2)}/append` as const,
-      body: { markdown: BLOCK },
+      method: "PUT",
+      path: `${DOCS}/${ID(2)}`,
+      body: { kind: "report", version: 1, body: { markdown: BLOCK } },
     })
     expect(toasts()).toEqual([{ kind: "success", message: "Added to Bravo", action: "Open" }])
   })
 
   it("says Already in when nothing was appended", async () => {
     const http = mount()
-    http.route(`/api/v1/reports/${ID(2)}/append` as const, {
-      report: reportResponse(2, "Bravo"),
-      appended: false,
-    })
+    routeReport(http, 2, "Bravo", BLOCK)
     const user = await openMenu()
     await user.click(await screen.findByRole("menuitem", { name: "Bravo" }))
 
@@ -143,18 +147,16 @@ describe("AddToReportMenu", () => {
 
   it("creates a report for Create report… and appends the block to it", async () => {
     const http = mount({ contents: EMPTY_CONTENTS })
-    http.route("/api/v1/reports/", reportResponse(5, "New report"), 201)
-    http.route(`/api/v1/reports/${ID(5)}/append` as const, {
-      report: reportResponse(5, "New report"),
-      appended: true,
-    })
+    http.route(DOCS, reportResponse(5, "New report"), 201)
+    routeReport(http, 5, "New report")
     const user = await openMenu()
     await user.click(await screen.findByRole("menuitem", { name: "Create report…" }))
 
     await waitFor(() => expect(appends(http)).toHaveLength(1))
-    expect(
-      http.requests.find((r) => r.method === "POST" && r.path === "/api/v1/reports/")?.body,
-    ).toMatchObject({ name: "New report", project_id: PROJECT.id })
+    expect(http.requests.find((r) => r.method === "POST" && r.path === DOCS)?.body).toMatchObject({
+      kind: "report",
+      name: "New report",
+    })
     await waitFor(() =>
       expect(toasts().at(-1)).toEqual({
         kind: "success",
@@ -166,17 +168,14 @@ describe("AddToReportMenu", () => {
 
   it("disables the trigger while Create report… is still being created", async () => {
     const http = mount({ contents: EMPTY_CONTENTS })
-    http.route("/api/v1/reports/", reportResponse(5, "New report"), 201)
-    http.route(`/api/v1/reports/${ID(5)}/append` as const, {
-      report: reportResponse(5, "New report"),
-      appended: true,
-    })
+    http.route(DOCS, reportResponse(5, "New report"), 201)
+    routeReport(http, 5, "New report")
     const inner = globalThis.fetch
     let release = () => {}
     const gate = new Promise<void>((resolve) => (release = resolve))
     vi.stubGlobal("fetch", (input: Request | string, init?: RequestInit) => {
       const req = typeof input === "string" ? new Request(input, init) : input
-      return req.method === "POST" && req.url.endsWith("/reports/")
+      return req.method === "POST" && req.url.endsWith("/documents")
         ? gate.then(() => inner(input, init))
         : inner(input, init)
     })

@@ -8,19 +8,23 @@ from typing import TYPE_CHECKING
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError, UnprocessableError
-from pypsa_app.backend.models import BoardEntry, ProjectRole
+from pypsa_app.backend.models import BoardEntry, Document, DocumentVersion, ProjectRole
+from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.boards import (
     PlaceDefinition,
     PlaceEntry,
     PlaceItem,
 )
+from pypsa_app.backend.schemas.documents import ChartBody
 from pypsa_app.backend.services import boards
-from pypsa_app.backend.services.boards.merge import fingerprint
+from pypsa_app.backend.services.boards.service import resolve_figure
 from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.recipes import recipes
+from pypsa_app.backend.services.charts.registry import title_of
+from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.networks import add_example_project, stamp_example_record
 from tests.support.users import admin_user, editor_access
@@ -68,20 +72,19 @@ class Scope:
             self.db, self.editor, "results", self.path, entry_id
         )
 
-    def new_row_for_test(self, definition: ChartDefinition) -> uuid.UUID:
-        row = BoardEntry(
-            project_id=self.editor.project.id,
-            scope_kind="results",
-            scope_id=self.path,
-            position=0,
-            slug="gone",
-            origin="adjusted",
-            definition=definition.model_dump(mode="json"),
-            fingerprint=fingerprint(definition),
-        )
-        self.db.add(row)
+    def rewrite_body(self, document_id: uuid.UUID, **changes: object) -> None:
+        """Change the stored definition of a document's first version."""
+        version = self.db.get(DocumentVersion, (document_id, 1))
+        assert version is not None
+        version.body = {
+            **version.body,
+            "definition": {**version.body["definition"], **changes},
+        }
         self.db.commit()
-        return row.id
+
+    def documents(self) -> list[Document]:
+        self.db.expire_all()
+        return list(self.db.scalars(select(Document)))
 
     def rows(self) -> list[BoardEntry]:
         self.db.expire_all()
@@ -129,7 +132,7 @@ def test_showing_and_hiding_a_first_look_board_flips_its_defaults(
     board = scope.restore("emissions")
     assert "emissions" in [f.entry_id for f in board.figures]
     [row] = scope.rows()
-    assert (row.slug, row.definition) == ("emissions", None)
+    assert (row.slug, row.document_id) == ("emissions", None)
 
     board = scope.remove(shown)
     assert shown in [h.slug for h in board.hidden]
@@ -201,15 +204,13 @@ def test_the_network_board_version_follows_its_record(scope: Scope) -> None:
     assert scope.board().version != before
 
 
-def test_a_placed_entry_whose_network_was_deleted_still_reads(
-    scope: Scope, db: Session
-) -> None:
+def test_a_placed_entry_whose_network_was_deleted_still_reads(scope: Scope) -> None:
     other = "networks/other.record"
     stamp_example_record(scope.editor.project, other, name="other")
     scope.place(PlaceDefinition(definition=variant(scope)))
-    row = scope.rows()[0]
-    row.definition = {**row.definition, "networks": [other]}
-    db.commit()
+    document_id = scope.rows()[0].document_id
+    assert document_id is not None
+    scope.rewrite_body(document_id, networks=[other])
     before = scope.board().version
     shutil.rmtree(project_dir(scope.editor.project) / other)
 
@@ -258,13 +259,11 @@ def test_a_patch_naming_a_series_the_figure_lacks_is_not_placed(scope: Scope) ->
     assert scope.rows() == []
 
 
-def test_a_stored_figure_with_such_a_patch_still_reads(
-    scope: Scope, db: Session
-) -> None:
+def test_a_stored_figure_with_such_a_patch_still_reads(scope: Scope) -> None:
     [placed] = scope.place(PlaceDefinition(definition=variant(scope)))
-    row = scope.rows()[0]
-    row.definition = {**row.definition, "echarts": DEAD_PATCH}
-    db.commit()
+    document_id = scope.rows()[0].document_id
+    assert document_id is not None
+    scope.rewrite_body(document_id, echarts=DEAD_PATCH)
 
     assert scope.figure(placed.entry_id).definition.echarts == DEAD_PATCH
 
@@ -281,7 +280,7 @@ def test_replacing_a_slug_adjusts_that_slot_in_place(scope: Scope) -> None:
     assert fold(scope.figure(FOLDED)) == 3
 
     scope.place(PlaceDefinition(definition=original, replace=FOLDED))
-    assert scope.rows() == []
+    assert scope.figure(FOLDED).definition == original
 
 
 def test_replacing_a_row_keeps_its_position(scope: Scope) -> None:
@@ -324,8 +323,7 @@ def test_removing_an_adjusted_slot_hides_it(scope: Scope) -> None:
 
     assert hidden(board) == waiting(board, FOLDED)
     [row] = scope.rows()
-    assert row.definition is None
-    assert row.fingerprint is None
+    assert row.document_id is None
 
 
 def test_restore_unhides(scope: Scope) -> None:
@@ -356,20 +354,6 @@ def test_placing_or_pointing_at_a_hidden_slot_unhides_it(scope: Scope, by: str) 
     assert placed.origin == "catalogue"
     assert hidden(scope.board()) == waiting(scope.board())
     assert scope.rows() == []
-
-
-def test_placing_a_stale_slug_overrides_fingerprint_keeps_the_override(
-    scope: Scope,
-) -> None:
-    definition = variant(scope)
-    stale = scope.new_row_for_test(definition)
-
-    scope.place(PlaceDefinition(definition=definition))
-
-    kept = next(r for r in scope.rows() if r.id == stale)
-    assert kept.slug == "gone"
-    assert kept.definition is not None
-    assert kept.fingerprint is None
 
 
 def test_a_bad_item_among_good_ones_writes_nothing(scope: Scope) -> None:
@@ -536,3 +520,239 @@ def test_figure_reads_a_placed_entry_by_its_id(scope: Scope) -> None:
 def test_figure_of_an_unknown_entry_is_not_found(scope: Scope) -> None:
     with pytest.raises(NotFoundError):
         boards.figure(scope.db, scope.editor, "results", scope.path, "nope")
+
+
+def test_a_placement_creates_a_chart_document_and_a_row(scope: Scope) -> None:
+    [placed] = scope.place(PlaceDefinition(definition=variant(scope), caption="why"))
+
+    assert placed.document == "created"
+    [document] = scope.documents()
+    assert document.id == placed.document_id
+    assert document.kind == "chart"
+    [row] = scope.rows()
+    assert row.document_id == document.id
+    shown = scope.figure(placed.entry_id)
+    assert shown.document is not None
+    assert shown.document.id == document.id
+    assert shown.document.version.number == 1
+    assert shown.title == document.name
+    assert shown.gist == "why"
+
+
+def test_a_definition_already_on_the_board_creates_nothing(scope: Scope) -> None:
+    scope.place(PlaceDefinition(definition=variant(scope)))
+
+    [again] = scope.place(PlaceDefinition(definition=variant(scope)))
+
+    assert again.existing is True
+    assert again.document is None
+    assert len(scope.documents()) == 1
+
+
+def test_a_bad_second_item_leaves_no_document_and_no_row(scope: Scope) -> None:
+    bad = PlaceDefinition(definition=variant(scope), replace="nope")
+
+    with pytest.raises(NotFoundError):
+        scope.place(PlaceDefinition(definition=variant(scope, fold=5)), bad)
+
+    assert scope.documents() == []
+    assert scope.rows() == []
+
+
+def test_adjusting_a_default_creates_a_document_named_after_the_slot(
+    scope: Scope,
+) -> None:
+    title = scope.figure(FOLDED).title
+    slugs = [f.slug for f in scope.board().figures]
+
+    [placed] = scope.place(PlaceDefinition(definition=variant(scope), replace=FOLDED))
+
+    assert placed.document == "created"
+    [document] = scope.documents()
+    assert document.name == title
+    [row] = scope.rows()
+    assert (row.slug, row.document_id) == (FOLDED, document.id)
+    assert [f.slug for f in scope.board().figures] == slugs
+    assert scope.figure(FOLDED).title == title
+
+
+def test_adjusting_it_again_adds_a_version_to_the_same_document(scope: Scope) -> None:
+    [first] = scope.place(PlaceDefinition(definition=variant(scope), replace=FOLDED))
+
+    [second] = scope.place(
+        PlaceDefinition(definition=variant(scope, fold=4), replace=FOLDED)
+    )
+
+    assert second.document == "edited"
+    assert second.document_id == first.document_id
+    assert len(scope.documents()) == 1
+    shown = scope.figure(FOLDED)
+    assert shown.document is not None
+    assert shown.document.version.number == 2
+    assert fold(shown) == 4
+
+
+def test_replacing_a_placed_row_edits_its_document(scope: Scope) -> None:
+    [first] = scope.place(PlaceDefinition(definition=variant(scope)))
+
+    [placed] = scope.place(
+        PlaceDefinition(definition=variant(scope, fold=5), replace=first.entry_id)
+    )
+
+    assert placed.document == "edited"
+    assert placed.document_id == first.document_id
+    assert len(scope.rows()) == 1
+
+
+def test_removing_a_figure_keeps_its_document(scope: Scope) -> None:
+    [placed] = scope.place(PlaceDefinition(definition=variant(scope)))
+    scope.place(PlaceDefinition(definition=variant(scope, fold=5), replace=FOLDED))
+
+    scope.remove(placed.entry_id)
+    scope.remove(FOLDED)
+
+    assert len(scope.documents()) == 2
+    assert [r.document_id for r in scope.rows()] == [None]
+
+
+def test_deleting_the_document_removes_the_row(scope: Scope) -> None:
+    default = fold(scope.figure(FOLDED))
+    scope.place(PlaceDefinition(definition=variant(scope), replace=FOLDED))
+    [placed] = scope.place(PlaceDefinition(definition=variant(scope, fold=5)))
+    assert placed.document_id is not None
+    adjusted = next(r.document_id for r in scope.rows() if r.slug == FOLDED)
+    assert adjusted is not None
+
+    documents.delete(scope.db, scope.editor, placed.document_id)
+    documents.delete(scope.db, scope.editor, adjusted)
+
+    assert scope.rows() == []
+    assert fold(scope.figure(FOLDED)) == default
+    assert placed.entry_id not in [f.entry_id for f in scope.board().figures]
+
+
+@pytest.mark.parametrize("slug", ["emissions", FOLDED])
+def test_deleting_an_adjustment_keeps_the_slot_as_the_user_flipped_it(
+    scope: Scope, slug: str
+) -> None:
+    shown = slug != FOLDED
+    if shown:
+        scope.restore(slug)
+    definition = resolve_figure(
+        scope.db, scope.editor, "results", scope.path, slug
+    ).definition.model_copy(update={"title": "Adjusted", "fold": 5})
+    if not shown:
+        scope.remove(slug)
+    [placed] = scope.place(PlaceDefinition(definition=definition, replace=slug))
+    assert placed.document_id is not None
+
+    documents.delete(scope.db, scope.editor, placed.document_id)
+
+    assert (slug in [f.slug for f in scope.board().figures]) is shown
+
+
+def test_a_document_saved_elsewhere_changes_the_board_version(scope: Scope) -> None:
+    [placed] = scope.place(PlaceDefinition(definition=variant(scope)))
+    before = scope.board().version
+    assert placed.document_id is not None
+    body = ChartBody(definition=variant(scope, fold=6))
+
+    documents.save(scope.db, scope.editor, placed.document_id, version=1, body=body)
+
+    assert scope.board().version != before
+
+
+def test_a_board_read_loads_its_rows_and_documents_once(scope: Scope) -> None:
+    scope.place(PlaceDefinition(definition=variant(scope)))
+    statements: list[str] = []
+
+    def capture(_conn, _cursor, statement, *_rest) -> None:
+        statements.append(statement)
+
+    engine = scope.db.get_bind()
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        scope.board()
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+    for table in ("board_entries", "documents", "document_versions"):
+        assert sum(f"FROM {table} " in s for s in statements) == 1, table
+
+
+def test_a_save_the_board_would_not_place_is_refused(scope: Scope) -> None:
+    [placed] = scope.place(PlaceDefinition(definition=variant(scope)))
+    assert placed.document_id is not None
+    elsewhere = variant(scope).model_copy(update={"networks": ["other.record"]})
+
+    with pytest.raises((UnprocessableError, NotFoundError)):
+        documents.save(
+            scope.db,
+            scope.editor,
+            placed.document_id,
+            version=1,
+            body=ChartBody(definition=elsewhere),
+        )
+
+    assert scope.figure(placed.entry_id).definition == variant(scope)
+
+
+def test_a_restore_that_repeats_another_figure_keeps_both(scope: Scope) -> None:
+    first = variant(scope)
+    [x] = scope.place(PlaceDefinition(definition=first))
+    second = first.model_copy(update={"fold": 4})
+    scope.place(PlaceDefinition(definition=second, replace=x.entry_id))
+    [y] = scope.place(PlaceDefinition(definition=first))
+    assert x.document_id is not None
+
+    documents.restore(scope.db, scope.editor, x.document_id, 1)
+
+    assert scope.figure(x.entry_id).definition == first
+    assert scope.figure(y.entry_id).definition == first
+    scope.remove(y.entry_id)
+    assert scope.figure(x.entry_id).definition == first
+
+
+def test_uses_answers_addresses_the_board_resolves(scope: Scope) -> None:
+    [placed] = scope.place(PlaceDefinition(definition=variant(scope)))
+    [slot] = scope.place(
+        PlaceDefinition(definition=variant(scope, fold=5), replace=FOLDED)
+    )
+    assert placed.document_id is not None
+    assert slot.document_id is not None
+
+    for placed_entry in (placed, slot):
+        assert placed_entry.document_id is not None
+        [use] = documents.uses(scope.db, scope.editor, placed_entry.document_id)
+        assert use.holder == "board"
+        assert use.address == (f"network:{scope.path}#results/{placed_entry.entry_id}")
+        found = boards.resolve_address(
+            scope.db, scope.editor, Address.parse(use.address)
+        )
+        assert found.entry_id == placed_entry.entry_id
+        assert found.document is not None
+        assert found.document.id == placed_entry.document_id
+
+
+def test_replacing_an_untitled_figure_retitles_it(scope: Scope) -> None:
+    placed_definition = variant(scope, fold=3)
+    [first] = scope.place(PlaceDefinition(definition=placed_definition))
+    other = placed_definition.model_copy(update={"facet": "carrier"})
+
+    [placed] = scope.place(PlaceDefinition(definition=other, replace=first.entry_id))
+
+    [document] = scope.documents()
+    assert placed.document == "edited"
+    assert document.name == title_of(other)
+    assert scope.figure(first.entry_id).title == document.name
+
+
+def test_a_stored_figure_already_on_the_board_reports_its_document(
+    scope: Scope,
+) -> None:
+    [first] = scope.place(PlaceDefinition(definition=variant(scope)))
+
+    [again] = scope.place(PlaceDefinition(definition=variant(scope)))
+
+    assert again.existing is True
+    assert again.document_id == first.document_id

@@ -254,7 +254,7 @@ class Interview(BaseInterview):
                 "dialog": copy.deepcopy(self.dialog),
                 "turns": copy.deepcopy(self.turns),
                 "_charts": copy.deepcopy(self._charts),
-                "_report_ids": list(self._report_ids),
+                "_reports": list(self._reports),
                 "_session_id": session_id,
                 "_project_id": project_id,
                 "project_id": project_id,

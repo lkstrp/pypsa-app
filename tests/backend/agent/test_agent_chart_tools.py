@@ -5,6 +5,7 @@ prose and the reference a kind's fields come from.
 import dataclasses
 import json
 import string
+import uuid
 from typing import Any
 from uuid import uuid4
 
@@ -502,13 +503,13 @@ def test_chart_guide_states_definitions_and_the_directive_contract() -> None:
     assert "repairing a broken network path" in text
 
 
-async def test_place_charts_touches_boards_and_declares_the_chart_ref_part() -> None:
+async def test_place_charts_declares_its_resources_and_the_chart_ref_part() -> None:
     from pypsa_app.backend.schemas.agent import ChartRefPart
 
     tool = charts_tools.toolset.tools["place_charts"].tool_def
     declared = effects.of(tool)
 
-    assert declared.touches == ("boards",)
+    assert declared.touches == ("boards", "documents")
     assert declared.part is ChartRefPart
 
 
@@ -623,9 +624,41 @@ async def test_place_charts_entry_item_returns_the_placed_shape(
     assert result["placed"][0]["entry_id"] == "emissions"
     assert result["placed"][0]["existing"] is True
     declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
-    assert declared.touches == ("boards",)
+    assert declared.touches == ("boards", "documents")
     parts = ref_parts(declared, result)
     assert [type(p.part) for p in parts] == [ChartRefPart]
+
+
+async def test_place_charts_notes_the_documents_it_wrote(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pypsa_app.backend.schemas.boards import PlacedEntry
+    from pypsa_app.backend.services import boards
+
+    made, edited, shown = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    placed = [
+        PlacedEntry(
+            entry_id=name,
+            title=name,
+            gist=None,
+            origin="asked",
+            existing=existing,
+            document_id=document_id,
+            document=document,
+        )
+        for name, existing, document_id, document in (
+            ("a", False, made, "created"),
+            ("b", False, edited, "edited"),
+            ("c", True, shown, None),
+        )
+    ]
+    stub_service(monkeypatch, boards, "place_charts", returns=placed)
+
+    await charts_tools.place_charts(
+        run_context(deps), [{"entry": "a"}], network="results/base.record"
+    )
+
+    assert deps.turn_changes.documents == {made: "created", edited: "edited"}
 
 
 async def test_place_charts_returns_the_placed_entries_and_one_part_each(

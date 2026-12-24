@@ -3,15 +3,18 @@ import { renderHook, waitFor } from "@testing-library/react"
 import { createElement, type ReactNode } from "react"
 import { beforeEach, describe, expect, it } from "vitest"
 import { QueryClientProvider } from "@tanstack/react-query"
+import { mapDoc } from "@/test/fixtures/documents"
 import { stubFetch, testQueryClient } from "@/test/query-harness"
 import { finishRename } from "@/workspace/rename"
 import { useMapDocStore } from "./doc"
 import { MAP_KIND } from "./kind"
 
 const draft = (name: string) => ({
+  projectId: "p1",
   name,
   spec: { version: 1 as const, layers: [] },
-  token: "t",
+  nameDirty: true,
+  token: 1,
   dirty: true,
   saving: false,
 })
@@ -22,17 +25,8 @@ beforeEach(() => {
 
 function wrapper() {
   const http = stubFetch()
-  http.route("/api/v1/maps/", () => [
-    { id: "m1", name: "Server", project_id: "p1", updated_at: "t" },
-  ])
-  http.route("/api/v1/maps/m1", {
-    id: "m1",
-    name: "Server",
-    project_id: "p1",
-    spec: { version: 1, layers: [] },
-    created_at: "t",
-    updated_at: "t",
-  })
+  http.route("/api/v1/projects/p1/documents", () => [mapDoc({ name: "Server" })])
+  http.route("/api/v1/projects/p1/documents/m1", mapDoc({ name: "Server" }))
   const client = testQueryClient()
   return ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client }, children)

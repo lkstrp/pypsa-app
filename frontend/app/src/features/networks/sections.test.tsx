@@ -40,6 +40,7 @@ describe("ResultsSection", () => {
           title: "Grid",
           gist: null,
           origin: "catalogue",
+          document: null,
           definition: payload.definition,
         },
       ],

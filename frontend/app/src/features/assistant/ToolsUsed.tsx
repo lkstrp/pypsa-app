@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils"
 // the wrench, MCP tools (`mcp__server__name`) to the bolt.
 const TOOL_ICON: Record<string, LucideIcon> = {
   list_networks: Network,
-  save_report: FileText,
+  save_document: FileText,
   edit_report: FileText,
   run_python: FileCode2,
   run_shell: Terminal,

@@ -28,7 +28,7 @@ const PART: ChangeCardPart = {
   opened: [],
   switched: 0,
   runs: [],
-  reports: [],
+  documents: [],
   study_steps: [],
   live: false,
   files: [{ path: "config.yaml", status: "modified", additions: 2, deletions: 1 }],
@@ -56,7 +56,7 @@ describe("ChangeCard", () => {
     expect(screen.getByTestId("change-card-header")).toHaveTextContent("This turn changed")
   })
 
-  it("renders the opened, runs, reports and study sections", async () => {
+  it("renders the opened, runs, documents and study sections", async () => {
     http.route("/api/v1/runs/r1", { ...RUN, id: "r1", status: "RUNNING" }, 200)
     render(
       <ChangeCard
@@ -64,7 +64,7 @@ describe("ChangeCard", () => {
           ...PART,
           opened: [{ slot: "main", count: 3 }],
           runs: [{ run_id: "r1", name: "solve" }],
-          reports: [{ report_id: "rep1", title: "Summary", action: "created" }],
+          documents: [{ document_id: "rep1", kind: "report", title: "Summary", action: "created" }],
           study_steps: ["Compared scenarios"],
         }}
       />,
@@ -96,7 +96,7 @@ describe("ChangeCard", () => {
     ).toBeInTheDocument()
   })
 
-  it("shows the undone state: header, stopped and kept runs, deleted reports", () => {
+  it("shows the undone state: header, stopped and kept runs, deleted documents", () => {
     http.route("/api/v1/runs/r1", { ...RUN, id: "r1", status: "CANCELLED" }, 200)
     http.route("/api/v1/runs/r2", { ...RUN, id: "r2", status: "COMPLETED" }, 200)
     render(
@@ -107,15 +107,16 @@ describe("ChangeCard", () => {
             { run_id: "r1", name: "solve" },
             { run_id: "r2", name: "plot" },
           ],
-          reports: [
-            { report_id: "rep1", title: "Summary", action: "created" },
-            { report_id: "rep2", title: "Notes", action: "edited" },
+          documents: [
+            { document_id: "rep1", kind: "report", title: "Summary", action: "created" },
+            { document_id: "rep2", kind: "report", title: "Notes", action: "edited" },
           ],
           study_steps: ["Compared scenarios"],
           undone: {
             stopped_runs: ["r1"],
             kept_runs: ["r2"],
-            kept_reports: [],
+            kept_documents: [],
+            deleted_documents: ["rep1"],
             kept_files: [],
             study_steps: ["Compared scenarios"],
             restored_files: 1,
@@ -152,7 +153,8 @@ describe("ChangeCard", () => {
           undone: {
             stopped_runs: ["r1"],
             kept_runs: [],
-            kept_reports: [],
+            kept_documents: [],
+            deleted_documents: [],
             kept_files: [],
             study_steps: [],
             restored_files: 0,
@@ -168,7 +170,8 @@ describe("ChangeCard", () => {
     const undone = {
       stopped_runs: [],
       kept_runs: [],
-      kept_reports: [],
+      kept_documents: [],
+      deleted_documents: [],
       kept_files: [],
       study_steps: [],
       restored_files: 1,
@@ -181,57 +184,80 @@ describe("ChangeCard", () => {
   })
 
   it("links a live report and does not link a deleted one", () => {
-    const reports: ChangeCardPart["reports"] = [
-      { report_id: "rep1", title: "Summary", action: "created" },
+    const documents: ChangeCardPart["documents"] = [
+      { document_id: "rep1", kind: "report", title: "Summary", action: "created" },
     ]
-    const live = render(<ChangeCard part={{ ...PART, reports }} />)
+    const live = render(<ChangeCard part={{ ...PART, documents }} />)
     expect(screen.getByRole("link", { name: "Summary" })).toBeInTheDocument()
     live.unmount()
     const undone = {
       stopped_runs: [],
       kept_runs: [],
-      kept_reports: [],
+      kept_documents: [],
+      deleted_documents: ["rep1"],
       kept_files: [],
       study_steps: [],
       restored_files: 0,
     }
-    render(<ChangeCard part={{ ...PART, reports, undone }} />)
+    render(<ChangeCard part={{ ...PART, documents, undone }} />)
     expect(screen.queryByRole("link")).not.toBeInTheDocument()
     expect(screen.getByText("deleted")).toBeInTheDocument()
   })
 
-  it("says kept on the report and file rows changed after the turn", () => {
-    const reports: ChangeCardPart["reports"] = [
-      { report_id: "rep1", title: "Summary", action: "created" },
+  it("links a report the turn created that undo restored to the user's text", () => {
+    const documents: ChangeCardPart["documents"] = [
+      { document_id: "rep1", kind: "report", title: "Summary", action: "created" },
     ]
     const undone = {
       stopped_runs: [],
       kept_runs: [],
-      kept_reports: ["rep1"],
+      kept_documents: [],
+      deleted_documents: [],
+      kept_files: [],
+      study_steps: [],
+      restored_files: 0,
+    }
+    render(<ChangeCard part={{ ...PART, documents, undone }} />)
+    expect(screen.getByRole("link", { name: "Summary" })).toBeInTheDocument()
+    expect(screen.queryByText("deleted")).not.toBeInTheDocument()
+  })
+
+  it("says kept on the report and file rows changed after the turn", () => {
+    const documents: ChangeCardPart["documents"] = [
+      { document_id: "rep1", kind: "report", title: "Summary", action: "created" },
+    ]
+    const undone = {
+      stopped_runs: [],
+      kept_runs: [],
+      kept_documents: ["rep1"],
+      deleted_documents: [],
       kept_files: ["config.yaml"],
       study_steps: [],
       restored_files: 0,
     }
-    render(<ChangeCard part={{ ...PART, reports, undone }} />)
+    render(<ChangeCard part={{ ...PART, documents, undone }} />)
     expect(screen.getAllByText("kept")).toHaveLength(2)
     expect(screen.queryByText("deleted")).not.toBeInTheDocument()
     expect(screen.queryByText("restored")).not.toBeInTheDocument()
   })
 
   it("lists the kept files of a card that never diffed them, as a reaped turn's", () => {
-    const reports: ChangeCardPart["reports"] = [
-      { report_id: "rep1", title: "Summary", action: "edited" },
+    const documents: ChangeCardPart["documents"] = [
+      { document_id: "rep1", kind: "report", title: "Summary", action: "edited" },
     ]
     const undone = {
       stopped_runs: [],
       kept_runs: [],
-      kept_reports: [],
+      kept_documents: [],
+      deleted_documents: [],
       kept_files: ["config.yaml"],
       study_steps: [],
       restored_files: 0,
     }
     render(
-      <ChangeCard part={{ ...PART, files: [], from_tree: null, to_tree: null, reports, undone }} />,
+      <ChangeCard
+        part={{ ...PART, files: [], from_tree: null, to_tree: null, documents, undone }}
+      />,
     )
     expect(screen.getByText("config.yaml")).toBeInTheDocument()
     expect(screen.getByText("kept")).toBeInTheDocument()

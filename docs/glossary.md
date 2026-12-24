@@ -57,6 +57,19 @@ current version by path ownership and answers with the version that results. A p
 cannot be delivered stays pending and is retried. A run token proposes only while its run is live
 or its proposal is still pending (`published` false); a token of any other run is refused with 403.
 
+## Document
+
+A report, a map or a chart of a project, stored as a name, a kind and a list of versions. Its id and
+its address `<kind>:<id>` never change. Reports, maps and charts share one service, one set of
+routes under `/projects/{id}/documents` and one set of assistant tools.
+
+## Document version
+
+A document's body at one save, numbered from 1; the highest number is the current state. A version
+records its author, whether the assistant wrote it and the chat it came from. A save names the
+version it was made from and is refused when a newer one exists. Restore writes an old body as a
+new version. Undo of a turn deletes a document only that turn wrote, and gives any other a new version by the user who undid it.
+
 ## Version
 
 A snapshot's number within its project. The next version is always the current one plus 1. A

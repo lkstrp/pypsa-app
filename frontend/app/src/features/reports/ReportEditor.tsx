@@ -16,7 +16,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import type { ProjectResponse, ReportResponse } from "@/lib/api/types"
+import type { ProjectResponse, ReportDocument } from "@/lib/api/types"
 import { useProject } from "@/lib/api/queries"
 import { formatRelative } from "@/lib/format"
 import { canEdit } from "@/lib/roles"
@@ -83,7 +83,7 @@ function ReportEditorBody({
   retry,
   draft,
 }: {
-  report: ReportResponse
+  report: ReportDocument
   editor: Editor
   project: ProjectResponse | undefined
   titleDraft: string
@@ -137,6 +137,7 @@ function ReportEditorBody({
                   onClick={() =>
                     showDialog({
                       kind: "delete-report",
+                      projectId: report.project_id,
                       id: report.id,
                       label: report.name,
                     })
@@ -201,8 +202,17 @@ function ReportEditorBody({
   )
 }
 
-export default function ReportEditor({ reportId }: { reportId: string }) {
-  const { report, editor, saveState, saveError, retry, rename, draft } = useReportDoc(reportId)
+export default function ReportEditor({
+  projectId,
+  reportId,
+}: {
+  projectId: string
+  reportId: string
+}) {
+  const { report, editor, saveState, saveError, retry, rename, draft, flush } = useReportDoc(
+    projectId,
+    reportId,
+  )
   const { data: project } = useProject(report?.project_id)
 
   // The inspector's outline reads the live editor from here.
@@ -211,6 +221,13 @@ export default function ReportEditor({ reportId }: { reportId: string }) {
     publishEditor(editor ?? undefined)
     return () => publishEditor(undefined)
   }, [editor, publishEditor])
+
+  // The inspector's History flushes a pending save through this before it restores.
+  const [, publishFlush] = useTabBridge<() => Promise<boolean>>("flush")
+  useEffect(() => {
+    publishFlush(flush)
+    return () => publishFlush(undefined)
+  }, [flush, publishFlush])
 
   // The input's own text, decoupled from the committed name, a blank field
   // reads as still typing, not as a rename to nothing, so clearing the

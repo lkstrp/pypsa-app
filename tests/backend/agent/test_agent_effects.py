@@ -75,15 +75,15 @@ def test_chart_ref_part_is_a_registered_part_kind() -> None:
     assert effects._PARTS["chart-ref"] is ChartRefPart
 
 
-def test_the_report_listing_and_creating_tools_declare_their_effects() -> None:
-    from pypsa_app.backend.agent.reports_tools import toolset
-    from pypsa_app.backend.schemas.agent import ReportRefPart
+def test_the_document_listing_and_report_creating_tools_declare_their_effects() -> None:
+    from pypsa_app.backend.agent.documents_tools import toolset
+    from pypsa_app.backend.schemas.agent import DocumentRefPart
 
-    listing = effects.of(toolset.tools["list_reports"].tool_def)
+    listing = effects.of(toolset.tools["list_documents"].tool_def)
     assert listing == Effects((), None)
     creating = effects.of(toolset.tools["create_report"].tool_def)
-    assert set(creating.touches) == {"reports", "project-contents"}
-    assert creating.part is ReportRefPart
+    assert set(creating.touches) == {"documents", "project-contents"}
+    assert creating.part is DocumentRefPart
 
 
 def test_the_stage_tools_declare_the_layout_part() -> None:

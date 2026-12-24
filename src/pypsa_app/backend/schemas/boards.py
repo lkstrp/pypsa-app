@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from typing import Literal
+from uuid import UUID  # noqa: TC003
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from pypsa_app.backend.schemas.catalogue import CatalogueEntry  # noqa: TC001
 from pypsa_app.backend.schemas.charts import ChartDefinition  # noqa: TC001
+from pypsa_app.backend.schemas.documents import DocumentListItem  # noqa: TC001
 
 __all__ = [
     "AddEntry",
@@ -28,7 +30,10 @@ type FigureOrigin = Literal["catalogue", "asked", "adjusted", "added"]
 
 
 class BoardFigure(BaseModel):
-    """One figure on a board: `slug` is set for a catalogue slot."""
+    """One figure on a board: `slug` is set for a catalogue slot.
+
+    `document` is the chart document a stored figure shows, None for a default.
+    """
 
     entry_id: str
     slug: str | None
@@ -36,6 +41,7 @@ class BoardFigure(BaseModel):
     title: str
     gist: str | None
     origin: FigureOrigin
+    document: DocumentListItem | None
 
 
 class HiddenFigure(BaseModel):
@@ -63,7 +69,7 @@ class AddEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     definition: ChartDefinition
-    title: str = Field(min_length=1)
+    title: str = Field(min_length=1, max_length=255)
     caption: str | None = None
 
 
@@ -97,10 +103,16 @@ type PlaceItem = PlaceDefinition | PlaceEntry
 
 
 class PlacedEntry(BaseModel):
-    """What one placed item became: a new entry, or one already on the board."""
+    """What one placed item became: a new entry, or one already on the board.
+
+    `document_id` is the chart document behind a stored entry. `document` says what
+    the placement did to it, and is None when the entry was already there.
+    """
 
     entry_id: str
     title: str
     gist: str | None
     origin: FigureOrigin
     existing: bool
+    document_id: UUID | None = None
+    document: Literal["created", "edited"] | None = None

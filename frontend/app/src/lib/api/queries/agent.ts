@@ -35,7 +35,7 @@ import { adminKeys } from "./admin"
 import { boardKeys } from "./boards"
 import { networkKeys } from "./networks"
 import { projectFilterQ, projectKeys } from "./projects"
-import { reportKeys } from "./reports"
+import { documentKeys } from "./documents"
 import { runKeys } from "./runs"
 import { gated, showApiError, type ReadOptions } from "./shared"
 
@@ -66,7 +66,7 @@ const resourceStales = {
       ? [projectKeys.workdirRoot(ctx.projectId), [...boardKeys.all(ctx.projectId), "inputs"]]
       : [],
   networks: (ctx) => (ctx.projectId ? [networkKeys.list(ctx.projectId)] : []),
-  reports: () => [reportKeys.lists()],
+  documents: () => [documentKeys.lists()],
   study: (ctx) => [agentKeys.study(ctx.sessionId)],
   boards: (ctx) => (ctx.projectId ? [boardKeys.all(ctx.projectId)] : []),
 } satisfies Record<Resource, (ctx: ToolEffectContext) => QueryKeys>
@@ -170,6 +170,16 @@ export function sessionViewQuery(sessionId: string | undefined) {
   }
 }
 
+/** Whether the server's thread shows a message now, read past the cache, which may be older than it. */
+export async function sessionShowsMessage(sessionId: string, messageId: string): Promise<boolean> {
+  const view = unwrapSchema<AgentSessionView>(
+    await api.GET("/api/v1/agent/sessions/{session_id}", {
+      params: { path: { session_id: sessionId } },
+    }),
+  )
+  return !!view.messages?.some((m) => m.id === messageId)
+}
+
 /**
  * One session's view, kept current by its stream. Each open buffers frames, fetches a snapshot
  * taken after the log head, then applies the buffer over it. Outside an open, frames coalesce
@@ -232,7 +242,7 @@ export function useSessionView(
     // Not cleared on reopen: a reconnect may redeliver a tool result this client already handled.
     const firedToolIds = new Set<string>()
     const firedChartRefs = new Set<string>()
-    const firedReportRefs = new Set<string>()
+    const firedDocumentRefs = new Set<string>()
 
     const deliver = (frames: StampedFrame[]) => {
       if (frames.length === 0) return
@@ -267,12 +277,10 @@ export function useSessionView(
               if (fresh && part.live) onTurnChangedRef.current?.(frame.message_id)
               break
             }
-            if (part.type === "report-ref") {
-              if (firedReportRefs.has(key)) break
-              firedReportRefs.add(key)
-              void qc.invalidateQueries({
-                queryKey: reportKeys.detail(part.report_id),
-              })
+            if (part.type === "document-ref") {
+              if (firedDocumentRefs.has(key)) break
+              firedDocumentRefs.add(key)
+              void qc.invalidateQueries({ queryKey: documentKeys.detail(part.document_id) })
               break
             }
             if (part.type !== "chart-ref" || part.project_id !== projectIdRef.current) break
@@ -510,11 +518,14 @@ export async function undoAgentTurn(sessionId: string, messageId: string) {
   )
 }
 
-/** Refetch what an undone turn changed: reports, runs, project contents and the workdir. */
+/** Refetch what an undone turn changed: documents, boards, runs, project contents and the workdir. */
 export function invalidateUndoneTurn(qc: QueryClient, ctx: ToolEffectContext) {
-  for (const queryKey of effectKeys(["reports", "runs", "workdir", "project-contents"], ctx))
+  for (const queryKey of effectKeys(
+    ["documents", "boards", "runs", "workdir", "project-contents"],
+    ctx,
+  ))
     void qc.invalidateQueries({ queryKey })
-  void qc.invalidateQueries({ queryKey: reportKeys.details() })
+  void qc.invalidateQueries({ queryKey: documentKeys.details() })
 }
 
 export function useSendAgentMessage(sessionId: string) {

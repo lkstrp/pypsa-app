@@ -166,7 +166,7 @@ beforeEach(() => {
     data: [],
     meta: { ...LIST_META, limit: 100 },
   })
-  fetchStub.route("/api/v1/reports/", [])
+  fetchStub.route("/api/v1/projects/A/documents", [])
   // The network tabs the tests open mount the real network pane.
   fetchStub.route("/api/v1/projects/A/networks/detail", {
     ...NETWORK_ENTRY,

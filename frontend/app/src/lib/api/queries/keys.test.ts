@@ -19,7 +19,7 @@ import { settingsKeys } from "./settings"
 import { meKeys } from "./me"
 import { networkKeys, type MapValuesKey } from "./networks"
 import { projectKeys } from "./projects"
-import { reportKeys } from "./reports"
+import { documentKeys } from "./documents"
 import { runKeys } from "./runs"
 
 describe("keys", () => {
@@ -159,11 +159,12 @@ describe("keys", () => {
     expect(runKeys.configDeviations("r1")).toEqual(["run", "r1", "config-deviations"])
   })
 
-  it("pins the report keys, the project's list under the lists root", () => {
-    expect(reportKeys.lists()).toEqual(["reports"])
-    expect(reportKeys.list("p1")).toEqual(["reports", "p1"])
-    expect(reportKeys.details()).toEqual(["report"])
-    expect(reportKeys.detail("r1")).toEqual(["report", "r1"])
+  it("pins the document keys, a project's list under the lists root", () => {
+    expect(documentKeys.lists()).toEqual(["documents"])
+    expect(documentKeys.list("p1", "map")).toEqual(["documents", "p1", "map"])
+    expect(documentKeys.details()).toEqual(["document"])
+    expect(documentKeys.detail("r1")).toEqual(["document", "r1"])
+    expect(documentKeys.versions("r1")).toEqual(["documents", "versions", "r1"])
   })
 
   it("keys map values on one params object under the record's prefix, hashed by sorted keys", () => {
@@ -405,11 +406,11 @@ describe("key structure over lib/api/queries sources", () => {
       "authKeys",
       "boardKeys",
       "chartKeys",
+      "documentKeys",
       "mapKeys",
       "meKeys",
       "networkKeys",
       "projectKeys",
-      "reportKeys",
       "runKeys",
       "settingsKeys",
     ])

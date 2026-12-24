@@ -15,10 +15,10 @@ from pypsa_app.backend.listing import (
 )
 from pypsa_app.backend.models import (
     AgentSession,
+    Document,
     Project,
     ProjectMember,
     ProjectRole,
-    Report,
     Run,
     User,
 )
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
     import uuid
     from collections.abc import Sequence
 
-    from sqlalchemy import ScalarSelect, Select
+    from sqlalchemy import ColumnElement, ScalarSelect, Select
     from sqlalchemy.orm import InstrumentedAttribute, Session
 
 
@@ -91,8 +91,9 @@ def list_projects_page(
 
 
 def _count_subquery(
-    model: type[Run | Report | AgentSession | ProjectMember],
+    model: type[Run | Document | AgentSession | ProjectMember],
     project_id_col: InstrumentedAttribute[uuid.UUID],
+    *where: ColumnElement[bool],
 ) -> ScalarSelect[int]:
     """Return a correlated ``COUNT(*)`` of ``model`` rows.
 
@@ -101,7 +102,7 @@ def _count_subquery(
     return (
         select(func.count())
         .select_from(model)
-        .where(project_id_col == Project.id)
+        .where(project_id_col == Project.id, *where)
         .correlate(Project)
         .scalar_subquery()
     )
@@ -135,7 +136,9 @@ def list_all_projects_page(
         Project,
         _count_subquery(ProjectMember, ProjectMember.project_id).label("member_count"),
         _count_subquery(Run, Run.project_id).label("run_count"),
-        _count_subquery(Report, Report.project_id).label("report_count"),
+        _count_subquery(Document, Document.project_id, Document.kind == "report").label(
+            "report_count"
+        ),
         _count_subquery(AgentSession, AgentSession.project_id).label("session_count"),
     ).where(Project.id.not_in(template_holder_ids()))
 

@@ -503,7 +503,6 @@ async def test_delete_run_deletes_its_board_rows_and_only_its_own(
                 scope_id=str(target.id),
                 position=0,
                 origin="asked",
-                definition={"source": "grid", "query": {}, "files": ["a.csv"]},
             )
         )
     db.commit()

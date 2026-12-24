@@ -18,23 +18,26 @@ from pypsa_app.backend.models import (
     ProjectRole,
     RunStatus,
 )
-from pypsa_app.backend.schemas.agent import ChartPart, ReportRefPart
+from pypsa_app.backend.schemas.agent import ChartPart, DocumentRefPart
 from pypsa_app.backend.schemas.charts import (
     ChartLint,
     ChartRenderResponse,
     StatisticsChart,
     TableData,
 )
+from pypsa_app.backend.schemas.documents import (
+    ReportBody,
+    ReportDocumentResponse,
+    VersionInfo,
+)
 from pypsa_app.backend.schemas.project import WorkflowStatusResponse
-from pypsa_app.backend.schemas.report import ReportResponse
 from pypsa_app.backend.schemas.turn import (
     ProjectDirInfo,
 )
-from pypsa_app.backend.services.assistant import turn_actions
+from pypsa_app.backend.services.assistant import document_actions, turn_actions
 from pypsa_app.backend.services.assistant.results import (
     AgentBundleSubmitResponse,
-    AgentReportResponse,
-    AgentReportSaved,
+    AgentDocument,
     AgentRunCancelResponse,
 )
 from pypsa_app.backend.services.assistant.turn_sink import (
@@ -43,7 +46,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     NewPart,
     ToolResult,
 )
-from pypsa_app.backend.services.reports.document import ReportConflictError
+from pypsa_app.backend.services.documents.service import DocumentConflictError
 from tests.backend.agent.loop.helpers import (
     CHAT,
     MONITOR_ID,
@@ -77,9 +80,9 @@ async def test_usage_carries_cache_token_counts(
 RID = uuid.UUID("8a3a2e6e-0000-0000-0000-000000000000")
 
 
-def _ref_parts(events: list) -> list[ReportRefPart]:
-    """The report-ref parts the events add."""
-    return [e.part for e in of(events, NewPart) if isinstance(e.part, ReportRefPart)]
+def _ref_parts(events: list) -> list[DocumentRefPart]:
+    """The document-ref parts the events add."""
+    return [e.part for e in of(events, NewPart) if isinstance(e.part, DocumentRefPart)]
 
 
 def _touched(events: list) -> list:
@@ -102,54 +105,40 @@ async def _report_turn(
     return await collect_events(_request())
 
 
-async def test_save_report_emits_report_ref(monkeypatch: pytest.MonkeyPatch) -> None:
-    stub_service(
-        monkeypatch,
-        turn_actions,
-        "save_report_action",
-        returns=AgentReportSaved(
-            report_id=RID,
-            slug="findings",
-            name="Findings",
-            updated_at=datetime(2024, 1, 1, tzinfo=UTC),
-        ),
+def _saved() -> AgentDocument:
+    return AgentDocument(
+        document_id=RID,
+        kind="report",
+        name="Findings",
+        slug="findings",
+        address=f"report:{RID}@2",
+        version=2,
+        body={"markdown": "## A\nx"},
     )
-    events = await _report_turn(monkeypatch, [("save_report", {"markdown": "## A\nx"})])
-    refs = _ref_parts(events)
-    assert len(refs) == 1
-    assert refs[0].report_id == RID
-    assert refs[0].name == "Findings"
-    assert _touched(events) == ["project-contents", "reports"]
 
 
-async def test_edit_report_emits_report_ref(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_save_document_touches_documents_and_emits_a_chip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     stub_service(
-        monkeypatch,
-        turn_actions,
-        "edit_report_action",
-        returns=AgentReportResponse(
-            report_id=RID,
-            slug="findings",
-            name="Findings",
-            markdown="y",
-            updated_at=datetime(2024, 1, 1, tzinfo=UTC),
-        ),
+        monkeypatch, document_actions, "save_document_action", returns=_saved()
     )
     events = await _report_turn(
-        monkeypatch, [("edit_report", {"old_string": "", "new_string": "y"})]
+        monkeypatch,
+        [("save_document", {"version": 1, "body": {"markdown": "## A\nx"}})],
     )
-    refs = _ref_parts(events)
-    assert len(refs) == 1
-    assert refs[0].report_id == RID
-    assert refs[0].name == "Findings"
+    assert _touched(events) == ["boards", "documents", "project-contents"]
+    assert [(p.document_id, p.kind, p.name) for p in _ref_parts(events)] == [
+        (RID, "report", "Findings")
+    ]
 
 
-async def test_edit_report_422_emits_no_report_ref(
+async def test_edit_report_422_emits_no_document_ref(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stub_service(
         monkeypatch,
-        turn_actions,
+        document_actions,
         "edit_report_action",
         raises=UnprocessableError("Snippet not found."),
     )
@@ -160,41 +149,43 @@ async def test_edit_report_422_emits_no_report_ref(
     assert "not found" in of(events, ToolResult)[0].summary
 
 
-async def test_save_report_409_surfaces_current_and_emits_no_report_ref(
+async def test_save_document_409_surfaces_current_and_emits_no_document_ref(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    current = ReportDocumentResponse(
+        id=RID,
+        project_id=RID,
+        kind="report",
+        name="R",
+        slug="r",
+        address=f"report:{RID}",
+        version=VersionInfo(
+            number=3,
+            author=None,
+            by_assistant=False,
+            chat=None,
+            created_at=datetime(2024, 1, 1, tzinfo=UTC),
+        ),
+        effective_role=ProjectRole.EDITOR,
+        created_at=datetime(2024, 1, 1, tzinfo=UTC),
+        updated_at=datetime(2024, 1, 1, tzinfo=UTC),
+        body=ReportBody(markdown="server copy"),
+    )
     stub_service(
         monkeypatch,
-        turn_actions,
-        "save_report_action",
-        raises=ReportConflictError(
-            ReportResponse(
-                id=RID,
-                slug="r",
-                name="R",
-                project_id=RID,
-                markdown="server copy",
-                effective_role=ProjectRole.EDITOR,
-                created_at=datetime(2024, 1, 1, tzinfo=UTC),
-                updated_at=datetime(2024, 1, 1, tzinfo=UTC),
-            )
-        ),
+        document_actions,
+        "save_document_action",
+        raises=DocumentConflictError(current),
     )
-
-    async def stream_model(messages, info: AgentInfo):
-        if len(messages) == 1:
-            args = json.dumps({"markdown": "mine", "updated_at": "2023-12-31T00:00:00"})
-            yield {0: DeltaToolCall(name="save_report", json_args=args)}
-        else:
-            yield "Saved."
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_request())
+    events = await _report_turn(
+        monkeypatch,
+        [("save_document", {"version": 1, "body": {"markdown": "mine"}})],
+    )
 
     assert not _ref_parts(events)
     summary = of(events, ToolResult)[0].summary
-    assert "current" in summary
-    assert "The report changed since you opened it." in summary
+    assert "server copy" in summary
+    assert "The document changed since you opened it." in summary
 
 
 async def _run_config_turn(

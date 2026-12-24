@@ -1,5 +1,5 @@
 import { ConfirmDialog } from "@/components/ConfirmDialog"
-import { useDeleteReport, useReport } from "@/lib/api/queries"
+import { useDeleteDocument, useDocument } from "@/lib/api/queries"
 import type { DialogRequest } from "@/lib/stores/dialogs"
 import { clearStash } from "./drafts"
 
@@ -13,14 +13,18 @@ export function DeleteReportConfirm({
   request: DeleteRequest
   onOpenChange: (open: boolean) => void
 }) {
-  const remove = useDeleteReport()
+  const remove = useDeleteDocument()
   return (
     <ConfirmDialog
       title="Delete report?"
       description={`“${request.label}” and everything written in it will be permanently deleted.`}
       confirmLabel="Delete report"
       cancelLabel="Keep report"
-      action={() => remove.mutateAsync(request.id).then(() => clearStash(request.id))}
+      action={() =>
+        remove
+          .mutateAsync({ projectId: request.projectId, id: request.id, kind: "report" })
+          .then(() => clearStash(request.id))
+      }
       onOpenChange={onOpenChange}
     />
   )
@@ -37,12 +41,11 @@ export function DiscardEditsConfirm({
   request: DiscardRequest
   onOpenChange: (open: boolean) => void
 }) {
-  const reportIds = request.tabs.flatMap(({ desc }) =>
-    desc.kind === "report" ? [desc.reportId] : [],
-  )
-  const single = request.mode === "close" ? reportIds[0] : undefined
+  const reports = request.tabs.flatMap(({ desc }) => (desc.kind === "report" ? [desc] : []))
+  const reportIds = reports.map((d) => d.reportId)
+  const single = request.mode === "close" ? reports[0] : undefined
   // The warm cache, not a fetch: the tab being closed was just rendered from it.
-  const { data: report } = useReport(single)
+  const { data: report } = useDocument(single?.projectId, single?.reportId)
   const name = report?.name?.trim()
 
   const description =

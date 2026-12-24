@@ -34,6 +34,7 @@
       "$ref": "#/components/schemas/ChartDefinition"
      },
      "title": {
+      "maxLength": 255,
       "minLength": 1,
       "title": "Title",
       "type": "string"
@@ -47,7 +48,7 @@
     "type": "object"
    },
    "Address": {
-    "description": "A surface (`<kind>:<id>`), optionally a section of it and an item in that.",
+    "description": "A surface (`<kind>:<id>`), optionally a section of it and an item in that.\n\nA document surface instead takes an optional version.",
     "properties": {
      "item": {
       "anyOf": [
@@ -74,6 +75,17 @@
      "surface": {
       "title": "Surface",
       "type": "string"
+     },
+     "version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Version"
      }
     },
     "required": [
@@ -534,9 +546,9 @@
          "chart": "#/components/schemas/ChartPart",
          "chart-ref": "#/components/schemas/ChartRefPart",
          "compaction": "#/components/schemas/CompactionPart",
+         "document-ref": "#/components/schemas/DocumentRefPart",
          "feedback-draft": "#/components/schemas/FeedbackDraftPart",
          "layout": "#/components/schemas/LayoutPart",
-         "report-ref": "#/components/schemas/ReportRefPart",
          "run-ref": "#/components/schemas/RunRefPart",
          "text": "#/components/schemas/TextPart",
          "tool-call": "#/components/schemas/ToolCallPart"
@@ -560,7 +572,7 @@
          "$ref": "#/components/schemas/ChartPart"
         },
         {
-         "$ref": "#/components/schemas/ReportRefPart"
+         "$ref": "#/components/schemas/DocumentRefPart"
         },
         {
          "$ref": "#/components/schemas/ChartRefPart"
@@ -1782,10 +1794,20 @@
     "type": "object"
    },
    "BoardFigure": {
-    "description": "One figure on a board: `slug` is set for a catalogue slot.",
+    "description": "One figure on a board: `slug` is set for a catalogue slot.\n\n`document` is the chart document a stored figure shows, None for a default.",
     "properties": {
      "definition": {
       "$ref": "#/components/schemas/ChartDefinition"
+     },
+     "document": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DocumentListItem"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "entry_id": {
       "title": "Entry Id",
@@ -1827,7 +1849,8 @@
      "definition",
      "title",
      "gist",
-     "origin"
+     "origin",
+     "document"
     ],
     "title": "BoardFigure",
     "type": "object"
@@ -2081,6 +2104,38 @@
     "title": "CapacityMapQuery",
     "type": "object"
    },
+   "CardDocument": {
+    "properties": {
+     "action": {
+      "enum": [
+       "created",
+       "edited"
+      ],
+      "title": "Action",
+      "type": "string"
+     },
+     "document_id": {
+      "format": "uuid",
+      "title": "Document Id",
+      "type": "string"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/DocumentKind"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "document_id",
+     "kind",
+     "title",
+     "action"
+    ],
+    "title": "CardDocument",
+    "type": "object"
+   },
    "CardOpened": {
     "description": "How many surfaces a turn opened in one stage slot.",
     "properties": {
@@ -2102,34 +2157,6 @@
      "count"
     ],
     "title": "CardOpened",
-    "type": "object"
-   },
-   "CardReport": {
-    "properties": {
-     "action": {
-      "enum": [
-       "created",
-       "edited"
-      ],
-      "title": "Action",
-      "type": "string"
-     },
-     "report_id": {
-      "format": "uuid",
-      "title": "Report Id",
-      "type": "string"
-     },
-     "title": {
-      "title": "Title",
-      "type": "string"
-     }
-    },
-    "required": [
-     "report_id",
-     "title",
-     "action"
-    ],
-    "title": "CardReport",
     "type": "object"
    },
    "CardRun": {
@@ -2154,21 +2181,30 @@
    "CardUndone": {
     "description": "What undoing the turn did, kept on its card.",
     "properties": {
+     "deleted_documents": {
+      "default": [],
+      "items": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "title": "Deleted Documents",
+      "type": "array"
+     },
+     "kept_documents": {
+      "default": [],
+      "items": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "title": "Kept Documents",
+      "type": "array"
+     },
      "kept_files": {
       "default": [],
       "items": {
        "type": "string"
       },
       "title": "Kept Files",
-      "type": "array"
-     },
-     "kept_reports": {
-      "default": [],
-      "items": {
-       "format": "uuid",
-       "type": "string"
-      },
-      "title": "Kept Reports",
       "type": "array"
      },
      "kept_runs": {
@@ -2305,8 +2341,16 @@
     "type": "object"
    },
    "ChangeCardPart": {
-    "description": "What a turn changed: workflow files, surfaces, runs, reports, study steps.\n\nLive while the turn runs, final once it settles. The tree SHAs are null for\na turn without workdir changes. ``restorable`` is true only when\n``from_tree`` is the snapshot taken as the turn started: any older base\nalso holds edits that are not the turn's, so Undo leaves the files.\n``undoable`` is true on a settled turn's own card, never on a live one or\non the copy a fork carries, whose row has no record to undo.",
+    "description": "What a turn changed: workflow files, surfaces, runs, documents, study steps.\n\nLive while the turn runs, final once it settles. The tree SHAs are null for\na turn without workdir changes. ``restorable`` is true only when\n``from_tree`` is the snapshot taken as the turn started: any older base\nalso holds edits that are not the turn's, so Undo leaves the files.\n``undoable`` is true on a settled turn's own card, never on a live one or\non the copy a fork carries, whose row has no record to undo.",
     "properties": {
+     "documents": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/CardDocument"
+      },
+      "title": "Documents",
+      "type": "array"
+     },
      "files": {
       "items": {
        "$ref": "#/components/schemas/ChangedFileEntry"
@@ -2336,14 +2380,6 @@
        "$ref": "#/components/schemas/CardOpened"
       },
       "title": "Opened",
-      "type": "array"
-     },
-     "reports": {
-      "default": [],
-      "items": {
-       "$ref": "#/components/schemas/CardReport"
-      },
-      "title": "Reports",
       "type": "array"
      },
      "restorable": {
@@ -2454,6 +2490,30 @@
     "title": "ChangedFileEntry",
     "type": "object"
    },
+   "ChartBody": {
+    "additionalProperties": false,
+    "properties": {
+     "caption": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Caption"
+     },
+     "definition": {
+      "$ref": "#/components/schemas/ChartDefinition"
+     }
+    },
+    "required": [
+     "definition"
+    ],
+    "title": "ChartBody",
+    "type": "object"
+   },
    "ChartData": {
     "discriminator": {
      "mapping": {
@@ -2543,6 +2603,153 @@
       "$ref": "#/components/schemas/TableChart"
      }
     ]
+   },
+   "ChartDocumentCreate": {
+    "additionalProperties": false,
+    "properties": {
+     "body": {
+      "$ref": "#/components/schemas/ChartBody"
+     },
+     "kind": {
+      "const": "chart",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 255,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "kind",
+     "body"
+    ],
+    "title": "ChartDocumentCreate",
+    "type": "object"
+   },
+   "ChartDocumentResponse": {
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "body": {
+      "$ref": "#/components/schemas/ChartBody"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "effective_role": {
+      "$ref": "#/components/schemas/ProjectRole"
+     },
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "const": "chart",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     },
+     "slug": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Slug"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     },
+     "version": {
+      "$ref": "#/components/schemas/VersionInfo"
+     }
+    },
+    "required": [
+     "id",
+     "project_id",
+     "name",
+     "slug",
+     "address",
+     "version",
+     "effective_role",
+     "created_at",
+     "updated_at",
+     "kind",
+     "body"
+    ],
+    "title": "ChartDocumentResponse",
+    "type": "object"
+   },
+   "ChartDocumentSave": {
+    "additionalProperties": false,
+    "properties": {
+     "autosave": {
+      "default": false,
+      "title": "Autosave",
+      "type": "boolean"
+     },
+     "body": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ChartBody"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "kind": {
+      "const": "chart",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "maxLength": 255,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "version": {
+      "minimum": 1.0,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "kind"
+    ],
+    "title": "ChartDocumentSave",
+    "type": "object"
    },
    "ChartLint": {
     "description": "What a generic chart would draw, so the agent can check before citing it.",
@@ -2971,6 +3178,44 @@
      }
     },
     "title": "ChartStyle",
+    "type": "object"
+   },
+   "ChatOrigin": {
+    "description": "The chat a version was made in; the ids only for the conversation's owner.",
+    "properties": {
+     "by": {
+      "title": "By",
+      "type": "string"
+     },
+     "message_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Message Id"
+     },
+     "session_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Session Id"
+     }
+    },
+    "required": [
+     "by"
+    ],
+    "title": "ChatOrigin",
     "type": "object"
    },
    "ChoiceOption": {
@@ -4090,6 +4335,150 @@
      }
     },
     "title": "DispatchQuery",
+    "type": "object"
+   },
+   "DocumentKind": {
+    "enum": [
+     "report",
+     "map",
+     "chart"
+    ],
+    "type": "string"
+   },
+   "DocumentListItem": {
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "effective_role": {
+      "$ref": "#/components/schemas/ProjectRole"
+     },
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/DocumentKind"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     },
+     "slug": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Slug"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     },
+     "version": {
+      "$ref": "#/components/schemas/VersionInfo"
+     }
+    },
+    "required": [
+     "id",
+     "project_id",
+     "name",
+     "slug",
+     "address",
+     "version",
+     "effective_role",
+     "created_at",
+     "updated_at",
+     "kind"
+    ],
+    "title": "DocumentListItem",
+    "type": "object"
+   },
+   "DocumentRefPart": {
+    "description": "A write to a document, rendered as a chip linking it.",
+    "properties": {
+     "document_id": {
+      "format": "uuid",
+      "title": "Document Id",
+      "type": "string"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/DocumentKind"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "type": {
+      "const": "document-ref",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "document_id",
+     "kind",
+     "name"
+    ],
+    "title": "DocumentRefPart",
+    "type": "object"
+   },
+   "DocumentResponse": {
+    "discriminator": {
+     "mapping": {
+      "chart": "#/components/schemas/ChartDocumentResponse",
+      "map": "#/components/schemas/MapDocumentResponse",
+      "report": "#/components/schemas/ReportDocumentResponse"
+     },
+     "propertyName": "kind"
+    },
+    "oneOf": [
+     {
+      "$ref": "#/components/schemas/ReportDocumentResponse"
+     },
+     {
+      "$ref": "#/components/schemas/MapDocumentResponse"
+     },
+     {
+      "$ref": "#/components/schemas/ChartDocumentResponse"
+     }
+    ]
+   },
+   "DocumentUse": {
+    "description": "One place a document is used: which holder, and the address there.",
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "holder": {
+      "title": "Holder",
+      "type": "string"
+     }
+    },
+    "required": [
+     "holder",
+     "address"
+    ],
+    "title": "DocumentUse",
     "type": "object"
    },
    "DurationMarks": {
@@ -6477,22 +6866,10 @@
     "title": "MapConversion",
     "type": "object"
    },
-   "MapCreate": {
+   "MapDocumentCreate": {
     "additionalProperties": false,
     "properties": {
-     "name": {
-      "default": "Untitled map",
-      "maxLength": 255,
-      "minLength": 1,
-      "title": "Name",
-      "type": "string"
-     },
-     "project_id": {
-      "format": "uuid",
-      "title": "Project Id",
-      "type": "string"
-     },
-     "spec": {
+     "body": {
       "anyOf": [
        {
         "$ref": "#/components/schemas/MapSpec"
@@ -6501,12 +6878,145 @@
         "type": "null"
        }
       ]
+     },
+     "kind": {
+      "const": "map",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "maxLength": 255,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
      }
     },
     "required": [
-     "project_id"
+     "name",
+     "kind"
     ],
-    "title": "MapCreate",
+    "title": "MapDocumentCreate",
+    "type": "object"
+   },
+   "MapDocumentResponse": {
+    "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "body": {
+      "$ref": "#/components/schemas/MapSpec"
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "effective_role": {
+      "$ref": "#/components/schemas/ProjectRole"
+     },
+     "id": {
+      "format": "uuid",
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "const": "map",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     },
+     "project_id": {
+      "format": "uuid",
+      "title": "Project Id",
+      "type": "string"
+     },
+     "slug": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Slug"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     },
+     "version": {
+      "$ref": "#/components/schemas/VersionInfo"
+     }
+    },
+    "required": [
+     "id",
+     "project_id",
+     "name",
+     "slug",
+     "address",
+     "version",
+     "effective_role",
+     "created_at",
+     "updated_at",
+     "kind",
+     "body"
+    ],
+    "title": "MapDocumentResponse",
+    "type": "object"
+   },
+   "MapDocumentSave": {
+    "additionalProperties": false,
+    "properties": {
+     "autosave": {
+      "default": false,
+      "title": "Autosave",
+      "type": "boolean"
+     },
+     "body": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MapSpec"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "kind": {
+      "const": "map",
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "anyOf": [
+       {
+        "maxLength": 255,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Name"
+     },
+     "version": {
+      "minimum": 1.0,
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version",
+     "kind"
+    ],
+    "title": "MapDocumentSave",
     "type": "object"
    },
    "MapEdges": {
@@ -6845,60 +7355,18 @@
     ],
     "title": "MapLayerRender"
    },
-   "MapLayerRenderBody": {
+   "MapLayerRenderRequest": {
     "additionalProperties": false,
-    "description": "A layer to draw and the project whose files and networks it reads.",
+    "description": "A layer to draw; the project is the route's.",
     "properties": {
      "layer": {
       "$ref": "#/components/schemas/MapLayer"
-     },
-     "project_id": {
-      "format": "uuid",
-      "title": "Project Id",
-      "type": "string"
      }
     },
     "required": [
-     "project_id",
      "layer"
     ],
-    "title": "MapLayerRenderBody",
-    "type": "object"
-   },
-   "MapListItem": {
-    "properties": {
-     "id": {
-      "format": "uuid",
-      "title": "Id",
-      "type": "string"
-     },
-     "layer_count": {
-      "title": "Layer Count",
-      "type": "integer"
-     },
-     "name": {
-      "title": "Name",
-      "type": "string"
-     },
-     "project_id": {
-      "format": "uuid",
-      "title": "Project Id",
-      "type": "string"
-     },
-     "updated_at": {
-      "format": "date-time",
-      "title": "Updated At",
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "project_id",
-     "name",
-     "layer_count",
-     "updated_at"
-    ],
-    "title": "MapListItem",
+    "title": "MapLayerRenderRequest",
     "type": "object"
    },
    "MapLocations": {
@@ -7001,47 +7469,6 @@
      "tier"
     ],
     "title": "MapPlace",
-    "type": "object"
-   },
-   "MapResponse": {
-    "properties": {
-     "created_at": {
-      "format": "date-time",
-      "title": "Created At",
-      "type": "string"
-     },
-     "id": {
-      "format": "uuid",
-      "title": "Id",
-      "type": "string"
-     },
-     "name": {
-      "title": "Name",
-      "type": "string"
-     },
-     "project_id": {
-      "format": "uuid",
-      "title": "Project Id",
-      "type": "string"
-     },
-     "spec": {
-      "$ref": "#/components/schemas/MapSpec"
-     },
-     "updated_at": {
-      "format": "date-time",
-      "title": "Updated At",
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "project_id",
-     "name",
-     "spec",
-     "created_at",
-     "updated_at"
-    ],
-    "title": "MapResponse",
     "type": "object"
    },
    "MapSnapshotsResponse": {
@@ -7380,45 +7807,6 @@
      "capacity"
     ],
     "title": "MapUnitGroup",
-    "type": "object"
-   },
-   "MapUpdate": {
-    "additionalProperties": false,
-    "description": "A whole-document save, carrying the updated_at it was based on.",
-    "properties": {
-     "name": {
-      "anyOf": [
-       {
-        "maxLength": 255,
-        "minLength": 1,
-        "type": "string"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Name"
-     },
-     "spec": {
-      "anyOf": [
-       {
-        "$ref": "#/components/schemas/MapSpec"
-       },
-       {
-        "type": "null"
-       }
-      ]
-     },
-     "updated_at": {
-      "format": "date-time",
-      "title": "Updated At",
-      "type": "string"
-     }
-    },
-    "required": [
-     "updated_at"
-    ],
-    "title": "MapUpdate",
     "type": "object"
    },
    "MeUsageResponse": {
@@ -8439,9 +8827,9 @@
         "chart": "#/components/schemas/ChartPart",
         "chart-ref": "#/components/schemas/ChartRefPart",
         "compaction": "#/components/schemas/CompactionPart",
+        "document-ref": "#/components/schemas/DocumentRefPart",
         "feedback-draft": "#/components/schemas/FeedbackDraftPart",
         "layout": "#/components/schemas/LayoutPart",
-        "report-ref": "#/components/schemas/ReportRefPart",
         "run-ref": "#/components/schemas/RunRefPart",
         "text": "#/components/schemas/TextPart",
         "tool-call": "#/components/schemas/ToolCallPart"
@@ -8465,7 +8853,7 @@
         "$ref": "#/components/schemas/ChartPart"
        },
        {
-        "$ref": "#/components/schemas/ReportRefPart"
+        "$ref": "#/components/schemas/DocumentRefPart"
        },
        {
         "$ref": "#/components/schemas/ChartRefPart"
@@ -9673,46 +10061,34 @@
     "title": "RegisterResponse",
     "type": "object"
    },
-   "ReportAppend": {
-    "description": "Text to append to the end of the report body.",
+   "ReportBody": {
+    "additionalProperties": false,
     "properties": {
      "markdown": {
-      "maxLength": 200000,
-      "minLength": 1,
+      "default": "",
       "title": "Markdown",
       "type": "string"
      }
     },
-    "required": [
-     "markdown"
-    ],
-    "title": "ReportAppend",
+    "title": "ReportBody",
     "type": "object"
    },
-   "ReportAppendResponse": {
-    "description": "The report after an append, and whether the block was written.",
+   "ReportDocumentCreate": {
+    "additionalProperties": false,
     "properties": {
-     "appended": {
-      "title": "Appended",
-      "type": "boolean"
+     "body": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReportBody"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
-     "report": {
-      "$ref": "#/components/schemas/ReportResponse"
-     }
-    },
-    "required": [
-     "report",
-     "appended"
-    ],
-    "title": "ReportAppendResponse",
-    "type": "object"
-   },
-   "ReportCreate": {
-    "properties": {
-     "markdown": {
-      "default": "",
-      "maxLength": 200000,
-      "title": "Markdown",
+     "kind": {
+      "const": "report",
+      "title": "Kind",
       "type": "string"
      },
      "name": {
@@ -9720,22 +10096,24 @@
       "minLength": 1,
       "title": "Name",
       "type": "string"
-     },
-     "project_id": {
-      "format": "uuid",
-      "title": "Project Id",
-      "type": "string"
      }
     },
     "required": [
      "name",
-     "project_id"
+     "kind"
     ],
-    "title": "ReportCreate",
+    "title": "ReportDocumentCreate",
     "type": "object"
    },
-   "ReportListItem": {
+   "ReportDocumentResponse": {
     "properties": {
+     "address": {
+      "title": "Address",
+      "type": "string"
+     },
+     "body": {
+      "$ref": "#/components/schemas/ReportBody"
+     },
      "created_at": {
       "format": "date-time",
       "title": "Created At",
@@ -9749,80 +10127,9 @@
       "title": "Id",
       "type": "string"
      },
-     "name": {
-      "title": "Name",
-      "type": "string"
-     },
-     "project_id": {
-      "format": "uuid",
-      "title": "Project Id",
-      "type": "string"
-     },
-     "slug": {
-      "title": "Slug",
-      "type": "string"
-     },
-     "updated_at": {
-      "format": "date-time",
-      "title": "Updated At",
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "name",
-     "slug",
-     "project_id",
-     "effective_role",
-     "created_at",
-     "updated_at"
-    ],
-    "title": "ReportListItem",
-    "type": "object"
-   },
-   "ReportRefPart": {
-    "description": "A write to a report, rendered as a chip linking it.",
-    "properties": {
-     "name": {
-      "title": "Name",
-      "type": "string"
-     },
-     "report_id": {
-      "format": "uuid",
-      "title": "Report Id",
-      "type": "string"
-     },
-     "type": {
-      "const": "report-ref",
-      "title": "Type",
-      "type": "string"
-     }
-    },
-    "required": [
-     "type",
-     "report_id",
-     "name"
-    ],
-    "title": "ReportRefPart",
-    "type": "object"
-   },
-   "ReportResponse": {
-    "properties": {
-     "created_at": {
-      "format": "date-time",
-      "title": "Created At",
-      "type": "string"
-     },
-     "effective_role": {
-      "$ref": "#/components/schemas/ProjectRole"
-     },
-     "id": {
-      "format": "uuid",
-      "title": "Id",
-      "type": "string"
-     },
-     "markdown": {
-      "title": "Markdown",
+     "kind": {
+      "const": "report",
+      "title": "Kind",
       "type": "string"
      },
      "name": {
@@ -9835,42 +10142,63 @@
       "type": "string"
      },
      "slug": {
-      "title": "Slug",
-      "type": "string"
-     },
-     "updated_at": {
-      "format": "date-time",
-      "title": "Updated At",
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "name",
-     "slug",
-     "project_id",
-     "effective_role",
-     "created_at",
-     "updated_at",
-     "markdown"
-    ],
-    "title": "ReportResponse",
-    "type": "object"
-   },
-   "ReportUpdate": {
-    "description": "A save, carrying the updated_at it was based on as a concurrency token.\n\nA report's project is fixed at creation, so there is no ``project_id``\nfield here.",
-    "properties": {
-     "markdown": {
       "anyOf": [
        {
-        "maxLength": 200000,
         "type": "string"
        },
        {
         "type": "null"
        }
       ],
-      "title": "Markdown"
+      "title": "Slug"
+     },
+     "updated_at": {
+      "format": "date-time",
+      "title": "Updated At",
+      "type": "string"
+     },
+     "version": {
+      "$ref": "#/components/schemas/VersionInfo"
+     }
+    },
+    "required": [
+     "id",
+     "project_id",
+     "name",
+     "slug",
+     "address",
+     "version",
+     "effective_role",
+     "created_at",
+     "updated_at",
+     "kind",
+     "body"
+    ],
+    "title": "ReportDocumentResponse",
+    "type": "object"
+   },
+   "ReportDocumentSave": {
+    "additionalProperties": false,
+    "properties": {
+     "autosave": {
+      "default": false,
+      "title": "Autosave",
+      "type": "boolean"
+     },
+     "body": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReportBody"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "kind": {
+      "const": "report",
+      "title": "Kind",
+      "type": "string"
      },
      "name": {
       "anyOf": [
@@ -9885,16 +10213,17 @@
       ],
       "title": "Name"
      },
-     "updated_at": {
-      "format": "date-time",
-      "title": "Updated At",
-      "type": "string"
+     "version": {
+      "minimum": 1.0,
+      "title": "Version",
+      "type": "integer"
      }
     },
     "required": [
-     "updated_at"
+     "version",
+     "kind"
     ],
-    "title": "ReportUpdate",
+    "title": "ReportDocumentSave",
     "type": "object"
    },
    "ResendVerificationRequest": {
@@ -9919,7 +10248,7 @@
      "project-contents",
      "workdir",
      "networks",
-     "reports",
+     "documents",
      "boards",
      "study"
     ],
@@ -14213,6 +14542,52 @@
     "title": "VerifyResponse",
     "type": "object"
    },
+   "VersionInfo": {
+    "properties": {
+     "author": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/UserPublicResponse"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "by_assistant": {
+      "title": "By Assistant",
+      "type": "boolean"
+     },
+     "chat": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ChatOrigin"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+     },
+     "number": {
+      "title": "Number",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "number",
+     "author",
+     "by_assistant",
+     "chat",
+     "created_at"
+    ],
+    "title": "VersionInfo",
+    "type": "object"
+   },
    "VersionResponse": {
     "properties": {
      "agent": {
@@ -17022,364 +17397,6 @@
     ]
    }
   },
-  "/api/v1/maps/": {
-   "get": {
-    "description": "Return the project's maps, newest first.",
-    "operationId": "list_maps_api_v1_maps__get",
-    "parameters": [
-     {
-      "description": "The project whose maps to list",
-      "in": "query",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "The project whose maps to list",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "items": {
-          "$ref": "#/components/schemas/MapListItem"
-         },
-         "title": "Response List Maps Api V1 Maps  Get",
-         "type": "array"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "List Maps",
-    "tags": [
-     "maps"
-    ]
-   },
-   "post": {
-    "description": "Create a map in a project the caller can edit.",
-    "operationId": "create_map_api_v1_maps__post",
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/MapCreate"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/MapResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Create Map",
-    "tags": [
-     "maps"
-    ]
-   }
-  },
-  "/api/v1/maps/layers/render": {
-   "post": {
-    "description": "Draw one layer with the hash of its source.\n\n`missing` with the path for a source that is gone. A file a live run may\nstill write answers 409, as `/charts/render` does.",
-    "operationId": "render_map_layer_api_v1_maps_layers_render_post",
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/MapLayerRenderBody"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/MapLayerRender"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Render Map Layer",
-    "tags": [
-     "maps"
-    ]
-   }
-  },
-  "/api/v1/maps/sources": {
-   "get": {
-    "description": "Return the ready networks and the grid or geometry files a layer can read.",
-    "operationId": "list_sources_api_v1_maps_sources_get",
-    "parameters": [
-     {
-      "description": "The project to list sources of",
-      "in": "query",
-      "name": "project_id",
-      "required": true,
-      "schema": {
-       "description": "The project to list sources of",
-       "format": "uuid",
-       "title": "Project Id",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/MapSources"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "List Sources",
-    "tags": [
-     "maps"
-    ]
-   }
-  },
-  "/api/v1/maps/{map_id}": {
-   "delete": {
-    "operationId": "delete_map_api_v1_maps__map_id__delete",
-    "parameters": [
-     {
-      "description": "Map UUID",
-      "in": "path",
-      "name": "map_id",
-      "required": true,
-      "schema": {
-       "description": "Map UUID",
-       "format": "uuid",
-       "title": "Map Id",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "204": {
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Delete Map",
-    "tags": [
-     "maps"
-    ]
-   },
-   "get": {
-    "operationId": "get_map_api_v1_maps__map_id__get",
-    "parameters": [
-     {
-      "description": "Map UUID",
-      "in": "path",
-      "name": "map_id",
-      "required": true,
-      "schema": {
-       "description": "Map UUID",
-       "format": "uuid",
-       "title": "Map Id",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/MapResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Get Map",
-    "tags": [
-     "maps"
-    ]
-   },
-   "put": {
-    "description": "Replace the whole document, refusing a write based on a replaced version.\n\nThe 409 carries the current map. A rename is a PUT with ``name`` only.",
-    "operationId": "save_map_api_v1_maps__map_id__put",
-    "parameters": [
-     {
-      "description": "Map UUID",
-      "in": "path",
-      "name": "map_id",
-      "required": true,
-      "schema": {
-       "description": "Map UUID",
-       "format": "uuid",
-       "title": "Map Id",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/MapUpdate"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/MapResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Save Map",
-    "tags": [
-     "maps"
-    ]
-   }
-  },
-  "/api/v1/maps/{map_id}/duplicate": {
-   "post": {
-    "operationId": "duplicate_map_api_v1_maps__map_id__duplicate_post",
-    "parameters": [
-     {
-      "description": "Map UUID",
-      "in": "path",
-      "name": "map_id",
-      "required": true,
-      "schema": {
-       "description": "Map UUID",
-       "format": "uuid",
-       "title": "Map Id",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/MapResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Duplicate Map",
-    "tags": [
-     "maps"
-    ]
-   }
-  },
   "/api/v1/me/usage": {
    "get": {
     "description": "Return the user's spend for one UTC calendar month.\n\nThe current month is the default.",
@@ -18379,6 +18396,579 @@
     ]
    }
   },
+  "/api/v1/projects/{project_id}/documents": {
+   "get": {
+    "description": "Return the project's documents of one kind, most recently saved first.",
+    "operationId": "list_documents_api_v1_projects__project_id__documents_get",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "kind",
+      "required": true,
+      "schema": {
+       "$ref": "#/components/schemas/DocumentKind"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/DocumentListItem"
+         },
+         "title": "Response List Documents Api V1 Projects  Project Id  Documents Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Documents",
+    "tags": [
+     "documents"
+    ]
+   },
+   "post": {
+    "description": "Create a document; without a body it starts from the kind's empty one.",
+    "operationId": "create_document_api_v1_projects__project_id__documents_post",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "discriminator": {
+         "mapping": {
+          "chart": "#/components/schemas/ChartDocumentCreate",
+          "map": "#/components/schemas/MapDocumentCreate",
+          "report": "#/components/schemas/ReportDocumentCreate"
+         },
+         "propertyName": "kind"
+        },
+        "oneOf": [
+         {
+          "$ref": "#/components/schemas/ReportDocumentCreate"
+         },
+         {
+          "$ref": "#/components/schemas/MapDocumentCreate"
+         },
+         {
+          "$ref": "#/components/schemas/ChartDocumentCreate"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DocumentResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Create Document",
+    "tags": [
+     "documents"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/documents/{document_id}": {
+   "delete": {
+    "operationId": "delete_document_api_v1_projects__project_id__documents__document_id__delete",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "document_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Document Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Delete Document",
+    "tags": [
+     "documents"
+    ]
+   },
+   "get": {
+    "description": "Return the document at `version`, the newest by default.",
+    "operationId": "get_document_api_v1_projects__project_id__documents__document_id__get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "document_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Document Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "version",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Version"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DocumentResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Get Document",
+    "tags": [
+     "documents"
+    ]
+   },
+   "put": {
+    "description": "Save a name, a body or both, made from `version`.\n\nA newer version answers 409 with the current document.",
+    "operationId": "save_document_api_v1_projects__project_id__documents__document_id__put",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "document_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Document Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "discriminator": {
+         "mapping": {
+          "chart": "#/components/schemas/ChartDocumentSave",
+          "map": "#/components/schemas/MapDocumentSave",
+          "report": "#/components/schemas/ReportDocumentSave"
+         },
+         "propertyName": "kind"
+        },
+        "oneOf": [
+         {
+          "$ref": "#/components/schemas/ReportDocumentSave"
+         },
+         {
+          "$ref": "#/components/schemas/MapDocumentSave"
+         },
+         {
+          "$ref": "#/components/schemas/ChartDocumentSave"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DocumentResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Save Document",
+    "tags": [
+     "documents"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/documents/{document_id}/duplicate": {
+   "post": {
+    "operationId": "duplicate_document_api_v1_projects__project_id__documents__document_id__duplicate_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "document_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Document Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DocumentResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Duplicate Document",
+    "tags": [
+     "documents"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/documents/{document_id}/uses": {
+   "get": {
+    "description": "Return where the document is used.",
+    "operationId": "document_uses_api_v1_projects__project_id__documents__document_id__uses_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "document_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Document Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/DocumentUse"
+         },
+         "title": "Response Document Uses Api V1 Projects  Project Id  Documents  Document Id  Uses Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Document Uses",
+    "tags": [
+     "documents"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/documents/{document_id}/versions": {
+   "get": {
+    "description": "Return the document's versions, newest first.",
+    "operationId": "list_versions_api_v1_projects__project_id__documents__document_id__versions_get",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "document_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Document Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/VersionInfo"
+         },
+         "title": "Response List Versions Api V1 Projects  Project Id  Documents  Document Id  Versions Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Versions",
+    "tags": [
+     "documents"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/documents/{document_id}/versions/{number}/restore": {
+   "post": {
+    "description": "Append an old version's body as the newest version.",
+    "operationId": "restore_version_api_v1_projects__project_id__documents__document_id__versions__number__restore_post",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "document_id",
+      "required": true,
+      "schema": {
+       "format": "uuid",
+       "title": "Document Id",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "number",
+      "required": true,
+      "schema": {
+       "title": "Number",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DocumentResponse"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Restore Version",
+    "tags": [
+     "documents"
+    ]
+   }
+  },
   "/api/v1/projects/{project_id}/files": {
    "get": {
     "description": "List the immediate children of one directory with size, type and digest.",
@@ -18528,6 +19118,108 @@
     "summary": "Redirect To File",
     "tags": [
      "projects"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/map-layers/render": {
+   "post": {
+    "description": "Draw one layer with the hash of its source.\n\n`missing` with the path for a source that is gone. A file a live run may\nstill write answers 409, as `/charts/render` does.",
+    "operationId": "render_map_layer_api_v1_projects__project_id__map_layers_render_post",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MapLayerRenderRequest"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapLayerRender"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Render Map Layer",
+    "tags": [
+     "maps"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/map-sources": {
+   "get": {
+    "description": "Return the ready networks and the grid or geometry files a layer can read.",
+    "operationId": "list_sources_api_v1_projects__project_id__map_sources_get",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MapSources"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "List Sources",
+    "tags": [
+     "maps"
     ]
    }
   },
@@ -19782,300 +20474,6 @@
     "summary": "Get Project Workflow",
     "tags": [
      "projects"
-    ]
-   }
-  },
-  "/api/v1/reports/": {
-   "get": {
-    "description": "Return the reports visible to the caller, newest first.\n\nA list never carries the markdown body.",
-    "operationId": "list_reports_api_v1_reports__get",
-    "parameters": [
-     {
-      "description": "JSON filter AST",
-      "in": "query",
-      "name": "filter_q",
-      "required": false,
-      "schema": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "description": "JSON filter AST",
-       "title": "Filter Q"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "items": {
-          "$ref": "#/components/schemas/ReportListItem"
-         },
-         "title": "Response List Reports Api V1 Reports  Get",
-         "type": "array"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "List Reports",
-    "tags": [
-     "reports"
-    ]
-   },
-   "post": {
-    "description": "Create a report in a project the caller can edit.",
-    "operationId": "create_report_api_v1_reports__post",
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/ReportCreate"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "201": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ReportResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Create Report",
-    "tags": [
-     "reports"
-    ]
-   }
-  },
-  "/api/v1/reports/{report_id}": {
-   "delete": {
-    "operationId": "delete_report_api_v1_reports__report_id__delete",
-    "parameters": [
-     {
-      "description": "Report UUID",
-      "in": "path",
-      "name": "report_id",
-      "required": true,
-      "schema": {
-       "description": "Report UUID",
-       "format": "uuid",
-       "title": "Report Id",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/MessageResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Delete Report",
-    "tags": [
-     "reports"
-    ]
-   },
-   "get": {
-    "operationId": "get_report_api_v1_reports__report_id__get",
-    "parameters": [
-     {
-      "description": "Report UUID",
-      "in": "path",
-      "name": "report_id",
-      "required": true,
-      "schema": {
-       "description": "Report UUID",
-       "format": "uuid",
-       "title": "Report Id",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ReportResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Get Report",
-    "tags": [
-     "reports"
-    ]
-   },
-   "put": {
-    "description": "Save a report, refusing a write based on a version someone else replaced.\n\nThe 409 carries the current report, so the client can show what it lost to\nrather than only that it lost.",
-    "operationId": "save_report_api_v1_reports__report_id__put",
-    "parameters": [
-     {
-      "description": "Report UUID",
-      "in": "path",
-      "name": "report_id",
-      "required": true,
-      "schema": {
-       "description": "Report UUID",
-       "format": "uuid",
-       "title": "Report Id",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/ReportUpdate"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ReportResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Save Report",
-    "tags": [
-     "reports"
-    ]
-   }
-  },
-  "/api/v1/reports/{report_id}/append": {
-   "post": {
-    "description": "Append text to the end of the body, composing with any earlier save.\n\nA block already in the body is not written again (``appended`` is false).",
-    "operationId": "append_to_report_api_v1_reports__report_id__append_post",
-    "parameters": [
-     {
-      "description": "Report UUID",
-      "in": "path",
-      "name": "report_id",
-      "required": true,
-      "schema": {
-       "description": "Report UUID",
-       "format": "uuid",
-       "title": "Report Id",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/ReportAppend"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/ReportAppendResponse"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "summary": "Append To Report",
-    "tags": [
-     "reports"
     ]
    }
   },

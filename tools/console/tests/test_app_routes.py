@@ -39,7 +39,7 @@ def _api_literals_outside(allowed_functions: set[str]) -> list[str]:
 
 def _sample_paths() -> list[str]:
     params = dict.fromkeys(
-        ("project_id", "session_id", "report_id", "run_id", "scope_kind"), _SAMPLE_ID
+        ("project_id", "session_id", "document_id", "run_id", "scope_kind"), _SAMPLE_ID
     )
     return [route(name, **params) for name in ROUTES]
 

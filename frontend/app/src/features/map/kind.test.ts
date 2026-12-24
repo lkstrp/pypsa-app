@@ -1,6 +1,7 @@
 import { waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
-import { mapKeys } from "@/lib/api/queries/maps"
+import { documentKeys } from "@/lib/api/queries"
+import { mapDoc } from "@/test/fixtures/documents"
 import { stubFetch, testQueryClient, toasts } from "@/test/query-harness"
 import { resolveTab, tabHref } from "@/workspace/codec"
 import { MAP_KIND } from "./kind"
@@ -49,7 +50,7 @@ describe("MAP_KIND", () => {
 
   it("offers row and category actions to editors only", () => {
     const ctx = {
-      projectId: "p",
+      projectId: "p1",
       canEdit: true,
       open: () => {},
       startRename: () => {},
@@ -70,19 +71,12 @@ describe("MAP_KIND", () => {
 
   it("duplicates a map from its row action and caches the copy", async () => {
     const http = stubFetch()
-    const copy = {
-      id: "m2",
-      name: "Plan (copy)",
-      project_id: "p",
-      spec: { version: 1 as const, layers: [] },
-      created_at: "t",
-      updated_at: "t",
-    }
-    http.route("/api/v1/maps/m1/duplicate", copy)
+    const copy = mapDoc({ id: "m2", name: "Plan (copy)" })
+    http.route("/api/v1/projects/p1/documents/m1/duplicate", copy)
     const queryClient = testQueryClient()
     const seed = vi.spyOn(queryClient, "setQueryData")
     const ctx = {
-      projectId: "p",
+      projectId: "p1",
       canEdit: true,
       open: () => {},
       startRename: () => {},
@@ -92,9 +86,9 @@ describe("MAP_KIND", () => {
     const duplicate = MAP_KIND.explorer.actions(map, ctx).find((a) => a.label === "Duplicate")
     duplicate?.onSelect()
     await waitFor(() => expect(toasts()).toEqual([{ kind: "success", message: "Map duplicated" }]))
-    expect(seed).toHaveBeenCalledWith(mapKeys.detail("m2"), copy)
+    expect(seed).toHaveBeenCalledWith(documentKeys.detail("m2"), copy)
     expect(http.requests.map((r) => [r.method, r.path])).toEqual([
-      ["POST", "/api/v1/maps/m1/duplicate"],
+      ["POST", "/api/v1/projects/p1/documents/m1/duplicate"],
     ])
   })
 })

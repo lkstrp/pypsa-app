@@ -20,7 +20,7 @@ it("offers Retry when the read failed and there is no draft", async () => {
     id: "p1",
     effective_role: "editor",
   })
-  http.route("/api/v1/maps/m1", { detail: "boom" }, 500)
+  http.route("/api/v1/projects/p1/documents/m1", { detail: "boom" }, 500)
   seedMapTab()
   renderApp(
     <InMapTab>
@@ -30,8 +30,10 @@ it("offers Retry when the read failed and there is no draft", async () => {
   )
   const retry = await screen.findByRole("button", { name: "Retry" })
   expect(screen.queryByText("No layers yet")).toBeNull()
-  const before = http.requests.filter((r) => r.path === "/api/v1/maps/m1").length
+  const before = http.requests.filter((r) => r.path === "/api/v1/projects/p1/documents/m1").length
   await userEvent.click(retry)
   await screen.findByRole("button", { name: "Retry" })
-  expect(http.requests.filter((r) => r.path === "/api/v1/maps/m1").length).toBeGreaterThan(before)
+  expect(
+    http.requests.filter((r) => r.path === "/api/v1/projects/p1/documents/m1").length,
+  ).toBeGreaterThan(before)
 })

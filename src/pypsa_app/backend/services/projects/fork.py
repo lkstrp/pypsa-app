@@ -13,9 +13,9 @@ from sqlalchemy import select
 
 from pypsa_app.backend.models import (
     BoardEntry,
-    MapDocument,
+    Document,
+    DocumentVersion,
     NetworkSourceVerdict,
-    Report,
 )
 from pypsa_app.backend.services.projects.project import add_fork_project
 from pypsa_app.backend.workdir.paths import (
@@ -78,48 +78,54 @@ def copy_project(
 ) -> tuple[Project, IdMap]:
     """Copy ``source``'s rows into a new provisioned project owned by ``owner``.
 
-    Flushes without committing. Board entries come across without their message
-    link; the caller sets it once the copied messages exist.
+    Flushes without committing. Documents come across with every version: ids
+    inside bodies are remapped, while author, time and message are kept as they are.
     """
     id_map = id_map if id_map is not None else IdMap()
     project = add_fork_project(db, source, owner)
     id_map.add(source.id, project.id)
 
-    reports = db.scalars(select(Report).where(Report.project_id == source.id)).all()
-    maps = db.scalars(
-        select(MapDocument).where(MapDocument.project_id == source.id)
+    # One statement, so a document deleted meanwhile is not copied without versions.
+    stored = db.execute(
+        select(Document, DocumentVersion)
+        .join(DocumentVersion, DocumentVersion.document_id == Document.id)
+        .where(Document.project_id == source.id)
     ).all()
+    documents = list(dict.fromkeys(document for document, _ in stored))
     entries = db.scalars(
         select(BoardEntry).where(BoardEntry.project_id == source.id)
     ).all()
     for row_id in (
-        *(r.id for r in reports),
-        *(m.id for m in maps),
+        *(d.id for d in documents),
         *(e.id for e in entries),
     ):
         id_map.add(row_id, uuid.uuid4())
 
-    for report in reports:
+    for document in documents:
         db.add(
-            Report(
-                id=_as_uuid(id_map.get(report.id)),
+            Document(
+                id=_as_uuid(id_map.get(document.id)),
                 project_id=project.id,
-                name=report.name,
-                slug=report.slug,
-                markdown=id_map.remap(report.markdown),
-                created_at=report.created_at,
-                updated_at=report.updated_at,
+                kind=document.kind,
+                name=document.name,
+                slug=document.slug,
+                listed=document.listed,
+                renamed_at=document.renamed_at,
+                created_at=document.created_at,
             )
         )
-    for doc in maps:
+    db.flush()
+    for _, version in stored:
         db.add(
-            MapDocument(
-                id=_as_uuid(id_map.get(doc.id)),
-                project_id=project.id,
-                name=doc.name,
-                spec=id_map.remap(doc.spec),
-                created_at=doc.created_at,
-                updated_at=doc.updated_at,
+            DocumentVersion(
+                document_id=_as_uuid(id_map.get(version.document_id)),
+                number=version.number,
+                body=id_map.remap(version.body),
+                author_id=version.author_id,
+                by_assistant=version.by_assistant,
+                message_id=version.message_id,
+                autosave=version.autosave,
+                created_at=version.created_at,
             )
         )
     for entry in entries:
@@ -131,10 +137,10 @@ def copy_project(
                 scope_id=id_map.remap(entry.scope_id),
                 position=entry.position,
                 slug=entry.slug,
-                definition=id_map.remap(entry.definition),
-                fingerprint=entry.fingerprint,
-                caption=entry.caption,
-                title=entry.title,
+                document_id=_as_uuid(id_map.get(entry.document_id))
+                if entry.document_id
+                else None,
+                flipped=entry.flipped,
                 origin=entry.origin,
                 created_at=entry.created_at,
             )

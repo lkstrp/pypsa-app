@@ -117,7 +117,7 @@ def test_broken_fixture_directories_are_all_exercised() -> None:
 def test_packaged_tree_carries_the_report_and_specs_families() -> None:
     specs = TREE.family("study_specs")
     assert ".pypsa-app/ inside the project directory is app state" in specs
-    reports = TREE.family("reports")
+    reports = TREE.family("documents")
     assert "edit_report" in reports
     assert "Findings" not in reports
     assert "### <headline>" in reports

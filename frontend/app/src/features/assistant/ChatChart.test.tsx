@@ -3,6 +3,7 @@
  * above, a view-only `ChartPill` with Copy directive and Add to report. The compiling itself is
  * `ChartView`'s job.
  */
+import { reportDoc } from "@/test/fixtures/documents"
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -164,27 +165,25 @@ describe("ChatChart", () => {
         ],
       },
     })
-    http.route(`/api/v1/reports/${REPORT_ID}/append`, {
-      appended: true,
-      report: {
+    http.route(`/api/v1/projects/${PROJECT_ID}/documents/${REPORT_ID}`, (req: { method: string }) =>
+      reportDoc({
         id: REPORT_ID,
         name: "Overview",
         slug: "overview",
-        markdown: DIRECTIVE,
-        created_at: "2026-08-04T10:00:00",
-        updated_at: "2026-08-04T10:00:00",
         project_id: PROJECT_ID,
-        effective_role: "owner",
-      },
-    })
+        markdown: req.method === "PUT" ? DIRECTIVE : "",
+        version: req.method === "PUT" ? 2 : 1,
+      }),
+    )
     await user.click(await screen.findByRole("button", { name: "Add to report" }))
     await user.click(await screen.findByRole("menuitem", { name: "Overview" }))
 
     await waitFor(() =>
       expect(toasts()).toEqual([{ kind: "success", message: "Added to Overview", action: "Open" }]),
     )
-    expect(http.requests.find((r) => r.path.endsWith("/append"))?.body).toEqual({
-      markdown: DIRECTIVE,
+    expect(http.requests.find((r) => r.method === "PUT")?.body).toMatchObject({
+      kind: "report",
+      body: { markdown: DIRECTIVE },
     })
   })
 })

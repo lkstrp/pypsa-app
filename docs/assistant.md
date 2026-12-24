@@ -12,7 +12,7 @@ condition holds, so the list a session sees depends on the mode and the project.
 | --- | --- | --- |
 | `exec` | run Python and shell, read, write and edit files, copy a knowledge card's analysis code into the project, fetch cluster files, dry-run a workflow, bring a registered run's files into the project | execution is active |
 | `runs` | start a run from a config, cancel a run, read a run's status, monitor a run | always |
-| `reports` | read, edit and save a report | always |
+| `documents` | list and read the project's reports, maps and charts, save a document, create and edit a report | always |
 | `charts` | create a chart, read what a chart kind accepts, place figures on a board, read a chart back | always |
 | `networks` | list the project's networks | always |
 | `knowledge` | list topics, read a topic card or how the model answers it, find the model's solved runs, read a quantity, data quality, a method or a carrier, list carriers, list the registry's models | the knowledge base is present |
@@ -46,6 +46,26 @@ confirmation the same way.
 
 Beside a reply, the assistant may point at one figure that carries the reply's point, and never
 twice at the same one in a session. Say "no charts" and it stops for the rest of the session.
+
+Reports, maps and charts are documents: a save adds a version, and the assistant's saves are
+marked "with the assistant" and carry the chat they came from. While one person types in a report
+or edits a map, the autosaves keep about one version per ten minutes, plus the last. A save made
+from an older version than the current one is refused with the current document, and the assistant
+reads it again before retrying. A chart on a board must keep fitting it: a save the board would not
+place is refused. Undo on a turn's card takes back what that turn wrote to documents: a document the turn
+created is deleted, and one it edited gets a new version holding the text from before the turn,
+written by the user who undid it. A document someone changed after the turn is left as it is, and
+the card says so. Other people's versions are never removed, so Restore in the document's history
+brings any of them back.
+
+History is a section of the inspector on a report or map tab. It names the author, "with the
+assistant" where it applies, and "from a chat by <name>", then lists the versions newest first,
+each older one with the chat it came from.
+The origin is a button for the person who owns that chat: it shows the chat on that session and
+scrolls to the message. For everyone else, and in a forked project, whose versions come from chats
+of the original, it is plain text. Viewers see the list without Restore.
+On a board, a figure with a document has "About this figure" in its toolbar, which opens the same
+list in a dialog.
 
 A report can carry a figure the typed charts cannot draw. Ask the assistant for one and it
 writes the image into the project with Python, under `figures/`, and embeds it as

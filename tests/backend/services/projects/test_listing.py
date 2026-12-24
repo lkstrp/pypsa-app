@@ -5,14 +5,22 @@ import uuid
 import pytest
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import AgentSession, Report, Run
+from pypsa_app.backend.models import AgentSession, Run
 from pypsa_app.backend.schemas.common import FilteredListParams
+from pypsa_app.backend.services.documents import service
 from pypsa_app.backend.services.projects.listing import (
     list_all_projects_page,
     list_projects_page,
 )
+from tests.support.documents import add_report, compare_body
 from tests.support.settings import settings_override
-from tests.support.users import add_member, add_project, add_user, admin_user
+from tests.support.users import (
+    add_member,
+    add_project,
+    add_user,
+    admin_user,
+    editor_access,
+)
 
 PAGE = FilteredListParams(sort_by="name", sort_dir="asc")
 
@@ -65,11 +73,12 @@ def test_admin_page_counts_members_runs_reports_and_sessions(
         [
             Run(id=uuid.uuid4(), project_id=project.id, workflow="wf"),
             Run(id=uuid.uuid4(), project_id=project.id, workflow="wf"),
-            Report(project_id=project.id, name="r", slug="r"),
             AgentSession(project_id=project.id, user_id=owner.id),
         ]
     )
     db.commit()
+    add_report(db, project)
+    service.create(db, editor_access(project), "chart", "c", compare_body())
 
     page = list_all_projects_page(db, PAGE)
 

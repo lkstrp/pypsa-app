@@ -1,17 +1,18 @@
 /** The map draft in a zustand store keyed by map id, saved by a debounced whole-spec PUT. */
 import { useCallback, useEffect } from "react"
 import { create } from "zustand"
-import type { MapResponse, MapSpec } from "@/lib/api/types"
+import type { DocumentResponse, MapDocument, MapSpec } from "@/lib/api/types"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { ApiError, isNotFound } from "@/lib/api/errors"
 import {
-  MapConflictError,
-  mapKeys,
+  DocumentConflictError,
+  documentKeys,
+  isMapDocument,
   newerToken,
-  putMap,
+  putDocument,
   showApiError,
   toast,
-  useMap,
+  useDocument,
   useProject,
 } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
@@ -20,10 +21,13 @@ const SAVE_DEBOUNCE_MS = 600
 export const CONFLICT_MESSAGE = "Someone else changed this map; your last change was not saved"
 
 interface Draft {
+  projectId: string
   name: string
   spec: MapSpec
-  /** The `updated_at` of the version the draft is based on. */
-  token: string
+  /** Whether the user renamed the map here, so a save sends the name. */
+  nameDirty: boolean
+  /** The version number the draft is based on. */
+  token: number
   dirty: boolean
   saving: boolean
 }
@@ -38,10 +42,12 @@ const setDraft = (id: string, next: Partial<Draft>) =>
     return draft ? { drafts: { ...s.drafts, [id]: { ...draft, ...next } } } : s
   })
 
-const fromServer = (map: MapResponse): Draft => ({
+const fromServer = (map: MapDocument): Draft => ({
+  projectId: map.project_id,
   name: map.name,
-  spec: map.spec,
-  token: map.updated_at,
+  spec: map.body,
+  nameDirty: false,
+  token: map.version.number,
   dirty: false,
   saving: false,
 })
@@ -88,40 +94,61 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
   const generation = generations.get(mapId) ?? 0
   const live = () => (generations.get(mapId) ?? 0) === generation
   try {
-    const saved = await putMap(
+    const response = await putDocument(
       qc,
+      current.projectId,
       mapId,
-      { updated_at: current.token, name: current.name, spec: current.spec },
+      {
+        kind: "map",
+        version: current.token,
+        body: current.spec,
+        autosave: true,
+        ...(current.nameDirty ? { name: current.name } : {}),
+      },
       live,
     )
     if (!live()) return
+    const saved = response as MapDocument
     attempts.delete(mapId)
     unacked.delete(mapId)
     const latest = useMapDocStore.getState().drafts[mapId]
     // Edits made while the PUT was in flight stay dirty and go in the next one.
     const more = !!latest && (latest.spec !== current.spec || latest.name !== current.name)
-    setDraft(mapId, { token: saved.updated_at, saving: false, dirty: more })
+    // A rename typed since stays pending.
+    const renamedSince = !!latest && latest.name !== current.name
+    setDraft(mapId, {
+      token: saved.version.number,
+      saving: false,
+      dirty: more,
+      nameDirty: renamedSince,
+      ...(renamedSince ? {} : { name: saved.name }),
+    })
     if (more) scheduleFlush(qc, mapId)
     else {
       // A newer server copy cached while we saved is the one to show.
-      const cached = qc.getQueryData<MapResponse>(mapKeys.detail(mapId))
-      if (cached && newerToken(cached.updated_at, saved.updated_at) !== saved.updated_at)
+      const cached = qc.getQueryData<DocumentResponse>(documentKeys.detail(mapId))
+      if (
+        isMapDocument(cached) &&
+        newerToken(cached.version.number, saved.version.number) !== saved.version.number
+      )
         useMapDocStore.setState((s) => ({
           drafts: { ...s.drafts, [mapId]: fromServer(cached) },
         }))
     }
   } catch (error) {
     if (!live()) return
-    if (error instanceof MapConflictError && error.current) {
+    if (error instanceof DocumentConflictError && isMapDocument(error.current)) {
       clearTimer()
       const theirs = error.current
       const ours = (sent: { name: string; spec: MapSpec } | undefined) =>
-        !!sent && theirs.name === sent.name && sameContent(theirs.spec, sent.spec)
+        !!sent &&
+        (!current.nameDirty || theirs.name === sent.name) &&
+        sameContent(theirs.body, sent.spec)
       // This PUT, or an earlier one whose response was lost, landed, so only the token is stale.
       if (ours(current) || (unacked.get(mapId) ?? []).some(ours)) {
         unacked.delete(mapId)
         setDraft(mapId, {
-          token: theirs.updated_at,
+          token: theirs.version.number,
           saving: false,
           dirty: true,
         })
@@ -141,9 +168,10 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
           ...(unacked.get(mapId) ?? []),
           { name: current.name, spec: current.spec },
         ])
-      const saved = isTransient(error)
+      const cachedDoc = isTransient(error)
         ? undefined
-        : qc.getQueryData<MapResponse>(mapKeys.detail(mapId))
+        : qc.getQueryData<DocumentResponse>(documentKeys.detail(mapId))
+      const saved = isMapDocument(cachedDoc) ? cachedDoc : undefined
       const latest = useMapDocStore.getState().drafts[mapId]
       if (saved && latest && current.name !== saved.name) {
         // The server will never take the refused name, so show the saved one unless a newer one was typed.
@@ -151,7 +179,8 @@ async function sendDraft(qc: QueryClient, mapId: string): Promise<void> {
         setDraft(mapId, {
           saving: false,
           name: retyped ? latest.name : saved.name,
-          dirty: retyped || !sameContent(latest.spec, saved.spec),
+          nameDirty: retyped,
+          dirty: retyped || !sameContent(latest.spec, saved.body),
         })
       } else setDraft(mapId, { saving: false })
       showApiError(error)
@@ -180,6 +209,28 @@ function dropIfIdle(mapId: string) {
 async function flushDraft(qc: QueryClient | undefined, mapId: string): Promise<void> {
   if (qc) await sendDraft(qc, mapId)
   dropIfIdle(mapId)
+}
+
+/** Sends a map's pending edit and waits for it, resolving whether nothing is left unsaved. */
+export async function flushMapDraft(qc: QueryClient, mapId: string): Promise<boolean> {
+  for (let round = 0; round < 5; round++) {
+    const tokenBefore = useMapDocStore.getState().drafts[mapId]?.token
+    await sendDraft(qc, mapId)
+    const draft = useMapDocStore.getState().drafts[mapId]
+    if (!draft || (!draft.dirty && !draft.saving)) return true
+    // A failed send leaves the draft dirty on the same token, so sending again would only repeat it.
+    if (draft.dirty && !draft.saving && draft.token === tokenBefore) return false
+    if (draft.saving)
+      await new Promise<void>((resolve) => {
+        const stop = useMapDocStore.subscribe((s) => {
+          if (!s.drafts[mapId]?.saving) {
+            stop()
+            resolve()
+          }
+        })
+      })
+  }
+  return false
 }
 
 function scheduleFlush(qc: QueryClient, mapId: string, delay = SAVE_DEBOUNCE_MS) {
@@ -246,12 +297,15 @@ export const hasDraft = (mapId: string) => !!useMapDocStore.getState().drafts[ma
 
 /** Rename through the shared draft, the same path as `useMapDoc().rename`. */
 export function renameDraft(qc: QueryClient, mapId: string, name: string) {
-  editDraft(qc, mapId, () => ({ name }))
+  editDraft(qc, mapId, () => ({ name, nameDirty: true }))
 }
 
-export function useMapDoc(mapId: string) {
-  const { data: map, error, refetch } = useMap(mapId, { throwOnError: false })
-  const { data: project } = useProject(map?.project_id)
+export function useMapDoc(projectId: string, mapId: string) {
+  const { data, error, refetch } = useDocument(projectId, mapId, {
+    throwOnError: false,
+  })
+  const map = isMapDocument(data) ? data : undefined
+  const { data: project } = useProject(projectId)
   const qc = useQueryClient()
   const draft = useMapDocStore((s) => s.drafts[mapId])
   const editable = !!project && canEdit(project.effective_role)
@@ -271,14 +325,14 @@ export function useMapDoc(mapId: string) {
   useEffect(() => {
     if (!map) return
     const current = useMapDocStore.getState().drafts[mapId]
+    if (current && (current.dirty || current.saving)) return
     // An older server copy (a refetch that started before our save) never replaces the draft.
-    if (
-      current &&
-      (current.dirty ||
-        current.saving ||
-        newerToken(map.updated_at, current.token) === current.token)
-    )
+    if (current && newerToken(map.version.number, current.token) === current.token) {
+      // A rename adds no version, so at the same one take a colleague's name and keep the body.
+      if (map.version.number === current.token && !current.nameDirty && map.name !== current.name)
+        setDraft(mapId, { name: map.name })
       return
+    }
     useMapDocStore.setState((s) => ({
       drafts: { ...s.drafts, [mapId]: fromServer(map) },
     }))
@@ -299,6 +353,6 @@ export function useMapDoc(mapId: string) {
     editable,
     saving: !!draft?.saving,
     update: (fn: (s: MapSpec) => MapSpec) => edit((d) => ({ spec: fn(d.spec) })),
-    rename: (name: string) => edit(() => ({ name })),
+    rename: (name: string) => edit(() => ({ name, nameDirty: true })),
   }
 }

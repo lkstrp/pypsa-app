@@ -45,7 +45,7 @@ def run_folder_of(run: Run) -> str | None:
         return None
     try:
         base = base_layers(project_dir(project), profile.config)
-    except (yaml.YAMLError, ValueError, RecursionError):
+    except (yaml.YAMLError, ValueError, RecursionError, OSError):
         logger.warning("Run %s: project config does not parse", run.id, exc_info=True)
         return None
     layers = [*base, overlay or {}]

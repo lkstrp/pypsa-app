@@ -35,7 +35,7 @@ export function AddLayerPicker({
   mapId: string
   anchor: RefObject<HTMLElement | null>
 }) {
-  const { spec, update } = useMapDoc(mapId)
+  const { spec, update } = useMapDoc(projectId, mapId)
   const { picker, closePicker, setSheet } = useMapUi(mapId)
   const [, setSelection] = useScratch("layers")
   const { data: sources } = useMapSources(picker ? projectId : undefined)

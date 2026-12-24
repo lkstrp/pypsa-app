@@ -576,7 +576,8 @@ def test_run_concept_persona_records_metrics_and_report_charts() -> None:
     fake.reports[report_id] = {
         "id": str(report_id),
         "name": "Merit order",
-        "markdown": 'gist\n\n::chart{source="statistics"}\n',
+        "kind": "report",
+        "body": {"markdown": 'gist\n\n::chart{source="statistics"}\n'},
     }
     fake.script(
         session_id,

@@ -423,7 +423,7 @@ describe("ChatPane change card undo", () => {
     opened: [],
     switched: 0,
     runs: [],
-    reports: [],
+    documents: [],
     study_steps: [],
     live: false,
     ...over,
@@ -452,7 +452,8 @@ describe("ChatPane change card undo", () => {
     undone: {
       stopped_runs: [],
       kept_runs: [],
-      kept_reports: [],
+      kept_documents: [],
+      deleted_documents: [],
       kept_files: [],
       study_steps: [],
       restored_files: 1,
@@ -521,7 +522,7 @@ describe("ChatPane change card undo", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Undo turn" }))
 
-    await waitFor(() => expect(keys).toContainEqual(["report"]))
+    await waitFor(() => expect(keys).toContainEqual(["document"]))
   })
 
   it.each(["cancelled", "error", "interrupted"] as const)(

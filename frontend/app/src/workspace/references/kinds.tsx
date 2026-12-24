@@ -1,8 +1,8 @@
 import { useMemo, type ComponentType, type ReactNode } from "react"
 import type { UseQueryResult } from "@tanstack/react-query"
 import { RunStatusDot } from "@/components/run-status"
-import type { NetworkEntry, ReportResponse, RunResponse } from "@/lib/api/types"
-import { useProjectNetworks, useReport, useRun } from "@/lib/api/queries"
+import type { NetworkEntry, ReportDocument, RunResponse } from "@/lib/api/types"
+import { isReportDocument, useDocument, useProjectNetworks, useRun } from "@/lib/api/queries"
 import { runLabel } from "@/lib/run-label"
 import { KINDS as TAB_KINDS, useProjectId, type TabDescriptor, type TabKindId } from "@/workspace"
 import { NetworkCard, ReportCard, RunCard } from "./cards"
@@ -91,9 +91,16 @@ const network: RefKindSpec<NetworkRefEntity> = {
   Card: NetworkCard,
 }
 
-const report: RefKindSpec<ReportResponse> = {
+/** A report reference's id is a document id, looked up in the active project. */
+function useReportRef(id: string): RefQuery<ReportDocument> {
+  const projectId = useProjectId()
+  const { data, isPending } = useDocument(projectId, id, decorative)
+  return { data: isReportDocument(data) ? data : undefined, isPending: !!projectId && isPending }
+}
+
+const report: RefKindSpec<ReportDocument> = {
   noun: "Report",
-  useEntity: (id) => useReport(id, decorative),
+  useEntity: useReportRef,
   projectId: (r) => r.project_id,
   label: (r) => r.name,
   Icon: () => <TAB_KINDS.report.Icon className="size-3.5" />,
@@ -107,7 +114,7 @@ const report: RefKindSpec<ReportResponse> = {
 interface EntityByKind {
   run: RunResponse
   network: NetworkRefEntity
-  report: ReportResponse
+  report: ReportDocument
 }
 
 export const KINDS: { [K in RefKind]: RefKindSpec<EntityByKind[K]> } = { run, network, report }

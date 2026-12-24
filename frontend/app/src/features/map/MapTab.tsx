@@ -4,7 +4,7 @@ import { sameViewport, type Bounds, type Viewport } from "@/components/map"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { isNotFound } from "@/lib/api/errors"
-import { useMap } from "@/lib/api/queries"
+import { useDocument } from "@/lib/api/queries"
 import { PaneSkeleton, useDescriptor, useTabEntry, useTabField } from "@/workspace"
 import { useMapDoc } from "./doc"
 import { AddLayerPicker } from "./AddLayerPicker"
@@ -26,8 +26,10 @@ import { useMapLayers } from "./use-map-layers"
 
 export default function MapTab() {
   const { projectId, mapId } = useDescriptor("map")
-  const { error, isPending, refetch } = useMap(mapId, { throwOnError: isNotFound })
-  const { spec, editable, update } = useMapDoc(mapId)
+  const { error, isPending, refetch } = useDocument(projectId, mapId, {
+    throwOnError: isNotFound,
+  })
+  const { spec, editable, update } = useMapDoc(projectId, mapId)
   const { openPicker, sheet, drawer, legend, setSheet, setDrawer, setLegend } = useMapUi(mapId)
   const hasLayersView = useHasLayersView(mapId)
   const { groupId } = useTabEntry()
@@ -141,6 +143,7 @@ export default function MapTab() {
           >
             <LayerSheet
               key={selectedRow.id}
+              projectId={projectId}
               mapId={mapId}
               row={selectedRow}
               state={states[selectedRow.id] ?? { kind: "pending" }}
