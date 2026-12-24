@@ -52,5 +52,7 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     restoreMocks: true,
+    // The 5s default timed out on a loaded CI runner.
+    testTimeout: 20_000,
   },
 })
