@@ -274,7 +274,7 @@ def _overdraw_setup(db: Session, *, hard: bool) -> tuple[Run, Run, FakeComputeBa
 async def test_a_hard_wallet_overdrawn_by_a_sample_cancels_the_users_runs(
     db: Session,
 ) -> None:
-    run, sibling, fake = _overdraw_setup(db, hard=True)
+    run, sibling, _ = _overdraw_setup(db, hard=True)
 
     await _execute(run)
 
@@ -282,7 +282,7 @@ async def test_a_hard_wallet_overdrawn_by_a_sample_cancels_the_users_runs(
     for row in (db.get(Run, run.id), db.get(Run, sibling.id)):
         assert row.status is RunStatus.CANCELLED
         assert row.status_reason == REASON_BUDGET
-    assert str(sibling.id) in fake.cancelled
+    assert queue.open_job(db, "stop", sibling.id) is not None
 
 
 async def test_a_soft_wallet_overdrawn_keeps_running(

@@ -32,7 +32,6 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.assistant import monitors as monitors_module
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.services.metering import update_wallet
-from pypsa_app.backend.services.runs import reconcile
 from pypsa_app.backend.services.runs.backend_sync import LOCAL_BACKEND_NAME
 from pypsa_app.worker import tick
 from tests.support.agent import capture_opened_turns
@@ -354,11 +353,6 @@ async def test_tick_settles_and_delivers_a_run_monitor(
     db.add(run)
     db.commit()
     settings_override(mode="server", runs={"max_duration": 60})
-
-    async def _stop(_run_id: uuid.UUID) -> None:
-        return None
-
-    monkeypatch.setattr(reconcile, "stop_job", _stop)
     monitor = monitors_module.arm_monitor(
         db,
         session=session,

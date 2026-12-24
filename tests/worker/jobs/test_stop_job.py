@@ -2,19 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
+import uuid
+from datetime import timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
+import pytest
 from sqlalchemy import select
 
-from pypsa_app.backend.database import new_session
+from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import Outcome
-from pypsa_app.backend.models import LedgerEntry, Run, RunStatus
+from pypsa_app.backend.models import ComputeBackendRow, LedgerEntry, Run, RunStatus
+from pypsa_app.backend.services.runs.budget import cancel_for_budget
+from pypsa_app.backend.services.runs.reconcile import sweep_stuck_runs
+from pypsa_app.backend.services.runs.status import REASON_BUDGET, REASON_TIMED_OUT
 from pypsa_app.worker.jobs import stop as job
 from runner._models import JobStatusResponse, UsageSample
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.jobs import drain_jobs
+from tests.support.settings import settings_override
 from tests.support.users import add_user
 from tests.worker.jobs.run.helpers import (
     _backend,
@@ -61,6 +70,36 @@ def _open(run: Run) -> bool:
 def _billed(db: Session) -> Decimal:
     db.expire_all()
     return sum((r.quantity for r in db.scalars(select(LedgerEntry))), Decimal(0))
+
+
+def _unwatched(db: Session, backend: ComputeBackendRow, **kwargs: object) -> Run:
+    """A run an hour past its start whose worker lost the lease."""
+    project = _project(db)
+    _make_checkout_dir(project)
+    run = _queued_run(db, project, backend, user_id=add_user(db).id, **kwargs)
+    run.status = RunStatus.RUNNING
+    run.started_at = db_now(-timedelta(hours=1))
+    lease = queue.open_job(db, "run", run.id)
+    lease.claimed_by = uuid.uuid4()
+    lease.lease_until = db_now(-timedelta(seconds=60))
+    db.commit()
+    return run
+
+
+def _assert_retried_until_confirmed(run: Run) -> None:
+    """Fail the open stop job's cancel once, then let it land."""
+    fake = FakeComputeBackend()
+    real_cancel = fake.cancel
+    _failing(fake, UnavailableError("login node unreachable"))
+    install_fake_backend(fake)
+
+    assert job.entry(run.id) == Outcome.FAILED
+    assert _open(run)
+
+    fake.cancel = real_cancel
+    assert job.entry(run.id) == Outcome.SETTLED
+    assert not _open(run)
+    assert fake.cancelled == [str(run.id)] * 2
 
 
 def test_the_job_meters_and_retries_until_the_cancel_lands(db: Session) -> None:
@@ -127,8 +166,6 @@ def test_a_stop_retry_that_overdraws_a_hard_wallet_cancels_the_users_runs(
     db: Session,
 ) -> None:
     from pypsa_app.backend.services.metering import update_wallet
-    from pypsa_app.backend.services.runs.status import REASON_BUDGET
-    from tests.support.settings import settings_override
 
     settings_override(
         mode="server",
@@ -154,6 +191,7 @@ def test_a_stop_retry_that_overdraws_a_hard_wallet_cancels_the_users_runs(
     row = db.get(Run, sibling.id)
     assert row.status is RunStatus.CANCELLED
     assert row.status_reason == REASON_BUDGET
+    assert _open(sibling)
 
 
 def test_an_inactive_backend_closes_the_job(db: Session) -> None:
@@ -165,3 +203,57 @@ def test_an_inactive_backend_closes_the_job(db: Session) -> None:
     assert job.entry(run.id) == Outcome.SETTLED
     assert not _open(run)
     assert fake.cancelled == []
+
+
+def test_a_swept_runs_failed_cancel_is_retried_until_it_lands(db: Session) -> None:
+    settings_override(mode="server", runs={"max_duration": 60})
+    run = _unwatched(db, _backend(db))
+    fake = FakeComputeBackend()
+    _failing(fake, UnavailableError("login node unreachable"))
+    install_fake_backend(fake)
+
+    assert asyncio.run(sweep_stuck_runs()) == 1
+    assert asyncio.run(sweep_stuck_runs()) == 0
+
+    db.expire_all()
+    assert (run.status, run.status_reason) == (RunStatus.FAILED, REASON_TIMED_OUT)
+    assert _open(run)
+    _assert_retried_until_confirmed(run)
+
+
+def test_a_budget_cancelled_runs_failed_cancel_is_retried_until_it_lands(
+    db: Session,
+) -> None:
+    run = _unwatched(db, _backend(db))
+
+    assert cancel_for_budget(db, run.user_id)
+
+    db.expire_all()
+    assert (run.status, run.status_reason) == (RunStatus.CANCELLED, REASON_BUDGET)
+    assert _open(run)
+    _assert_retried_until_confirmed(run)
+
+
+def test_a_swept_vm_run_is_stamped_and_billed_to_its_stop(db: Session) -> None:
+    settings_override(
+        mode="server",
+        runs={"max_duration": 60},
+        billing={"exec_cpu_hour_rate": 3.6},
+    )
+    backend = ComputeBackendRow(name="local", type="local", is_active=True)
+    db.add(backend)
+    db.commit()
+    run = _unwatched(db, backend, vm_cpus=2)
+    run.launched_at = run.started_at
+    db.commit()
+    fake = install_fake_backend(FakeComputeBackend())
+
+    assert asyncio.run(sweep_stuck_runs()) == 1
+    drain_jobs(kinds=("stop",))
+
+    billed = _billed(db)
+    assert fake.cancelled == [str(run.id)]
+    assert run.stopped_at is not None
+    span = (run.stopped_at - run.launched_at).total_seconds()
+    assert span >= 3600
+    assert float(billed) == pytest.approx(2 * span, abs=0.01)

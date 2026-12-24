@@ -19,6 +19,7 @@ from pypsa_app.worker.jobs.archive_log import entry as archive_log_entry
 from pypsa_app.worker.jobs.reconcile import entry as reconcile_entry
 from pypsa_app.worker.jobs.run import execute_run
 from pypsa_app.worker.jobs.settle import execute_settle
+from pypsa_app.worker.jobs.stop import entry as stop_entry
 from tests.support.waiting import wait_for
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ _EXECUTORS: dict[JobKind, Callable[[uuid.UUID], object]] = {
     "reconcile": reconcile_entry,
     "email": deliver_email,
     "archive_log": archive_log_entry,
+    "stop": stop_entry,
 }
 
 

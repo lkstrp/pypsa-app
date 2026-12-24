@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
+from sqlalchemy.orm import Session
 
 import pypsa_app.backend.settings as settings_module
 from pypsa_app.backend import boot
@@ -27,6 +28,7 @@ from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import (
     ComputeBackendRow,
     Instance,
+    Job,
     Run,
     RunStatus,
 )
@@ -41,10 +43,10 @@ from tests.support.users import add_project, add_user
 from tests.support.worker import IdleWorker
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
-    from sqlalchemy.orm import Session
+    from sqlalchemy.orm import ORMExecuteState
 
 
 @pytest.fixture
@@ -59,32 +61,21 @@ def settings_overrides() -> dict[str, object]:
 
 
 @pytest.fixture
-def stopped(monkeypatch: pytest.MonkeyPatch) -> list[uuid.UUID]:
-    """Stand in for ``stop_job``, recording the run ids it was asked to stop."""
-    calls: list[uuid.UUID] = []
+def before_settle() -> Iterator[Callable[[uuid.UUID, Callable[[], None]], None]]:
+    """Register a hook that fires once, just before the first UPDATE of a run."""
+    pending: dict[uuid.UUID, Callable[[], None]] = {}
 
-    async def _stop(run_id: uuid.UUID) -> None:
-        calls.append(run_id)
+    def _intercept(state: ORMExecuteState) -> None:
+        if not state.is_update:
+            return
+        params = state.statement.compile().params.values()
+        for run_id in [i for i in pending if i in params]:
+            pending.pop(run_id)()
 
-    monkeypatch.setattr(reconcile, "stop_job", _stop)
-    return calls
-
-
-@pytest.fixture
-def before_transition(
-    monkeypatch: pytest.MonkeyPatch,
-) -> list[Callable[[uuid.UUID], None]]:
-    """Hooks run with the run id just before the sweep's ``transition`` call."""
-    hooks: list[Callable[[uuid.UUID], None]] = []
-    real = reconcile.transition
-
-    def _hooked(db: Session, run_id: uuid.UUID, *args, **kwargs):
-        for hook in hooks:
-            hook(run_id)
-        return real(db, run_id, *args, **kwargs)
-
-    monkeypatch.setattr(reconcile, "transition", _hooked)
-    return hooks
+    event.listen(Session, "do_orm_execute", _intercept)
+    yield pending.__setitem__
+    event.remove(Session, "do_orm_execute", _intercept)
+    assert not pending, "the sweep never wrote the hooked run"
 
 
 def _run(
@@ -138,6 +129,15 @@ def _failed(db: Session) -> set[uuid.UUID]:
     return set(db.scalars(select(Run.id).where(Run.status == RunStatus.FAILED)))
 
 
+def _stop_groups(db: Session) -> list[str | None]:
+    """The group key of every open `stop` job."""
+    return sorted(
+        db.scalars(
+            select(Job.group_key).where(Job.kind == "stop", Job.done_at.is_(None))
+        )
+    )
+
+
 def _status(db: Session, run_id: uuid.UUID) -> RunStatus:
     db.expire_all()
     return db.get(Run, run_id).status
@@ -148,14 +148,14 @@ def _status(db: Session, run_id: uuid.UUID) -> RunStatus:
 
 @pytest.mark.usefixtures("_caps")
 async def test_an_unclaimed_queued_run_past_the_cap_fails_without_a_worker(
-    engine_db: Session, stopped: list[uuid.UUID]
+    engine_db: Session,
 ) -> None:
     run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600)
 
     assert await reconcile.sweep_stuck_runs() == 1
 
     assert _failed(engine_db) == {run_id}
-    assert stopped == []
+    assert _stop_groups(engine_db) == []
     engine_db.expire_all()
     row = engine_db.get(Run, run_id)
     assert (row.status, row.status_reason) == (RunStatus.FAILED, REASON_NO_WORKER)
@@ -202,16 +202,17 @@ async def test_the_queue_age_sweep_settles_only_an_orphaned_aged_run(
 
 @pytest.mark.usefixtures("_caps")
 async def test_a_launch_that_started_the_run_beats_the_queue_age_write(
-    engine_db: Session, before_transition: list[Callable[[uuid.UUID], None]]
+    engine_db: Session,
+    before_settle: Callable[[uuid.UUID, Callable[[], None]], None],
 ) -> None:
     run_id = _run(engine_db, status=RunStatus.QUEUED, created_age=3600)
 
-    def _start(_run_id: uuid.UUID) -> None:
+    def _start() -> None:
         with new_session() as other:
             other.get(Run, run_id).status = RunStatus.RUNNING
             other.commit()
 
-    before_transition.append(_start)
+    before_settle(run_id, _start)
 
     assert await reconcile.sweep_stuck_runs() == 0
     engine_db.expire_all()
@@ -224,7 +225,7 @@ async def test_a_launch_that_started_the_run_beats_the_queue_age_write(
 
 @pytest.mark.usefixtures("_caps")
 async def test_a_running_run_past_the_cap_fails_and_its_job_is_stopped(
-    engine_db: Session, stopped: list[uuid.UUID]
+    engine_db: Session,
 ) -> None:
     run_id = _run(engine_db, status=RunStatus.RUNNING, started_age=3600, claimed=True)
     _worker(engine_db)
@@ -232,7 +233,7 @@ async def test_a_running_run_past_the_cap_fails_and_its_job_is_stopped(
     assert await reconcile.sweep_stuck_runs() == 1
 
     assert _failed(engine_db) == {run_id}
-    assert stopped == [run_id]
+    assert _stop_groups(engine_db) == [f"run:{run_id}"]
     engine_db.expire_all()
     row = engine_db.get(Run, run_id)
     assert (row.status, row.status_reason) == (RunStatus.FAILED, REASON_TIMED_OUT)
@@ -252,69 +253,42 @@ async def test_a_running_run_within_the_cap_or_without_started_at_is_left_alone(
 
 
 @pytest.mark.usefixtures("_caps")
-async def test_a_stop_failure_for_one_run_does_not_drop_the_others(
-    engine_db: Session,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    id_a = _run(engine_db, status=RunStatus.RUNNING, started_age=3600)
-    id_b = _run(engine_db, status=RunStatus.RUNNING, started_age=3600)
-    stopped: list[uuid.UUID] = []
-
-    async def _flaky_stop(run_id: uuid.UUID) -> None:
-        stopped.append(run_id)
-        if run_id == id_a:
-            msg = "backend unreachable"
-            raise RuntimeError(msg)
-
-    monkeypatch.setattr(reconcile, "stop_job", _flaky_stop)
-
-    assert await reconcile.sweep_stuck_runs() == 2
-
-    assert _failed(engine_db) == {id_a, id_b}
-    assert set(stopped) == {id_a, id_b}
-    failures = [r for r in caplog.records if r.levelname == "WARNING" and r.exc_info]
-    assert [str(id_a) in r.getMessage() for r in failures] == [True]
-
-
-@pytest.mark.usefixtures("_caps")
 async def test_a_run_deleted_mid_sweep_is_skipped_and_the_others_still_settle(
     engine_db: Session,
-    stopped: list[uuid.UUID],
-    before_transition: list[Callable[[uuid.UUID], None]],
+    before_settle: Callable[[uuid.UUID, Callable[[], None]], None],
 ) -> None:
     doomed = _run(engine_db, status=RunStatus.RUNNING, started_age=3600)
     survivor = _run(engine_db, status=RunStatus.RUNNING, started_age=3600)
 
-    def _delete(run_id: uuid.UUID) -> None:
-        if run_id == doomed:
-            with new_session() as other:
-                other.delete(other.get(Run, doomed))
-                other.commit()
+    def _delete() -> None:
+        with new_session() as other:
+            other.delete(other.get(Run, doomed))
+            other.commit()
 
-    before_transition.append(_delete)
+    before_settle(doomed, _delete)
 
     assert await reconcile.sweep_stuck_runs() == 1
 
     assert _failed(engine_db) == {survivor}
-    assert stopped == [survivor]
+    assert _stop_groups(engine_db) == [f"run:{survivor}"]
     engine_db.expire_all()
     row = engine_db.get(Run, survivor)
     assert (row.status, row.status_reason) == (RunStatus.FAILED, REASON_TIMED_OUT)
     assert engine_db.get(Run, doomed) is None
 
 
-@pytest.mark.usefixtures("_caps", "stopped")
+@pytest.mark.usefixtures("_caps")
 async def test_a_settled_run_is_not_swept_twice(engine_db: Session) -> None:
-    _run(engine_db, status=RunStatus.RUNNING, started_age=3600)
+    run_id = _run(engine_db, status=RunStatus.RUNNING, started_age=3600)
 
     assert await reconcile.sweep_stuck_runs() == 1
     assert await reconcile.sweep_stuck_runs() == 0
+    assert _stop_groups(engine_db) == [f"run:{run_id}"]
 
 
 @pytest.mark.usefixtures("_caps")
 async def test_one_sweep_settles_aged_queued_and_over_long_running_runs_together(
-    engine_db: Session, stopped: list[uuid.UUID]
+    engine_db: Session,
 ) -> None:
     queued = [_run(engine_db, status=RunStatus.QUEUED, created_age=3600) for _ in "ab"]
     running = [
@@ -324,8 +298,7 @@ async def test_one_sweep_settles_aged_queued_and_over_long_running_runs_together
     assert await reconcile.sweep_stuck_runs() == 4
 
     assert _failed(engine_db) == {*queued, *running}
-    assert set(stopped) == set(running)
-    assert len(stopped) == len(running)
+    assert _stop_groups(engine_db) == sorted(f"run:{i}" for i in running)
     engine_db.expire_all()
     for run_id, reason in [(i, REASON_NO_WORKER) for i in queued] + [
         (i, REASON_TIMED_OUT) for i in running

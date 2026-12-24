@@ -6,16 +6,18 @@ without writing a terminal.
 """
 
 import uuid
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.database import new_session
+from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Job, Project, Run, RunStatus
 from pypsa_app.backend.services.runs.budget import cancel_for_budget
 from pypsa_app.backend.services.runs.status import (
+    REASON_BUDGET,
     TERMINAL_STATUSES,
     apply_backend_status,
     transition,
@@ -261,15 +263,44 @@ def test_terminal_transition_closes_the_open_job_and_enqueues_one_archive_log(
     assert_one_archive_log(run.id)
 
 
-def test_a_budget_cancel_enqueues_an_archive_log(db: Session) -> None:
+def _open_stops(db: Session, run: Run) -> int:
+    jobs = select(Job).where(
+        Job.kind == "stop", Job.ref_id == run.id, Job.done_at.is_(None)
+    )
+    return len(db.scalars(jobs).all())
+
+
+def test_a_budget_cancel_enqueues_an_archive_log_and_one_stop(db: Session) -> None:
     run = _run(db, RunStatus.RUNNING)
     user = add_user(db)
     run.user_id = user.id
     db.commit()
 
-    assert cancel_for_budget(db, user.id)
+    assert cancel_for_budget(db, user.id) is True
 
     assert_one_archive_log(run.id)
+    assert _open_stops(db, run) == 1
+
+    assert cancel_for_budget(db, user.id) is False
+    assert _open_stops(db, run) == 1
+
+
+def test_a_budget_cancel_only_flags_a_run_a_worker_holds(db: Session) -> None:
+    run = _run(db, RunStatus.RUNNING)
+    run.user_id = add_user(db).id
+    _queue_job(db, run)
+    lease = queue.open_job(db, "run", run.id)
+    lease.claimed_by = uuid.uuid4()
+    lease.lease_until = db_now(timedelta(seconds=60))
+    db.commit()
+
+    assert cancel_for_budget(db, run.user_id) is False
+
+    db.expire_all()
+    held = queue.open_job(db, "run", run.id)
+    assert (held.cancel_requested, held.cancel_reason) == (True, REASON_BUDGET)
+    assert db.get(Run, run.id).status is RunStatus.RUNNING
+    assert _open_stops(db, run) == 0
 
 
 def test_a_second_terminal_write_keeps_one_archive_log(db: Session) -> None:

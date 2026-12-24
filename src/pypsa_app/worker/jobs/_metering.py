@@ -11,7 +11,6 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.services.metering.compute import meter_spec, record_run_samples
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
 from pypsa_app.backend.services.runs.compute.kinds.base import UsageSource
-from pypsa_app.backend.services.runs.control import stop_job
 from pypsa_app.backend.settings import settings
 from pypsa_app.worker.jobs._stopping import _stamp_stop
 from runner import UsageSample
@@ -88,14 +87,13 @@ async def _meter_tick(
     meter.last_usage = now
     await _record_usage(db, run, backend, spec, timing=timing)
     db.commit()
-    await _enforce_wallet(db, run, meter.soft_warning)
+    _enforce_wallet(db, run, meter.soft_warning)
 
 
-async def _enforce_wallet(db: Session, run: Run, warning: SoftWarning) -> None:
+def _enforce_wallet(db: Session, run: Run, warning: SoftWarning) -> None:
     """Settle the user's runs once a committed sample overdraws a hard wallet."""
     if settings.billing.enabled and run.user_id is not None:
-        for settled in enforce_wallet(db, run.user_id, warning):
-            await stop_job(settled.run_id)
+        enforce_wallet(db, run.user_id, warning)
 
 
 async def _record_usage(

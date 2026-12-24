@@ -59,7 +59,7 @@ async def _attempt(spec: RunSpec) -> bool:
             if run is not None:
                 # A retry's sample can overdraw a hard wallet like a monitor's tick.
                 # Ahead of closing the job, so a failed enforcement is retried.
-                await _enforce_wallet(db, run, SoftWarning())
+                _enforce_wallet(db, run, SoftWarning())
             if done:
                 queue.mark_done(db, "stop", spec.run_id)
                 db.commit()

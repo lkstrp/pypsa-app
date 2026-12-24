@@ -751,17 +751,12 @@ async def test_a_bundle_monitor_settled_under_a_queued_prompt_is_folded(
 
 
 async def test_a_bundle_run_swept_failed_gets_a_status_row_and_one_delivery(
-    app: FastAPI, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
     run, sessions, _ = _bundle_sessions(db, tmp_path, RunStatus.RUNNING, watchers=1)
     run.started_at = utcnow() - timedelta(hours=2)
     db.commit()
     settings_override(mode="server", runs={"max_duration": 60})
-
-    async def _stop(_run_id: uuid.UUID) -> None:
-        return None
-
-    monkeypatch.setattr(reconcile, "stop_job", _stop)
 
     await reconcile.sweep_stuck_runs()
     db.expire_all()

@@ -1,9 +1,11 @@
 """Cancel and delete for a run.
 
 ``cancel_run`` flags a held run or settles the row, so the response never waits on a
-cluster. A settled cancel enqueues a durable ``stop`` job in the same transaction, which
-the worker retries until the backend confirms. ``stop_job`` is the inline best-effort
-stop that boot, reconcile and the worker's run job await.
+cluster. ``settle_and_stop`` ends a run no worker watches and enqueues a durable
+``stop`` job in the same transaction, which the worker retries until the backend
+confirms.
+``stop_job`` is the inline best-effort stop that boot alone awaits, for runs orphaned on
+a retired backend.
 """
 
 from __future__ import annotations
@@ -48,10 +50,10 @@ async def stop_job(run_id: uuid.UUID, *, retired: bool = False) -> None:
     This is best-effort and never raises, a no-op when the row, project or backend row
     is gone or unusable.
 
-    Callers await it inline. A cancelled run's durable stop is the ``stop`` job.
+    Boot alone awaits it, every other path hands over through `settle_and_stop`.
 
-    ``retired`` reaches a run on an inactive row, which `resolve_backend` refuses
-    otherwise: the backend may still hold its job.
+    ``retired`` reaches a run on an inactive row, which `resolve_backend` and the
+    ``stop`` job refuse otherwise, though the backend may still hold its job.
     """
     try:
         with new_session() as db:
@@ -117,22 +119,38 @@ class CancelOutcome(NamedTuple):
     settled: bool
 
 
+def settle_and_stop(
+    db: Session,
+    run_id: uuid.UUID,
+    to: RunStatus,
+    *,
+    reason: str | None = None,
+    only_from: RunStatus | None = None,
+) -> bool:
+    """Settle a run no worker will settle and hand its backend job to a ``stop`` job.
+
+    Return whether the transition won, a lost one enqueues nothing. The caller commits,
+    so the status and the stop land together.
+    """
+    won = transition(db, run_id, to, reason=reason, only_from=only_from)
+    if won:
+        # ``wake`` reuses an open stop job, so a repeated settle adds none.
+        queue.enqueue(db, "stop", run_id, group_key=f"run:{run_id}", wake=True)
+    return won
+
+
 def cancel_run(db: Session, access: Access, run: Run) -> CancelOutcome | None:
     """Cancel a run, None when the row was already terminal.
 
     A run whose job a worker holds only gets the cancel flag and the worker settles it,
-    any other run is settled CANCELLED here and its backend stop enqueued as a ``stop``
-    job in the same commit, as the worker's hand-over does.
+    any other run goes through `settle_and_stop`.
     """
     require(access, ProjectRole.EDITOR)
     target = queue.request_cancel(db, "run", run.id)
     if target.held:
         db.commit()
         return CancelOutcome(settled=False)
-    won = transition(db, run.id, RunStatus.CANCELLED)
-    if won:
-        # ``wake`` reuses an open stop job, so a repeated cancel adds none.
-        queue.enqueue(db, "stop", run.id, group_key=f"run:{run.id}", wake=True)
+    won = settle_and_stop(db, run.id, RunStatus.CANCELLED)
     db.commit()
     if not won:
         return None
@@ -250,5 +268,6 @@ __all__ = [
     "cancel_session_run",
     "delete_run",
     "release_run",
+    "settle_and_stop",
     "stop_job",
 ]

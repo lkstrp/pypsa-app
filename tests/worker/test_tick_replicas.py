@@ -53,29 +53,23 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
 
-class _Recorder:
-    """Every side effect the passes would have fired."""
+async def _tick(instances: tuple[uuid.UUID, ...]) -> list[tick.TickHealth]:
+    """One full tick pass per instance, all started together."""
+    healths = [tick.TickHealth() for _ in instances]
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.stopped: list[uuid.UUID] = []
+    async def _pass(instance_id: uuid.UUID, health: tick.TickHealth) -> None:
+        with as_instance(instance_id):
+            await tick.tick_once(health, log=MemorySessionLog())
 
-        async def _stop(run_id: uuid.UUID) -> None:
-            self.stopped.append(run_id)
+    await asyncio.gather(
+        *(_pass(i, h) for i, h in zip(instances, healths, strict=True))
+    )
+    return healths
 
-        monkeypatch.setattr(reconcile, "stop_job", _stop)
 
-    async def tick(self, instances: tuple[uuid.UUID, ...]) -> list[tick.TickHealth]:
-        """One full tick pass per instance, all started together."""
-        healths = [tick.TickHealth() for _ in instances]
-
-        async def _pass(instance_id: uuid.UUID, health: tick.TickHealth) -> None:
-            with as_instance(instance_id):
-                await tick.tick_once(health, log=MemorySessionLog())
-
-        await asyncio.gather(
-            *(_pass(i, h) for i, h in zip(instances, healths, strict=True))
-        )
-        return healths
+def _stops(db: Session) -> Counter[uuid.UUID]:
+    """How many `stop` jobs each run got, closed ones included."""
+    return Counter(db.scalars(select(Job.ref_id).where(Job.kind == "stop")))
 
 
 def _instance(heartbeat_age: timedelta) -> uuid.UUID:
@@ -115,10 +109,9 @@ def _running(db: Session, project: Any, *, age: dict[str, int], **extra: Any) ->
 
 
 def test_the_sweep_stops_each_run_once_and_each_session_gets_one_delivery(
-    engine_db: Session, monkeypatch: pytest.MonkeyPatch
+    engine_db: Session,
 ) -> None:
     settings_override(mode="server", runs={"max_duration": 60})
-    rec = _Recorder(monkeypatch)
     user = add_user(engine_db)
     project = add_project(engine_db, user)
 
@@ -172,10 +165,10 @@ def test_the_sweep_stops_each_run_once_and_each_session_gets_one_delivery(
 
     instance_a, instance_b = _live(), _live()
     # Two rounds, the second sees whatever the first only just settled.
-    healths = asyncio.run(_two_rounds(rec, (instance_a, instance_b)))
+    healths = asyncio.run(_two_rounds((instance_a, instance_b)))
 
     assert [h.total_failures for h in healths] == [0, 0]
-    assert Counter(rec.stopped) == dict.fromkeys(timed_out_ids, 1)
+    assert _stops(engine_db) == dict.fromkeys(timed_out_ids, 1)
     engine_db.expire_all()
     for run_id in timed_out_ids:
         row = engine_db.get(Run, run_id)
@@ -197,17 +190,14 @@ def test_the_sweep_stops_each_run_once_and_each_session_gets_one_delivery(
     )
 
 
-async def _two_rounds(
-    rec: _Recorder, instances: tuple[uuid.UUID, ...]
-) -> list[tick.TickHealth]:
-    await rec.tick(instances)
-    return await rec.tick(instances)
+async def _two_rounds(instances: tuple[uuid.UUID, ...]) -> list[tick.TickHealth]:
+    await _tick(instances)
+    return await _tick(instances)
 
 
 def test_a_stopped_instances_turn_is_reaped_and_a_live_ones_stays(
-    engine_db: Session, monkeypatch: pytest.MonkeyPatch
+    engine_db: Session,
 ) -> None:
-    rec = _Recorder(monkeypatch)
     user = add_user(engine_db)
     project = add_project(engine_db, user)
     instance_a, instance_b = _live(), _live()
@@ -234,7 +224,7 @@ def test_a_stopped_instances_turn_is_reaped_and_a_live_ones_stays(
     b_message = _turn(instance_b)
 
     # Both live: a pass from either leaves everything alone.
-    asyncio.run(rec.tick((instance_b,)))
+    asyncio.run(_tick((instance_b,)))
     engine_db.expire_all()
     assert engine_db.get(AgentMessage, a_message).status == MessageStatus.STREAMING
 
@@ -247,7 +237,7 @@ def test_a_stopped_instances_turn_is_reaped_and_a_live_ones_stays(
             select(Job).where(Job.ref_id == a_message)
         ).one().lease_until = db_now(-timedelta(seconds=30))
         db.commit()
-    asyncio.run(rec.tick((instance_b,)))
+    asyncio.run(_tick((instance_b,)))
 
     engine_db.expire_all()
     a_msg = engine_db.get(AgentMessage, a_message)
@@ -259,12 +249,11 @@ def test_a_stopped_instances_turn_is_reaped_and_a_live_ones_stays(
 
 
 def test_a_held_reconcile_lock_makes_the_sweep_a_no_op(
-    engine_db: Session, monkeypatch: pytest.MonkeyPatch
+    engine_db: Session,
 ) -> None:
     if engine_db.get_bind().dialect.name != "postgresql":
         pytest.skip("advisory locks are Postgres-only")
     settings_override(mode="server", runs={"max_duration": 60})
-    rec = _Recorder(monkeypatch)
     user = add_user(engine_db)
     project = add_project(engine_db, user)
     run = _running(engine_db, project, age={"started_at": 3600})
@@ -280,7 +269,7 @@ def test_a_held_reconcile_lock_makes_the_sweep_a_no_op(
 
     assert blocked == 0
     assert released == 1
-    assert rec.stopped == [run_id]
+    assert _stops(engine_db) == {run_id: 1}
     engine_db.expire_all()
     assert engine_db.get(Run, run_id).status == RunStatus.FAILED
 
