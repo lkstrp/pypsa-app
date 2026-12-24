@@ -1,4 +1,4 @@
-"""The fired-run and clone outcome text, the bundle verdict wait, the early wake and
+"""The fired-run outcome text, the bundle verdict wait, the early wake and
 the deliveries evaluation enqueues."""
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session as OrmSession
 
 from tests.backend.services.assistant.monitors.helpers import (
     _fired_run_monitor,
-    _monitor,
 )
 
 if TYPE_CHECKING:
@@ -870,44 +869,6 @@ async def test_a_cleared_row_alone_enqueues_no_delivery(
     await evaluate_monitors(MemorySessionLog())
 
     assert db.scalar(select(func.count()).select_from(Job)) == 0
-
-
-# --- clone outcome text ---------------------------------------------------
-
-
-def _clone_text(
-    state: MonitorState, outcome: dict[str, Any]
-) -> tuple[AgentMonitor, str]:
-    monitor = _monitor(
-        kind=MonitorKind.CLONE, state=state, outcome=outcome, name="workflow clone"
-    )
-    return monitor, outcomes_module._clone_outcome_text(monitor)
-
-
-def test_clone_outcome_text_renders_the_four_sentences() -> None:
-    monitor, text = _clone_text(
-        MonitorState.FIRED, {"state": "ready", "sha": "abc1234"}
-    )
-    pid = monitor.subject_id
-    assert text == f"Workflow clone of project {pid} finished at commit abc1234."
-
-    _, text = _clone_text(MonitorState.FIRED, {"state": "failed", "error": "boom"})
-    assert text.endswith("failed: boom")
-
-    monitor, text = _clone_text(
-        MonitorState.EXPIRED, {"expired": True, "state": "cloning"}
-    )
-    pid = monitor.subject_id
-    assert text == (
-        f"Monitor {monitor.id} on the workflow clone of project {pid} timed out; "
-        f"it is still cloning. Call monitor({pid}) to keep waiting."
-    )
-
-    monitor, text = _clone_text(MonitorState.CLEARED, {"state": "absent"})
-    pid = monitor.subject_id
-    assert text == (
-        f"Monitor {monitor.id} on the workflow clone of project {pid} cleared: absent."
-    )
 
 
 def test_open_interactive_turn_queues_the_reply_and_its_job(

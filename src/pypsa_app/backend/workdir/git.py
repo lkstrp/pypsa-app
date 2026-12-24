@@ -1,15 +1,14 @@
-"""Read-only git access to a project's workflow clone.
+"""Read-only git access to a project's workflow checkout.
 
 The one module in pypsa-app that shells out to git. The project workdir is the
-clone, so every command here runs in `project_dir(project)`. It reads that
+checkout, so every command here runs in `project_dir(project)`. It reads that
 tree to build the diff story: what a run changed, how the effective config
 deviates from the pinned commit, per-turn snapshots.
 
 Read-only means it never mutates the working tree, the real index, or HEAD of a
 repo it was handed. The only writes are object-db writes (a throwaway-index
-tree) and gc-keeping refs under refs/pypsa-app/. Two exceptions: `clone_repo`
-writes only to a fresh checkout of its own, and `restore_paths` rewrites the
-working-tree files one turn changed (never the real index or HEAD).
+tree) and gc-keeping refs under refs/pypsa-app/. The one exception is `restore_paths`,
+which rewrites the working-tree files one turn changed (never the real index or HEAD).
 """
 
 from __future__ import annotations
@@ -19,8 +18,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.process.command import CLONE_TIMEOUT, run_git
+from pypsa_app.backend.process.command import run_git
 from pypsa_app.backend.workdir.paths import has_workflow, project_dir
 from pypsa_app.backend.workdir.tree import top_level_symlinks
 
@@ -51,7 +49,7 @@ class ChangedFile(NamedTuple):
 
 
 def current_branch(project: Project) -> str | None:
-    """Return the clone's current branch name, or None when detached or absent.
+    """Return the checkout's current branch name, or None when detached or absent.
 
     `--abbrev-ref HEAD` reads back the literal `HEAD` on a detached checkout,
     which is not a branch name, so that value maps to None too.
@@ -244,7 +242,7 @@ def show_file(project: Project, committish: str, path: str) -> str | None:
 def anchor_ref(project: Project, name: str, obj_sha: str) -> None:
     """Point refs/pypsa-app/{name} at an object to keep it gc-alive.
 
-    The ref lives inside the clone's .git, so dropping a provisioned workdir
+    The ref lives inside the checkout's .git, so dropping a provisioned workdir
     (rmtree) cleans it up. A registered repo keeps its refs, which is what a
     user-owned checkout wants anyway.
     """
@@ -293,63 +291,13 @@ def origin_url(path: Path) -> str | None:
     return result.stdout.strip() or None
 
 
-def _default_branch(dest: Path, url: str) -> str:
-    """Return the remote's default branch name, read off its HEAD symref.
-
-    `git ls-remote --symref` works over the dumb-http transport the
-    integration gitserver uses (it just serves the plain `HEAD` file over
-    HTTP), unlike `git remote set-head --auto`, whose auto-detection leans on
-    a capability only the smart protocol advertises.
-    """
-    result = run_git(
-        ["ls-remote", "--symref", url, "HEAD"], cwd=dest, timeout=CLONE_TIMEOUT
-    )
-    for line in result.stdout.splitlines():
-        if line.startswith("ref:"):
-            # The line reads `ref: <symref> HEAD`, symref a refs/heads/ path.
-            return line.split()[1].removeprefix("refs/heads/")
-    msg = f"could not resolve the default branch of {url}"
-    raise UnprocessableError(msg)
-
-
-def clone_repo(url: str, dest: Path, ref: str | None = None) -> None:
-    """Populate dest from url at ref, creating the parent directory.
-
-    Uses `git init` plus fetch instead of `git clone`, since a provisioned
-    project's `.pypsa-app/` container may already exist under dest and `git
-    clone` refuses a non-empty destination. Only the fetched objects and refs
-    land under `dest/.git`, so a pre-existing `.pypsa-app/` is left untouched.
-
-    ref may be a branch, tag, or commit sha, fetched by name and checked out
-    detached, since a plain `--branch` clone only accepts a branch or tag.
-    When ref is None, `_default_branch` resolves the remote's default branch
-    first. Terminal prompts stay disabled (`run_git`'s standing behavior), so
-    a private url fails instead of hanging on a credential prompt.
-
-    On failure, `dest/.git` is removed before re-raising, so a retry never
-    finds a stale `.git` and treats the clone as already under way. A
-    pre-existing `.pypsa-app/` is left untouched by this cleanup.
-    """
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.mkdir(exist_ok=True)
-    try:
-        run_git(["init"], cwd=dest, timeout=CLONE_TIMEOUT)
-        run_git(["remote", "add", "origin", url], cwd=dest, timeout=CLONE_TIMEOUT)
-        target_ref = ref if ref is not None else _default_branch(dest, url)
-        run_git(["fetch", "origin", target_ref], cwd=dest, timeout=CLONE_TIMEOUT)
-        run_git(["checkout", "--detach", "FETCH_HEAD"], cwd=dest, timeout=CLONE_TIMEOUT)
-    except Exception:
-        shutil.rmtree(dest / ".git", ignore_errors=True)
-        raise
-
-
 def _git(
     project: Project,
     *args: str,
     env: dict[str, str] | None = None,
     check: bool = True,
 ) -> CommandResult:
-    """Run a git command in the project's clone, raising on failure."""
+    """Run a git command in the project's checkout, raising on failure."""
     return run_git(args, cwd=project_dir(project), env=env, check=check)
 
 

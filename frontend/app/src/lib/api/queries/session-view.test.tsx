@@ -462,8 +462,8 @@ describe("useSessionView", () => {
     const seen = recordInvalidations(client)
     const { result } = await mounted(SESSION, PROJECT)
 
-    act(() => source().emit(toolResult("t1", ["documents", "workflow"]), "6-0"))
-    await waitFor(() => expect(seen).toEqual([documentKeys.lists(), projectKeys.detail(PROJECT)]))
+    act(() => source().emit(toolResult("t1", ["documents", "project-contents"]), "6-0"))
+    await waitFor(() => expect(seen).toEqual([documentKeys.lists(), projectKeys.contents(PROJECT)]))
 
     // A reconnect may redeliver the same tool result; the effects fired already.
     act(() => source().emit(toolResult("t1", ["documents", "runs"]), "7-0"))

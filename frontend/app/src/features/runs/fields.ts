@@ -24,12 +24,11 @@ export const RUN_FIELDS = [
   {
     name: "section",
     default: "",
-    history: "replace",
     codec: runSection,
   },
-  { name: "item", default: "", history: "replace", codec: itemId },
+  { name: "item", default: "", codec: itemId },
 ] as const satisfies readonly FieldDef[]
 
 export const JOB_FIELDS = [
-  { name: "job", default: "", history: "replace", codec: text },
+  { name: "job", default: "", codec: text },
 ] as const satisfies readonly FieldDef[]

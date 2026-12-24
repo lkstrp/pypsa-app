@@ -1,23 +1,11 @@
 #!/usr/bin/env bash
-# Builds the fixture Snakemake workflow into a bare git repo at
-# data/fixture-repo/workflow.git, which compose/compose.test.yaml mounts read-only
-# into the `gitserver` container and serves over dumb HTTP as
-# http://gitserver/workflow.git.
-#
-# Idempotent: the bare repo is discarded and rebuilt from scratch on every call.
+# Builds the fixture workflow into the template, knowledge and checkout trees the test stack mounts.
+# The mounted directories are emptied and refilled, never replaced, so their bind mounts stay valid.
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 src_dir="$repo_root/tests/integration/fixtures/workflow"
-out_dir="$repo_root/data/fixture-repo"
-bare_repo="$out_dir/workflow.git"
 out_root="$repo_root/data"
-
-# Rebuild the bare repo only, never out_dir itself. gitserver bind-mounts
-# out_dir, so removing it invalidates the container's mount (stale inode, 404s
-# until recreate). Keeping out_dir stable lets a rebuild go live with no restart.
-mkdir -p "$out_dir"
-rm -rf "$bare_repo"
 
 work_dir=$(mktemp -d)
 trap 'rm -rf "$work_dir"' EXIT
@@ -29,43 +17,31 @@ cp -R "$src_dir/." "$work_dir/"
 mkdir -p "$work_dir/data"
 cp "$repo_root/e2e/fixtures/network.nc" "$work_dir/data/network.nc"
 
-# -b main so the bare clone's HEAD points at refs/heads/main and `git clone <url>`
-# with no ref argument resolves it (that is all the app's workflow clone does).
 git -C "$work_dir" init --quiet -b main
 git -C "$work_dir" add --all
-# Fixed dates so a rebuild yields the same commit SHA, and a workdir cloned by an
-# earlier run stays on the same history.
+# Fixed dates so a rebuild yields the same commit SHA.
 GIT_AUTHOR_DATE="2000-01-01T00:00:00Z" \
 GIT_COMMITTER_DATE="2000-01-01T00:00:00Z" \
 git -C "$work_dir" \
   -c user.name="pypsa-app fixtures" \
   -c user.email="fixtures@pypsa-app.invalid" \
   commit --quiet -m "fixture workflow"
+fixture_sha=$(git -C "$work_dir" rev-parse HEAD)
 
-# --no-hardlinks: the source is a temp dir that is about to disappear.
-git clone --quiet --bare --no-hardlinks "$work_dir" "$bare_repo"
-
-# Dumb HTTP has no server side. The client reads info/refs and objects/info/packs
-# straight off nginx, so both must exist on disk. Packing first keeps the clone to
-# a handful of requests instead of one per loose object.
-git -C "$bare_repo" repack --quiet -a -d
-git -C "$bare_repo" update-server-info
-# Keeps those files current if anything ever pushes into this repo.
-mv "$bare_repo/hooks/post-update.sample" "$bare_repo/hooks/post-update"
-chmod +x "$bare_repo/hooks/post-update"
-
-# The template tree and knowledge dir the app mounts read-only: a depth-1 detached
-# checkout of the fixture commit (what the image packs for a registered model) and a
-# knowledge tree that registers `fixture-workflow` pinned to that commit. Rebuilt
-# in place, like the bare repo, so the bind mounts stay valid.
-fixture_sha=$(git -C "$bare_repo" rev-parse refs/heads/main)
-
+# The template tree, a depth-1 detached checkout of the fixture commit.
 template_dir="$out_root/fixture-templates/fixture-workflow"
 mkdir -p "$(dirname "$template_dir")"
 rm -rf "$template_dir"
 git init --quiet "$template_dir"
-git -C "$template_dir" fetch --quiet --depth 1 "file://$bare_repo" "$fixture_sha"
+git -C "$template_dir" fetch --quiet --depth 1 "file://$work_dir" "$fixture_sha"
 git -C "$template_dir" checkout --quiet --detach FETCH_HEAD
+
+# A writable full checkout of the same commit for the slurm-local suite, emptied, never removed.
+checkout_dir="$out_root/fixture-checkout"
+mkdir -p "$checkout_dir"
+find "$checkout_dir" -mindepth 1 -delete
+git clone --quiet --no-hardlinks "file://$work_dir" "$checkout_dir"
+git -C "$checkout_dir" remote remove origin
 
 knowledge_dir="$out_root/fixture-knowledge"
 # Emptied, never removed: the app bind-mounts this directory itself.
@@ -81,8 +57,8 @@ display_name: Fixture workflow
 status: curated
 card:
   description: The integration fixture workflow, bound to a packed template.
-  repository: http://gitserver/workflow.git
-  documentation: http://gitserver/workflow.git
+  repository: https://fixtures.invalid/workflow.git
+  documentation: https://fixtures.invalid/workflow.git
   license: MIT
   model_class: capacity expansion
   scope: Europe
@@ -93,7 +69,7 @@ card:
   maintainers:
   - pypsa-app fixtures
 workflow:
-  repository: http://gitserver/workflow.git
+  repository: https://fixtures.invalid/workflow.git
   pinned_ref: $fixture_sha
   retrieved_inputs:
   - data/
@@ -123,6 +99,7 @@ workflow:
       sectors: sector
 YAML
 
-echo "fixture repo -> $bare_repo ($fixture_sha)"
+echo "fixture sha -> $fixture_sha"
 echo "fixture template -> $template_dir"
+echo "fixture checkout -> $checkout_dir"
 echo "fixture knowledge -> $knowledge_dir"

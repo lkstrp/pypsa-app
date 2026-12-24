@@ -1,12 +1,4 @@
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  ListChecks,
-  Loader2,
-  Play,
-  TriangleAlert,
-} from "lucide-react"
+import { Check, ChevronDown, ChevronRight, Loader2, Play } from "lucide-react"
 import { useState } from "react"
 import { Link } from "react-router"
 import { EmbedCard } from "@/components/embed-card"
@@ -20,23 +12,15 @@ import { useTick } from "@/lib/use-tick"
 
 const ROW_CLASS = "flex items-center gap-2.5 px-2.5 py-1 text-2xs"
 
-/** A row settled (fired/expired) rather than still armed: "Done" unless the
- * monitor timed out waiting for its subject instead of catching it fire. */
-function settledLabel(monitor: MonitorResponse): string | null {
-  if (monitor.state === "fired") return "Done"
-  if (monitor.state === "expired") return "Timed out"
-  return null
-}
-
 /**
  * The chat pane's waiting affordance while monitors are armed or pending: a
- * compact card above the composer counting the watched runs and
- * clones by kind, one row each. A single monitor renders as one
+ * compact card above the composer counting the watched runs,
+ * one row each. A single monitor renders as one
  * header-less row; two or more get a collapsible header. The card ticks every
  * second so each still-armed row's elapsed clock counts up live; a settled
  * one freezes its clock at `settled_at` instead. A pending (fired/expired,
- * not yet delivered) monitor keeps its row here, showing its settled status,
- * until the resume turn's own chip takes over - a cleared monitor never
+ * not yet delivered) monitor keeps its row here, showing its run's status
+ * badge, until the resume turn's own chip takes over - a cleared monitor never
  * arrives in the list, so it just disappears. The header drops its spinner
  * once every row has settled. Renders nothing with no monitors at all.
  */
@@ -58,7 +42,7 @@ export function MonitorCard({
   if (monitors.length === 0) return null
 
   const showHeader = monitors.length >= 2
-  const allSettled = monitors.every((m) => settledLabel(m) !== null)
+  const allSettled = monitors.every((m) => m.state === "fired" || m.state === "expired")
   const toggle = () => {
     const next = !collapsed
     setCollapsed(next)
@@ -90,11 +74,7 @@ export function MonitorCard({
           )}
         </button>
       )}
-      {!(showHeader && collapsed) &&
-        monitors.map((m) => {
-          if (m.kind === "run") return <MonitorRunRow key={m.id} monitor={m} />
-          return <MonitorCloneRow key={m.id} monitor={m} />
-        })}
+      {!(showHeader && collapsed) && monitors.map((m) => <MonitorRunRow key={m.id} monitor={m} />)}
     </EmbedCard>
   )
 }
@@ -138,36 +118,7 @@ function MonitorRunRow({ monitor }: { monitor: MonitorResponse }) {
   )
 }
 
-/** A watched clone: name and elapsed only, inert, plus a settled indicator once
- * the workflow clone it watches has fired or expired. The trailing spacer
- * keeps the elapsed column aligned with the run rows' link chevron. */
-function MonitorCloneRow({ monitor }: { monitor: MonitorResponse }) {
-  const settled = settledLabel(monitor)
-  return (
-    <div className={ROW_CLASS}>
-      {monitor.state === "fired" ? (
-        <Check className="size-3 shrink-0 text-success" />
-      ) : monitor.state === "expired" ? (
-        <TriangleAlert className="size-3 shrink-0 text-warning" />
-      ) : (
-        <ListChecks className="size-3 shrink-0 text-muted-foreground" />
-      )}
-      <span className="min-w-0 flex-1 truncate font-mono">{monitor.name}</span>
-      {settled && <span className="shrink-0 text-muted-foreground">{settled}</span>}
-      <span className="shrink-0 tabular-nums text-muted-foreground">
-        {formatClock(monitor.started_at, monitor.settled_at)}
-      </span>
-      <span className="w-3 shrink-0" />
-    </div>
-  )
-}
-
-/** Renders counts like `1 run and 1 clone`, or `2 runs`, one clause per monitor kind, in order. */
+/** Renders the run count, like `2 runs`. */
 function monitorSummary(monitors: MonitorResponse[]): string {
-  const runs = monitors.filter((m) => m.kind === "run").length
-  const clones = monitors.filter((m) => m.kind === "clone").length
-  const parts: string[] = []
-  if (runs > 0) parts.push(`${runs} run${runs === 1 ? "" : "s"}`)
-  if (clones > 0) parts.push(`${clones} clone${clones === 1 ? "" : "s"}`)
-  return parts.join(" and ")
+  return `${monitors.length} runs`
 }

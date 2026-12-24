@@ -23,8 +23,11 @@ BOOTSTRAP_USER = json.loads(
     (Path(__file__).resolve().parents[1] / "fixtures" / "stack_user.json").read_text()
 )
 
-# Addressed by compose service name so the api and worker containers can both clone it.
-FIXTURE_WORKFLOW_URL = "http://gitserver/workflow.git"
+# The identity of the fixture template.
+FIXTURE_WORKFLOW_URL = "https://fixtures.invalid/workflow.git"
+
+# Where the slurm-local stack mounts the writable checkout of the fixture commit.
+FIXTURE_CHECKOUT_PATH = "/fixtures/checkout"
 
 REQUEST_TIMEOUT = 30.0
 POLL_INTERVAL = 2.0
@@ -34,44 +37,25 @@ OPEN_MESSAGE_STATUSES = frozenset({"queued", "streaming"})
 
 
 def ensure_workflow(api: httpx.Client, project: dict[str, Any]) -> None:
-    """Clone the project's workflow and poll until it is ready.
+    """Fill the project from the fixture template and assert it is ready.
 
-    A project needs a workflow checkout before its first run. The fixture
-    repo is served locally by the gitserver container, so the clone is fast
-    even though the endpoint queues it as a background flow.
+    The first file read fills a project bound to a template.
     """
+    response = read_project_file(api, project, "Snakefile")
+    assert response.status_code == 200, response.text
+
+    response = api.get(f"/api/v1/projects/{project['id']}/workflow")
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "ready", response.text
+
+
+def register_fixture_checkout(api: httpx.Client) -> dict[str, Any]:
+    """Register the mounted fixture checkout as a project."""
     response = api.post(
-        f"/api/v1/projects/{project['id']}/workflow",
-        json={"workflow": FIXTURE_WORKFLOW_URL},
+        "/api/v1/projects/register", json={"path": FIXTURE_CHECKOUT_PATH}
     )
-    assert response.status_code == 202, response.text
-
-    last = ["<never fetched>"]
-
-    def ready() -> bool | None:
-        response = api.get(f"/api/v1/projects/{project['id']}/workflow")
-        if response.status_code != 200:
-            pytest.fail(
-                f"GET /api/v1/projects/{project['id']}/workflow answered "
-                f"{response.status_code}: {response.text[:500]}"
-            )
-        body = response.json()
-        if body["status"] == "failed":
-            pytest.fail(
-                f"project {project['id']} workflow clone failed: {body.get('error')}"
-            )
-        last[0] = body["status"]
-        return True if body["status"] == "ready" else None
-
-    wait_for(
-        ready,
-        timeout=60.0,
-        interval=POLL_INTERVAL,
-        message=lambda: (
-            f"project {project['id']} workflow was not ready after 60s, "
-            f"was still {last[0]!r}"
-        ),
-    )
+    assert response.status_code in (200, 201), response.text
+    return dict(response.json())
 
 
 def list_project_files(
@@ -472,14 +456,15 @@ def find_user_id(api: httpx.Client, email: str) -> str:
 
 
 def fixture_workflow_sha() -> str:
-    """The fixture commit, as `build_fixture_repo.sh` pinned it for the template.
+    """The fixture commit, as `build_fixture_template.sh` packed it into the template.
 
-    Read from the bare repo the script builds: the commit date is fixed, so the sha is
-    the same on every rebuild.
+    The commit date is fixed, so the sha is the same on every rebuild.
     """
-    repo = Path(__file__).resolve().parents[2] / "data/fixture-repo/workflow.git"
+    template = (
+        Path(__file__).resolve().parents[2] / "data/fixture-templates/fixture-workflow"
+    )
     return subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "refs/heads/main"],
+        ["git", "-C", str(template), "rev-parse", "HEAD"],
         check=True,
         capture_output=True,
         text=True,

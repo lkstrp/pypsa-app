@@ -60,7 +60,7 @@ async def _require_project_dir(deps: TurnDeps) -> tuple[Exec, Path]:
         msg = "Code execution is disabled."
         raise ModelRetry(msg)
     root = Path(deps.project.workdir)
-    # Keeps the write tools from creating the workdir before clone_workflow does.
+    # Keeps the write tools from creating the workdir before the source fill does.
     if not root.is_dir():  # noqa: ASYNC240 one stat, no I/O worth a thread
         result = await calls.workflow_not_ready(deps)
         raise ModelRetry(result["error"])
@@ -147,7 +147,7 @@ async def dry_run_impl(
     except SnakemakeArgsError as e:
         return {"error": str(e)}
     surface, root = await _require_project_dir(deps)
-    if deps.project.source_state == "unfilled":
+    if deps.project.source_state != "filled":
         try:
             await calls.call(deps, prepare_source, action="prepare_source")
         except CallRefusal as e:

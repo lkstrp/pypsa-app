@@ -237,7 +237,7 @@ class Settings(BaseSettings):
         """Folder of the solved files of registered runs.
 
         One folder per model id laid out as the model checkout, from which a
-        project takes its clones. None in server mode, where the store holds a
+        project takes its copies. None in server mode, where the store holds a
         run's files.
         """
         return self.data_dir_path / "registered-runs" if self.is_local else None

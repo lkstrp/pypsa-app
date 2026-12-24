@@ -240,6 +240,8 @@ class FakeApp:
         self.last_request_params: dict[str, str] = {}
         self.projects: set[UUID] = set()
         self.project_records: dict[UUID, dict[str, Any]] = {}
+        # The workflow status and error every project reports.
+        self.workflow: tuple[str, str | None] = ("unfilled", None)
         self.agent_state = "ready"
         self.node_models: dict[str, str] = {"chat": "gpt-test"}
         self.agent_models: list[str] = ["gpt-test"]
@@ -253,9 +255,6 @@ class FakeApp:
         self.version_queue: list[str | int | httpx.Response | None] = []
         # When set, every session reports this node map whatever was asked.
         self.session_models: dict[str, str] | None = None
-        self.workflow_requested: set[UUID] = set()
-        self.workflow_polls_needed: dict[UUID, int] = {}
-        self._workflow_polls_seen: dict[UUID, int] = {}
         self.sessions: set[UUID] = set()
         self.session_records: dict[UUID, dict[str, Any]] = {}
         # Whether the account may list every user's sessions (else a 403).
@@ -344,10 +343,6 @@ class FakeApp:
         rows.append(_message_row("event", turn, text=turn.event))
         rows.append(_message_row("assistant", turn))
 
-    def delay_workflow(self, project_id: UUID, polls: int) -> None:
-        """Make the workflow report ready only from the (polls+1)th GET on."""
-        self.workflow_polls_needed[project_id] = polls
-
     def hang_next_events(self, session_id: UUID) -> None:
         """Make the next `send()` in this session stay `streaming` forever."""
         self._hang_next.add(session_id)
@@ -416,12 +411,9 @@ class FakeApp:
                 return self._create_project(request)
             if method == "GET":
                 return self._list_projects()
-        if match := _WORKFLOW.match(path):
-            project_id = UUID(match.group("pid"))
-            if method == "POST":
-                return self._create_workflow(project_id, request)
-            if method == "GET":
-                return self._get_workflow(project_id)
+        if method == "GET" and _WORKFLOW.match(path):
+            status, error = self.workflow
+            return httpx.Response(200, json={"status": status, "error": error})
         if method == "DELETE" and (match := _PROJECT.match(path)):
             return self._delete_project(UUID(match.group("pid")))
         if method == "DELETE" and (match := _ADMIN_SESSION.match(path)):
@@ -541,38 +533,6 @@ class FakeApp:
                 "agent_models": self.agent_models,
                 "currency": self.currency,
                 **({"version": version} if version else {}),
-            },
-        )
-
-    def _create_workflow(
-        self, project_id: UUID, request: httpx.Request
-    ) -> httpx.Response:
-        if project_id in self.workflow_requested:
-            detail = {"detail": "project already has a workflow"}
-            return httpx.Response(409, json=detail)
-        self.workflow_requested.add(project_id)
-        return httpx.Response(
-            202,
-            json={
-                "task_id": "fake-task",
-                "status_url": "/api/v1/tasks/fake-task",
-                "message": "Task queued. Poll status_url for results.",
-            },
-        )
-
-    def _get_workflow(self, project_id: UUID) -> httpx.Response:
-        seen = self._workflow_polls_seen.get(project_id, 0)
-        needed = self.workflow_polls_needed.get(project_id, 0)
-        status = "ready" if seen >= needed else "absent"
-        self._workflow_polls_seen[project_id] = seen + 1
-        return httpx.Response(
-            200,
-            json={
-                "status": status,
-                "error": None,
-                "workflow_url": "https://example.invalid/workflow.git",
-                "workflow_sha": "deadbeef" if status == "ready" else None,
-                "branch": None,
             },
         )
 

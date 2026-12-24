@@ -11,7 +11,6 @@ import { MonitorChip } from "@/components/MonitorChip"
  * for free while the run is live; a finished run falls back to a one-shot fetch
  * so old messages still read the current state. Renders as a plain span until
  * the run's project is known, since there is nowhere to link to before then.
- * No detail line - the run tab itself carries the logs.
  */
 export function RunChip({ runId, name }: { runId: string; name: string }) {
   const { status, projectId, startedAt, completedAt, exitCode, cancelling } = useResolvedRun(

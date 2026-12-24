@@ -3,9 +3,7 @@
 The provider caches the prompt from its head, so a request whose tools or
 instructions differ from the one before pays full price for the whole history
 after the change. Every request of a turn is recorded at the model boundary
-and compared part by part. `ALLOWED` is the one table of events that may move
-the prefix and the parts each may move. Any other difference fails, so a new
-tool gate or instruction part has to declare its effect here.
+and compared part by part. Any difference fails.
 """
 
 import inspect
@@ -27,7 +25,6 @@ from pypsa_app.backend.agent.runner import turn_events
 from pypsa_app.backend.schemas.agent import MonitorResponse
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.assistant.graph import chat_graph
-from pypsa_app.backend.services.assistant.results import AgentWorkflowClonedResponse
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from pypsa_app.backend.services.assistant.turn_sink import Failed
 from runner.calls._envstore import DisabledEnvs
@@ -54,16 +51,6 @@ from tests.support.knowledge import fixture_knowledge
 
 _FAMILY_LABELS = {
     id(f.instructions): f"family:{f.toolset.id}" for f in primary.FAMILIES
-}
-
-# Event -> the diff keys it may produce between the request before it and the
-# request after it. `None` (no event) allows nothing.
-ALLOWED: dict[str, frozenset[str]] = {
-    # A clone arms a monitor mid-turn, so the monitor part appears or grows.
-    # The project part stays: `deps.project` is the turn's snapshot.
-    "clone_workflow": frozenset(
-        {"+instr:monitor_instructions", "~instr:monitor_instructions"}
-    ),
 }
 
 
@@ -112,26 +99,12 @@ def prefix_diff(a: Prefix, b: Prefix) -> set[str]:
     return keys
 
 
-def assert_prefix_change(
-    prefixes: Sequence[Prefix], i: int, j: int, event: str | None = None
-) -> set[str]:
-    """Fail when request `j` differs from request `i` beyond what `event` allows.
-
-    Returns the diff keys, so a test can check the allowed ones still appear.
-    """
-    allowed = ALLOWED[event] if event is not None else frozenset()
+def assert_same_prefix(prefixes: Sequence[Prefix], i: int, j: int) -> None:
+    """Fail when the prefix of request `j` differs from that of request `i`."""
     keys = prefix_diff(prefixes[i], prefixes[j])
-    stripped = "-tool:*" in allowed and not prefixes[j].function_tools
-    offending = sorted(
-        k
-        for k in keys
-        if k not in allowed and not (stripped and k.startswith("-tool:"))
+    assert not keys, (
+        f"prefix changed between requests {i} and {j}: {', '.join(sorted(keys))}"
     )
-    assert not offending, (
-        f"prefix changed between requests {i} and {j} "
-        f"beyond what {event or 'no event'} allows: {', '.join(offending)}"
-    )
-    return keys
 
 
 def _chat_instructions(node_id: str = "chat") -> list:
@@ -222,7 +195,7 @@ async def test_an_ordinary_turn_sends_one_prefix(
     )
 
     for j in range(1, len(prefixes)):
-        assert_prefix_change(prefixes, j - 1, j)
+        assert_same_prefix(prefixes, j - 1, j)
         assert prefixes[j].text == prefixes[0].text
 
 
@@ -252,28 +225,8 @@ async def test_a_halt_ends_the_turn_before_another_request(
     call = halting(monkeypatch)
     prefixes = await record_turn(monkeypatch, _knowledge_turn(), [LIST_TOPICS, call])
 
-    assert_prefix_change(prefixes, 0, 1)
+    assert_same_prefix(prefixes, 0, 1)
     assert len(prefixes) == 2
-
-
-async def test_a_clone_moves_only_the_monitor_part(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stub_service(
-        monkeypatch,
-        turn_actions,
-        "clone_session_workflow",
-        returns=AgentWorkflowClonedResponse(monitor_id=MONITOR_ID),
-    )
-    prefixes = await record_turn(
-        monkeypatch,
-        _knowledge_turn(),
-        [("clone_workflow", {}), LIST_TOPICS, "Cloning."],
-    )
-
-    keys = assert_prefix_change(prefixes, 0, 1, "clone_workflow")
-    assert_prefix_change(prefixes, 1, 2)
-    assert keys & ALLOWED["clone_workflow"]
 
 
 def _prefix(
@@ -325,7 +278,7 @@ def test_prefix_diff_names_the_part_that_changed() -> None:
     assert prefix_diff(base, _prefix([y, x], base.instructions)) == {"tools:order"}
 
     with pytest.raises(AssertionError) as failure:
-        assert_prefix_change([base, _prefix([y], base.instructions)], 0, 1)
+        assert_same_prefix([base, _prefix([y], base.instructions)], 0, 1)
     message = str(failure.value)
     assert "-tool:x" in message
     assert "requests 0 and 1" in message

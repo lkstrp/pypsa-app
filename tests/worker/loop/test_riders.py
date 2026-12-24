@@ -30,7 +30,7 @@ async def test_a_settle_job_waits_for_a_task_child_under_the_task_cap(
 ) -> None:
     spawner = FakeSpawner()
     worker = _worker(spawner, kinds=frozenset({"task"}), caps={"task": 1})
-    task_ref = _enqueue("clone")
+    task_ref = _enqueue("reconcile")
 
     async with _running(worker):
         await async_wait_for(
@@ -44,7 +44,7 @@ async def test_a_settle_job_waits_for_a_task_child_under_the_task_cap(
         assert len(spawner.children) == 1
         assert _job(settle_ref, "settle").claimed_by is None
 
-        _mark_done("clone", task_ref)
+        _mark_done("reconcile", task_ref)
         spawner.children[0].finish()
         await async_wait_for(
             lambda: len(spawner.children) == 2 or None,
@@ -75,7 +75,7 @@ async def test_a_settle_job_counts_against_the_task_cap(engine_db) -> None:
     spawner = FakeSpawner()
     worker = _worker(spawner, kinds=frozenset({"task"}), caps={"task": 1})
     _enqueue("settle")
-    _enqueue("clone")
+    _enqueue("reconcile")
 
     async with _running(worker):
         await async_wait_for(

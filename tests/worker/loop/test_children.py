@@ -159,7 +159,7 @@ async def test_a_raising_nudge_ends_the_loop_and_still_stops_the_children(
 
 async def test_claims_only_listed_kinds_and_never_above_a_cap(engine_db) -> None:
     runs = [_enqueue("run") for _ in range(3)]
-    task_ref = _enqueue("clone")
+    task_ref = _enqueue("reconcile")
     spawner = FakeSpawner()
     worker = _worker(spawner, kinds=frozenset({"run"}), caps={"run": 2, "task": 5})
 
@@ -175,7 +175,7 @@ async def test_claims_only_listed_kinds_and_never_above_a_cap(engine_db) -> None
         assert worker.held == {"run": 2}
         assert {c.ref_id for c in spawner.children} == set(runs[:2])
         assert _job(runs[2]).claimed_by is None
-        assert _job(task_ref, "clone").claimed_by is None
+        assert _job(task_ref, "reconcile").claimed_by is None
 
         first = spawner.children[0]
         _mark_done("run", first.ref_id)
@@ -190,7 +190,7 @@ async def test_claims_only_listed_kinds_and_never_above_a_cap(engine_db) -> None
 
 
 async def test_a_kind_capped_at_zero_is_never_claimed(engine_db) -> None:
-    task_ref = _enqueue("clone")
+    task_ref = _enqueue("reconcile")
     run_ref = _enqueue("run")
     spawner = FakeSpawner()
     worker = _worker(spawner, caps={"run": 1, "task": 0})
@@ -205,7 +205,7 @@ async def test_a_kind_capped_at_zero_is_never_claimed(engine_db) -> None:
         await _passes(worker, 6)
 
     assert [c.ref_id for c in spawner.children] == [run_ref]
-    assert _job(task_ref, "clone").claimed_by is None
+    assert _job(task_ref, "reconcile").claimed_by is None
     assert worker.held == {"run": 0}
 
 
@@ -712,7 +712,7 @@ async def test_a_cancel_flag_on_a_run_child_is_left_to_the_child(engine_db) -> N
 async def test_request_stop_terminates_and_releases_before_children_exit(
     engine_db,
 ) -> None:
-    refs = [_enqueue("run"), _enqueue("clone")]
+    refs = [_enqueue("run"), _enqueue("reconcile")]
     spawner = FakeSpawner(exit_on_terminate=False)
     worker = _worker(spawner)
     task = asyncio.create_task(worker.run())
@@ -722,7 +722,7 @@ async def test_request_stop_terminates_and_releases_before_children_exit(
         interval=0.02,
         message="both claimed",
     )
-    job_ids = [_job(refs[0]).id, _job(refs[1], "clone").id]
+    job_ids = [_job(refs[0]).id, _job(refs[1], "reconcile").id]
 
     worker.request_stop()
     await async_wait_for(
@@ -971,7 +971,7 @@ async def test_the_default_spawner_runs_the_child_module(
         return object()
 
     monkeypatch.setattr(loop, "spawn_service", fake_spawn)
-    job = Job(id=uuid.uuid4(), kind="clone", ref_id=uuid.uuid4())
+    job = Job(id=uuid.uuid4(), kind="reconcile", ref_id=uuid.uuid4())
 
     await loop.spawn_child(job)
 
@@ -979,7 +979,7 @@ async def test_the_default_spawner_runs_the_child_module(
         sys.executable,
         "-m",
         "pypsa_app.worker.child",
-        "clone",
+        "reconcile",
         str(job.ref_id),
     ]
 

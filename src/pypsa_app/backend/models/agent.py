@@ -200,7 +200,7 @@ class AgentMessage(Base):
     status: Mapped[MessageStatus] = mapped_column(
         str_enum(MessageStatus), default=MessageStatus.COMPLETE
     )
-    # Tree SHA snapshotting the workflow clone at the end of this turn.
+    # Tree SHA snapshotting the workflow checkout at the end of this turn.
     tree_sha: Mapped[str | None] = mapped_column(String(40))
     input_tokens: Mapped[int | None] = mapped_column(Integer, default=None)
     output_tokens: Mapped[int | None] = mapped_column(Integer, default=None)
@@ -264,10 +264,9 @@ class AgentRun(Base):
 
 
 class MonitorKind(enum.StrEnum):
-    """What an ``AgentMonitor`` watches, a run or a project's workflow clone."""
+    """What an ``AgentMonitor`` watches, a run."""
 
     RUN = "run"
-    CLONE = "clone"
 
 
 class MonitorState(enum.StrEnum):
@@ -284,7 +283,7 @@ class MonitorState(enum.StrEnum):
 
 
 class AgentMonitor(Base):
-    """One armed watch over a run or workflow clone, owned by a chat session.
+    """One armed watch over a run, owned by a chat session.
 
     A monitor wakes the model twice at most. The early wake goes out for the
     run's first failed job and stamps ``early_fired_at`` and
@@ -305,7 +304,7 @@ class AgentMonitor(Base):
 
     subject_id: Mapped[uuid.UUID] = mapped_column(index=True)
     kind: Mapped[MonitorKind] = mapped_column(str_enum(MonitorKind))
-    # Display name, e.g. a run's configfile or `workflow clone`.
+    # Display name, e.g. a run's configfile.
     name: Mapped[str] = mapped_column(String(255))
     # What armed it, model-facing.
     message: Mapped[str] = mapped_column(Text)

@@ -1,10 +1,7 @@
-A pending, running or not-ready result on a run or workflow clone means a monitor
-is already armed: tell the user what is in flight and end the turn, the
-session resumes automatically once it settles. A pending workflow clone is
-the exception: it runs in the background, so carry on with the
-conversation, only tools that need the checkout wait for it. Never poll,
-wait or re-call a status tool for any of them, and never re-arm a monitor
-this message already lists.
+A pending or running result on a run means a monitor is already armed: tell the
+user what is in flight and end the turn, the session resumes automatically once
+it settles. Never poll, wait or re-call a status tool for it, and never re-arm a
+monitor this message already lists.
 
 The one exception is a live run you are watching: `get_run_status` on it
 is free once per turn, so read it when you mean to act on the result, and

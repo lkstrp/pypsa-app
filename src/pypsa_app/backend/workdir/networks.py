@@ -233,7 +233,7 @@ def exclude_records(project: Project) -> None:
     """Keep converted records out of the checkout's git status, once it is one.
 
     Keyed on `is_checkout`, since an exclude written into a VM's empty `.git` would
-    wedge the clone.
+    wedge the fill.
     """
     root = project_dir(project)
     if is_checkout(root):

@@ -701,13 +701,18 @@ class TestBuildWrapperScriptWithHeartbeat:
             job_id="job-1",
             heartbeat_interval=1,
         )
+        # The redirect creates the pid file before the pid is in it, so hold that
+        # gap open to catch a wait that accepts an empty file.
+        write_pid = 'echo $$ > "$CTL/pid"'
+        assert write_pid in script.splitlines()
+        script = script.replace(write_pid, '{ sleep 0.5; echo $$; } > "$CTL/pid"')
         script_path = write_executable(control_dir, "run.sh", script)
 
         proc = subprocess.Popen([str(script_path)], start_new_session=True)
         try:
             pid_path = control_dir / "pid"
             wait_for(
-                lambda: pid_path.read_text().strip() if pid_path.exists() else None,
+                lambda: (pid_path.exists() and pid_path.read_text().strip()) or None,
                 timeout=15,
                 interval=0.05,
                 message="pid file never appeared",

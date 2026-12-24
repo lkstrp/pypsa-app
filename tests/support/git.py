@@ -5,13 +5,18 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.database import new_session
+from pypsa_app.backend.models import Project
+from pypsa_app.backend.workdir.paths import (
+    ensure_app_dir,
+    exclude_app_dir,
+    project_dir,
+)
 
 if TYPE_CHECKING:
+    import uuid
     from collections.abc import Mapping
     from pathlib import Path
-
-    from pypsa_app.backend.models import Project
 
 
 def git(*args: str, cwd: Path) -> str:
@@ -36,7 +41,7 @@ def clone_seeded(project: Project, root: Path, files: Mapping[str, str]) -> Path
     """Clone a fresh origin of ``files`` into the project's workdir, return it.
 
     The origin lives at ``root / "origin"``. The workdir is left as
-    `clone_workflow` leaves it, so the app dir never dirties the tree.
+    a fill leaves it, so the app dir never dirties the tree.
     """
     origin = root / "origin"
     origin.mkdir()
@@ -50,3 +55,27 @@ def clone_seeded(project: Project, root: Path, files: Mapping[str, str]) -> Path
     git("clone", str(origin), str(wd), cwd=root)
     (wd / ".git" / "info" / "exclude").write_text(".pypsa-app/\n")
     return wd
+
+
+def seed_workflow(project_id: uuid.UUID, origin: str | Path) -> str:
+    """Check out the local repository ``origin`` into the project's workdir.
+
+    The app dir is excluded from the tree, `workflow_url` and `workflow_sha` land on
+    the row, and the checked-out sha is returned. HEAD is detached at the origin's HEAD.
+    """
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        assert project is not None
+        wd = project_dir(project)
+        wd.parent.mkdir(parents=True, exist_ok=True)
+        wd.mkdir(exist_ok=True)
+        git("init", cwd=wd)
+        git("fetch", str(origin), "HEAD", cwd=wd)
+        git("checkout", "--detach", "FETCH_HEAD", cwd=wd)
+        exclude_app_dir(wd)
+        ensure_app_dir(project)
+        sha = git("rev-parse", "HEAD", cwd=wd)
+        project.workflow_url = str(origin)
+        project.workflow_sha = sha
+        db.commit()
+    return sha

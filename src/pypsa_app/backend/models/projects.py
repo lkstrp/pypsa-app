@@ -94,10 +94,10 @@ class Project(Base):
     # Read from origin/HEAD at checkout or registration.
     workflow_url: Mapped[str | None] = mapped_column(Text)
 
-    # The registry model bound to the project, fixed from its first clone request.
+    # The registry model bound to the project, fixed at creation.
     model_id: Mapped[str | None] = mapped_column(Text)
 
-    # The ref the clone was asked for, null for the remote's default branch.
+    # The template's pinned ref the project was filled from.
     workflow_ref: Mapped[str | None] = mapped_column(Text)
 
     workflow_error: Mapped[str | None] = mapped_column(Text)

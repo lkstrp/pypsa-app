@@ -24,9 +24,9 @@ from pypsa_app.backend.workdir.layout import (
     parse_layout,
 )
 from pypsa_app.backend.workdir.paths import (
-    WorkflowNotReadyError,
     has_workflow,
     local_store,
+    not_ready_error,
     project_dir,
     store_dir,
 )
@@ -427,10 +427,10 @@ def write_workdir_file(
     if "\x00" in rel_path:
         msg = "Path must not contain a NUL character"
         raise UnprocessableError(msg)
-    # Key first, so an escape is refused as one whether or not a clone exists.
+    # Key first, so an escape is refused as one whether or not a checkout exists.
     resolve_visible(project, rel_path, must_exist=False)
     if not has_workflow(project):
-        raise WorkflowNotReadyError
+        raise not_ready_error(project)
     # After the readiness guard, since `pathconf` needs the root to exist.
     _check_writable_key(root, rel_path)
     rel = Path(rel_path)

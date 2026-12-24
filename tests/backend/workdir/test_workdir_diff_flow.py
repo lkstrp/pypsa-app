@@ -1,8 +1,8 @@
 """Ground-truth pinning, end to end.
 
-The pin (``workflow_sha``) fills from ``clone_workflow`` when the checkout
-lands, or from the first run's git_sha for a checkout that appeared some
-other way. A run always executes whatever the project's checkout sits at
+The pin (``workflow_sha``) fills when the checkout is filled, or from the first
+run's git_sha for a checkout that appeared some other way. A run always executes
+whatever the project's checkout sits at
 (per-run ref switching was removed along with ``git_ref`` on ``RunCreate``).
 The full lifecycle runs through the real run flow with the ComputeBackend
 faked so no real snakemake executes.
@@ -27,16 +27,15 @@ from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ErrorCode
 from pypsa_app.backend.main import create_app
 from pypsa_app.backend.models import ComputeBackendRow, Project
-from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir.paths import project_dir
 from runner._models import JobStatusResponse
 from tests.support.app import LOCAL_BASE_URL
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.flows import create_project, create_project_full, local_git_origin
-from tests.support.git import mark_checkout
-from tests.support.jobs import drain_jobs, run_clone
+from tests.support.git import mark_checkout, seed_workflow
+from tests.support.jobs import drain_jobs
 from tests.support.settings import settings_override
-from tests.support.workdir import poll_run_status, wait_ready
+from tests.support.workdir import poll_run_status
 from tests.support.worker import IdleWorker
 
 if TYPE_CHECKING:
@@ -99,7 +98,7 @@ def test_a_ground_truth_pin_without_a_workflow_url_still_needs_a_workflow(
     """Per-run ref switching was removed along with ``git_ref`` on
     ``RunCreate``. A run always executes whatever the project's checkout
     sits at. A ``workflow_sha`` pin alone (no ``workflow_url``, the shape a
-    run-pinned-but-never-cloned project can be in) still fails the
+    run-pinned-but-never-filled project can be in) still fails the
     resolver's workflow check, same as an entirely unpinned project."""
     add_backend(app, db)
     _terminal_backend(monkeypatch)
@@ -140,11 +139,11 @@ def test_run_ignores_a_git_ref_in_the_body_and_dispatches_the_pin(
     assert fake.created[0][1].workdir_path == str(provisioned_dir(project_id))
 
 
-# --- clone_workflow, against a real local git repo -----------------------
+# --- a real local git repo -----------------------
 
 
 def _make_local_repo(tmp_path, *, branch: str = "master") -> str:
-    """A tiny local git repo on ``branch``, usable as a clone source."""
+    """A tiny local git repo on ``branch``, usable as a checkout source."""
     repo = tmp_path / "origin"
     repo.mkdir()
 
@@ -164,58 +163,19 @@ def _make_local_repo(tmp_path, *, branch: str = "master") -> str:
     return str(repo)
 
 
-# --- workflow routes, against a stubbed clone ----------------------------
+# --- workflow routes, against a seeded checkout --------------------------
 
 
-@pytest.fixture
-def clone_stub(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Patch workdir_git.clone_repo to materialize a real git repo in place.
-
-    Real network clones are out of scope for a unit-level test: the pinned
-    ``workflow_url`` is whatever the caller passes, unrelated to what actually
-    lands on disk here.
-    """
-
-    def _fake_clone(_url: str, dest: Path, _ref: str | None = None) -> None:
-        dest.mkdir(parents=True, exist_ok=True)
-
-        def g(*args: str) -> str:
-            return subprocess.run(
-                ["git", *args],
-                cwd=dest,
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
-
-        g("init", "-b", "main")
-        g(
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "user.name=t",
-            "commit",
-            "--allow-empty",
-            "-m",
-            "i",
-        )
-        (dest / ".git" / "info" / "exclude").write_text(".pypsa-app/\n")
-
-    monkeypatch.setattr(workdir_git, "clone_repo", _fake_clone)
-
-
-def test_workflow_checkout_carries_an_app_dir(app: FastAPI, clone_stub: None) -> None:
+def test_workflow_checkout_carries_an_app_dir(app: FastAPI, tmp_path) -> None:
     client = TestClient(app)
     project_id = create_project(client)
+    origin = _make_local_repo(tmp_path)
 
-    res = client.post(
-        f"/projects/{project_id}/workflow",
-        json={"workflow": WORKFLOW, "ref": "main"},
-    )
-    assert res.status_code == 202, res.text
-    assert res.json()["status"] == "cloning"
-    status = wait_ready(client, project_id)
-    assert status["workflow_url"] == WORKFLOW
+    seed_workflow(uuid.UUID(project_id), origin)
+
+    status = client.get(f"/projects/{project_id}/workflow").json()
+    assert status["status"] == "ready"
+    assert status["workflow_url"] == origin
     assert re.fullmatch(r"[0-9a-f]{40}", status["workflow_sha"])
 
     # The checkout is the project dir itself, no workflow/ level anywhere.
@@ -226,14 +186,13 @@ def test_workflow_checkout_carries_an_app_dir(app: FastAPI, clone_stub: None) ->
     assert json.loads(identity.read_text()) == {"project_id": project_id}
     listing = client.get(f"/projects/{project_id}/files")
     assert listing.status_code == 200, listing.text
-    assert listing.json()["entries"] == []
+    assert [e["path"] for e in listing.json()["entries"]] == ["Snakefile"]
 
 
-def test_checkout_edit_shows_up_in_the_listing(app: FastAPI, clone_stub: None) -> None:
+def test_checkout_edit_shows_up_in_the_listing(app: FastAPI, tmp_path) -> None:
     client = TestClient(app)
     project_id = create_project(client)
-    client.post(f"/projects/{project_id}/workflow", json={"workflow": WORKFLOW})
-    wait_ready(client, project_id)
+    seed_workflow(uuid.UUID(project_id), _make_local_repo(tmp_path))
 
     res = client.post(
         f"/projects/{project_id}/workdir/files",
@@ -248,17 +207,7 @@ def test_checkout_edit_shows_up_in_the_listing(app: FastAPI, clone_stub: None) -
     assert [e["path"] for e in listing["entries"]] == ["results/output.txt"]
 
 
-def test_second_clone_workflow_is_409(app: FastAPI, clone_stub: None) -> None:
-    client = TestClient(app)
-    project_id = create_project(client)
-    client.post(f"/projects/{project_id}/workflow", json={"workflow": WORKFLOW})
-    wait_ready(client, project_id)
-
-    res = client.post(f"/projects/{project_id}/workflow", json={"workflow": WORKFLOW})
-    assert res.status_code == 409, res.text
-
-
-def test_get_workflow_absent_when_never_cloned(app: FastAPI) -> None:
+def test_get_workflow_absent_when_never_filled(app: FastAPI) -> None:
     client = TestClient(app)
     project_id = create_project(client)
 
@@ -270,7 +219,7 @@ def test_get_workflow_absent_when_never_cloned(app: FastAPI) -> None:
     assert body["workflow_sha"] is None
 
 
-# --- diff endpoints, against a real clone -------------------------------
+# --- diff endpoints, against a real checkout -------------------------------
 
 
 def _project_row(project_id) -> Project:
@@ -281,19 +230,19 @@ def _project_row(project_id) -> Project:
         return row
 
 
-def _cloned_project(db, tmp_path) -> uuid.UUID:
-    """A project with a real workflow clone (a committed Snakefile) and a pin."""
+def _checkout_project(db, tmp_path) -> uuid.UUID:
+    """A project with a real workflow checkout (a committed Snakefile) and a pin."""
     project = Project(name="p")
     db.add(project)
     db.commit()
     project_id = project.id
     repo = _make_local_repo(tmp_path)
-    run_clone(project_id, repo, "master")
+    seed_workflow(project_id, repo)
     return project_id
 
 
 def test_project_diff_routes_are_gone(app: FastAPI, db, tmp_path) -> None:
-    project_id = _cloned_project(db, tmp_path)
+    project_id = _checkout_project(db, tmp_path)
     client = TestClient(app)
 
     assert client.get(f"/projects/{project_id}/diff").status_code == 404
@@ -305,7 +254,7 @@ def test_project_diff_routes_are_gone(app: FastAPI, db, tmp_path) -> None:
     assert res.status_code == 404
 
 
-# --- semantic config deviations, against a real clone -------------------
+# --- semantic config deviations, against a real checkout -------------------
 
 
 _STOCK_DEFAULT = (
@@ -359,14 +308,14 @@ def _make_config_repo(
     return str(repo)
 
 
-def _cloned_config_project(
+def _checkout_config_project(
     db,
     tmp_path,
     *,
     with_default: bool = True,
     default_path: str = "config/config.default.yaml",
 ) -> uuid.UUID:
-    """A project cloned from a repo whose pin carries the stock default config."""
+    """A project checked out from a repo whose pin carries the stock default config."""
     project = Project(name="p")
     db.add(project)
     db.commit()
@@ -374,7 +323,7 @@ def _cloned_config_project(
     repo = _make_config_repo(
         tmp_path, with_default=with_default, default_path=default_path
     )
-    run_clone(project_id, repo, "master")
+    seed_workflow(project_id, repo)
     return project_id
 
 
@@ -405,7 +354,7 @@ def _add_run(
 def test_run_deviations_return_only_changed_keys_from_the_frozen_snapshot(
     app: FastAPI, db, tmp_path
 ) -> None:
-    project_id = _cloned_config_project(db, tmp_path)
+    project_id = _checkout_config_project(db, tmp_path)
     run_id = _add_run(project_id, config_snapshot=_GLPK_SNAPSHOT)
     # The run reads the pin and frozen snapshot, not the mutated working-tree default.
     default = provisioned_dir(project_id) / "config" / "config.default.yaml"
@@ -422,7 +371,7 @@ def test_run_deviations_return_only_changed_keys_from_the_frozen_snapshot(
 
 
 def test_run_deviations_find_a_root_level_default(app: FastAPI, db, tmp_path) -> None:
-    project_id = _cloned_config_project(
+    project_id = _checkout_config_project(
         db, tmp_path, default_path="config.default.yaml"
     )
     run_id = _add_run(project_id, config_snapshot=_GLPK_SNAPSHOT)
@@ -445,7 +394,7 @@ def test_run_deviations_find_a_root_level_default(app: FastAPI, db, tmp_path) ->
 def test_run_deviations_404_without_what_they_compare(
     app: FastAPI, db, tmp_path, project_kwargs, snapshot, delete_default
 ) -> None:
-    project_id = _cloned_config_project(db, tmp_path, **project_kwargs)
+    project_id = _checkout_config_project(db, tmp_path, **project_kwargs)
     run_id = _add_run(project_id, config_snapshot=snapshot)
     if delete_default:
         # Present at the pin, absent from the checkout the layout file resolves against.
@@ -492,21 +441,14 @@ def local_app(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 
 def _submit(client: TestClient, project_id: str) -> str:
-    """Pin the project's URL to a fresh local git remote and clone it into the
-    workdir directly, standing in for the workflow endpoint this suite
-    doesn't exercise, then submit.
+    """Seed the project's workdir from a fresh local git repository, standing in
+    for the workflow endpoint this suite doesn't exercise, then submit.
     """
     with new_session() as db:
         project = db.get(Project, uuid.UUID(project_id))
-        if project.workflow_url is None:
-            origin = local_git_origin()
-            clone = provisioned_dir(project_id)
-            # The app dir already exists from project creation, so a raw
-            # `git clone` would refuse it. Use the app's own clone helper.
-            workdir_git.clone_repo(origin, clone)
-            project.workflow_url = origin
-            project.workflow_sha = workdir_git.head_sha_at(clone)
-            db.commit()
+        unseeded = project.workflow_url is None
+    if unseeded:
+        seed_workflow(uuid.UUID(project_id), local_git_origin())
     res = client.post(f"{API}/runs/", headers=JSON, json={"project_id": project_id})
     assert res.status_code == 201, res.text
     return res.json()["id"]
@@ -530,7 +472,7 @@ def test_second_run_never_moves_the_pin(local_app: TestClient) -> None:
 def test_run_deviations_without_a_model_use_the_generic_config_layout(
     app: FastAPI, db, tmp_path
 ) -> None:
-    project_id = _cloned_config_project(db, tmp_path)
+    project_id = _checkout_config_project(db, tmp_path)
     with new_session() as session:
         project = session.get(Project, project_id)
         assert project.model_id is None

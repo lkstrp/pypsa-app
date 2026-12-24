@@ -158,31 +158,6 @@ def test_chart_part_roundtrip() -> None:
     assert part.title == "Capacity"
 
 
-def test_clone_ref_part_roundtrip() -> None:
-    raw = {
-        "version": 1,
-        "parts": [
-            {
-                "type": "clone-ref",
-                "project_id": "8a3a2e6e-0000-0000-0000-000000000000",
-                "name": "workflow clone",
-                "status": "failed",
-                "error": "boom",
-                "started_at": "2026-01-01T00:00:00",
-                "finished_at": "2026-01-01T00:05:00",
-            }
-        ],
-    }
-    parsed = AgentMessageParts.model_validate(raw)
-    part = parsed.parts[0]
-    assert part.type == "clone-ref"
-    assert str(part.project_id) == "8a3a2e6e-0000-0000-0000-000000000000"
-    assert part.name == "workflow clone"
-    assert part.status == "failed"
-    assert part.error == "boom"
-    assert part.finished_at is not None
-
-
 def test_agent_message_response_cache_tokens_default_to_null() -> None:
     response = AgentMessageResponse.model_validate(
         {

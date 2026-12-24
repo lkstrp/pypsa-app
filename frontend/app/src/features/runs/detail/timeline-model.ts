@@ -1,5 +1,5 @@
 import type { BadgeVariant } from "@/components/ui/badge-variants"
-import type { JobEdge, RuleAggregate, RunJob } from "@/lib/api/types"
+import type { RuleAggregate, RunJob } from "@/lib/api/types"
 import { parseServerDate } from "@/lib/format"
 import { fileHref } from "@/lib/api/project-files"
 
@@ -62,13 +62,6 @@ export function rowAggregate(row: TimelineRow, now = Date.now()): RowAggregate {
     peakRssMb: peak,
     rules: new Set(row.jobs.map((job) => job.rule)).size,
   }
-}
-
-/** The edge to the upstream job that finished last, with the file it joins on. */
-export function jobInputEdge(job: RunJob, byId: Map<number, RunJob>): JobEdge | null {
-  const last = lastInput(job, byId)
-  if (!last) return null
-  return job.upstream_edges?.find((edge) => edge.job === last.snakemake_job_id) ?? null
 }
 
 /** Each job's depth: the longest upstream chain behind it, 0 without upstream. */

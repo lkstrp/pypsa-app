@@ -36,10 +36,7 @@ describe("MAP_KIND", () => {
 
   it("has one Layers section carrying the camera and the clock", () => {
     expect(MAP_KIND.sections.map((s) => [s.id, s.label])).toEqual([["layers", "Layers"]])
-    expect(MAP_KIND.sections[0].fields.map((f) => [f.name, f.history])).toEqual([
-      ["cam", "replace"],
-      ["t", "replace"],
-    ])
+    expect(MAP_KIND.sections[0].fields.map((f) => f.name)).toEqual(["cam", "t"])
   })
 
   it("labels its explorer Maps at order 3", () => {

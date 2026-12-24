@@ -11,8 +11,7 @@ condition holds, so the list a session sees depends on the mode and the project.
 | Family | Tools | Available when |
 | --- | --- | --- |
 | `exec` | run Python and shell, read, write and edit files, copy a knowledge card's analysis code into the project, fetch cluster files, dry-run a workflow, bring a registered run's files into the project | execution is active |
-| `runs` | start a run from a config, cancel a run, read a run's status, monitor a run or clone | always |
-| `clone` | clone the workflow | until the project's template has filled its source |
+| `runs` | start a run from a config, cancel a run, read a run's status, monitor a run | always |
 | `documents` | list and read the project's reports, maps and charts, save a document, create and edit a report | always |
 | `charts` | create a chart, read what a chart kind accepts, place figures on a board, read a chart back | always |
 | `networks` | list the project's networks | always |
@@ -113,8 +112,7 @@ policy registry. The cards form a registry: model-free general cards plus one di
 with its manifest and model cards. It ships inside the wheel and the image. The api reads the
 manifests (model listing, project creation, settings validation) and the worker reads the cards.
 
-Each project is bound to the instance's `PYPSA_APP_APP_DEFAULT_MODEL` at creation. The Projects page has no model select: the agent binds the workflow on its first
-clone, picked in chat (see below). The knowledge tools are offered whenever the base is present. In a project bound to a model, the card index lists every
+Each project is bound to the instance's `PYPSA_APP_APP_DEFAULT_MODEL` at creation. The Projects page has no model select. The knowledge tools are offered whenever the base is present. In a project bound to a model, the card index lists every
 general card and marks the ones the model has no section for (`[no <model> section]`), and
 reading such a card returns the general concept with a one-line note. A project bound to no model, or a
 chat outside any project, takes the general-only path: the index and `list_topics` read the general
@@ -124,23 +122,14 @@ counts and which one is the default, so the assistant can say which models exist
 
 ### How a project's model is chosen
 
-In server mode a new project whose model has a published template is bound to it. Its
-directory stays empty until something needs the source, such as a read or change of a workflow
-file, a dry run or a run, and the template then fills it without a clone. Before that, you can
-ask for a different source, and the assistant clones it instead. Once the template has filled
-the project, its model and source are fixed.
+A project's model is set at creation and does not change. In server mode a new project whose
+model has a published template is bound to it, and its directory stays empty until something needs
+the source: a read or change of a workflow file, a dry run, a study check or a run. The template
+then fills it (see [workdirs](workdirs.md#unfilled-and-filled-projects)). A project whose model has
+no template has no source and no way to get one.
 
-Any other new project's directory is empty until the assistant clones a workflow into it, and
-the clone settles the model:
-
-- **In chat.** With one registered model the assistant clones it at once. With several, it clones
-  at once when your message names a registered model or the bound default clearly fits; otherwise
-  it lists the models with the default marked, asks, and clones once you answer.
-- **Escape hatches.** The clone takes a ref, to check out another branch or commit of a
-  registered model, or a raw http(s) git URL, which binds no model and leaves only the general
-  knowledge.
-- **The rebind window.** The first clone request may change the project's model. After that the
-  model is fixed and a clone naming a different one is refused.
+In local mode a provisioned project has no source. Register a checkout of the workflow as a
+project to edit or run it.
 
 ## Configuration
 

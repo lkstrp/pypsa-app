@@ -45,7 +45,7 @@ def _project(db: Session, **kwargs: object) -> Project:
     return project
 
 
-def _make_clone_dir(project: Project) -> None:
+def _make_checkout_dir(project: Project) -> None:
     """A `.git` marker, all `prepare` checks for; no real git repo needed."""
     mark_checkout(project_dir(project))
 

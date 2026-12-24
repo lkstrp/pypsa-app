@@ -13,7 +13,7 @@
  */
 import { expect, type Locator, type Page, test } from "@playwright/test"
 
-import { cloneFixtureWorkflow, submitFixtureRun } from "../helpers/api"
+import { fillFixtureWorkflow, submitFixtureRun } from "../helpers/api"
 
 /** The fixture workflow's happy-path config. `config/fail.yaml` is the other one. */
 const CONFIGFILE = "config/config.yaml"
@@ -30,7 +30,7 @@ const FAIL_CONFIGFILE = "config/fail.yaml"
  */
 const RUN_TIMEOUT_MS = 10 * 60_000
 
-/** How long the workflow clone gets to land. */
+/** How long the workflow fill gets to land. */
 const WORKFLOW_TIMEOUT_MS = 2 * 60_000
 
 /**
@@ -42,15 +42,13 @@ const RUN_STATUS = /^(Queued|Preparing|Running|Completed|Failed|Error|Cancelled)
 /** How often the glyph is re-read while the run works. */
 const POLL_INTERVAL_MS = 2_000
 
-// The workflow clone and then the run both dwarf the 60s default from
+// The workflow fill and then the run both dwarf the 60s default from
 // playwright.config.ts, so the test budget covers both waits plus overhead.
 test.setTimeout(WORKFLOW_TIMEOUT_MS + RUN_TIMEOUT_MS + 2 * 60_000)
 
 /**
- * Make a project (/projects/new, then a first chat message), clone its workflow and submit
- * a run against `configfile`, all through the API - the storageState cookie
- * authorizes both. Returns the project and run id so the caller can hand back
- * to the browser and watch the run itself, in its project's run tab.
+ * Make a project (/projects/new, then a first chat message), fill its workflow and submit
+ * a run against `configfile`, all through the API. Returns the project and run id.
  */
 async function launchRun(
   page: Page,
@@ -77,8 +75,8 @@ async function launchRun(
   const projectId = page.url().match(/\/projects\/([0-9a-f-]{36})/)?.[1]
   expect(projectId).toBeTruthy()
 
-  // The stubbed chat leaves the project with no workflow and there is no manual run form, so clone and submit through the API.
-  await cloneFixtureWorkflow(page.request, projectId!)
+  // The stubbed chat leaves the workflow unfilled and the UI has no manual run form.
+  await fillFixtureWorkflow(page.request, projectId!)
   const runId = await submitFixtureRun(page.request, projectId!, configfile)
 
   return { projectId: projectId!, runId }

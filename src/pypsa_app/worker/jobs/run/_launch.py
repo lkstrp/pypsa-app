@@ -130,18 +130,16 @@ def _adopt_store_token(run: Run, status: JobStatusResponse) -> None:
 
 
 def prepare(spec: RunSpec) -> None:
-    """Validate the workflow clone is there, and leave it ready to execute.
+    """Validate the project's workflow checkout is there, and leave it ready to execute.
 
-    A run that finds no clone fails preparation, the clone task is the only clone-maker.
+    A run that finds no checkout fails preparation, dispatch fills the project first.
     A registered project's directory runs as-is.
     """
     if not is_checkout(spec.workdir):
         if spec.in_place:
             msg = f"project directory is not a git repository: {spec.workdir}"
         else:
-            msg = (
-                f"project workdir {spec.workdir} has no workflow clone; clone one first"
-            )
+            msg = f"project workdir {spec.workdir} has no workflow checkout"
         raise PreparationError(msg)
     exclude_app_dir(spec.workdir)
     # A stale log from an earlier attempt must not be appended to, since monitor

@@ -37,7 +37,6 @@ from pypsa_app.backend.schemas.documents import (
     VersionInfo,
 )
 from pypsa_app.backend.services.documents.service import DocumentConflictError
-from pypsa_app.backend.services.projects.workflow import WorkflowReadyError
 from pypsa_app.backend.services.runs.live import RunInProgressError
 from pypsa_app.backend.utils.errors import sanitize_error
 from pypsa_app.backend.workdir.paths import WorkflowNotReadyError
@@ -240,8 +239,7 @@ def test_every_survivor_has_a_string_detail() -> None:
         body=ReportBody(markdown="body"),
     )
     survivors = [
-        WorkflowNotReadyError(),
-        WorkflowReadyError(),
+        WorkflowNotReadyError("the workflow is not ready"),
         RunInProgressError(run),
         DocumentConflictError(current),
     ]
@@ -249,8 +247,8 @@ def test_every_survivor_has_a_string_detail() -> None:
     for exc in survivors:
         assert isinstance(exc.body()["detail"], str)
         assert str(exc) == exc.detail
-    assert survivors[2].body()["code"] == "run_in_progress"
-    assert survivors[3].body() == {
+    assert survivors[1].body()["code"] == "run_in_progress"
+    assert survivors[2].body() == {
         "detail": "The document changed since you opened it.",
         "code": "document_conflict",
         "document": current.model_dump(mode="json"),
@@ -261,7 +259,6 @@ def test_the_error_code_has_exactly_the_nine_members() -> None:
     assert {c.name for c in ErrorCode} == {
         "ACCOUNT_PENDING",
         "ACCOUNT_DISABLED",
-        "WORKFLOW_READY",
         "WORKFLOW_NOT_READY",
         "DOCUMENT_CONFLICT",
         "OIDC_FAILED",
@@ -329,7 +326,6 @@ def test_the_error_class_tree_is_the_ten_kinds_plus_the_survivors() -> None:
         assert cls.__bases__[0] in KINDS, cls
         assert "code" in cls.__dict__ or "extras" in cls.__dict__, cls
     assert survivors == {
-        "WorkflowReadyError",
         "WorkflowNotReadyError",
         "RunInProgressError",
         "TurnRunningError",

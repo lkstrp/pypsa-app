@@ -1,4 +1,4 @@
-"""Run config snapshot tests, covering the fetch service and the route that serves it.
+"""Run config snapshot tests, covering the capture service and the route that serves it.
 
 The snapshot is captured once at creation. The service never raises into the
 creation path, and the content itself stays out of list payloads.
@@ -7,9 +7,7 @@ creation path, and the content itself stays out of list payloads.
 import uuid
 from pathlib import Path
 
-import httpx
 import pytest
-import respx
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -25,70 +23,34 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.runs.config_snapshot import (
     capture_config_snapshot,
-    fetch_config_snapshot,
 )
 from tests.support.users import add_project
 
-WORKFLOW = "https://github.com/PyPSA/pypsa-eur"
 CONFIGFILE = "config/test/config.validator.yaml"
-RAW_URL = (
-    "https://raw.githubusercontent.com/PyPSA/pypsa-eur/HEAD/"
-    "config/test/config.validator.yaml"
-)
 CONFIG_BODY = "run:\n  name: test\n"
 
 
 # --- service seam ---------------------------------------------------------
 
 
-@respx.mock
-def test_fetch_returns_content_for_github_url() -> None:
-    respx.get(RAW_URL).mock(return_value=httpx.Response(200, text=CONFIG_BODY))
+def test_capture_reads_a_config_in_the_tree(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path))
+    (tmp_path / CONFIGFILE).parent.mkdir(parents=True)
+    (tmp_path / CONFIGFILE).write_text(CONFIG_BODY)
 
-    assert fetch_config_snapshot(WORKFLOW, CONFIGFILE, None) == CONFIG_BODY
-
-
-@respx.mock
-def test_fetch_uses_the_given_ref() -> None:
-    ref_url = (
-        "https://raw.githubusercontent.com/PyPSA/pypsa-eur/v1.0/"
-        "config/test/config.validator.yaml"
-    )
-    respx.get(ref_url).mock(return_value=httpx.Response(200, text=CONFIG_BODY))
-
-    assert fetch_config_snapshot(WORKFLOW, CONFIGFILE, "v1.0") == CONFIG_BODY
+    assert capture_config_snapshot(project, CONFIGFILE) == CONFIG_BODY
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [
-        pytest.param(httpx.Response(404, text="nope"), id="404"),
-        pytest.param(httpx.TimeoutException("slow"), id="timeout"),
-    ],
-)
-@respx.mock
-def test_fetch_returns_none_when_the_download_fails(
-    failure: httpx.Response | Exception,
-) -> None:
-    if isinstance(failure, Exception):
-        respx.get(RAW_URL).mock(side_effect=failure)
-    else:
-        respx.get(RAW_URL).mock(return_value=failure)
+def test_capture_of_a_missing_config_gives_none(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path))
 
-    assert fetch_config_snapshot(WORKFLOW, CONFIGFILE, None) is None
+    assert capture_config_snapshot(project, CONFIGFILE) is None
 
 
-@pytest.mark.parametrize(
-    ("workflow", "configfile"),
-    [
-        pytest.param("https://gitlab.com/foo/bar", CONFIGFILE, id="non-github-host"),
-        pytest.param(WORKFLOW, None, id="no-configfile"),
-    ],
-)
-def test_fetch_returns_none_when_there_is_nothing_to_fetch(
-    workflow: str, configfile: str | None
-) -> None:
-    assert fetch_config_snapshot(workflow, configfile, None) is None
+def test_capture_without_a_configfile_gives_none(tmp_path: Path) -> None:
+    project = Project(name="p", path=str(tmp_path))
+
+    assert capture_config_snapshot(project, None) is None
 
 
 APP_CONFIGFILE = ".pypsa-app/sessions/s1/runs/r1/config.yaml"
@@ -99,23 +61,17 @@ def test_capture_reads_an_app_dir_configfile_from_the_workdir(tmp_path: Path) ->
     (tmp_path / APP_CONFIGFILE).parent.mkdir(parents=True)
     (tmp_path / APP_CONFIGFILE).write_text(CONFIG_BODY)
 
-    assert capture_config_snapshot(project, WORKFLOW, APP_CONFIGFILE, None) == (
-        CONFIG_BODY
-    )
+    assert capture_config_snapshot(project, APP_CONFIGFILE) == CONFIG_BODY
 
 
-@respx.mock
-def test_capture_of_a_missing_app_dir_configfile_skips_the_fetch(
+def test_capture_of_a_missing_app_dir_configfile_gives_none(
     tmp_path: Path,
 ) -> None:
     project = Project(name="p", path=str(tmp_path))
-    route = respx.get(url__regex=r".*").mock(return_value=httpx.Response(200))
 
-    assert capture_config_snapshot(project, WORKFLOW, APP_CONFIGFILE, None) is None
-    assert not route.called
+    assert capture_config_snapshot(project, APP_CONFIGFILE) is None
 
 
-@respx.mock
 def test_capture_refuses_an_app_dir_path_that_escapes_the_workdir(
     tmp_path: Path,
 ) -> None:
@@ -123,11 +79,9 @@ def test_capture_refuses_an_app_dir_path_that_escapes_the_workdir(
     workdir.mkdir()
     (tmp_path / "secret.yaml").write_text("x: 1\n")
     project = Project(name="p", path=str(workdir))
-    route = respx.get(url__regex=r".*").mock(return_value=httpx.Response(200))
 
     escaping = ".pypsa-app/../../secret.yaml"
-    assert capture_config_snapshot(project, WORKFLOW, escaping, None) is None
-    assert not route.called
+    assert capture_config_snapshot(project, escaping) is None
 
 
 # --- route seam -----------------------------------------------------------
@@ -221,7 +175,7 @@ def test_triage_capture_refuses_a_run_store_token(tmp_path: Path) -> None:
     (tmp_path / token).parent.mkdir(parents=True)
     (tmp_path / token).write_text("secret-bearer")
 
-    assert capture_config_snapshot(project, WORKFLOW, token, None) is None
+    assert capture_config_snapshot(project, token) is None
 
 
 def test_a_non_utf8_study_config_snapshots_to_none(tmp_path: Path) -> None:
@@ -229,29 +183,24 @@ def test_a_non_utf8_study_config_snapshots_to_none(tmp_path: Path) -> None:
     (tmp_path / APP_CONFIGFILE).parent.mkdir(parents=True)
     (tmp_path / APP_CONFIGFILE).write_bytes(b"a: 1  # \xe9\n")
 
-    assert capture_config_snapshot(project, WORKFLOW, APP_CONFIGFILE, None) is None
+    assert capture_config_snapshot(project, APP_CONFIGFILE) is None
 
 
-@respx.mock
-def test_a_non_utf8_workdir_config_records_no_remote_copy(tmp_path: Path) -> None:
+def test_a_non_utf8_workdir_config_snapshots_to_none(tmp_path: Path) -> None:
     project = Project(name="p", path=str(tmp_path))
     (tmp_path / CONFIGFILE).parent.mkdir(parents=True)
     (tmp_path / CONFIGFILE).write_bytes(b"a: 1  # \xe9\n")
-    respx.get(RAW_URL).mock(return_value=httpx.Response(200, text=CONFIG_BODY))
 
-    # The local file is what runs, so a remote copy would misreport its config.
-    assert capture_config_snapshot(project, WORKFLOW, CONFIGFILE, None) is None
+    assert capture_config_snapshot(project, CONFIGFILE) is None
 
 
-@respx.mock
-def test_an_unreadable_workdir_config_records_no_remote_copy(
+def test_an_unreadable_workdir_config_snapshots_to_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = Project(name="p", path=str(tmp_path))
     unreadable = tmp_path / CONFIGFILE
     unreadable.parent.mkdir(parents=True)
     unreadable.write_text("a: 1\n")
-    respx.get(RAW_URL).mock(return_value=httpx.Response(200, text=CONFIG_BODY))
 
     # chmod(0) does not stop root, so the denied read is raised directly.
     read_text = Path.read_text
@@ -263,5 +212,4 @@ def test_an_unreadable_workdir_config_records_no_remote_copy(
 
     monkeypatch.setattr(Path, "read_text", denied)
 
-    # Only a missing file falls back to the remote copy.
-    assert capture_config_snapshot(project, WORKFLOW, CONFIGFILE, None) is None
+    assert capture_config_snapshot(project, CONFIGFILE) is None

@@ -27,8 +27,6 @@ from pypsa_app.backend.models import (
     RunStatus,
 )
 from pypsa_app.backend.schemas.turn import (
-    ArmedMonitor,
-    MonitorContext,
     ProjectDirInfo,
 )
 from pypsa_app.backend.services.assistant import files as agent_files
@@ -37,7 +35,7 @@ from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
 from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.workdir import tree
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.paths import no_source_detail, project_dir
 from runner._errors import EnvInstallError, RuntimeUnavailableError, TransportError
 from runner.calls._call import ExecResult
 from tests.support.agent import (
@@ -48,7 +46,6 @@ from tests.support.agent import (
     tool_names,
 )
 from tests.support.agent_services import (
-    STARTED,
     stub_live_run,
     stub_service,
     stub_workflow,
@@ -104,55 +101,20 @@ def rec(deps: TurnDeps) -> RecordingExecutor:
     return recorder
 
 
-def _clone_monitor(monitor_id: str, task: str, name: str) -> MonitorContext:
-    return MonitorContext(
-        armed=[
-            ArmedMonitor(
-                id=monitor_id,
-                kind="clone",
-                subject_id=task,
-                name=name,
-                started_at=STARTED,
-            )
-        ]
-    )
-
-
 @pytest.mark.parametrize(
-    ("status", "error", "monitors", "message", "halt"),
+    ("status", "error", "message"),
     [
         pytest.param(
             "absent",
-            None,
-            None,
-            "workflow not ready, call clone_workflow first",
-            None,
+            "No source here.",
+            "No source here.",
             id="before-the-workflow-exists",
         ),
         pytest.param(
             "failed",
-            "git clone timed out",
-            None,
-            "workflow clone failed: git clone timed out. Call clone_workflow to retry.",
-            None,
-            id="clone-failed",
-        ),
-        pytest.param(
-            "cloning",
-            None,
-            _clone_monitor("mon-1", "task-1", "workflow clone"),
-            "workflow not ready: monitor mon-1 on the workflow clone is armed, "
-            "the session resumes when it lands",
-            "the workflow clone",
-            id="clone-armed-halts-the-turn",
-        ),
-        pytest.param(
-            "cloning",
-            None,
-            _clone_monitor("mon-2", "task-2", "some other task"),
-            "workflow clone in progress, wait for it",
-            None,
-            id="unrelated-monitor-does-not-halt",
+            "bucket unreachable",
+            "workflow source fill failed: bucket unreachable",
+            id="fill-failed",
         ),
     ],
 )
@@ -161,19 +123,15 @@ async def test_exec_tools_refuse_until_the_workflow_is_ready(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     status: str,
-    error: str | None,
-    monitors: MonitorContext | None,
+    error: str,
     message: str,
-    halt: str | None,
 ) -> None:
-    stub_workflow(monkeypatch, status=status, **({"error": error} if error else {}))
+    stub_workflow(monkeypatch, status=status, error=error)
     deps = _missing_project_deps(engine_db, tmp_path)
-    if monitors is not None:
-        deps.monitors = monitors
 
     with pytest.raises(ModelRetry, match=re.escape(message)):
         await exec_tools.run_shell(run_context(deps), "ls")
-    assert deps.halt == halt
+    assert deps.halt is None
 
 
 async def test_workflow_not_ready_surfaces_a_failed_status_read_as_error_dict(
@@ -470,12 +428,12 @@ async def test_write_tools_return_the_workflow_not_ready_guidance(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def not_ready(_deps: TurnDeps) -> dict[str, str]:
-        return {"error": "clone in progress, wait"}
+        return {"error": "workflow not ready, wait"}
 
     monkeypatch.setattr(calls, "workflow_not_ready", not_ready)
     monkeypatch.setattr(tree, "has_workflow", lambda _project: False)
 
-    with pytest.raises(ModelRetry, match="clone in progress, wait"):
+    with pytest.raises(ModelRetry, match="workflow not ready, wait"):
         await exec_tools.write_file(run_context(deps), "a.txt", "x")
 
 
@@ -592,6 +550,19 @@ async def test_run_shell_under_local_executor_while_live_reports_the_refusal(
     result = await exec_tools.run_shell(run_context(deps), "ls")
 
     assert "A run is live on this project" in result["error"]
+
+
+async def test_dry_run_without_a_source_gives_the_model_the_no_source_detail(
+    engine_db, deps: TurnDeps, project_row: Project, rec: RecordingExecutor
+) -> None:
+    project_row.workflow_sha = None
+    engine_db.commit()
+
+    result = await exec_tools.dry_run(run_context(deps))
+
+    assert result == {"error": no_source_detail(project_row)}
+    assert rec.calls == []
+    assert deps.halt is None
 
 
 async def test_dry_run_while_live_passes_a_read_only_workdir(
@@ -860,7 +831,7 @@ async def test_exec_tools_exposed_with_exec_config_and_project(deps: TurnDeps) -
     names = await tool_names(deps)
 
     assert EXEC_TOOLS <= names
-    assert "clone_workflow" in names
+    assert "clone_workflow" not in names
 
 
 async def test_read_file_refuses_a_symlink_planted_at_the_resolved_path(
@@ -898,10 +869,6 @@ async def test_file_writes_refuse_while_a_run_is_live(
 @pytest.mark.parametrize("pin", ["run_python", "n.statistics", "git status"])
 def test_exec_family_text_teaches(pin: str) -> None:
     assert pin in TREE.family("exec")
-
-
-def test_the_clone_family_text_holds_the_clone_sentence() -> None:
-    assert "clone_workflow" in TREE.family("clone")
 
 
 @pytest.fixture

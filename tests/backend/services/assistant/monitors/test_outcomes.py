@@ -141,17 +141,6 @@ def test_verdict_block_without_a_row_is_an_infra_error() -> None:
     ]
 
 
-def test_clone_failure_keys_off_the_failed_state() -> None:
-    assert outcomes_module.clone_failure({"state": "failed", "error": "x"}) == (
-        True,
-        "x",
-    )
-    assert outcomes_module.clone_failure(
-        {"state": "succeeded", "result": {"status": "error", "error": "n"}}
-    ) == (False, None)
-    assert outcomes_module.clone_failure({"state": "FAILURE"}) == (False, None)
-
-
 def _passed_monitor(
     db: Session, records: list[dict[str, object]], monitor_world: MonitorWorld
 ) -> AgentMonitor:

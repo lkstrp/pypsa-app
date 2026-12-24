@@ -54,6 +54,8 @@ class ProjectDirInfo(ExecProject):
     source_state: Literal["unfilled", "filled"] | None = None
     # The commit the binding pinned.
     workflow_sha: str | None = None
+    # Why the project can get no workflow source, None when it has one.
+    no_source: str | None = None
     # The open study's key vocabulary and settled specs, None without one.
     specs_block: str | None = None
 
@@ -73,7 +75,7 @@ class ArmedMonitor(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
-    kind: Literal["run", "clone"]
+    kind: Literal["run"]
     subject_id: str
     name: str
     started_at: str

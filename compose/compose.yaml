@@ -66,9 +66,8 @@ services:
       start_period: 30s
 
   # Claims and executes jobs (workflow runs, short tasks, assistant turns) and runs
-  # the tick. Its egress reaches the LLM provider API and
-  # github.com for workflow clones. It must see /data exactly as the API does,
-  # since runs record absolute paths.
+  # the tick. Its egress reaches the LLM provider API. It must see /data exactly as the
+  # API does, since runs record absolute paths.
   worker:
     image: *app-image
     restart: unless-stopped

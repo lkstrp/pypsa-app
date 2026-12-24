@@ -101,15 +101,15 @@ class BaseInterview:
     # setup
 
     async def _ensure_project(self, *, workflow: bool) -> UUID:
-        """Return the project the session lives in.
+        """Return the project the session lives in: the one given, else a fresh one.
 
-        That is the one given (its workflow cloned out of band), else a fresh
-        one, with the workflow cloned when the kind runs anything.
+        A fresh project fills its source when the assistant first needs it, so
+        with `workflow` one that has none to fill raises before any turn.
         """
         if self._project_id is None:
             self._project_id = await self.client.create_project(f"eval-{self.name}")
             if workflow:
-                await self.client.ensure_workflow(self._project_id)
+                await self.client.require_workflow(self._project_id)
         return self._project_id
 
     async def _open_session(self, project_id: UUID) -> UUID:

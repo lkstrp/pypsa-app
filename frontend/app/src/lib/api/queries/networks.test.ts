@@ -7,7 +7,6 @@ import { act, waitFor } from "@testing-library/react"
 import { useLocation } from "react-router"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
-  EMPTY_SOURCE_VALUES,
   NETWORK_ENTRY,
   apiRequests,
   recordInvalidations,
@@ -16,11 +15,9 @@ import {
   toasts,
 } from "@/test/query-harness"
 import { ApiError } from "@/lib/api/errors"
-import type { SourceEntry, Step } from "@/lib/api/types"
 import {
   networkKeys,
   useDeleteNetwork,
-  useMapValues,
   useNetworkDetail,
   useProjectNetworks,
   useUploadNetwork,
@@ -231,64 +228,5 @@ describe("useUploadNetwork", () => {
         },
       ]),
     )
-  })
-})
-
-describe("useMapValues", () => {
-  const VALUES = "/api/v1/projects/p1/networks/map/values"
-  const run = async (source: Pick<SourceEntry, "ref" | "kind">) => {
-    const http = stubFetch()
-    http.route(LIST, listing())
-    http.route(VALUES, () => ({}))
-    renderAppHook(() => useMapValues("p1", "n.record", "AC", "bus", source, "all", null), {
-      stub: http,
-    })
-    await waitFor(() => expect(http.requests.some((r) => r.path === VALUES)).toBe(true))
-    return new URL(http.requests.find((r) => r.path === VALUES)!.url).searchParams
-  }
-
-  it("sends the carrier for a statistic source", async () => {
-    const query = await run({ ref: "s:energy_balance", kind: "statistic" })
-    expect(query.get("carrier")).toBe("AC")
-    expect(query.get("source")).toBe("s:energy_balance")
-  })
-
-  it("omits the carrier for an attribute source", async () => {
-    const query = await run({ ref: "a:Bus.v_nom", kind: "attribute" })
-    expect(query.has("carrier")).toBe(false)
-    expect(query.get("source")).toBe("a:Bus.v_nom")
-  })
-
-  it("keeps the previous frame as a placeholder across a step change and drops it across a source change", async () => {
-    const http = stubFetch()
-    const frame = { ...EMPTY_SOURCE_VALUES, members: ["b1"], values: [[1]] }
-    http.route(LIST, listing())
-    http.route(VALUES, frame)
-    const capacity: Pick<SourceEntry, "ref" | "kind"> = {
-      ref: "s:optimal_capacity",
-      kind: "statistic",
-    }
-    const { result, rerender } = renderAppHook(
-      ({ source, step }: { source: Pick<SourceEntry, "ref" | "kind">; step: Step }) =>
-        useMapValues(
-          "p1",
-          "n.record",
-          "AC",
-          "bus",
-          source,
-          step,
-          step === "D" ? { start: "a", end: "b" } : null,
-        ),
-      { stub: http, initialProps: { source: capacity, step: "all" } },
-    )
-    await waitFor(() => expect(result.current.data).toEqual(frame))
-
-    rerender({ source: capacity, step: "D" })
-    expect(result.current.isPlaceholderData).toBe(true)
-    expect(result.current.data).toEqual(frame)
-
-    rerender({ source: { ref: "s:installed_capacity", kind: "statistic" }, step: "D" })
-    expect(result.current.isPlaceholderData).toBe(false)
-    expect(result.current.data).toBeUndefined()
   })
 })

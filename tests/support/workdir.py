@@ -24,7 +24,7 @@ JSON = {"Accept": "application/json"}
 
 
 def materialize(project: Project) -> Path:
-    """What a clone leaves behind, as far as the store cares: a .git marker."""
+    """What a checkout leaves behind, as far as the store cares: a .git marker."""
     root = project_dir(project)
     mark_checkout(root)
     return root
@@ -81,21 +81,6 @@ def add_live_run(
     db.add(run)
     db.commit()
     return run
-
-
-def wait_ready(client: TestClient, project_id: str) -> dict:
-    """Drain clone jobs until the project's workflow reports ready, return its body."""
-
-    def _ready() -> dict | None:
-        drain_jobs()
-        res = client.get(f"/projects/{project_id}/workflow")
-        assert res.status_code == 200, res.text
-        body = res.json()
-        return body if body["status"] == "ready" and body["workflow_sha"] else None
-
-    return wait_for(
-        _ready, timeout=30, interval=0.05, message="workflow never became ready"
-    )
 
 
 def poll_run_status(client: TestClient, run_id: str, target: str) -> str:

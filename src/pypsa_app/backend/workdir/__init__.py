@@ -24,10 +24,10 @@ A git-excluded `.pypsa-app/` inside the workdir holds `.pypsa-app/project.json` 
 Only this package names its layout. The database holds every fact the app
 coordinates on, and the workdir holds only what another party reads as a file. For a
 provisioned project the `.pypsa-app/` container is created eagerly at project
-creation, and the session dir at session creation. The workflow checkout is cloned
-lazily (`clone_workflow`, an init+fetch into the pre-existing container), and only
+creation, and the session dir at session creation. The workflow checkout is filled
+lazily from the project's template into the pre-existing container, and only
 runs and config writes gate on it via `has_workflow`, never study ops. The study
 lives in rows (`Study`, `StudyRun`), as do reports, so the
-study tools work before any workflow clone. Listings and file resolution hide every
+study tools work before the workflow is filled. Listings and file resolution hide every
 dot-prefixed segment.
 """

@@ -53,6 +53,7 @@ from pypsa_app.backend.schemas.project_files import (
     ProjectFilesListing,
 )
 from pypsa_app.backend.services.projects import files
+from pypsa_app.backend.services.projects.file_state import FileState
 from pypsa_app.backend.services.runs.live import current_run_id, live_run
 from pypsa_app.backend.services.store.snapshots import (
     run_snapshot,
@@ -237,7 +238,7 @@ def _current_with_mtime(
         raise UnprocessableError(msg)
     try:
         state = files.peek_on_disk(project, [path], current_run, walk.entries)[0]
-        files.raise_unless_servable(state)
+        files.raise_unless_servable(project, state)
         target = resolve_visible(project, path, must_exist=True, fetch=False)
         digest = _tier_blob_digest(target)
         if digest is None:
@@ -310,7 +311,11 @@ def _zip_current_entries(
 
     All filesystem work, no session.
     """
-    top = resolve_visible(project, path, must_exist=True, fetch=False)
+    try:
+        top = resolve_visible(project, path, must_exist=True, fetch=False)
+    except NotFoundError:
+        files.raise_unless_servable(project, FileState(path, "missing"))
+        raise
     if not top.is_dir():
         msg = "Only a folder can be zipped"
         raise UnprocessableError(msg)

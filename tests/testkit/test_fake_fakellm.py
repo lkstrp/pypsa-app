@@ -74,13 +74,6 @@ def test_parse_directive_run_without_a_backend_leaves_it_out() -> None:
     assert call.arguments == {"configfile": "config/config.yaml"}
 
 
-def test_parse_directive_workflow() -> None:
-    call = parse_directive("!workflow http://gitserver/missing.git")
-    assert call is not None
-    assert call.name == "clone_workflow"
-    assert call.arguments == {"url": "http://gitserver/missing.git"}
-
-
 def test_parse_directive_next_calls_the_target_tool() -> None:
     call = parse_directive("!next study_scope")
     assert call is not None

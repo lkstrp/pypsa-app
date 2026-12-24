@@ -434,7 +434,7 @@ def test_project_rows_are_built_only_by_their_one_writer() -> None:
 
 
 def test_no_task_rows_remain() -> None:
-    """The Task row dissolved into project state and the `clone` job."""
+    """The Task row dissolved into project state and the fill."""
     from pypsa_app.backend.models import Base
 
     gone = {"Task", "TaskStatus", "TaskKind"}

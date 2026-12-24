@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import shutil
 import threading
 from typing import TYPE_CHECKING
 
@@ -11,8 +9,8 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import Session as OrmSession
 
-from pypsa_app.backend.bucket import require_bucket
 from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import (
     Project,
     StorePublishRequest,
@@ -21,7 +19,6 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.projects.fork import copy_project, copy_project_files
 from pypsa_app.backend.services.projects.publish import (
-    ensure_current,
     publish_project,
     request_publish,
 )
@@ -30,12 +27,7 @@ from pypsa_app.backend.services.projects.source import (
     ensure_source,
     ensure_source_for_paths,
 )
-from pypsa_app.backend.services.projects.workflow import (
-    WorkflowReadyError,
-    clone_project_workflow,
-    clone_state,
-    clone_workflow,
-)
+from pypsa_app.backend.services.projects.workflow import workflow_state
 from pypsa_app.backend.services.store.snapshots import (
     adopt_template,
     current_files,
@@ -43,8 +35,8 @@ from pypsa_app.backend.services.store.snapshots import (
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.git import git
-from tests.support.template import evict_bundles, failed_fill
-from tests.support.users import admin_user, editor_access
+from tests.support.template import failed_fill
+from tests.support.users import admin_user
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -89,7 +81,7 @@ def test_fill_places_the_pinned_tree_with_a_clean_git_state(world) -> None:
     snaps = _snapshots(db, project)
     assert [(s.version, s.cause.value) for s in snaps] == [(1, "template")]
     assert project.snapshot_version == 1
-    assert clone_state(db, project) == ("ready", None)
+    assert workflow_state(project) == ("ready", None)
 
 
 def test_adoption_checks_no_file_blob_the_template_committed(
@@ -153,6 +145,17 @@ def test_a_first_fill_keeps_the_app_dirs_unpublished_files(world) -> None:
     assert (app / "project.json").read_text() == identity
 
 
+def test_a_fill_over_an_empty_git_dir_leaves_a_checkout(world) -> None:
+    _db, project, commit = world
+    root = project_dir(project)
+    (root / ".git").mkdir()
+
+    assert ensure_source(project.id) is True
+
+    assert git("rev-parse", "HEAD", cwd=root) == commit
+    assert git("status", "--porcelain", cwd=root) == ""
+
+
 def test_a_file_at_a_template_folders_path_wins_over_the_folder(world) -> None:
     _db, project, _commit = world
     (project_dir(project) / "config").write_text("mine\n")
@@ -208,7 +211,7 @@ def test_a_failed_fill_records_the_error_and_a_retry_succeeds(
     assert project.source_state == "unfilled"
     shown = "An unexpected error occurred"
     assert project.workflow_error == shown
-    assert clone_state(db, project) == ("failed", shown)
+    assert workflow_state(project) == ("failed", shown)
 
     assert ensure_source(project.id) is True
 
@@ -328,71 +331,16 @@ def test_concurrent_triggers_fill_once(world) -> None:
     assert [s.cause.value for s in _snapshots(db, project)] == ["template"]
 
 
-@pytest.mark.parametrize("publish_first", [False, True])
-async def test_a_clone_after_a_failed_fill_outlives_the_template_snapshot(
-    world, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, publish_first: bool
-) -> None:
+def test_a_failed_fill_stays_failed_once_the_template_is_gone(world) -> None:
     db, project, _commit = world
-    failed_fill(project.id, monkeypatch)
-    other = tmp_path / "other"
-    other.mkdir()
-    git("init", "-q", "-b", "main", cwd=other)
-    (other / "Snakefile").write_text("# other\n")
-    git("add", ".", cwd=other)
-    git("commit", "-q", "-m", "one", cwd=other)
-    db.refresh(project)
-
-    await clone_project_workflow(
-        db, editor_access(project), "https://example.invalid/other", None
-    )
-    project.workflow_url = f"file://{other}"
+    project.template_id = None
     db.commit()
-    clone_workflow(project.id)
-    if publish_first:
-        publish_project(project.id)
-        shutil.rmtree(project_dir(project))
-    ensure_current(project.id)
 
-    assert (project_dir(project) / "Snakefile").read_text() == "# other\n"
-    assert not (project_dir(project) / "config").exists()
-    requested = sa.select(StorePublishRequest.id).where(
-        StorePublishRequest.project_id == project.id
-    )
-    assert (db.scalar(requested) is None) is publish_first
+    with pytest.raises(UnavailableError):
+        ensure_source(project.id)
 
-
-async def test_a_clone_requested_during_a_fill_waits_and_is_refused(
-    world, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db, project, _commit = world
-    evict_bundles()
-    store = require_bucket()
-    real = store.download
-    entered, go = threading.Event(), threading.Event()
-
-    def held(digest: str, dest: Path) -> None:
-        entered.set()
-        go.wait(20)
-        real(digest, dest)
-
-    monkeypatch.setattr(store, "download", held)
-    fill = asyncio.create_task(aensure_source(project.id))
-    assert await asyncio.to_thread(entered.wait, 20)
-    clone = asyncio.create_task(
-        clone_project_workflow(
-            db, editor_access(project), "https://example.invalid/other", None
-        )
-    )
-    # Lets a clone that takes no lock finish before the fill does.
-    await asyncio.wait({clone}, timeout=0.5)
-    go.set()
-
-    assert await fill is True
-    with pytest.raises(WorkflowReadyError):
-        await clone
     db.refresh(project)
-    assert project.source_state == "filled"
-    assert project.template_id is not None
+    assert workflow_state(project) == ("failed", project.workflow_error)
 
 
 def test_paths_fill_only_when_the_template_has_one(world) -> None:

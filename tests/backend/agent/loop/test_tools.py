@@ -384,7 +384,7 @@ async def test_dry_run_yields_a_tool_result(
         monkeypatch,
         calls,
         "workflow_status",
-        returns=WorkflowStatusResponse(status="absent"),
+        returns=WorkflowStatusResponse(status="absent", error="No source here."),
     )
 
     async def stream_model(messages, info: AgentInfo):

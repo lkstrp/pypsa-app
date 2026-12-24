@@ -162,21 +162,6 @@ async def test_study_is_none_before_a_study_and_the_view_after() -> None:
     assert study["specs"] == {"topic": "x"}
 
 
-async def test_ensure_workflow_polls_to_ready_and_treats_409_as_fine() -> None:
-    fake = FakeApp()
-    config = _config(poll_interval=0.01, workflow_timeout=1.0)
-    async with AppClient(config, transport=fake.transport) as client:
-        project_id = await client.create_project("p")
-        fake.delay_workflow(project_id, 2)
-
-        await client.ensure_workflow(project_id)
-        assert project_id in fake.workflow_requested
-
-        # A second call hits the already-requested workflow's 409 but still
-        # succeeds since it's ready.
-        await client.ensure_workflow(project_id)
-
-
 async def test_non_2xx_response_raises_app_error_with_status() -> None:
     fake = FakeApp()
     async with AppClient(_config(), transport=fake.transport) as client:
@@ -1036,7 +1021,7 @@ async def _drive_board(_seed: AppClient, fake: FakeApp, _tmp: Path) -> _Call:
 
 _DRIVERS: dict[str, _Driver] = {
     "create_project": _on_nothing(lambda c, _: c.create_project("p")),
-    "ensure_workflow": _on_project(lambda c, p: c.ensure_workflow(p)),
+    "require_workflow": _on_project(lambda c, p: c.require_workflow(p)),
     "create_session": _on_nothing(lambda c, _: c.create_session(uuid4(), "s")),
     "post_message": _on_session(lambda c, s: c.post_message(s, "hi")),
     "fork_session": _drive_fork_session,

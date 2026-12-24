@@ -15,8 +15,6 @@ from pypsa_app.backend.errors import ConflictError, ErrorCode, NotFoundError
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.record import (
     RECORD_SUFFIX,
-    SUPPORTED_SOURCE_SUFFIXES,
-    is_record_dir,
 )
 from runner import APP_DIR
 from runner.contentstore import DirectoryStore, Store
@@ -33,9 +31,7 @@ class WorkflowNotReadyError(ConflictError):
 
     code = ErrorCode.WORKFLOW_NOT_READY
 
-    def __init__(
-        self, detail: str = "project has no workflow yet; clone one first"
-    ) -> None:
+    def __init__(self, detail: str) -> None:
         super().__init__(detail)
 
 
@@ -112,35 +108,48 @@ def has_workflow(project: Project) -> bool:
     )
 
 
-def _is_empty_dir(path: Path) -> bool:
-    return path.is_dir() and not any(path.iterdir())
-
-
-def _holds_only_records(path: Path) -> bool:
-    """Whether `path` holds only records and the network files they came from."""
-    return path.is_dir() and all(
-        (child.is_dir() and is_record_dir(child))
-        or (child.suffix.lower() in SUPPORTED_SOURCE_SUFFIXES and child.is_file())
-        for child in path.iterdir()
+def has_source(project: Project) -> bool:
+    """Return True when the project has, or is promised, a workflow source."""
+    return (
+        project.path is not None
+        or project.source_state is not None
+        or project.workflow_sha is not None
     )
+
+
+def no_source_detail(project: Project) -> str:
+    """Return the sentence for a project that can never get a workflow source."""
+    if settings.store_bucket_enabled:
+        if project.model_id is not None:
+            return (
+                "This project has no workflow source. Its model "
+                f"{project.model_id} had no workflow template when the project was "
+                "created. Create a new project once the template is published."
+            )
+        return (
+            "This project has no workflow source. "
+            "Create a project for a registered model."
+        )
+    return (
+        "This project has no workflow source. Register a checkout of the workflow "
+        "as a project to edit or run it."
+    )
+
+
+def not_ready_error(project: Project) -> WorkflowNotReadyError:
+    """Return the error saying why the project's workflow checkout is not usable."""
+    if project.path is not None:
+        detail = "The project directory is unavailable."
+    elif not has_source(project):
+        detail = no_source_detail(project)
+    elif project.source_state == "unfilled":
+        detail = "The project's source appears once a workflow file is read or changed."
+    else:
+        detail = "The project's workflow source is recorded but not on disk."
+    return WorkflowNotReadyError(detail)
 
 
 UPLOADS_DIR = "networks"
-
-
-def dir_holds_only_app_dir(path: Path) -> bool:
-    """Return True when `path` is absent or holds nothing but app-owned content.
-
-    That is the app-owned dir, an empty `.git` or an upload folder.
-    """
-    if not path.is_dir():
-        return True
-    return all(
-        child.name == APP_DIR
-        or (child.name == ".git" and _is_empty_dir(child))
-        or (child.name == UPLOADS_DIR and _holds_only_records(child))
-        for child in path.iterdir()
-    )
 
 
 # `.pypsa-app/` and `*.record/` are directory-anchored, and `.script-*` hides the script
@@ -255,7 +264,7 @@ def session_dir(project: Project, session_id: uuid.UUID) -> Path:
 
 
 def create_session_dir(project: Project, session_id: uuid.UUID) -> Path:
-    """Create a session's dir and return it, with no clone gate."""
+    """Create a session's dir and return it, with no source gate."""
     ensure_app_dir(project)
     path = session_dir(project, session_id)
     path.mkdir(parents=True, exist_ok=True)
@@ -291,7 +300,7 @@ def study_run_config_file(
     Its dir is created, gated on the checkout.
     """
     if not has_workflow(project):
-        raise WorkflowNotReadyError
+        raise not_ready_error(project)
     sdir = create_session_dir(project, session_id)
     path = sdir / SESSION_RUNS_DIR / str(run_id)
     path.mkdir(parents=True, exist_ok=True)
@@ -315,7 +324,7 @@ def study_review_config_file(project: Project, session_id: uuid.UUID) -> Path:
     Its dir is created, gated on the checkout.
     """
     if not has_workflow(project):
-        raise WorkflowNotReadyError
+        raise not_ready_error(project)
     sdir = create_session_dir(project, session_id)
     path = sdir / SESSION_REVIEW_DIR
     path.mkdir(parents=True, exist_ok=True)

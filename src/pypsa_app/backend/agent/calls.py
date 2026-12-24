@@ -21,10 +21,8 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ValidationError
 
-from pypsa_app.backend.agent.deps import TurnDeps, halt_turn
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.errors import DomainError, ErrorCode, recordstats_status
-from pypsa_app.backend.services.assistant.monitors import WORKFLOW_CLONE_NAME
 from pypsa_app.backend.services.assistant.turn_scope import (
     load_turn_session,
     turn_scope,
@@ -37,6 +35,7 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
+    from pypsa_app.backend.agent.deps import TurnDeps
     from pypsa_app.backend.services.access.policy import Access
     from pypsa_app.backend.services.assistant.turn_scope import TurnSession
 
@@ -179,46 +178,20 @@ async def error_result(deps: TurnDeps, error: CallError) -> dict[str, Any]:
 
 
 async def workflow_not_ready(deps: TurnDeps) -> dict[str, Any]:
-    """Return the shared not-ready result, read live off the project's workflow status.
-
-    `cloning` with an armed clone monitor halts the turn until it fires.
-    """
+    """Return the shared not-ready result, read live off the workflow status."""
     try:
         status = await acall(
             deps,
-            lambda db, access: workflow_status(db, access.project),
+            lambda _db, access: workflow_status(access.project),
             action="workflow_status",
             write=False,
         )
     except CallError as e:
         return {"error": f"Could not read the workflow status: {e}"}
-    if deps.project.source_state is not None:
-        # A template-bound project fills on a read or change, so name no clone.
-        if status.status == "failed":
-            return {"error": f"workflow source fill failed: {status.error}"}
-        if status.status == "ready":
-            return {"error": "workflow source just landed, retry the call"}
-        return {"error": TREE.render("template-not-ready")}
-    armed = deps.monitors.armed if deps.monitors is not None else []
-    clone_monitor = next(
-        (m for m in armed if m.kind == "clone" and m.name == WORKFLOW_CLONE_NAME),
-        None,
-    )
     if status.status == "failed":
-        message = (
-            f"workflow clone failed: {status.error}. Call clone_workflow to retry."
-        )
-    elif status.status == "ready":
-        # The clone can land between the caller's refusal and this read.
-        message = "workflow clone just landed, retry the call"
-    elif status.status == "cloning" and clone_monitor is not None:
-        halt_turn(deps, f"the {clone_monitor.name}")
-        message = (
-            f"workflow not ready: monitor {clone_monitor.id} on the workflow clone is "
-            "armed, the session resumes when it lands"
-        )
-    elif status.status == "cloning":
-        message = "workflow clone in progress, wait for it"
-    else:
-        message = "workflow not ready, call clone_workflow first"
-    return {"error": message}
+        return {"error": f"workflow source fill failed: {status.error}"}
+    if status.status == "ready":
+        return {"error": "workflow source just landed, retry the call"}
+    if status.status == "absent":
+        return {"error": status.error}
+    return {"error": TREE.render("template-not-ready")}

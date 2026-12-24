@@ -15,7 +15,6 @@ import {
   jobDepths,
   jobDuration,
   jobLogHref,
-  jobInputEdge,
   lastInput,
   neighbours,
   peakMemory,
@@ -256,35 +255,6 @@ describe("isCached", () => {
     expect(isCached({ cache: "HIT" } as RunJob)).toBe(true)
     expect(isCached({ cache: "STORED" } as RunJob)).toBe(false)
     expect(isCached({} as RunJob)).toBe(false)
-  })
-})
-
-describe("jobInputEdge", () => {
-  it("names the file joining the last finished producer", () => {
-    const jobs = [
-      job(1, "a", [], 0, 5),
-      job(2, "b", [], 0, 9),
-      {
-        ...job(3, "c", [1, 2], 10, 20),
-        upstream_edges: [
-          { job: 1, path: "results/a.nc" },
-          { job: 2, path: "results/b.nc" },
-        ],
-      } as RunJob,
-    ]
-    const byId = new Map(jobs.map((j) => [j.snakemake_job_id, j]))
-    expect(jobInputEdge(byId.get(3)!, byId)).toEqual({ job: 2, path: "results/b.nc" })
-  })
-
-  it("is null without an upstream or an edge", () => {
-    const solo = job(1, "a", [], 0, 5)
-    expect(jobInputEdge(solo, new Map([[1, solo]]))).toBeNull()
-    const noEdges = job(2, "b", [1], 6, 7)
-    const byId = new Map([
-      [1, solo],
-      [2, noEdges],
-    ])
-    expect(jobInputEdge(noEdges, byId)).toBeNull()
   })
 })
 

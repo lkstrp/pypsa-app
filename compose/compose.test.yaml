@@ -26,9 +26,10 @@ services:
       # The worker makes the turn's model calls, the api reads the same settings.
       PYPSA_APP_AGENT_LLM_BASE_URL: http://fakellm:8080/v1
       PYPSA_APP_AGENT_LLM_API_KEY: fake
-      # Registers `fixture-workflow` with a packed template, see build_fixture_repo.sh.
+      # Registers `fixture-workflow` with a packed template, see build_fixture_template.sh.
       PYPSA_APP_APP_KNOWLEDGE_DIR: /fixtures/knowledge
       PYPSA_APP_APP_TEMPLATES_DIR: /fixtures/templates
+      PYPSA_APP_APP_DEFAULT_MODEL: fixture-workflow
     volumes:
     - ../data/fixture-knowledge:/fixtures/knowledge:ro
     - ../data/fixture-templates:/fixtures/templates:ro
@@ -44,6 +45,7 @@ services:
       PYPSA_APP_AGENT_LLM_API_KEY: fake
       PYPSA_APP_APP_KNOWLEDGE_DIR: /fixtures/knowledge
       PYPSA_APP_APP_TEMPLATES_DIR: /fixtures/templates
+      PYPSA_APP_APP_DEFAULT_MODEL: fixture-workflow
     volumes:
     - ../data/fixture-knowledge:/fixtures/knowledge:ro
     - ../data/fixture-templates:/fixtures/templates:ro
@@ -59,20 +61,6 @@ services:
       VM_TOOL_MEMORY_MIB: "1024"
       VM_DRYRUN_MEMORY_MIB: "2048"
       EXEC_HOST_MAX_VMS: "4"
-
-  # Serves the fixture workflow as http://gitserver/workflow.git over dumb HTTP.
-  # Static read-only files are all a git client needs. scripts/build_fixture_repo.sh
-  # writes info/refs and objects/info/packs, so nginx needs no config at all.
-  gitserver:
-    image: nginx:alpine@sha256:db35bfc6b2951e7f8a72db5db120288c127ffaeeb4a6d4b95a26fead017d5913
-    restart: unless-stopped
-    volumes:
-    - ../data/fixture-repo:/usr/share/nginx/html:ro
-    healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost/workflow.git/info/refs"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
 
   # A real IdP for the OIDC integration suite (tests/integration/test_oidc.py),
   # exercising actual discovery/authorization/token endpoints instead of a

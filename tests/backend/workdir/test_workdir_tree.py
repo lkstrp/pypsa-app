@@ -228,7 +228,7 @@ def test_a_symlink_aliasing_the_hidden_tree_is_refused(store_env) -> None:
 
 
 def test_resolve_rejects_a_symlink_reading_the_workdirs_git_config(store_env) -> None:
-    """A symlink aliasing `.git/config`, which can hold a credentialed clone URL, is
+    """A symlink aliasing `.git/config`, which can hold a credentialed remote URL, is
     refused."""
     _db, _user, project = store_env
     put_file(project, ".git/config", b"[remote]\nurl = https://user:pw@host/repo\n")
@@ -483,7 +483,7 @@ def test_write_accepts_a_networks_key_as_repo_content(store_env) -> None:
     assert entry == WorkdirEntry("n.nc", "networks/n.nc", "file", 1)
 
 
-def test_write_before_the_clone_refuses(engine_db) -> None:
+def test_write_before_the_fill_refuses(engine_db) -> None:
     with new_session() as db:
         project = Project(name="p")
         db.add(project)
@@ -493,7 +493,7 @@ def test_write_before_the_clone_refuses(engine_db) -> None:
         with pytest.raises(WorkflowNotReadyError):
             write_workdir_file(project, "config.yaml", [b"x"], max_bytes=100)
 
-        # Nothing was created, so a later clone still finds an empty target.
+        # Nothing was created, so a later fill still finds an empty target.
         assert not project_dir(project).exists()
 
 

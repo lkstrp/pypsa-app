@@ -34,7 +34,6 @@ from pypsa_app.backend.services.projects.workdir import (
 )
 from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.services.runs.live import RunInProgressError
-from pypsa_app.backend.workdir import git as workdir_git
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import _finalize
 from runner._models import JobStatusResponse
@@ -44,7 +43,7 @@ from tests.support.fakes.compute import (
     install_fake_backend,
 )
 from tests.support.flows import create_project, create_project_full, local_git_origin
-from tests.support.git import mark_checkout
+from tests.support.git import mark_checkout, seed_workflow
 from tests.support.jobs import drain_jobs
 from tests.support.settings import settings_override
 from tests.support.template import downloads_fail, source_state
@@ -100,8 +99,8 @@ def _terminal_backend(monkeypatch: pytest.MonkeyPatch) -> FakeComputeBackend:
     )
 
 
-def _pin_and_clone(project_id: str, workflow_url: str) -> None:
-    """Pin the project directly and drop a marker clone on disk.
+def _pin_and_mark_checkout(project_id: str, workflow_url: str) -> None:
+    """Pin the project directly and drop a marker checkout on disk.
 
     Only ``has_workflow``'s presence check needs satisfying here: these
     tests dispatch through a fake compute backend, which never touches
@@ -147,7 +146,7 @@ def test_a_project_without_a_workspace_is_409(
     [{}, {"workflow": OTHER_WORKFLOW, "git_ref": "some-branch"}],
     ids=["plain", "legacy-workflow-and-git-ref"],
 )
-def test_pinned_project_with_a_clone_dispatches_the_pinned_workflow(
+def test_pinned_project_with_a_checkout_dispatches_the_pinned_workflow(
     app: FastAPI,
     db: Session,
     monkeypatch: pytest.MonkeyPatch,
@@ -158,7 +157,7 @@ def test_pinned_project_with_a_clone_dispatches_the_pinned_workflow(
     fake = _terminal_backend(monkeypatch)
     client = TestClient(app)
     project_id = create_project(client)
-    _pin_and_clone(project_id, WORKFLOW)
+    _pin_and_mark_checkout(project_id, WORKFLOW)
 
     res = client.post("/runs/", json={"project_id": project_id, **extra})
 
@@ -204,27 +203,13 @@ def local_app(tmp_path, nc_file, monkeypatch: pytest.MonkeyPatch):
 
 
 def _submit(client: TestClient, project_id: str) -> str:
-    """Pin the project to a fresh local git remote and clone it into the
-    workdir directly, standing in for the workspace endpoint these tests
-    don't exercise, then submit."""
+    """Seed the project's workdir from a fresh local git repository, standing in
+    for the workspace endpoint these tests don't exercise, then submit."""
     with new_session() as db:
         project = db.get(Project, uuid.UUID(project_id))
-        if project.workflow_url is None:
-            origin = local_git_origin()
-            clone = provisioned_dir(project_id)
-            # The app dir already exists from project creation, so a raw
-            # `git clone` would refuse it. Use the app's own clone helper.
-            workdir_git.clone_repo(origin, clone)
-            head_sha = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=clone,
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout.strip()
-            project.workflow_url = origin
-            project.workflow_sha = head_sha
-            db.commit()
+        unseeded = project.workflow_url is None
+    if unseeded:
+        seed_workflow(uuid.UUID(project_id), local_git_origin())
     res = client.post(f"{API}/runs/", headers=JSON, json={"project_id": project_id})
     assert res.status_code == 201, res.text
     return res.json()["id"]
@@ -238,10 +223,10 @@ def test_run_completes_records_git_state_and_holds_its_networks(
 
     assert poll_run_status(local_app, run_id, "COMPLETED") == "COMPLETED"
     detail = local_app.get(f"{API}/runs/{run_id}", headers=JSON).json()
-    clone = provisioned_dir(project_id)
+    checkout = provisioned_dir(project_id)
     head_sha = subprocess.run(
         ["git", "rev-parse", "HEAD"],
-        cwd=clone,
+        cwd=checkout,
         check=True,
         capture_output=True,
         text=True,
@@ -250,7 +235,7 @@ def test_run_completes_records_git_state_and_holds_its_networks(
     assert detail["git_dirty"] is False
     assert detail["project_id"] == project_id
 
-    record = clone / "results" / "networks" / "solved.record"
+    record = checkout / "results" / "networks" / "solved.record"
     assert record.is_dir()
     listing = local_app.get(f"{API}/projects/{project_id}/networks", headers=JSON)
     entry = {e["path"]: e for e in listing.json()["data"]}[
@@ -312,7 +297,7 @@ def _write_workdir_file(project_id: str, rel: str, data: bytes) -> None:
 
 
 def _materialize_workspace(project_id: str) -> None:
-    """Stand in for the clone: turn the project dir into a git checkout."""
+    """Stand in for a fill: turn the project dir into a git checkout."""
     root = provisioned_dir(project_id)
     root.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init", "-q"], cwd=root, check=True, capture_output=True)
@@ -361,7 +346,7 @@ def test_upload_before_the_workspace_exists_is_409(local_app: TestClient) -> Non
     )
 
     assert res.status_code == 409, res.text
-    # An early write would leave a non-empty-of-content target the clone
+    # An early write would leave a non-empty-of-content target a fill
     # refuses. The eagerly-created app dir is the only thing there.
     workdir = provisioned_dir(project_id)
     assert [p.name for p in workdir.iterdir()] == [".pypsa-app"]

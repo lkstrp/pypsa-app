@@ -613,7 +613,6 @@ def test_run_concept_persona_records_metrics_and_report_charts() -> None:
     assert outcome.metrics.must_not_hits == []
     assert _manifest("b5").kinds == ["concept"]
     assert _manifest("b5").planned_trials == 1
-    assert fake.workflow_requested == set()
 
 
 def _run_chat(

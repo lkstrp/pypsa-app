@@ -43,7 +43,7 @@ from tests.support.users import add_user
 from tests.worker.jobs.run.helpers import (
     _backend,
     _execute,
-    _make_clone_dir,
+    _make_checkout_dir,
     _project,
     _queued_run,
     _RouteCancelsAfterFirstTick,
@@ -74,7 +74,7 @@ def _rows(db: Session) -> list[LedgerEntry]:
 
 def _run(db: Session, *, backend_type: str = "slurm-ssh") -> Run:
     project = _project(db)
-    _make_clone_dir(project)
+    _make_checkout_dir(project)
     backend = _backend(db)
     backend.type = backend_type
     user = add_user(db)
@@ -320,7 +320,7 @@ async def test_a_slurm_backend_meters_on_the_slurm_interval(db: Session) -> None
 def _adopted_run(db: Session) -> Run:
     """A RUNNING microVM row with an open job and no billing span."""
     project = _project(db)
-    _make_clone_dir(project)
+    _make_checkout_dir(project)
     backend = _backend(db)
     backend.type = "local"
     run = _running_run(db, project, backend, user_id=add_user(db).id)

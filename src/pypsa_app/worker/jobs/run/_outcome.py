@@ -28,7 +28,7 @@ class WorkflowFailedError(RuntimeError):
 
 
 class PreparationError(RuntimeError):
-    """The workflow clone could not be brought into a runnable state."""
+    """The workflow checkout could not be brought into a runnable state."""
 
 
 class _BackendUnreachableError(RuntimeError):

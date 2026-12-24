@@ -32,13 +32,6 @@ export function normalizeField(
   return formatted === def.codec.format(def.default) ? undefined : formatted
 }
 
-/** The kind's push-history field names. */
-export function pushFields(kind: TabKind): readonly FieldName[] {
-  return allFields(kind)
-    .filter((f) => f.history === "push")
-    .map((f) => f.name as FieldName)
-}
-
 /** Serialize a tab into its URL: declared fields in order, none empty or at default. */
 export function tabHref(desc: TabDescriptor, fields: Readonly<FieldPatch> = {}): string {
   const kind = kindOf(desc)

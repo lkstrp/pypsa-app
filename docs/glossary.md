@@ -22,6 +22,18 @@ The content-addressed directory a compute site keeps next to its work: the hub's
 on the hub, `<remote_root>/.cache` on a Slurm cluster. Files a site materialises or produces
 sit there as blobs and the workdir links into them, so a blob is held once per site.
 
+## Template
+
+The published source of a registered model's workflow: a depth-1 tree of its files that a
+server project binds at creation. A template is read-only and holds no history.
+
+## Fill
+
+The one-time step that gives a template-bound project its own source: the template's files and a
+git history of one commit, written into the project's workdir and recorded as a snapshot. It runs
+on the first need for the source and never again. See
+[workdirs](workdirs.md#unfilled-and-filled-projects).
+
 ## Snapshot
 
 One version of a project's tree: every file by path, content hash, size, mtime and mode, plus a

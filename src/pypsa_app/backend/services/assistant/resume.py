@@ -1,6 +1,6 @@
 """Deliver settled monitors into their session: the ``delivery`` job and the fold.
 
-``services/assistant/monitors.py`` decides when a watched run or workflow clone fires,
+``services/assistant/monitors.py`` decides when a watched run fires,
 expires, clears or wakes early and enqueues one ``delivery`` job per session with a
 pending wake. ``deliver`` is that job's body: one ``event`` message carrying the
 note of every pending wake, a fresh ``queued`` assistant row and its ``turn`` job.
@@ -17,14 +17,12 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, delete, or_, select, update
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
-
-    from pypsa_app.backend.schemas.agent import MonitorOutcomeStatus
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import ConflictError, DomainError
@@ -33,7 +31,6 @@ from pypsa_app.backend.models import (
     AgentMessage,
     AgentMonitor,
     AgentSession,
-    MonitorKind,
     MonitorState,
     ProjectRole,
     User,
@@ -47,7 +44,6 @@ from pypsa_app.backend.services.assistant import watch
 from pypsa_app.backend.services.assistant.graph import current_step
 from pypsa_app.backend.services.assistant.monitors import pending_wakes
 from pypsa_app.backend.services.assistant.outcomes import (
-    clone_failure,
     early_wake_text,
     outcome_text,
 )
@@ -56,39 +52,12 @@ from pypsa_app.backend.services.assistant.turn_open import open_spec
 logger = logging.getLogger(__name__)
 
 
-def _ref_status(monitor: AgentMonitor, *, failed: bool) -> MonitorOutcomeStatus:
-    if monitor.state == MonitorState.EXPIRED:
-        return "timed_out"
-    if monitor.state == MonitorState.CLEARED:
-        return "cancelled"
-    return "failed" if failed else "finished"
-
-
 def _ref_part(monitor: AgentMonitor) -> dict[str, Any]:
-    """One ref part for a settled monitor, dispatched on its kind.
-
-    A run monitor keeps its unchanged ``run-ref`` shape since the client
-    resolves the run itself. A clone monitor carries its outcome so a
-    chip can render in every settled state.
-    """
-    if monitor.kind == MonitorKind.RUN:
-        return {
-            "type": "run-ref",
-            "run_id": str(monitor.subject_id),
-            "name": monitor.name,
-        }
-    outcome = cast("dict[str, Any]", monitor.outcome or {})
-    started_at = monitor.created_at.isoformat()
-    finished_at = monitor.settled_at.isoformat() if monitor.settled_at else None
-    failed, error = clone_failure(outcome)
+    """One ref part for a settled monitor; the client resolves the run itself."""
     return {
-        "type": "clone-ref",
-        "project_id": str(monitor.subject_id),
+        "type": "run-ref",
+        "run_id": str(monitor.subject_id),
         "name": monitor.name,
-        "status": _ref_status(monitor, failed=failed),
-        "error": error,
-        "started_at": started_at,
-        "finished_at": finished_at,
     }
 
 

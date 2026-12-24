@@ -54,7 +54,12 @@ from pypsa_app.backend.services.llm import (
 from pypsa_app.backend.services.study.lifecycle import open_study_of
 from pypsa_app.backend.services.study.specs import specs_block
 from pypsa_app.backend.settings import settings
-from pypsa_app.backend.workdir.paths import has_workflow, project_dir
+from pypsa_app.backend.workdir.paths import (
+    has_source,
+    has_workflow,
+    no_source_detail,
+    project_dir,
+)
 from pypsa_app.backend.workflows.profile import knowledge_for, profile_for_project
 
 if TYPE_CHECKING:
@@ -178,7 +183,7 @@ def build_turn_input(
     project = db.get(Project, session.project_id)
     assert message.prompt_id is not None, "a queued turn always has a prompt"  # noqa: S101
     prompt_row = db.get(AgentMessage, message.prompt_id)
-    # Only the checkout-facing fields below wait for the landed clone.
+    # Only the checkout-facing fields below wait for the filled source.
     workflow_url = (
         project.workflow_url if project is not None and has_workflow(project) else None
     )
@@ -218,6 +223,11 @@ def build_turn_input(
                     else None
                 ),
                 "workflow_sha": project.workflow_sha if project is not None else None,
+                "no_source": (
+                    no_source_detail(project)
+                    if project is not None and not has_source(project)
+                    else None
+                ),
                 "workdir": str(project_dir(project)) if project is not None else "",
                 "networks": networks,
                 # A study step's first turn runs before any write opens the row.

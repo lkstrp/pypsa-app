@@ -35,8 +35,8 @@ def test_project_lifecycle(api: httpx.Client, project: dict[str, Any]) -> None:
     fetched = api.get(f"/api/v1/projects/{project_id}")
     assert fetched.status_code == 200, fetched.text
     assert fetched.json()["name"] == project["name"]
-    # No workflow has been cloned into this project yet.
-    assert fetched.json()["workflow_url"] is None
+    # The project is bound to the fixture template, not yet filled.
+    assert fetched.json()["workflow_url"] == FIXTURE_WORKFLOW_URL
 
     deleted = api.delete(f"/api/v1/projects/{project_id}")
     assert deleted.status_code == 200, deleted.text
@@ -82,13 +82,6 @@ def test_a_non_member_is_refused_until_the_project_turns_instance_visible(
     assert visible_listing.status_code == 200, visible_listing.text
     assert project_id in [p["id"] for p in visible_listing.json()["data"]]
 
-    # Cloning a workflow needs EDITOR, a viewer role does not qualify.
-    refused = member.post(
-        f"/api/v1/projects/{project_id}/workflow",
-        json={"workflow": "https://example.invalid/other-workflow.git"},
-    )
-    assert refused.status_code == 403, refused.text
-
     # Changing instance_visible is OWNER-only, a viewer cannot grant itself more.
     refused_update = member.patch(
         f"/api/v1/projects/{project_id}", json={"instance_visible": False}
@@ -96,25 +89,14 @@ def test_a_non_member_is_refused_until_the_project_turns_instance_visible(
     assert refused_update.status_code == 403, refused_update.text
 
 
-def test_workflow_rejects_unknown_model(
+def test_workflow_get_reports_unfilled_then_ready(
     api: httpx.Client, project: dict[str, Any]
 ) -> None:
-    """A workflow that names neither a catalog id nor a git URL is a 422."""
-    rejected = api.post(
-        f"/api/v1/projects/{project['id']}/workflow",
-        json={"workflow": "not-a-model"},
-    )
-    assert rejected.status_code == 422, rejected.text
-    assert "pypsa-eur" in rejected.json()["detail"]
-
-
-def test_workflow_get_reports_absent_then_ready(
-    api: httpx.Client, project: dict[str, Any]
-) -> None:
-    """A fresh project reports `absent`, once cloned it reports `ready` with its url."""
+    """A fresh project has the fixture URL and goes from `unfilled` to `ready`."""
     status = api.get(f"/api/v1/projects/{project['id']}/workflow")
     assert status.status_code == 200, status.text
-    assert status.json()["status"] == "absent"
+    assert status.json()["status"] == "unfilled"
+    assert status.json()["workflow_url"] == FIXTURE_WORKFLOW_URL
 
     ensure_workflow(api, project)
 

@@ -114,7 +114,6 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
         kind=VerdictKind.FAILED,
         origin=SourceOrigin.UPLOAD,
     )
-    clone_job = queue.enqueue(db, "clone", pid, group_key=f"project:{pid}")
     held_job = queue.enqueue(db, "turn", streaming.id, group_key=None)
     held_job.claimed_by = uuid.uuid4()
     held_job.lease_until = utcnow() + dt.timedelta(hours=1)
@@ -122,7 +121,6 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     db.add_all([study_run, verdict])
     db.commit()
     held_id, unheld_id = held_job.id, unheld_job.id
-    clone_job_id = clone_job.id
     child_ids = {
         Run: run.id,
         Document: report.id,
@@ -165,8 +163,7 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     assert held is not None
     assert held.cancel_requested is True
     assert held.done_at is None
-    for job_id in (unheld_id, clone_job_id):
-        job = db.get(Job, job_id)
-        assert job is not None
-        assert job.done_at is not None
+    unheld = db.get(Job, unheld_id)
+    assert unheld is not None
+    assert unheld.done_at is not None
     assert not root.exists()

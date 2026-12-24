@@ -26,7 +26,7 @@ from pypsa_app.backend.services.study.checks.reference import reference_config
 from pypsa_app.backend.services.study.lifecycle import prior_run_ids
 from pypsa_app.backend.services.study.run_spec import fold_config, run_folder
 from pypsa_app.backend.services.study.specs import check_specs
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.paths import has_source, no_source_detail, project_dir
 from pypsa_app.backend.workflows.config import first_present
 from pypsa_app.backend.workflows.profile import knowledge_for, profile_for_project
 
@@ -147,6 +147,10 @@ def gate(db: Session, study: Study, project: Project) -> Gated:
             f"bundle model '{bundle.model}' but the project's model is "
             f"'{project.model_id}'",
         )
+
+    if not has_source(project):
+        verdict.fail("no-source", no_source_detail(project))
+        return Gated(bundle, profile, verdict)
 
     if is_unfilled(project):
         ensure_source(project.id)

@@ -96,7 +96,7 @@ def probe() -> Probe:
 async def look(ctx: RunContext[Any], where: str) -> str:
     PROBE.looks += 1
     if PROBE.halts:
-        halt_turn(ctx.deps, "the clone")
+        halt_turn(ctx.deps, "the run")
     PROBE.inside += 1
     PROBE.peak = max(PROBE.peak, PROBE.inside)
     PROBE.entered.set()
@@ -369,7 +369,7 @@ async def test_a_halt_in_the_child_salvages_its_report_at_once(
     assert PROBE.looks == 1
     (report,) = world.engine_session().step("s1").reports
     assert report.outcome is Outcome.DONE
-    assert report.note == "cut short while waiting on the clone"
+    assert report.note == "cut short while waiting on the run"
     assert report.fields["answer"] == "partial"
     assert [partial for _, partial in PROBE.hooked] == [True]
 

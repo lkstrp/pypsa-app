@@ -7,7 +7,7 @@ import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
-import { EmptyList, ErrorState, InfoRow, Row } from "./list-rows"
+import { EmptyList, ErrorState, Row } from "./list-rows"
 
 describe("Row", () => {
   it("renders label, icon and trailing content", () => {
@@ -115,13 +115,6 @@ describe("Row leading and menu", () => {
     rerender(<Row label="Bus" menu={menu(true)} />)
     expect(wrapper()).toHaveAttribute("data-reveal")
   })
-
-  it("reflects expanded in aria-expanded", () => {
-    const { rerender } = render(<Row label="Dir" expanded={false} />)
-    expect(screen.getByRole("button", { name: "Dir" })).toHaveAttribute("aria-expanded", "false")
-    rerender(<Row label="Dir" expanded />)
-    expect(screen.getByRole("button", { name: "Dir" })).toHaveAttribute("aria-expanded", "true")
-  })
 })
 
 describe("ErrorState", () => {
@@ -141,15 +134,9 @@ describe("ErrorState", () => {
   })
 })
 
-describe("EmptyList and InfoRow", () => {
+describe("EmptyList", () => {
   it("renders the empty message", () => {
     render(<EmptyList>No networks yet.</EmptyList>)
     expect(screen.getByText("No networks yet.")).toBeInTheDocument()
-  })
-
-  it("shows a label with its value, titled for truncation", () => {
-    render(<InfoRow label="Snapshots" value="8760" />)
-    expect(screen.getByText("Snapshots")).toBeInTheDocument()
-    expect(screen.getByText("8760")).toHaveAttribute("title", "8760")
   })
 })

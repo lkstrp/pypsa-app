@@ -33,8 +33,6 @@ All settings are environment variables with the `CONSOLE_` prefix, loaded by `co
 | `CONSOLE_APP_USER` | unset | Server-mode login only; set all three of user/email/password or none |
 | `CONSOLE_APP_EMAIL` | unset | |
 | `CONSOLE_APP_PASSWORD` | unset | |
-| `CONSOLE_WORKFLOW_URL` | `https://github.com/PyPSA/pypsa-eur` | Workflow repo the harness provisions per project |
-| `CONSOLE_WORKFLOW_REF` | unset | Optional ref/branch/tag of the workflow repo |
 | `CONSOLE_NODE_MODELS` | unset | JSON map of node id to catalogue model id (`{"chat": "model-id"}`), sent as the session's `model_overrides`; unset nodes use the instance's own model |
 | `CONSOLE_ASSISTANT_BASE_URL` | unset | Sim fallback: the OpenAI-compatible endpoint the sim uses while `CONSOLE_SIM_API_KEY` is unset |
 | `CONSOLE_ASSISTANT_API_KEY` | unset | Sim fallback: its key |
@@ -47,7 +45,7 @@ All settings are environment variables with the `CONSOLE_` prefix, loaded by `co
 | `CONSOLE_TURN_TIMEOUT` | `900` | Seconds to wait for one assistant turn |
 | `CONSOLE_RUN_TIMEOUT` | `14400` | Seconds to wait for a submitted run to finish |
 | `CONSOLE_SIM_TIMEOUT` | `240` | Seconds to wait for one sim-user reply |
-| `CONSOLE_WORKFLOW_TIMEOUT` | `600` | Seconds to wait for project workflow clone |
+| `CONSOLE_WORKFLOW_TIMEOUT` | `600` | Seconds to wait for an uploaded network to become ready |
 | `CONSOLE_POLL_INTERVAL` | `5` | Seconds between polls (workflow, run, resume) |
 | `CONSOLE_MAX_TURNS` | `16` | Cap on interview turns before the harness gives up |
 | `CONSOLE_MAX_ORACLE` | `2` | Cap on oracle/run cycles per interview |
@@ -169,7 +167,10 @@ level sends is in `docs/assistant.md`.
 - An assistant model configured (server mode: env-level model config; local mode: instance default).
 - The assistant's knowledge base reachable (fetched in place on first tool use).
 - `pixi` available in the snakedispatch/local-run container, so a batch with `until results` can run.
-- Auth on (server mode) or off (local mode) - the harness works against either, unchanged.
+- Auth on (server mode) or off (local mode) - the harness works against either.
+- For `study` personas, a server-mode app with the default model's workflow template published. A
+  project created in local mode has no workflow source, so a study there ends as `infra` before
+  its first turn.
 
 The harness never touches the target's filesystem or database: HTTP only, cookie login in
 server mode, no auth header in local mode. Sessions and projects it creates are kept until the
@@ -241,7 +242,7 @@ One YAML file per kind under `console/evals/personas/`, read in kind order:
 | `concept` | wants an energy-system idea explained | a fresh project | 6 |
 | `app` | a new user asking how the app works | a fresh project | 6 |
 | `network` | brought a PyPSA network (`network:`, a path under the app repo), wants it read | the file uploaded before the first turn | 10 |
-| `study` | wants a study built and run (the original interview candidates) | the workflow cloned | `CONSOLE_MAX_TURNS` |
+| `study` | wants a study built and run (the original interview candidates) | a fresh project | `CONSOLE_MAX_TURNS` |
 
 Every persona has a `situation`, an `opener`, `hidden_details` it reveals only when asked and
 a `goal` the sim and the fidelity judge work from; `must_not` lists tools the assistant should not call, as

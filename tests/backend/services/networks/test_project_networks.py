@@ -328,7 +328,7 @@ def test_a_disk_full_write_is_retried_after_the_delay_and_succeeds(
     write_nc(tiny(), root / "study.nc")
     _convert_raising(monkeypatch, OSError(28, "No space left on device"), [1.0])
 
-    reconcile.reconcile(project, quiet=True)
+    reconcile.reconcile(project)
 
     verdict = read_verdicts(db, project)["study.nc"]
     assert verdict.transient
@@ -344,7 +344,7 @@ def test_a_disk_full_write_is_retried_after_the_delay_and_succeeds(
     assert [e.state for e in due.entries] == ["converting"]
     assert [s.path for s in due.due_sources] == ["study.nc"]
 
-    reconcile.reconcile(project, quiet=True)
+    reconcile.reconcile(project)
     assert "study.nc" not in read_verdicts(db, project)
     assert (root / "study.record").is_dir()
 
@@ -357,11 +357,11 @@ def test_the_third_transient_failure_sticks_as_failed(
     _convert_raising(monkeypatch, OSError("disk full"), [-1.0])
 
     for expected in (1, 2):
-        reconcile.reconcile(project, quiet=True)
+        reconcile.reconcile(project)
         verdict = read_verdicts(db, project)["study.nc"]
         assert (verdict.transient, verdict.attempts) == (True, expected)
         age_verdict(db, project, "study.nc")
-    reconcile.reconcile(project, quiet=True)
+    reconcile.reconcile(project)
 
     verdict = read_verdicts(db, project)["study.nc"]
     assert not verdict.transient
@@ -377,7 +377,7 @@ def test_a_source_load_failure_is_permanent_and_waits_for_the_file(env, db) -> N
     _app, project, root = env
     write_nc(unconvertible_network(), root / "bad.nc")
 
-    reconcile.reconcile(project, quiet=True)
+    reconcile.reconcile(project)
 
     verdict = read_verdicts(db, project)["bad.nc"]
     assert not verdict.transient
@@ -739,12 +739,12 @@ def test_a_transient_failure_keeps_an_upload_an_upload_across_the_retry(
     bump_mtime(root / source_rel)
     _convert_raising(monkeypatch, OSError(28, "No space left on device"), [1.0])
 
-    reconcile.reconcile(project, quiet=True)
+    reconcile.reconcile(project)
 
     assert not (root / "networks" / "up.record").exists()
     assert read_verdicts(db, project)[source_rel].origin is SourceOrigin.UPLOAD
     age_verdict(db, project, source_rel)
-    reconcile.reconcile(project, quiet=True)
+    reconcile.reconcile(project)
     stamp = read_stamp(root / "networks" / "up.record")
     assert stamp is not None
     assert stamp.origin == "upload"
@@ -757,11 +757,11 @@ def test_the_retry_note_shows_only_while_a_failure_is_transient(
     write_nc(tiny(), root / "study.nc")
     _convert_raising(monkeypatch, OSError("disk full"), [-1.0])
 
-    reconcile.reconcile(project, quiet=True)
+    reconcile.reconcile(project)
     assert read_verdicts(db, project)["study.nc"].detail.endswith("will be retried")
     for _ in range(reconcile.MAX_CONVERSION_ATTEMPTS - 1):
         age_verdict(db, project, "study.nc")
-        reconcile.reconcile(project, quiet=True)
+        reconcile.reconcile(project)
 
     assert "retried" not in read_verdicts(db, project)["study.nc"].detail
 
@@ -971,7 +971,7 @@ def test_a_failed_conversions_attempts_and_retry_survive_a_second_listing(
     _app, project, root = env
     write_nc(tiny(), root / "study.nc")
     _convert_raising(monkeypatch, OSError("disk full"), [1.0])
-    reconcile.reconcile(project, quiet=True)
+    reconcile.reconcile(project)
     before = read_verdicts(db, project)["study.nc"]
 
     scan.scan(db, project, live=False)

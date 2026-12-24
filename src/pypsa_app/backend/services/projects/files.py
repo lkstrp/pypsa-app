@@ -20,6 +20,7 @@ from pypsa_app.backend.services.projects.file_state import FileState
 from pypsa_app.backend.services.projects.source import ensure_source_for_paths
 from pypsa_app.backend.services.projects.template import is_unfilled
 from pypsa_app.backend.services.runs.live import current_run_id
+from pypsa_app.backend.workdir.paths import has_source, no_source_detail
 from pypsa_app.backend.workdir.tree import (
     is_lazy_link,
     list_workdir,
@@ -74,12 +75,18 @@ STATE_ERRORS: dict[str, tuple[type[FileStateError], str]] = {
 }
 
 
-def raise_unless_servable(state: FileState) -> None:
-    """Raise the error for a state the hub cannot serve."""
+def raise_unless_servable(project: Project, state: FileState) -> None:
+    """Raise the error for a state the hub cannot serve.
+
+    A missing file of a project with no source also carries the reason.
+    """
     if state.state == "present":
         return
     cls, detail = STATE_ERRORS[state.state]
-    err = cls(f"{detail}: {state.path}")
+    message = f"{detail}: {state.path}"
+    if state.state == "missing" and not has_source(project):
+        message = f"{message}. {no_source_detail(project)}"
+    err = cls(message)
     err.file_state = state
     raise err
 

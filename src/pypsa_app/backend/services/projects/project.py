@@ -208,8 +208,8 @@ def create_project(
     ``path`` registers an existing checkout, with ``workflow`` landing on the row
     in the same commit, and the checkout is stamped with the project identity. A
     provisioned project (no ``path``) gets its app-owned `.pypsa-app/` container
-    the moment the row exists, before any workflow clone, so the assistant's
-    session artifacts work with no clone.
+    the moment the row exists, before the workflow is filled, so the assistant's
+    session artifacts work with no source.
     """
     name_is_default = name is None
     resolved_name = name if name is not None else _next_untitled_project_name(db, owner)

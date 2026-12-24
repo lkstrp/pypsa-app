@@ -22,16 +22,11 @@ from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.workdir.paths import delete_project_files, project_dir
 
 if TYPE_CHECKING:
-    import uuid
-    from collections.abc import Sequence
-
     from sqlalchemy.orm import Session
-
-    from pypsa_app.backend.settings import JobKind
 
 
 def _flag_live_jobs(db: Session, project: Project) -> None:
-    """Ask the project's open clone and turns to stop, no waiting."""
+    """Ask the project's open turns to stop, no waiting."""
     turns = db.scalars(
         select(AgentMessage.id)
         .join(AgentSession, AgentMessage.session_id == AgentSession.id)
@@ -40,14 +35,9 @@ def _flag_live_jobs(db: Session, project: Project) -> None:
             AgentMessage.status.in_(OPEN_STATUSES),
         )
     ).all()
-    targets: list[tuple[JobKind, Sequence[uuid.UUID]]] = [
-        ("clone", [project.id]),
-        ("turn", turns),
-    ]
-    for kind, ref_ids in targets:
-        for ref_id in ref_ids:
-            if not queue.request_cancel(db, kind, ref_id).held:
-                queue.mark_done(db, kind, ref_id)
+    for turn_id in turns:
+        if not queue.request_cancel(db, "turn", turn_id).held:
+            queue.mark_done(db, "turn", turn_id)
     db.commit()
 
 

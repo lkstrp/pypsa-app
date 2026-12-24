@@ -9,7 +9,7 @@ import pytest
 from tests.worker.jobs.run.helpers import (
     RunWorld,
     _backend,
-    _make_clone_dir,
+    _make_checkout_dir,
     _project,
 )
 
@@ -21,5 +21,5 @@ if TYPE_CHECKING:
 def run_world(db: Session) -> RunWorld:
     """A project with a clone dir and an active backend, the run job prologue."""
     project = _project(db)
-    _make_clone_dir(project)
+    _make_checkout_dir(project)
     return RunWorld(project, _backend(db))

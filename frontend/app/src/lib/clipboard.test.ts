@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { copyToClipboard, isAbortError } from "@/lib/clipboard"
+import { copyToClipboard } from "@/lib/clipboard"
 import { toasts } from "@/test/query-harness"
 
 function stubClipboard(writeText: (text: string) => Promise<void>) {
@@ -40,15 +40,5 @@ describe("copyToClipboard", () => {
 
     await expect(copyToClipboard("hello")).resolves.toBe(false)
     expect(toasts()).toEqual([{ kind: "error", message: "Could not copy to the clipboard" }])
-  })
-})
-
-describe("isAbortError", () => {
-  it("is true only for a DOMException named AbortError", () => {
-    expect(isAbortError(new DOMException("aborted", "AbortError"))).toBe(true)
-    expect(isAbortError(new DOMException("oops", "NotAllowedError"))).toBe(false)
-    expect(isAbortError(new Error("AbortError"))).toBe(false)
-    expect(isAbortError("AbortError")).toBe(false)
-    expect(isAbortError(undefined)).toBe(false)
   })
 })

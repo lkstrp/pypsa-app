@@ -59,16 +59,6 @@ def validate_path(
     return path
 
 
-def is_http_git_url(url: str) -> bool:
-    """Whether a workflow url is one the app is willing to clone.
-
-    http(s) with a host, which rules out scp-style, file:// and git://. What
-    the workflow clone service accepts.
-    """
-    parsed = urllib.parse.urlparse(url)
-    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
-
-
 def validate_external_url(url: str) -> None:
     """Verify that url does not resolve to a private or reserved address.
 

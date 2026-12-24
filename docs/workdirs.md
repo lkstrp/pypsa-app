@@ -28,6 +28,33 @@ Delete removes the rows and the `.pypsa-app/` dir inside a registered directory,
 Identity lives in `.pypsa-app/project.json`, so a moved directory reattaches to the same project
 row on re-registration.
 
+## Unfilled and filled projects
+
+In server mode a new project whose model has a published template is bound to it and starts
+`unfilled`: its workdir holds no source. `GET /api/v1/projects/{id}/workflow` reports the status:
+
+- `unfilled`: bound to a template, nothing filled yet;
+- `ready`: the source is on disk;
+- `failed`: a fill failed, with the error. The project stays unfilled and the next need retries;
+- `absent`: no source on disk, with the reason as the error.
+
+The first need fills the project from the template, once and whole (`ensure_source`). These
+fill it:
+
+- a read or file link of a path the template holds;
+- any write or upload;
+- a dry run, a study check and a run's dispatch.
+
+A read of a path the template lacks does not fill it. Edits made before the fill are kept and
+published with it.
+
+A provisioned project with no template has no source and cannot get one: in local mode there
+is no template, and in server mode a model without one binds nothing. A write, an upload, a
+read of a workflow file, a dry run and a run answer that the project has no source. A study check
+reports a failed verdict instead of an error. In local mode, register a checkout of the workflow as a
+project to edit or run it. In server mode, create a project for a registered model. A model and its
+source are fixed once set.
+
 ## Snapshots
 
 The terms used here (store, bucket, snapshot, version) are defined in the [glossary](glossary.md).

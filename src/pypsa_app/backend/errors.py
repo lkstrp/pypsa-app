@@ -44,7 +44,6 @@ class ErrorCode(StrEnum):
 
     ACCOUNT_PENDING = "account_pending"
     ACCOUNT_DISABLED = "account_disabled"
-    WORKFLOW_READY = "workflow_ready"
     WORKFLOW_NOT_READY = "workflow_not_ready"
     DOCUMENT_CONFLICT = "document_conflict"
     OIDC_FAILED = "oidc_failed"

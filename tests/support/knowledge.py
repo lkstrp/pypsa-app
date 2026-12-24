@@ -28,21 +28,6 @@ def fixture_policy() -> Policy:
     return handle
 
 
-def two_model_tree(tmp_path: Path) -> Path:
-    """The fixture tree copied, plus a model beta cloned from alpha's manifest."""
-    root = tmp_path / "knowledge"
-    shutil.copytree(FIXTURE_TREE, root)
-    alpha = (root / "models" / "alpha" / "model.yaml").read_text()
-    beta = root / "models" / "beta"
-    beta.mkdir()
-    (beta / "model.yaml").write_text(
-        alpha.replace("id: alpha", "id: beta")
-        .replace("display_name: Alpha", "display_name: Beta")
-        .replace("alpha.git", "beta.git")
-    )
-    return root
-
-
 def pin_model(root: Path, model: str, repository: str, commit: str) -> None:
     """Write alpha's manifest into the tree `root` as `model`, pinned to `commit`."""
     alpha = FIXTURE_TREE / "models" / "alpha" / "model.yaml"

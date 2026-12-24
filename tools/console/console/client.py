@@ -472,37 +472,16 @@ class AppClient:
         _raise_for_status(response)
         return UUID(str(response.json()["id"]))
 
-    async def ensure_workflow(self, project_id: UUID) -> None:
-        """Materialize the project's workflow clone, an existing one being fine too."""
-        body: dict[str, str] = {"workflow": self._config.workflow_url}
-        if self._config.workflow_ref is not None:
-            body["ref"] = self._config.workflow_ref
-        create_response = await self._request(
-            "workflow_set", path_params={"project_id": str(project_id)}, body=body
+    async def require_workflow(self, project_id: UUID) -> None:
+        """Raise `AppError(422)` unless the project has a workflow source."""
+        response = await self._request(
+            "workflow_get", path_params={"project_id": str(project_id)}
         )
-        if create_response.status_code not in (202, 409):
-            _raise_for_status(create_response)
-
-        deadline = time.monotonic() + self._config.workflow_timeout
-        while True:
-            poll = await self._request(
-                "workflow_get", path_params={"project_id": str(project_id)}
-            )
-            _raise_for_status(poll)
-            payload = poll.json()
-            status = payload["status"]
-            if status == "ready":
-                return
-            if status == "failed":
-                msg = f"project {project_id} workflow clone failed: {payload['error']}"
-                raise AppError(422, msg)
-            if time.monotonic() >= deadline:
-                msg = (
-                    f"project {project_id} workflow still {status!r} after "
-                    f"{self._config.workflow_timeout}s"
-                )
-                raise AppError(408, msg)
-            await asyncio.sleep(self._config.poll_interval)
+        _raise_for_status(response)
+        payload = response.json()
+        if payload["status"] in {"absent", "failed"}:
+            msg = f"project {project_id} has no workflow to run: {payload['error']}"
+            raise AppError(422, msg)
 
     async def create_session(
         self,

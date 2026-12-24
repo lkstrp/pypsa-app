@@ -247,9 +247,6 @@ def test_an_orphan_past_grace_is_dropped_and_its_verdict_pruned(env) -> None:
     ("options", "dropped"),
     [
         pytest.param(lambda _run: {}, False, id="live-run-keeps-it"),
-        pytest.param(
-            lambda _run: {"quiet": True}, True, id="quiet-skips-the-live-check"
-        ),
         pytest.param(lambda run: {"run": run}, True, id="under-the-run-drops-it"),
     ],
 )
@@ -399,7 +396,7 @@ def test_a_failed_publish_request_does_not_convert_the_upload_twice(
         raise OSError("db gone")
 
     monkeypatch.setattr(reconcile_module, "request_publish", boom)
-    reconcile(project, quiet=True)
+    reconcile(project)
 
     assert list_staged_uploads(project) == []
     assert (root / "networks" / "grid.record").is_dir()

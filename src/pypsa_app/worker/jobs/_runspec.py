@@ -37,7 +37,7 @@ class RunSpec:
     backend_id: uuid.UUID
     backend_name: str
     # The checkout the run executes in, and whether it is the user's own
-    # (registered) directory rather than an app-provisioned clone.
+    # (registered) directory rather than an app-provisioned checkout.
     workdir: Path
     in_place: bool
     workflow_url: str

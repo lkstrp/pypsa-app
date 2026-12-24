@@ -18,14 +18,12 @@ from pypsa_app.backend.models import (
     AgentSession,
     Job,
     MonitorKind,
-    MonitorState,
     Project,
     ProjectRole,
     Run,
     RunStatus,
     User,
 )
-from pypsa_app.backend.schemas.project import WorkflowStatusResponse
 from pypsa_app.backend.services.assistant import turn_actions
 from pypsa_app.backend.services.study.submit import Submitted
 from tests.support.agent_monitors import add_run, add_session
@@ -245,21 +243,29 @@ def test_arm_monitor_watches_a_project_run(engine_db: Session, turn: _Turn) -> N
     assert monitor.deadline is None
 
 
-def test_arm_monitor_gives_a_clone_its_deadline_and_honours_a_timeout(
+def test_arm_monitor_with_the_projects_id_is_a_404(
     engine_db: Session, turn: _Turn
 ) -> None:
-    response = turn_actions.arm_session_monitor(
-        engine_db,
-        turn.access,
-        turn.session,
-        subject_id=turn.project.id,
-        timeout=60,
+    with pytest.raises(NotFoundError):
+        turn_actions.arm_session_monitor(
+            engine_db,
+            turn.access,
+            turn.session,
+            subject_id=turn.project.id,
+            timeout=60,
+        )
+
+    assert _monitors(engine_db, turn) == []
+
+
+def test_arm_monitor_honours_a_timeout(engine_db: Session, turn: _Turn) -> None:
+    run = add_run(engine_db, project=turn.project, status=RunStatus.RUNNING)
+
+    turn_actions.arm_session_monitor(
+        engine_db, turn.access, turn.session, subject_id=run.id, timeout=60
     )
 
-    assert response.kind == "clone"
     (monitor,) = _monitors(engine_db, turn)
-    assert monitor.kind == MonitorKind.CLONE
-    assert monitor.state == MonitorState.ARMED
     assert monitor.deadline is not None
     assert (monitor.deadline - monitor.created_at).total_seconds() == pytest.approx(
         60, abs=5
@@ -272,43 +278,6 @@ def test_arm_monitor_refuses_a_viewer(engine_db: Session, turn: _Turn) -> None:
     with pytest.raises(ForbiddenError):
         turn_actions.arm_session_monitor(
             engine_db, turn.viewer, turn.session, subject_id=run.id, timeout=None
-        )
-
-    assert _monitors(engine_db, turn) == []
-
-
-# clone_session_workflow
-
-
-async def test_clone_queues_the_clone_and_arms_its_monitor(
-    engine_db: Session, turn: _Turn, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen: list[tuple[Any, ...]] = []
-
-    async def fake_clone(db, access, workflow, ref):
-        seen.append((access, workflow, ref))
-        return WorkflowStatusResponse(status="cloning")
-
-    monkeypatch.setattr(turn_actions, "clone_project_workflow", fake_clone)
-
-    response = await turn_actions.clone_session_workflow(
-        engine_db, turn.access, turn.session, workflow="https://x/y", ref="main"
-    )
-
-    assert seen == [(turn.access, "https://x/y", "main")]
-    (monitor,) = _monitors(engine_db, turn)
-    assert response.monitor_id == monitor.id
-    assert (monitor.kind, monitor.subject_id, monitor.name) == (
-        MonitorKind.CLONE,
-        turn.project.id,
-        "workflow clone",
-    )
-
-
-async def test_clone_refuses_a_viewer(engine_db: Session, turn: _Turn) -> None:
-    with pytest.raises(ForbiddenError):
-        await turn_actions.clone_session_workflow(
-            engine_db, turn.viewer, turn.session, workflow=None, ref=None
         )
 
     assert _monitors(engine_db, turn) == []

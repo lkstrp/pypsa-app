@@ -259,7 +259,6 @@ describe("effectKeys", () => {
       runs: [runKeys.lists(), adminKeys.runs()],
       session: [agentKeys.session("s1")],
       "project-contents": [projectKeys.contents("p1")],
-      workflow: [projectKeys.detail("p1")],
       workdir: [projectKeys.workdirRoot("p1"), ["boards", "p1", "inputs"]],
       networks: [networkKeys.list("p1")],
       documents: [documentKeys.lists()],
@@ -271,9 +270,7 @@ describe("effectKeys", () => {
   })
 
   it("drops the project-scoped resources without a project and falls back to the report root", () => {
-    expect(
-      effectKeys(["project-contents", "workflow", "workdir", "networks", "boards"], bare),
-    ).toEqual([])
+    expect(effectKeys(["project-contents", "workdir", "networks", "boards"], bare)).toEqual([])
     expect(effectKeys(["runs", "session"], bare)).toEqual([
       runKeys.lists(),
       adminKeys.runs(),

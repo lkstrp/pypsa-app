@@ -7,22 +7,20 @@ from typing import TYPE_CHECKING
 import pytest
 
 from knowledge import Registry
-from pypsa_app.backend.errors import ConflictError
 from pypsa_app.backend.models import Project, WorkflowTemplate
 from pypsa_app.backend.services.projects.project import (
     add_fork_project,
     create_project,
 )
 from pypsa_app.backend.services.projects.workflow import (
-    clone_project_workflow,
     workflow_status,
 )
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.hubstore import hub_bucket
-from tests.support.knowledge import FIXTURE_TREE, two_model_tree
+from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import settings_override
-from tests.support.users import admin_user, editor_access
+from tests.support.users import admin_user
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -117,18 +115,18 @@ async def test_status_goes_unfilled_failed_then_ready(world) -> None:
     db, _template = world
     project = create_project(db, admin_user(db), None, model_id=MODEL)
 
-    info = await workflow_status(db, project)
+    info = await workflow_status(project)
     assert (info.status, info.error) == ("unfilled", None)
 
     project.workflow_error = "boom"
     db.commit()
-    info = await workflow_status(db, project)
+    info = await workflow_status(project)
     assert (info.status, info.error) == ("failed", "boom")
 
     project.workflow_error = None
     project.source_state = "filled"
     db.commit()
-    info = await workflow_status(db, project)
+    info = await workflow_status(project)
     assert info.status == "ready"
 
 
@@ -141,63 +139,3 @@ def test_a_fork_keeps_the_binding(world) -> None:
 
     assert fork.template_id == template.id
     assert fork.source_state == "unfilled"
-
-
-async def test_a_clone_request_detaches_an_unfilled_project(
-    world,
-) -> None:
-    db, _template = world
-    owner = admin_user(db)
-    project = create_project(db, owner, None, model_id=MODEL)
-
-    info = await clone_project_workflow(db, editor_access(project, owner), None, None)
-
-    db.refresh(project)
-    assert info.status == "cloning"
-    assert project.template_id is None
-    assert project.source_state is None
-
-
-@pytest.mark.parametrize(
-    ("selection", "model_id", "url"),
-    [
-        ("beta", "beta", None),
-        ("https://example.invalid/other", None, "https://example.invalid/other"),
-    ],
-)
-async def test_a_clone_of_another_source_detaches_an_unfilled_project(
-    world, tmp_path: Path, selection: str, model_id: str | None, url: str | None
-) -> None:
-    db, _template = world
-    settings_override(
-        app={"knowledge_dir": str(two_model_tree(tmp_path)), "default_model": MODEL}
-    )
-    owner = admin_user(db)
-    project = create_project(db, owner, None, model_id=MODEL)
-
-    info = await clone_project_workflow(
-        db, editor_access(project, owner), selection, None
-    )
-
-    db.refresh(project)
-    assert info.status == "cloning"
-    assert project.template_id is None
-    assert project.source_state is None
-    assert project.model_id == model_id
-    if url is not None:
-        assert project.workflow_url == url
-    assert project.workflow_sha is None
-
-
-async def test_a_clone_a_file_blocks_leaves_the_project_fillable(world) -> None:
-    db, template = world
-    owner = admin_user(db)
-    project = create_project(db, owner, None, model_id=MODEL)
-    (project_dir(project) / "notes.txt").write_text("keep\n")
-
-    with pytest.raises(ConflictError, match="already contains files"):
-        await clone_project_workflow(db, editor_access(project, owner), None, None)
-
-    db.refresh(project)
-    assert project.template_id == template.id
-    assert project.source_state == "unfilled"

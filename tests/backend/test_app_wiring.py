@@ -340,6 +340,14 @@ def test_networks_are_read_by_project_and_path_only(app_builder) -> None:
     assert not any(p.endswith("/promote") for p in mounted)
 
 
+def test_the_workflow_path_is_read_only() -> None:
+    """A project's workflow is filled from its template, so no route requests it."""
+    path = f"{API_V1_PREFIX}/projects/{{project_id}}/workflow"
+    item = build().openapi()["paths"][path]
+
+    assert set(item) == {"get"}
+
+
 def test_browse_is_mounted_before_the_project_id_route() -> None:
     """/browse must be registered before /{project_id}, which would otherwise
     swallow it as a bad UUID.
@@ -370,7 +378,6 @@ def test_local_lifespan_runs_the_worker_loop_and_stops_it(engine_db) -> None:
         assert app.state.worker.capped == settings_module.settings.worker_kind_set
         assert app.state.worker.kinds == {
             "run",
-            "clone",
             "settle",
             "reconcile",
             "turn",

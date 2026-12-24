@@ -1,1 +1,0 @@
-The project's own model needs no clone. Call `clone_workflow` only when the user asks for a different source: "model" for another registered model, "ref" for another commit or branch, or "url" for a raw http(s) git URL. It is refused once the directory holds files.

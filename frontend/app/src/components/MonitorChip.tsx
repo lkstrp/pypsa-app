@@ -6,17 +6,15 @@ const CHIP_CLASS =
   "h-auto overflow-visible px-2 py-0.5 whitespace-normal disabled:pointer-events-none disabled:opacity-60"
 
 /**
- * A settled monitor's outcome as an inline chip, a run or clone
+ * A settled monitor's outcome as an inline chip, a run
  * reference in the event stream. `to` links out, `onClick` opens something in
- * place, and a chip with neither is a plain span. An optional `detail` line
- * stacks below the chip.
+ * place, and a chip with neither is a plain span.
  */
 export function MonitorChip({
   dot,
   name,
   label,
   duration,
-  detail,
   title,
   to,
   onClick,
@@ -26,7 +24,6 @@ export function MonitorChip({
   name: string
   label: string
   duration?: string | null
-  detail?: string | null
   title?: string
   to?: string
   onClick?: () => void
@@ -41,7 +38,7 @@ export function MonitorChip({
     </>
   )
 
-  const chip = to ? (
+  return to ? (
     <Badge variant="chip" size="lg" render={<Link to={to} />} title={title} className={CHIP_CLASS}>
       {content}
     </Badge>
@@ -59,14 +56,5 @@ export function MonitorChip({
     <Badge variant="chip" size="lg" render={<span />} title={title} className={CHIP_CLASS}>
       {content}
     </Badge>
-  )
-
-  if (!detail) return chip
-
-  return (
-    <div className="flex flex-col items-center gap-0.5">
-      {chip}
-      <span className="line-clamp-2 text-center text-muted-foreground">{detail}</span>
-    </div>
   )
 }
