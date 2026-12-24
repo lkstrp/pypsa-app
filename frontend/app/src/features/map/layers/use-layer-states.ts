@@ -2,7 +2,7 @@ import { useRef } from "react"
 import { useQueries } from "@tanstack/react-query"
 import { fileStateText } from "@/lib/chart-style"
 import { fileState } from "@/lib/api/queries"
-import { POLL_MS, READY_REFETCH_MS } from "./chart-query"
+import { POLL_INTERVAL, READY_REFETCH_INTERVAL } from "./chart-query"
 import type {
   LayerInstance,
   LayerLoad,
@@ -30,6 +30,7 @@ function sameState(a: LayerState<unknown>, b: LayerState<unknown>): boolean {
       a.hash === b.hash &&
       a.notice?.text === b.notice?.text &&
       a.notice?.code === b.notice?.code &&
+      a.loading === b.loading &&
       a.frames?.length === b.frames?.length &&
       (a.frames ?? []).every((f, k) => f === b.frames?.[k])
     )
@@ -105,8 +106,8 @@ export function useLoadStage(
       throwOnError: false,
       refetchInterval: (q: { state: { error: unknown; data: unknown } }) => {
         const state = fileState(q.state.error)?.state
-        if (state === "live") return POLL_MS
-        return q.state.data ? READY_REFETCH_MS : false
+        if (state === "live") return POLL_INTERVAL
+        return q.state.data ? READY_REFETCH_INTERVAL : false
       },
     })),
     combine: combineLoaded,
@@ -139,14 +140,19 @@ export function useFrameStage(
       p.queries.map(({ binding: _binding, ...q }) => ({ ...q, throwOnError: false })),
     ),
     combine: (results) => {
-      const byIndex = new Map<number, { data: unknown; error: Error | null }[]>()
+      const byIndex = new Map<number, { data: unknown; error: Error | null; waiting: boolean }[]>()
       let at = 0
       for (const p of planned) {
         byIndex.set(
           p.index,
           p.queries.map(() => {
             const r = results[at++]
-            return { data: r?.data, error: r?.error ?? null }
+            // A `skipToken` slot is idle, not waiting.
+            return {
+              data: r?.data,
+              error: r?.error ?? null,
+              waiting: r?.isPending === true && r.fetchStatus !== "idle",
+            }
           }),
         )
       }
@@ -171,6 +177,7 @@ export function useFrameStage(
     let entry: LayerState<unknown> = state
     if (state.kind === "ready" && own) {
       const failed = own.find((f) => f.data === undefined && f.error)
+      const loading = own.some((f) => f.waiting)
       const bindings = planned.find((p) => p.index === i)!.queries.map((q) => q.binding)
       const prev = last.current.get(instance.id)
       const same = prev && prev.data === state.data
@@ -191,9 +198,10 @@ export function useFrameStage(
             own[k]!.data === undefined && own[k]!.error ? undefined : f,
           ),
           notice: { text: failure.text, ...(failure.code ? { code: failure.code } : {}) },
+          ...(loading ? { loading: true as const } : {}),
         }
       } else {
-        entry = { ...state, frames: merged }
+        entry = { ...state, frames: merged, ...(loading ? { loading: true as const } : {}) }
       }
     }
     next[instance.id] = entry

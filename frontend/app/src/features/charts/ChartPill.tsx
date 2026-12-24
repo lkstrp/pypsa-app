@@ -176,7 +176,9 @@ function FullscreenChart({ payload }: { payload: ChartRenderResponse }) {
 
   return (
     <div ref={ref} className="h-full w-full">
-      {compiled && <EChart option={compiled.option} afterRender={compiled.afterRender} />}
+      {compiled && (
+        <EChart dataKey={payload} option={compiled.option} afterRender={compiled.afterRender} />
+      )}
       {problem && (
         <div
           role="alert"

@@ -225,6 +225,53 @@ const scoped = [
   ...SCOPE_FILES,
 ]
 
+const MOTION_KEY =
+  /\b(?:(?:duration|delay|easing|animation\w*(?:Duration|Delay|Easing)\w*|transitions)\s*|\w*Ms):/g
+/** A value that starts with a literal, holds a non-zero number or a string, or is an inline function. */
+const MOTION_VALUE = /^\s*-?[\d.]|(?<![\w$.])(?:0*\.\d|0*[1-9])|["'`]|=>|\bfunction\b/
+/** deck.gl's shorthand, an accessor's duration as a bare number. */
+const TRANSITION_VALUE = /\w\s*:\s*-?[\d.]/
+const MOTION_CONST =
+  /\b(?:(?:[A-Z][A-Z0-9_]*)?(?:DURATION|DELAY|EASING|_MS)\s*(?::[^=]+)?=(?!=)|(?:\w*Ms|duration|delay|easing)\s*(?::[^=]+)?=\s*(?:-?[\d.]|["'`]))/
+
+/** The property value starting at `from`, up to the comma or bracket that ends it. */
+function valueAt(text: string, from: number): string {
+  let depth = 0
+  for (let i = from; i < text.length; i++) {
+    const c = text[i]
+    if ("([{".includes(c)) depth++
+    else if (")]}".includes(c) && depth-- === 0) return text.slice(from, i)
+    else if ((c === "," || c === ";") && depth === 0) return text.slice(from, i)
+  }
+  return text.slice(from)
+}
+
+/** Duration, delay and easing literals, as `path:line: rule`. Reads `.ts` and `.tsx`; comments are skipped. */
+export function motionLiterals(rel: string, text: string): string[] {
+  if (!/\.tsx?$/.test(rel) || /\.test\.tsx?$/.test(rel)) return []
+  const source = stripComments(text)
+  const literals = new Set<number>()
+  for (const m of source.matchAll(MOTION_KEY)) {
+    const rule = m[0].startsWith("transitions") ? TRANSITION_VALUE : MOTION_VALUE
+    if (rule.test(valueAt(source, m.index + m[0].length)))
+      literals.add(source.slice(0, m.index).split("\n").length)
+  }
+  const out: string[] = []
+  source.split("\n").forEach((line, i) => {
+    const at = `${rel}:${i + 1}`
+    if (literals.has(i + 1)) out.push(`${at}: motion literal`)
+    if (MOTION_CONST.test(line)) out.push(`${at}: motion constant`)
+  })
+  return out
+}
+
+/** Files that read motion from `MOTION` on top of the style scopes; `host.ts` (a camera fit) stays out. */
+const MOTION_FILES = [
+  "components/chart/EChart.tsx",
+  "components/map/MapCanvas.tsx",
+  "features/reports/doc/agent-caret.ts",
+]
+
 describe("chart style rule", () => {
   it("keeps style literals out of the compilers", () => {
     const found = scoped.flatMap((rel) => styleLiterals(rel, readFileSync(join(SRC, rel), "utf8")))
@@ -270,6 +317,64 @@ describe("chart style rule", () => {
 
     it("skips test files", () => {
       expect(styleLiterals("features/charts/compilers/x.test.ts", `"#fff"`)).toEqual([])
+    })
+  })
+
+  it("keeps duration and easing literals out of the compilers, map layers and chart host", () => {
+    const found = [...scoped, ...MOTION_FILES].flatMap((rel) =>
+      motionLiterals(rel, readFileSync(join(SRC, rel), "utf8")),
+    )
+    expect(found).toEqual([])
+  })
+
+  describe("motion helper", () => {
+    const m = (t: string, rel = "components/chart/EChart.tsx") => motionLiterals(rel, t)
+
+    it("flags duration, delay and easing literals", () => {
+      expect(m(`const a = { duration: 300 }`)).toHaveLength(1)
+      expect(m(`const a = { delay: 50 }`)).toHaveLength(1)
+      expect(m(`const a = { easing: "cubicOut" }`)).toHaveLength(1)
+      expect(m(`const a = { animationDuration: 500 }`)).toHaveLength(1)
+      expect(m(`const a = { animationDurationUpdate: 500 }`)).toHaveLength(1)
+      expect(m(`const a = { animationEasingUpdate: "linear" }`)).toHaveLength(1)
+      expect(m(`const FADE_MS = 200`)).toHaveLength(1)
+      expect(m(`const SLIDE_DURATION = 200`)).toHaveLength(1)
+      expect(m(`const DURATION = 200`)).toHaveLength(1)
+      expect(m(`const EASING = "linear"`)).toHaveLength(1)
+      expect(m(`const FADE_MS: number = 200`)).toHaveLength(1)
+      expect(m(`const budgetMs = 2000`)).toHaveLength(1)
+      expect(m(`const duration = 300\nconst a = { duration }`)).toHaveLength(1)
+      expect(m(`const easing = "linear"`)).toHaveLength(1)
+      expect(m(`const FADE_DELAY = 50`)).toHaveLength(1)
+      expect(m(`const a = { selectMs: 650, charMs: 13 }`)).toHaveLength(1)
+    })
+
+    it("flags conditional durations, inline easings and numeric transitions, over several lines too", () => {
+      expect(m(`const a = { animationDurationUpdate: tween ? 700 : 0 }`)).toHaveLength(1)
+      expect(m(`const a = { duration: tween\n  ? MOTION.x\n  : 0.5,\n}`)).toHaveLength(1)
+      expect(m(`const a = { easing: (t) => t * t }`)).toHaveLength(1)
+      expect(m(`const a = { easing: snap ? "linear" : MOTION.update.easing }`)).toHaveLength(1)
+      expect(m(`const a = { transitions: { getLineColor: 700 } }`)).toHaveLength(1)
+      expect(m(`const a = {\n  transitions: {\n    getLineColor: 700,\n  },\n}`)).toEqual([
+        "components/chart/EChart.tsx:2: motion literal",
+      ])
+    })
+
+    it("passes MOTION reads and animation: false", () => {
+      expect(m(`const a = { animationDurationUpdate: MOTION.update.durationMs }`)).toEqual([])
+      expect(m(`const a = { easing: MOTION.update.easing }`)).toEqual([])
+      expect(m(`const a = { animation: false }`)).toEqual([])
+      expect(m(`const { budgetMs, charMs } = MOTION.caret`)).toEqual([])
+      expect(m(`const a = r.oldText ? selectMs : 0`)).toEqual([])
+      expect(m(`const a = { selectMs: r.oldText ? selectMs * scale : 0 }`)).toEqual([])
+      expect(m(`const a = { transitions: { getLineColor: spec }, size: 12 }`)).toEqual([])
+      expect(m(`const a = { duration: spec.v2, width: 12 }`)).toEqual([])
+      expect(m(`// duration: 300\nconst a = 1`)).toEqual([])
+    })
+
+    it("reads .tsx files but skips tests", () => {
+      expect(m(`const a = { duration: 1 }`, "components/map/MapCanvas.tsx")).toHaveLength(1)
+      expect(m(`const a = { duration: 1 }`, "components/chart/EChart.test.tsx")).toEqual([])
     })
   })
 })

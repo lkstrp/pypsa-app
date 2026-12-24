@@ -155,8 +155,8 @@ describe("turn card rows", () => {
           { kind: "inputs", id: "test", action: "switched" },
         ],
       }),
-      { type: "document-ref", document_id: "rep1", kind: "report", name: "Summary" },
-      { type: "document-ref", document_id: "rep2", kind: "report", name: "Notes" },
+      { type: "document-ref", document_id: "rep1", kind: "report", name: "Summary", version: 1 },
+      { type: "document-ref", document_id: "rep2", kind: "report", name: "Notes", version: 1 },
       CHART,
     ])
     expect(screen.getAllByTestId("turn-card")).toHaveLength(1)
@@ -197,7 +197,7 @@ describe("turn card rows", () => {
   it("lists a placed chart's document once, on the figure's row", () => {
     renderTurn([
       { ...CHART, document_id: "c1" },
-      { type: "document-ref", document_id: "c1", kind: "chart", name: "Capacity" },
+      { type: "document-ref", document_id: "c1", kind: "chart", name: "Capacity", version: 1 },
       card({ documents: [chartDoc("c1", "created")] }),
     ])
     expect(rows()).toHaveLength(1)

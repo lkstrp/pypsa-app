@@ -99,6 +99,46 @@ function buildCached(
   return { built, opacity, scene }
 }
 
+interface ContentRecord {
+  type: unknown
+  data: unknown
+  params: string
+  frames: readonly unknown[]
+  shown: number | undefined
+  token: object
+}
+
+/** A host's last content token per instance id. */
+export type ContentRecords = Map<string, ContentRecord>
+
+/**
+ * The instance's token, new when its type, payload, params, frames or shown time differ from the last build.
+ */
+function contentToken(
+  records: ContentRecords,
+  type: unknown,
+  instance: LayerInstance,
+  state: Extract<LayerState<unknown>, { kind: "ready" }>,
+  frames: readonly unknown[],
+  shown: number | undefined,
+): object | undefined {
+  if (state.loading) return undefined
+  const params = JSON.stringify(instance.params)
+  const last = records.get(instance.id)
+  if (
+    last &&
+    last.type === type &&
+    last.data === state.data &&
+    last.params === params &&
+    last.shown === shown &&
+    sameItems(last.frames, frames)
+  )
+    return last.token
+  const token = {}
+  records.set(instance.id, { type, data: state.data, params, frames, shown, token })
+  return token
+}
+
 /** `instances` are bottom-first; the groups come out in the same order. */
 export function resolveLayers(
   registry: LayerRegistry,
@@ -110,9 +150,12 @@ export function resolveLayers(
     /** Selection keys by instance id; a layer not listed gets `selection`. */
     selections?: Record<string, readonly string[]>
     interaction: "pan" | "lasso"
+    contents?: ContentRecords
   },
 ): { layers: ResolvedLayer[]; groups: SceneGroup[]; bounds: Bounds | null } {
-  const { interaction, times = {}, selections = {}, ...shared } = ctx
+  const { interaction, times = {}, selections = {}, contents = new Map(), ...shared } = ctx
+  const ids = new Set(instances.map((i) => i.id))
+  for (const id of contents.keys()) if (!ids.has(id)) contents.delete(id)
   const groups: SceneGroup[] = []
   const visibleBounds: Bounds[] = []
 
@@ -146,10 +189,12 @@ export function resolveLayers(
       buildCtx,
       (b) => instance.opacity ?? b.defaultOpacity,
     )
+    const content = contentToken(contents, type, instance, state, frames, time?.shown)
     if (instance.visible) {
       groups.push({
         id: instance.id,
         scene,
+        content,
         pick: type.pickMode?.(interaction) ?? (interaction === "pan" ? "stack" : "none"),
       })
       if (built.bounds) visibleBounds.push(built.bounds)

@@ -481,12 +481,19 @@ ECharts theme is registered, the compilers still set options by hand.
 
 ## 7. Motion
 
-- No entrance or stagger animation on page content, tables, or panels.
+- No entrance or stagger animation on page content, tables, panels, or charts.
 - Overlays keep the shadcn `tw-animate-css` defaults (`@import "tw-animate-css"` in `src/index.css`).
 - Transitions only on color, opacity, transform, 120 to 200 ms (`transition-colors`,
   `transition-opacity` in `features/assistant/ChatMessage.tsx`). `animate-spin` for spinners, `animate-pulse` for skeletons.
 - Exempt: the reply logo's thinking pulse (`features/assistant/ThinkingLogo.tsx`),
   replaced by the static logo and a muted `Thinking…` under `prefers-reduced-motion`.
+- Exempt: a data change inside content. A chart or map layer may tween for up to 700 ms, and the
+  report caret replay may run for up to 2 s. Sankey, heatmap and polygon map charts snap instead:
+  ECharts redraws their elements on every update. Grid map charts snap because only the cells' fill changes,
+  and a custom series tweens no fill unless its cells ask for it. Lines past `MOTION.maxLinePoints` and other
+  series past ECharts' own 2000 items snap too. First paint never animates, and under
+  `prefers-reduced-motion` charts and the map snap and the report shows no caret. Every duration
+  and easing comes from `MOTION` in `lib/chart-style/motion.ts`.
 
 ## 8. Accessibility and responsive
 

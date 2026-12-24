@@ -43,14 +43,18 @@ vi.mock("@/components/map", async (importOriginal) => {
   }
 })
 
-const openAsMap = vi.hoisted(() => ({ fn: null as ((seed: unknown) => void) | null }))
+const openAsMap = vi.hoisted(() => ({
+  fn: null as ((seed: unknown) => void) | null,
+}))
 
 vi.mock("@/features/map", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/map")>()),
   useOpenAsMap: () => openAsMap.fn,
 }))
 
-vi.mock("@/components/map/webgl", () => ({ webgl2Available: () => canvas.webgl2 }))
+vi.mock("@/components/map/webgl", () => ({
+  webgl2Available: () => canvas.webgl2,
+}))
 
 const GEO: MapGeoResponse = {
   ...EMPTY_MAP_GEO,
@@ -192,7 +196,11 @@ describe("NetworkPreview", () => {
       name: "Base grid",
       clock: { step: "snapshot", at: 1 },
       layers: [
-        { source: { kind: "network", path: "n1" }, params: { carrier: "AC" }, visible: true },
+        {
+          source: { kind: "network", path: "n1" },
+          params: { carrier: "AC" },
+          visible: true,
+        },
       ],
     })
   })
@@ -222,7 +230,12 @@ describe("NetworkPreview", () => {
     await setup()
     expect(scene().points.map((p) => p.id)).toEqual(["A", "B"])
     expect(scene().lines.map((l) => l.id)).toEqual(["Line:L1"])
-    expect(canvas.props!.fitBounds).toEqual({ west: 0, south: 0, east: 10, north: 10 })
+    expect(canvas.props!.fitBounds).toEqual({
+      west: 0,
+      south: 0,
+      east: 10,
+      north: 10,
+    })
     expect(canvas.props!.viewport).toBeNull()
     expect(canvas.props!.mode).toBe("pan")
   })
@@ -231,12 +244,20 @@ describe("NetworkPreview", () => {
     await setup()
     act(() => canvas.props!.onPick({ kind: "point", id: "A", layer: "network" }, { shift: false }))
     expect(await screen.findByRole("button", { name: "Show in tables" })).toBeInTheDocument()
-    expect(stored().state.scratch).toEqual({ map: { active: "network", keys: ["bus:A"] } })
+    expect(stored().state.scratch).toEqual({
+      map: { active: "network", keys: ["bus:A"] },
+    })
     expect(scene().points.find((p) => p.id === "A")!.ring).toBe(true)
 
     await userEvent.click(screen.getByRole("button", { name: "Show in tables" }))
-    expect(stored().state.fields).toEqual({ section: "tables", component: "Bus", row: "A" })
-    expect(stored().state.scratch).toEqual({ map: { active: "network", keys: ["bus:A"] } })
+    expect(stored().state.fields).toEqual({
+      section: "tables",
+      component: "Bus",
+      row: "A",
+    })
+    expect(stored().state.scratch).toEqual({
+      map: { active: "network", keys: ["bus:A"] },
+    })
   })
 
   it("counts the selection in the toolbar and clears it", async () => {
@@ -244,7 +265,9 @@ describe("NetworkPreview", () => {
     act(() => canvas.props!.onPick({ kind: "point", id: "A", layer: "network" }, { shift: false }))
     expect(await screen.findByText("1 selected")).toBeInTheDocument()
     await userEvent.click(screen.getByRole("button", { name: "Clear selection" }))
-    expect(stored().state.scratch).toEqual({ map: { active: "network", keys: [] } })
+    expect(stored().state.scratch).toEqual({
+      map: { active: "network", keys: [] },
+    })
   })
 
   it("writes a toolbar edit to its URL field", async () => {
@@ -280,7 +303,9 @@ describe("NetworkPreview", () => {
     await userEvent.click(screen.getByRole("button", { name: "Search buses" }))
     await userEvent.type(await screen.findByPlaceholderText("Search buses…"), "B")
     await userEvent.click(await screen.findByRole("button", { name: "B" }))
-    expect(stored().state.scratch).toEqual({ map: { active: "network", keys: ["bus:B"] } })
+    expect(stored().state.scratch).toEqual({
+      map: { active: "network", keys: ["bus:B"] },
+    })
     expect(canvas.handle.flyTo).toHaveBeenCalledWith([10, 10], 7)
   })
 
@@ -321,7 +346,15 @@ describe("NetworkPreview", () => {
   it("covers the canvas on z-raised when no bus has coordinates, under the widget frame", async () => {
     http.route("/api/v1/projects/p1/networks/map", {
       ...GEO,
-      locations: { ...GEO.locations, name: [], bus: [], x: [], y: [], country: [], v_nom: [] },
+      locations: {
+        ...GEO.locations,
+        name: [],
+        bus: [],
+        x: [],
+        y: [],
+        country: [],
+        v_nom: [],
+      },
     })
     mountTab()
     const cover = await screen.findByText(/no buses with usable coordinates/i)
@@ -332,7 +365,9 @@ describe("NetworkPreview", () => {
   })
 
   it("keeps the loaded map after a background listing refetch fails", async () => {
-    http.route("/api/v1/projects/p1/networks", { data: [{ ...NETWORK_ENTRY, path: "n1" }] })
+    http.route("/api/v1/projects/p1/networks", {
+      data: [{ ...NETWORK_ENTRY, path: "n1" }],
+    })
     const { client } = mountTab()
     await waitFor(() => expect(canvas.props?.groups?.[0]?.scene.points).toHaveLength(2))
     http.route("/api/v1/projects/p1/networks", { detail: "boom" }, 500)
@@ -340,5 +375,26 @@ describe("NetworkPreview", () => {
     await waitFor(() => expect(client.getQueryState(networkKeys.list("p1"))?.status).toBe("error"))
     expect(client.getQueryData(networkKeys.list("p1"))).toBeTruthy()
     expect(scene().points).toHaveLength(2)
+  })
+
+  it("shows the skeleton on the first load, before any group is drawn", async () => {
+    http.route("/api/v1/projects/p1/networks/map", () => new Promise(() => {}))
+    const { container } = mountTab()
+    await waitFor(() => expect(container.querySelector("[data-pane-skeleton]")).toBeTruthy())
+    expect(canvas.props?.groups ?? []).toHaveLength(0)
+  })
+
+  it("keeps the drawn group, with no skeleton over it, while another carrier's geometry loads", async () => {
+    const { container } = mountTab()
+    await waitFor(() => expect(canvas.props?.groups?.[0]?.scene.points).toHaveLength(2))
+    http.route("/api/v1/projects/p1/networks/map", () => new Promise(() => {}))
+    await userEvent.click(screen.getByRole("combobox"))
+    await userEvent.click(await screen.findByRole("option", { name: "gas" }))
+    await waitFor(() => expect(stored().state.fields).toEqual({ carrier: "gas" }))
+    await waitFor(() =>
+      expect(http.requests.filter((r) => r.url.includes("carrier=gas"))).not.toHaveLength(0),
+    )
+    expect(container.querySelector("[data-pane-skeleton]")).toBeNull()
+    expect(canvas.props!.groups).toHaveLength(1)
   })
 })

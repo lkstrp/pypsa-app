@@ -97,17 +97,24 @@ export function ChartView({
   projectId: string | undefined
   definition: ChartDefinition | null
   className?: string
-  /** The live instance and the payload it draws, as they change. */
+  /**
+   * The live instance and this definition's payload, as they change, both null while the previous definition's chart
+   * is held, a payload that fails to draw without an instance.
+   */
   onChart?: (chart: ECharts | null, payload: ChartRenderResponse | null) => void
   /** Keys the render on the record's version, so the figure redraws when the record is rewritten. */
   version?: string
 }) {
-  const { data, error, isPending } = useChartRender(
-    projectId,
-    definition,
-    { throwOnError: false },
-    version,
-  )
+  const {
+    data: fetched,
+    error,
+    isPending,
+    isPlaceholderData,
+    errorUpdateCount,
+  } = useChartRender(projectId, definition, { throwOnError: false }, version)
+  // The placeholder after a failure is the previous definition's render, not this one's answer.
+  const stale = isPlaceholderData && errorUpdateCount > 0
+  const data = stale ? undefined : fetched
   const isDark = useIsDark()
   const [ref, width] = useSlotWidth()
   const [chart, setChart] = useState<ECharts | null>(null)
@@ -135,19 +142,38 @@ export function ChartView({
   const { ready: basemapReady, error: basemapError } = useBasemap(compiled?.basemap ?? null)
   const { ready: mapsReady, error: mapsError } = useMaps(compiled?.maps)
   const ready = basemapReady && mapsReady
+
+  // Keeps the last ready compilation drawn while a new one registers, so the chart stays mounted and can tween.
+  const [drawn, setDrawn] = useState<{
+    projectId: string | undefined
+    compiled: Compiled
+    data: ChartRenderResponse
+  } | null>(null)
+  if (
+    compiled &&
+    data &&
+    ready &&
+    (drawn?.compiled !== compiled || drawn.projectId !== projectId)
+  ) {
+    setDrawn({ projectId, compiled, data })
+  }
   const state = fileState(error)
+  const drawError = compileError ?? basemapError ?? mapsError
+  // While a changed definition loads, a draw error is the previous one's and is not shown.
+  const failure = error ? (state ? null : error.message) : isPlaceholderData ? null : drawError
+  // Without data of its own, or on an error, the drawn chart belongs to another definition.
+  const drawnIsCurrent = !stale && !failure && !drawError && !!data
+  const shown = drawn?.projectId === projectId && drawnIsCurrent ? drawn : null
+  // The previous definition's chart stays up for the tween, but is not this one's to export or name.
+  const held = !!shown && (isPlaceholderData || shown.data !== data)
+  const payload = held || isPlaceholderData ? null : (data ?? null)
 
   useEffect(() => {
-    onChartRef.current?.(chart, data ?? null)
-  }, [chart, data])
+    onChartRef.current?.(held ? null : chart, payload)
+  }, [chart, payload, held])
 
-  const failure = error
-    ? state
-      ? null
-      : error.message
-    : (compileError ?? basemapError ?? mapsError)
-  const height = compiled?.height ?? PENDING_HEIGHT
-  const loading = !failure && !state && (isPending || !ready)
+  const height = (shown?.compiled ?? compiled)?.height ?? PENDING_HEIGHT
+  const loading = !failure && !state && !shown && (isPending || isPlaceholderData || !ready)
 
   return (
     <div ref={ref} className={cn("w-full", className)}>
@@ -162,12 +188,21 @@ export function ChartView({
           {failure}
         </div>
       )}
-      {!failure && compiled && ready && (
-        <div style={{ height }}>
-          <EChart option={compiled.option} afterRender={compiled.afterRender} onInit={setChart} />
+      {shown && (
+        <div
+          aria-busy={held || undefined}
+          className={cn("transition-opacity motion-reduce:transition-none", held && "opacity-50")}
+          style={{ height }}
+        >
+          <EChart
+            dataKey={shown.data}
+            option={shown.compiled.option}
+            afterRender={shown.compiled.afterRender}
+            onInit={setChart}
+          />
         </div>
       )}
-      {!failure && <ChartNotes notes={data?.notes} label={palette?.nameFor} />}
+      {drawnIsCurrent && <ChartNotes notes={shown?.data.notes} label={palette?.nameFor} />}
     </div>
   )
 }

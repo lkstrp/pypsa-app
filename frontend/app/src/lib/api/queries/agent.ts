@@ -36,6 +36,7 @@ import { chartKeys, rereadPinned } from "./charts"
 import { boardKeys } from "./boards"
 import { networkKeys } from "./networks"
 import { projectFilterQ, projectKeys } from "./projects"
+import { markAgentEdit } from "@/lib/report-edits"
 import { documentKeys } from "./documents"
 import { runKeys } from "./runs"
 import { gated, showApiError, type ReadOptions } from "./shared"
@@ -293,8 +294,11 @@ export function useSessionView(
               break
             }
             if (part.type === "document-ref") {
-              if (firedDocumentRefs.has(key)) break
-              firedDocumentRefs.add(key)
+              // Keyed by log id too, since two edits of one document in a turn share message and index.
+              const refKey = `${id}:${key}`
+              if (firedDocumentRefs.has(refKey)) break
+              firedDocumentRefs.add(refKey)
+              if (part.kind === "report") markAgentEdit(part.document_id, part.version)
               void qc.invalidateQueries({ queryKey: documentKeys.detail(part.document_id) })
               break
             }

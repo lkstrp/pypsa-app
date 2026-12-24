@@ -129,9 +129,33 @@ async def test_save_document_touches_documents_and_emits_a_chip(
         [("save_document", {"version": 1, "body": {"markdown": "## A\nx"}})],
     )
     assert _touched(events) == ["boards", "documents", "project-contents"]
-    assert [(p.document_id, p.kind, p.name) for p in _ref_parts(events)] == [
-        (RID, "report", "Findings")
+    assert [(p.document_id, p.kind, p.name, p.version) for p in _ref_parts(events)] == [
+        (RID, "report", "Findings", 2)
     ]
+
+
+@pytest.mark.parametrize(
+    ("action", "returns", "call"),
+    [
+        pytest.param(
+            "edit_report_action",
+            (_saved(), False),
+            ("edit_report", {"old_string": "x", "new_string": "x"}),
+            id="edit",
+        ),
+        pytest.param(
+            "save_document_action",
+            _saved(),
+            ("save_document", {"version": 2, "body": {"markdown": "## A\nx"}}),
+            id="save",
+        ),
+    ],
+)
+async def test_a_write_that_saves_no_version_emits_no_document_ref(
+    monkeypatch: pytest.MonkeyPatch, action: str, returns: object, call: tuple
+) -> None:
+    stub_service(monkeypatch, document_actions, action, returns=returns)
+    assert not _ref_parts(await _report_turn(monkeypatch, [call]))
 
 
 async def test_edit_report_422_emits_no_document_ref(

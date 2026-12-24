@@ -13,8 +13,13 @@ import { ChartPill, type ChartPillActions } from "./ChartPill"
 const setOption = vi.fn()
 const getDataURL = vi.fn(() => "data:image/png;base64,x")
 const init = vi.fn(() => ({
-  setOption,
+  // EChart's merge call that restores the durations is not a drawn option.
+  setOption: (option: unknown, notMerge?: boolean) => {
+    if (notMerge) setOption(option)
+  },
   dispose: vi.fn(),
+  getWidth: () => 0,
+  getHeight: () => 0,
   resize: vi.fn(),
   on: vi.fn(),
   off: vi.fn(),
@@ -124,6 +129,8 @@ describe("ChartPill", () => {
       getDataURL,
       setOption,
       dispose: vi.fn(),
+      getWidth: () => 0,
+      getHeight: () => 0,
       resize: vi.fn(),
     } as unknown as ChartPillActions["chart"]
     render(

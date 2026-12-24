@@ -158,6 +158,8 @@ class DocumentRefPart(BaseModel):
     document_id: UUID
     kind: DocumentKind
     name: str
+    # The version the write saved; the client matches it to the document's own.
+    version: int
 
 
 class ChartRefPart(BaseModel):

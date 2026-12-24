@@ -10,7 +10,7 @@ import { useIsDark } from "@/lib/theme"
 import { useScratch, useTabField } from "@/workspace"
 import { formatClock, parseClock, type ClockValue } from "./clock/clock"
 import type { LayerInstance, LayerState } from "./layers/contract"
-import { READY_REFETCH_MS } from "./layers/chart-query"
+import { READY_REFETCH_INTERVAL } from "./layers/chart-query"
 import { LAYER_TYPES } from "./layers/registry"
 import { layerRows, specInstances } from "./model"
 import type { MapSelection } from "./selection/selection"
@@ -59,7 +59,7 @@ export function useMapLayers(
   const hasNetwork = byVersion.length > 0
   const { data: listing, isPending: listingPending } = useProjectNetworks(
     hasNetwork ? projectId : undefined,
-    { throwOnError: false, refetchInterval: hasNetwork ? READY_REFETCH_MS : undefined },
+    { throwOnError: false, refetchInterval: hasNetwork ? READY_REFETCH_INTERVAL : undefined },
   )
   const versions = useMemo(() => {
     const out: Record<string, string | null> = {}

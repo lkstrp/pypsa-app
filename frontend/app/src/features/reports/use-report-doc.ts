@@ -25,6 +25,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router"
 import type { Editor } from "@tiptap/core"
+import type { Node as PMNode } from "@tiptap/pm/model"
 import type { ReportDocument } from "@/lib/api/types"
 import {
   DocumentConflictError,
@@ -42,6 +43,9 @@ import { useAtItems } from "./at-items"
 import { clearStash, peekStash, stashDraft } from "./drafts"
 import { adoptChartLines } from "./doc/chart-node"
 import { editorMarkdown, newReportEditor } from "./doc/editor"
+import { endReplay, replayPlan, startReplay } from "./doc/agent-caret"
+import { useReducedMotion } from "@/lib/hooks/use-reduced-motion"
+import { clearAgentEdit, onAgentEdit, takeAgentEdit } from "@/lib/report-edits"
 
 const SAVE_DEBOUNCE_MS = 800
 const PLACEHOLDER = "Write, press / for blocks, or ask the assistant"
@@ -225,7 +229,9 @@ export function useReportDoc(
             stashDraft(meta.id, { markdown: currentMarkdown })
           }
           apply(server)
+          clearAgentEdit(server.id)
           if (liveEditor && !liveEditor.isDestroyed) {
+            endReplay(liveEditor)
             liveEditor.commands.setContent(server.body.markdown, {
               contentType: "markdown",
               emitUpdate: false,
@@ -339,6 +345,32 @@ export function useReportDoc(
   // lives in the next effect instead, which depends on nothing and so only
   // ever runs once, on the real unmount.
   const seeded = useRef<string | null>(null)
+  const reducedMotion = useReducedMotion()
+  const reducedMotionRef = useRef(reducedMotion)
+  // The last adoption that found no mark, played if its mark still comes.
+  const unmarked = useRef<{ version: number; before: PMNode; after: PMNode } | null>(null)
+  // Drops a mark made while the report was closed or hidden, declared before the adoption effect.
+  useEffect(() => {
+    unmarked.current = null
+    if (reportId) clearAgentEdit(reportId)
+  }, [reportId])
+  const playEdit = useCallback((editor: Editor, before: PMNode) => {
+    if (document.visibilityState !== "visible" || reducedMotionRef.current) return
+    const plan = replayPlan(before, editor.state.doc)
+    if (plan) startReplay(editor, plan)
+  }, [])
+  useEffect(
+    () =>
+      onAgentEdit((marked) => {
+        const adopted = unmarked.current
+        const live = editorRef.current
+        if (marked !== reportId || !adopted || !live || live.isDestroyed) return
+        if (!takeAgentEdit(marked, adopted.version)) return
+        unmarked.current = null
+        if (live.state.doc.eq(adopted.after)) playEdit(live, adopted.before)
+      }),
+    [reportId, playEdit],
+  )
   // The exact `fetched` reference the seed effect (or a prior idle adoption)
   // has already consumed, so the idle-adoption effect below only ever acts
   // on a genuine *later* refetch, never on the object the seed pass itself
@@ -427,13 +459,30 @@ export function useReportDoc(
     handledFetch.current = fetched
     const liveEditor = editorRef.current
     if (liveEditor && !liveEditor.isDestroyed) {
+      endReplay(liveEditor)
+      const before = liveEditor.state.doc
       liveEditor.commands.setContent(fetched.body.markdown, {
         contentType: "markdown",
         emitUpdate: false,
       })
       savedMarkdown.current = [editorMarkdown(liveEditor)]
+      // Taken on every arrival so a hidden or reduced-motion edit never plays later.
+      if (takeAgentEdit(fetched.id, fetched.version.number)) {
+        unmarked.current = null
+        playEdit(liveEditor, before)
+      } else {
+        const after = liveEditor.state.doc
+        unmarked.current = { version: fetched.version.number, before, after }
+      }
     }
-  }, [fetched, save.isPending, saveError, apply])
+  }, [fetched, save.isPending, saveError, apply, playEdit])
+
+  // Read through a ref by the adoption effect, so this effect ends a replay when the preference turns on.
+  useEffect(() => {
+    reducedMotionRef.current = reducedMotion
+    const live = editorRef.current
+    if (reducedMotion && live && !live.isDestroyed) endReplay(live)
+  }, [reducedMotion])
 
   // The role can only be read once the report has loaded, keep the live
   // editor in step if a stale role were ever replaced by a fresher fetch.

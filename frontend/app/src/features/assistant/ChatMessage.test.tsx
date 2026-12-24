@@ -28,6 +28,8 @@ vi.mock("echarts", () => ({
   init: vi.fn(() => ({
     setOption: vi.fn(),
     dispose: vi.fn(),
+    getWidth: () => 0,
+    getHeight: () => 0,
     resize: vi.fn(),
     dispatchAction: vi.fn(),
     on: vi.fn(),
@@ -323,7 +325,13 @@ describe("inline reference chips in text", () => {
     http.route(`/api/v1/projects/p1/documents/${REPORT_ID}`, REPORT)
     renderTurn(
       assistantTurn([
-        { type: "document-ref", document_id: REPORT_ID, kind: "report", name: "Overview" },
+        {
+          type: "document-ref",
+          document_id: REPORT_ID,
+          kind: "report",
+          name: "Overview",
+          version: 1,
+        },
       ]),
     )
 

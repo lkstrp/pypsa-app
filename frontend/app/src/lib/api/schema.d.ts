@@ -4161,6 +4161,8 @@ export interface components {
              * @enum {string}
              */
             type: "document-ref";
+            /** Version */
+            version: number;
         };
         DocumentResponse: components["schemas"]["ReportDocumentResponse"] | components["schemas"]["MapDocumentResponse"] | components["schemas"]["ChartDocumentResponse"];
         /**

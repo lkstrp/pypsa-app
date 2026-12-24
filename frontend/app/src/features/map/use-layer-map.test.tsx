@@ -3,6 +3,7 @@ import { useMemo, useState } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, renderHook } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
+import type { SceneGroup } from "@/components/map"
 import type { MapGeoResponse, MapSnapshotsResponse, MapSourcesResponse } from "@/lib/api/types"
 import type { ClockValue } from "./clock/clock"
 import type { LayerInstance, LayerState } from "./layers/contract"
@@ -91,10 +92,10 @@ const dataOf = (names: string[], snapshots: MapSnapshotsResponse): NetworkData =
   query: { projectId: "p", path: "n.nc", version: null, carrier: "AC" },
 })
 
-const inst = (id: string, visible = true): LayerInstance<NetworkParams> => ({
+const inst = (id: string, visible = true, path = `${id}.nc`): LayerInstance<NetworkParams> => ({
   id,
   type: "network",
-  source: { kind: "network", path: `${id}.nc` },
+  source: { kind: "network", path },
   params: networkParams.parse({ size: "s:cap" }),
   visible,
 })
@@ -110,34 +111,47 @@ const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
 )
 
+interface HookProps {
+  visible: Record<string, boolean>
+  states?: Record<string, LayerState<unknown>>
+  paths?: Record<string, string>
+  projectId?: string
+  opacity?: number
+  isDark?: boolean
+}
+
 function mount(props: {
   reg?: typeof registry
   visible?: Record<string, boolean>
   clock?: ClockValue
   sel?: MapSelection
+  states?: Record<string, LayerState<unknown>>
 }) {
   return renderHook(
-    (p: { visible: Record<string, boolean> }) => {
+    (p: HookProps) => {
       const [clock, setClock] = useState<ClockValue>(props.clock ?? { step: "all", at: null })
       const [selection, setSelection] = useState<MapSelection>(
         props.sel ?? { active: null, keys: [] },
       )
       const instances = useMemo(
-        () => [inst("A", p.visible.A ?? true), inst("B", p.visible.B ?? true)],
-        [p.visible],
+        () => [
+          { ...inst("A", p.visible.A ?? true, p.paths?.A), opacity: p.opacity },
+          inst("B", p.visible.B ?? true, p.paths?.B),
+        ],
+        [p.visible, p.paths, p.opacity],
       )
       return useLayerMap({
         registry: props.reg ?? registry,
         instances,
-        ctx: { projectId: "p", version: undefined },
+        ctx: { projectId: p.projectId ?? "p", version: undefined },
         clock: { value: clock, onValue: setClock },
         selection: { value: selection, onValue: setSelection },
-        isDark: false,
+        isDark: p.isDark ?? false,
         titles: { A: "Alpha", B: "Beta" },
-        preloaded,
+        preloaded: p.states ?? preloaded,
       })
     },
-    { wrapper, initialProps: { visible: props.visible ?? {} } },
+    { wrapper, initialProps: { visible: props.visible ?? {}, states: props.states } as HookProps },
   )
 }
 
@@ -220,5 +234,105 @@ describe("useLayerMap", () => {
     expect(result.current.layers).toBe(first.layers)
     expect(result.current.groups).toBe(first.groups)
     expect(result.current.clock.times).toBe(first.clock.times)
+  })
+
+  describe("while a layer's data is on its way", () => {
+    const visible = {}
+    const next = (): LayerState<unknown> => ({
+      kind: "ready",
+      hash: "h2",
+      data: dataOf(["A1", "A2", "A3"], hourly(1, 3)),
+    })
+    const groupA = (r: { current: { groups: SceneGroup[] } }) =>
+      r.current.groups.find((g) => g.id === "A")
+
+    it("keeps the drawn group while the layer is pending, and lets the legend follow", () => {
+      const { result, rerender } = mount({ visible })
+      const drawn = groupA(result)
+      rerender({ visible, states: { ...preloaded, A: { kind: "pending" } } })
+      expect(groupA(result)).toBe(drawn)
+      expect(result.current.layers.find((l) => l.instance.id === "A")?.built).toBeNull()
+    })
+
+    it("keeps the drawn group while frames load, then draws the new data as a content change", () => {
+      const { result, rerender } = mount({ visible })
+      const drawn = groupA(result)!
+      expect(drawn.content).toBeDefined()
+      const loading = { ...(next() as object), loading: true } as LayerState<unknown>
+      rerender({ visible, states: { ...preloaded, A: loading } })
+      expect(groupA(result)).toBe(drawn)
+      rerender({ visible, states: { ...preloaded, A: next() } })
+      const landed = groupA(result)!
+      expect(landed).not.toBe(drawn)
+      expect(landed.content).toBeDefined()
+      expect(landed.content).not.toBe(drawn.content)
+    })
+
+    it.each([
+      ["pending", { kind: "pending" } as LayerState<unknown>],
+      ["loading", { ...(next() as object), loading: true } as LayerState<unknown>],
+    ])("shows selection, opacity and theme changes on the held data while %s", (_name, state) => {
+      const { result, rerender } = mount({ visible })
+      const drawn = groupA(result)!
+      const states = { ...preloaded, A: state }
+      rerender({ visible, states })
+
+      rerender({ visible, states, opacity: 0.3 })
+      const faded = groupA(result)!
+      expect(faded.scene.points[0]!.alpha).not.toBe(drawn.scene.points[0]!.alpha)
+      // The two buses of the held network, not the three on their way, and nothing to fade.
+      expect(faded.scene.points.map((p) => p.id)).toEqual(["A1", "A2"])
+      expect(faded.content).toBe(drawn.content)
+
+      act(() => result.current.selection.setActive("A"))
+      act(() => result.current.setKeys(["bus:A1"]))
+      const selected = groupA(result)!
+      expect(selected.scene.points.map((p) => p.ring)).toEqual([true, false])
+
+      rerender({ visible, states, opacity: 0.3, isDark: true })
+      expect(groupA(result)!.scene).not.toEqual(selected.scene)
+      expect(groupA(result)!.content).toBe(drawn.content)
+    })
+
+    it("draws a layer that never had data on its first paint, with nothing to fade from", () => {
+      const first = { ...(next() as object), loading: true } as LayerState<unknown>
+      const { result } = mount({ visible, states: { ...preloaded, A: first } })
+      expect(groupA(result)).toBeDefined()
+      expect(groupA(result)?.content).toBeUndefined()
+    })
+
+    it("drops the group at once on an error, a missing source or a hidden layer", () => {
+      const { result, rerender } = mount({ visible })
+      for (const state of [
+        { kind: "state", text: "boom" },
+        { kind: "missing", path: "A.nc" },
+      ] as LayerState<unknown>[]) {
+        rerender({ visible, states: { ...preloaded, A: state } })
+        expect(groupA(result)).toBeUndefined()
+        rerender({ visible })
+        expect(groupA(result)).toBeDefined()
+      }
+      rerender({ visible: { A: false }, states: { ...preloaded, A: { kind: "pending" } } })
+      expect(groupA(result)).toBeUndefined()
+    })
+
+    it("never shows another project's network under the same source path", () => {
+      const { result, rerender } = mount({ visible })
+      const states = { ...preloaded, A: { kind: "pending" } as LayerState<unknown> }
+      rerender({ visible, states })
+      expect(groupA(result)).toBeDefined()
+      rerender({ visible, states, projectId: "q" })
+      expect(groupA(result)).toBeUndefined()
+    })
+
+    it("never shows the old network for a different source path", () => {
+      const { result, rerender } = mount({ visible })
+      rerender({
+        visible,
+        states: { ...preloaded, A: { kind: "pending" } },
+        paths: { A: "other.nc" },
+      })
+      expect(groupA(result)).toBeUndefined()
+    })
   })
 })

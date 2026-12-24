@@ -117,7 +117,11 @@ def _chart(title: str = "Capacity", document: str = CHART_ID, v: int = 1) -> Cha
 
 def _ref(name: str = "Report") -> DocumentRefPart:
     return DocumentRefPart(
-        type="document-ref", document_id=REPORT_ID, kind="report", name=name
+        type="document-ref",
+        document_id=REPORT_ID,
+        kind="report",
+        name=name,
+        version=1,
     )
 
 

@@ -865,3 +865,46 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
 ::selection {
   background: color-mix(in oklab, var(--foreground) 14%, transparent);
 }
+
+/* Hides what the agent caret replay has not typed yet and draws the old text and caret. */
+.report-doc .ProseMirror .agent-caret-hidden {
+  display: none;
+}
+.report-doc .ProseMirror .agent-caret-widget {
+  pointer-events: none;
+  user-select: none;
+}
+.report-doc .ProseMirror .agent-caret-old {
+  background: color-mix(in srgb, var(--foreground) 14%, transparent);
+  color: var(--foreground);
+}
+.report-doc .ProseMirror .agent-caret {
+  display: inline-block;
+  position: relative;
+  width: 2px;
+  height: 1.15em;
+  margin: 0 -1px;
+  vertical-align: text-bottom;
+  background: var(--foreground);
+}
+.report-doc .ProseMirror .agent-caret-tag {
+  position: absolute;
+  left: -1px;
+  bottom: 100%;
+  padding: 3px 6px;
+  border-radius: 5px 5px 5px 0;
+  background: var(--foreground);
+  color: var(--background);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+@media print {
+  .report-doc .ProseMirror .agent-caret-widget {
+    display: none;
+  }
+  .report-doc .ProseMirror .agent-caret-hidden {
+    display: inline;
+  }
+}

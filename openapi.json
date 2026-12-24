@@ -4569,13 +4569,18 @@
       "const": "document-ref",
       "title": "Type",
       "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
      }
     },
     "required": [
      "type",
      "document_id",
      "kind",
-     "name"
+     "name",
+     "version"
     ],
     "title": "DocumentRefPart",
     "type": "object"
