@@ -8,6 +8,7 @@ import { isValidPassword } from "@/components/password-rule"
 import { useSubmit } from "@/components/use-submit"
 import { AuthLayout } from "./AuthLayout"
 import { ResendForm } from "./ResendForm"
+import { USERNAME_RULE, hasForbiddenUsernameChar } from "./username-rule"
 import { useRegister } from "@/lib/api/queries"
 import { useDocumentTitle } from "@/lib/document-title"
 import { useAuth } from "@/lib/stores/auth"
@@ -39,7 +40,8 @@ export default function RegisterPage() {
   // Registration can be off even when auth is on; the route stays, the form does not.
   if (!registrationEnabled) return <Navigate to="/login" replace />
 
-  const valid = username.trim() && email.trim() && isValidPassword(password)
+  const usernameInvalid = hasForbiddenUsernameChar(username)
+  const valid = username.trim() && !usernameInvalid && email.trim() && isValidPassword(password)
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -100,7 +102,9 @@ export default function RegisterPage() {
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
+              aria-invalid={usernameInvalid}
             />
+            {usernameInvalid && <FieldError>{USERNAME_RULE}</FieldError>}
           </Field>
           <Field>
             <FieldLabel htmlFor="email">Email</FieldLabel>

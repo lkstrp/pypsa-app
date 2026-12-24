@@ -113,6 +113,31 @@ describe("RegisterPage", () => {
     expect(screen.getByLabelText("Username")).toBeInTheDocument()
   })
 
+  it("names the username rule on the field when the username has a space", async () => {
+    http.route(
+      "/api/v1/auth/register",
+      {
+        detail: [
+          {
+            type: "value_error",
+            loc: ["body", "username"],
+            msg: "Value error, Username cannot contain whitespace, control characters or '@'",
+          },
+        ],
+      },
+      422,
+    )
+    await setup()
+    await userEvent.type(screen.getByLabelText("Username"), "Jane Doe")
+    await userEvent.type(screen.getByLabelText("Email"), "jane@example.org")
+    await userEvent.type(screen.getByLabelText("Password"), "hunter22")
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }))
+
+    expect(await screen.findByText(/cannot contain (spaces|whitespace)/i)).toBeInTheDocument()
+    expect(screen.getByLabelText("Username")).toHaveAttribute("aria-invalid", "true")
+    expect(screen.queryByText("That request was not accepted.")).not.toBeInTheDocument()
+  })
+
   it("swaps the form for the approval copy on 201", async () => {
     http.route("/api/v1/auth/register", { outcome: "pending" }, 201)
     await setup()
