@@ -1,4 +1,4 @@
-/** The shell frame: the top bar or mobile menu and the routed page. */
+/** The shell frame around the routed page, with the rail or the phone top bar. */
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Route, Routes } from "react-router"
@@ -81,25 +81,18 @@ describe("AppShell chat toggle", () => {
     expect(await screen.findByPlaceholderText(/search commands/i)).toBeInTheDocument()
   })
 
-  it("has no rail and no sidebar", () => {
+  it("has a rail and no sidebar", () => {
     renderShell()
-    expect(screen.queryByRole("navigation", { name: "Rail" })).not.toBeInTheDocument()
+    expect(screen.getByRole("navigation", { name: "Rail" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Toggle sidebar" })).not.toBeInTheDocument()
     expect(document.querySelector('[data-slot="sidebar"]')).toBeNull()
   })
 
-  it("shows the title bar with the project switcher on a desktop workspace, and no chat toggle", async () => {
+  it("shows the project switcher on a desktop workspace, and no chat toggle", async () => {
     useLayoutStore.setState({ activeProjectId: "p1" })
     renderShell()
     expect(await screen.findByRole("button", { name: "Switch project" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /chat/i })).not.toBeInTheDocument()
-  })
-
-  it("leaves a global page's name to its card header, not the title bar", () => {
-    renderGlobal()
-    expect(screen.getByText("Admin body")).toBeInTheDocument()
-    const bar = document.querySelector('[data-slot="title-bar"]')!
-    expect(bar).not.toHaveTextContent("Admin")
   })
 
   it("renders no dev banner", () => {

@@ -514,42 +514,15 @@ describe("Command bar", () => {
   }
   const openBar = async () => {
     const user = userEvent.setup()
-    await user.click(screen.getByRole("button", { name: /type a command or search/i }))
+    await user.keyboard("{Control>}k{/Control}")
     await screen.findByPlaceholderText(/search commands/i)
     return user
   }
 
-  it("names the bar by its text and toggles the palette on Ctrl+K", async () => {
+  it("opens the list on the shortcut", async () => {
     setupScoped()
-    const bar = screen.getByRole("button", {
-      name: "Type a command or search…",
-    })
-    expect(bar).toHaveTextContent("Type a command or search…")
-    const user = userEvent.setup()
-    await user.keyboard("{Control>}k{/Control}")
-    expect(await screen.findByPlaceholderText(/search commands/i)).toBeInTheDocument()
-    await user.keyboard("{Control>}k{/Control}")
-    await waitFor(() =>
-      expect(screen.queryByPlaceholderText(/search commands/i)).not.toBeInTheDocument(),
-    )
-  })
-
-  it("shows the field with its shortcut hint and opens the list on a click", async () => {
-    setupScoped()
-    expect(screen.getByRole("button", { name: /type a command or search/i })).toHaveTextContent(
-      /k/i,
-    )
     await openBar()
     expect(screen.getByRole("option", { name: "Settings" })).toBeInTheDocument()
-  })
-
-  it("announces the dialog it opens and whether it is open", async () => {
-    setupScoped()
-    const bar = screen.getByRole("button", { name: /type a command or search/i })
-    expect(bar).toHaveAttribute("aria-haspopup", "dialog")
-    expect(bar).toHaveAttribute("aria-expanded", "false")
-    await openBar()
-    expect(bar).toHaveAttribute("aria-expanded", "true")
   })
 
   it("lists the open surfaces first on an empty query", async () => {

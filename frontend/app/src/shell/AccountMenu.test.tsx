@@ -1,4 +1,4 @@
-/** The top bar's account menu: items, theme, Admin, balance and feedback. */
+/** The account menu, with its items, theme, Admin, balance and feedback. */
 import { cleanup, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useLocation } from "react-router"

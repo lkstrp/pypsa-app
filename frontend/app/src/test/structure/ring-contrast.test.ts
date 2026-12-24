@@ -45,7 +45,7 @@ describe("focus ring contrast", () => {
 
 describe("ground text contrast", () => {
   const cases = (Object.keys(SCHEMES) as (keyof typeof SCHEMES)[]).flatMap((scheme) =>
-    ["ground-foreground", "ground-muted", "foreground", "muted-foreground"].map((fg) => ({
+    ["foreground", "muted-foreground"].map((fg) => ({
       scheme,
       fg,
     })),

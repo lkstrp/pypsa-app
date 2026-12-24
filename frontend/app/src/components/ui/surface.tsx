@@ -26,6 +26,7 @@ const surfaceVariants = cva("", {
       "float-pill": `rounded-full p-1 ${FLOAT}`,
       actions: "flex items-center rounded-lg bg-card p-0.5 shadow-pane",
       hit: "rounded-md hover:bg-muted",
+      mark: "rounded-lg bg-muted",
     },
   },
 })

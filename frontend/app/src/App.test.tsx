@@ -8,7 +8,7 @@ import type { QueryClient } from "@tanstack/react-query"
 import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useLocation, useNavigationType } from "react-router"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { useLastSettingsSection } from "@/features/settings"
 import { projectsQuery } from "@/lib/api/queries"
 import { useDialogStore } from "@/lib/stores/dialogs"
@@ -186,7 +186,7 @@ describe("AppRoutes", () => {
     expect(location()).toBe("/networks/n1")
   })
 
-  it("mounts the workspace under a project, Home on the empty stage beside the column", async () => {
+  it("mounts the workspace under a project, the chat alone", async () => {
     setup("/projects/p1")
     expect(await screen.findByText(/ask your admin to enable a model/i)).toBeInTheDocument()
     expect(location()).toBe("/projects/p1")
@@ -318,9 +318,9 @@ describe("AppRoutes global pages", () => {
     expect(location()).toBe("/projects")
   })
 
-  it("shows the command bar in the title bar of /projects", async () => {
+  it("offers search on the rail of /projects", async () => {
     setup("/projects")
-    expect(await screen.findByText("Type a command or search…")).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "Search and commands" })).toBeInTheDocument()
   })
 
   it("renders the 404 with the path and a way back", async () => {
@@ -354,11 +354,11 @@ const projectRow = (id: string, name: string) => ({
   updated_at: "2026-01-01T00:00:00Z",
 })
 
-/** The top bar's account menu, mounted only once auth resolves past the loading spinner. */
+/** The rail's account menu, mounted only once auth resolves past the loading spinner. */
 const account = () => screen.findByRole("button", { name: "Account" })
 
-describe("AppRoutes top bar", () => {
-  it("shows the top bar and no rail or entity explorer on a network route", async () => {
+describe("AppRoutes rail", () => {
+  it("shows the rail and no entity explorer on a network route", async () => {
     setup("/projects/p1/networks/networks/n1.record", (h) => {
       h.route("/api/v1/projects/p1/networks/detail", {
         effective_role: "owner",
@@ -374,20 +374,18 @@ describe("AppRoutes top bar", () => {
     })
 
     await account()
-    expect(screen.queryByRole("navigation", { name: "Rail" })).not.toBeInTheDocument()
-    expect(screen.getByRole("link", { name: "PyPSA - all projects" })).toBeInTheDocument()
+    expect(screen.getByRole("navigation", { name: "Rail" })).toBeInTheDocument()
     for (const heading of ["Networks", "Reports"]) {
       expect(screen.queryByRole("button", { name: heading })).not.toBeInTheDocument()
     }
   })
 
-  it("hides the project controls and the page title in the top bar off a project route", async () => {
+  it("hides the project controls off a project route", async () => {
     setup("/projects", (h) => {
       h.route("/api/v1/version/", { ...VERSION, runs_enabled: true })
     })
 
     await account()
-    expect(document.querySelector('[data-slot="title-bar"]')).not.toHaveTextContent("All projects")
     for (const name of ["Switch project", "Undo", "Redo"]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument()
     }
@@ -450,18 +448,30 @@ describe("AppRoutes bare project route", () => {
   beforeEach(resetStores)
   afterEach(resetStores)
 
-  it("shows Home on the stage beside the column for a populated project with no open tab", async () => {
+  const populated = () =>
     setup("/projects/p1", (h) => {
       h.route("/api/v1/projects/p1", POPULATED_PROJECT)
       h.route("/api/v1/projects/p1/contents", POPULATED_CONTENTS)
     })
 
+  it("shows only the chat for a populated project with no open tab", async () => {
+    populated()
+
     expect(await screen.findByText(/ask your admin to enable a model/i)).toBeInTheDocument()
     const frame = within(screen.getByRole("main"))
-    expect(await frame.findByRole("group", { name: /start/i })).toBeVisible()
-    expect(frame.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
-    expect(frame.getByTestId("assistant-header")).toBeInTheDocument()
-    expect(frame.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()
+    expect(frame.getByRole("region", { name: "Chat" })).toBeVisible()
+    expect(frame.getAllByRole("region")).toHaveLength(1)
+    expect(frame.queryByRole("group", { name: /start/i })).not.toBeInTheDocument()
+  })
+
+  it("shows Home beside the chat swap below md for a populated project", async () => {
+    const width = window.innerWidth
+    window.innerWidth = 500
+    onTestFinished(() => void (window.innerWidth = width))
+    populated()
+
+    expect(await screen.findByRole("group", { name: /start/i })).toBeVisible()
+    expect(screen.getByRole("button", { name: "Show assistant" })).toBeInTheDocument()
   })
 
   it("keeps a half-typed message in the workspace composer across opening and closing Settings", async () => {
@@ -511,8 +521,7 @@ describe("AppRoutes bare project route", () => {
       h.route("/api/v1/projects/p1/contents", POPULATED_CONTENTS)
     })
 
-    // The Project overview's contents are the load signal, the stage shows only Home.
-    await screen.findAllByRole("button", { name: "Import network" })
+    expect(await screen.findByText(/ask your admin to enable a model/i)).toBeInTheDocument()
     const frame = within(screen.getByRole("main"))
     expect(frame.queryByRole("heading", { name: "Acme" })).not.toBeInTheDocument()
     expect(frame.queryByText("https://github.com/PyPSA/pypsa-eur")).not.toBeInTheDocument()

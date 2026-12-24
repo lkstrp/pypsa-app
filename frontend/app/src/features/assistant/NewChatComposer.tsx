@@ -89,14 +89,16 @@ export function NewChatComposer({
     <div
       className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col",
-        hero ? "items-center overflow-y-auto px-4 py-8" : "justify-end gap-2 px-2 pt-1.5 pb-2",
+        hero
+          ? "items-center overflow-y-auto px-4 py-8"
+          : "justify-end gap-2 px-2 pt-1.5 pb-2 md:px-3.5",
       )}
     >
-      <div className={cn("flex w-full flex-col", hero ? "my-auto max-w-190 gap-6" : "gap-2")}>
+      <div className={cn("flex w-full flex-col", hero ? "my-auto max-w-160 gap-6" : "gap-2")}>
         {hero ? (
           <h1 className="text-center text-hero font-semibold">What do you want to model?</h1>
         ) : (
-          <p className="px-1 text-sm text-ground-muted">What should we look at?</p>
+          <p className="px-1 md:pl-0 text-sm text-muted-foreground">What should we look at?</p>
         )}
         {composer}
         {hero && footer}

@@ -306,7 +306,7 @@ describe("workspace page routing", () => {
     const hash = hashOf(NET, SECOND)
     useLayoutStore.setState(useLayoutStore.getInitialState(), true)
     const router = renderAt("/projects/A")
-    await waitFor(() => expect(document.querySelector("[data-empty-stage]")).toBeInTheDocument())
+    await waitFor(() => expect(useLayoutStore.getState().activeProjectId).toBe("A"))
 
     await act(async () => {
       await router.navigate(`/projects/A${hash}`)
@@ -437,7 +437,16 @@ describe("workspace page routing", () => {
     const link = await screen.findByRole("link", { name: "Go to projects" })
     expect(link.className).toContain("underline")
     await waitFor(() => expect(useLayoutStore.getState().projects.Z).toBeUndefined())
-    expect(document.querySelector("[data-slot=title-bar]")).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument()
+    expect(screen.getByRole("navigation", { name: "Rail" })).toBeInTheDocument()
+  })
+
+  it("shows a failed project read in one page card", async () => {
+    fetchStub.route("/api/v1/projects/Z", { detail: "Database unavailable" }, 500)
+    renderAt("/projects/Z")
+
+    const retry = await screen.findByRole("button", { name: "Retry" })
+    expect(retry.closest("[data-slot=shell-card]")).toBeInTheDocument()
   })
 
   it("resets the workspace boundary when the project changes", async () => {

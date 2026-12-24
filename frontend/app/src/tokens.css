@@ -51,10 +51,6 @@
   --stage-gap: 8px;
   --chrome: oklch(0.973 0 0);
   --chrome-border: oklch(0.905 0 0);
-  /* Text on the ground. Pairs (AA, ring-contrast test): ground-foreground, ground-muted,
-     foreground and muted-foreground on ground. */
-  --ground-foreground: oklch(0.221 0.004 106.7);
-  --ground-muted: oklch(0.5 0.011 106.8);
 
   --radius: 0.625rem;
   --radius-control: 8px;
@@ -120,9 +116,6 @@
   --ground: oklch(0.182 0.002 106.6);
   --chrome: oklch(0.215 0 0);
   --chrome-border: oklch(1 0 0 / 9%);
-  /* Same pairs as in :root. */
-  --ground-foreground: oklch(0.942 0.005 106.5);
-  --ground-muted: oklch(0.66 0.01 106.7);
 
   --shadow-xs: 0 1px 2px 0 oklch(0 0 0 / 0.17);
   --shadow-sm: 0 1px 2px 0 oklch(0 0 0 / 0.35), 0 1px 3px 0 oklch(0 0 0 / 0.17);
@@ -180,8 +173,6 @@
   --color-chrome: var(--chrome);
   --color-chrome-border: var(--chrome-border);
   --color-ground: var(--ground);
-  --color-ground-foreground: var(--ground-foreground);
-  --color-ground-muted: var(--ground-muted);
   --font-sans:
     ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
     "Noto Color Emoji";

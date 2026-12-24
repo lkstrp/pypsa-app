@@ -36,7 +36,7 @@ interface MessageContentProps {
   children?: ReactNode
 }
 
-/** Turn body. The user gets a bubble, the assistant unboxed prose on the ground. */
+/** Turn body. The user gets a bubble, the assistant unboxed prose. */
 function MessageContent({ className, children }: MessageContentProps) {
   const role = useContext(RoleContext)
 

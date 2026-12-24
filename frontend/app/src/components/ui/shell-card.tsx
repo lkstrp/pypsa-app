@@ -3,18 +3,25 @@ import { ChevronRight } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
-/** A white rounded card on the ground: one header row, then the body. */
+/**
+ * A card on the ground, or with `surface="ground"` the same element painting nothing,
+ * so switching never remounts the content.
+ */
 function ShellCard({
   header,
+  surface = "card",
   children,
   className,
   ...props
-}: { header: ReactNode } & ComponentProps<"div">) {
+}: { header?: ReactNode; surface?: "card" | "ground" } & ComponentProps<"div">) {
   return (
     <div
       data-slot="shell-card"
+      data-surface={surface}
       className={cn(
-        "flex flex-col overflow-hidden rounded-(--radius-surface) bg-card text-sm text-card-foreground shadow-pane",
+        "flex flex-col overflow-hidden",
+        surface === "card" &&
+          "rounded-(--radius-surface) bg-card text-sm text-card-foreground shadow-pane",
         className,
       )}
       {...props}

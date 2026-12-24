@@ -26,6 +26,7 @@ import { RenameInput } from "@/components/rename-input"
 import { layoutCallbacks, reveal, setTurnUndoer, useChatOnly, useLayoutStore } from "@/workspace"
 import { undoTurn } from "./undo-turn"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
+import { cn } from "@/lib/utils"
 import { useDocumentTitle } from "@/lib/document-title"
 import { ChatHistoryPopover, type ChatHistorySession } from "./ChatHistoryPopover"
 import { ChatPane } from "./ChatPane"
@@ -82,7 +83,7 @@ function NewProjectColumn({ footer }: { footer?: ReactNode }) {
   // The starter lives here, so a retry after a failed session create reuses the project it made.
   const chat = useStartChat()
   return (
-    <div className="flex h-full min-h-0 flex-col text-ground-foreground">
+    <div className="flex h-full min-h-0 flex-col text-foreground">
       <NewChatComposer
         chat={chat}
         hero
@@ -147,7 +148,7 @@ function ProjectColumn({ projectId }: { projectId: string }) {
     return () => setTurnUndoer(null)
   }, [queryClient])
   return (
-    <div className="flex h-full min-h-0 flex-col text-ground-foreground">
+    <div className="flex h-full min-h-0 flex-col text-foreground">
       <QueryBoundary
         resetKey={`${projectId}:${choice}`}
         className="min-h-0 flex-1"
@@ -355,7 +356,12 @@ function ColumnBody({ projectId }: { projectId: string }) {
             </EmptyContent>
           )}
         </Empty>
-        <div className="shrink-0 px-2 pt-1.5 pb-2">
+        <div
+          className={cn(
+            "shrink-0 px-2 pt-1.5 pb-2 md:px-3.5",
+            chatOnly && "mx-auto w-full max-w-160",
+          )}
+        >
           <PromptInput
             className="w-full"
             disabled

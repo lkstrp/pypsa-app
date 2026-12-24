@@ -1,13 +1,10 @@
 /**
- * The title bar's right-hand cluster in both states: undo and redo hidden on a
- * fresh stage and shown once it has history, on desktop and phone widths.
- * Also the regression test for lkslab/pypsa-app#305: a long project name must
- * truncate inside the switcher instead of pushing it into the controls beside it.
+ * The phone's title bar, its undo pair, and a long project name truncating inside the switcher
+ * (lkslab/pypsa-app#305).
  */
 import { randomUUID } from "node:crypto"
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test"
 
-const DESKTOP = { width: 1280, height: 800 }
 const PHONE = { width: 390, height: 844 }
 
 async function createProject(request: APIRequestContext, name: string): Promise<string> {
@@ -33,37 +30,6 @@ async function openProject(page: Page) {
   await page.getByPlaceholder("Search commands").fill("Open Project")
   await page.getByRole("option", { name: "Open Project" }).click()
 }
-
-test.describe("desktop", () => {
-  test.use({ viewport: DESKTOP })
-
-  test("undo and redo appear once the stage has history", async ({ page, request }) => {
-    const projectId = await createProject(request, `Title bar undo ${randomUUID().slice(0, 8)}`)
-    await page.goto(`/projects/${projectId}`)
-    // An empty project has nothing to stage, so the chat fills the page.
-    await expect(page.getByPlaceholder("Describe a question or a scenario…")).toBeVisible()
-    await expect(page.locator("[data-empty-stage]")).toHaveCount(0)
-
-    // Fresh stage: no pair, and the account menu sits flush in the right padding.
-    await expect(account(page)).toBeVisible()
-    await expect(undo(page)).toHaveCount(0)
-    await expect(redo(page)).toHaveCount(0)
-    const bar = await box(page.locator('[data-slot="title-bar"]'))
-    const accountBox = await box(account(page))
-    expect(bar.right - accountBox.right).toBeLessThanOrEqual(12 + 1)
-    const centreBefore = (await box(commandBar(page))).centre
-
-    await openProject(page)
-    await expect(page.locator('[data-pill^="library:"]')).toBeVisible()
-    await expect(undo(page)).toBeEnabled()
-    await expect(redo(page)).toBeVisible()
-    await expect(redo(page)).toBeDisabled()
-
-    // The command field stays on its axis while the cluster grows.
-    const centreAfter = (await box(commandBar(page))).centre
-    expect(Math.abs(centreAfter - centreBefore)).toBeLessThanOrEqual(1)
-  })
-})
 
 test.describe("phone", () => {
   test.use({ viewport: PHONE })

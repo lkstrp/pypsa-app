@@ -68,6 +68,22 @@ describe("ProjectSwitcher", () => {
     expect(await screen.findByRole("button", { name: "Switch project" })).toBeInTheDocument()
   })
 
+  it.each([
+    ["an emoji", "\u{1F30D}"],
+    ["a flag", "\u{1F1E9}\u{1F1EA}"],
+    ["a joined emoji", "\u{1F469}\u200D\u{1F52C}"],
+  ])("keeps %s whole in the rail mark", async (_, mark) => {
+    fetchStub.route("/api/v1/projects/A", { ...PROJECT, id: "A", name: `${mark} Atlas` })
+    fetchStub.route(PROJECTS, projectList(["A", `${mark} Atlas`]))
+    renderApp(<ProjectSwitcher projectId="A" placement="rail" />, {
+      route: "/projects/A",
+      stub: fetchStub,
+    })
+
+    const trigger = await screen.findByRole("button", { name: "Switch project" })
+    await waitFor(() => expect(trigger.textContent).toBe(mark))
+  })
+
   it("reads the project's name on the trigger", async () => {
     renderSwitcher()
 

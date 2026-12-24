@@ -41,7 +41,7 @@ function RailStep({
         // Even padding, so the dot at half height sits level with the text.
         "relative flex items-center gap-1.5 py-px text-xs not-first:mt-2",
         // Hides the rail above a first dot and below a last one, so the line ends on the dots.
-        "before:absolute before:-left-[17px] before:w-px before:bg-ground",
+        "before:absolute before:-left-[17px] before:w-px before:bg-ground in-data-[surface=card]:before:bg-card",
         "first:before:top-0 first:before:bottom-1/2 last:before:top-1/2 last:before:bottom-0",
         "only:before:top-0",
         state === "started" ? "font-semibold" : "font-medium text-muted-foreground",
@@ -52,10 +52,10 @@ function RailStep({
       <span
         aria-hidden
         className={cn(
-          "absolute top-1/2 rounded-full ring-3 ring-ground",
+          "absolute top-1/2 rounded-full ring-3 ring-ground in-data-[surface=card]:ring-card",
           state === "started"
             ? "-left-[20.5px] size-2 -translate-y-1/2 bg-foreground"
-            : "-left-5 size-[7px] -translate-y-1/2 border-[1.5px] border-muted-foreground bg-ground",
+            : "-left-5 size-[7px] -translate-y-1/2 border-[1.5px] border-muted-foreground bg-ground in-data-[surface=card]:bg-card",
         )}
       />
       <span className="min-w-0 truncate">{children}</span>

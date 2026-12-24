@@ -89,6 +89,7 @@ function GroupRow({ groups, projectId }: { groups: GroupModel[]; projectId: stri
       key={ids.join(",")}
       groupRef={groupRef}
       orientation="horizontal"
+      className="overflow-card!"
       defaultLayout={Object.fromEntries(ids.map((id, i) => [id, sizes[i]]))}
       onLayoutChanged={(layout, meta) => {
         // Fires at drag end, never during a drag. Echoes of what the store just set are not user changes.
@@ -106,8 +107,13 @@ function GroupRow({ groups, projectId }: { groups: GroupModel[]; projectId: stri
               />,
             ]
           : []),
-        <ResizablePanel key={group.id} id={group.id} minSize={`${MIN_GROUP_PX}px`}>
-          <Group group={group} projectId={projectId} />
+        <ResizablePanel
+          key={group.id}
+          id={group.id}
+          minSize={`${MIN_GROUP_PX}px`}
+          className="overflow-card!"
+        >
+          <Group group={group} index={i + 1} last={i === groups.length - 1} projectId={projectId} />
         </ResizablePanel>,
       ])}
     </ResizablePanelGroup>
@@ -194,7 +200,13 @@ export function Stage({
       ) : (
         <>
           {groups.length === 1 ? (
-            <Group group={groups[0]} projectId={projectId} />
+            <Group
+              group={groups[0]}
+              // Below md only the target group shows, under its own number.
+              index={layout!.groups.indexOf(groups[0]) + 1}
+              last={groups[0] === layout!.groups.at(-1)}
+              projectId={projectId}
+            />
           ) : (
             <GroupRow groups={groups} projectId={projectId} />
           )}

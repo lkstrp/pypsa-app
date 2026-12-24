@@ -7,10 +7,12 @@ import {
   ResizablePanelGroup,
   type Layout,
 } from "@/components/ui/resizable"
+import { ShellCard } from "@/components/ui/shell-card"
 import { Spinner } from "@/components/ui/spinner"
 import { Surface } from "@/components/ui/surface"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { useShortcut } from "@/lib/shortcuts/dispatch"
+import { cn } from "@/lib/utils"
 import { useLayoutStore } from "./layout/store"
 import { TabWatchers } from "./TabWatchers"
 import { useGroupCap } from "./use-group-cap"
@@ -49,6 +51,10 @@ export function WorkspaceFrame({
     if (frame.chatHidden && !chatOnly && !isMobile) return HIDDEN_SPLIT
     return frame.sizes[SURFACE] as Layout | undefined
   })
+
+  // The live width, which a drag changes before the release records it in chatHidden.
+  const [zeroWidth, setZeroWidth] = useState(collapsed)
+  const paintsNothing = zeroWidth && !chatOnly && !isMobile
 
   // One tree for every layout so a layout change never remounts the column or the stage.
   // A hidden pane is an Activity, which closes its effects (the live stream) but keeps state and DOM.
@@ -96,24 +102,32 @@ export function WorkspaceFrame({
       <ResizablePanelGroup
         groupRef={groupRef}
         orientation="horizontal"
-        className="min-h-0 flex-1 px-(--stage-gap) pb-(--stage-gap)"
+        // With the chat hidden, the handle lies in the gap beside the rail instead of adding its own.
+        // Not on a drag shut before its release: a wider group would move the snap point under the pointer.
+        // The `!` beats the library's inline `width: 100%`.
+        className={cn(
+          "min-h-0 flex-1 overflow-card!",
+          collapsed && zeroWidth && "-ml-(--stage-gap) w-auto!",
+        )}
         defaultLayout={layout}
         onLayoutChange={(l) => {
+          if ("assistant" in l) setZeroWidth(l.assistant === 0)
           if (syncPending.current && "assistant" in l) syncCollapse.current()
-          if (applySplit.current && "editor-area" in l && "assistant" in l) {
-            applySplit.current = false
-            // Chat-only cannot show or clear chatHidden, so leaving it always shows the column.
-            const store = useLayoutStore.getState()
-            if (syncStore.current) store.setChatHidden(false)
-            groupRef.current?.setLayout(
-              (store.frame.sizes[SURFACE] as Layout | undefined) ?? DEFAULT_SPLIT,
-            )
-          }
         }}
         onLayoutChanged={(l) => {
           // A lone panel's 100% layout must not overwrite the saved split.
           if (!("editor-area" in l && "assistant" in l)) return
           const store = useLayoutStore.getState()
+          // Applied only once the group reports, or its restored two-panel layout overrides the split.
+          if (applySplit.current) {
+            applySplit.current = false
+            // Chat-only cannot show or clear chatHidden, so leaving it always shows the column.
+            if (syncStore.current) store.setChatHidden(false)
+            groupRef.current?.setLayout(
+              (store.frame.sizes[SURFACE] as Layout | undefined) ?? DEFAULT_SPLIT,
+            )
+            return
+          }
           // Below md the column is never a collapsed panel, so the preference stays as it is.
           if (l.assistant === 0) {
             if (syncStore.current) store.setChatHidden(true)
@@ -126,7 +140,8 @@ export function WorkspaceFrame({
         {assistant && (
           <Activity key="assistant" mode={chatMounted ? "visible" : "hidden"}>
             {/* The column brings its own scroller, so the panel's wrapper must not scroll.
-                The `!` beats the library's inline `overflow: auto` on that wrapper. */}
+                The `!` beats the library's inline `overflow: auto` on that wrapper.
+                At 0px the clip has no margin, or the card's edge would still show. */}
             {/* A collapsed panel is only 0px wide, so `inert` takes it out of the tab order. */}
             <ResizablePanel
               id="assistant"
@@ -137,9 +152,16 @@ export function WorkspaceFrame({
               defaultSize={chatOnly ? "100%" : "28%"}
               minSize={chatOnly ? "0%" : "300px"}
               maxSize={chatOnly ? "100%" : "45%"}
-              className="overflow-hidden!"
+              className={paintsNothing || isMobile ? "overflow-hidden!" : "overflow-card!"}
             >
-              <Suspense fallback={<Spinner />}>{assistant}</Suspense>
+              <ShellCard
+                role="region"
+                aria-label="Chat"
+                surface={isMobile ? "ground" : "card"}
+                className="h-full min-h-0"
+              >
+                <Suspense fallback={<Spinner />}>{assistant}</Suspense>
+              </ShellCard>
             </ResizablePanel>
           </Activity>
         )}
@@ -161,7 +183,7 @@ export function WorkspaceFrame({
         )}
         {!chatOnly && (
           <Activity key="editor" mode={editorVisible ? "visible" : "hidden"}>
-            <ResizablePanel id="editor-area" minSize="30%">
+            <ResizablePanel id="editor-area" minSize="30%" className="overflow-card!">
               {children}
             </ResizablePanel>
           </Activity>

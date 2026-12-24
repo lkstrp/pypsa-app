@@ -27,6 +27,7 @@ import { closeOtherSurfaces, closeSurface } from "./close"
 import { fitCount, slotCount, visibleIndexes } from "./fit"
 import { GroupBody } from "./GroupBody"
 import { Pill } from "./Pill"
+import { UndoRedo } from "./UndoRedo"
 import { MORE_VALUE, TabListPill } from "./TabList"
 import { isDragSource } from "./use-stage-drop"
 import { resolveDrop, type DropTarget } from "./resolve-drop"
@@ -37,7 +38,19 @@ import { useStripMetrics } from "./use-strip-metrics"
 /**
  * One group: the pill strip, its buttons and the active surface. A press inside makes it the default target group.
  */
-export function Group({ group, projectId }: { group: GroupModel; projectId: string }) {
+export function Group({
+  group,
+  index,
+  last,
+  projectId,
+}: {
+  group: GroupModel
+  /** 1-based, left to right. */
+  index: number
+  /** The rightmost group, which carries undo and redo on desktop. */
+  last: boolean
+  projectId: string
+}) {
   const inspectorKey = useShortcutLabel("inspector.toggle")
   const stripRef = useRef<HTMLDivElement>(null)
   const areaRef = useRef<HTMLDivElement>(null)
@@ -91,6 +104,8 @@ export function Group({ group, projectId }: { group: GroupModel; projectId: stri
 
   return (
     <ShellCard
+      role="region"
+      aria-label={`Tab group ${index}`}
       data-group-id={group.id}
       data-target={lit ? "" : undefined}
       className={cn("h-full", lit && "ring-2 ring-inset ring-ring")}
@@ -104,6 +119,7 @@ export function Group({ group, projectId }: { group: GroupModel; projectId: stri
           data-tabstrip={group.id}
           actions={
             <>
+              {last && !mobile && <UndoRedo size="icon-xs" variant="muted" />}
               <DropdownMenu>
                 <Tooltip>
                   <TooltipTrigger

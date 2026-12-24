@@ -1,9 +1,11 @@
 import { act, waitFor } from "@testing-library/react"
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
+  EMPTY_CONTENTS,
   PROJECT,
   renderAppHook,
   routeProject,
+  RUN,
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
@@ -20,10 +22,47 @@ beforeEach(() => {
   useLayoutStore.getState().setActiveProject("A")
 })
 
+const width = window.innerWidth
+afterEach(() => {
+  window.innerWidth = width
+})
+
+const NET = { kind: "network", path: "n1", projectId: "A" } as const
+
 describe("useChatOnlyState", () => {
   it("is chat-only without a project", () => {
     const { result } = renderAppHook(() => useChatOnlyState(undefined), { stub })
     expect(result.current).toBe("chat-only")
+  })
+})
+
+describe("useChatOnlyState on desktop", () => {
+  it("is pending until the project is the active one, so a reload never passes through chat-only", () => {
+    useLayoutStore.getState().setActiveProject(null)
+    const { result } = renderAppHook(() => useChatOnlyState("A"), { stub })
+    expect(result.current).toBe("pending")
+  })
+
+  it("follows the open tabs alone, whatever the project holds", () => {
+    routeProject(
+      stub,
+      { ...PROJECT, id: "A", effective_role: "owner" },
+      { contents: { ...EMPTY_CONTENTS, runs: [RUN] } },
+    )
+    const { result } = renderAppHook(() => useChatOnlyState("A"), { stub })
+    expect(result.current).toBe("chat-only")
+
+    act(() => useLayoutStore.getState().open(NET))
+    expect(result.current).toBe("split")
+
+    act(() => useLayoutStore.getState().close({ kind: "network", id: "n1" }))
+    expect(result.current).toBe("chat-only")
+  })
+})
+
+describe("useChatOnlyState below md", () => {
+  beforeEach(() => {
+    window.innerWidth = 500
   })
 
   it("stays split after the last tab closes", async () => {

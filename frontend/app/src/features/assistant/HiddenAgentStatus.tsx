@@ -18,7 +18,7 @@ export function HiddenAgentStatus({
     <Surface
       variant="pill"
       role="status"
-      className="fixed bottom-6 left-6 z-pinned flex items-center gap-2 py-1.5 pr-2 pl-3 text-sm"
+      className="fixed bottom-6 left-20 z-pinned flex items-center gap-2 py-1.5 pr-2 pl-3 text-sm"
     >
       <Spinner delay={0} className="h-auto [&_svg]:size-3.5" />
       <span>Agent is {status.phrase}</span>

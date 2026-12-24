@@ -6,6 +6,7 @@
  */
 import { expect, test } from "@playwright/test"
 import { E2E_USER, ensureUser } from "../helpers/api"
+import { rail } from "../helpers/shell"
 
 test.use({ storageState: { cookies: [], origins: [] } })
 
@@ -31,6 +32,6 @@ test("logging in from the landing page lands on the projects list or the new-pro
   if (page.url().endsWith("/projects/new")) {
     await expect(page.getByRole("heading", { name: "What do you want to model?" })).toBeVisible()
   } else {
-    await expect(page.getByRole("link", { name: "PyPSA - all projects" })).toBeVisible()
+    await expect(rail(page)).toBeVisible()
   }
 })

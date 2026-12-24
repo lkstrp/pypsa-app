@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 
 import { createDocument, fillFixtureWorkflow, importFixtureNetwork } from "../helpers/api"
+import { expectChatOnly, openPalette } from "../helpers/shell"
 
 // Three groups need a viewport of 1440 px or more, the default 1280 caps the stage at two.
 test.use({ viewport: { width: 1600, height: 900 } })
@@ -56,8 +57,8 @@ test("groups: edge drop, resize, share, undo and an old link", async ({
     (response) => response.url().includes("maplibre-gl-worker") && response.ok(),
   )
 
-  await expect(page.locator("[data-empty-stage]")).toBeVisible()
-  await page.getByRole("button", { name: "Type a command or search…" }).click()
+  await expectChatOnly(page)
+  await openPalette(page)
   await page.getByPlaceholder("Search commands").fill("Open Project")
   await page.getByRole("option", { name: "Open Project" }).click()
   const library = page.locator('[data-pill^="library:"]')
@@ -88,7 +89,7 @@ test("groups: edge drop, resize, share, undo and an old link", async ({
   await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
   expect((await workerScript).headers()["content-type"]).toContain("text/javascript")
 
-  await page.getByRole("button", { name: "Type a command or search…" }).click()
+  await openPalette(page)
   await page.getByPlaceholder("Search commands").fill("config.yaml")
   await expect(page.getByRole("option", { name: /config\.yaml/ })).toBeVisible()
   await page.keyboard.press("ControlOrMeta+Enter")
