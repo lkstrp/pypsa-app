@@ -27,14 +27,15 @@ function Unreachable() {
 /** Auth gate around the shell. Pages render into the shell's outlet. */
 export function RootLayout() {
   const { mode, setupRequired } = useAuth()
-  const { pathname, search } = useLocation()
+  const { pathname, search, hash } = useLocation()
 
   if (mode === "loading") return <Spinner />
   if (mode === "error") return <Unreachable />
   // No admin exists yet, so nothing in the shell is reachable before setup.
   if (setupRequired) return <Navigate to="/setup" replace />
   if (mode === "anonymous") {
-    return <Navigate to={`/login?next=${encodeURIComponent(pathname + search)}`} replace />
+    const next = encodeURIComponent(pathname + search + hash)
+    return <Navigate to={`/login?next=${next}`} replace />
   }
 
   return <AppShell />

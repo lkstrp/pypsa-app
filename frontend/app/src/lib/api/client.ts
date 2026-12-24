@@ -11,7 +11,8 @@ function redirectOnUnauthorized(response: Response, url: string) {
     !url.includes("/auth/") &&
     !window.location.pathname.startsWith("/login")
   ) {
-    const next = encodeURIComponent(window.location.pathname + window.location.search)
+    const { pathname, search, hash } = window.location
+    const next = encodeURIComponent(pathname + search + hash)
     window.location.assign(`/login?next=${next}`)
   }
 }

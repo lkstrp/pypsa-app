@@ -29,6 +29,13 @@ describe("RootLayout", () => {
     )
   })
 
+  it("keeps the hash that names the open tabs in the path to return to", async () => {
+    renderApp(tree(), { route: "/projects/A?tab=1#v2/report.r1", auth: { me: null } })
+    expect(await screen.findByTestId("where")).toHaveTextContent(
+      "/login?next=%2Fprojects%2FA%3Ftab%3D1%23v2%2Freport.r1",
+    )
+  })
+
   it("redirects to setup when no admin exists", async () => {
     renderApp(tree(), {
       route: "/projects/A",
