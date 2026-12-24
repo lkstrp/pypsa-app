@@ -3,21 +3,26 @@
  * with `chartAttrsFromLine` and `chartLine` as its line parser and serializer.
  */
 import { Node, PasteRule } from "@tiptap/core"
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
+import type { Editor } from "@tiptap/core"
 import type { MarkdownToken, MarkdownTokenizer } from "@tiptap/core"
 import { ReactNodeViewRenderer } from "@tiptap/react"
 import { CHART_ATTRS } from "@/features/charts"
-import { LEAF_LINE, formatLeafLine, parseAttrs, parseLeafLine } from "@/lib/directive"
+import {
+  LEAF_LINE,
+  chartLineIndexes,
+  formatLeafLine,
+  parseAttrs,
+  parseLeafLine,
+} from "@/lib/directive"
 import { ChartNodeView } from "../ChartNodeView"
 import { OPAQUE_NAME } from "./opaque-block"
+import { ROW_NAME } from "./row-node"
 
 export interface ChartDirectiveOptions {
   /** The project the chart renders against; the node view reads it. */
   projectId?: string
-  /** Reads the report's current title; set only on the editable mount. */
-  getReportName?: () => string | undefined
-  /** Reads the report's slug for "Adjust in chat"; set only on the editable mount. */
-  getReportSlug?: () => string | undefined
+  /** Reads the report's id for Adjust in chat, set only on the editable mount. */
+  getReportId?: () => string | undefined
 }
 
 export const CHART_NAME = "chartDirective"
@@ -28,30 +33,6 @@ const NAMED_ATTRS: readonly string[] = CHART_ATTRS
 export function chartAttrsFromLine(text: string): Record<string, string> | null {
   const parsed = parseLeafLine(text)
   return parsed?.name === "chart" ? parsed.attrs : null
-}
-
-// The backend's `parse_leaf_lines` pattern for `::chart`, applied per line.
-const CHART_SOURCE_LINE = /^::chart(?:\{.*\})?[ \t]*\r?$/
-
-function sourceChartLines(text: string): number {
-  return text.split("\n").filter((line) => CHART_SOURCE_LINE.test(line)).length
-}
-
-/**
- * The 1-based ordinal of the chart node at `pos`, counted like the backend counts `::chart` lines:
- * a line-anchored `::chart` inside a code block or an opaque block counts too.
- */
-export function chartOrdinal(doc: ProseMirrorNode, pos: number): number {
-  let ordinal = 0
-  doc.descendants((node, at) => {
-    if (at > pos) return false
-    if (node.type.name === CHART_NAME) ordinal += 1
-    else if (node.type.name === "codeBlock") ordinal += sourceChartLines(node.textContent)
-    else if (node.type.name === OPAQUE_NAME)
-      ordinal += sourceChartLines(String(node.attrs.raw ?? ""))
-    return true
-  })
-  return ordinal
 }
 
 /** One directive line from its attrs; a bare `::chart` when there are none. */
@@ -83,6 +64,46 @@ export function chartLineAttrs(attrs: Record<string, unknown>): Record<string, s
   const params = (attrs.params ?? {}) as Record<string, string>
   for (const [key, value] of Object.entries(params)) flat[key] = value
   return flat
+}
+
+/**
+ * Takes over the chart lines a save rewrote, keeping nodes edited since `sent`.
+ * `saved` may differ from `sent` in chart lines only, as they pair up by number.
+ */
+export function adoptChartLines(editor: Editor, sent: string, saved: string): void {
+  const before = sent.split("\n")
+  const after = saved.split("\n")
+  // Sent line to the saved lines it became, in document order.
+  const became = new Map<string, string[]>()
+  for (const i of chartLineIndexes(before)) {
+    became.set(before[i], [...(became.get(before[i]) ?? []), after[i]])
+  }
+
+  const { tr } = editor.state
+  tr.doc.descendants((node, pos, parent) => {
+    if (node.type.name === OPAQUE_NAME) {
+      // Opaque chart lines stay as they are, but still take their turn.
+      const raw = String(node.attrs.raw ?? "").split("\n")
+      for (const i of chartLineIndexes(raw)) became.get(raw[i])?.shift()
+    }
+    // A chart inside a quote or a list is no `::chart` line to the backend.
+    const inPlace = parent?.type.name === "doc" || parent?.type.name === ROW_NAME
+    if (node.type.name !== CHART_NAME || !inPlace) return true
+    const line = chartLine(chartLineAttrs(node.attrs))
+    const next = became.get(line)?.shift()
+    const attrs = next === undefined || next === line ? null : chartAttrsFromLine(next)
+    if (!attrs) return false
+    for (const [key, value] of Object.entries(chartNodeAttrs(attrs))) {
+      // An attr step moves no positions, so `pos` holds for the nodes still to come.
+      if (JSON.stringify(value) !== JSON.stringify(node.attrs[key])) {
+        tr.setNodeAttribute(pos, key, value)
+      }
+    }
+    return false
+  })
+  if (tr.docChanged) {
+    editor.view.dispatch(tr.setMeta("addToHistory", false).setMeta("preventUpdate", true))
+  }
 }
 
 // A whole pasted `::chart{...}` line.

@@ -1014,6 +1014,11 @@ async def _drive_wait_network(seed: AppClient, _fake: FakeApp, tmp_path: Path) -
     return lambda c: c.wait_network(project_id, "net")
 
 
+async def _drive_chart(_seed: AppClient, fake: FakeApp, _tmp: Path) -> _Call:
+    fake.set_chart("chart:c@1", "dispatch")
+    return lambda c: c.chart(uuid4(), "chart:c@1")
+
+
 async def _drive_board(_seed: AppClient, fake: FakeApp, _tmp: Path) -> _Call:
     fake.set_board("results", "n.nc", [("e1", "dispatch", "Dispatch")])
     return lambda c: c.board(uuid4(), "network", "n.nc")
@@ -1040,6 +1045,7 @@ _DRIVERS: dict[str, _Driver] = {
     "study": _on_session(lambda c, s: c.study(s)),
     "report": _on_report(lambda c, r: c.report(uuid4(), str(r))),
     "board": _drive_board,
+    "chart": _drive_chart,
     "upload_network": _on_nothing(
         lambda c, t: c.upload_network(uuid4(), _network_file(t))
     ),

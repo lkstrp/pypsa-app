@@ -19,10 +19,27 @@ export function formatLeafLine(name: string, attrs: Record<string, string>): str
   return formatted ? `::${name}{${formatted}}` : `::${name}`
 }
 
-/** The directive with its `caption` attr set to `caption`, unchanged for null; throws when it is not a leaf directive. `title` is never written. */
-export function withCaption(directive: string, caption: string | null): string {
-  if (caption === null) return directive
-  const leaf = parseLeafLine(directive)
-  if (!leaf) throw new Error(`withCaption: not a leaf directive: ${directive}`)
-  return formatLeafLine(leaf.name, { ...leaf.attrs, caption })
+// The backend's `parse_leaf_lines` patterns, applied per line.
+const CHART_LINE = /^::chart(?:\{[^\n]*\})?[ \t]*\r?$/
+/** A backtick fence takes no backtick after it, else the line is inline code. */
+const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})([^\n]*)$/
+
+/** Which of `lines` are `::chart` lines, those in code fences aside. */
+export function chartLineIndexes(lines: string[]): number[] {
+  let open = ""
+  return lines.flatMap((line, i) => {
+    const [, marker, rest] = FENCE.exec(line) ?? []
+    if (open) {
+      if (marker?.startsWith(open) && !rest.trim()) open = ""
+      return []
+    }
+    if (marker) open = marker
+    return CHART_LINE.test(line) ? [i] : []
+  })
+}
+
+/** Whether a `::chart` line of `markdown`, code blocks aside, cites `address`. */
+export function citesAddress(markdown: string, address: string): boolean {
+  const lines = markdown.split("\n")
+  return chartLineIndexes(lines).some((i) => parseLeafLine(lines[i])?.attrs.address === address)
 }

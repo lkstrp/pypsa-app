@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.models import BoardEntry
+from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.boards import PlaceDefinition
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.charts.definition import parse_definition
@@ -282,3 +283,18 @@ def test_a_network_bound_item_is_refused_and_writes_nothing(
         boards.place_charts(db, editor, "inputs", RUN, [item, network], None)
 
     assert db.scalars(select(BoardEntry)).all() == []
+
+
+def test_a_folder_written_another_way_locates_the_same_figure(
+    db: Session, project: Project, editor: Access
+) -> None:
+    put_file(project, f"resources/{RUN}/regions.geojson")
+
+    place, figure = boards.locate(
+        db, editor, Address.parse(f"inputs:./{RUN}/#inputs/regions")
+    )
+
+    assert (str(place), figure.entry_id) == (
+        f"inputs:{RUN}#inputs/regions",
+        "regions",
+    )

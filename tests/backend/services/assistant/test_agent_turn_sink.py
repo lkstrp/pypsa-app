@@ -96,6 +96,7 @@ if TYPE_CHECKING:
 
 WINDOW = 0.01
 CHART_ID = "11111111-1111-1111-1111-111111111111"
+OTHER_ID = "22222222-2222-2222-2222-222222222222"
 REPORT_ID = uuid.UUID("22222222-2222-2222-2222-222222222222")
 
 
@@ -105,19 +106,12 @@ def _call(call_id: str = "c1", **fields: Any) -> NewPart:
     )
 
 
-def _chart(title: str = "Capacity", networks: tuple[str, ...] = ("n1",)) -> ChartPart:
-    return ChartPart.model_validate(
-        {
-            "type": "chart",
-            "project_id": CHART_ID,
-            "definition": {
-                "source": "statistics",
-                "form": "bar",
-                "query": {"metric": "optimal_capacity"},
-                "networks": list(networks),
-            },
-            "title": title,
-        }
+def _chart(title: str = "Capacity", document: str = CHART_ID, v: int = 1) -> ChartPart:
+    return ChartPart(
+        type="chart",
+        project_id=CHART_ID,
+        address=f"chart:{document}@{v}",
+        title=title,
     )
 
 
@@ -240,7 +234,7 @@ def test_place_is_the_identity_rule() -> None:
 
     assert place(parts, _chart(title="Again")) == 0
     assert place(parts, _ref("Renamed")) == 1
-    assert place(parts, _chart(networks=("n2",))) == 3
+    assert place(parts, _chart(document=OTHER_ID)) == 3
     assert place(parts, TextPart(type="text", text="y")) == 3
 
 
@@ -326,18 +320,18 @@ async def test_a_part_after_text_starts_a_new_text_part(
     await sink.aclose()
 
 
-async def test_a_second_chart_with_the_same_definition_replaces_in_place(
+async def test_a_later_version_of_a_chart_replaces_it_in_place(
     turn: _Turn, sink: TurnSink, log: MemorySessionLog, engine_db: Session
 ) -> None:
     sink.put(NewPart(_chart()))
     sink.put(_call())
-    sink.put(NewPart(_chart(title="Again")))
+    sink.put(NewPart(_chart(title="Again", v=2)))
 
     await sink.finish("complete")
 
     parts = _stored(turn.row(engine_db))
     assert [p.type for p in parts] == ["chart", "tool-call"]
-    assert parts[0].title == "Again"
+    assert (parts[0].title, parts[0].address) == ("Again", f"chart:{CHART_ID}@2")
     indexes = [f.index for f in await _wire(log, turn) if isinstance(f, PartFrame)]
     assert indexes == [0, 1, 0]
 

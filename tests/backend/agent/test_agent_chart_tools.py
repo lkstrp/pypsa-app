@@ -2,7 +2,6 @@
 prose and the reference a kind's fields come from.
 """
 
-import dataclasses
 import json
 import string
 import uuid
@@ -12,14 +11,26 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 from pydantic_ai import ModelRetry
+from sqlalchemy import select
 
 from pypsa_app.backend.agent import charts_tools, effects
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.events import ref_parts
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.models import (
+    AgentMessage,
+    Document,
+    DocumentVersion,
+    Project,
+)
+from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.agent import ChartPart
-from pypsa_app.backend.schemas.boards import PlaceDefinition, PlaceEntry
+from pypsa_app.backend.schemas.boards import (
+    PlaceAddress,
+    PlaceDefinition,
+    PlaceEntry,
+)
 from pypsa_app.backend.schemas.chart_inputs import (
     CsvColumn,
     CsvDescription,
@@ -36,12 +47,18 @@ from pypsa_app.backend.schemas.charts import (
     StatisticsChart,
     TableData,
 )
-from pypsa_app.backend.schemas.directive import chart_directive, definition_payload
+from pypsa_app.backend.schemas.directive import (
+    cite_directive,
+    definition_payload,
+)
+from pypsa_app.backend.schemas.documents import ChartBody
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
+from pypsa_app.backend.services import pointers
 from pypsa_app.backend.services.charts.definition import parse_definition, source_of
 from pypsa_app.backend.services.charts.encoding import MAX_SERIES
 from pypsa_app.backend.services.charts.limits import MAX_PANELS
 from pypsa_app.backend.services.charts.recipes import NetworkSet, recipes
+from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.file_state import FileState
 from recordstats import METRICS, StatisticsParams
@@ -51,14 +68,13 @@ from tests.support.agent import (
     run_context,
 )
 from tests.support.agent_services import stub_service
+from tests.support.documents import add_report
+from tests.support.networks import add_example_record
+from tests.support.users import editor_access
 
 RAW_GUIDE = TREE.family("charts")
 CHART_GUIDE = charts_tools.instructions(run_context(bare_deps())) or ""
 NETWORK_ID = "22222222-3333-4444-5555-666666666666"
-DIRECTIVE = (
-    f'::chart{{source="statistics" form="bar" networks=\'["{NETWORK_ID}"]\' '
-    'query=\'{"metric":"optimal_capacity"}\'}'
-)
 
 NETWORK_RECIPES = recipes("network")
 
@@ -71,6 +87,16 @@ def deps(engine_db) -> TurnDeps:
         workflow_url="http://repo",
         workdir=f"/nonexistent/projects/{deps.project_id}",
     )
+    # what a drawn chart's version names as the message that made it
+    engine_db.add(
+        AgentMessage(
+            id=deps.message_id,
+            session_id=deps.session_id,
+            role="assistant",
+            parts={},
+        )
+    )
+    engine_db.commit()
     return deps
 
 
@@ -99,7 +125,6 @@ def _rendered() -> ChartRenderResponse:
         ),
         unit="GW",
         networks=[],
-        directive=DIRECTIVE,
         title="Capacity",
         lint=ChartLint(
             x="carrier",
@@ -126,17 +151,16 @@ async def test_create_chart_renders_the_definition_and_drops_the_data(
     assert project.id == deps.project_id
     assert passed == _definition()
     assert set(result) == {
-        "chart_id",
+        "address",
         "definition",
         "directive",
         "title",
         "lint",
         "project_id",
     }
-    assert result["directive"] == DIRECTIVE
     assert result["definition"] == definition_payload(_rendered().definition)
     assert result["definition"]["query"] == {"metric": "optimal_capacity"}
-    assert result["title"] == "Capacity"
+    assert result["title"] == "Optimal capacity"
     assert result["lint"]["unit"] == "GW"
     assert result["lint"]["sample"] == {
         "columns": ["carrier", "value"],
@@ -266,62 +290,74 @@ async def test_a_disabled_user_cannot_render(
     assert not render.called
 
 
-async def test_create_chart_result_fires_a_chart_event(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+def _charts(db, deps: TurnDeps) -> list[Document]:
+    db.expire_all()
+    return list(db.scalars(select(Document).where(Document.kind == "chart")))
+
+
+async def test_create_chart_stores_one_unlisted_chart_pinned_by_its_part(
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub_service(monkeypatch, charts_tools, "render_chart_written", returns=_rendered())
+
     result = await charts_tools.create_chart(run_context(deps), _raw())
+
+    [document] = _charts(engine_db, deps)
+    assert document.project_id == deps.project_id
+    assert document.listed is False
+    [version] = engine_db.scalars(select(DocumentVersion))
+    assert (version.number, version.message_id) == (1, deps.message_id)
+    assert result["address"] == f"chart:{document.id}@1"
+    assert result["directive"] == f'::chart{{address="chart:{document.id}"}}'
 
     chart = effects.of(charts_tools.toolset.tools["create_chart"].tool_def)
     (ref,) = ref_parts(chart, result)
-    assert isinstance(ref.part, ChartPart)
-    assert "directive" not in ref.part.model_dump()
-    assert ref.part.title == result["title"]
-    assert str(ref.part.project_id) == result["project_id"]
-    assert isinstance(ref.part.definition, StatisticsChart)
-    assert ref.part.definition.source == "statistics"
-    assert "lint" not in ref.part.model_dump()
-    assert "lint" in result
-    assert ref.part.chart_id == result["chart_id"]
+    assert ref.part == ChartPart(
+        type="chart",
+        project_id=deps.project_id,
+        address=f"chart:{document.id}@1",
+        title="Optimal capacity",
+    )
     assert ref_parts(chart, {"error": "x"}) == []
 
 
-async def test_create_chart_uses_the_tool_call_id_as_chart_id(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+async def test_a_title_names_the_chart(
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub_service(monkeypatch, charts_tools, "render_chart_written", returns=_rendered())
-    ctx = dataclasses.replace(run_context(deps), tool_call_id="call_abc")
 
-    result = await charts_tools.create_chart(ctx, _raw())
+    result = await charts_tools.create_chart(run_context(deps), _raw(), "  Wind  ")
 
-    assert result["chart_id"] == "call_abc"
+    [document] = _charts(engine_db, deps)
+    assert (document.name, result["title"]) == ("Wind", "Wind")
 
 
-async def test_create_chart_mints_a_chart_id_without_a_tool_call_id(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+async def test_a_definition_that_does_not_render_stores_nothing(
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    stub_service(monkeypatch, charts_tools, "render_chart_written", returns=_rendered())
-    ctx = run_context(deps)
-    assert ctx.tool_call_id is None
-
-    first = await charts_tools.create_chart(ctx, _raw())
-    second = await charts_tools.create_chart(ctx, _raw())
-
-    assert len(first["chart_id"]) == 32
-    assert first["chart_id"] != second["chart_id"]
-
-
-def test_a_stored_chart_part_without_chart_id_still_validates() -> None:
-    part = ChartPart.model_validate(
-        {
-            "type": "chart",
-            "project_id": str(uuid4()),
-            "definition": _definition().model_dump(mode="json"),
-            "title": "Capacity",
-        }
+    stub_service(
+        monkeypatch,
+        charts_tools,
+        "render_chart_written",
+        raises=UnprocessableError("no series named 'x'"),
     )
 
-    assert part.chart_id is None
+    result = await charts_tools.create_chart(run_context(deps), _raw())
+
+    assert result == {"error": "no series named 'x'"}
+    assert _charts(engine_db, deps) == []
+
+
+async def test_drawing_writes_documents_and_adds_nothing_to_the_change_card(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_service(monkeypatch, charts_tools, "render_chart_written", returns=_rendered())
+
+    await charts_tools.create_chart(run_context(deps), _raw())
+
+    declared = effects.of(charts_tools.toolset.tools["create_chart"].tool_def)
+    assert declared.touches == ("documents",)
+    assert deps.turn_changes.is_empty()
 
 
 def test_the_chart_tools_take_a_definition_as_a_plain_object() -> None:
@@ -496,11 +532,245 @@ def test_the_markdown_keeps_no_hand_list_of_the_catalog() -> None:
     assert "schema carries that compatibility table" not in RAW_GUIDE
 
 
+def _draws(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> None:
+    """Answer the next drawing with `_raw(**overrides)`."""
+    rendered = _rendered().model_copy(update={"definition": _definition(**overrides)})
+    stub_service(monkeypatch, charts_tools, "render_chart_written", returns=rendered)
+
+
+def _access(db, deps: TurnDeps):
+    return editor_access(db.get(Project, deps.project_id))
+
+
+def _versions(db) -> list[tuple[uuid.UUID, int]]:
+    db.expire_all()
+    rows = db.scalars(select(DocumentVersion))
+    return sorted((v.document_id, v.number) for v in rows)
+
+
+async def test_refining_a_chat_chart_leaves_the_first_message_its_version(
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _draws(monkeypatch)
+    drawn = await charts_tools.create_chart(run_context(deps), _raw())
+    _draws(monkeypatch, form="line")
+
+    refined = await charts_tools.adjust_chart(
+        run_context(deps), drawn["address"], _raw(form="line")
+    )
+
+    [document] = _charts(engine_db, deps)
+    assert refined["address"] == f"chart:{document.id}@2"
+    assert refined["directive"] == f'::chart{{address="chart:{document.id}"}}'
+    assert refined["definition"]["form"] == "line"
+    assert (refined["copied"], refined["uses"]) == (False, [])
+    assert refined["lint"]["sample"]["total"] == 3
+    access = _access(engine_db, deps)
+    first = pointers.resolve_chart(engine_db, access, drawn["address"])
+    assert first.definition.form == "bar"
+    declared = effects.of(charts_tools.toolset.tools["adjust_chart"].tool_def)
+    assert declared.touches == ("boards", "documents")
+    (ref,) = ref_parts(declared, refined)
+    assert ref.part == ChartPart(
+        type="chart",
+        project_id=deps.project_id,
+        address=f"chart:{document.id}@2",
+        title="Optimal capacity",
+    )
+    assert deps.turn_changes.is_empty()
+
+
+@pytest.mark.parametrize(("caption", "kept"), [(None, "Before."), ("After.", "After.")])
+async def test_an_omitted_caption_keeps_the_current_one(
+    engine_db,
+    deps: TurnDeps,
+    monkeypatch: pytest.MonkeyPatch,
+    caption: str | None,
+    kept: str,
+) -> None:
+    _draws(monkeypatch, form="line")
+    access = _access(engine_db, deps)
+    body = ChartBody(definition=_definition(), caption="Before.")
+    chart = documents.create(engine_db, access, "chart", None, body, listed=False)
+
+    await charts_tools.adjust_chart(
+        run_context(deps), chart.address, _raw(form="line"), caption
+    )
+
+    assert pointers.resolve_chart(engine_db, access, chart.address).caption == kept
+
+
+async def test_an_omitted_caption_is_not_taken_from_a_report_line(
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _draws(monkeypatch, form="line")
+    access = _access(engine_db, deps)
+    body = ChartBody(definition=_definition(), caption="Before.")
+    chart = documents.create(engine_db, access, "chart", None, body, listed=False)
+    line = cite_directive(chart.address, "c0", {"caption": "Report only."})
+    project = engine_db.get(Project, deps.project_id)
+    report = add_report(engine_db, project, "Costs", line)
+
+    await charts_tools.adjust_chart(
+        run_context(deps), f"{report.address}#charts/c0", _raw(form="line")
+    )
+
+    assert pointers.resolve_chart(engine_db, access, chart.address).caption == "Before."
+
+
+@pytest.mark.parametrize("only_here", [False, True])
+@pytest.mark.parametrize("cited", ["chart", "pin", "slot"])
+async def test_a_new_caption_replaces_the_one_of_the_adjusted_report_line(
+    engine_db,
+    deps: TurnDeps,
+    monkeypatch: pytest.MonkeyPatch,
+    cited: str,
+    *,
+    only_here: bool,
+) -> None:
+    access = _access(engine_db, deps)
+    record = add_example_record(access.project, "networks/base.record")
+    _draws(monkeypatch, form="line", networks=[record])
+    address = f"network:{record}#results/balance-horizon"
+    if cited != "slot":
+        body = ChartBody(definition=_definition(), caption="Before.")
+        chart = documents.create(engine_db, access, "chart", None, body).address
+        address = f"{chart}@1" if cited == "pin" else chart
+    frame = {"title": "Mine", "caption": "Old."}
+    markdown = cite_directive(address, "c0", frame)
+    project = engine_db.get(Project, deps.project_id)
+    report = add_report(engine_db, project, "Costs", markdown)
+    line = f"{report.address}#charts/c0"
+
+    adjusted = await charts_tools.adjust_chart(
+        run_context(deps),
+        line,
+        _raw(form="line"),
+        "New.",
+        scope=line if only_here else "everywhere",
+    )
+
+    assert "error" not in adjusted, adjusted
+    shown = pointers.resolve_chart(engine_db, access, line)
+    assert (shown.title, shown.caption, shown.frame) == (
+        "Mine",
+        "New.",
+        {"title": "Mine"},
+    )
+    assert shown.definition.form == "line"
+    assert deps.turn_changes.documents[report.id] == "edited"
+
+
+async def test_a_slot_whose_caption_was_cleared_stays_without_one(
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    access = _access(engine_db, deps)
+    record = add_example_record(access.project, "networks/base.record")
+    _draws(monkeypatch, form="line", networks=[record])
+    slot = f"network:{record}#results/balance-horizon"
+    await charts_tools.adjust_chart(run_context(deps), slot, _raw(form="line"), "")
+
+    await charts_tools.adjust_chart(run_context(deps), slot, _raw(form="line"))
+
+    chart = pointers.resolve_chart(engine_db, access, slot).address
+    assert not pointers.resolve_chart(engine_db, access, chart).caption
+
+
+async def test_adjust_chart_names_the_other_uses_and_notes_the_shared_chart(
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _draws(monkeypatch)
+    drawn = await charts_tools.create_chart(run_context(deps), _raw())
+    _draws(monkeypatch, form="line")
+    [document] = _charts(engine_db, deps)
+    project = engine_db.get(Project, deps.project_id)
+    line = cite_directive(f"chart:{document.id}", "c0")
+    report = add_report(engine_db, project, "Costs", line)
+
+    adjusted = await charts_tools.adjust_chart(
+        run_context(deps), f"chart:{document.id}", _raw(form="line")
+    )
+
+    assert drawn["address"] != adjusted["address"]
+    assert adjusted["uses"] == [
+        {
+            "holder": "report",
+            "address": f"{report.address}#charts/c0",
+            "title": "Costs",
+            "pinned": False,
+        }
+    ]
+    assert deps.turn_changes.documents == {document.id: "edited"}
+
+
+async def test_only_here_notes_the_copy_and_the_repointed_report(
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _draws(monkeypatch)
+    await charts_tools.create_chart(run_context(deps), _raw())
+    _draws(monkeypatch, form="line")
+    [document] = _charts(engine_db, deps)
+    project = engine_db.get(Project, deps.project_id)
+    line = cite_directive(f"chart:{document.id}", "c0")
+    report = add_report(engine_db, project, "Costs", line)
+
+    adjusted = await charts_tools.adjust_chart(
+        run_context(deps),
+        f"chart:{document.id}",
+        _raw(form="line"),
+        scope=f"{report.address}#charts/c0",
+    )
+
+    copy = uuid.UUID(Address.parse(adjusted["address"]).id)
+    assert adjusted["copied"] is True
+    assert copy != document.id
+    assert deps.turn_changes.documents == {copy: "created", report.id: "edited"}
+
+
+@pytest.mark.parametrize("scope", ["here", "chart:nothing", ""])
+async def test_a_scope_that_is_no_place_is_refused_and_says_what_scope_takes(
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    _draws(monkeypatch)
+    drawn = await charts_tools.create_chart(run_context(deps), _raw())
+    _draws(monkeypatch, form="line")
+    before = _versions(engine_db)
+
+    result = await charts_tools.adjust_chart(
+        run_context(deps), drawn["address"], _raw(form="line"), scope=scope
+    )
+
+    assert '"everywhere"' in result["error"]
+    assert _versions(engine_db) == before
+
+
+async def test_a_refused_drawing_changes_nothing(
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _draws(monkeypatch)
+    drawn = await charts_tools.create_chart(run_context(deps), _raw())
+    _draws(monkeypatch, form="line")
+    before = _versions(engine_db)
+    stub_service(
+        monkeypatch,
+        charts_tools,
+        "render_chart_written",
+        raises=UnprocessableError("no series named 'x'"),
+    )
+
+    result = await charts_tools.adjust_chart(
+        run_context(deps), drawn["address"], _raw(form="line")
+    )
+
+    assert result == {"error": "no series named 'x'"}
+    assert _versions(engine_db) == before
+
+
 def test_chart_guide_states_definitions_and_the_directive_contract() -> None:
     text = " ".join(CHART_GUIDE.split())
     assert "A chart is a definition, never a script or an option" in text
-    assert "directive is the full definition" in text
-    assert "repairing a broken network path" in text
+    assert "directive cites the stored chart" in text
+    assert "frame attrs" in text
 
 
 async def test_place_charts_declares_its_resources_and_the_chart_ref_part() -> None:
@@ -539,20 +809,19 @@ def test_the_family_text_carries_the_slugs_and_the_figure_rule() -> None:
 
 
 def test_the_family_text_explains_the_adjust_loop() -> None:
-    assert "read_chart" in CHART_GUIDE
-    assert "keeping its style and echarts" in CHART_GUIDE
-    for message in (
-        'Adjust the chat chart "<title>" (chart <chartId>): <text>',
-        (
-            'Adjust the figure "<title>" on <boardName> '
-            "(board <kind> <scopeId>, entry <entryId>): <text>"
-        ),
-        (
-            'Adjust the chart "<title>" in report <reportName> '
-            "(report <slug>, chart <n>): <text>"
-        ),
+    text = " ".join(CHART_GUIDE.split())
+
+    for anchor in (
+        "`read_chart`",
+        "keeping its style and echarts",
+        'Adjust the chart "<title>" (chart <address>): <text>',
+        "(chart <address>, scope <place>)",
+        "`adjust_chart` on its address",
+        "do not draw it again",
+        "which of those places changed",
+        "citing its address",
     ):
-        assert message in " ".join(CHART_GUIDE.split()), message
+        assert anchor in text, anchor
 
 
 async def test_place_charts_refusal_names_the_item_and_places_nothing(
@@ -567,6 +836,8 @@ async def test_place_charts_refusal_names_the_item_and_places_nothing(
         ([{"definition": _raw(form="pie")}], "item 0: definition.form: Input should"),
         ([{"definition": _raw(), "note": "x"}], "item 0: note: Extra inputs"),
         ([{"entry": ""}], "item 0: entry: String should have at least 1"),
+        ([{"address": ""}], "item 0: address: String should have at least 1"),
+        ([{"address": "chart:x", "caption": "c"}], "item 0: caption: Extra inputs"),
     ]
     for items, expected in cases:
         with pytest.raises(ModelRetry) as refused:
@@ -629,13 +900,29 @@ async def test_place_charts_entry_item_returns_the_placed_shape(
     assert [type(p.part) for p in parts] == [ChartRefPart]
 
 
+async def test_place_charts_takes_an_address_item(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pypsa_app.backend.services import boards
+
+    stub = stub_service(monkeypatch, boards, "place_charts", returns=[])
+    address = f"chart:{uuid4()}"
+
+    await charts_tools.place_charts(
+        run_context(deps), [{"address": address}], network="results/base.record"
+    )
+
+    assert stub.args[4] == [PlaceAddress(address=address)]
+
+
 async def test_place_charts_notes_the_documents_it_wrote(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pypsa_app.backend.schemas.boards import PlacedEntry
+    from pypsa_app.backend.schemas.boards import PlacedEntry, RowChange
     from pypsa_app.backend.services import boards
 
-    made, edited, shown = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    made, shown = uuid.uuid4(), uuid.uuid4()
+    row = RowChange(entry_id=uuid.uuid4(), before=None, after=made, made=True)
     placed = [
         PlacedEntry(
             entry_id=name,
@@ -645,11 +932,11 @@ async def test_place_charts_notes_the_documents_it_wrote(
             existing=existing,
             document_id=document_id,
             document=document,
+            row=change,
         )
-        for name, existing, document_id, document in (
-            ("a", False, made, "created"),
-            ("b", False, edited, "edited"),
-            ("c", True, shown, None),
+        for name, existing, document_id, document, change in (
+            ("a", False, made, "created", row),
+            ("b", True, shown, None, None),
         )
     ]
     stub_service(monkeypatch, boards, "place_charts", returns=placed)
@@ -658,10 +945,12 @@ async def test_place_charts_notes_the_documents_it_wrote(
         run_context(deps), [{"entry": "a"}], network="results/base.record"
     )
 
-    assert deps.turn_changes.documents == {made: "created", edited: "edited"}
+    assert deps.turn_changes.documents == {made: "created"}
+    assert deps.turn_changes.rows == [row]
+    assert "row" not in result["placed"][0]
     declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
     parts = ref_parts(declared, result)
-    assert [p.part.document_id for p in parts] == [made, edited, shown]
+    assert [p.part.document_id for p in parts] == [made, shown]
 
 
 async def test_place_charts_returns_the_placed_entries_and_one_part_each(
@@ -841,15 +1130,13 @@ async def test_create_chart_with_a_file_bound_definition_returns_the_directive(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     definition = parse_definition(_FILE_DEFINITION)
-    rendered = _rendered().model_copy(
-        update={"definition": definition, "directive": chart_directive(definition)}
-    )
+    rendered = _rendered().model_copy(update={"definition": definition})
     stub_service(monkeypatch, charts_tools, "render_chart_written", returns=rendered)
 
     result = await charts_tools.create_chart(run_context(deps), _FILE_DEFINITION)
 
-    assert result["directive"].startswith('::chart{source="grid"')
-    assert "cutouts/wind.nc" in result["directive"]
+    assert result["definition"]["files"] == ["cutouts/wind.nc"]
+    assert result["directive"].startswith('::chart{address="chart:')
 
 
 @pytest.mark.parametrize(
@@ -926,48 +1213,26 @@ def test_read_chart_touches_nothing_and_declares_no_part() -> None:
     assert declared.part is None
 
 
-def test_read_chart_schema_is_a_union_discriminated_on_surface() -> None:
+def test_read_chart_takes_one_address() -> None:
     schema = charts_tools.toolset.tools["read_chart"].tool_def.parameters_json_schema
 
-    ref = schema["properties"]["ref"]
-    assert ref["discriminator"]["propertyName"] == "surface"
-    assert len(ref["oneOf"]) == 3
+    assert schema["required"] == ["address"]
+    assert schema["properties"]["address"]["type"] == "string"
 
 
-async def test_read_chart_returns_the_service_result(
+async def test_read_chart_reads_what_create_chart_drew(
     deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pypsa_app.backend.schemas.agent import ChatChartRef
-    from pypsa_app.backend.services.assistant import chart_readback
+    stub_service(monkeypatch, charts_tools, "render_chart_written", returns=_rendered())
+    drawn = await charts_tools.create_chart(run_context(deps), _raw())
 
-    answer = {"surface": "chat", "chart": "c1", "definition": {}}
-    stub = stub_service(
-        monkeypatch, chart_readback, "read_chart_action", returns=answer
-    )
-    ref = ChatChartRef(surface="chat", chart="c1")
+    result = await charts_tools.read_chart(run_context(deps), drawn["address"])
 
-    result = await charts_tools.read_chart(run_context(deps), ref)
-
-    assert result == answer
-    assert stub.args[2:] == (deps.session_id, deps.focused_report_id, ref)
+    assert (result["address"], result["version"]) == (drawn["address"], 1)
+    assert result["title"] == drawn["title"]
 
 
-async def test_read_chart_refusal_is_a_tool_error(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pypsa_app.backend.errors import NotFoundError
-    from pypsa_app.backend.schemas.agent import ChatChartRef
-    from pypsa_app.backend.services.assistant import chart_readback
+async def test_read_chart_refusal_is_a_tool_error(deps: TurnDeps) -> None:
+    result = await charts_tools.read_chart(run_context(deps), f"chart:{uuid4()}")
 
-    stub_service(
-        monkeypatch,
-        chart_readback,
-        "read_chart_action",
-        raises=NotFoundError("Chart 'x' is not in this chat."),
-    )
-
-    result = await charts_tools.read_chart(
-        run_context(deps), ChatChartRef(surface="chat", chart="x")
-    )
-
-    assert result == {"error": "Chart 'x' is not in this chat."}
+    assert result == {"error": "The chart shown here was deleted."}

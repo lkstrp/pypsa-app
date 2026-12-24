@@ -57,7 +57,6 @@
   },
   "source": "table"
  },
- "directive": "::chart{source=\"table\" form=\"bar\" files='[\"costs.csv\"]' query='{\"unit\":\"EUR/kW\",\"x\":\"technology\",\"value\":\"cost\",\"filters\":{\"year\":2030.0,\"scenario\":\"base\"}}'}",
  "lint": {
   "facet": null,
   "notes": [],

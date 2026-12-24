@@ -14,7 +14,6 @@ from pypsa_app.backend.schemas.documents import (
     DocumentListItem,
     DocumentResponse,
     DocumentSave,
-    DocumentUse,
     VersionInfo,
 )
 from pypsa_app.backend.services.documents import service
@@ -118,11 +117,11 @@ def duplicate_document(
     return service.duplicate(db, auth.access, document_id)
 
 
-@router.get("/{project_id}/documents/{document_id}/uses")
-def document_uses(
+@router.post("/{project_id}/documents/{document_id}/keep")
+def keep_document(
     document_id: UUID,
     auth: Annotated[Authorized[Project], Depends(require_project)],
     db: Db,
-) -> list[DocumentUse]:
-    """Return where the document is used."""
-    return service.uses(db, auth.access, document_id)
+) -> DocumentResponse:
+    """List a document made in a chat, so it stays when the chat is deleted."""
+    return service.keep(db, auth.access, document_id)

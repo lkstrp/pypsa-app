@@ -13,10 +13,6 @@ from pypsa_app.backend import settings as settings_module
 from pypsa_app.backend.api.ratelimit import build_rate_limiter
 from pypsa_app.backend.api.routes.charts import router as charts_router
 from pypsa_app.backend.models import ProjectRole
-from pypsa_app.backend.schemas.directive import (
-    directive_networks,
-    parse_chart_directives,
-)
 from pypsa_app.backend.services.charts.sources import sankey as sankey_source
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.backend.services.charts.inputs import write_grid
@@ -103,10 +99,6 @@ def test_a_viewer_gets_data_lint_directive_and_names(
     assert body["title"] == "Optimal capacity"
     assert [n["id"] for n in body["networks"]] == [path]
     assert body["networks"][0]["name"]
-    [parsed] = parse_chart_directives(body["directive"])
-    assert parsed.attrs["source"] == "statistics"
-    assert parsed.attrs["form"] == "stacked_bar"
-    assert directive_networks(parsed.attrs) == [path]
 
 
 def test_a_non_member_gets_404(app: FastAPI, db: Session, solved_network) -> None:
@@ -201,7 +193,7 @@ def test_a_rate_limited_render_is_429(app: FastAPI, db: Session) -> None:
     assert codes == [404, 404, 429], codes
 
 
-def test_a_facet_returns_two_panels_the_lint_and_the_directive(
+def test_a_facet_returns_two_panels_and_the_lint(
     app: FastAPI, db: Session, solved_network
 ) -> None:
     owner = add_user(db)
@@ -221,8 +213,6 @@ def test_a_facet_returns_two_panels_the_lint_and_the_directive(
     assert body["lint"]["facet"] == "network"
     assert body["lint"]["panels"] == 2
     assert body["title"] == "Optimal capacity by network"
-    [parsed] = parse_chart_directives(body["directive"])
-    assert parsed.attrs["facet"] == "network"
 
 
 def test_a_facet_on_a_special_is_an_unknown_field(

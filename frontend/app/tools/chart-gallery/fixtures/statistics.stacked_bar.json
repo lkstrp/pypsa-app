@@ -85,7 +85,6 @@
   },
   "source": "statistics"
  },
- "directive": "::chart{source=\"statistics\" form=\"stacked_bar\" networks='[\"network-a\"]' query='{\"metric\":\"optimal_capacity\",\"groupby\":[\"bus_carrier\",\"carrier\"]}'}",
  "lint": {
   "facet": null,
   "notes": [

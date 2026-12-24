@@ -169,6 +169,18 @@
     "kind": "tip"
    },
    "canonical": "::note{kind=\"tip\"}"
+  },
+  {
+   "line": "::chart{address=\"chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f@3\" id=\"fig-capacity\" title=\"Capacity\" caption='Say \"hi\"\\nsecond line' width=\"1/2\"}",
+   "name": "chart",
+   "attrs": {
+    "address": "chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f@3",
+    "id": "fig-capacity",
+    "title": "Capacity",
+    "caption": "Say \"hi\"\nsecond line",
+    "width": "1/2"
+   },
+   "canonical": "::chart{address=\"chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f@3\" id=\"fig-capacity\" title=\"Capacity\" caption='Say \"hi\"\\nsecond line' width=\"1/2\"}"
   }
  ],
  "refs": [
@@ -393,6 +405,57 @@
     "networks": "[\"a.record\"]",
     "query": "{\"metric\":\"prices\"}"
    }
+  }
+ ],
+ "citations": [
+  {
+   "address": "chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f",
+   "id": "1a2b3c4d",
+   "frame": {},
+   "attrs": {
+    "address": "chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f",
+    "id": "1a2b3c4d"
+   },
+   "line": "::chart{address=\"chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f\" id=\"1a2b3c4d\"}"
+  },
+  {
+   "address": "chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f@3",
+   "id": "fig-capacity",
+   "frame": {
+    "title": "Capacity",
+    "caption": "Say \"hi\"\nsecond line",
+    "width": "1/2"
+   },
+   "attrs": {
+    "address": "chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f@3",
+    "id": "fig-capacity",
+    "title": "Capacity",
+    "caption": "Say \"hi\"\nsecond line",
+    "width": "1/2"
+   },
+   "line": "::chart{address=\"chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f@3\" id=\"fig-capacity\" title=\"Capacity\" caption='Say \"hi\"\\nsecond line' width=\"1/2\"}"
+  },
+  {
+   "address": "network:results/a.record#results/balance-week",
+   "id": "9f8e7d6c",
+   "frame": {
+    "subtitle": "one week"
+   },
+   "attrs": {
+    "address": "network:results/a.record#results/balance-week",
+    "id": "9f8e7d6c",
+    "subtitle": "one week"
+   },
+   "line": "::chart{address=\"network:results/a.record#results/balance-week\" id=\"9f8e7d6c\" subtitle=\"one week\"}"
+  },
+  {
+   "address": "chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f",
+   "id": null,
+   "frame": {},
+   "attrs": {
+    "address": "chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f"
+   },
+   "line": "::chart{address=\"chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f\"}"
   }
  ]
 }

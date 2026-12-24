@@ -1,4 +1,7 @@
-/** "Add to report" menu for a chart pill's extra slot, appending `block` to the chosen report. */
+/**
+ * The Add to report menu, which adds a chart as the citation of its `address` and anything else as
+ * the markdown `block`.
+ */
 import { useState, type ComponentProps } from "react"
 import { useNavigate } from "react-router"
 import { useQueryClient } from "@tanstack/react-query"
@@ -20,6 +23,7 @@ import {
   useProjectContents,
 } from "@/lib/api/queries"
 import type { ProjectReportRef } from "@/lib/api/types"
+import { citeDirective } from "@/features/charts"
 import { canEdit } from "@/lib/roles"
 import { focusedReportId, openReportIds, tabHref } from "@/workspace"
 
@@ -69,14 +73,19 @@ function ReportItems({
   )
 }
 
+type Addition = { address: string; block?: never } | { block: string; address?: never }
+
 export function AddToReportMenu({
   projectId,
+  address,
   block,
   size,
   variant,
-}: {
+  onAdded,
+}: Addition & {
   projectId: string
-  block: string
+  /** Called once the report holds the addition. */
+  onAdded?: () => void
   size?: ComponentProps<typeof IconButton>["size"]
   variant?: ComponentProps<typeof IconButton>["variant"]
 }) {
@@ -90,9 +99,14 @@ export function AddToReportMenu({
 
   const add = (reportId: string) =>
     append.mutate(
-      { reportId, markdown: block },
       {
-        onSuccess: ({ report, appended }) =>
+        reportId,
+        markdown: address === undefined ? block : citeDirective(address),
+        cites: address,
+      },
+      {
+        onSuccess: ({ report, appended }) => {
+          onAdded?.()
           toast.success(`${appended ? "Added to" : "Already in"} ${report.name}`, {
             action: {
               label: "Open",
@@ -105,7 +119,8 @@ export function AddToReportMenu({
                   }),
                 ),
             },
-          }),
+          })
+        },
         onError: showApiError,
       },
     )

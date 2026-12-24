@@ -38,14 +38,16 @@ from pypsa_app.backend.database import get_engine
 from pypsa_app.backend.errors import DomainError, ForbiddenError
 from pypsa_app.backend.models import (
     ComputeBackendRow,
+    Document,
     Project,
     ProjectRole,
     Run,
     User,
 )
 from pypsa_app.backend.schemas.address import Address
-from pypsa_app.backend.schemas.agent import AgentSessionCreate, ReportChartRef
+from pypsa_app.backend.schemas.agent import AgentSessionCreate
 from pypsa_app.backend.schemas.boards import AddEntry, PlaceDefinition
+from pypsa_app.backend.schemas.documents import ReportBody
 from pypsa_app.backend.schemas.project import ProjectUpdate
 from pypsa_app.backend.schemas.study import Bundle
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
@@ -66,13 +68,22 @@ from pypsa_app.backend.services.assistant import fork as agent_fork
 from pypsa_app.backend.services.assistant.backends import add_backend
 from pypsa_app.backend.services.assistant.session import create_session
 from pypsa_app.backend.services.boards import service as boards_service
-from pypsa_app.backend.services.boards.address import resolve_address
+from pypsa_app.backend.services.boards.address import (
+    locate,
+    point_at,
+    resolve_address,
+)
 from pypsa_app.backend.services.boards.kinds import open_compare
 from pypsa_app.backend.services.boards.placed import check_placed
+from pypsa_app.backend.services.documents import citations
 from pypsa_app.backend.services.documents import reports as document_reports
 from pypsa_app.backend.services.documents import service as documents
+from pypsa_app.backend.services.documents.chat_uses import chat_uses
 from pypsa_app.backend.services.metering import run_cost
 from pypsa_app.backend.services.networks import ingest, records
+from pypsa_app.backend.services.pointers.adjust import adjust_chart
+from pypsa_app.backend.services.pointers.resolve import resolve_chart
+from pypsa_app.backend.services.pointers.uses import uses_of
 from pypsa_app.backend.services.projects import attach, delete, members, workdir
 from pypsa_app.backend.services.projects import project as project_service
 from pypsa_app.backend.services.projects.source import prepare_source
@@ -264,17 +275,30 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         lambda s, a: documents.restore(s.db, a, s.document_id, 1),
         EDITOR,
     ),
+    "service.write_version": (
+        lambda s, a: documents.write_version(
+            s.db, a, s.db.get(Document, s.document_id), ReportBody(), message_id=None
+        ),
+        EDITOR,
+    ),
     "service.duplicate": (
         lambda s, a: documents.duplicate(s.db, a, s.document_id),
         EDITOR,
     ),
     "service.delete": (lambda s, a: documents.delete(s.db, a, s.document_id), EDITOR),
+    "service.keep": (lambda s, a: documents.keep(s.db, a, s.document_id), EDITOR),
     "service.undo_message": (
         lambda s, a: documents.undo_message(s.db, a, uuid.uuid4()),
         EDITOR,
     ),
     "reports.edit_text": (
         lambda s, a: document_reports.edit_text(s.db, a, s.document_id, "", "x"),
+        EDITOR,
+    ),
+    "citations.settle": (
+        lambda s, a: citations.settle(
+            s.db, a, ReportBody(), previous=None, message_id=None
+        ),
         EDITOR,
     ),
     "control.cancel_run": (lambda s, a: control.cancel_run(s.db, a, s.run()), EDITOR),
@@ -414,6 +438,33 @@ GATED: dict[str, tuple[Call, ProjectRole]] = {
         ),
         EDITOR,
     ),
+    "service.point_entry": (
+        lambda s, a: boards_service.point_entry(
+            s.db, a, "results", "n.record", "balance-week", s.document_id
+        ),
+        EDITOR,
+    ),
+    "adjust.adjust_chart": (
+        lambda s, a: adjust_chart(
+            s.db,
+            a,
+            Address.parse(f"chart:{s.document_id}"),
+            compare_body(),
+            scope=None,
+            message_id=None,
+            session_id=None,
+        ),
+        EDITOR,
+    ),
+    "address.point_at": (
+        lambda s, a: point_at(
+            s.db,
+            a,
+            Address.parse("network:n.record#results/balance-week"),
+            s.document_id,
+        ),
+        EDITOR,
+    ),
     "service.add_entry": (
         lambda s, a: boards_service.add_entry(
             s.db,
@@ -482,16 +533,16 @@ READS: dict[str, Call] = {
     ),
     "service.list_documents": lambda s, a: documents.list_documents(s.db, a, "report"),
     "service.versions": lambda s, a: documents.versions(s.db, a, s.document_id),
-    "service.uses": lambda s, a: documents.uses(s.db, a, s.document_id),
+    "chat_uses.chat_uses": lambda s, a: chat_uses(s.db, a, s.document_id),
+    "uses.uses_of": lambda s, a: uses_of(
+        s.db, a, Address.parse(f"report:{s.document_id}")
+    ),
     "reports.candidates": lambda s, a: document_reports.candidates(s.db, a),
     "reports.resolve_slug": lambda s, a: document_reports.resolve_slug(s.db, a, "d"),
     "service.board": lambda s, a: boards_service.board(s.db, a, "results", "n.record"),
     "kinds.open_compare": lambda s, a: open_compare(s.db, a, str(s.stored_run_id)),
     "service.compare_view": lambda s, a: boards_service.compare_view(
         s.db, a, str(s.stored_run_id)
-    ),
-    "service.figure": lambda s, a: boards_service.figure(
-        s.db, a, "results", "n.record", "balance-week"
     ),
     "service.resolve_figure": lambda s, a: boards_service.resolve_figure(
         s.db, a, "results", "n.record", "balance-week"
@@ -502,12 +553,14 @@ READS: dict[str, Call] = {
     "address.resolve_address": lambda s, a: resolve_address(
         s.db, a, Address.parse("network:n.record#results/balance-week")
     ),
+    "address.locate": lambda s, a: locate(
+        s.db, a, Address.parse("network:n.record#results/balance-week")
+    ),
+    "resolve.resolve_chart": lambda s, a: resolve_chart(
+        s.db, a, Address.parse("network:n.record#results/balance-week")
+    ),
     "chart_readback.read_chart_action": lambda s, a: chart_readback.read_chart_action(
-        s.db,
-        a,
-        s.session.id,
-        s.document_id,
-        ReportChartRef(surface="report", report=s.document_slug, chart=1),
+        s.db, a, f"report:{s.document_slug}#charts/a"
     ),
     "turn_changes.live_card": lambda s, a: turn_changes.live_card(
         s.db, a, turn_changes.TurnChanges()

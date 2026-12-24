@@ -6,21 +6,26 @@ its rows point to.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import uuid
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from sqlalchemy import func, select
 
-from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.errors import ConflictError, NotFoundError, UnprocessableError
 from pypsa_app.backend.models import BoardEntry, ProjectRole
 from pypsa_app.backend.models.boards import EntryOrigin
+from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.boards import (
     AddEntry,
     Board,
+    PlaceAddress,
     PlaceDefinition,
     PlacedEntry,
     PlaceEntry,
+    RowChange,
 )
 from pypsa_app.backend.schemas.documents import ChartBody
 from pypsa_app.backend.services.access.policy import require
@@ -31,9 +36,11 @@ from pypsa_app.backend.services.boards.kinds import (
     project_run,
 )
 from pypsa_app.backend.services.boards.merge import (
+    catalogue_figure,
     fingerprint,
     hidden_by_default,
     merge,
+    missing,
 )
 from pypsa_app.backend.services.boards.stored import (
     Stored,
@@ -44,11 +51,9 @@ from pypsa_app.backend.services.charts.bind import bind_all
 from pypsa_app.backend.services.charts.registry import title_of
 from pypsa_app.backend.services.documents import responses, store
 from pypsa_app.backend.services.documents.kinds import KINDS as DOCUMENT_KINDS
-from pypsa_app.backend.services.documents.kinds import NAME_MAX, name_after
+from pypsa_app.backend.services.documents.kinds import NAME_MAX
 
 if TYPE_CHECKING:
-    import uuid
-
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Document
@@ -70,8 +75,8 @@ __all__ = [
     "add_entry",
     "board",
     "compare_view",
-    "figure",
     "place_charts",
+    "point_entry",
     "remove_entry",
     "reorder",
     "resolve_figure",
@@ -194,6 +199,7 @@ class _Scope:
             figures=self.with_documents(figures, stored),
             hidden=hidden,
             skipped=skipped,
+            missing=missing(stored.rows),
         )
 
 
@@ -225,20 +231,6 @@ def _merged_match(
     return found, figures
 
 
-def figure(
-    db: Session, access: Access, kind: ScopeKind, scope_id: str, entry: str
-) -> BoardFigure:
-    """Return the figure on a board a slug or an entry id names.
-
-    Else `NotFoundError`.
-    """
-    found, _ = _merged_match(_Scope(db, access, kind, scope_id), entry)
-    if found is None:
-        msg = f"Entry {entry!r} is not on this board."
-        raise NotFoundError(msg)
-    return found
-
-
 _LISTED = 20
 
 
@@ -248,11 +240,14 @@ def resolve_figure(
     kind: ScopeKind,
     scope_id: str,
     item: str,
+    *,
+    draw_hidden: bool = False,
 ) -> BoardFigure:
     """Return the figure `item` (an entry id or slug) names on a board.
 
     A skipped or hidden recipe raises `UnprocessableError`, an unknown item
-    `NotFoundError` with the entry ids on the board.
+    `NotFoundError` with the entry ids on the board. `draw_hidden` returns a
+    hidden recipe instead.
     """
     scope = _Scope(db, access, kind, scope_id)
     found, figures = _merged_match(scope, item)
@@ -266,6 +261,8 @@ def resolve_figure(
     if entry.definition is None:
         msg = f"Figure {item!r} is skipped: {entry.skipped}."
         raise UnprocessableError(msg)
+    if draw_hidden:
+        return catalogue_figure(entry)
     msg = (
         f"Figure {item!r} is hidden on this board; place it first with "
         f'`place_charts` and {{"entry": "{entry.slug}"}}.'
@@ -294,6 +291,7 @@ def _placed(
         existing=existing,
         document_id=done.document_id,
         document=done.action,
+        row=done.row,
     )
 
 
@@ -316,18 +314,67 @@ def _check_entry(scope: _Scope, index: int, item: PlaceEntry) -> None:
     raise NotFoundError(msg)
 
 
+_CHART_FORMS = "'chart:<uuid>' or 'chart:<uuid>@<n>'"
+
+
+def _chart_ref(label: str, text: str) -> tuple[uuid.UUID, int | None]:
+    """Return the chart document and pin `text` names, else `UnprocessableError`."""
+    if text.startswith("chart:"):
+        address = Address.parse(text)
+        with contextlib.suppress(ValueError):
+            return uuid.UUID(address.id), address.version
+    msg = f"{label}: a board places a chart written {_CHART_FORMS}, not {text!r}."
+    raise UnprocessableError(msg)
+
+
+def _lock_charts(scope: _Scope, items: list[PlaceItem]) -> None:
+    """Lock the charts the address items name, in id order, before any write."""
+    named: dict[uuid.UUID, str] = {}
+    for index, item in enumerate(items):
+        if isinstance(item, PlaceAddress):
+            label = f"Item {index}"
+            named.setdefault(_chart_ref(label, item.address)[0], label)
+    for document_id, label in sorted(named.items()):
+        try:
+            store.get(scope.db, scope.project_id, document_id, "chart")
+        except NotFoundError:
+            msg = f"{label}: no chart 'chart:{document_id}' in this project."
+            raise NotFoundError(msg) from None
+        store.lock(scope.db, document_id)
+
+
+def _newest_chart(scope: _Scope, label: str, text: str) -> ChartBody:
+    """Return the newest body of the chart `text` names, refusing an outdated pin."""
+    document_id, pin = _chart_ref(label, text)
+    history = store.versions_of(scope.db, document_id)
+    newest = history[0]
+    if pin is not None:
+        pinned = next((v for v in history if v.number == pin), None)
+        if pinned is None:
+            msg = f"{label}: {text!r} names no version; the newest is {newest.number}."
+            raise NotFoundError(msg)
+        if pinned.body != newest.body:
+            msg = (
+                f"{label}: a board shows the newest version and {text!r} is older; "
+                f"place 'chart:{document_id}@{newest.number}'."
+            )
+            raise UnprocessableError(msg)
+    return ChartBody.model_validate(newest.body)
+
+
 def _validate(scope: _Scope, access: Access, items: list[PlaceItem]) -> None:
     """Pass 1: refuse the whole batch on the first bad item, writing nothing."""
-    known = set(scope.catalogue) | {str(r.id) for r in scope.rows() if r.slug is None}
     for index, item in enumerate(items):
         if isinstance(item, PlaceEntry):
             _check_entry(scope, index, item)
             continue
-        KINDS[scope.kind].check_item(scope, access, f"Item {index}", item)
-        replace = item.replace
-        if replace is not None and replace not in known:
-            msg = f"Item {index} replaces {replace!r}, which is not on the board."
-            raise NotFoundError(msg)
+        label = f"Item {index}"
+        if isinstance(item, PlaceAddress):
+            body = _newest_chart(scope, label, item.address)
+            drawn = PlaceDefinition(definition=body.definition, caption=body.caption)
+        else:
+            drawn = item
+        KINDS[scope.kind].check_item(scope, access, label, drawn)
 
 
 def _hidden_slugs(scope: _Scope) -> set[str]:
@@ -353,11 +400,37 @@ def _set_shown(scope: _Scope, slug: str, *, shown: bool) -> None:
     scope.db.flush()
 
 
-def _point_at(scope: _Scope, item: PlaceEntry) -> PlacedEntry:
+def _show_entry(scope: _Scope, item: PlaceEntry) -> PlacedEntry:
     """Answer with the figure `item` points at, restoring it if it was hidden."""
     if item.entry in _hidden_slugs(scope):
         _set_shown(scope, item.entry, shown=True)
     return _placed(scope, _figure(scope, item.entry), existing=True)
+
+
+def _place_chart(
+    scope: _Scope,
+    item: PlaceAddress,
+    message_id: uuid.UUID | None,
+    *,
+    origin: EntryOrigin,
+) -> PlacedEntry:
+    """Point a new row at the chart, unless a row of the board already shows it."""
+    document_id, _ = _chart_ref("The item", item.address)
+    row = next((r for r in scope.rows() if r.document_id == document_id), None)
+    if row is not None:
+        if row.slug is not None and row.slug not in scope.catalogue:
+            msg = (
+                f"The chart already adjusts {row.slug!r}, which this board does "
+                "not draw now."
+            )
+            raise UnprocessableError(msg)
+        return _placed(scope, _figure(scope, row.slug or str(row.id)), existing=True)
+    row = scope.new_row(origin=origin, document_id=document_id)
+    store.set_listed(scope.db, document_id, message_id=message_id)
+    change = RowChange(entry_id=row.id, before=None, after=document_id, made=True)
+    figure = _figure(scope, str(row.id))
+    done = _Done(document_id, None, change)
+    return _placed(scope, figure, existing=False, done=done)
 
 
 def _place_one(
@@ -370,52 +443,37 @@ def _place_one(
 ) -> PlacedEntry:
     """Pass 2 for one item, against the board as the earlier items left it."""
     if isinstance(item, PlaceEntry):
-        return _point_at(scope, item)
-    rows = scope.rows()
+        return _show_entry(scope, item)
+    if isinstance(item, PlaceAddress):
+        return _place_chart(scope, item, message_id, origin=origin)
     key = fingerprint(item.definition)
     figures, hidden = scope.merged()
 
     for figure in figures:
-        if figure.entry_id != item.replace and fingerprint(figure.definition) == key:
+        if fingerprint(figure.definition) == key:
             return _placed(scope, figure, existing=True)
 
     for slot in hidden:
         entry = scope.catalogue.get(slot.slug)
-        if (
-            entry is not None
-            and slot.slug != item.replace
-            and fingerprint(_drawn(entry)) == key
-        ):
+        if entry is not None and fingerprint(_drawn(entry)) == key:
             _set_shown(scope, slot.slug, shown=True)
             return _placed(scope, _figure(scope, slot.slug), existing=True)
 
-    by_slug = {r.slug: r for r in rows if r.slug is not None}
-    target = next((r for r in rows if str(r.id) == item.replace), None)
     body = ChartBody(definition=item.definition, caption=item.caption)
     DOCUMENT_KINDS["chart"].check(body)
-
-    if item.replace in scope.catalogue:
-        entry_id = item.replace
-        done = _write_slot(
-            scope, entry_id, by_slug.get(entry_id), body, message_id, key=key
-        )
-    elif target is not None:
-        done = _save(scope, target, body, message_id)
-        entry_id = str(target.id)
-    else:
-        document = _create(scope, title or title_of(item.definition), body, message_id)
-        row = scope.new_row(origin=origin, document_id=document.id)
-        done = _Done(document.id, "created")
-        entry_id = str(row.id)
-    scope.db.flush()
-    return _placed(scope, _figure(scope, entry_id), existing=False, done=done)
+    document = _create(scope, title or title_of(item.definition), body, message_id)
+    row = scope.new_row(origin=origin, document_id=document.id)
+    change = RowChange(entry_id=row.id, before=None, after=document.id, made=True)
+    done = _Done(document.id, "created", change)
+    return _placed(scope, _figure(scope, str(row.id)), existing=False, done=done)
 
 
 class _Done(NamedTuple):
-    """The document a placement wrote to, and whether it made it or added a version."""
+    """The document behind a placement, and what it did to it and the board's rows."""
 
     document_id: uuid.UUID | None
-    action: Literal["created", "edited"] | None
+    action: Literal["created"] | None
+    row: RowChange | None = None
 
 
 def _drawn(entry: CatalogueEntry) -> ChartDefinition:
@@ -450,57 +508,6 @@ def _create(
     )
 
 
-def _save(
-    scope: _Scope, row: BoardEntry, body: ChartBody, message_id: uuid.UUID | None
-) -> _Done:
-    """Append `body` as the next version of the row's document, without committing."""
-    if row.document_id is None:
-        raise AssertionError(row.id)
-    document = store.lock(scope.db, row.document_id)
-    newest = store.current(scope.db, [document.id])[document.id]
-    if store.dump(body) == newest.body:
-        return _Done(document.id, None)
-    document.name = name_after(
-        "chart", document.name, ChartBody.model_validate(newest.body), body
-    )
-    store.append(
-        scope.db,
-        document,
-        body,
-        author_id=scope.access.user.id,
-        message_id=message_id,
-    )
-    return _Done(document.id, "edited")
-
-
-def _write_slot(
-    scope: _Scope,
-    slug: str,
-    row: BoardEntry | None,
-    body: ChartBody,
-    message_id: uuid.UUID | None,
-    *,
-    key: str,
-) -> _Done:
-    """Point the catalogue slot `slug` at the placed body, or back at its own.
-
-    An adjusted slot takes even its own body as a new version of its document, so
-    undoing the turn brings the adjustment back.
-    """
-    if row is not None and row.document_id is not None:
-        return _save(scope, row, body, message_id)
-    if key == fingerprint(_drawn(scope.catalogue[slug])):
-        _set_shown(scope, slug, shown=True)
-        return _Done(None, None)
-    document = _create(scope, scope.catalogue[slug].title, body, message_id)
-    if row is None:
-        scope.new_row(slug=slug, origin=EntryOrigin.ADJUSTED, document_id=document.id)
-    else:
-        row.document_id = document.id
-        row.origin = EntryOrigin.ADJUSTED
-    return _Done(document.id, "created")
-
-
 def place_charts(
     db: Session,
     access: Access,
@@ -513,6 +520,8 @@ def place_charts(
     require(access, ProjectRole.EDITOR)
     scope = _Scope(db, access, kind, scope_id)
     try:
+        store.hold_message(db, message_id)
+        _lock_charts(scope, items)
         _validate(scope, access, items)
         placed = [
             _place_one(scope, item, message_id, origin=EntryOrigin.ASKED, title=None)
@@ -528,11 +537,18 @@ def place_charts(
 def add_entry(
     db: Session, access: Access, kind: ScopeKind, scope_id: str, item: AddEntry
 ) -> Board:
-    """Add a figure the user chose, titled by them, then the new board."""
+    """Add the figure or the chart the user chose, then the new board."""
     require(access, ProjectRole.EDITOR)
     scope = _Scope(db, access, kind, scope_id)
-    place = PlaceDefinition(definition=item.definition, caption=item.caption)
+    place = (
+        PlaceAddress(address=item.address)
+        if item.address is not None
+        else PlaceDefinition.model_validate(
+            {"definition": item.definition, "caption": item.caption}
+        )
+    )
     try:
+        _lock_charts(scope, [place])
         _validate(scope, access, [place])
         _place_one(scope, place, None, origin=EntryOrigin.ADDED, title=item.title)
     except Exception:
@@ -549,17 +565,23 @@ def reorder(
     scope_id: str,
     entry_ids: list[str],
 ) -> Board:
-    """Store the appended entries in `entry_ids` order, then the new board."""
+    """Store the appended entries in `entry_ids` order, then the new board.
+
+    Missing entries need no place in `entry_ids` and stay last.
+    """
     require(access, ProjectRole.EDITOR)
     scope = _Scope(db, access, kind, scope_id)
     rows = {str(r.id): r for r in scope.rows()}
-    figures, _ = scope.merged()
-    appended = {f.entry_id: rows[f.entry_id] for f in figures if f.slug is None}
-    if len(entry_ids) != len(set(entry_ids)) or set(entry_ids) != set(appended):
+    stored = scope.stored().rows
+    gone = missing(stored)
+    figures, _ = merge(scope.entries, stored)
+    appended = {f.entry_id for f in figures if f.slug is None}
+    order = [e for e in entry_ids if e not in gone]
+    if len(order) != len(set(order)) or set(order) != appended:
         msg = "The order must list every appended entry on the board exactly once."
         raise UnprocessableError(msg)
-    for position, entry_id in enumerate(entry_ids):
-        appended[entry_id].position = position
+    for position, entry_id in enumerate([*order, *gone]):
+        rows[entry_id].position = position
     db.commit()
     return scope.board()
 
@@ -570,16 +592,17 @@ def remove_entry(
     """Hide a catalogue slot or delete an appended row, then the new board."""
     require(access, ProjectRole.EDITOR)
     scope = _Scope(db, access, kind, scope_id)
-    rows = scope.rows()
-    figures, _ = scope.merged()
-    figure = next((f for f in figures if f.entry_id == entry_id), None)
-    if figure is None:
-        msg = f"No entry {entry_id!r} on this board."
-        raise NotFoundError(msg)
-    if figure.slug is None:
-        db.delete(next(r for r in rows if str(r.id) == entry_id))
+    appended = next(
+        (r for r in scope.rows() if r.slug is None and str(r.id) == entry_id), None
+    )
+    if appended is not None:
+        db.delete(appended)
     else:
-        _set_shown(scope, figure.slug, shown=False)
+        figures, _ = scope.merged()
+        if not any(f.slug == entry_id for f in figures):
+            msg = f"No entry {entry_id!r} on this board."
+            raise NotFoundError(msg)
+        _set_shown(scope, entry_id, shown=False)
     db.commit()
     return scope.board()
 
@@ -596,3 +619,54 @@ def restore_entry(
     _set_shown(scope, slug, shown=True)
     db.commit()
     return scope.board()
+
+
+def point_entry(
+    db: Session,
+    access: Access,
+    kind: ScopeKind,
+    scope_id: str,
+    entry: str,
+    document_id: uuid.UUID,
+) -> RowChange:
+    """Point the board's `entry`, a slot slug or a row id, at a chart document.
+
+    A slot without a row gets one. The chart becomes listed. No commit.
+    """
+    require(access, ProjectRole.EDITOR)
+    scope = _Scope(db, access, kind, scope_id)
+    store.get(db, scope.project_id, document_id, "chart")
+    store.lock(db, document_id)
+    body = _newest_chart(scope, "The chart", f"chart:{document_id}")
+    item = PlaceDefinition(definition=body.definition, caption=body.caption)
+    label = f"The chart on the {scope.kind} board of {scope.name!r}"
+    KINDS[scope.kind].check_item(scope, access, label, item)
+    rows = scope.rows()
+    if any(r.document_id == document_id for r in rows):
+        msg = "The board already shows that chart."
+        raise ConflictError(msg)
+    if entry in scope.catalogue:
+        row = next((r for r in rows if r.slug == entry), None)
+    else:
+        row = next((r for r in rows if r.slug is None and str(r.id) == entry), None)
+        if row is None:
+            msg = f"No entry {entry!r} on this board."
+            raise NotFoundError(msg)
+    if row is None:
+        row = scope.new_row(
+            slug=entry, origin=EntryOrigin.ADJUSTED, document_id=document_id
+        )
+        change = RowChange(entry_id=row.id, before=None, after=document_id, made=True)
+    else:
+        change = RowChange(
+            entry_id=row.id,
+            before=row.document_id,
+            after=document_id,
+            made=False,
+            origin=row.origin,
+        )
+        row.document_id = document_id
+        row.origin = EntryOrigin.ADJUSTED
+        db.flush()
+    store.set_listed(db, document_id)
+    return change

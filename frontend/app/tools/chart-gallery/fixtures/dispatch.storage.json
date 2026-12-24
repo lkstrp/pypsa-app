@@ -260,7 +260,6 @@
   },
   "source": "dispatch"
  },
- "directive": "::chart{source=\"dispatch\" form=\"storage\" networks='[\"network-a\"]'}",
  "lint": {
   "facet": null,
   "notes": [

@@ -51,6 +51,16 @@ class Document(Base):
     listed: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=true(), nullable=False
     )
+    # The reply whose write listed a chat's chart, which undo of it unlists again.
+    listed_by_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("agent_messages.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    # Listed by a user's Keep, which undo of the turn that made it leaves alone.
+    kept: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
 
     # A rename adds no version, so undo reads this to see one made after the turn.
     renamed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, nullable=True)

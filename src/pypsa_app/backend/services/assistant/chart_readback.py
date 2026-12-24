@@ -1,130 +1,53 @@
-"""Read back a chart's definition: a chat chart, a board figure or a report chart."""
+"""Read back the chart a chat, board figure or report address shows."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select
-
-from pypsa_app.backend.errors import NotFoundError, UnprocessableError
-from pypsa_app.backend.models import AgentMessage
-from pypsa_app.backend.schemas.agent import (
-    AgentMessageParts,
-    BoardChartRef,
-    ChartPart,
-    ChatChartRef,
-    ReportChartRef,
-)
+from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.directive import (
     chart_directive,
-    definition_from_attrs,
+    cite_directive,
     definition_payload,
-    parse_chart_directives,
+    set_directive_id,
 )
-from pypsa_app.backend.services import boards
-from pypsa_app.backend.services.assistant import document_actions
+from pypsa_app.backend.services import pointers
 
 if TYPE_CHECKING:
-    import uuid
-    from collections.abc import Mapping
-
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.schemas.agent import ChartRef
-    from pypsa_app.backend.schemas.charts import ChartDefinition
+    from pypsa_app.backend.schemas.pointers import ResolvedChart
     from pypsa_app.backend.services.access.policy import Access
 
 __all__ = ["read_chart_action"]
 
 
-def _result(
-    surface: str, definition: ChartDefinition, frame: Mapping[str, str]
-) -> dict[str, Any]:
+def _directive(shown: ResolvedChart) -> str:
+    """Return the report line that draws the chart, keeping a report chart's id."""
+    place = None if shown.place is None else Address.parse(shown.place)
+    item = place.item if place is not None and place.kind == "report" else None
+    if item is not None and shown.address == shown.place:
+        # the report holds the definition itself, so there is nothing to cite
+        return set_directive_id(chart_directive(shown.definition, shown.frame), item)
+    return cite_directive(shown.address, item, shown.frame)
+
+
+def read_chart_action(db: Session, access: Access, address: str) -> dict[str, Any]:
+    """Return the chart at `address`, its definition and its directive line."""
+    shown = pointers.resolve_chart(db, access, address, draw_hidden=True)
     return {
-        "surface": surface,
-        "definition": definition_payload(definition),
-        "frame": dict(frame),
-        "directive": chart_directive(definition, frame),
+        **shown.model_dump(
+            mode="json",
+            include={
+                "address",
+                "place",
+                "version",
+                "newest",
+                "title",
+                "caption",
+                "frame",
+            },
+        ),
+        "definition": definition_payload(shown.definition),
+        "directive": _directive(shown),
     }
-
-
-def _chat_chart(db: Session, session_id: uuid.UUID, chart_id: str) -> ChartPart:
-    """Return the newest chart part with `chart_id` in the session's active messages."""
-    rows = db.scalars(
-        select(AgentMessage)
-        .where(AgentMessage.session_id == session_id, AgentMessage.active.is_(True))
-        .order_by(AgentMessage.created_at.desc())
-    )
-    for row in rows:
-        parts = AgentMessageParts.model_validate(row.parts or {}).parts
-        for part in reversed(parts):
-            if isinstance(part, ChartPart) and part.chart_id == chart_id:
-                return part
-    msg = (
-        f"Chart {chart_id!r} is not in this chat. Use the definition from your own "
-        "create_chart result from this turn."
-    )
-    raise NotFoundError(msg)
-
-
-def _read_chat(db: Session, session_id: uuid.UUID, ref: ChatChartRef) -> dict[str, Any]:
-    part = _chat_chart(db, session_id, ref.chart)
-    return {
-        **_result("chat", part.definition, {"title": part.title}),
-        "chart": ref.chart,
-    }
-
-
-def _read_board(db: Session, access: Access, ref: BoardChartRef) -> dict[str, Any]:
-    scope = ref.scope
-    figure = boards.figure(db, access, ref.board, scope, ref.entry)
-    frame = {"title": figure.title}
-    if figure.gist:
-        frame["caption"] = figure.gist
-    return {
-        **_result("board", figure.definition, frame),
-        "entry_id": figure.entry_id,
-        "origin": figure.origin,
-        "board": ref.board,
-        "scope": scope,
-    }
-
-
-def _read_report(
-    db: Session, access: Access, focused: uuid.UUID | None, ref: ReportChartRef
-) -> dict[str, Any]:
-    report = document_actions.target_report(db, access, ref.report, focused)
-    markdown = report.body.markdown
-    charts = parse_chart_directives(markdown)
-    if ref.chart > len(charts):
-        noun = "chart" if len(charts) == 1 else "charts"
-        msg = (
-            f"Report {report.slug!r} holds {len(charts)} {noun}; "
-            f"chart {ref.chart} is out of range."
-        )
-        raise UnprocessableError(msg)
-    leaf = charts[ref.chart - 1]
-    line = markdown[leaf.offset :].split("\n", 1)[0].removesuffix("\r")
-    definition, frame = definition_from_attrs(leaf.attrs)
-    return {
-        **_result("report", definition, frame),
-        "report": report.slug,
-        "chart": ref.chart,
-        "line": line,
-        "version": report.version.number,
-    }
-
-
-def read_chart_action(
-    db: Session,
-    access: Access,
-    session_id: uuid.UUID,
-    focused_report_id: uuid.UUID | None,
-    ref: ChartRef,
-) -> dict[str, Any]:
-    """Return the definition, frame and directive of the chart `ref` names."""
-    if isinstance(ref, ChatChartRef):
-        return _read_chat(db, session_id, ref)
-    if isinstance(ref, BoardChartRef):
-        return _read_board(db, access, ref)
-    return _read_report(db, access, focused_report_id, ref)

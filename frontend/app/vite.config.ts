@@ -5,6 +5,16 @@ import tailwindcss from "@tailwindcss/vite"
 
 const GALLERY_TESTS = "tools/chart-gallery/**/*.test.ts"
 
+// Only tests without a document or module state such as a store, since these files share their modules.
+const LOGIC_TESTS = [
+  "src/features/charts/compilers/!(tooltip).test.ts",
+  "src/features/charts/present/**/*.test.ts",
+  "src/features/map/layers/**/*.test.ts",
+  "src/lib/!(clipboard|document-title|evidence|storage).test.ts",
+  "src/lib/{chart-style,directive,geo-core,registry}/**/*.test.ts",
+  "src/test/**/*.test.ts",
+]
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
@@ -45,7 +55,18 @@ export default defineConfig({
           testTimeout: 20_000,
           setupFiles: ["./src/test/setup.ts"],
           include: ["src/**/*.test.{ts,tsx}"],
-          exclude: [...configDefaults.exclude, GALLERY_TESTS],
+          exclude: [...configDefaults.exclude, GALLERY_TESTS, ...LOGIC_TESTS],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "logic",
+          environment: "node",
+          // Re-importing the modules per file costs far more than these tests.
+          isolate: false,
+          testTimeout: 20_000,
+          include: LOGIC_TESTS,
         },
       },
       {

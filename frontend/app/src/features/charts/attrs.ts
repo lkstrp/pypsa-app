@@ -15,8 +15,13 @@ export interface ChartFrameAttrs {
 
 const FRAME_KEYS = ["title", "subtitle", "caption", "credit", "width"] as const
 
-/** Every named directive attr, in the order the backend writes them: the definition's, then the frame's. */
+/**
+ * Every named directive attr in the order the backend writes them, the citation's or definition's
+ * before the frame's.
+ */
 export const CHART_ATTRS = [
+  "address",
+  "id",
   "source",
   "form",
   "networks",
@@ -102,33 +107,15 @@ export function definitionFromAttrs(attrs: Record<string, string | null | undefi
   return { definition, problem: null, frame }
 }
 
-/**
- * The canonical `::chart{...}` line that draws `definition`, the mirror of the backend's `chart_directive`.
- * `networks` (`files` on a file-bound variant), `query`, `marks`, `style` and `echarts` are compact JSON.
- */
-export function chartDirective(definition: ChartDefinition, frame?: ChartFrameAttrs): string {
-  const d = definition as unknown as Record<string, unknown>
-  const has = (v: unknown) => (Array.isArray(v) ? v.length > 0 : Boolean(v))
-  const named: Record<string, string | undefined> = {
-    source: definition.source,
-    form: definition.form,
-  }
-  if (has(d.files)) named.files = JSON.stringify(d.files)
-  else named.networks = JSON.stringify(d.networks ?? [])
-  const query = (d.query ?? {}) as Record<string, unknown>
-  if (Object.keys(query).length) named.query = JSON.stringify(query)
-  if (d.facet) named.facet = String(d.facet)
-  if (d.fold) named.fold = String(d.fold)
-  if (d.marks != null) named.marks = JSON.stringify(d.marks)
-  for (const key of ["style", "echarts"] as const) {
-    const value = d[key] as Record<string, unknown> | null | undefined
-    if (value && Object.keys(value).length) named[key] = JSON.stringify(value)
-  }
-  for (const key of FRAME_KEYS) if (frame?.[key]) named[key] = frame[key]
-  const attrs: Record<string, string> = {}
-  for (const key of CHART_ATTRS) {
-    const value = named[key]
-    if (value) attrs[key] = value
-  }
+/** The canonical line that cites the chart at `address`, without the `id` a save adds. */
+export function citeDirective(address: string, frame?: ChartFrameAttrs): string {
+  const attrs: Record<string, string> = { address }
+  for (const key of FRAME_KEYS) if (frame?.[key]) attrs[key] = frame[key]
   return formatLeafLine("chart", attrs)
+}
+
+/** What keeps a chart line's attrs from drawing, null when nothing does. */
+export function directiveProblem(attrs: Record<string, string | null | undefined>): string | null {
+  if (attrs.address == null) return definitionFromAttrs(attrs).problem
+  return attrs.address ? null : "no address"
 }

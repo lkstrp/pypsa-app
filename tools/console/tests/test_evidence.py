@@ -113,13 +113,15 @@ async def test_no_linked_report_leaves_no_report_and_observes_none() -> None:
 
 async def test_a_chart_part_becomes_evidence_whose_kind_grading_reads() -> None:
     fake = FakeApp()
-    turns = [FakeTurn(text="t1", charts=[chart_part(title="Dispatch")])]
+    drawn, deleted = chart_part(title="Dispatch"), chart_part(title="Deleted")
+    fake.set_chart(drawn["address"], "dispatch")
+    turns = [FakeTurn(text="t1", charts=[drawn, deleted])]
     evidence, outcome, _ = await _interviewed(fake, turns)
     assert [(c.kind, c.title) for c in evidence.charts] == [("dispatch", "Dispatch")]
     observed = observe(outcome, evidence, None)
     assert observed.chart_kinds == ["dispatch"]
     assert observed.charts == 1
-    assert outcome.charts == 1
+    assert outcome.charts == 2
 
 
 async def test_a_chart_ref_resolves_from_its_board_and_an_unknown_one_is_skipped() -> (

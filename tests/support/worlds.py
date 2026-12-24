@@ -8,8 +8,10 @@ overriding two data fixtures: `routers` (the routers `app` mounts) and
 
 import os
 import shutil
+import sqlite3
 import threading
 from collections.abc import Iterator
+from contextlib import closing
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -70,6 +72,7 @@ __all__ = [
     "fakellm_endpoint",
     "fakellm_server",
     "make_record",
+    "migrated_sqlite",
     "nc_file",
     "nc_workdir_env",
     "postgres_worker_url",
@@ -270,13 +273,40 @@ def db_engine(
         yield engine
 
 
+@pytest.fixture(scope="session")
+def migrated_sqlite(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Where the first sqlite test leaves its migrated, still empty database."""
+    return tmp_path_factory.mktemp("migrated") / "template.db"
+
+
+def _migrate(engine: Engine, template: Path) -> None:
+    """Migrate `engine`'s database, on sqlite from a copy of the migrated `template`.
+
+    The upgrade still runs over the copy and finds it at head.
+    """
+    file = engine.url.database if engine.dialect.name == "sqlite" else None
+    if file is None or Path(file).exists():
+        run_migrations()
+        return
+    if template.exists():
+        shutil.copyfile(template, file)
+        run_migrations()
+        return
+    run_migrations()
+    with (
+        closing(sqlite3.connect(file)) as src,
+        closing(sqlite3.connect(template)) as to,
+    ):
+        src.backup(to)
+
+
 @pytest.fixture
-def engine_db(db_engine: Engine) -> Iterator[Session]:
+def engine_db(db_engine: Engine, migrated_sqlite: Path) -> Iterator[Session]:
     """A session on a freshly migrated database, seeded with the `system` admin.
 
     Runs on each `db_engine` leg. A second `new_session()` is a real concurrent writer.
     """
-    run_migrations()
+    _migrate(db_engine, migrated_sqlite)
     with new_session() as session:
         _seed_admin(session)
         yield session

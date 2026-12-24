@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  chartLineIndexes,
   entityRefPattern,
   findContainer,
   formatEntityRef,
@@ -37,6 +38,26 @@ describe("leaf line", () => {
     const attrs = { title: 'say "hi"', n: "a\nb" }
     expect(parseLeafLine(formatLeafLine("chart", attrs))?.attrs).toEqual(attrs)
     expect(formatLeafLine("chart", {})).toBe("::chart")
+  })
+})
+
+describe("chartLineIndexes", () => {
+  const indexes = (markdown: string) => chartLineIndexes(markdown.split("\n"))
+
+  it("yields the chart lines, bare or with attrs", () => {
+    expect(indexes('::chart{a="1"}\ntext ::chart{}\n::charts\n::chart \t')).toEqual([0, 3])
+  })
+
+  it("skips code blocks, an unclosed one to the end", () => {
+    expect(indexes("````\n```\n::chart\n````\n::chart\n~~~\n::chart")).toEqual([4])
+  })
+
+  it("reads CRLF lines", () => {
+    expect(indexes("```\r\n::chart\r\n```\r\n::chart\r")).toEqual([3])
+  })
+
+  it("takes backticks with a backtick after them as inline code", () => {
+    expect(indexes("``` a `b`\n::chart")).toEqual([1])
   })
 })
 

@@ -36,6 +36,7 @@ from pypsa_app.backend.models import (
     Study,
     User,
 )
+from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.session_events import TextDeltaFrame
 from pypsa_app.backend.services.assistant import monitors as monitors_module
 from pypsa_app.backend.services.assistant.graph import (
@@ -50,6 +51,7 @@ from pypsa_app.backend.services.assistant.turn_input import build_turn_input
 from pypsa_app.backend.services.assistant.versions import BLANK_TOPIC_PROMPT, last_reply
 from pypsa_app.backend.services.documents import reports as document_reports
 from pypsa_app.backend.services.documents import service as document_service
+from pypsa_app.backend.services.documents.chat_uses import chat_uses
 from pypsa_app.backend.services.metering import record_usage
 from pypsa_app.backend.services.study.asks import open_batch
 from pypsa_app.backend.workdir.paths import (
@@ -64,7 +66,7 @@ from tests.backend.api.routes.agent.helpers import (
 )
 from tests.support.agent import instructions_text, networks_payload
 from tests.support.agent_llm import seed_agent_models
-from tests.support.documents import add_report
+from tests.support.documents import add_report, compare_body
 from tests.support.graph_docs import store_study_document
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import settings_override
@@ -1732,7 +1734,7 @@ def test_fork_refusals(agent_client, db: Session, other_user_client) -> None:
     assert _fork(other_user_client, sid, done.id).status_code == 404
 
 
-def test_fork_copies_documents_and_keeps_the_original_message(
+def test_fork_copies_documents_and_moves_them_to_the_copied_messages(
     agent_client, db: Session, project, session_id
 ) -> None:
     first = _seed_reply(db, session_id, "user", "one", seconds=0)
@@ -1770,7 +1772,7 @@ def test_fork_copies_documents_and_keeps_the_original_message(
     (version,) = db.scalars(
         select(DocumentVersion).where(DocumentVersion.document_id == copy.id)
     )
-    assert version.message_id == reply.id
+    assert version.message_id == _forked_rows(db, r.json())[-1].id
     (entry,) = db.scalars(select(BoardEntry).where(BoardEntry.project_id == branch_id))
     assert entry.document_id == copy.id
     # A chart added in the branch is absent from the parent.
@@ -1808,6 +1810,244 @@ def test_a_side_row_is_not_in_the_session_view(agent_client, db: Session) -> Non
 
     assert [m["id"] for m in body["messages"]] == [str(first.id), str(reply.id)]
     assert str(side.id) not in {m["id"] for m in body["messages"]}
+
+
+def _chat_chart(
+    db: Session, project: Project, message: AgentMessage, *, listed: bool = False
+) -> uuid.UUID:
+    return document_service.create(
+        db,
+        editor_access(project, _caller(db)),
+        "chart",
+        "C",
+        compare_body(),
+        message_id=message.id,
+        listed=listed,
+    ).id
+
+
+def _delete_session(agent_client: TestClient, db: Session, session_id: str) -> None:
+    r = agent_client.delete(f"{AGENT_PREFIX}/sessions/{session_id}")
+    assert r.status_code == 204, r.text
+    db.expire_all()
+
+
+def test_delete_session_takes_its_unlisted_charts_and_leaves_listed_ones(
+    agent_client, db: Session, project, session_id
+) -> None:
+    reply = _seed_reply(db, session_id, "assistant", "a")
+    unlisted = _chat_chart(db, project, reply)
+    listed = _chat_chart(db, project, reply, listed=True)
+
+    _delete_session(agent_client, db, session_id)
+
+    assert db.get(Document, unlisted) is None
+    assert db.get(Document, listed) is not None
+
+
+def test_delete_session_keeps_an_unlisted_chart_written_outside_it(
+    agent_client, db: Session, project, session_id
+) -> None:
+    access = editor_access(project, _caller(db))
+    reply = _seed_reply(db, session_id, "assistant", "a")
+    other_sid = _create_session(agent_client, str(project.id))
+    other = _seed_reply(db, other_sid, "assistant", "b")
+    refined_elsewhere = _chat_chart(db, project, reply)
+    edited_by_hand = _chat_chart(db, project, reply)
+    for chart_id, message_id in ((refined_elsewhere, other.id), (edited_by_hand, None)):
+        document_service.save(
+            db,
+            access,
+            chart_id,
+            version=1,
+            body=compare_body().model_copy(update={"caption": "Refined"}),
+            message_id=message_id,
+        )
+
+    _delete_session(agent_client, db, session_id)
+
+    assert db.get(Document, refined_elsewhere) is not None
+    assert db.get(Document, edited_by_hand) is not None
+
+
+def test_delete_session_leaves_the_charts_a_fork_copied(
+    agent_client, db: Session, project, session_id
+) -> None:
+    first = _seed_reply(db, session_id, "user", "one")
+    reply = _seed_reply(db, session_id, "assistant", "a", prompt_id=first.id, seconds=1)
+    original = _chat_chart(db, project, reply)
+    branch = _fork(agent_client, session_id, reply.id).json()
+
+    _delete_session(agent_client, db, session_id)
+
+    assert db.get(Document, original) is None
+    branch_id = uuid.UUID(branch["project"]["id"])
+    assert db.scalar(select(Document.id).where(Document.project_id == branch_id))
+
+
+def _show(db: Session, message: AgentMessage, part: dict) -> None:
+    message.parts = {"version": 1, "parts": [*message.parts["parts"], part]}
+    db.commit()
+
+
+def _chart_part(project: Project, chart_id: uuid.UUID, version: int) -> dict:
+    return {
+        "type": "chart",
+        "project_id": str(project.id),
+        "address": f"chart:{chart_id}@{version}",
+        "title": "C",
+    }
+
+
+def _refine(
+    db: Session,
+    project: Project,
+    chart_id: uuid.UUID,
+    version: int,
+    message: AgentMessage | None,
+) -> None:
+    document_service.save(
+        db,
+        editor_access(project, _caller(db)),
+        chart_id,
+        version=version,
+        body=compare_body().model_copy(update={"caption": f"after {version}"}),
+        message_id=message.id if message else None,
+    )
+
+
+def _versions(db: Session, document_id: uuid.UUID) -> list[tuple[int, uuid.UUID]]:
+    return [
+        (v.number, v.message_id)
+        for v in db.scalars(
+            select(DocumentVersion)
+            .where(DocumentVersion.document_id == document_id)
+            .order_by(DocumentVersion.number)
+        )
+    ]
+
+
+def _documents_of(db: Session, body: dict) -> list[Document]:
+    project_id = uuid.UUID(body["project"]["id"])
+    return list(db.scalars(select(Document).where(Document.project_id == project_id)))
+
+
+def test_a_fork_shows_its_own_copy_of_a_chat_chart_as_drawn(
+    agent_client, db: Session, project, session_id
+) -> None:
+    first = _seed_reply(db, session_id, "user", "one")
+    reply = _seed_reply(db, session_id, "assistant", "a", prompt_id=first.id, seconds=1)
+    second = _seed_reply(db, session_id, "user", "two", seconds=2)
+    later = _seed_reply(
+        db, session_id, "assistant", "b", prompt_id=second.id, seconds=3
+    )
+    original = _chat_chart(db, project, reply)
+    _show(db, reply, _chart_part(project, original, 1))
+    reply.compact_summary = f"Drew chart:{original}@1."
+    db.commit()
+    _refine(db, project, original, 1, later)
+
+    body = _fork(agent_client, session_id, reply.id).json()
+
+    copied = _forked_rows(db, body)[-1]
+    forked = db.get(Project, uuid.UUID(body["project"]["id"]))
+    found = document_service.resolve(
+        db,
+        editor_access(forked, _caller(db)),
+        Address.parse(copied.parts["parts"][-1]["address"]),
+    )
+    assert found.id != original
+    assert (found.version.number, found.listed) == (1, False)
+    assert _versions(db, found.id) == [(1, copied.id)]
+    assert copied.compact_summary == f"Drew chart:{found.id}@1."
+
+
+@pytest.mark.parametrize("shown_by", ["card", "directive", "layout"])
+def test_a_fork_takes_only_what_its_messages_show_of_another_chats_charts(
+    agent_client, db: Session, project, session_id, shown_by: str
+) -> None:
+    other_sid = _create_session(agent_client, str(project.id))
+    other = _seed_reply(db, other_sid, "assistant", "b")
+    shown = _chat_chart(db, project, other)
+    _chat_chart(db, project, other)
+    _refine(db, project, shown, 1, other)
+    _refine(db, project, shown, 2, None)
+    first = _seed_reply(db, session_id, "user", "one", seconds=1)
+    _show(
+        db,
+        first,
+        {
+            "card": _chart_part(project, shown, 2),
+            "directive": {
+                "type": "text",
+                "text": f'See\n::chart{{address="chart:{shown}@2"}}',
+            },
+            "layout": {
+                "type": "layout",
+                "layout": {
+                    "type": "pane",
+                    "tabs": [{"kind": "chart", "id": f"{shown}@2"}],
+                    "active": 0,
+                },
+                "adds": [],
+                "lines": [],
+            },
+        }[shown_by],
+    )
+    reply = _seed_reply(db, session_id, "assistant", "a", prompt_id=first.id, seconds=2)
+
+    body = _fork(agent_client, session_id, reply.id).json()
+
+    (copy,) = _documents_of(db, body)
+    assert _versions(db, copy.id) == [(2, _forked_rows(db, body)[0].id)]
+
+
+def test_delete_session_of_a_fork_takes_its_charts_and_leaves_the_originals(
+    agent_client, db: Session, project, session_id
+) -> None:
+    other_sid = _create_session(agent_client, str(project.id))
+    other = _seed_reply(db, other_sid, "assistant", "b")
+    borrowed = _chat_chart(db, project, other)
+    first = _seed_reply(db, session_id, "user", "one", seconds=1)
+    reply = _seed_reply(db, session_id, "assistant", "a", prompt_id=first.id, seconds=2)
+    _show(db, reply, _chart_part(project, borrowed, 1))
+    drawn = _chat_chart(db, project, reply)
+    body = _fork(agent_client, session_id, reply.id).json()
+    assert len(_documents_of(db, body)) == 2
+
+    _delete_session(agent_client, db, body["session"]["id"])
+
+    assert _documents_of(db, body) == []
+    assert _versions(db, drawn) == [(1, reply.id)]
+    assert _versions(db, borrowed) == [(1, other.id)]
+
+
+def test_a_fork_report_cites_the_forks_chart_and_both_are_its_uses(
+    agent_client, db: Session, project, session_id
+) -> None:
+    first = _seed_reply(db, session_id, "user", "one")
+    reply = _seed_reply(db, session_id, "assistant", "a", prompt_id=first.id, seconds=1)
+    original = _chat_chart(db, project, reply)
+    _show(db, reply, _chart_part(project, original, 1))
+    add_report(db, project, "R", f'::chart{{address="chart:{original}" id="c1"}}')
+    _refine(db, project, original, 1, None)
+
+    body = _fork(agent_client, session_id, reply.id).json()
+
+    documents = {d.kind: d for d in _documents_of(db, body)}
+    copy = documents["chart"]
+    assert [number for number, _ in _versions(db, copy.id)] == [1, 2]
+    markdown = db.scalar(
+        select(DocumentVersion.body).where(
+            DocumentVersion.document_id == documents["report"].id
+        )
+    )["markdown"]
+    assert f"chart:{copy.id}" in markdown
+    forked = db.get(Project, uuid.UUID(body["project"]["id"]))
+    access = editor_access(forked, _caller(db))
+    assert [u.session_id for u in chat_uses(db, access, copy.id)] == [
+        uuid.UUID(body["session"]["id"])
+    ]
 
 
 def _move_to_bundle(db: Session, session_id: str) -> str:

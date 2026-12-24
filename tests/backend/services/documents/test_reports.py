@@ -9,7 +9,13 @@ import pytest
 
 from pypsa_app.backend.errors import ForbiddenError, UnprocessableError
 from pypsa_app.backend.models import ProjectRole
-from pypsa_app.backend.schemas.documents import REPORT_TEXT_MAX, ReportBody
+from pypsa_app.backend.schemas.directive import cite_directive
+from pypsa_app.backend.schemas.documents import (
+    REPORT_TEXT_MAX,
+    ChartBody,
+    ReportBody,
+)
+from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.documents import reports, service
 from tests.support.users import add_project, add_user, editor_access
 
@@ -152,10 +158,64 @@ def test_first_heading(markdown: str, heading: str | None) -> None:
     assert reports.first_heading(markdown) == heading
 
 
-def test_network_paths_lists_each_path_once_in_order() -> None:
+def test_network_paths_lists_each_path_once_in_order(
+    db: Session, access: Access
+) -> None:
     one, two = uuid.uuid4(), uuid.uuid4()
 
     text = ':network{id="b.record"} :network{id="a.record"} :network{id="b.record"}'
-    found = reports.network_paths({one: text, two: ""})
+    found = reports.network_paths(db, access.project.id, {one: text, two: ""})
 
     assert found == {one: ["b.record", "a.record"], two: []}
+
+
+def _chart_on(path: str) -> ChartBody:
+    return ChartBody(
+        definition=parse_definition(
+            {
+                "source": "statistics",
+                "form": "bar",
+                "query": {"metric": "optimal_capacity"},
+                "networks": [path],
+            }
+        )
+    )
+
+
+def test_network_paths_names_a_cited_charts_networks_at_the_cited_version(
+    db: Session, access: Access
+) -> None:
+    chart = service.create(db, access, "chart", "C", _chart_on("old.record")).id
+    service.save(db, access, chart, version=1, body=_chart_on("new.record"))
+    report, pinned = uuid.uuid4(), uuid.uuid4()
+
+    found = reports.network_paths(
+        db,
+        access.project.id,
+        {
+            report: cite_directive(f"chart:{chart}"),
+            pinned: cite_directive(f"chart:{chart}@1"),
+        },
+    )
+
+    assert found == {report: ["new.record"], pinned: ["old.record"]}
+
+
+def test_network_paths_counts_a_network_board_item_but_no_folder_or_run_one(
+    db: Session, access: Access
+) -> None:
+    report = uuid.uuid4()
+    text = "\n".join(
+        cite_directive(address)
+        for address in (
+            "inputs:data/costs#inputs/balance",
+            "network:./results//a.record#results/balance-week",
+            f"run:{uuid.uuid4()}#compare/capacity",
+            f"chart:{uuid.uuid4()}",
+            "network:b.record",
+        )
+    )
+
+    found = reports.network_paths(db, access.project.id, {report: text})
+
+    assert found == {report: ["results/a.record"]}

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import TurnDeps
-from pypsa_app.backend.schemas.boards import Board
+from pypsa_app.backend.schemas.boards import Board, BoardFigure
 from pypsa_app.backend.schemas.catalogue import NetworkCatalogue
 from pypsa_app.backend.schemas.directive import network_ref
 from pypsa_app.backend.services import boards
@@ -77,10 +77,12 @@ async def describe_network(ctx: RunContext[TurnDeps], path: str) -> dict[str, An
     and the CO2 bus and limit. `entries` lists the catalogue charts; each
     carries either a `definition` or a `skipped` reason (e.g. `UNSOLVED`,
     `NO_LOAD`). Copy a definition into `create_chart` as is, or edit it
-    first, to draw that chart. An entry's `entry_id` is what `place_charts`
-    takes as `replace` (`hidden: true` marks a chart the user removed from the board;
-    its `entry_id` is then the slug, and placing it restores it).
-    `board` lists the figures placed beyond the catalogue.
+    first, to draw that chart. A figure the board shows carries its `address`:
+    `chart:<uuid>` where it has a chart of its own, which `place_charts` takes to
+    put it on another board, else its place on this board. An entry's `entry_id`
+    is what a `place_charts` entry item takes (`hidden: true` marks a chart the
+    user removed from the board; its `entry_id` is then the slug, and placing it
+    restores it). `board` lists the figures placed beyond the catalogue.
     """
 
     def read(db: Session, access: Access) -> tuple[NetworkCatalogue, Board]:
@@ -96,6 +98,12 @@ async def describe_network(ctx: RunContext[TurnDeps], path: str) -> dict[str, An
         )
     except CallError as e:
         return await calls.error_result(ctx.deps, e)
+
+    def address(figure: BoardFigure) -> str:
+        if figure.document is not None:
+            return figure.document.address
+        return str(boards.address_of("results", board.scope_id, figure.entry_id))
+
     slots = {f.slug: f for f in board.figures if f.slug is not None}
     hidden = {h.slug for h in board.hidden}
     entries = []
@@ -107,6 +115,7 @@ async def describe_network(ctx: RunContext[TurnDeps], path: str) -> dict[str, An
         elif entry.slug in slots:
             figure = slots[entry.slug]
             item["entry_id"] = figure.entry_id
+            item["address"] = address(figure)
             if figure.origin == "adjusted":
                 item["definition"] = figure.definition.model_dump(
                     mode="json", exclude_none=True
@@ -116,7 +125,12 @@ async def describe_network(ctx: RunContext[TurnDeps], path: str) -> dict[str, An
         "profile": catalogue.profile.model_dump(mode="json"),
         "entries": entries,
         "board": [
-            {"entry_id": f.entry_id, "title": f.title, "origin": f.origin}
+            {
+                "entry_id": f.entry_id,
+                "title": f.title,
+                "origin": f.origin,
+                "address": address(f),
+            }
             for f in board.figures
             if f.slug is None
         ],

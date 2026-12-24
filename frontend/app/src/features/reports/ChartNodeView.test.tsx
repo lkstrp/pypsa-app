@@ -8,7 +8,7 @@ import { act, screen, waitFor } from "@testing-library/react"
 import { EditorContent } from "@tiptap/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useActiveSessions } from "@/features/assistant"
-import { fixture } from "@/test/fixtures/charts/test-fixtures"
+import { fixture, networkDefinition } from "@/test/fixtures/charts/test-fixtures"
 import type { ChartRenderResponse } from "@/lib/api/types"
 import {
   PROJECT as PROJECT_RECORD,
@@ -18,7 +18,8 @@ import {
   stubFetch,
   type FetchStub,
 } from "@/test/query-harness"
-import { newReportEditor } from "./doc/editor"
+import { resolvedChart } from "@/test/fixtures/documents"
+import { editorMarkdown, newReportEditor } from "./doc/editor"
 
 const setOption = vi.fn()
 const init = vi.fn(() => ({
@@ -45,34 +46,28 @@ const DIRECTIVE = `::chart{source="statistics" form="bar" networks='["${NET}"]' 
 
 const RENDERED: ChartRenderResponse = {
   ...fixture("statistics.bar"),
-  directive: DIRECTIVE,
   networks: [{ id: NET, name: "Base case" }],
   title: "Capacity",
 }
 
-function mount(
-  markdown: string,
-  getReportName?: () => string | undefined,
-  getReportSlug?: () => string | undefined,
-) {
+function mount(markdown: string, getReportId?: () => string | undefined, editable = true) {
   const editor = newReportEditor({
     content: markdown,
-    editable: true,
+    editable,
     projectId: PROJECT,
-    getReportName,
-    getReportSlug,
+    getReportId,
   })
   renderApp(<EditorContent editor={editor} />, { stub: http })
   return editor
 }
 
 describe("ChartNodeView geo chart", () => {
-  const GRID: ChartRenderResponse = { ...fixture("grid.cells"), directive: DIRECTIVE }
+  const GRID: ChartRenderResponse = fixture("grid.cells")
 
   it("renders an input payload inline with no map actions", async () => {
     http.route("/api/v1/charts/render", GRID)
     routeProject(http, { ...PROJECT_RECORD, id: PROJECT })
-    mount(DIRECTIVE, () => "Q3")
+    mount(DIRECTIVE, () => "r1")
     await screen.findByRole("button", { name: "Edit directive" })
     expect(screen.queryByRole("button", { name: "Open on map" })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Add to map" })).not.toBeInTheDocument()
@@ -196,6 +191,90 @@ describe("ChartNodeView", () => {
   })
 })
 
+describe("ChartNodeView citation", () => {
+  const ADDRESS = "chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f"
+  const BY_ADDRESS = `/api/v1/projects/${PROJECT}/charts/by-address`
+  const RESOLVED = resolvedChart({
+    title: "Document name",
+    caption: "Document caption",
+    definition: networkDefinition("statistics.bar", [NET]),
+  })
+  const cite = (frame = "") => `::chart{address="${ADDRESS}" id="1a2b3c4d"${frame}}`
+
+  it("draws the definition the address resolves to, under the document's title and caption", async () => {
+    http.route(BY_ADDRESS, RESOLVED)
+    http.route("/api/v1/charts/render", RENDERED)
+
+    mount(cite())
+
+    await waitFor(() => expect(setOption).toHaveBeenCalled())
+    expect(apiRequests(http).find((r) => r.path === "/api/v1/charts/render")).toMatchObject({
+      body: { project_id: PROJECT, definition: RESOLVED.definition },
+    })
+    expect(screen.getByLabelText("title")).toHaveAttribute("placeholder", "Document name")
+    expect(screen.getByLabelText("caption")).toHaveAttribute("placeholder", "Document caption")
+  })
+
+  it("lets the directive's title and caption win", async () => {
+    http.route(BY_ADDRESS, RESOLVED)
+    http.route("/api/v1/charts/render", RENDERED)
+
+    mount(cite(' title="Mine" caption="Also mine"'), undefined, false)
+
+    await waitFor(() => expect(setOption).toHaveBeenCalled())
+    expect(screen.getByText("Mine")).toBeInTheDocument()
+    expect(screen.getByText("Also mine")).toBeInTheDocument()
+    expect(screen.queryByText("Document name")).not.toBeInTheDocument()
+    expect(screen.queryByText("Document caption")).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [404, "The chart shown here was deleted."],
+    [404, "Report 'q3' has no chart 'x'."],
+  ])("shows a placeholder for a %i and Remove deletes the node", async (status, detail) => {
+    http.route(BY_ADDRESS, { detail }, status)
+
+    const editor = mount(`Before\n\n${cite()}`)
+
+    expect(await screen.findByText(detail)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Remove figure" }))
+    expect(editorMarkdown(editor)).toBe("Before")
+  })
+
+  it("offers no Remove in a read-only report", async () => {
+    http.route(BY_ADDRESS, { detail: "The chart shown here was deleted." }, 404)
+
+    mount(cite(), undefined, false)
+
+    expect(await screen.findByText("The chart shown here was deleted.")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Remove figure" })).not.toBeInTheDocument()
+  })
+
+  it("shows any other refusal as an error, not as a missing figure", async () => {
+    http.route(BY_ADDRESS, { detail: "The network 'old' was deleted." }, 422)
+
+    mount(cite())
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The network 'old' was deleted.")
+    expect(screen.queryByRole("button", { name: "Remove figure" })).not.toBeInTheDocument()
+  })
+
+  it("accepts an edited citing line", async () => {
+    http.route(BY_ADDRESS, RESOLVED)
+    http.route("/api/v1/charts/render", RENDERED)
+    const editor = mount(cite())
+
+    await userEvent.click(await screen.findByRole("button", { name: "Edit directive" }))
+    const box = await screen.findByLabelText("Chart directive")
+    await userEvent.clear(box)
+    await userEvent.click(box)
+    await userEvent.paste(`::chart{address="${ADDRESS}@2" id="1a2b3c4d"}`)
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    expect(editorMarkdown(editor)).toBe(`::chart{address="${ADDRESS}@2" id="1a2b3c4d"}`)
+  })
+})
+
 describe("ChartNodeView adjust action", () => {
   function selectChart(editor: ReturnType<typeof mount>, title: string) {
     editor.state.doc.descendants((node, pos) => {
@@ -209,47 +288,75 @@ describe("ChartNodeView adjust action", () => {
     })
   }
 
-  async function adjust(editor: ReturnType<typeof mount>, title: string) {
+  async function adjust(editor: ReturnType<typeof mount>, title: string, choice?: string) {
     selectChart(editor, title)
     await screen.findByRole("button", { name: "Adjust in chat" })
     await userEvent.click(screen.getByRole("button", { name: "Adjust in chat" }))
-    await userEvent.type(await screen.findByLabelText("What to change"), "group by carrier{Enter}")
+    if (choice) await userEvent.click(await screen.findByRole("button", { name: choice }))
+    await userEvent.type(await screen.findByLabelText("What to change"), "group by carrier")
+    const send = screen.getByRole("button", { name: "Send" })
+    await waitFor(() => expect(send).toBeEnabled())
+    await userEvent.click(send)
   }
 
-  const line = (title: string) => `::chart{source="statistics" form="bar" title="${title}"}`
+  const line = (title: string, id?: string) =>
+    `::chart{source="statistics" form="bar" title="${title}"${id ? ` id="${id}"` : ""}}`
+  const USES_PATH = `/api/v1/projects/${PROJECT}/uses`
+  const PLACE = "report:r1#charts/bbbbbbbb"
+  const TWO_LINES = `${line("One", "aaaaaaaa")}\n\n${line("Two", "bbbbbbbb")}`
 
   beforeEach(() => {
     useActiveSessions.setState({ pendingMessage: {} })
     http.route("/api/v1/charts/render", RENDERED)
+    http.route(USES_PATH, [])
   })
 
-  it("sends the report format with the ordinal of the second chart", async () => {
-    const editor = mount(
-      `${line("One")}\n\n${line("Two")}`,
-      () => "Q3",
-      () => "q3-report",
-    )
+  it("names the report line of the chart, by its directive id", async () => {
+    const editor = mount(TWO_LINES, () => "r1")
     await adjust(editor, "Two")
     expect(useActiveSessions.getState().pendingMessage[PROJECT]).toBe(
-      'Adjust the chart "Two" in report Q3 (report q3-report, chart 2): group by carrier',
+      `Adjust the chart "Two" (chart ${PLACE}): group by carrier`,
     )
   })
 
-  it("counts a chart inside a row", async () => {
-    const md = `${line("One")}\n\n:::row\n\n${line("Two")}\n\n${line("Three")}\n\n:::`
-    const editor = mount(
-      md,
-      () => "Q3",
-      () => "q3-report",
-    )
-    await adjust(editor, "Three")
+  it("names the line as the place for a change only here", async () => {
+    http.route(USES_PATH, [
+      {
+        holder: "board",
+        address: `network:${NET}#results/capacity`,
+        title: "base",
+        pinned: false,
+        session_id: null,
+      },
+    ])
+    const editor = mount(TWO_LINES, () => "r1")
+    await adjust(editor, "Two", "Change only here")
     expect(useActiveSessions.getState().pendingMessage[PROJECT]).toBe(
-      'Adjust the chart "Three" in report Q3 (report q3-report, chart 3): group by carrier',
+      `Adjust the chart "Two" (chart ${PLACE}, scope ${PLACE}): group by carrier`,
     )
   })
 
-  it("shows no action without a report slug", async () => {
-    const editor = mount(line("One"), () => "Q3")
+  it("changes only the line when it pins an older version", async () => {
+    const chart = "chart:4f0c2a1e-9b7d-4c3a-8e21-5a6b7c8d9e0f"
+    http.route(`/api/v1/projects/${PROJECT}/charts/by-address`, (req: { url: string }) =>
+      new URL(req.url).searchParams.get("address") === `${chart}@1`
+        ? resolvedChart({ version: 1, newest: 1, pinned: true })
+        : resolvedChart({ version: 2, newest: 2 }),
+    )
+    const cited = `::chart{address="${chart}@1" title="Two" id="bbbbbbbb"}`
+    const editor = mount(cited, () => "r1")
+    await waitFor(() => expect(setOption).toHaveBeenCalled())
+    await adjust(editor, "Two")
+    expect(useActiveSessions.getState().pendingMessage[PROJECT]).toBe(
+      `Adjust the chart "Two" (chart ${PLACE}, scope ${PLACE}): group by carrier`,
+    )
+  })
+
+  it.each([
+    ["a report", line("One", "aaaaaaaa"), undefined],
+    ["a directive id", line("One"), () => "r1"],
+  ])("shows no action without %s", async (_, markdown, getReportId) => {
+    const editor = mount(markdown, getReportId)
     selectChart(editor, "One")
     await screen.findByRole("button", { name: "Edit directive" })
     expect(screen.queryByRole("button", { name: "Adjust in chat" })).not.toBeInTheDocument()

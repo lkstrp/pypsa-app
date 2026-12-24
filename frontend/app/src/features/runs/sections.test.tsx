@@ -68,6 +68,7 @@ describe("InputsSection geo figure", () => {
       ],
       hidden: [],
       skipped: [],
+      missing: [],
     }))
     renderApp(<InputsSection entity={run({ run_folder: FOLDER })} />, { stub: http })
     await screen.findByRole("button", { name: "Fullscreen" })
@@ -90,6 +91,7 @@ describe("InputsSection", () => {
       figures: [],
       hidden: [],
       skipped: [],
+      missing: [],
     }))
     renderApp(<InputsSection entity={run({ run_folder: FOLDER })} />, { stub: http })
     await waitFor(() =>
@@ -134,6 +136,7 @@ describe("InputsSection", () => {
       figures: [],
       hidden: [],
       skipped: [],
+      missing: [],
     }))
     const { client } = renderApp(<Harness />, { stub: http })
     const seen = recordInvalidations(client)
@@ -161,6 +164,7 @@ describe("CompareSection", () => {
       figures: [],
       hidden: [],
       skipped: [],
+      missing: [],
     }))
     const { client } = renderApp(<CompareHarness />, { stub: http })
     await waitFor(() =>

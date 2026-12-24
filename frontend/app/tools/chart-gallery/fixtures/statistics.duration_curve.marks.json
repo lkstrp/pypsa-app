@@ -124,7 +124,6 @@
   },
   "source": "statistics"
  },
- "directive": "::chart{source=\"statistics\" form=\"duration_curve\" networks='[\"network-a\"]' query='{\"metric\":\"prices\",\"groupby\":[\"bus_carrier\"],\"filters\":{\"bus_carrier\":\"AC\"},\"step\":\"snapshot\"}' marks='{\"mean\":true,\"above\":[100.0],\"below\":[10.0]}'}",
  "lint": {
   "facet": null,
   "notes": [

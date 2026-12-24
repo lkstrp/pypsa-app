@@ -131,7 +131,6 @@
    "sort": "desc"
   }
  },
- "directive": "::chart{source=\"statistics\" form=\"bar\" networks='[\"network-a\"]' query='{\"metric\":\"installed_capacity\",\"groupby\":[\"bus_carrier\",\"carrier\"]}' style='{\"colors\":{\"gas\":\"#b5651d\",\"wind\":\"teal\"},\"axes\":{\"y\":{\"max\":400000.0}},\"sort\":\"desc\",\"legend\":\"right\",\"height\":480,\"lines\":[{\"value\":200000.0,\"axis\":\"y\",\"label\":\"Target\"}]}'}",
  "lint": {
   "facet": null,
   "notes": [],

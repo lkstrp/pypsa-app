@@ -272,6 +272,8 @@ def _example_template(*, done: bool) -> tuple[Path, str]:
     atexit.register(shutil.rmtree, root, ignore_errors=True)
     record = root / "example.record"
     write_network_record(solved(n) if done else n, record)
+    manifest = record / "manifest.json"
+    manifest.write_text(json.dumps(json.loads(manifest.read_text()) | {"meta": {}}))
     return record, n.name
 
 
@@ -294,14 +296,42 @@ def add_example_record(project: Project, rel: str, *, done: bool = True) -> str:
     return rel
 
 
+# The projects directory that last took each reusable example directory.
+_example_users: dict[Path, Path] = {}
+
+
+def _example_root(projects: Path) -> Path:
+    """An emptied directory for a project under `projects`, the same in every test.
+
+    A test's second project gets a second one.
+    """
+    root = next((r for r, user in _example_users.items() if user != projects), None)
+    if root is None:
+        root = Path(tempfile.mkdtemp(prefix="example-project-"))
+        atexit.register(shutil.rmtree, root, ignore_errors=True)
+    shutil.rmtree(root)
+    root.mkdir()
+    _example_users[root] = projects
+    return root
+
+
 def add_example_project(
     db: Session, owner: User, *, done: bool = True
 ) -> RecordedNetwork:
-    """`add_project_record` with the example network, solved if ``done``."""
+    """`add_project_record` with the example network, solved if ``done``.
+
+    The project's directory links to one the process reuses, refilled here. Record
+    reads are cached by resolved path and manifest mtime, both the same in every
+    test, so the seconds of profiling the example are spent once. A record a test
+    rewrites gets a new mtime and is read again.
+    """
     project = add_project(db, owner)
-    rel = add_example_record(
-        project, f"networks/{uuid.uuid4().hex[:8]}.record", done=done
-    )
+    rel = "networks/example.record"
+    root = _example_root(project_dir(project).parent)
+    template, _ = _example_template(done=done)
+    shutil.copytree(template, root / rel)
+    project_dir(project).parent.mkdir(parents=True, exist_ok=True)
+    project_dir(project).symlink_to(root)
     return RecordedNetwork(project.id, rel, project_dir(project) / rel, project)
 
 

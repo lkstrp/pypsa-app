@@ -1,10 +1,8 @@
 /** `tests/fixtures/directives.json`, the cases pytest reads too: both grammars must agree on every one. */
 import { describe, expect, it } from "vitest"
-import { chartDirective } from "@/features/charts/attrs"
-import type { ChartDefinition } from "@/lib/api/types"
+import { citeDirective } from "@/features/charts/attrs"
 import { chartLine, chartLineAttrs, chartNodeAttrs } from "@/features/reports/doc/chart-node"
 import directives from "@fixtures/directives.json"
-import chartPartDefinitions from "@fixtures/chart_part_definitions.json"
 
 import {
   formatAttrs,
@@ -22,23 +20,14 @@ interface Fixtures {
   leaves: { line: string; name: string; attrs: Attrs; canonical: string }[]
   refs: { text: string; kind: string; id: string; canonical: string }[]
   literals: string[]
-  charts: { line: string; attrs: Attrs; definition: Record<string, unknown>; frame: Attrs }[]
+  charts: { line: string; attrs: Attrs }[]
+  citations: { address: string; id: string | null; frame: Attrs; attrs: Attrs; line: string }[]
 }
 
 // The inferred JSON type unions every case's attr keys as optional undefined; this is the shape the cases have.
 const fixtures = directives as unknown as Fixtures
 
 const KINDS = ["run", "network", "report"]
-
-const galleries = Object.entries(
-  import.meta.glob<{ directive: string }>("@gallery-fixtures/*.json", {
-    eager: true,
-    import: "default",
-  }),
-).map(([file, payload]) => ({
-  name: file.split("/").pop() as string,
-  directive: payload.directive,
-}))
 
 /** The editor's serialization of a directive line: through the node attrs and back out. */
 const reserialized = (line: string): string =>
@@ -77,20 +66,18 @@ describe("chart lines", () => {
     expect(parseLeafLine(line)?.attrs).toEqual(attrs)
     expect(reserialized(line)).toBe(line)
   })
+})
 
-  // The definitions are what the backend sends in a `ChartPart` (`chart_part_definitions.json`).
-  it.each(fixtures.charts)("chartDirective writes the backend's line: $line", (c) => {
-    const definition = (chartPartDefinitions as Record<string, unknown>)[
-      c.line
-    ] as unknown as ChartDefinition
-    expect(chartDirective(definition, c.frame)).toBe(c.line)
+describe("citation lines", () => {
+  it.each(fixtures.citations)("the backend's line is the editor's: $line", ({ line, attrs }) => {
+    expect(parseLeafLine(line)?.attrs).toEqual(attrs)
+    expect(reserialized(line)).toBe(line)
   })
 
-  it("covers the gallery fixtures", () => {
-    expect(galleries.length).toBeGreaterThan(0)
-  })
-
-  it.each(galleries)("the gallery directive $name is the editor's line", ({ directive }) => {
-    expect(reserialized(directive)).toBe(directive)
+  // The server adds the id on save, so it must land where the editor writes it.
+  it.each(fixtures.citations)("citeDirective writes it, short of the id: $line", (c) => {
+    const node = chartNodeAttrs(parseLeafLine(citeDirective(c.address, c.frame))!.attrs)
+    expect(chartLine(chartLineAttrs({ ...node, id: c.id }))).toBe(c.line)
+    if (c.id === null) expect(citeDirective(c.address, c.frame)).toBe(c.line)
   })
 })

@@ -353,7 +353,6 @@
   },
   "source": "compare"
  },
- "directive": "::chart{source=\"compare\" form=\"dots\" networks='[\"network-a\",\"network-b\",\"network-c\",\"network-d\"]' query='{\"metric\":\"capacity_factor\",\"by\":\"carrier\"}'}",
  "lint": {
   "facet": null,
   "notes": [

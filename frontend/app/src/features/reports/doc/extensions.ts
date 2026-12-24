@@ -70,8 +70,7 @@ export function reportExtensions(
     slashMenu?: boolean
     atPicker?: AtPickerOptions
     projectId?: string
-    getReportName?: () => string | undefined
-    getReportSlug?: () => string | undefined
+    getReportId?: () => string | undefined
   } = {},
 ): Extensions {
   const math = reportMathExtensions()
@@ -92,8 +91,7 @@ export function reportExtensions(
     CalloutNode,
     ChartDirective.configure({
       projectId: opts.projectId,
-      getReportName: opts.getReportName,
-      getReportSlug: opts.getReportSlug,
+      getReportId: opts.getReportId,
     }),
     RowContainer,
     math.blockMath,

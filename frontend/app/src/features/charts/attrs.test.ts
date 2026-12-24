@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { parseAttrs } from "@/lib/directive"
-import { CHART_ATTRS, chartDirective, definitionFromAttrs } from "./attrs"
+import { CHART_ATTRS, definitionFromAttrs } from "./attrs"
 
 const line = (directive: string) => parseAttrs(directive.slice("::chart{".length, -1))
 
@@ -89,22 +89,6 @@ describe("definitionFromAttrs", () => {
       expect(definitionFromAttrs({ ...base, [key]: "{" }).problem).toBe(`${key} is not valid JSON`)
       expect(definitionFromAttrs({ ...base, [key]: "[1]" }).problem).toBe(`${key} is not an object`)
     }
-  })
-
-  it("writes style and echarts compact and omits them when empty", () => {
-    const def = {
-      source: "statistics",
-      form: "bar",
-      query: {},
-      networks: ["a"],
-      style: { legend: "right" },
-      echarts: { animation: false },
-    } as unknown as Parameters<typeof chartDirective>[0]
-    expect(chartDirective(def)).toBe(
-      `::chart{source="statistics" form="bar" networks='["a"]' style='{"legend":"right"}' echarts='{"animation":false}'}`,
-    )
-    const empty = { ...def, style: {}, echarts: {} } as typeof def
-    expect(chartDirective(empty)).toBe(`::chart{source="statistics" form="bar" networks='["a"]'}`)
   })
 
   it("parses a single-form source with its form and an empty query", () => {

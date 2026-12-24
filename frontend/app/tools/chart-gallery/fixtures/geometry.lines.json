@@ -132,7 +132,6 @@
   },
   "source": "geometry"
  },
- "directive": "::chart{source=\"geometry\" form=\"lines\" files='[\"lines.geojson\"]' query='{\"unit\":\"MW\",\"value\":\"capacity\"}'}",
  "lint": {
   "facet": null,
   "notes": [],

@@ -28,7 +28,8 @@ __all__ = ["Stored", "StoredRow", "read_stored"]
 class StoredRow:
     """A board row with what its chart document currently holds.
 
-    A row without a `document` only flips its slot.
+    A row without a `document` flips its slot, or is an appended one whose chart
+    was deleted.
     """
 
     id: uuid.UUID

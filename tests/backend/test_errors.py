@@ -225,6 +225,7 @@ def test_every_survivor_has_a_string_detail() -> None:
         name="R",
         slug="r",
         address=f"report:{rid}",
+        listed=True,
         project_id=uuid.uuid4(),
         version=VersionInfo(
             number=3,

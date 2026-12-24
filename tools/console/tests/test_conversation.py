@@ -153,6 +153,27 @@ def test_cards_follow_their_calls(content: Conversation) -> None:
     assert _of(content.turns[6], RunRef)[0].run_id.startswith("7a11")
 
 
+def test_an_adjusted_chart_shows_the_card_of_a_drawn_one(
+    content: Conversation,
+) -> None:
+    # The fixture's chart calls, renamed, since both tools answer in the same shape.
+    spans = [
+        replace(
+            row,
+            attributes={
+                k: v.replace('"create_chart"', '"adjust_chart"')
+                if isinstance(v, str)
+                else v
+                for k, v in row.attributes.items()
+            },
+        )
+        for row in load_fixture("content")
+    ]
+    turn = build_conversation("s", spans).turns[4]
+    assert "adjust_chart" in [c.name for c in _of(turn, ToolCall)]
+    assert _of(turn, ChartCard) == _of(content.turns[4], ChartCard) != []
+
+
 def test_report_tools_give_report_refs() -> None:
     turn = build_conversation("s", load_fixture("report")).turns[0]
     refs = _of(turn, ReportRef)

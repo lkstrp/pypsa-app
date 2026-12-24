@@ -10,9 +10,7 @@ refusal did.
 """
 
 import json
-from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
-from uuid import uuid4
 
 from pydantic import TypeAdapter, ValidationError
 from pydantic_ai import ModelRetry, RunContext
@@ -23,8 +21,10 @@ from pypsa_app.backend.agent.calls import CallError, CallRefusal
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.schemas.agent import ChartPart, ChartRef, ChartRefPart
+from pypsa_app.backend.schemas.address import Address
+from pypsa_app.backend.schemas.agent import ChartPart, ChartRefPart
 from pypsa_app.backend.schemas.boards import (
+    PlaceAddress,
     PlaceDefinition,
     PlacedEntry,
     PlaceEntry,
@@ -36,9 +36,11 @@ from pypsa_app.backend.schemas.charts import (
     MAX_MEMBERS,
     MAX_NETWORKS,
     ChartDefinition,
+    ChartRenderResponse,
 )
-from pypsa_app.backend.schemas.directive import definition_payload
-from pypsa_app.backend.services import boards
+from pypsa_app.backend.schemas.directive import cite_directive, definition_payload
+from pypsa_app.backend.schemas.documents import ChartBody
+from pypsa_app.backend.services import boards, pointers
 from pypsa_app.backend.services.assistant import chart_readback
 from pypsa_app.backend.services.charts import reference
 from pypsa_app.backend.services.charts.definition import source_of
@@ -48,6 +50,8 @@ from pypsa_app.backend.services.charts.limits import MAX_PANELS
 from pypsa_app.backend.services.charts.recipes import NetworkSet, recipes
 from pypsa_app.backend.services.charts.render import render_chart_written
 from pypsa_app.backend.services.charts.sample import row_sample
+from pypsa_app.backend.services.documents import service as documents
+from pypsa_app.backend.services.documents.kinds import NAME_MAX
 from recordstats import METRICS
 
 if TYPE_CHECKING:
@@ -174,6 +178,17 @@ def _definition(raw: dict[str, Any], where: str = "") -> ChartDefinition:
         raise ModelRetry("\n".join([*found, hint])) from e
 
 
+def _scope(text: str) -> Address | None:
+    """Return the place `text` names, None for every place."""
+    if text == "everywhere":
+        return None
+    try:
+        return Address.parse(text)
+    except UnprocessableError as e:
+        msg = f'scope is "everywhere" or a place address, got {text!r}'
+        raise UnprocessableError(msg) from e
+
+
 def _items(raw: list[dict[str, Any]]) -> list[PlaceItem]:
     """Return the typed board items, else a `ModelRetry` naming the item to fix."""
     items: list[PlaceItem] = []
@@ -183,9 +198,12 @@ def _items(raw: list[dict[str, Any]]) -> list[PlaceItem]:
             if "entry" in item:
                 items.append(PlaceEntry.model_validate(item))
                 continue
+            if "address" in item:
+                items.append(PlaceAddress.model_validate(item))
+                continue
             definition = item.get("definition")
             if not isinstance(definition, dict):
-                msg = f"{where}give a `definition` object or an `entry`"
+                msg = f"{where}give a `definition` object, an `entry` or an `address`"
                 raise ModelRetry(msg)
             typed = _definition(definition, f"{where}definition.")
             items.append(PlaceDefinition.model_validate({**item, "definition": typed}))
@@ -212,9 +230,7 @@ instructions = family.instructions(
 
 
 _FILE_HINTS = {
-    "live": (
-        "A run is live; wait for the run to finish, then call create_chart again."
-    ),
+    "live": ("A run is live; wait for the run to finish, then call the tool again."),
 }
 
 
@@ -229,27 +245,37 @@ def _file_state_result(refusal: CallRefusal) -> dict[str, Any]:
     return {"error": str(refusal), "state": state, "path": path, "hint": hint}
 
 
-@effects.tool(toolset, touches=frozenset(), part=ChartPart)
+def _lint(rendered: ChartRenderResponse) -> dict[str, Any]:
+    """Return the drawn chart's lint with its first rows."""
+    lint = rendered.lint.model_dump(mode="json")
+    lint["sample"] = row_sample(rendered.data)
+    return lint
+
+
+@effects.tool(toolset, touches=frozenset({"documents"}), part=ChartPart)
 async def create_chart(
-    ctx: RunContext[TurnDeps], definition: dict[str, Any]
+    ctx: RunContext[TurnDeps],
+    definition: dict[str, Any],
+    title: str | None = None,
 ) -> dict[str, Any]:
-    """Validate a chart definition and draw it in the chat.
+    """Validate a chart definition, draw it in the chat and store the chart.
 
     `definition` is an object: `source` (the chart kind), `networks` (record
     paths from list_networks, in the order the chart draws them) or `files`,
     and what the kind takes beside them (`form`, `query`, `style` and so on).
     `chart_reference` lists that for a kind; a definition from
     `describe_network`, a topic card or `read_chart` is passed as it is. A
-    refusal names the field or rule to change; fix the definition and call
-    again. Nothing is stored: the result's `directive` is the whole chart, a
-    `::chart{...}` line to paste as is into a finding or a message. To change
-    the chart's content, call again; the directive's own attributes are for
-    the frame (title, subtitle, caption, credit, width) and a network path
-    repair. The result also carries `title` and `lint`: the encoding the chart
-    resolved to (x, series, series_count, points, unit), notes about anything
-    collapsed and the first rows the chart drew. Read it to check the chart
-    says what you intend before you quote it. `chart_id` names this chart in
-    the chat.
+    refusal names the field or rule to change and stores nothing; fix the
+    definition and call again. `title` names the chart, else its definition
+    does. The result's `address`, `chart:<uuid>@<n>`, is the chart as drawn
+    here; its `directive` is a `::chart{...}` line citing the chart, to paste
+    as is into a finding or a message, and it shows the chart's later changes.
+    To change the chart, call `adjust_chart` on its address; the directive's
+    own attributes are for the frame (title, subtitle, caption, credit, width).
+    The result also carries `lint`: the encoding the chart resolved to (x,
+    series, series_count, points, unit), notes about anything collapsed and the
+    first rows the chart drew. Read it to check the chart says what you intend
+    before you quote it.
     """
     try:
         typed = _definition(definition)
@@ -259,18 +285,119 @@ async def create_chart(
             action="create_chart",
             write=False,
         )
+        drawn = await calls.call(
+            ctx.deps,
+            lambda db, access: documents.create(
+                db,
+                access,
+                "chart",
+                (title or "").strip()[:NAME_MAX] or None,
+                ChartBody(definition=rendered.definition),
+                message_id=ctx.deps.message_id,
+                listed=False,
+            ),
+            action="create_chart",
+        )
     except CallRefusal as e:
         if "state" in e.body:
             return _file_state_result(e)
         return await calls.error_result(ctx.deps, e)
     except CallError as e:
         return await calls.error_result(ctx.deps, e)
-    shown = rendered.model_dump(mode="json", include={"directive", "title", "lint"})
-    shown["lint"]["sample"] = row_sample(rendered.data)
     return {
-        **shown,
-        "chart_id": ctx.tool_call_id or uuid4().hex,
+        "address": str(Address(surface=drawn.address, version=drawn.version.number)),
+        "directive": cite_directive(drawn.address),
         "definition": definition_payload(rendered.definition),
+        "title": drawn.name,
+        "lint": _lint(rendered),
+        "project_id": ctx.deps.project.project_id,
+    }
+
+
+@effects.tool(toolset, touches=frozenset({"boards", "documents"}), part=ChartPart)
+async def adjust_chart(
+    ctx: RunContext[TurnDeps],
+    address: str,
+    definition: dict[str, Any],
+    caption: str | None = None,
+    scope: str = "everywhere",
+) -> dict[str, Any]:
+    """Change the chart an address shows and draw the result in the chat.
+
+    `address` is any address `read_chart` takes. `definition` is the whole new
+    definition, as for create_chart, not a patch. Leave `caption` out to keep
+    the current one; a new one also replaces the caption of a report line you
+    name.
+
+    `scope` is "everywhere", which changes every place showing the chart that is
+    not pinned to an older version, or the address of one place, which gives
+    that place alone a copy: a board figure, a report line, or in a chat the
+    `chart:<uuid>@<n>` passed as `address`.
+
+    The change is saved at once; a refusal names what to fix and changes
+    nothing. The result has the chart's new pinned `address`, its `title`,
+    `definition` and `directive`, `copied` (only `scope` changed), `uses` (the
+    other places that showed the chart) and `lint` as for create_chart.
+    """
+
+    def read(
+        db: "Session", access: "Access"
+    ) -> tuple[Address, Address | None, str | None]:
+        target, place = Address.parse(address), _scope(scope)
+        if caption is not None:
+            return target, place, caption
+        shown = pointers.resolve_chart(db, access, target, draw_hidden=True)
+        if shown.place is not None:
+            # A board slot or a report line shows a caption the chart may not have.
+            shown = pointers.resolve_chart(db, access, shown.address, draw_hidden=True)
+        return target, place, shown.caption
+
+    try:
+        typed = _definition(definition)
+        target, place, kept = await calls.call(
+            ctx.deps, read, action="adjust_chart", write=False
+        )
+        rendered = await calls.acall(
+            ctx.deps,
+            lambda db, access: render_chart_written(db, access.project, typed),
+            action="adjust_chart",
+            write=False,
+        )
+        adjusted = await calls.call(
+            ctx.deps,
+            lambda db, access: pointers.adjust_chart(
+                db,
+                access,
+                target,
+                ChartBody(definition=rendered.definition, caption=kept),
+                scope=place,
+                message_id=ctx.deps.message_id,
+                session_id=ctx.deps.session_id,
+                recaption=caption is not None,
+            ),
+            action="adjust_chart",
+        )
+    except CallRefusal as e:
+        if "state" in e.body:
+            return _file_state_result(e)
+        return await calls.error_result(ctx.deps, e)
+    except CallError as e:
+        return await calls.error_result(ctx.deps, e)
+    for document_id, action in adjusted.documents.items():
+        ctx.deps.turn_changes.note_document(document_id, action)
+    for row in adjusted.rows:
+        ctx.deps.turn_changes.note_row(row)
+    return {
+        "address": adjusted.address,
+        "directive": cite_directive(Address.parse(adjusted.address).surface),
+        "definition": definition_payload(rendered.definition),
+        "title": adjusted.title,
+        "copied": adjusted.copied,
+        "uses": [
+            use.model_dump(mode="json", exclude={"session_id"}, exclude_none=True)
+            for use in adjusted.uses
+        ],
+        "lint": _lint(rendered),
         "project_id": ctx.deps.project.project_id,
     }
 
@@ -343,11 +470,13 @@ async def place_charts(
     `compare` is a run's uuid: its Compare board takes compare-source
     definitions only. Its entries are the `entry_id`s `get_run_status` lists
     under `compare`.
-    Each item is an object, a definition or an entry. A definition item carries
-    a `definition` (as for create_chart), an optional `caption`, and an optional
-    `replace`: the entry id of a figure on the board to swap this one in for
-    (on a network a catalogue slug or a uuid from describe_network; on a run
-    folder the `entry_id` of a figure on its Inputs board). An entry item is
+    Each item is an object: a definition, an entry or an address. A definition
+    item carries a `definition` (as for create_chart) and an optional `caption`.
+    An address item is `{"address": "chart:<uuid>"}` and places an existing
+    chart: the board shows that same chart and follows its newest version,
+    nothing is copied. A chart already on the board answers `existing` true. A
+    pinned `chart:<uuid>@<n>` is taken only where version n reads like the
+    newest; no other address form is placed. An entry item is
     `{"entry": <catalogue slug or entry id>}` and points at a figure already on
     the board: nothing is rendered or added, it answers `existing` true, and a
     hidden catalogue figure is shown again. A slug the catalogue does not draw
@@ -371,7 +500,7 @@ async def place_charts(
             case (None, str(), None):
                 kind, scope_id = "compare", str(calls.uuid_arg(compare, "compare"))
             case (None, None, str()):
-                kind, scope_id = "inputs", PurePosixPath(inputs).as_posix()
+                kind, scope_id = "inputs", inputs
             case _:
                 msg = "give exactly one of network, compare and inputs"
                 raise UnprocessableError(msg)
@@ -390,6 +519,8 @@ async def place_charts(
     for p in placed:
         if p.document_id is not None and p.document is not None:
             ctx.deps.turn_changes.note_document(p.document_id, p.document)
+        if p.row is not None:
+            ctx.deps.turn_changes.note_row(p.row)
     project_id = ctx.deps.project.project_id
     return {
         "placed": [
@@ -406,33 +537,30 @@ async def place_charts(
 
 
 @effects.tool(toolset, touches=frozenset())
-async def read_chart(ctx: RunContext[TurnDeps], ref: ChartRef) -> dict[str, Any]:
-    """Read back the definition of a chart already drawn.
+async def read_chart(ctx: RunContext[TurnDeps], address: str) -> dict[str, Any]:
+    """Read back the chart an address shows.
 
     Use it to change one thing and keep the rest.
 
-    `ref` names the chart by its surface. `{"surface": "chat", "chart": <chart_id>}`
-    is a chart of this chat, by the `chart_id` its create_chart result carried.
-    `{"surface": "board", "board": <results|inputs|compare>, "scope":
-    <network path, run folder or run uuid>, "entry": <slug or entry id>}` is a
-    figure on a board. `{"surface": "report", "report": <slug>, "chart": <n>}`
-    is the n-th `::chart` line of a report, counted from 1 in document order,
-    rows included. The result is the `definition`, its `frame`
-    (title, caption and so on) and the `directive` line. A report chart also
-    returns its stored `line`, to use as `old_string` in `edit_report`, and
-    `version`. To modify, send the whole definition again: create_chart for a
-    chat chart, `place_charts` with `replace` for a board entry, `edit_report`
-    for a report line. Check the returned title matches the chart you mean.
+    `chart:<uuid>` is a chart's newest version, `chart:<uuid>@<n>` version n,
+    as a create_chart result names it. `network:<path>#results/<item>`,
+    `inputs:<folder>#inputs/<item>`, `run:<id>#inputs/<item>` and
+    `run:<id>#compare/<item>` are figures on a board; the item is a slug or an
+    `entry_id`.
+    `report:<uuid or slug>#charts/<id>` is the `::chart` line of a report with
+    that `id` attribute. The result is the chart's `address`, its `place` (the
+    board or report figure asked for), `version` and `newest` (null for a board
+    figure nobody changed), `title`, `caption`, `definition`, `frame` (what a
+    report line sets) and the `directive` line. To change the chart, send its
+    address and the whole new definition to `adjust_chart`. Check the returned
+    title matches the chart you mean.
     """
-    deps = ctx.deps
     try:
         return await calls.call(
-            deps,
-            lambda db, access: chart_readback.read_chart_action(
-                db, access, deps.session_id, deps.focused_report_id, ref
-            ),
+            ctx.deps,
+            lambda db, access: chart_readback.read_chart_action(db, access, address),
             action="read_chart",
             write=False,
         )
     except CallError as e:
-        return await calls.error_result(deps, e)
+        return await calls.error_result(ctx.deps, e)

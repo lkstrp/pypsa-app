@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from fastapi.testclient import TestClient
 
+from pypsa_app.backend.api.routes.project_charts import router as charts_router
 from pypsa_app.backend.api.routes.project_documents import router
 from pypsa_app.backend.models import AgentMessage, ProjectRole
 from pypsa_app.backend.schemas.documents import ReportBody
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
 
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
-    return ((router, "/projects"),)
+    return ((router, "/projects"), (charts_router, "/projects"))
 
 
 class Setup:
@@ -149,16 +150,52 @@ def test_a_bad_body_is_422(setup: Setup) -> None:
     assert res.status_code == 422
 
 
-def test_duplicate_uses_and_delete(setup: Setup) -> None:
+def test_duplicate_and_delete(setup: Setup) -> None:
     made = setup.report(name="Orig")
     copy = setup.client.post(setup.url(f"/{made['id']}/duplicate"))
     assert copy.status_code == 201
     assert copy.json()["name"] == "Orig copy"
-    assert setup.client.get(setup.url(f"/{made['id']}/uses")).json() == []
 
     gone = setup.client.delete(setup.url(f"/{made['id']}"))
     assert gone.status_code == 204
     assert setup.client.get(setup.url(f"/{made['id']}")).status_code == 404
+
+
+def test_uses_are_looked_up_by_address_without_the_asking_chat(setup: Setup) -> None:
+    made = setup.report()
+    session = add_session(setup.db, setup.owner, setup.project)
+    chip = {
+        "type": "document-ref",
+        "document_id": made["id"],
+        "kind": "report",
+        "name": "R",
+    }
+    setup.db.add(
+        AgentMessage(
+            session_id=session.id,
+            role="assistant",
+            parts={"version": 1, "parts": [chip]},
+        )
+    )
+    setup.db.commit()
+    url = f"/projects/{setup.project.id}/uses"
+    params = {"address": made["address"]}
+
+    res = setup.client.get(url, params=params)
+
+    assert res.status_code == 200, res.text
+    assert res.json() == [
+        {
+            "holder": "chat",
+            "address": None,
+            "title": session.name,
+            "pinned": False,
+            "session_id": str(session.id),
+        }
+    ]
+    asking = {**params, "session_id": str(session.id)}
+    assert setup.client.get(url, params=asking).json() == []
+    assert setup.client.get(url, params={"address": "nonsense"}).status_code == 422
 
 
 @pytest.mark.parametrize("name", ["", "   ", "a\x00b"])
@@ -180,7 +217,8 @@ def test_a_viewer_reads_but_every_write_is_403(setup: Setup) -> None:
     assert setup.client.get(setup.url(), params={"kind": "report"}).status_code == 200
     assert setup.client.get(path).status_code == 200
     assert setup.client.get(f"{path}/versions").status_code == 200
-    assert setup.client.get(f"{path}/uses").status_code == 200
+    uses = f"/projects/{setup.project.id}/uses"
+    assert setup.client.get(uses, params={"address": made["address"]}).json() == []
     writes = [
         setup.client.post(setup.url(), json={"kind": "report", "name": "n"}),
         setup.client.put(path, json={"kind": "report", "version": 1, "name": "n"}),
@@ -272,3 +310,27 @@ def test_a_bad_map_layer_is_422_on_create_and_save(
     )
     assert res.status_code == 422
     assert reason in res.json()["detail"]
+
+
+def test_an_unlisted_document_is_read_by_address_and_kept(setup: Setup) -> None:
+    doc = service.create(
+        setup.db,
+        editor_access(setup.project, setup.owner),
+        "chart",
+        "C",
+        compare_body(),
+        listed=False,
+    )
+    setup.login(ProjectRole.VIEWER)
+
+    assert setup.client.get(setup.url(), params={"kind": "chart"}).json() == []
+    assert setup.client.get(setup.url(f"/{doc.id}")).json()["listed"] is False
+    assert setup.client.post(setup.url(f"/{doc.id}/keep")).status_code == 403
+
+    setup.login(ProjectRole.EDITOR)
+    res = setup.client.post(setup.url(f"/{doc.id}/keep"))
+
+    assert res.status_code == 200, res.text
+    assert res.json()["listed"] is True
+    [item] = setup.client.get(setup.url(), params={"kind": "chart"}).json()
+    assert (item["id"], item["listed"]) == (str(doc.id), True)

@@ -1036,7 +1036,7 @@ class ChartLint(BaseModel):
 class ChartRenderResponse(BaseModel):
     """A rendered chart: the canonical definition, the payload flattened in.
 
-    It also carries the networks' names, the title, the directive and the lint.
+    It also carries the networks' names, the title and the lint.
     """
 
     definition: ChartDefinition
@@ -1050,5 +1050,4 @@ class ChartRenderResponse(BaseModel):
     networks: list[ChartNetwork]
     title: str
     credit: str | None = None
-    directive: str
     lint: ChartLint

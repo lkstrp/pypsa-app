@@ -260,8 +260,8 @@ describe("effectKeys", () => {
       "project-contents": [projectKeys.contents("p1")],
       workdir: [projectKeys.workdirRoot("p1"), ["boards", "p1", "inputs"]],
       networks: [networkKeys.list("p1")],
-      documents: [documentKeys.lists()],
-      boards: [boardKeys.all("p1")],
+      documents: [documentKeys.lists(), documentKeys.details(), ["chart-address", "latest"]],
+      boards: [boardKeys.all("p1"), ["chart-address", "latest"]],
       study: [agentKeys.study("s1")],
     } satisfies Record<Resource, QueryKeys>
     for (const [resource, want] of Object.entries(expected) as [Resource, QueryKeys][])
@@ -288,6 +288,8 @@ describe("effectKeys", () => {
       adminKeys.runs(),
       agentKeys.session("s1"),
       documentKeys.lists(),
+      documentKeys.details(),
+      ["chart-address", "latest"],
     ])
   })
 })

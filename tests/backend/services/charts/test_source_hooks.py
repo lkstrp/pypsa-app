@@ -114,7 +114,6 @@ def _written(
         data=_table("overlay", secondary=False),
         networks=[],
         title="t",
-        directive="",
         lint=ChartLint(
             x="t",
             series="series",

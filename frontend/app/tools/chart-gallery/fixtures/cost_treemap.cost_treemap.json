@@ -74,7 +74,6 @@
   "query": {},
   "source": "cost_treemap"
  },
- "directive": "::chart{source=\"cost_treemap\" form=\"cost_treemap\" networks='[\"network-a\"]'}",
  "lint": {
   "facet": null,
   "notes": [],

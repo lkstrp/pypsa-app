@@ -48,6 +48,7 @@ const REPORT: DocumentListItem = {
   effective_role: "editor",
   name: "CO2 targets",
   slug: "overview",
+  listed: true,
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   version: versionInfo(1),

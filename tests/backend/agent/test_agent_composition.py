@@ -415,6 +415,7 @@ async def test_registered_tool_names_are_pinned(
         "save_document",
         # charts
         "create_chart",
+        "adjust_chart",
         "chart_reference",
         "describe_file",
         "place_charts",
@@ -710,6 +711,7 @@ EXEC_FREE_TOOLS = {
     "save_document",
     "edit_report",
     "create_chart",
+    "adjust_chart",
     "chart_reference",
     "describe_file",
     "place_charts",

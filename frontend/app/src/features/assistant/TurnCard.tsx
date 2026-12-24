@@ -142,7 +142,7 @@ function ChartRow({
   if (!tab) return null
   const { desc, section, fields } = tab
   const key = tabKey(desc)
-  const removed = outcome === "removed"
+  const removed = outcome === "removed" || outcome === "taken off"
   const label = kindOf(desc).sections.find((s) => s.id === section)?.label ?? section
   return (
     <Row

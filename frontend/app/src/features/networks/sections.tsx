@@ -1,9 +1,7 @@
 /** The network tab's Results, Map and Tables sections, each lazy loading its view so neither chunk loads until it is active. */
 import { lazy } from "react"
-import { AddToReportMenu, requestChatMessage } from "@/features/assistant"
+import { AddToReportMenu, AdjustInChat } from "@/features/assistant"
 import { BoardView } from "@/features/boards"
-import { AdjustPrompt } from "@/features/charts"
-import { withCaption } from "@/lib/directive"
 import type { NetworkDescriptor } from "./kind"
 
 const NetworkPreview = lazy(() => import("@/features/networks/map/NetworkPreview"))
@@ -15,25 +13,8 @@ export function ResultsSection({ entity }: { entity: NetworkDescriptor }) {
       projectId={entity.projectId}
       kind="results"
       scopeId={entity.path}
-      renderAdjust={(figure, board) => (
-        <AdjustPrompt
-          title={figure.title}
-          target={{
-            surface: "board",
-            board: board.scope_kind,
-            scopeId: board.scope_id,
-            boardName: board.name,
-            entryId: figure.entry_id,
-          }}
-          onSend={(message) => requestChatMessage(entity.projectId, message)}
-        />
-      )}
-      renderExtra={(figure, payload) => (
-        <AddToReportMenu
-          projectId={entity.projectId}
-          block={withCaption(payload.directive, figure.gist)}
-        />
-      )}
+      renderAdjust={(target) => <AdjustInChat projectId={entity.projectId} target={target} />}
+      renderExtra={(address) => <AddToReportMenu projectId={entity.projectId} address={address} />}
     />
   )
 }

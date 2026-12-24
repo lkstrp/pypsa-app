@@ -198,7 +198,8 @@ every other fact the app coordinates on.
 
 ## Charts
 
-Charts are not files and not rows: a chart is an inline definition (source, form, networks or
-run files, query) that binds the networks or the run's files it draws from and renders live from
-them, so no stored chart and no `figures/<id>/` bundle exists. Charts bound to a run's files are
+Charts are not files: a chart is a [document](glossary.md#document) in the database. Its definition
+(source, form, networks or run files, query) binds the networks or the run's files it draws from
+and renders live from them, so no drawn result is stored and no `figures/<id>/` bundle exists. A
+built-in board figure that nobody adjusted has no document. Charts bound to a run's files are
 covered in [runs.md](runs.md#input-charts).

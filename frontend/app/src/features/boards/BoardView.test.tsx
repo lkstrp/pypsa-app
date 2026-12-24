@@ -7,6 +7,7 @@ import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { refKey } from "@/workspace/layout/model"
 import { fixture, networkDefinition } from "@/test/fixtures/charts/test-fixtures"
+import { versionInfo } from "@/test/fixtures/documents"
 import type { Board, BoardFigure } from "@/lib/api/types"
 import {
   PROJECT,
@@ -60,6 +61,7 @@ const board = (over: Partial<Board> = {}): Board => ({
   figures: [],
   hidden: [],
   skipped: [],
+  missing: [],
   ...over,
 })
 
@@ -118,6 +120,42 @@ describe("BoardView", () => {
     expect(sections[0]!.querySelectorAll("header p")).toHaveLength(1)
     expect(screen.getByText("Asked for in chat")).toBeInTheDocument()
     expect(screen.getByText("Adjusted in chat")).toBeInTheDocument()
+  })
+
+  it("hands the extra action a figure's chart, or its slot while it has none", async () => {
+    setup()
+    http.route("/api/v1/charts/render", fixture("statistics.bar"))
+    const document = {
+      id: "d1",
+      kind: "chart" as const,
+      address: "chart:d1",
+      name: "Own",
+      listed: true,
+      slug: null,
+      project_id: "p1",
+      effective_role: "owner" as const,
+      created_at: "2026-08-04T10:00:00Z",
+      updated_at: "2026-08-04T10:00:00Z",
+      version: versionInfo(1),
+    }
+    http.route(
+      BOARD_PATH,
+      board({ figures: [figure({ entry_id: "a", document }), figure({ entry_id: "b" })] }),
+    )
+    renderApp(
+      <TabProvider groupId="g" desc={NET_TAB}>
+        <BoardView
+          projectId="p1"
+          kind="results"
+          scopeId={NET}
+          renderExtra={(address) => <span>cites {address}</span>}
+        />
+      </TabProvider>,
+      { stub: http },
+    )
+
+    expect(await screen.findByText("cites chart:d1")).toBeInTheDocument()
+    expect(await screen.findByText(`cites network:${NET}#results/b`)).toBeInTheDocument()
   })
 
   it("scrolls inside its pane, with figures and without", async () => {
@@ -194,6 +232,58 @@ describe("BoardView", () => {
       expect(screen.queryByRole("button", { name: "Adjust" }) !== null).toBe(role === "editor")
       view.unmount()
     }
+  })
+
+  it.each([
+    ["results", NET, `network:${NET}#results/e1`],
+    ["inputs", "results/networks", "inputs:results/networks#inputs/e1"],
+    ["compare", "r1", "run:r1#compare/e1"],
+  ] as const)("hands Adjust the address of a %s figure's place", async (kind, scopeId, place) => {
+    setup()
+    http.route(
+      `/api/v1/projects/p1/boards/${kind}`,
+      board({ scope_kind: kind, scope_id: scopeId, figures: [figure({})] }),
+      200,
+    )
+    const renderAdjust = vi.fn(() => null)
+    renderApp(
+      <BoardView projectId="p1" kind={kind} scopeId={scopeId} renderAdjust={renderAdjust} />,
+      { stub: http },
+    )
+    await waitFor(() =>
+      expect(renderAdjust).toHaveBeenLastCalledWith({
+        address: place,
+        place,
+        title: "Capacity",
+      }),
+    )
+  })
+
+  it("shows each missing figure after the figures and removes its row on Remove figure", async () => {
+    setup()
+    http.route(BOARD_PATH, board({ figures: [figure({})], missing: ["row-9"] }))
+    http.route(`${BOARD_PATH}/entries/row-9`, board({ figures: [figure({})] }))
+    mount()
+    const placeholder = await screen.findByText("Missing figure")
+    const heading = screen.getByRole("heading", { name: "Capacity" })
+    expect(heading.compareDocumentPosition(placeholder)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(screen.getByText("The chart shown here was deleted.")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove figure" }))
+
+    await waitFor(() => expect(screen.queryByText("Missing figure")).not.toBeInTheDocument())
+    expect(apiRequests(http).find((r) => r.method === "DELETE")?.path).toBe(
+      `${BOARD_PATH}/entries/row-9`,
+    )
+  })
+
+  it("shows the missing figures of a board with no other figure, to a viewer without Remove figure", async () => {
+    setup("viewer")
+    http.route(BOARD_PATH, board({ missing: ["row-1", "row-2"] }))
+    mount()
+    expect(await screen.findAllByText("Missing figure")).toHaveLength(2)
+    expect(screen.queryByText("No figures yet")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Remove figure" })).not.toBeInTheDocument()
   })
 
   it("issues DELETE on Remove and POST on Restore", async () => {

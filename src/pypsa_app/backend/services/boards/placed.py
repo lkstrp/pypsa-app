@@ -10,7 +10,7 @@ from sqlalchemy import select
 from pypsa_app.backend.models import BoardEntry
 from pypsa_app.backend.schemas.boards import PlaceDefinition
 from pypsa_app.backend.schemas.documents import ChartBody
-from pypsa_app.backend.services.boards.kinds import KINDS
+from pypsa_app.backend.services.boards.kinds import KINDS, board_name
 
 if TYPE_CHECKING:
     import uuid
@@ -40,6 +40,7 @@ def check_placed(
     item = PlaceDefinition(definition=body.definition, caption=body.caption)
     rows = db.scalars(select(BoardEntry).where(BoardEntry.document_id == document_id))
     for row in rows.all():
-        KINDS[row.scope_kind.value].check_item(
-            _Placed(db, row.scope_id), access, "The chart", item
-        )
+        kind = row.scope_kind.value
+        name = board_name(db, access.project, kind, row.scope_id)
+        label = f"The chart on the {kind} board of {name!r}"
+        KINDS[kind].check_item(_Placed(db, row.scope_id), access, label, item)

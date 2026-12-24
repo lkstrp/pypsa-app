@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.auth.password import verify_password
 from pypsa_app.backend.errors import ConflictError, NotFoundError, UnprocessableError
 from pypsa_app.backend.models import (
+    AgentMessage,
+    Document,
     EmailTemplate,
     LedgerEntry,
     LedgerKind,
@@ -30,6 +32,9 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.schemas.auth import UserCreate
 from pypsa_app.backend.schemas.common import FilteredListParams
 from pypsa_app.backend.services.accounts import users as users_service
+from pypsa_app.backend.services.documents import service as documents
+from tests.support.agent_monitors import add_session
+from tests.support.documents import compare_body
 from tests.support.mail import outbox
 from tests.support.settings import settings_override
 from tests.support.users import (
@@ -39,6 +44,7 @@ from tests.support.users import (
     add_project,
     add_user,
     admin_user,
+    editor_access,
 )
 
 
@@ -461,3 +467,36 @@ def test_get_user_or_raise_unknown_id_is_404(db: Session) -> None:
         users_service.get_user_or_raise(db, uuid.uuid4())
 
     assert exc_info.value.detail == "User not found"
+
+
+def test_delete_user_takes_the_unlisted_charts_of_their_chats(db: Session) -> None:
+    admin = admin_user(db)
+    user = add_alice(db)
+    project = add_project(db, admin)
+    add_member(db, project, user, ProjectRole.EDITOR)
+    db.refresh(project)
+    access = editor_access(project, user)
+
+    def chart(*, listed: bool) -> uuid.UUID:
+        session = add_session(db, user, project)
+        message = AgentMessage(session_id=session.id, role="assistant", parts={})
+        db.add(message)
+        db.commit()
+        return documents.create(
+            db,
+            access,
+            "chart",
+            "C",
+            compare_body(),
+            message_id=message.id,
+            listed=listed,
+        ).id
+
+    unlisted = [chart(listed=False), chart(listed=False)]
+    listed = chart(listed=True)
+
+    users_service.delete_user(db, user, actor=admin)
+
+    db.expire_all()
+    assert [db.get(Document, i) for i in unlisted] == [None, None]
+    assert db.get(Document, listed) is not None

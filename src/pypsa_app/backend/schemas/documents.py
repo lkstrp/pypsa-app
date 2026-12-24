@@ -70,6 +70,7 @@ class _DocumentFields(BaseModel):
     name: str
     slug: str | None
     address: str
+    listed: bool
     version: VersionInfo
     effective_role: ProjectRole
     created_at: datetime
@@ -102,10 +103,17 @@ type DocumentResponse = Annotated[
 
 
 class DocumentUse(BaseModel):
-    """One place a document is used: which holder, and the address there."""
+    """One place that shows a chart or a document.
 
-    holder: str
-    address: str
+    `address` names the place on a board or in a report. `session_id` is set only
+    for the conversation's owner.
+    """
+
+    holder: Literal["board", "report", "chat", "layout"]
+    address: str | None
+    title: str
+    pinned: bool
+    session_id: UUID | None
 
 
 class _Request(BaseModel):
@@ -128,9 +136,14 @@ class MapDocumentCreate(_Create):
     body: MapSpec | None = None
 
 
-class ChartDocumentCreate(_Create):
+class ChartDocumentCreate(_Request):
+    """A chart without a name takes the one its definition implies."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=255)
     kind: Literal["chart"]
     body: ChartBody
+
+    _name_not_blank = field_validator("name")(name_not_blank)
 
 
 type DocumentCreate = Annotated[

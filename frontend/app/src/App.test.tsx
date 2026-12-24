@@ -103,6 +103,7 @@ const setup = (path: string, extra?: (http: FetchStub) => void, client?: QueryCl
     figures: [],
     hidden: [],
     skipped: [],
+    missing: [],
   })
   // A run tab watches its Compare and Inputs boards, so serve empty ones.
   http.route("/api/v1/projects/p1/boards/compare", {
@@ -113,6 +114,7 @@ const setup = (path: string, extra?: (http: FetchStub) => void, client?: QueryCl
     figures: [],
     hidden: [],
     skipped: [],
+    missing: [],
   })
   http.route("/api/v1/projects/p1/boards/inputs", {
     scope_kind: "inputs",
@@ -122,6 +124,7 @@ const setup = (path: string, extra?: (http: FetchStub) => void, client?: QueryCl
     figures: [],
     hidden: [],
     skipped: [],
+    missing: [],
   })
   http.route("/api/v1/projects/", { data: [], meta: LIST_META })
   http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1" })

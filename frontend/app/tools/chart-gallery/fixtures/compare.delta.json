@@ -123,7 +123,6 @@
   },
   "source": "compare"
  },
- "directive": "::chart{source=\"compare\" form=\"delta\" networks='[\"network-a\",\"network-b\",\"network-c\",\"network-d\"]' query='{\"relative\":\"change\"}'}",
  "lint": {
   "facet": null,
   "notes": [

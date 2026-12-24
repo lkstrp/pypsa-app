@@ -26,6 +26,8 @@ from pypsa_app.backend.workdir.paths import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Mapping
+
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project, User
@@ -75,11 +77,14 @@ def copy_project(
     owner: User,
     *,
     id_map: IdMap | None = None,
+    keep_unlisted: Mapping[uuid.UUID, Collection[int]] = {},
 ) -> tuple[Project, IdMap]:
     """Copy ``source``'s rows into a new provisioned project owned by ``owner``.
 
-    Flushes without committing. Documents come across with every version: ids
-    inside bodies are remapped, while author, time and message are kept as they are.
+    Flushes without committing. Listed documents come across with every version, an
+    unlisted one only with the versions `keep_unlisted` names, under their numbers.
+    Ids inside bodies are remapped, while author, time and message are kept as they
+    are.
     """
     id_map = id_map if id_map is not None else IdMap()
     project = add_fork_project(db, source, owner)
@@ -89,9 +94,17 @@ def copy_project(
     stored = db.execute(
         select(Document, DocumentVersion)
         .join(DocumentVersion, DocumentVersion.document_id == Document.id)
-        .where(Document.project_id == source.id)
+        .where(
+            Document.project_id == source.id,
+            Document.listed | Document.id.in_(list(keep_unlisted)),
+        )
     ).all()
-    documents = list(dict.fromkeys(document for document, _ in stored))
+    kept = [
+        (document, version)
+        for document, version in stored
+        if document.listed or version.number in keep_unlisted[document.id]
+    ]
+    documents = list(dict.fromkeys(document for document, _ in kept))
     entries = db.scalars(
         select(BoardEntry).where(BoardEntry.project_id == source.id)
     ).all()
@@ -110,12 +123,13 @@ def copy_project(
                 name=document.name,
                 slug=document.slug,
                 listed=document.listed,
+                kept=document.kept,
                 renamed_at=document.renamed_at,
                 created_at=document.created_at,
             )
         )
     db.flush()
-    for _, version in stored:
+    for _, version in kept:
         db.add(
             DocumentVersion(
                 document_id=_as_uuid(id_map.get(version.document_id)),

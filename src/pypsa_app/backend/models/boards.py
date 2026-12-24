@@ -41,7 +41,7 @@ class BoardEntry(Base):
     A row with a ``slug`` overrides that catalogue slot. ``flipped`` marks a slot
     shown or hidden against its default, which an adjustment's ``document_id``
     covers and its removal brings back. A row without a slug is appended after the
-    catalogue and points to the chart document it shows.
+    catalogue and points to the chart document it shows, none once that was deleted.
     """
 
     __tablename__ = "board_entries"
@@ -82,7 +82,7 @@ class BoardEntry(Base):
     position: Mapped[int] = mapped_column(nullable=False)
     slug: Mapped[str | None] = mapped_column(String, nullable=True)
     document_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("documents.id", ondelete="CASCADE"), index=True, nullable=True
+        ForeignKey("documents.id", ondelete="SET NULL"), index=True, nullable=True
     )
     flipped: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false(), nullable=False

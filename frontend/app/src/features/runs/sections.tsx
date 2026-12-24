@@ -7,12 +7,10 @@ import { useEffect, useRef } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import type { RunResponse } from "@/lib/api/types"
 import { boardKeys, isTerminalRun, useProject } from "@/lib/api/queries"
-import { AddToReportMenu, requestChatMessage } from "@/features/assistant"
+import { AddToReportMenu, AdjustInChat } from "@/features/assistant"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { BoardView } from "@/features/boards"
-import { AdjustPrompt } from "@/features/charts"
 import { InputsBoard } from "@/features/inputs"
-import { withCaption } from "@/lib/directive"
 import { useScratch, useTabEntry, useTabField } from "@/workspace"
 import { ConfigTab } from "./detail/ConfigTab"
 import { ExecutionTab } from "./detail/ExecutionTab"
@@ -124,25 +122,8 @@ export function CompareSection({ entity: run }: { entity: RunResponse }) {
       projectId={run.project_id}
       kind="compare"
       scopeId={run.id}
-      renderAdjust={(figure, board) => (
-        <AdjustPrompt
-          title={figure.title}
-          target={{
-            surface: "board",
-            board: board.scope_kind,
-            scopeId: board.scope_id,
-            boardName: `${board.name} Compare, run ${run.id}`,
-            entryId: figure.entry_id,
-          }}
-          onSend={(message) => requestChatMessage(run.project_id, message)}
-        />
-      )}
-      renderExtra={(figure, payload) => (
-        <AddToReportMenu
-          projectId={run.project_id}
-          block={withCaption(payload.directive, figure.gist)}
-        />
-      )}
+      renderAdjust={(target) => <AdjustInChat projectId={run.project_id} target={target} />}
+      renderExtra={(address) => <AddToReportMenu projectId={run.project_id} address={address} />}
     />
   )
 }

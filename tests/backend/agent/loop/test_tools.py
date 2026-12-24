@@ -15,6 +15,7 @@ from pypsa_app.backend.errors import (
     UnprocessableError,
 )
 from pypsa_app.backend.models import (
+    AgentMessage,
     ProjectRole,
     RunStatus,
 )
@@ -159,6 +160,7 @@ async def test_save_document_409_surfaces_current_and_emits_no_document_ref(
         name="R",
         slug="r",
         address=f"report:{RID}",
+        listed=True,
         version=VersionInfo(
             number=3,
             author=None,
@@ -423,7 +425,7 @@ async def test_turn_events_uses_the_injected_executor(
 
 
 async def test_create_chart_emits_chart_event(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, engine_db
 ) -> None:
     project_dir = tmp_path / "projects" / str(PROJECT_ID)
     project_dir.mkdir(parents=True)
@@ -434,7 +436,6 @@ async def test_create_chart_emits_chart_event(
         "networks": ["n1"],
         "facet": None,
     }
-    directive = '::chart{source="statistics" form="bar" networks=\'["n1"]\'}'
     lint = ChartLint(
         x="carrier",
         series=None,
@@ -454,7 +455,6 @@ async def test_create_chart_emits_chart_event(
             spec=None,
             data=TableData.model_construct(columns=["carrier"], rows=[["wind"]]),
             networks=[],
-            directive=directive,
             title="Capacity mix",
             lint=lint,
         ),
@@ -480,6 +480,12 @@ async def test_create_chart_emits_chart_event(
         ),
     )
 
+    engine_db.add(
+        AgentMessage(
+            id=request.message_id, session_id=SESSION_ID, role="assistant", parts={}
+        )
+    )
+    engine_db.commit()
     patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
     events = await collect_events(request)
 
@@ -487,8 +493,7 @@ async def test_create_chart_emits_chart_event(
     assert route.called
     assert len(charts) == 1
     created = charts[0]
-    assert created.definition == StatisticsChart.model_validate(definition)
+    assert created.address.endswith("@1")
     assert created.project_id == PROJECT_ID
-    assert created.title == "Capacity mix"
-    assert created.chart_id
+    assert created.title == "Optimal capacity"
     assert "lint" not in created.model_dump()

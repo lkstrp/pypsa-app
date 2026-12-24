@@ -20,19 +20,19 @@ vi.mock("@/features/boards", () => ({
     renderExtra,
   }: {
     scopeId: string
-    renderExtra: (figure: { gist: string | null }, payload: { directive: string }) => ReactNode
+    renderExtra: (address: string) => ReactNode
   }) => (
     <div data-testid="board-view">
       board:{scopeId}
-      {renderExtra({ gist: "What is built" }, { directive: '::chart{source="statistics"}' })}
+      {renderExtra("chart:c1")}
     </div>
   ),
 }))
 
 vi.mock("@/features/assistant", () => ({
-  AddToReportMenu: ({ projectId, block }: { projectId: string; block: string }) => (
+  AddToReportMenu: ({ projectId, address }: { projectId: string; address: string }) => (
     <div data-testid="add-to-report" data-project={projectId}>
-      {block}
+      {address}
     </div>
   ),
   requestChatMessage: () => {},
@@ -102,11 +102,11 @@ describe("NetworkTab", () => {
     expect(screen.queryByTestId("map-view")).not.toBeInTheDocument()
   })
 
-  it("hands the Results menu the project and the directive with the gist as caption", async () => {
+  it("hands the Results menu the project and the figure's address", async () => {
     setup()
     const menu = await screen.findByTestId("add-to-report")
     expect(menu).toHaveAttribute("data-project", "p1")
-    expect(menu).toHaveTextContent('::chart{source="statistics" caption="What is built"}')
+    expect(menu).toHaveTextContent("chart:c1")
   })
 
   it("renders the map when the tab arrives with section map", async () => {

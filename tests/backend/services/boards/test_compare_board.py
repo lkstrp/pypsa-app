@@ -9,9 +9,11 @@ import pytest
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError, UnprocessableError
 from pypsa_app.backend.schemas.boards import PlaceDefinition
+from pypsa_app.backend.schemas.documents import ChartBody
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.boards.compare import run_members
 from pypsa_app.backend.services.charts.recipes import RunSubject, outcomes
+from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.runs import control
 from pypsa_app.backend.workdir.networks import network_record_dir
 from tests.support.compare_runs import CompareWorld
@@ -44,17 +46,27 @@ def test_a_placed_compare_definition_appends(db: Session) -> None:
     assert figures[-1].entry_id == placed.entry_id
 
 
-def test_replace_by_slug_adjusts_a_catalogue_slot(db: Session) -> None:
+def test_pointing_a_catalogue_slot_adjusts_it(db: Session) -> None:
     world = CompareWorld(db)
     slot = next(f for f in world.board().figures if f.slug)
     assert slot.slug is not None
-    [placed] = world.place(
-        PlaceDefinition(
-            definition=world.chart(world.members()[:2], fold=3), replace=slot.slug
-        )
+    chart = documents.create(
+        db,
+        world.editor,
+        "chart",
+        "Chat chart",
+        ChartBody(definition=world.chart(world.members()[:2], fold=3)),
+        listed=False,
     )
-    assert placed.entry_id == slot.slug
-    assert placed.origin == "adjusted"
+    place = boards.address_of("compare", world.run_id, slot.slug)
+
+    boards.point_at(db, world.editor, place, chart.id)
+    db.commit()
+
+    adjusted = next(f for f in world.board().figures if f.entry_id == slot.slug)
+    assert adjusted.origin == "adjusted"
+    assert adjusted.document is not None
+    assert adjusted.document.id == chart.id
 
 
 def test_a_network_outside_the_run_is_accepted(db: Session) -> None:

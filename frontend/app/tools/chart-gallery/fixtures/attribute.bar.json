@@ -50,7 +50,6 @@
   },
   "source": "attribute"
  },
- "directive": "::chart{source=\"attribute\" form=\"bar\" networks='[\"network-a\"]' query='{\"component\":\"Link\",\"attribute\":\"p_nom\"}'}",
  "lint": {
   "facet": null,
   "notes": [],

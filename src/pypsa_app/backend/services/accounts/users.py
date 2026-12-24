@@ -19,6 +19,7 @@ from pypsa_app.backend.listing import (
     list_meta,
 )
 from pypsa_app.backend.models import (
+    AgentSession,
     ComputeBackendRow,
     EmailTemplate,
     LedgerEntry,
@@ -44,6 +45,7 @@ from pypsa_app.backend.schemas.common import (
 from pypsa_app.backend.services.access.audit import audit_backend_event
 from pypsa_app.backend.services.access.policy import is_admin
 from pypsa_app.backend.services.accounts.email_outbox import queue_email
+from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.metering import balances
 from pypsa_app.backend.services.runs.backends import backend_response
 from pypsa_app.backend.settings import current
@@ -285,6 +287,10 @@ def delete_user(db: Session, user: User, *, actor: User) -> MessageResponse:
         raise ConflictError(msg)
 
     username = user.username
+    # The cascade that removes their chats would leave the unlisted documents behind.
+    sessions = select(AgentSession.id).where(AgentSession.user_id == user.id)
+    for session_id in db.scalars(sessions).all():
+        documents.delete_unlisted_of_session(db, session_id)
     db.delete(user)
     db.commit()
 

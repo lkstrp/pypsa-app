@@ -54,3 +54,31 @@ def test_at_is_part_of_the_path_for_other_kinds() -> None:
         None,
     )
     assert str(address) == "network:runs/a@2/n.nc#results/energy"
+
+
+def test_a_report_names_one_of_its_charts() -> None:
+    address = Address.parse("report:q3-results#charts/1a2b3c4d")
+
+    assert address == Address(
+        surface="report:q3-results", section="charts", item="1a2b3c4d"
+    )
+    assert str(address) == "report:q3-results#charts/1a2b3c4d"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "report:abc#results/x",
+        "report:abc#charts",
+        "report:abc#charts/",
+        "report:abc#charts/a/b",
+        "report:abc#charts/a@2",
+        "report:abc@2#charts/a",
+        "report:#charts/a",
+        "map:abc#charts/a",
+        "chart:abc#charts/a",
+    ],
+)
+def test_only_a_report_chart_takes_a_section(text: str) -> None:
+    with pytest.raises(UnprocessableError):
+        Address.parse(text)

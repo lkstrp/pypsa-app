@@ -9,8 +9,8 @@
  * through the browser is the rendered document itself: the paragraph as a
  * block, an edit landing in a save, the inline chart directive drawing
  * live, and the pill's actions appearing once the chart is selected. The directive
- * carries the whole chart definition (`source`, `networks`, `query`), so no chart is
- * stored: it is written literally into the report's markdown.
+ * carries the whole chart definition (`source`, `networks`, `query`), which saving
+ * the report turns into a chart the line cites.
  *
  * Authenticated by the `setup` project's storageState, which the `chromium`
  * project applies to both the browser and the `request` fixture, so the
@@ -71,7 +71,6 @@ test("a report's paragraph and chart render, an edit saves, and the chart pill a
   await expect(page.getByText("Saved")).toBeVisible()
   await expect(page.locator(".report-doc .ProseMirror p", { hasText: "Edited." })).toBeVisible()
 
-  // The inline directive draws the chart live from the network's record.
   const chartNode = page.locator('[data-type="chartDirective"]')
   await expect(chartNode.locator("canvas")).toBeVisible()
 

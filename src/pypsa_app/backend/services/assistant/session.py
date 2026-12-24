@@ -43,6 +43,7 @@ from pypsa_app.backend.services.assistant.graph import (
 )
 from pypsa_app.backend.services.assistant.node_models import summaries
 from pypsa_app.backend.services.assistant.status import settle_message
+from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.llm import allowed_models
 from pypsa_app.backend.workdir.paths import create_session_dir
 
@@ -96,7 +97,11 @@ def request_cancel(
 
 
 def delete_agent_session(session: AgentSession, db: Session) -> None:
-    """Stop the session's open turns and delete it, leaving the project directory."""
+    """Stop the session's open turns and delete it, leaving the project directory.
+
+    The unlisted documents only this session wrote go with it.
+    """
+    documents.delete_unlisted_of_session(db, session.id)
     _stop_open_turns(db, session)
     db.delete(session)
     db.commit()

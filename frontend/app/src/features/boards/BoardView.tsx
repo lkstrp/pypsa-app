@@ -12,15 +12,19 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty"
+import { MissingFigure, type AdjustTarget } from "@/features/charts"
 import { isNotFound } from "@/lib/api/errors"
 import { useBoard, useProject, useRemoveBoardEntry, useRestoreBoardEntry } from "@/lib/api/queries"
-import type { Board, ChartRenderResponse, ScopeKind } from "@/lib/api/types"
+import type { Board, ScopeKind } from "@/lib/api/types"
 import { canEdit } from "@/lib/roles"
 import { PaneSkeleton, tabHref, useItemFocus } from "@/workspace"
 import { BoardFigure } from "./BoardFigure"
 import { HiddenLine } from "./HiddenLine"
 
 const RING_MS = 2000
+
+/** The address kind each board's places are under. */
+const SURFACE: Record<ScopeKind, string> = { results: "network", inputs: "inputs", compare: "run" }
 
 const COMPARE_FEW = "Needs two solved scenarios or horizons."
 
@@ -69,11 +73,10 @@ export function BoardView({
   projectId: string
   kind: ScopeKind
   scopeId: string
-  /** Fills each figure's Adjust slot. */
-  renderAdjust?: (figure: Board["figures"][number], board: Board) => ReactNode
-  /** Fills each figure's pill extra slot, given the rendered chart. */
-  renderExtra?: (figure: Board["figures"][number], payload: ChartRenderResponse) => ReactNode
-  /** Fills each figure's pill map-actions slot, given the rendered chart. */
+  /** Fills each figure's Adjust slot, given what it targets. */
+  renderAdjust?: (target: AdjustTarget) => ReactNode
+  /** Fills each figure's pill extra slot, given the chart's address, or the slot's while it has none. */
+  renderExtra?: (address: string) => ReactNode
   /** Polls the board at this interval, for a run that is still live. */
   refetchInterval?: number | false
   /** Shown in place of the load error when the board answers 404. */
@@ -190,7 +193,16 @@ export function BoardView({
     <HiddenLine hidden={board.hidden} onRestore={editable ? (s) => restore.mutate(s) : undefined} />
   )
 
-  if (board.figures.length === 0) {
+  const placeOf = ({ entry_id }: Board["figures"][number]) => {
+    const { scope_kind: of, scope_id: id } = board
+    return `${SURFACE[of]}:${id}#${of}/${entry_id}`
+  }
+  const adjust = (figure: Board["figures"][number]) => {
+    const place = placeOf(figure)
+    return renderAdjust?.({ address: place, place, title: figure.title })
+  }
+
+  if (board.figures.length === 0 && board.missing.length === 0) {
     const reasons = skipReasons(board.skipped)
     const fewMembers = kind === "compare" && board.skipped.some((s) => s.skipped === "FEW_MEMBERS")
     const mapHref =
@@ -254,8 +266,8 @@ export function BoardView({
             version={board.version}
             figure={figure}
             ringed={ringed === figure.entry_id}
-            adjust={editable ? renderAdjust?.(figure, board) : undefined}
-            extra={renderExtra && ((payload) => renderExtra(figure, payload))}
+            adjust={editable ? adjust(figure) : undefined}
+            extra={renderExtra?.(figure.document?.address ?? placeOf(figure))}
             onFullscreen={() => setItem(figure.entry_id)}
             onRemove={
               editable
@@ -266,6 +278,15 @@ export function BoardView({
                 : undefined
             }
           />
+        ))}
+        {/* Inset like the figures it is listed with. */}
+        {board.missing.map((id) => (
+          <div key={id} className="p-2">
+            <MissingFigure
+              reason="The chart shown here was deleted."
+              onRemove={editable ? () => remove.mutate(id) : undefined}
+            />
+          </div>
         ))}
         {kind === "inputs" && board.skipped.length > 0 && (
           <p className="px-2 text-xs text-muted-foreground">

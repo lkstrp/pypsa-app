@@ -1,22 +1,24 @@
-/** The view `chartDirective` renders through: an inline chart definition in a `ChartFrame`, with the pill's Edit-directive popover. */
+/** The `chartDirective` view, a cited or inline chart in a `ChartFrame` with the pill's Edit-directive popover. */
 import { useMemo, useState } from "react"
 import { NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react"
 import type { ECharts } from "@/components/chart"
 import {
-  AdjustPrompt,
   ChartFrame,
   ChartPill,
   ChartView,
   definitionFromAttrs,
+  directiveProblem,
+  isOlderPin,
+  MissingFigure,
   WIDTH_CLASSES,
   type WidthClass,
 } from "@/features/charts"
-import { requestChatMessage } from "@/features/assistant"
+import { AdjustInChat } from "@/features/assistant"
+import { missingReason, useNewestVersion, useResolvedChart } from "@/lib/api/queries"
 import type { ChartRenderResponse } from "@/lib/api/types"
 import {
   chartAttrsFromLine,
   chartLine,
-  chartOrdinal,
   chartLineAttrs,
   chartNodeAttrs,
   type ChartDirectiveOptions,
@@ -35,8 +37,9 @@ export function ChartNodeView({
   selected,
 }: ReactNodeViewProps) {
   const attrs = node.attrs as ChartAttrs
-  const { projectId, getReportName, getReportSlug } = extension.options as ChartDirectiveOptions
+  const { projectId, getReportId } = extension.options as ChartDirectiveOptions
   const {
+    address,
     source,
     form,
     networks,
@@ -53,7 +56,7 @@ export function ChartNodeView({
     credit,
     width: rawWidth,
   } = attrs
-  const { definition, problem, frame } = useMemo(
+  const { definition: inline, frame } = useMemo(
     () =>
       definitionFromAttrs({
         source,
@@ -90,6 +93,12 @@ export function ChartNodeView({
       rawWidth,
     ],
   )
+  const citing = address != null
+  const resolved = useResolvedChart(projectId ?? "", address ?? "")
+  const newest = useNewestVersion(projectId ?? "", address ?? "")
+  const cited = citing ? resolved.data : undefined
+  const missing = citing ? missingReason(resolved.error) : null
+  const definition = citing ? (cited?.definition ?? null) : inline
   const [chart, setChart] = useState<ECharts | null>(null)
   const [payload, setPayload] = useState<ChartRenderResponse | null>(null)
 
@@ -108,16 +117,30 @@ export function ChartNodeView({
   const editDirective = (text: string) => {
     const parsed = chartAttrsFromLine(text)
     if (!parsed) return "not a ::chart{...} directive"
-    const refusal = definitionFromAttrs(parsed).problem
+    const refusal = directiveProblem(parsed)
     if (refusal) return refusal
     updateAttributes(chartNodeAttrs(parsed))
     return null
   }
 
   const networkNames = payload?.networks.map((n) => n.name).join(", ")
-  const pillTitle = frame.title ?? payload?.title ?? "chart"
-  const reportSlug = projectId ? getReportSlug?.() : undefined
-  const failure = problem ?? (projectId ? null : "no project")
+  const pillTitle = frame.title ?? cited?.title ?? payload?.title ?? "chart"
+  const reportId = getReportId?.()
+  const line = reportId && attrs.id ? `report:${reportId}#charts/${attrs.id}` : null
+  const incomplete = directiveProblem(attrs) ?? (projectId ? null : "no project")
+  const failure = incomplete
+    ? `This chart's definition is incomplete: ${incomplete}`
+    : citing && !cited
+      ? resolved.error?.message
+      : null
+
+  if (missing) {
+    return (
+      <NodeViewWrapper data-type="chartDirective" data-width={inRow ? width : undefined}>
+        <MissingFigure reason={missing} onRemove={editor.isEditable ? deleteNode : undefined} />
+      </NodeViewWrapper>
+    )
+  }
 
   return (
     <NodeViewWrapper data-type="chartDirective" data-width={inRow ? width : undefined}>
@@ -130,19 +153,18 @@ export function ChartNodeView({
             actions={{
               chart,
               payload,
-              title: frame.title ?? payload?.title ?? "chart",
+              title: pillTitle,
               extra:
-                projectId && reportSlug && pos !== undefined ? (
-                  <AdjustPrompt
+                projectId && line ? (
+                  <AdjustInChat
                     variant="icon"
-                    title={pillTitle}
+                    projectId={projectId}
                     target={{
-                      surface: "report",
-                      report: reportSlug,
-                      reportName: getReportName?.() ?? reportSlug,
-                      chart: chartOrdinal(editor.state.doc, pos),
+                      address: line,
+                      place: line,
+                      title: pillTitle,
+                      older: isOlderPin(cited, newest),
                     }}
-                    onSend={(message) => requestChatMessage(projectId, message)}
                   />
                 ) : undefined,
               edit: { onDelete: deleteNode, directive, onEditDirective: editDirective },
@@ -152,7 +174,8 @@ export function ChartNodeView({
         <ChartFrame
           frame={frame}
           defaults={{
-            title: payload?.title || null,
+            title: cited?.title || payload?.title || null,
+            caption: cited?.caption,
             credit: payload?.credit || networkNames || null,
           }}
           selected={selected}
@@ -169,8 +192,11 @@ export function ChartNodeView({
               }}
             />
           ) : (
-            <div className="flex h-40 items-center justify-center rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
-              This chart's definition is incomplete: {failure}
+            <div
+              role="alert"
+              className="flex h-40 items-center justify-center rounded-md border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"
+            >
+              {failure}
             </div>
           )}
         </ChartFrame>

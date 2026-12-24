@@ -284,7 +284,7 @@ def copy_thread_message(
     prompt_id: uuid.UUID | None,
     remap: Callable[[Any], Any],
 ) -> AgentMessage:
-    """``old`` as an active row of a fork's step, ``remap`` applied to its JSON.
+    """``old`` as an active row of a fork's step, ``remap`` applied to its content.
 
     The copy carries no turn record, so its change card offers no Undo.
     """
@@ -304,7 +304,7 @@ def copy_thread_message(
         cache_read_tokens=old.cache_read_tokens,
         cache_write_tokens=old.cache_write_tokens,
         model_messages=remap(old.model_messages),
-        compact_summary=old.compact_summary,
+        compact_summary=remap(old.compact_summary),
         created_at=old.created_at,
         completed_at=old.completed_at,
         parts_seq=old.parts_seq,

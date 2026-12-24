@@ -68,7 +68,23 @@ routes under `/projects/{id}/documents` and one set of assistant tools.
 A document's body at one save, numbered from 1; the highest number is the current state. A version
 records its author, whether the assistant wrote it and the chat it came from. A save names the
 version it was made from and is refused when a newer one exists. Restore writes an old body as a
-new version. Undo of a turn deletes a document only that turn wrote, and gives any other a new version by the user who undid it.
+new version. Undo of a turn deletes a document only that turn wrote, and gives any other a
+new version by the user who undid it. A chart only that turn wrote stays while a board or a report
+uses it, when someone kept it, or unlisted when the turn's reply shows it. A document changed since
+the turn is left alone.
+
+## Chart address
+
+The one name of a chart wherever it is shown: `chart:<id>` for its newest version, `chart:<id>@<n>`
+for one version, or a board place for a built-in figure nobody adjusted. Chats, boards and reports
+hold the address and no definition. See [one chart, one address](charts.md#one-chart-one-address).
+
+## Listed chart
+
+A chart that the project's lists show and that outlives the chat that drew it. A chart drawn in
+chat becomes listed when a board or a report shows it or when someone keeps it. Undo of the turn
+that drew or listed it takes it off the lists again, unless a board or a report still uses it or
+someone kept it.
 
 ## Version
 

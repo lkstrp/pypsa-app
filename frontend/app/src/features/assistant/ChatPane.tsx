@@ -13,7 +13,7 @@ import { useCancelAgentSession, useRegenerateMessage, useSetActiveVersion } from
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/stores/auth"
 import { useChatOnly, watchSession } from "@/workspace"
-import { ChatProjectContext } from "./chat-project"
+import { ChatProjectContext, ChatSessionContext } from "./chat-project"
 import {
   AskContext,
   answeredValues,
@@ -156,44 +156,48 @@ export function ChatPane({
 
   return (
     <ChatProjectContext.Provider value={projectId}>
-      <AskContext.Provider value={ask}>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <Conversation contextRef={conversation}>
-            <ConversationFocus projectId={projectId} sessionId={sessionId} ready={view} />
-            <ConversationContent narrow={chatOnly}>
-              {messages.map((m, i) => {
-                const coveredRuns = covered.get(m.id)
-                if (coveredRuns === null || repeatsStepDot(m, messages[i - 1])) return null
-                const actions = messageActions(m, i, last, {
-                  busy,
-                  live: live != null,
-                })
-                return (
-                  <ChatMessage
-                    key={m.id}
-                    view={turnViewOf(m, sessionId)}
-                    coveredRuns={coveredRuns}
-                    canRegenerate={actions.regenerate}
-                    onRegenerate={onRegenerate}
-                    canSetVersion={actions.setVersion}
-                    onSetVersion={onSetVersion}
-                    versionPending={i === last && busy}
-                    isLast={i === last}
-                    sessionTotals={i === last ? sessionTotals : undefined}
-                    watches={watches.get(m.id)}
-                    lastReply={watches.has(m.id) && m.id === lastReplyId}
-                    reveal={reveal?.messageId === m.id ? reveal : undefined}
-                  />
-                )
-              })}
-            </ConversationContent>
-          </Conversation>
-          <div className={cn("shrink-0 px-2 pt-1.5 pb-2", chatOnly && "mx-auto w-full max-w-3xl")}>
-            <RunningLine items={running} onReveal={revealRow} />
-            {composer}
+      <ChatSessionContext.Provider value={sessionId}>
+        <AskContext.Provider value={ask}>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <Conversation contextRef={conversation}>
+              <ConversationFocus projectId={projectId} sessionId={sessionId} ready={view} />
+              <ConversationContent narrow={chatOnly}>
+                {messages.map((m, i) => {
+                  const coveredRuns = covered.get(m.id)
+                  if (coveredRuns === null || repeatsStepDot(m, messages[i - 1])) return null
+                  const actions = messageActions(m, i, last, {
+                    busy,
+                    live: live != null,
+                  })
+                  return (
+                    <ChatMessage
+                      key={m.id}
+                      view={turnViewOf(m, sessionId)}
+                      coveredRuns={coveredRuns}
+                      canRegenerate={actions.regenerate}
+                      onRegenerate={onRegenerate}
+                      canSetVersion={actions.setVersion}
+                      onSetVersion={onSetVersion}
+                      versionPending={i === last && busy}
+                      isLast={i === last}
+                      sessionTotals={i === last ? sessionTotals : undefined}
+                      watches={watches.get(m.id)}
+                      lastReply={watches.has(m.id) && m.id === lastReplyId}
+                      reveal={reveal?.messageId === m.id ? reveal : undefined}
+                    />
+                  )
+                })}
+              </ConversationContent>
+            </Conversation>
+            <div
+              className={cn("shrink-0 px-2 pt-1.5 pb-2", chatOnly && "mx-auto w-full max-w-3xl")}
+            >
+              <RunningLine items={running} onReveal={revealRow} />
+              {composer}
+            </div>
           </div>
-        </div>
-      </AskContext.Provider>
+        </AskContext.Provider>
+      </ChatSessionContext.Provider>
     </ChatProjectContext.Provider>
   )
 }

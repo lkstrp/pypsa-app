@@ -38,6 +38,20 @@ def hidden_by_default(entries: list[CatalogueEntry]) -> set[str]:
     return {e.slug for e in drawn if not e.first_look}
 
 
+def catalogue_figure(entry: CatalogueEntry) -> BoardFigure:
+    """Return the figure of a catalogue slot no row adjusts; `entry` draws."""
+    assert entry.definition is not None  # noqa: S101 - a skipped entry has no figure
+    return BoardFigure(
+        entry_id=entry.slug,
+        slug=entry.slug,
+        definition=entry.definition,
+        title=entry.title,
+        gist=entry.role,
+        origin="catalogue",
+        document=None,
+    )
+
+
 def merge(
     entries: list[CatalogueEntry], rows: list[StoredRow]
 ) -> tuple[list[BoardFigure], list[HiddenFigure]]:
@@ -46,7 +60,7 @@ def merge(
     A slot without a row takes its default (`hidden_by_default`); a row
     without a document flips it. A row whose slug the catalogue no longer
     draws is dropped but stays stored. Of equal defaults the first wins. A
-    stored figure always shows.
+    stored figure always shows, and an appended row without one is in `missing`.
     """
     by_slug = {row.slug: row for row in rows if row.slug is not None}
     quiet = hidden_by_default(entries)
@@ -66,17 +80,7 @@ def merge(
             if key in seen:
                 continue
             seen.add(key)
-            figures.append(
-                BoardFigure(
-                    entry_id=entry.slug,
-                    slug=entry.slug,
-                    definition=entry.definition,
-                    title=entry.title,
-                    gist=entry.role,
-                    origin="catalogue",
-                    document=None,
-                )
-            )
+            figures.append(catalogue_figure(entry))
         else:
             figures.append(
                 BoardFigure(
@@ -107,3 +111,9 @@ def merge(
             )
         )
     return figures, hidden
+
+
+def missing(rows: list[StoredRow]) -> list[str]:
+    """Return the appended entries whose chart document is gone, in board order."""
+    appended = sorted((r for r in rows if r.slug is None), key=lambda r: r.position)
+    return [str(r.id) for r in appended if r.definition is None]

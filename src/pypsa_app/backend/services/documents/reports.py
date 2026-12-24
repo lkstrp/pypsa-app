@@ -9,7 +9,9 @@ from sqlalchemy import select
 
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.models import Document, ProjectRole
+from pypsa_app.backend.schemas.chart_inputs import normalized_path
 from pypsa_app.backend.schemas.directive import (
+    cited_address,
     directive_networks,
     parse_chart_directives,
     parse_entity_ref_offsets,
@@ -17,6 +19,7 @@ from pypsa_app.backend.schemas.directive import (
 from pypsa_app.backend.schemas.documents import REPORT_TEXT_MAX, ReportBody
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.documents import responses, store
+from pypsa_app.backend.services.documents.citations import cited_charts, settle
 from pypsa_app.backend.utils.text_edit import Ambiguous, NotFound, replace_once
 
 if TYPE_CHECKING:
@@ -25,8 +28,10 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
+    from pypsa_app.backend.schemas.address import Address
     from pypsa_app.backend.schemas.documents import DocumentResponse
     from pypsa_app.backend.services.access.policy import Access
+    from pypsa_app.backend.services.documents.citations import CitedChart
 
 __all__ = [
     "ReportCandidate",
@@ -87,19 +92,48 @@ def resolve_slug(db: Session, access: Access, slug: str) -> Document:
     return document
 
 
-def network_paths(markdowns: Mapping[uuid.UUID, str]) -> dict[uuid.UUID, list[str]]:
+def _chart_paths(
+    attrs: Mapping[str, str],
+    address: Address | None,
+    charts: Mapping[Address, CitedChart],
+) -> list[str]:
+    if "address" not in attrs:
+        return directive_networks(attrs)
+    if address is None:
+        return []
+    if address.kind == "network" and address.item is not None:
+        return [normalized_path(address.id)]
+    chart = charts.get(address)
+    return [] if chart is None else getattr(chart.body.definition, "networks", [])
+
+
+def network_paths(
+    db: Session, project_id: uuid.UUID, markdowns: Mapping[uuid.UUID, str]
+) -> dict[uuid.UUID, list[str]]:
     """Per report id, the network paths its markdown draws on, in order of appearance.
 
-    `::chart` directives carry their networks inline; a malformed one names
-    none. A path whose record is gone stays listed: the reference is the
-    report's own. The markdown is parsed per call, nothing is derived or stored.
+    A cited chart names the networks of its document at the cited version, a
+    `network:` board item its own path, an `inputs:` or `run:` item none. An inline
+    `::chart` carries its networks, a malformed one names none. A path whose record
+    is gone stays listed, as the reference is the report's own.
     """
+    leaves = {
+        report_id: [
+            (leaf, cited_address(leaf.attrs)) for leaf in parse_chart_directives(body)
+        ]
+        for report_id, body in markdowns.items()
+    }
+    charts = cited_charts(
+        db,
+        project_id,
+        (address for found in leaves.values() for _, address in found if address),
+    )
     result: dict[uuid.UUID, list[str]] = {}
     for report_id, body in markdowns.items():
         found: list[tuple[int, str]] = [
-            (chart.offset, path)
-            for chart in parse_chart_directives(body)
-            for path in directive_networks(chart.attrs)
+            (leaf.offset, path)
+            for leaf, address in leaves[report_id]
+            for path in _chart_paths(leaf.attrs, address, charts)
         ]
         found.extend(
             (offset, ref)
@@ -153,6 +187,7 @@ def edit_text(
     _check_length("old_string", old)
     _check_length("new_string", new)
     store.get(db, access.project.id, document_id, "report")
+    store.hold_message(db, message_id)
     document = store.lock(db, document_id)
     version = store.current(db, [document_id])[document_id]
     text = ReportBody.model_validate(version.body).markdown
@@ -171,12 +206,19 @@ def edit_text(
     except UnprocessableError:
         db.rollback()
         raise
+    settled = settle(
+        db,
+        access,
+        ReportBody(markdown=body),
+        previous=ReportBody(markdown=text),
+        message_id=message_id,
+    )
     saved = version
-    if body != text:
+    if settled.markdown != text:
         saved = store.append(
             db,
             document,
-            ReportBody(markdown=body),
+            settled,
             author_id=access.user.id,
             message_id=message_id,
         )

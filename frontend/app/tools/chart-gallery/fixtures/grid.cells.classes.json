@@ -827,7 +827,6 @@
   },
   "source": "grid"
  },
- "directive": "::chart{source=\"grid\" form=\"cells\" files='[\"cells.tif\"]' query='{\"credit\":\"Synthetic data\",\"classes\":[{\"label\":\"Urban\",\"codes\":[12],\"color\":\"#d62728\"},{\"label\":\"Cropland\",\"codes\":[21,31]},{\"label\":\"Forest\",\"codes\":[41],\"color\":\"#2ca02c\"}]}'}",
  "lint": {
   "facet": null,
   "notes": [],
