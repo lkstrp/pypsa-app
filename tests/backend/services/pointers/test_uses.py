@@ -212,7 +212,7 @@ def test_a_stage_layout_showing_a_report_is_one_use_per_chat(world: World) -> No
     session = world.chat(world.owner, "Stage", layout)
     world.say(session, layout)
     chip = DocumentRefPart(
-        type="document-ref", document_id=ident, kind="report", name="Costs"
+        type="document-ref", document_id=ident, kind="report", name="Costs", version=1
     )
     wrote = world.chat(world.owner, "Writer", chip)
 

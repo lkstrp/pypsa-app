@@ -169,6 +169,7 @@ def test_uses_are_looked_up_by_address_without_the_asking_chat(setup: Setup) -> 
         "document_id": made["id"],
         "kind": "report",
         "name": "R",
+        "version": made["version"]["number"],
     }
     setup.db.add(
         AgentMessage(
