@@ -28,6 +28,7 @@ import { agentKeys } from "./agent"
 import { projectKeys } from "./projects"
 import { documentKeys } from "./documents"
 import { runKeys } from "./runs"
+import { takeAgentEdit } from "@/lib/report-edits"
 
 const SESSION = "s1"
 const PROJECT = "p1"
@@ -475,22 +476,51 @@ describe("useSessionView", () => {
     expect(seen.slice(2)).toEqual([runKeys.lists(), adminKeys.runs()])
   })
 
-  it("invalidates the named report's detail once per document-ref part", async () => {
-    const seen = recordInvalidations(client)
-    const { result } = await mounted(SESSION, PROJECT)
-    const reportRef = (index: number): WireFrame => ({
+  describe("document-ref parts", () => {
+    const reportRef = (index: number, version = 2): WireFrame => ({
       event: "part",
       message_id: "m1",
       index,
-      part: { type: "document-ref", document_id: "r7", kind: "report", name: "Overview" },
+      part: { type: "document-ref", document_id: "r7", kind: "report", name: "Overview", version },
     })
 
-    act(() => source().emit(reportRef(0), "6-0"))
-    await waitFor(() => expect(seen).toEqual([documentKeys.detail("r7")]))
+    it("invalidates the named report's detail once per delivered frame", async () => {
+      const seen = recordInvalidations(client)
+      const { result } = await mounted(SESSION, PROJECT)
 
-    act(() => source().emit(reportRef(0), "7-0"))
-    await waitFor(() => expect(result.current.data?.seq).toBe("7-0"))
-    expect(seen).toHaveLength(1)
+      act(() => source().emit(reportRef(0), "6-0"))
+      await waitFor(() => expect(seen).toEqual([documentKeys.detail("r7")]))
+
+      // A reconnect redelivers the frame under its own log id.
+      act(() => source().emit(reportRef(0), "6-0"))
+      // A later frame proves the redelivered one was processed before we assert.
+      act(() => source().emit(delta("after"), "7-0"))
+      await waitFor(() => expect(result.current.data?.seq).toBe("7-0"))
+      expect(seen).toHaveLength(1)
+    })
+
+    it("invalidates again for a second edit to the report in the same turn", async () => {
+      const seen = recordInvalidations(client)
+      await mounted(SESSION, PROJECT)
+
+      act(() => source().emit(reportRef(0), "6-0"))
+      await waitFor(() => expect(seen).toHaveLength(1))
+      act(() => source().emit(reportRef(0, 3), "7-0"))
+      await waitFor(() => expect(seen).toHaveLength(2))
+    })
+
+    it("marks the saved version before the report refetches", async () => {
+      const order: string[] = []
+      const invalidate = vi.spyOn(client, "invalidateQueries").mockImplementation(() => {
+        order.push(`invalidate:${takeAgentEdit("r7", 2)}`)
+        return Promise.resolve()
+      })
+      await mounted(SESSION, PROJECT)
+
+      act(() => source().emit(reportRef(0), "6-0"))
+      await waitFor(() => expect(order).toEqual(["invalidate:true"]))
+      invalidate.mockRestore()
+    })
   })
 
   describe("onChartRef", () => {

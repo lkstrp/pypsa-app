@@ -123,7 +123,11 @@ def _chart(title: str = "Capacity", networks: tuple[str, ...] = ("n1",)) -> Char
 
 def _ref(name: str = "Report") -> DocumentRefPart:
     return DocumentRefPart(
-        type="document-ref", document_id=REPORT_ID, kind="report", name=name
+        type="document-ref",
+        document_id=REPORT_ID,
+        kind="report",
+        name=name,
+        version=1,
     )
 
 

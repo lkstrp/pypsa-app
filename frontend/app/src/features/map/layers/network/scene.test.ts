@@ -194,7 +194,9 @@ describe("buildScene points", () => {
     // A split glyph with nothing negative still carries an (empty) lower half, so it draws as a semicircle.
     const { points: plain } = buildScene(inputOf({ encoding: { ...encoding, splitActive: true } }))
     expect(plain[0]!.lower).toEqual({ radiusPx: 0, wedges: [] })
-    expect(plain[1]!.lower).toBeUndefined()
+    // A bus without totals stays a dot.
+    expect(plain[1]!.lower).toEqual({ radiusPx: 0, wedges: [] })
+    expect(plain[1]!.radiusPx).toBe(2)
   })
 
   it("fills by value through the bus colormap, grey for a bus without a value", () => {
@@ -249,13 +251,14 @@ describe("buildScene lines", () => {
     ])
   })
 
-  it("adds a flow arrow pointing against the path for a negative flow and none for a null or zero flow", () => {
+  it("adds a flow arrow pointing against the path for a negative flow and a zero head for a null or zero flow", () => {
     const { lines } = buildScene(inputOf({ glyphs: glyphsOf({ flowValues: [-5, null] }) }))
     expect(lines[0]!.arrow).toEqual({ headPx: expect.any(Number), direction: -1 })
     expect(lines[0]!.arrow!.headPx).toBeGreaterThan(0)
-    expect(lines[1]!.arrow).toBeUndefined()
+    expect(lines[1]!.arrow?.headPx).toBe(0)
     const zero = buildScene(inputOf({ glyphs: glyphsOf({ flowValues: [0, 5] }) })).lines
-    expect(zero[0]!.arrow).toBeUndefined()
+    expect(zero[0]!.arrow?.headPx).toBe(0)
+    expect(buildScene(inputOf()).lines[0]!.arrow).toBeUndefined()
     expect(zero[1]!.arrow?.direction).toBe(1)
   })
 

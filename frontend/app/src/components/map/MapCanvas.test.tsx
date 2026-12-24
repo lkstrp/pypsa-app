@@ -1,9 +1,10 @@
 /** The engine surface over a stateful fake maplibre and a fake deck overlay. */
 import { Activity } from "react"
-import { act, fireEvent, render } from "@testing-library/react"
+import { act, fireEvent, render, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { MapCanvas, type MapCanvasHandle } from "./MapCanvas"
 import type { Scene, ScenePoint, SceneGroup, Viewport } from "./scene"
+import { MOTION } from "@/lib/chart-style"
 
 const fake = vi.hoisted(() => {
   const handlers = new Map<string, Set<() => void>>()
@@ -633,6 +634,103 @@ describe("MapCanvas groups", () => {
     const second = fake.overlayProps.layers as { id: string }[]
     expect(byId(second, "a/shapes")).toBe(byId(first, "a/shapes"))
     expect(byId(second, "b/shapes")).not.toBe(byId(first, "b/shapes"))
+  })
+})
+
+describe("MapCanvas motion", () => {
+  const dots = (...points: ScenePoint[]): Scene => ({ ...EMPTY, points })
+  const withContent = (scene: Scene, content: object): SceneGroup => ({
+    id: "g",
+    pick: "top",
+    scene,
+    content,
+  })
+  /** The duration a drawn layer's accessors carry. */
+  const duration = (id: string): number | undefined => {
+    const layer = (
+      fake.overlayProps.layers as { id: string; props: Record<string, unknown> }[]
+    ).find((l) => l.id === id)
+    const transitions = layer?.props.transitions as { getFillColor: { duration: number } } | null
+    return transitions?.getFillColor.duration
+  }
+  const first = dots(POINT)
+  const recoloured = (fill: [number, number, number]) => dots({ ...POINT, fill })
+
+  it("settles on the first draw, then tweens a content change over the update duration", () => {
+    const content = {}
+    const { rerender } = canvas({ groups: [withContent(first, content)] })
+    expect(duration("g/dots")).toBe(MOTION.settleMs)
+    rerender({ groups: [withContent(recoloured([9, 9, 9]), {})] })
+    expect(duration("g/dots")).toBe(MOTION.update.durationMs)
+  })
+
+  it("settles when the first content arrives after a draw without one", () => {
+    const { rerender } = canvas({ groups: [{ ...withContent(first, {}), content: undefined }] })
+    rerender({ groups: [withContent(recoloured([9, 9, 9]), {})] })
+    expect(duration("g/dots")).toBe(MOTION.settleMs)
+  })
+
+  it("tweens against the last content across a draw without one", () => {
+    const { rerender } = canvas({ groups: [withContent(first, {})] })
+    rerender({ groups: [{ ...withContent(recoloured([5, 5, 5]), {}), content: undefined }] })
+    rerender({ groups: [withContent(recoloured([9, 9, 9]), {})] })
+    expect(duration("g/dots")).toBe(MOTION.update.durationMs)
+  })
+
+  it("settles a zoom step right after a content change was handed over", async () => {
+    const pie = (fill: [number, number, number]): Scene =>
+      dots({ ...POINT, wedges: [{ value: 1, color: fill }] })
+    const { rerender } = canvas({ groups: [withContent(pie([1, 1, 1]), {})] })
+    rerender({ groups: [withContent(pie([2, 2, 2]), {})] })
+    expect(duration("g/pies")).toBe(MOTION.update.durationMs)
+    const drawn = fake.overlayProps.layers
+    fake.zoom = 5
+    act(() => fake.emit("move"))
+    await waitFor(() => expect(fake.overlayProps.layers).not.toBe(drawn))
+    expect(duration("g/pies")).toBe(MOTION.settleMs)
+  })
+
+  it("keeps a group's pie fade when another group changes or the list is rebuilt", () => {
+    const pie = (id: string, fill: [number, number, number]): SceneGroup => ({
+      ...withContent(dots({ ...POINT, wedges: [{ value: 1, color: fill }] }), {}),
+      id,
+    })
+    const [b, changed] = [pie("b", [1, 1, 1]), pie("a", [2, 2, 2])]
+    const { rerender } = canvas({ groups: [pie("a", [1, 1, 1]), b] })
+    rerender({ groups: [changed, b] })
+    rerender({ groups: [{ ...changed }, pie("b", [3, 3, 3])] })
+    expect(duration("a/pies")).toBe(MOTION.update.durationMs)
+    expect(duration("b/pies")).toBe(MOTION.update.durationMs)
+  })
+
+  it("settles when the content stays and the scene changes, as on a selection click", () => {
+    const content = {}
+    const { rerender } = canvas({ groups: [withContent(first, content)] })
+    rerender({ groups: [withContent(recoloured([9, 9, 9]), content)] })
+    expect(duration("g/dots")).toBe(MOTION.settleMs)
+  })
+
+  it("settles when the rows changed with the content", () => {
+    const { rerender } = canvas({ groups: [withContent(first, {})] })
+    rerender({ groups: [withContent(dots(POINT, { ...POINT, id: "q" }), {})] })
+    expect(duration("g/dots")).toBe(MOTION.settleMs)
+  })
+
+  it("sets no transitions under reduced motion", () => {
+    const original = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("prefers-reduced-motion"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    try {
+      const { rerender } = canvas({ groups: [withContent(first, {})] })
+      rerender({ groups: [withContent(recoloured([9, 9, 9]), {})] })
+      expect(duration("g/dots")).toBeUndefined()
+    } finally {
+      window.matchMedia = original
+    }
   })
 })
 

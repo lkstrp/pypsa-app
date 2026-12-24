@@ -24,6 +24,8 @@ const setOption = vi.fn()
 const init = vi.fn(() => ({
   setOption,
   dispose: vi.fn(),
+  getWidth: () => 0,
+  getHeight: () => 0,
   resize: vi.fn(),
   on: vi.fn(),
   off: vi.fn(),

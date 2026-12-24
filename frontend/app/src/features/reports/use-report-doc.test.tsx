@@ -21,6 +21,7 @@ import type { ReportDocument } from "@/lib/api/types"
 import { reportDoc } from "@/test/fixtures/documents"
 import { documentKeys } from "@/lib/api/queries"
 import { REPORT_KIND } from "./kind"
+import { clearAgentEdit, markAgentEdit, takeAgentEdit } from "@/lib/report-edits"
 import { useReportDoc } from "./use-report-doc"
 
 const DESC = { kind: "report", reportId: "r1", projectId: "p1" } as const
@@ -884,5 +885,163 @@ describe("useReportDoc", () => {
     await waitFor(() => expect(result.current.editor).toBeTruthy())
     const { result: pill } = renderHook(() => REPORT_KIND.useRename!(DESC))
     expect(pill.current).toBeNull()
+  })
+})
+
+describe("useReportDoc agent caret", () => {
+  const OLD = "Cost is low today. Next is fine."
+  const NEW = "Cost is high today. Next is fine."
+  const V1 = 2
+  const V2 = 3
+  const caret = (r: { current: ReturnType<typeof useReportDoc> }) =>
+    r.current.editor!.view.dom.querySelectorAll("[class*='agent-caret']")
+
+  const open = async () => {
+    http.route("/api/v1/projects/p1/documents/r1", report({ markdown: OLD }))
+    const out = setup()
+    await waitFor(() => expect(out.result.current.editor).toBeTruthy())
+    return out
+  }
+  const arrive = async (
+    client: ReturnType<typeof testQueryClient>,
+    markdown: string,
+    version: number,
+  ) => {
+    http.route("/api/v1/projects/p1/documents/r1", report({ markdown, version }))
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["document", "r1"] })
+    })
+  }
+  const reduceMotion = (reduce: boolean) =>
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query: string) =>
+        ({
+          matches: reduce,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    )
+
+  beforeEach(() => {
+    clearAgentEdit("r1")
+  })
+
+  it("sets the whole new text at once while the caret shows, and saves nothing", async () => {
+    const { result, client } = await open()
+    markAgentEdit("r1", V1)
+    await arrive(client, NEW, V1)
+
+    await waitFor(() => expect(result.current.editor?.getText()).toContain("Cost is high today."))
+    expect(caret(result).length).toBeGreaterThan(0)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+    expect(puts()).toHaveLength(0)
+    expect(caret(result)).toHaveLength(0)
+  })
+
+  it("shows no caret for a reload without a mark", async () => {
+    const { result, client } = await open()
+    await arrive(client, NEW, V1)
+    await waitFor(() => expect(result.current.editor?.getText()).toContain("high"))
+    expect(caret(result)).toHaveLength(0)
+  })
+
+  it("shows no caret for a mark of another version", async () => {
+    const { result, client } = await open()
+    markAgentEdit("r1", V2)
+    await arrive(client, NEW, V1)
+    await waitFor(() => expect(result.current.editor?.getText()).toContain("high"))
+    expect(caret(result)).toHaveLength(0)
+  })
+
+  it("plays an edit whose mark arrives after its text was adopted", async () => {
+    const { result, client } = await open()
+    markAgentEdit("r1", V1)
+    await arrive(client, NEW, V2)
+    await waitFor(() => expect(result.current.editor?.getText()).toContain("high"))
+    expect(caret(result)).toHaveLength(0)
+
+    act(() => markAgentEdit("r1", V2))
+
+    expect(caret(result).length).toBeGreaterThan(0)
+    expect(takeAgentEdit("r1", V2)).toBe(false)
+  })
+
+  it("plays no late mark once the user has typed", async () => {
+    const { result, client } = await open()
+    await arrive(client, NEW, V1)
+    await waitFor(() => expect(result.current.editor?.getText()).toContain("high"))
+    type(result, " Mine.")
+    act(() => markAgentEdit("r1", V1))
+    expect(caret(result)).toHaveLength(0)
+  })
+
+  it("shows no caret for a whole-document rewrite", async () => {
+    const { result, client } = await open()
+    markAgentEdit("r1", V1)
+    await arrive(client, "Completely different words here.", V1)
+    await waitFor(() => expect(result.current.editor?.getText()).toContain("Completely"))
+    expect(caret(result)).toHaveLength(0)
+  })
+
+  it("shows no caret while the user's own edit is pending", async () => {
+    const { result, client } = await open()
+    type(result, " Mine.")
+    markAgentEdit("r1", V1)
+    await arrive(client, NEW, V1)
+    expect(caret(result)).toHaveLength(0)
+  })
+
+  it("shows no caret for a conflict adoption and spends the mark", async () => {
+    const { result } = await open()
+    type(result, " Mine.")
+    markAgentEdit("r1", V1)
+    http.reply({ detail: "changed", document: report({ markdown: NEW, version: V1 }) }, 409)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900)
+    })
+    await waitFor(() => expect(result.current.report?.body.markdown).toBe(NEW))
+    expect(caret(result)).toHaveLength(0)
+    expect(takeAgentEdit("r1", V1)).toBe(false)
+  })
+
+  it("shows no caret under reduced motion", async () => {
+    const spy = reduceMotion(true)
+    try {
+      const { result, client } = await open()
+      markAgentEdit("r1", V1)
+      await arrive(client, NEW, V1)
+      await waitFor(() => expect(result.current.editor?.getText()).toContain("high"))
+      expect(caret(result)).toHaveLength(0)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it("shows no caret for a report opened after the edit", async () => {
+    markAgentEdit("r1", V1)
+    http.route("/api/v1/projects/p1/documents/r1", report({ markdown: OLD }))
+    const { result, client } = setup()
+    await waitFor(() => expect(result.current.editor).toBeTruthy())
+    await arrive(client, NEW, V1)
+    await waitFor(() => expect(result.current.editor?.getText()).toContain("high"))
+    expect(caret(result)).toHaveLength(0)
+  })
+
+  it("ends both of two edits in one turn on the newest text", async () => {
+    const { result, client } = await open()
+    markAgentEdit("r1", V1)
+    await arrive(client, NEW, V1)
+    markAgentEdit("r1", V2)
+    await arrive(client, "Cost is higher today. Next is fine.", V2)
+    await waitFor(() => expect(result.current.editor?.getText()).toContain("Cost is higher today."))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500)
+    })
+    expect(result.current.editor?.getText()).toContain("Cost is higher today.")
+    expect(caret(result)).toHaveLength(0)
+    expect(puts()).toHaveLength(0)
   })
 })

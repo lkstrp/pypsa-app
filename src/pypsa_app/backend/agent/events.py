@@ -127,9 +127,12 @@ def _build_part(model: effects.Part, content: dict[str, Any]) -> NewPart | None:
 def ref_parts(effects: Effects | None, content: object) -> list[NewPart]:
     """Return the parts a tool result adds to the message.
 
-    One per `placed` item, else one.
+    One per `placed` item, else one. A write marked `unchanged` saved no version and
+    adds none.
     """
     if effects is None or effects.part is None or not isinstance(content, dict):
+        return []
+    if content.get("unchanged"):
         return []
     placed = content.get("placed")
     items = placed if isinstance(placed, list) else [content]

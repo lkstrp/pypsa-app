@@ -22,13 +22,63 @@ import type {
   LayerView,
   LoadContext,
 } from "./layers/contract"
-import { resolveLayers, routeHover, sameItems, type ResolvedLayer } from "./layers/resolve"
+import {
+  resolveLayers,
+  routeHover,
+  sameItems,
+  type ContentRecords,
+  type ResolvedLayer,
+} from "./layers/resolve"
 import { stabilize, useFrameStage, useLoadStage } from "./layers/use-layer-states"
 import type { HoverBlock } from "./model"
 import type { MapSelection, SelectionLayer } from "./selection/selection"
 import { useMapSelection, type MapSelectionApi } from "./selection/use-map-selection"
 
 const NO_KEYS: readonly string[] = []
+
+/** What restyles a layer without new data. */
+interface GroupLook {
+  opacity: number | undefined
+  selection: readonly string[]
+  isDark: boolean
+  viewBounds: Bounds | null
+  mode: "pan" | "lasso"
+}
+
+interface DrawnGroup {
+  group: SceneGroup
+  /** The layer the group was built from, its last settled data. */
+  layer: ResolvedLayer
+  /** Another project can hold the same source path, so a group is held only within its own. */
+  projectId: string
+  look: GroupLook
+}
+
+const sameLook = (a: GroupLook, b: GroupLook): boolean =>
+  a.opacity === b.opacity &&
+  sameItems(a.selection, b.selection) &&
+  a.isDark === b.isDark &&
+  a.viewBounds === b.viewBounds &&
+  a.mode === b.mode
+
+/** The held group on its old data in a new look, its content kept so nothing fades. */
+function restyle(registry: LayerRegistry, held: DrawnGroup, look: GroupLook): DrawnGroup {
+  if (sameLook(held.look, look)) return held
+  const { instance, state, time } = held.layer
+  const { groups } = resolveLayers(
+    registry,
+    [{ ...instance, opacity: look.opacity }],
+    { [instance.id]: state },
+    {
+      isDark: look.isDark,
+      times: { [instance.id]: time },
+      selection: look.selection,
+      viewBounds: look.viewBounds,
+      interaction: look.mode,
+    },
+  )
+  return { ...held, group: { ...groups[0]!, content: held.group.content }, look }
+}
 
 export interface UseLayerMapArgs {
   registry: LayerRegistry
@@ -170,6 +220,7 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
     () => (activeId ? { [activeId]: effective.keys } : {}),
     [activeId, effective.keys],
   )
+  const contents = useRef<ContentRecords>(new Map())
   const resolved = useMemo(
     () =>
       resolveLayers(registry, instances, states, {
@@ -179,10 +230,48 @@ export function useLayerMap(args: UseLayerMapArgs): LayerMap {
         selections,
         viewBounds,
         interaction: mode,
+        contents: contents.current,
       }),
     [registry, instances, states, isDark, clock.times, selections, viewBounds, mode],
   )
-  const { layers, groups, bounds } = resolved
+  const { layers, bounds } = resolved
+
+  // Holds the last data while a layer's next data loads so deck.gl has something to fade from, `layers` follows the new state.
+  const drawn = useRef(new Map<string, DrawnGroup>())
+  const groups = useMemo(() => {
+    const out: SceneGroup[] = []
+    const next = new Map<string, DrawnGroup>()
+    for (const layer of layers) {
+      const { instance, state } = layer
+      if (!instance.visible) continue
+      const group = resolved.groups.find((g) => g.id === instance.id)
+      const waiting = state.kind === "pending" || (state.kind === "ready" && state.loading)
+      const look: GroupLook = {
+        opacity: instance.opacity,
+        selection: selections[instance.id] ?? NO_KEYS,
+        isDark,
+        viewBounds: registry.get(instance.type).viewDependent ? viewBounds : null,
+        mode,
+      }
+      const last = drawn.current.get(instance.id)
+      const sameLayer =
+        last?.projectId === ctx.projectId &&
+        last.layer.instance.type === instance.type &&
+        last.layer.instance.source.path === instance.source.path
+          ? last
+          : null
+      if (waiting && sameLayer) {
+        const held = restyle(registry, sameLayer, look)
+        next.set(instance.id, held)
+        out.push(held.group)
+      } else if (group) {
+        if (!waiting) next.set(instance.id, { group, layer, projectId: ctx.projectId, look })
+        out.push(group)
+      }
+    }
+    drawn.current = next
+    return out
+  }, [layers, resolved.groups, registry, ctx.projectId, selections, isDark, viewBounds, mode])
 
   const onParamsRef = useRef(args.onParams)
   onParamsRef.current = args.onParams

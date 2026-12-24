@@ -66,6 +66,9 @@ export function useChartRender(
   const query = chartRenderQuery(projectId, definition, version)
   return useQuery({
     ...query,
+    // Placeholder only within one project.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === projectId ? previous : undefined,
     // A file state is the door's answer (a 4xx, never retried), and only a live file is asked again.
     refetchInterval: (q) => (fileState(q.state.error)?.state === "live" ? LIVE_POLL_MS : false),
     ...gated(query, opts),

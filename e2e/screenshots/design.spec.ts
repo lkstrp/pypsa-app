@@ -11,7 +11,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { randomUUID } from "node:crypto"
-import { expect, test, type Page, type Route } from "@playwright/test"
+import { expect, test, type APIRequestContext, type Page, type Route } from "@playwright/test"
 
 import {
   createDocument,
@@ -23,7 +23,12 @@ import {
   submitFixtureRun,
   waitForRunSettled,
 } from "../helpers/api"
-import { stubAssistantReply } from "../helpers/assistant"
+import {
+  stubAssistantReply,
+  stubAssistantTimeline,
+  type AssistantTimeline,
+} from "../helpers/assistant"
+import { createNetworkMap, growGlyphs, openNetworkMap } from "../helpers/map"
 
 const OUTPUT_DIR = path.join(__dirname, "..", "..", "frontend", "screenshots")
 
@@ -701,6 +706,161 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await page.goto(`/no-such-page-${suffix}`)
   await page.waitForLoadState("networkidle")
   await captureAll(page, "global-404")
+})
+
+const EFFECT_OLD = "Cost is low today. Next is fine."
+const EFFECT_NEW = "Cost is high today. Next is fine."
+
+/** A report of one sentence and one statistics chart, a map of the network and a stubbed chat beside them. */
+async function seedEffects(request: APIRequestContext, page: Page) {
+  const suffix = randomUUID().slice(0, 8)
+  const project = await request.post("/api/v1/projects/", {
+    data: { name: `Design effects ${suffix}` },
+  })
+  expect(project.status(), await project.text()).toBe(201)
+  const { id: projectId } = (await project.json()) as { id: string }
+  const network = await importFixtureNetwork(request, projectId, `design-effects-${suffix}`)
+
+  const chart = (form: string) =>
+    `::chart{source="statistics" form="${form}" networks='${JSON.stringify([network.path])}' ` +
+    `query='${JSON.stringify({ metric: "installed_capacity" })}'}`
+  const name = `Design effects report ${suffix}`
+  const reportId = await createDocument(request, projectId, "report", name, {
+    markdown: `${EFFECT_OLD}\n\n${chart("bar")}`,
+  })
+
+  const mapId = await createNetworkMap(
+    request,
+    projectId,
+    network.path,
+    `Design effects map ${suffix}`,
+  )
+
+  const timeline = await stubAssistantTimeline(page, { projectId, name: "Design effects chat" })
+  timeline.seed({
+    id: randomUUID(),
+    role: "user",
+    parts: [{ type: "text", text: "Change the cost sentence and the chart" }],
+  })
+  return { projectId, mapId, report: { id: reportId, projectId, name }, timeline, chart }
+}
+
+/** Saves `markdown` the way the agent does, then announces it on the stream so the open report adopts it. */
+async function agentSavesReport(
+  request: APIRequestContext,
+  timeline: AssistantTimeline,
+  report: { id: string; projectId: string; name: string },
+  markdown: string,
+  messageId: string,
+) {
+  const saved = await request.put(documentPath(report.projectId, report.id), {
+    data: { kind: "report", version: 1, body: { markdown } },
+  })
+  expect(saved.status(), await saved.text()).toBe(200)
+  const { version } = (await saved.json()) as { version: { number: number } }
+  await timeline.part(messageId, 0, {
+    type: "document-ref",
+    name: report.name,
+    document_id: report.id,
+    kind: "report",
+    version: version.number,
+  })
+}
+
+/** One shot per colour scheme at the first viewport. The stub chat's stream reconnects, so the network never idles. */
+async function shootSchemes(page: Page, stem: string) {
+  await page.setViewportSize(VIEWPORTS[0])
+  for (const colorScheme of SCHEMES) {
+    await page.emulateMedia({ colorScheme })
+    await page.mouse.move(1, 1)
+    await page.waitForTimeout(500)
+    await page.screenshot({
+      path: path.join(OUTPUT_DIR, `${stem}-${VIEWPORTS[0].width}-${colorScheme}.png`),
+      animations: "disabled",
+    })
+  }
+}
+
+// Runs under the project's reduced motion, so every change lands as its end state.
+test("capture the end states of a changed report, chart and map", async ({ page, request }) => {
+  fs.mkdirSync(OUTPUT_DIR, { recursive: true })
+  const { projectId, mapId, report, timeline, chart } = await seedEffects(request, page)
+
+  await page.goto(`/projects/${projectId}/reports/${report.id}`)
+  await expect(page.getByText(EFFECT_OLD)).toBeVisible()
+  const messageId = randomUUID()
+  await timeline.message({ id: messageId, role: "assistant", status: "streaming", parts: [] })
+  // The old chart stays drawn while the new one loads, so wait for the new form's own render.
+  const rendered = page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/v1/charts/render") &&
+      r.request().postDataJSON().definition.form === "stacked_bar",
+  )
+  await agentSavesReport(
+    request,
+    timeline,
+    report,
+    `${EFFECT_NEW}\n\n${chart("stacked_bar")}`,
+    messageId,
+  )
+  await expect(page.getByText(EFFECT_NEW)).toBeVisible()
+  await expect(page.locator(".agent-caret-tag")).toHaveCount(0)
+  // A drawn chart, no placeholder still pulsing and no error frame (a refused definition or a failed render).
+  const node = page.locator('[data-type="chartDirective"]')
+  expect((await rendered).status()).toBe(200)
+  await expect(node.locator("canvas")).toBeVisible({ timeout: 30_000 })
+  await expect(node.locator(".animate-pulse")).toHaveCount(0, { timeout: 30_000 })
+  await expect(node.locator('[role="alert"]')).toHaveCount(0)
+  await expect(node.getByText("definition is incomplete")).toHaveCount(0)
+  await shootSchemes(page, "effects-report")
+
+  await openNetworkMap(page, projectId, mapId)
+  await growGlyphs(page)
+  await shootSchemes(page, "effects-map")
+})
+
+test.describe("the report caret", () => {
+  // The one frame that needs motion on: the replay plays only without reduced motion.
+  test.use({ reducedMotion: "no-preference" })
+
+  test("capture the caret mid-replay", async ({ page, request }) => {
+    fs.mkdirSync(OUTPUT_DIR, { recursive: true })
+    const { projectId, report, timeline, chart } = await seedEffects(request, page)
+    // Installed before the page loads, so every timer of the app is the clock's.
+    await page.clock.install()
+
+    await page.goto(`/projects/${projectId}/reports/${report.id}`)
+    await expect(page.getByText(EFFECT_OLD)).toBeVisible()
+    // A chart still loading when time stops would stay a placeholder in the shot.
+    await expect(page.locator('[data-type="chartDirective"] canvas')).toBeVisible({
+      timeout: 30_000,
+    })
+    expect(await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches)).toBe(
+      false,
+    )
+    const messageId = randomUUID()
+    await timeline.message({ id: messageId, role: "assistant", status: "streaming", parts: [] })
+    // The stream reconnects on a timer, so the next frame needs the reconnect done before time stops.
+    await timeline.synced()
+    const now = await page.evaluate(() => Date.now())
+    await page.clock.pauseAt(now + 1000)
+    await agentSavesReport(request, timeline, report, `${EFFECT_NEW}\n\n${chart("bar")}`, messageId)
+    // The refetch reaches the editor through timers, so time moves in small steps until the tag shows.
+    await expect(async () => {
+      await page.clock.runFor(20)
+      await expect(page.locator(".agent-caret-tag")).toHaveText("Agent", { timeout: 100 })
+    }).toPass({ timeout: 15_000 })
+    // The replay starts on its first 16 ms frame, so step up to the end of the selection sweep
+    // (`MOTION.caret.selectMs`, 650), then frame by frame until the old words are gone. One frame
+    // more and the first one or two characters are typed.
+    await page.clock.runFor(630)
+    await expect(async () => {
+      await page.clock.runFor(16)
+      await expect(page.locator(".agent-caret-old")).toHaveCount(0, { timeout: 100 })
+    }).toPass({ timeout: 15_000 })
+    await page.clock.runFor(16)
+    await shootSchemes(page, "effects-report-caret")
+  })
 })
 
 test("capture the admin denied state", async ({ browser, request, baseURL }) => {

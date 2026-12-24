@@ -143,10 +143,35 @@ describe("buildGlyphs", () => {
     expect(buses[0]!.wedges).toEqual([
       { carrier: "wind", value: 100 },
       { carrier: "solar", value: 50 },
+      { carrier: "H2", value: 0 },
     ])
     expect(buses[0]!.total).toBe(150)
-    expect(buses[0]!.negWedges).toEqual([{ carrier: "H2", value: 20 }])
+    expect(buses[0]!.negWedges).toEqual([
+      { carrier: "wind", value: 0 },
+      { carrier: "solar", value: 0 },
+      { carrier: "H2", value: 20 },
+    ])
     expect(buses[0]!.negTotal).toBe(20)
+  })
+
+  it.each([
+    ["grouped", { grouped: true, splitActive: false }],
+    ["grouped and split", { grouped: true, splitActive: true }],
+    ["collapsed", { grouped: false, splitActive: false }],
+    ["collapsed and split", { grouped: false, splitActive: true }],
+  ])("keeps the same wedge rows when values reach zero or change sign, %s", (_name, encoding) => {
+    const carriersAt = (row: (number | null)[]) => {
+      const { buses } = buildGlyphs(
+        geo,
+        dataOf({ busTable: busTableOf(row) }),
+        encoding,
+        NONE_HIDDEN,
+      )
+      return buses.map((b) => [b.wedges, b.negWedges].map((half) => half.map((w) => w.carrier)))
+    }
+    const drawn = carriersAt([100, 50, -20, 999])
+    expect(carriersAt([100, 0, 20, 999])).toEqual(drawn)
+    expect(carriersAt([0, null, 0, 0])).toEqual(drawn)
   })
 
   it("lists the carriers with any value, hidden or not", () => {

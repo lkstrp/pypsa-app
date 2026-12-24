@@ -5,13 +5,13 @@ import type { MapLayerRender } from "@/lib/api/types"
 import type { LayerInstance, LayerLoad, LoadContext, QueryOptions } from "./contract"
 
 /** The 5 s re-ask while a run holds a file live. */
-export const POLL_MS = 5000
+export const POLL_INTERVAL = 5000
 
 /**
  * How often a ready layer re-asks, so a rewritten source shows up. Long, since every
  * re-ask spends the user's shared expensive-route rate limit.
  */
-export const READY_REFETCH_MS = 5 * 60_000
+export const READY_REFETCH_INTERVAL = 5 * 60_000
 
 /** The layer render query, its envelope as a `LayerLoad` with the chart response as data. */
 export function layerLoad<D>(
@@ -22,7 +22,7 @@ export function layerLoad<D>(
   return {
     ...query,
     // A window focus re-asks only once the render is this old.
-    staleTime: READY_REFETCH_MS,
+    staleTime: READY_REFETCH_INTERVAL,
     queryFn: async (context: QueryFunctionContext) => {
       const render = await (query.queryFn as (c: QueryFunctionContext) => Promise<MapLayerRender>)(
         context,

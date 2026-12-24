@@ -84,9 +84,10 @@ interface BusGlyphOptions {
 
 /**
  * The grouped and collapsed branches of `busGlyphs` share this prologue: skip
- * a table row whose bus has no glyph, whose carrier is hidden, or whose
- * value is null-or-zero. Yields only rows worth drawing, so the two branches
- * diverge only in where a value lands (per-carrier wedges vs. summed totals).
+ * a table row whose bus has no glyph or whose carrier is hidden. A zero or null
+ * value is kept as 0, so the wedge rows stay the same from one clock step to the
+ * next and the map can tween them. The two branches diverge only in where a
+ * value lands (per-carrier wedges vs. summed totals).
  */
 function* validRows(
   table: BusTable,
@@ -98,20 +99,21 @@ function* validRows(
     const matches = glyphsByBus.get(bus[j])
     if (!matches) continue
     if (hiddenCarriers.has(carrier[j])) continue
-    const raw = value[j] ?? 0
-    if (raw === 0) continue
-    yield { matches, carrier: carrier[j], raw }
+    yield { matches, carrier: carrier[j], raw: value[j] ?? 0 }
   }
 }
+
+/** A signed value's magnitude in the upper and lower half, all of it in the upper one when not split. */
+const halves = (raw: number, split: boolean): { pos: number; neg: number } =>
+  split && raw < 0 ? { pos: 0, neg: -raw } : { pos: Math.abs(raw), neg: 0 }
 
 /**
  * One glyph per geo location, in payload order. Joins `table.bus` to
  * `geo.locations.bus`, dropping a table row whose bus has no location. A
  * null cell counts as 0, and hidden carriers are dropped from every half.
- * Positive values always become `wedges`. A negative value is never dropped:
- * when `split` is true it becomes a `negWedge` with its absolute value,
- * contributing to `negTotal`; when `split` is false it instead joins
- * `wedges` with its absolute value. `grouped: false` additionally collapses
+ * When `split` is false every row becomes one of `wedges` with its absolute
+ * value. When `split` is true every row has a wedge in both halves, its absolute
+ * value in the half of its sign and 0 in the other. `grouped: false` additionally collapses
  * every row into one wedge (one negWedge under split) per half, carrier `""`.
  */
 function busGlyphs(
@@ -145,16 +147,12 @@ function busGlyphs(
   if (grouped) {
     for (const { matches, carrier, raw } of validRows(table, glyphsByBus, hiddenCarriers)) {
       for (const glyph of matches) {
-        if (raw > 0) {
-          glyph.wedges.push({ carrier, value: raw })
-          glyph.total += raw
-        } else if (split) {
-          glyph.negWedges.push({ carrier, value: -raw })
-          glyph.negTotal += -raw
-        } else {
-          glyph.wedges.push({ carrier, value: -raw })
-          glyph.total += -raw
-        }
+        const { pos, neg } = halves(raw, split)
+        glyph.wedges.push({ carrier, value: pos })
+        glyph.total += pos
+        if (!split) continue
+        glyph.negWedges.push({ carrier, value: neg })
+        glyph.negTotal += neg
       }
     }
     return glyphs
@@ -164,13 +162,9 @@ function busGlyphs(
   const negSums = new Map<BusGlyph, number>()
   for (const { matches, raw } of validRows(table, glyphsByBus, hiddenCarriers)) {
     for (const glyph of matches) {
-      if (raw > 0) {
-        posSums.set(glyph, (posSums.get(glyph) ?? 0) + raw)
-      } else if (split) {
-        negSums.set(glyph, (negSums.get(glyph) ?? 0) + -raw)
-      } else {
-        posSums.set(glyph, (posSums.get(glyph) ?? 0) + -raw)
-      }
+      const { pos, neg } = halves(raw, split)
+      posSums.set(glyph, (posSums.get(glyph) ?? 0) + pos)
+      if (split) negSums.set(glyph, (negSums.get(glyph) ?? 0) + neg)
     }
   }
   for (const glyph of glyphs) {

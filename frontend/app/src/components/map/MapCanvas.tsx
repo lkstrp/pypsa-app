@@ -14,6 +14,7 @@ import type { MapboxOverlayProps } from "@deck.gl/mapbox"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { cn } from "@/lib/utils"
 import { useIsDark } from "@/lib/theme"
+import { useReducedMotion } from "@/lib/hooks/use-reduced-motion"
 import { useBasemapStyle, type StyleUrls } from "./basemap"
 import { useMapHost } from "./host"
 import {
@@ -21,6 +22,7 @@ import {
   buildGlyphLayers,
   newShapeCache,
   type BuiltLayers,
+  type LayerMotion,
   type LayerTarget,
   type ShapeCache,
 } from "./layers"
@@ -160,6 +162,7 @@ export function MapCanvas(props: MapCanvasProps) {
   } = props
   const style = useBasemapStyle(styleUrls)
   const isDark = useIsDark()
+  const reduced = useReducedMotion()
   const host = useMapHost({
     style,
     mode,
@@ -182,15 +185,31 @@ export function MapCanvas(props: MapCanvasProps) {
   const modes = useMemo(() => new Map(groups.map((g) => [g.id, g.pick])), [groups])
   const stacking = groups.some((g) => g.pick === "stack")
 
+  // Written only by the effect that calls `setProps`, so a build deck never received cannot make the next one look unchanged.
+  const handed = useRef(
+    new Map<string, { content: object | undefined; rowIds: Map<string, readonly string[]> }>(),
+  )
+  const motionOf = useCallback(
+    (g: SceneGroup): LayerMotion => {
+      if (reduced) return null
+      const last = handed.current.get(g.id)
+      const changed =
+        last?.content !== undefined && g.content !== undefined && last.content !== g.content
+      return { previous: changed ? last.rowIds : null }
+    },
+    [reduced],
+  )
+
   // Cached per group by scene identity and host.generation, so a new map instance rebuilds.
   const generation = host.generation
   const baseCache = useRef<{
     generation: number
+    reduced: boolean
     byGroup: Map<string, BaseEntry>
-  }>({ generation, byGroup: new Map() })
+  }>({ generation, reduced, byGroup: new Map() })
   const bases = useMemo(() => {
-    if (baseCache.current.generation !== generation)
-      baseCache.current = { generation, byGroup: new Map() }
+    if (baseCache.current.generation !== generation || baseCache.current.reduced !== reduced)
+      baseCache.current = { generation, reduced, byGroup: new Map() }
     const byGroup = new Map<string, BaseEntry>()
     const built = groups.map((g) => {
       const pickable = g.pick !== "none"
@@ -201,7 +220,7 @@ export function MapCanvas(props: MapCanvasProps) {
           scene: g.scene,
           pickable,
           shapes,
-          built: buildBaseLayers(g.scene, g.id, pickable, shapes),
+          built: buildBaseLayers(g.scene, g.id, pickable, shapes, motionOf(g)),
         }
       }
       byGroup.set(g.id, entry)
@@ -209,14 +228,29 @@ export function MapCanvas(props: MapCanvasProps) {
     })
     baseCache.current.byGroup = byGroup
     return built
-  }, [groups, generation])
-  // Glyph sizes are pixels converted to degrees, so they depend on zoom and theme.
+  }, [groups, generation, reduced, motionOf])
+  // Glyph sizes are pixels converted to degrees, so they depend on zoom and theme. Cached per group,
+  // because a rebuild on unchanged inputs would settle a fade that is still running.
+  const glyphCache = useRef(new Map<string, { key: readonly unknown[]; built: BuiltLayers }>())
   const glyphs = useMemo(() => {
-    void generation
-    return groups.map((g) =>
-      buildGlyphLayers(g.scene, host.zoom, isDark ? "dark" : "light", g.id, g.pick !== "none"),
-    )
-  }, [groups, host.zoom, isDark, generation])
+    const byGroup = new Map<string, { key: readonly unknown[]; built: BuiltLayers }>()
+    const built = groups.map((g) => {
+      const pickable = g.pick !== "none"
+      const key = [g.scene, pickable, host.zoom, isDark, generation, motionOf]
+      let entry = glyphCache.current.get(g.id)
+      if (!entry || entry.key.some((k, i) => k !== key[i])) {
+        const theme = isDark ? "dark" : "light"
+        entry = {
+          key,
+          built: buildGlyphLayers(g.scene, host.zoom, theme, g.id, pickable, motionOf(g)),
+        }
+      }
+      byGroup.set(g.id, entry)
+      return entry.built
+    })
+    glyphCache.current = byGroup
+    return built
+  }, [groups, host.zoom, isDark, generation, motionOf])
   const index = useMemo(() => {
     const merged = new Map<string, LayerTarget>()
     for (const { index: i } of [...bases, ...glyphs]) for (const [k, v] of i) merged.set(k, v)
@@ -262,8 +296,18 @@ export function MapCanvas(props: MapCanvasProps) {
   useEffect(() => {
     if (!host.ready || !host.overlayRef.current) return
     host.overlayRef.current.setProps({ layers, onHover: onDeckHover, onClick })
+    const before = handed.current
+    handed.current = new Map(
+      groups.map((g, i) => [
+        g.id,
+        {
+          content: g.content ?? before.get(g.id)?.content,
+          rowIds: new Map([...bases[i]!.rowIds, ...glyphs[i]!.rowIds]),
+        },
+      ]),
+    )
     awaitIdle()
-  }, [host.ready, host.overlayRef, layers, onDeckHover, onClick, awaitIdle])
+  }, [host.ready, host.overlayRef, layers, groups, bases, glyphs, onDeckHover, onClick, awaitIdle])
 
   // A `viewport` prop equal to the last report is the caller echoing it, any other is a jump.
   const reported = useRef<Viewport | null>(null)

@@ -387,6 +387,7 @@ test("thread-parts", async ({ page }) => {
           name: "Congestion report",
           document_id: randomUUID(),
           kind: "report",
+          version: 1,
         },
         {
           type: "chart-ref",

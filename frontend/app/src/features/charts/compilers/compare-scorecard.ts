@@ -118,6 +118,8 @@ export function compileCompareScorecard(
   const colors = [...ramp(style, true)].reverse()
   const heat = (cells: Cell[], fill?: string): HeatmapSeriesOption => ({
     type: "heatmap",
+    // Cells are rebuilt on every render, so an animated update would only fade their labels in again.
+    animation: false,
     data: cells.map((cell) => ({
       value: [
         members.indexOf(cell.member),

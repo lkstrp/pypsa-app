@@ -133,6 +133,8 @@ vi.mock("echarts", () => ({
     on() {},
     off() {},
     dispatchAction() {},
+    getWidth: () => 0,
+    getHeight: () => 0,
     getDom: () => dom,
   }),
 }))
