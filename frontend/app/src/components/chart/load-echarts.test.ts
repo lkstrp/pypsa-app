@@ -29,4 +29,30 @@ describe("loadEcharts", () => {
     await expect(fresh.loadEcharts()).resolves.toBeDefined()
     expect(loadState.attempt).toBe(2)
   })
+
+  it.each(["loaded", "failed"])("waits for the chart font until it has %s", async (outcome) => {
+    vi.resetModules()
+    vi.doMock("echarts", () => ({ init }))
+    const settle: (() => void)[] = []
+    const load = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) =>
+          settle.push(outcome === "loaded" ? resolve : () => reject(new Error("font"))),
+        ),
+    )
+    Object.defineProperty(document, "fonts", { value: { load }, configurable: true })
+    try {
+      const fresh = await import("./load-echarts")
+      let ready = false
+      const loading = fresh.loadEcharts().then(() => (ready = true))
+      await vi.dynamicImportSettled()
+      expect(load).toHaveBeenCalledWith(expect.stringMatching(/^400 11px 'IBM Plex Sans'/))
+      expect(ready).toBe(false)
+      settle.forEach((done) => done())
+      await loading
+      expect(ready).toBe(true)
+    } finally {
+      Reflect.deleteProperty(document, "fonts")
+    }
+  })
 })

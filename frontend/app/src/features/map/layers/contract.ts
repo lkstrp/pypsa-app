@@ -31,6 +31,8 @@ export type LayerState<D> =
       data: D
       notice?: { text: string; code?: string }
       frames?: readonly unknown[]
+      /** An enabled frame slot has neither data nor an error yet. */
+      loading?: true
     }
   | { kind: "missing"; path: string }
   | { kind: "state"; text: string; code?: string }

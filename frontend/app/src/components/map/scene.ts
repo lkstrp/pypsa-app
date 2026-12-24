@@ -24,7 +24,7 @@ export interface SceneWedge {
   color: Rgb
 }
 
-/** One glyph, a dot when `wedges` is empty without `lower`, a pie with `wedges`, a split glyph when `lower` is set. */
+/** One glyph, a dot when no wedge has a value, else a pie, split when `lower` is set. A zero wedge draws nothing but keeps its row. */
 export interface ScenePoint {
   id: string
   position: LngLat
@@ -98,6 +98,8 @@ export interface SceneGroup {
   id: string
   scene: Scene
   pick: PickMode
+  /** Changes identity only when the layer's data does. */
+  content?: object
 }
 
 /** A hover over `pick`, with the pointer's surface pixel offset. `picks` is every pick under it, topmost first (just `[pick]` in single-pick mode). */

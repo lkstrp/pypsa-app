@@ -148,9 +148,11 @@ async def save_document(
         return await _refusal_result(deps, e)
     except CallError as e:
         return await calls.error_result(deps, e)
-    if saved.version != version:
-        deps.turn_changes.note_document(saved.document_id, "edited")
-    return {k: v for k, v in _dump(saved).items() if k != "body"}
+    result = {k: v for k, v in _dump(saved).items() if k != "body"}
+    if saved.version == version:
+        return {**result, "unchanged": True}
+    deps.turn_changes.note_document(saved.document_id, "edited")
+    return result
 
 
 @effects.tool(
@@ -221,6 +223,7 @@ async def edit_report(
         return await _refusal_result(deps, e)
     except CallError as e:
         return await calls.error_result(deps, e)
-    if changed:
-        deps.turn_changes.note_document(edited.document_id, "edited")
+    if not changed:
+        return {**_dump(edited), "unchanged": True}
+    deps.turn_changes.note_document(edited.document_id, "edited")
     return _dump(edited)

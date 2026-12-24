@@ -1,11 +1,11 @@
 import type { ReactNode } from "react"
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { QueryClient, QueryClientProvider, skipToken } from "@tanstack/react-query"
 import { renderHook, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { ApiError } from "@/lib/api/errors"
 import type { LayerInstance, LayerRegistry, LayerTime, LayerType, LoadContext } from "./contract"
-import { READY_REFETCH_MS } from "./chart-query"
+import { READY_REFETCH_INTERVAL } from "./chart-query"
 import { createRegistry } from "./registry-core"
 import { useFrameStage, useLoadStage } from "./use-layer-states"
 
@@ -180,6 +180,40 @@ describe("useLayerStates", () => {
     rerender({ label: "w2" })
     expect(result.current.a).toMatchObject({ kind: "ready", frames: ["frame:w1"] })
     await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:w2"] }))
+  })
+
+  it("marks a layer loading while an enabled frame slot has no data, never for a skipped slot", async () => {
+    const skipping: LayerType<object, string, string> = {
+      ...framed,
+      id: "s",
+      frames: () => [{ queryKey: ["frame-skip"], queryFn: skipToken } as never],
+    }
+    const skipRegistry = createRegistry([skipping as never])
+    const skipInst: LayerInstance = { ...inst("a", "ok"), type: "s" }
+    const skipped = renderHook(
+      () => useLayerStates(skipRegistry, [skipInst], { projectId: "p", version: undefined }, {}),
+      { wrapper },
+    )
+    await waitFor(() => expect(skipped.result.current.a).toMatchObject({ kind: "ready" }))
+    expect(skipped.result.current.a).not.toHaveProperty("loading")
+
+    const { result, rerender } = renderHook(
+      ({ label }: { label: string }) =>
+        useLayerStates(
+          framedRegistry,
+          [framedInst],
+          { projectId: "p", version: undefined },
+          { a: timeOf(label) },
+        ),
+      { wrapper, initialProps: { label: "w1" } },
+    )
+    await waitFor(() => expect(result.current.a).toMatchObject({ kind: "ready", loading: true }))
+    await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:w1"] }))
+    expect(result.current.a).not.toHaveProperty("loading")
+    rerender({ label: "w2" })
+    expect(result.current.a).toMatchObject({ frames: ["frame:w1"], loading: true })
+    await waitFor(() => expect(result.current.a).toMatchObject({ frames: ["frame:w2"] }))
+    expect(result.current.a).not.toHaveProperty("loading")
   })
 
   it("never carries a slot's previous frame across a different binding", async () => {
@@ -371,12 +405,12 @@ describe("useLayerStates", () => {
       currentHash = "h1"
     })
 
-    it("refetches a ready layer every READY_REFETCH_MS and picks up a new hash", async () => {
+    it("refetches a ready layer every READY_REFETCH_INTERVAL and picks up a new hash", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true })
       const { result } = render([inst("a", "ok")])
       await waitFor(() => expect(result.current.a).toMatchObject({ kind: "ready", hash: "h1" }))
       currentHash = "h2"
-      await vi.advanceTimersByTimeAsync(READY_REFETCH_MS + 100)
+      await vi.advanceTimersByTimeAsync(READY_REFETCH_INTERVAL + 100)
       await waitFor(() => expect(result.current.a).toMatchObject({ kind: "ready", hash: "h2" }))
     })
   })

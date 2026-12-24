@@ -187,7 +187,8 @@ export function buildScene(input: SceneInput): Scene {
         position: g.position,
         radiusPx: busRgb ? COLOURED_DOT_PX : DOT_PX,
         fill,
-        wedges: [],
+        wedges: g.wedges.map(toWedge),
+        ...(splitActive ? { lower: { radiusPx: 0, wedges: g.negWedges.map(toWedge) } } : {}),
         alpha,
         ring: selected,
       }
@@ -231,12 +232,13 @@ export function buildScene(input: SceneInput): Scene {
       alpha: dimOthers && !touches && !ring ? map.dimAlpha : 1,
       ring,
     }
-    const flow = glyphs.flowValues?.[i] ?? null
-    if (flow !== null && flow !== 0) {
-      // The head is area-true in |flow| like a radius is in its total.
+    if (glyphs.flowValues) {
+      const flow = glyphs.flowValues[i] ?? 0
+      // The head is area-true in |flow| like a radius is in its total. No flow is a zero head, not a
+      // missing arrow, so the arrow rows stay the same from one clock step to the next.
       line.arrow = {
         headPx: radiusFor(Math.abs(flow), maxFlow, maxArrowPx),
-        direction: flow > 0 ? 1 : -1,
+        direction: flow < 0 ? -1 : 1,
       }
     }
     return line

@@ -42,6 +42,7 @@ import { AtMenu } from "../AtMenu"
 import type { AtItem, AtPickerOptions } from "../at-items"
 import { SlashMenu } from "../SlashMenu"
 import { SLASH_ITEMS, type SlashItem } from "../slash-items"
+import { AgentCaret } from "./agent-caret"
 import { CalloutNode } from "./callout"
 import { ReportCodeBlock } from "./code-block"
 import { ENTITY_REF_NAME, EntityRefNode } from "./entity-ref-node"
@@ -103,6 +104,7 @@ export function reportExtensions(
     math.mathEdit,
     OpaqueInline,
     Markdown,
+    AgentCaret,
     Placeholder.configure({ placeholder: opts.placeholder }),
     ...(opts.slashMenu ? [SlashCommand.configure({ projectId: opts.projectId })] : []),
     ...(opts.atPicker ? [AtMention.configure({ getItems: opts.atPicker.getItems })] : []),

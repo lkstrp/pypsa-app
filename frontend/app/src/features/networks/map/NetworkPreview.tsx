@@ -280,12 +280,12 @@ export default function NetworkPreview({
           </div>
         )}
 
-        {loading && !geo && (
+        {loading && !geo && map.groups.length === 0 && (
           <div className="absolute inset-0 z-raised bg-background">
             <PaneSkeleton />
           </div>
         )}
-        {loading && geo && (
+        {loading && (geo || map.groups.length > 0) && (
           <div className="absolute inset-0 flex items-center justify-center bg-background/40">
             <Spinner delay={0} />
           </div>

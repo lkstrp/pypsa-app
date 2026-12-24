@@ -3,18 +3,85 @@
  */
 import { useEffect, useRef, useState } from "react"
 import type { ECharts, EChartsOption as FullEChartsOption } from "echarts"
+import { MOTION } from "@/lib/chart-style"
+import { useReducedMotion } from "@/lib/hooks/use-reduced-motion"
 import { trackHoverRow } from "./hover-row"
 import { loadEcharts, type EchartsModule } from "./load-echarts"
 
 export type EChartsOption = FullEChartsOption
 
+const TWEEN = {
+  animation: true,
+  animationDuration: MOTION.update.durationMs,
+  animationDurationUpdate: MOTION.update.durationMs,
+  animationEasing: MOTION.update.easing,
+  animationEasingUpdate: MOTION.update.easing,
+}
+type Motion = Partial<Record<keyof typeof TWEEN, unknown>>
+/** ECharts stores label layouts only while animation is on, so a snap keeps it on and takes no time. */
+const SNAP: Motion = {
+  animationDuration: MOTION.snapMs,
+  animationDurationUpdate: MOTION.snapMs,
+}
+const OFF: Motion = { animation: false }
+
+const seriesOf = (option: EChartsOption) => [option.series ?? []].flat()
+
+/**
+ * The motion fields of `option` and of each of its series, which `setOption` merges by index. ECharts' own series
+ * defaults beat the root, so every series states them.
+ */
+function motionOf(option: EChartsOption, override: Motion = {}): EChartsOption {
+  const fields = (own: Motion, base: Motion): Motion => ({
+    animation: own.animation ?? base.animation,
+    animationDuration: own.animationDuration ?? base.animationDuration,
+    animationDurationUpdate: own.animationDurationUpdate ?? base.animationDurationUpdate,
+    animationEasing: own.animationEasing ?? base.animationEasing,
+    animationEasingUpdate: own.animationEasingUpdate ?? base.animationEasingUpdate,
+  })
+  const root = fields(option as Motion, TWEEN)
+  return {
+    ...root,
+    ...override,
+    series: seriesOf(option).map((s) => ({
+      ...fields(s as Motion, root),
+      ...override,
+      ...(s.type === "line" && {
+        animationThreshold: s.animationThreshold ?? MOTION.maxLinePoints,
+      }),
+    })),
+  } as EChartsOption
+}
+
+/** `option` with its motion filled in, `override` wins over the option's own. */
+function withMotion(option: EChartsOption, override?: Motion): EChartsOption {
+  const motion = motionOf(option, override)
+  const fields = seriesOf(motion)
+  return {
+    ...option,
+    ...motion,
+    series: seriesOf(option).map((s, i) => ({ ...s, ...fields[i] })),
+  } as EChartsOption
+}
+
+/** Brings the instance to its container's size, true when that changed it. A resize ends any running tween. */
+function fitContainer(chart: ECharts, container: HTMLElement): boolean {
+  if (chart.getWidth() === container.clientWidth && chart.getHeight() === container.clientHeight)
+    return false
+  chart.resize()
+  return true
+}
+
 export function EChart({
   option,
+  dataKey,
   className,
   onInit,
   afterRender,
 }: {
   option: EChartsOption
+  /** Identity of what the chart draws, the option tweens only when it changes after first paint. */
+  dataKey: unknown
   className?: string
   /** The live instance, for callers that need to reach past the option (PNG export). */
   onInit?: (chart: ECharts | null) => void
@@ -30,6 +97,15 @@ export function EChart({
   onInitRef.current = onInit
   const afterRenderRef = useRef(afterRender)
   afterRenderRef.current = afterRender
+  const dataKeyRef = useRef(dataKey)
+  dataKeyRef.current = dataKey
+  const optionRef = useRef(option)
+  optionRef.current = option
+  const reducedMotion = useReducedMotion()
+  const reducedMotionRef = useRef(reducedMotion)
+  reducedMotionRef.current = reducedMotion
+  const paintedRef = useRef(false)
+  const appliedKeyRef = useRef<unknown>(undefined)
   const disposeHookRef = useRef<(() => void) | null>(null)
 
   const runAfterRender = (chart: ECharts) => {
@@ -52,16 +128,17 @@ export function EChart({
   }, [])
 
   useEffect(() => {
-    if (!ref.current || !echarts) return
-    const chart = echarts.init(ref.current)
+    const container = ref.current
+    if (!container || !echarts) return
+    const chart = echarts.init(container)
     chartRef.current = chart
+    paintedRef.current = false
     onInitRef.current?.(chart)
     const untrackHoverRow = trackHoverRow(chart)
     const observer = new ResizeObserver(() => {
-      chart.resize()
-      runAfterRender(chart)
+      if (fitContainer(chart, container)) runAfterRender(chart)
     })
-    observer.observe(ref.current)
+    observer.observe(container)
     return () => {
       observer.disconnect()
       untrackHoverRow()
@@ -76,11 +153,32 @@ export function EChart({
   useEffect(() => {
     // `echarts` is a dependency because the chart is created after the lazy module loads.
     const chart = chartRef.current
-    if (!chart) return
-    // The screen-reader default sits before the spread so an option's own `aria` wins.
-    chart.setOption({ aria: { enabled: true }, ...option }, true)
+    if (!chart || !ref.current) return
+    // Before the option, so the observer does not cut the tween short when the height changed with the data.
+    if (paintedRef.current) fitContainer(chart, ref.current)
+    const snap = !paintedRef.current || Object.is(appliedKeyRef.current, dataKeyRef.current)
+    const off = reducedMotionRef.current
+    paintedRef.current = true
+    appliedKeyRef.current = dataKeyRef.current
+    // Before the option, so an option's own `aria` wins.
+    chart.setOption(
+      { aria: { enabled: true }, ...withMotion(option, off ? OFF : snap ? SNAP : {}) },
+      true,
+    )
+    // The snap is for this paint only, later interactions such as a legend toggle animate.
+    if (snap && !off) chart.setOption(motionOf(option))
     runAfterRender(chart)
   }, [option, echarts])
+
+  // The setting can change while the chart is mounted, without a new option.
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart || !paintedRef.current) return
+    // A snap first, or switching motion back on would fade the labels in.
+    chart.setOption(motionOf(optionRef.current, reducedMotion ? OFF : SNAP))
+    if (!reducedMotion) chart.setOption(motionOf(optionRef.current))
+    runAfterRender(chart)
+  }, [reducedMotion])
 
   // Nothing to draw into until the module has loaded and the init effect above has run.
   if (!echarts) return null

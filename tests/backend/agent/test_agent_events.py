@@ -163,19 +163,29 @@ def test_ref_part_for_reports_and_refusals() -> None:
 
     document_id = uuid4()
     chip = Effects((), DocumentRefPart)
-    ref = ref_parts(
-        chip, {"document_id": str(document_id), "kind": "report", "name": "R", "x": 1}
-    )
+    result = {
+        "document_id": str(document_id),
+        "kind": "report",
+        "name": "R",
+        "version": 3,
+        "x": 1,
+    }
+    ref = ref_parts(chip, result)
     assert ref == [
         NewPart(
             DocumentRefPart(
-                type="document-ref", document_id=document_id, kind="report", name="R"
+                type="document-ref",
+                document_id=document_id,
+                kind="report",
+                name="R",
+                version=3,
             )
         )
     ]
     assert ref_parts(chip, {"error": "conflict", "status": 409}) == []
     assert ref_parts(chip, {"error": "invalid", "status": 422}) == []
-    assert ref_parts(None, {"document_id": str(document_id), "name": "R"}) == []
+    assert ref_parts(None, result) == []
+    assert ref_parts(chip, {**result, "unchanged": True}) == []
 
 
 async def test_a_study_tool_is_recorded_by_name_after_its_result(

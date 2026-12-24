@@ -27,7 +27,7 @@ export function DailyUsageChart({
   )
   return (
     <div className={cn("h-48 w-full", className)}>
-      <EChart option={option} />
+      <EChart dataKey={daily} option={option} />
     </div>
   )
 }

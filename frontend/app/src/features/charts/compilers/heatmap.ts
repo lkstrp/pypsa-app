@@ -131,7 +131,13 @@ export function compileHeatmap(payload: TablePayload, options: CompileOptions): 
       formatter: nameLabel((member) => palette.nameFor(member, seriesDim)),
     },
   }
-  const heatmap: HeatmapSeriesOption = { type: "heatmap", data: cells, emphasis: { focus: "self" } }
+  const heatmap: HeatmapSeriesOption = {
+    type: "heatmap",
+    // Cells are rebuilt on every render, so an animated update would only fade their labels in again.
+    animation: false,
+    data: cells,
+    emphasis: { focus: "self" },
+  }
   const option = applyTheme(
     {
       grid: { left: gridLeft, right: GRID_RIGHT, top: 24, bottom: 72 },

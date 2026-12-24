@@ -9,8 +9,16 @@ import {
   ScatterplotLayer,
   SolidPolygonLayer,
 } from "@deck.gl/layers"
-import { chartStyle, type Rgb } from "@/lib/chart-style"
-import type { LngLat, Scene, SceneLine, SceneRaster, SceneShape, SceneWedge } from "./scene"
+import { chartStyle, MOTION, type Rgb } from "@/lib/chart-style"
+import type {
+  LngLat,
+  Scene,
+  SceneLine,
+  ScenePoint,
+  SceneRaster,
+  SceneShape,
+  SceneWedge,
+} from "./scene"
 
 type Rgba = [number, number, number, number]
 
@@ -34,59 +42,75 @@ interface WedgeAngle {
   end: number
 }
 
+/** The least angle of a wedge, invisible, but a zero wedge without triangles would vanish instead of shrinking. */
+const MIN_SPAN = 1e-4
+/** The least radius and arrow head, invisible, but smaller ones lose triangles to rounding at high zoom. */
+const MIN_SIZE_PX = 0.05
+
+/** A wedge's share of its pie, even in an empty one so it keeps its shape while it shrinks. */
+const shareOf = (value: number, total: number, count: number) =>
+  total > 0 ? value / total : 1 / count
+
 /** Each wedge's start and end angle, radians from 12 o'clock, counterclockwise, in input order. */
 function wedgeAngles(wedges: SceneWedge[]): WedgeAngle[] {
   const total = wedges.reduce((sum, w) => sum + w.value, 0)
   let angle = 0
   return wedges.map((w) => {
-    const span = total > 0 ? (w.value / total) * 2 * Math.PI : 0
+    const span = shareOf(w.value, total, wedges.length) * 2 * Math.PI
     const start = angle
-    const end = start + span
-    angle = end
-    return { color: w.color, start, end }
+    angle = start + span
+    return { color: w.color, start, end: start + Math.max(span, MIN_SPAN) }
   })
 }
 
-/** A split circle's wedge angles, the lower half mirroring the upper so `wedgePolygon` gets `start > end` for it. */
+/** A split circle's wedge angles, the lower half mirroring the upper so `wedgePolygons` gets `start > end` for it. */
 function halfWedgeAngles(wedges: SceneWedge[], half: "upper" | "lower"): WedgeAngle[] {
   const total = wedges.reduce((sum, w) => sum + w.value, 0)
   let angle = -Math.PI / 2
   return wedges.map((w) => {
-    const span = total > 0 ? (w.value / total) * Math.PI : 0
+    const span = shareOf(w.value, total, wedges.length) * Math.PI
     const start = angle
-    const end = half === "upper" ? start + span : start - span
-    angle = end
-    return { color: w.color, start, end }
+    const sign = half === "upper" ? 1 : -1
+    angle = start + sign * span
+    return { color: w.color, start, end: start + sign * Math.max(span, MIN_SPAN) }
   })
 }
 
-/** A closed lng/lat polygon for one wedge, its arc sampled at 5 points per radian like PyPSA. */
-function wedgePolygon(
+/** Arc segments per half wedge, 32 for a full circle, at least the 5 per radian PyPSA draws at any span. */
+const HALF_WEDGE_STEPS = 16
+
+/**
+ * One wedge as two closed lng/lat polygons. Halves are convex at any span and always have the same vertex count, so
+ * deck.gl can move one wedge's vertices to another's under the same triangles.
+ */
+function wedgePolygons(
   center: LngLat,
   radiusPx: number,
   start: number,
   end: number,
   dpp: { x: number; y: number },
-): LngLat[] {
+): LngLat[][] {
   const [cx, cy] = center
-  const span = end - start
-  const pointCount = Math.ceil(5 * Math.abs(span)) + 1
-  const arc: LngLat[] = []
-  for (let i = 0; i < pointCount; i++) {
-    const t = pointCount === 1 ? start : start + (span * i) / (pointCount - 1)
-    arc.push([cx - radiusPx * Math.sin(t) * dpp.x, cy + radiusPx * Math.cos(t) * dpp.y])
-  }
-  return [center, ...arc, center]
+  const radius = Math.max(radiusPx, MIN_SIZE_PX)
+  const step = (end - start) / (2 * HALF_WEDGE_STEPS)
+  return [0, HALF_WEDGE_STEPS].map((first) => {
+    const polygon: LngLat[] = [center]
+    for (let i = first; i <= first + HALF_WEDGE_STEPS; i++) {
+      const t = start + step * i
+      polygon.push([cx - radius * Math.sin(t) * dpp.x, cy + radius * Math.cos(t) * dpp.y])
+    }
+    polygon.push(center)
+    return polygon
+  })
 }
 
-/** An isosceles arrow head centred on the `from`-`to` midpoint, tip toward `to`, empty for a zero head or coincident points. */
+/** An isosceles arrow head centred on the `from`-`to` midpoint, tip toward `to`, empty for coincident points. */
 function arrowPolygon(
   from: LngLat,
   to: LngLat,
   headPx: number,
   dpp: { x: number; y: number },
 ): LngLat[] {
-  if (headPx === 0) return []
   const [x0, y0] = from
   const [x1, y1] = to
   const dxPx = (x1 - x0) / dpp.x
@@ -99,7 +123,7 @@ function arrowPolygon(
   const perpY = dirX
   const mPxX = dxPx / 2
   const mPxY = dyPx / 2
-  const half = headPx / 2
+  const half = Math.max(headPx, MIN_SIZE_PX) / 2
   const toLngLat = (px: number, py: number): LngLat => [x0 + px * dpp.x, y0 + py * dpp.y]
   const tip = toLngLat(mPxX + dirX * half, mPxY + dirY * half)
   const base1 = toLngLat(mPxX - dirX * half + perpX * half, mPxY - dirY * half + perpY * half)
@@ -133,6 +157,9 @@ interface RingRow {
   radius: number
 }
 
+const isDot = (p: ScenePoint): boolean =>
+  !p.wedges.some((w) => w.value > 0) && !p.lower?.wedges.some((w) => w.value > 0)
+
 const visibleLines = (scene: Scene): SceneLine[] =>
   scene.lines.filter((l) => !scene.hidden.has(l.layer))
 
@@ -147,8 +174,37 @@ export interface LayerTarget {
   rasterId?: string
 }
 
+/**
+ * How a build moves. Null is reduced motion, `previous` is the last drawn row ids when content changed, else null.
+ */
+export type LayerMotion = { previous: ReadonlyMap<string, readonly string[]> | null } | null
+
+type Transitions = NonNullable<Layer["props"]["transitions"]>
+
+const sameIds = (a: readonly string[] | undefined, b: readonly string[]): boolean =>
+  a !== undefined && a.length === b.length && a.every((id, i) => id === b[i])
+
+/**
+ * The transitions of one layer's accessors. Settles use `MOTION.settleMs`, not 0, because a 0 or absent entry leaves
+ * deck.gl no valid from buffer for the next tween.
+ */
+function transitionsFor(
+  motion: LayerMotion,
+  id: string,
+  rows: readonly string[],
+  accessors: readonly string[],
+): Transitions | undefined {
+  if (!motion) return undefined
+  const tween = sameIds(motion.previous?.get(id), rows)
+  const spec = tween
+    ? { duration: MOTION.update.durationMs, easing: MOTION.update.easing }
+    : { duration: MOTION.settleMs }
+  return Object.fromEntries(accessors.map((a) => [a, spec])) as Transitions
+}
+
 export interface BuiltLayers {
   layers: Layer[]
+  rowIds: ReadonlyMap<string, readonly string[]>
   /** Deck layer id to its target. */
   index: Map<string, LayerTarget>
 }
@@ -279,8 +335,16 @@ export function buildBaseLayers(
   prefix: string,
   pickable = true,
   shapeCache: ShapeCache = newShapeCache(),
+  motion: LayerMotion = null,
 ): BuiltLayers {
   const index = new Map<string, LayerTarget>()
+  const rowIds = new Map<string, readonly string[]>()
+  const moves = (kind: LayerKind, rows: readonly { id: string }[], accessors: string[]) => {
+    const ids = rows.map((r) => r.id)
+    const id = deckId(prefix, kind)
+    rowIds.set(id, ids)
+    return transitionsFor(motion, id, ids, accessors)
+  }
   const edgeRows: EdgeRow[] = visibleLines(scene).map((l) => ({
     id: l.id,
     path: l.path,
@@ -299,18 +363,21 @@ export function buildBaseLayers(
         getColor: (d) => d.color,
         getWidth: (d) => d.width,
         widthUnits: "pixels",
+        transitions: moves("edges", edgeRows, ["getColor", "getWidth"]),
         pickable,
       }),
   )
 
-  const dotRows: DotRow[] = scene.points
-    .filter((p) => p.wedges.length === 0 && !p.lower)
-    .map((p) => ({
+  // A pie keeps an invisible dot, so a point turning from one into the other leaves the rows alike.
+  const dotRows: DotRow[] = scene.points.map((p) => {
+    const dot = isDot(p)
+    return {
       id: p.id,
       position: p.position,
-      radius: p.radiusPx,
-      color: withAlpha(p.fill, p.alpha),
-    }))
+      radius: dot ? p.radiusPx : 0,
+      color: withAlpha(p.fill, dot ? p.alpha : 0),
+    }
+  })
   const dots = register(
     index,
     prefix,
@@ -324,6 +391,7 @@ export function buildBaseLayers(
         radiusUnits: "pixels",
         filled: true,
         getFillColor: (d) => d.color,
+        transitions: moves("dots", dotRows, ["getFillColor", "getRadius"]),
         pickable,
       }),
   )
@@ -336,7 +404,7 @@ export function buildBaseLayers(
   const shapes = register(index, prefix, { kind: "shapes" }, (id) =>
     shapesLayer(scene.shapes, id, pickable, shapeCache),
   )
-  return { layers: [...rasters, shapes, edges, dots], index }
+  return { layers: [...rasters, shapes, edges, dots], rowIds, index }
 }
 
 /** The zoom-dependent layers of one group. */
@@ -346,8 +414,16 @@ export function buildGlyphLayers(
   theme: "light" | "dark",
   prefix: string,
   pickable = true,
+  motion: LayerMotion = null,
 ): BuiltLayers {
   const index = new Map<string, LayerTarget>()
+  const rowIds = new Map<string, readonly string[]>()
+  const moves = (kind: LayerKind, rows: readonly { id: string }[], accessors: string[]) => {
+    const ids = rows.map((r) => r.id)
+    const id = deckId(prefix, kind)
+    rowIds.set(id, ids)
+    return transitionsFor(motion, id, ids, accessors)
+  }
   const foreground = withAlpha(themeForeground(theme), 1)
   const lines = visibleLines(scene)
 
@@ -373,6 +449,7 @@ export function buildGlyphLayers(
         data: flowRows,
         getPolygon: (d) => d.polygon as [number, number][],
         getFillColor: (d) => d.color,
+        transitions: moves("flows", flowRows, ["getPolygon", "getFillColor"]),
         pickable,
       }),
   )
@@ -382,18 +459,17 @@ export function buildGlyphLayers(
     const dpp = degPerPx(zoom, p.position[1])
     const push = (radiusPx: number, angles: WedgeAngle[]) => {
       for (const w of angles) {
-        pieRows.push({
-          id: p.id,
-          polygon: wedgePolygon(p.position, radiusPx, w.start, w.end, dpp),
-          color: withAlpha(w.color, p.alpha),
-        })
+        const color = withAlpha(w.color, p.alpha)
+        for (const polygon of wedgePolygons(p.position, radiusPx, w.start, w.end, dpp))
+          pieRows.push({ id: p.id, polygon, color })
       }
     }
+    const radiusPx = isDot(p) ? 0 : p.radiusPx
     if (p.lower) {
-      push(p.radiusPx, halfWedgeAngles(p.wedges, "upper"))
+      push(radiusPx, halfWedgeAngles(p.wedges, "upper"))
       push(p.lower.radiusPx, halfWedgeAngles(p.lower.wedges, "lower"))
     } else {
-      push(p.radiusPx, wedgeAngles(p.wedges))
+      push(radiusPx, wedgeAngles(p.wedges))
     }
   }
   const pies = register(
@@ -406,6 +482,7 @@ export function buildGlyphLayers(
         data: pieRows,
         getPolygon: (d) => d.polygon as [number, number][],
         getFillColor: (d) => d.color,
+        transitions: moves("pies", pieRows, ["getPolygon", "getFillColor"]),
         pickable,
       }),
   )
@@ -429,9 +506,10 @@ export function buildGlyphLayers(
         getLineColor: foreground,
         getLineWidth: 2,
         lineWidthUnits: "pixels",
+        transitions: moves("selected", ringRows, ["getRadius"]),
         pickable: false,
       }),
   )
 
-  return { layers: [flows, pies, selected], index }
+  return { layers: [flows, pies, selected], rowIds, index }
 }
