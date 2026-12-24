@@ -15,6 +15,14 @@ export interface StubMessage {
   failure?: { kind: string; message: string; status?: number } | null
   /** Input and output tokens, which give the turn its usage footer. */
   tokens?: { input: number; output: number }
+  /** The graph step the message belongs to, and the one a `next` edge leads to. */
+  step?: {
+    id: string
+    node: { id: string; title: string | null }
+    next: { id: string; title: string | null } | null
+  }
+  /** When the reply settled, which gives it a duration. */
+  completed_at?: string
 }
 
 /** The session's name, the user's prompt and the parts of the assistant reply. */
@@ -25,24 +33,20 @@ export interface AssistantReplyStub {
   parts: object[]
 }
 
-/**
- * A fixed thread: `agent` defaults to ready and `study` puts the session in that
- * study.
- */
+/** A fixed thread, with `agent` ready by default. */
 export interface AssistantSessionStub {
   projectId: string
   name: string
   messages: StubMessage[]
   monitors?: object[]
   agent?: "ready" | "unconfigured"
-  study?: object
 }
 
 const frame = (name: string, id: string, data: object) =>
   `id: ${id}\nevent: ${name}\ndata: ${JSON.stringify(data)}\n\n`
 
 const wireMessage = (
-  { role, parts, status = "complete", failure = null, tokens }: StubMessage,
+  { role, parts, status = "complete", failure = null, tokens, step, completed_at }: StubMessage,
   now: string,
   id: string = randomUUID(),
 ) => ({
@@ -54,6 +58,8 @@ const wireMessage = (
   status,
   failure,
   created_at: now,
+  completed_at: completed_at ?? null,
+  step: step ?? null,
   input_tokens: tokens?.input ?? null,
   output_tokens: tokens?.output ?? null,
   cache_read_tokens: null,
@@ -69,7 +75,6 @@ interface Routing {
   seq?: () => string
   monitors: object[]
   agent: "ready" | "unconfigured"
-  study?: object
   /** Answers the session's stream request. */
   stream: (route: Route, sessionId: string) => Promise<void>
   /** Whether the sessions list holds the session. */
@@ -111,13 +116,9 @@ async function routeSession(page: Page, r: Routing): Promise<{ sessionId: string
         ...session,
         messages: r.messages(),
         monitors: r.monitors,
-        ...(r.study && { study: true }),
         seq: r.seq?.() ?? "1-0",
       },
     }),
-  )
-  await page.route(new RegExp(`/api/v1/agent/sessions/${sessionId}/study$`), (route) =>
-    route.fulfill({ json: { study: r.study ?? null } }),
   )
   await page.route(new RegExp(`/api/v1/agent/sessions/${sessionId}/stream`), (route) =>
     r.stream(route, sessionId),
@@ -131,7 +132,7 @@ async function routeSession(page: Page, r: Routing): Promise<{ sessionId: string
  */
 export async function stubAssistantSession(
   page: Page,
-  { projectId, name, messages, monitors = [], agent = "ready", study }: AssistantSessionStub,
+  { projectId, name, messages, monitors = [], agent = "ready" }: AssistantSessionStub,
 ): Promise<{ sessionId: string }> {
   const now = new Date().toISOString()
   const rows = messages.map((m) => wireMessage(m, now))
@@ -141,7 +142,6 @@ export async function stubAssistantSession(
     messages: () => rows,
     monitors,
     agent,
-    study,
     listed: messages.length > 0,
     stream: () => new Promise<void>(() => {}),
   })

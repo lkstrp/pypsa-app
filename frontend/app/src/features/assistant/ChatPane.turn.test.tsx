@@ -16,6 +16,7 @@ import { TURNS_KEY } from "@/workspace/assistant-layout/controller"
 import { ScriptedEventSource, settledFrame } from "@/test/scripted-event-source"
 import {
   MESSAGES_PATH,
+  type TestMessage,
   assistantMessage,
   eventMessage,
   http,
@@ -372,7 +373,7 @@ describe("ChatPane turn controls", () => {
     setup({ messages: [streamingMessage] })
 
     await screen.findByRole("button", { name: "Stop" })
-    await screen.findByText("Tools used (1)")
+    await screen.findByText("write_report")
     act(() =>
       source().emit(
         settledFrame("m2", "cancelled", {
@@ -407,7 +408,45 @@ describe("ChatPane turn controls", () => {
   })
 })
 
-describe("ChatPane change card undo", () => {
+describe("ChatPane covered run chips", () => {
+  const listing: ChangeCardPart = {
+    type: "change-card",
+    files: [],
+    restorable: true,
+    undoable: false,
+    tabs: [],
+    runs: [{ run_id: "run-1", name: "row of run-1" }],
+    documents: [],
+    study_steps: [],
+    live: false,
+  }
+  const chip = (id: string) => ({ type: "run-ref" as const, run_id: id, name: `chip of ${id}` })
+  const event = (id: string, parts: NonNullable<TestMessage["parts"]["parts"]>) =>
+    eventMessage({ id, parts: { version: 1, parts } })
+
+  it("drops the chip of a run an earlier turn card lists, and the row left empty", async () => {
+    http.route("/api/v1/projects/p1", PROJECT, 200)
+    for (const id of ["run-1", "run-2"])
+      http.route(`/api/v1/runs/${id}`, { detail: "Run not found" }, 404)
+    setup({
+      messages: [
+        event("e0", [chip("run-1")]),
+        assistantMessage({ id: "a1", parts: { version: 1, parts: [listing] } }),
+        event("e1", [{ type: "text", text: "Run finished" }, chip("run-1")]),
+        event("e2", [chip("run-1"), chip("run-2")]),
+      ],
+    })
+
+    expect(await screen.findByText("row of run-1")).toBeInTheDocument()
+    // The one above the card stays.
+    expect(screen.getAllByText("chip of run-1")).toHaveLength(1)
+    expect(screen.getByText("chip of run-2")).toBeInTheDocument()
+    expect(screen.queryByText("Run finished")).not.toBeInTheDocument()
+    expect(screen.getAllByTestId("event-row")).toHaveLength(2)
+  })
+})
+
+describe("ChatPane turn card undo", () => {
   const marked = () =>
     useLayoutStore.getState().projects.p1.history.past.some((e) => e.kind === "turn")
   const UNDO_PATH = (id: string) => `${MESSAGES_PATH}/${id}/undo`
@@ -420,8 +459,7 @@ describe("ChatPane change card undo", () => {
     to_tree: "bbb",
     restorable: true,
     undoable: true,
-    opened: [],
-    switched: 0,
+    tabs: [],
     runs: [],
     documents: [],
     study_steps: [],
@@ -442,9 +480,9 @@ describe("ChatPane change card undo", () => {
       ],
     })
 
-    expect(await screen.findAllByTestId("change-card")).toHaveLength(2)
+    expect(await screen.findAllByTestId("turn-card")).toHaveLength(2)
     expect(screen.getAllByRole("button", { name: "Undo turn" })).toHaveLength(1)
-    const last = screen.getAllByTestId("change-card")[1]
+    const last = screen.getAllByTestId("turn-card")[1]
     expect(last.querySelector("button")).not.toBeNull()
   })
 

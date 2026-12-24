@@ -654,11 +654,14 @@ async def test_place_charts_notes_the_documents_it_wrote(
     ]
     stub_service(monkeypatch, boards, "place_charts", returns=placed)
 
-    await charts_tools.place_charts(
+    result = await charts_tools.place_charts(
         run_context(deps), [{"entry": "a"}], network="results/base.record"
     )
 
     assert deps.turn_changes.documents == {made: "created", edited: "edited"}
+    declared = effects.of(charts_tools.toolset.tools["place_charts"].tool_def)
+    parts = ref_parts(declared, result)
+    assert [p.part.document_id for p in parts] == [made, edited, shown]
 
 
 async def test_place_charts_returns_the_placed_entries_and_one_part_each(

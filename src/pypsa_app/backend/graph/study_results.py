@@ -7,6 +7,7 @@ from pypsa_app.backend.graph._watch import WatchReport
 
 node = Interactive(
     id="study_results",
+    title="Results",
     tier=Tier.STANDARD,
     accepts=SettledRun,
     next=(Next("chat"),),

@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.models import Document, ProjectRole, Run
 from pypsa_app.backend.schemas.agent import (
     CardDocument,
-    CardOpened,
     CardRun,
+    CardTab,
     ChangeCardPart,
     ChangedFileEntry,
     LayoutAdd,
@@ -123,9 +123,12 @@ class TurnChanges:
         """Return the turn's card, None when it has no changes and no files."""
         if self.is_empty() and not files:
             return None
-        counts: dict[Literal["main", "side"], int] = {"main": 0, "side": 0}
-        for entry in self.opened:
-            counts[entry["slot"]] += 1
+        tabs: dict[tuple[str, str], Literal["opened", "switched"]] = {
+            (o["kind"], o["id"]): "opened" for o in self.opened
+        }
+        for surface in self.switched:
+            kind, surface_id = surface.split(":", 1)
+            tabs.setdefault((kind, surface_id), "switched")
         runs = []
         for run_id in self.runs:
             run = db.get(Run, run_id)
@@ -150,8 +153,10 @@ class TurnChanges:
             from_tree=from_tree,
             to_tree=to_tree,
             restorable=restorable,
-            opened=[CardOpened(slot=slot, count=n) for slot, n in counts.items() if n],
-            switched=len(self.switched),
+            tabs=[
+                CardTab(kind=kind, id=surface_id, action=action)
+                for (kind, surface_id), action in tabs.items()
+            ],
             runs=runs,
             documents=documents,
             study_steps=list(self.study_steps),

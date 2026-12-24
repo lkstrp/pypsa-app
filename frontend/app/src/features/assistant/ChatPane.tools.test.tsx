@@ -46,7 +46,7 @@ describe("ChatPane tool calls", () => {
           {
             type: "tool-call",
             id: "t2",
-            name: "get_statistics",
+            name: "get_method",
             args: { metric: "capacity" },
             summary: "12 GW",
           },
@@ -55,49 +55,44 @@ describe("ChatPane tool calls", () => {
       ...overrides,
     })
 
-  it("folds tool calls away until the group and the call are opened", async () => {
+  const timeline = (name: RegExp) => screen.findByRole("button", { name })
+  const rows = () => document.querySelectorAll('[data-slot="rail-row"]')
+
+  it("folds tool calls away until the timeline and the call are opened", async () => {
     setup({ messages: [toolMessage] })
 
-    const group = await screen.findByText("Tools used (1)")
-    expect(screen.queryByText("list_networks")).toBeNull()
+    const header = await timeline(/^Worked · 1 tool/)
+    expect(screen.queryByText("Listed networks")).toBeNull()
 
-    await userEvent.click(group)
-    const entry = await screen.findByText("list_networks")
+    await userEvent.click(header)
+    const row = await screen.findByText("Listed networks")
     expect(screen.queryByText(/"limit": 5/)).toBeNull()
 
-    await userEvent.click(entry)
+    await userEvent.click(row)
     expect(await screen.findByText(/"limit": 5/)).toBeTruthy()
     expect(screen.getByText("3 networks")).toBeTruthy()
   })
 
-  it("renders each open call as a task step", async () => {
+  it("gathers every call of a turn into one timeline, a row each", async () => {
     setup({ messages: [twoToolMessage()] })
 
-    await userEvent.click(await screen.findByText("Tools used (2)"))
-    await screen.findByText("list_networks")
-    expect(document.querySelectorAll('[data-slot="ai-task-item"]').length).toBe(2)
-  })
+    await userEvent.click(await timeline(/^Worked · 2 tools/))
 
-  it("gathers every call of a turn into one collapsed group", async () => {
-    setup({ messages: [twoToolMessage()] })
-
-    expect(await screen.findByText("Tools used (2)")).toBeTruthy()
+    expect(rows()).toHaveLength(2)
     expect(screen.queryByText(/arguments/i)).toBeNull()
   })
 
-  it("lists both calls once the group is open and their arguments once a call is", async () => {
+  it("unfolds one call without the other", async () => {
     setup({ messages: [twoToolMessage()] })
 
-    await userEvent.click(await screen.findByText("Tools used (2)"))
-    expect(await screen.findByText("list_networks")).toBeTruthy()
-    expect(screen.getByText("get_statistics")).toBeTruthy()
+    await userEvent.click(await timeline(/^Worked · 2 tools/))
+    await userEvent.click(screen.getByText("Looked up"))
 
-    await userEvent.click(screen.getByText("get_statistics"))
     expect(await screen.findByText(/"metric": "capacity"/)).toBeTruthy()
     expect(screen.queryByText(/"limit": 5/)).toBeNull()
   })
 
-  it("counts the streamed calls in the tools group while the turn is still streaming", async () => {
+  it("lists the streamed calls while the turn is still streaming", async () => {
     ScriptedEventSource.script = [
       {
         event: "part",
@@ -114,10 +109,10 @@ describe("ChatPane tool calls", () => {
     ]
     setup({ messages: [streamingMessage] })
 
-    await screen.findByText("Tools used (2)")
-    // The group stays collapsed, so the arguments are a click away.
+    await screen.findByText("get_statistics")
+    expect(rows()).toHaveLength(2)
+    // Each row stays folded, so the arguments are a click away.
     expect(screen.queryByText(/"limit": 5/)).toBeNull()
-    expect(screen.getByRole("status", { name: "Thinking" })).toBeTruthy()
   })
 })
 
@@ -131,26 +126,26 @@ describe("ChatPane tool state", () => {
       },
     })
 
-  const entryState = () =>
-    document.querySelector(`[data-slot="ai-tool-entry"] [data-state]`)?.getAttribute("data-state")
+  const rowState = () =>
+    document.querySelector(`[data-slot="rail-row"] [data-state]`)?.getAttribute("data-state")
 
-  /** The entries only exist once the group is open. */
-  const openGroup = async () => {
-    await userEvent.click(await screen.findByText("Tools used (1)"))
+  /** The rows only exist once the timeline is open. */
+  const openTimeline = async () => {
+    await userEvent.click(await screen.findByRole("button", { name: /^Worked/ }))
     expect(await screen.findByText("write_report")).toBeTruthy()
   }
 
   it("counts a summary-less call as done once the turn has completed", async () => {
     setup({ messages: [emptyToolTurn("complete")] })
-    await openGroup()
+    await openTimeline()
 
-    expect(entryState()).toBe("done")
+    expect(rowState()).toBe("done")
   })
 
   it("leaves a summary-less call incomplete when the turn was stopped", async () => {
     setup({ messages: [emptyToolTurn("cancelled")] })
-    await openGroup()
+    await openTimeline()
 
-    expect(entryState()).toBe("incomplete")
+    expect(rowState()).toBe("incomplete")
   })
 })

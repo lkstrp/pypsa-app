@@ -48,6 +48,11 @@ def test_a_well_formed_node_builds() -> None:
     assert node.accepts is Accepts
 
 
+def test_a_node_builds_with_and_without_a_title() -> None:
+    assert Interactive(id="plan", title="Plan").title == "Plan"
+    assert Interactive(id="plan").title is None
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [

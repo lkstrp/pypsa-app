@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from contextgraph import Engine, Graph, load_graph
+from pypsa_app.backend.schemas.agent import GraphNode, MessageStep
 from pypsa_app.backend.services.assistant.graph_store import (
     DbSessionStore,
     MessageThreads,
@@ -76,20 +77,34 @@ def current_node(db: Session, session_id: uuid.UUID) -> str:
     return session.step(session.holder()).node_id
 
 
-def step_in_study(db: Session, session_id: uuid.UUID, step_id: str) -> bool:
-    """Whether `step_id` of the session's document runs a study node."""
-    session = chat_engine(db).open(str(session_id))
-    return is_study_node(session.step(step_id).node_id)
-
-
-def in_study(db: Session, session_id: uuid.UUID) -> bool:
-    """Whether the session's current step runs a study node."""
-    return step_in_study(db, session_id, current_step(db, session_id))
-
-
 def main_step_ids(db: Session, session_id: uuid.UUID) -> frozenset[str]:
     """Return the steps on the session's `main` branch, which the transcript shows."""
     return frozenset(chat_engine(db).open(str(session_id)).branch(MAIN).step_ids)
+
+
+def _graph_node(node_id: str) -> GraphNode:
+    return GraphNode(id=node_id, title=chat_graph().node(node_id).title)
+
+
+def _next_node(node_id: str) -> GraphNode | None:
+    """Return the first titled target of the titled node's conditional edges."""
+    node = chat_graph().node(node_id)
+    if node.title is None:
+        return None
+    targets = (_graph_node(e.target) for e in node.next if e.when is not None)
+    return next((target for target in targets if target.title is not None), None)
+
+
+def message_steps(db: Session, session_id: uuid.UUID) -> dict[str, MessageStep]:
+    """Return the steps on the session's `main` branch, as messages show them."""
+    state = chat_engine(db).open(str(session_id)).state
+    steps = {}
+    for step_id in state.branches[MAIN].step_ids:
+        node_id = state.steps[step_id].node_id
+        steps[step_id] = MessageStep(
+            id=step_id, node=_graph_node(node_id), next=_next_node(node_id)
+        )
+    return steps
 
 
 def fail_stale_branches(db: Session, session_id: uuid.UUID, step_id: str) -> None:

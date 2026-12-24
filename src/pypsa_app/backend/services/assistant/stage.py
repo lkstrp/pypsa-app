@@ -395,6 +395,7 @@ class StagePlan:
     Positions are 1-based, left to right. `adds` lists what the turn placed, so
     the browser can apply it without replacing the user's layout, and `opened`
     the adds that put a new tab on the stage rather than bringing one forward.
+    `lines` tells the model what each call did.
     """
 
     def __init__(self, stage: StageNode | None) -> None:
@@ -517,7 +518,6 @@ class StagePlan:
             type="layout",
             layout=root.model_copy(deep=True),
             adds=[a.model_copy() for a in self.adds],
-            lines=list(self.lines),
         )
 
 

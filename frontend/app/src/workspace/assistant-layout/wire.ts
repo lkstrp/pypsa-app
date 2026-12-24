@@ -9,7 +9,8 @@ function wireId(desc: TabDescriptor): string {
   return desc.kind === "compare" ? kindOf(desc).encodeId(desc) : surfaceId(desc)
 }
 
-function descriptorOf(kind: string, id: string, projectId: string): TabDescriptor | null {
+/** The descriptor of a wire surface, null for a kind or a compare id that does not resolve. */
+export function descriptorOf(kind: string, id: string, projectId: string): TabDescriptor | null {
   if (kind !== "compare") return singleDescriptor(kind, id, projectId)
   return KINDS.compare.decodeId(id, projectId)
 }

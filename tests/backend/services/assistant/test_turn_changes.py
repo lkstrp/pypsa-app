@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from pypsa_app.backend.schemas.agent import LayoutAdd, StageSurface
+from pypsa_app.backend.schemas.agent import CardTab, LayoutAdd, StageSurface
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 
 RID = uuid.UUID("4f2a0000-0000-4000-8000-000000000001")
@@ -122,6 +122,23 @@ def test_a_section_only_turn_is_a_recorded_change_with_a_card() -> None:
     assert again.switched == ["run:abc"]
     card = again.card(None, [], None, None, live=False)  # type: ignore[arg-type]
     assert card is not None
-    assert card.switched == 1
+    assert [(t.kind, t.id, t.action) for t in card.tabs] == [("run", "abc", "switched")]
     changes.note_switched(["run:abc"])
     assert not changes.take_dirty()
+
+
+def test_the_card_names_each_tab_once_opened_before_switched() -> None:
+    changes = TurnChanges()
+    report = StageSurface(kind="report", id=str(RID))
+
+    changes.note_switched(["run:abc", f"report:{RID}", "file:dir/a:b.yaml"])
+    changes.note_opened([LayoutAdd(surface=report, slot="side", anchor=None)])
+    changes.note_opened([LayoutAdd(surface=report, slot="main", anchor=None)])
+    card = changes.card(None, [], None, None, live=True)  # type: ignore[arg-type]
+
+    assert card is not None
+    assert card.tabs == [
+        CardTab(kind="report", id=str(RID), action="opened"),
+        CardTab(kind="run", id="abc", action="switched"),
+        CardTab(kind="file", id="dir/a:b.yaml", action="switched"),
+    ]

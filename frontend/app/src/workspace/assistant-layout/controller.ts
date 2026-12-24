@@ -4,7 +4,8 @@
  * for that message. Steps queue per project behind view transitions and, for a project that is
  * not on screen, until it opens. The ledger also lets the turn be undone.
  */
-import type { AgentSessionView, LayoutPart } from "@/lib/api/types"
+import { useShallow } from "zustand/react/shallow"
+import type { AgentSessionView, LayoutPart, StageSurface } from "@/lib/api/types"
 import { isRecord } from "@/lib/persisted"
 import { readJson, writeJson } from "@/lib/storage"
 import {
@@ -16,6 +17,7 @@ import {
   type SectionSwitch,
   type TurnLedger,
 } from "../layout/assistant"
+import type { TurnRef } from "../layout/history"
 import { listTabs, refKey, type Layout, type SurfaceRef } from "../layout/model"
 import { refOf, shownRefs, useLayoutStore } from "../layout/store"
 import { addressTab, reveal } from "../reveal"
@@ -55,7 +57,8 @@ const isLedger = (v: unknown): v is TurnLedger =>
   isSlots(v.closed) &&
   isRefs(v.activeBefore) &&
   isRefs(v.shownAfter) &&
-  isSwitches(v.sections)
+  isSwitches(v.sections) &&
+  (v.kept === undefined || isRefs(v.kept))
 const isTurns = (v: unknown): v is Turns =>
   isRecord(v) && Object.values(v).every((s) => isRecord(s) && Object.values(s).every(isLedger))
 
@@ -80,6 +83,35 @@ const emptyLedger = (): TurnLedger => ({
 /** What this browser applied of a turn, for its undo, or null when it applied nothing. */
 export function turnLedger(sessionId: string, messageId: string): TurnLedger | null {
   return readTurns()[sessionId]?.[messageId] ?? null
+}
+
+/** Records the tabs a turn's undo left alone. The layout write that follows shows it. */
+export function noteKeptTabs({ sessionId, messageId }: TurnRef, kept: SurfaceRef[]) {
+  const ledger = turnLedger(sessionId, messageId)
+  if (ledger) writeLedger(sessionId, messageId, { ...ledger, kept })
+}
+
+/** Which of `tabs` the turn's undo left alone in this browser, as `kind:id`. */
+export function useKeptTabs(
+  turn: TurnRef | undefined,
+  tabs: StageSurface[],
+  projectId: string | null,
+): string[] {
+  // Read in the store's selector, since an undo writes the ledger and then the store.
+  return useLayoutStore(
+    useShallow((state) => {
+      const ledger = turn && turnLedger(turn.sessionId, turn.messageId)
+      const present = projectId && state.projects[projectId]?.history.present
+      if (!ledger || !present) return []
+      // An undo in another browser recorded nothing here and left this stage alone.
+      const kept = ledger.kept ?? listTabs(present).map((t) => t.ref)
+      const keys = new Set(kept.map(refKey))
+      return tabs.flatMap(({ kind, id }) => {
+        const ref = fromWireSurface({ kind, id }, projectId)
+        return ref && keys.has(refKey(ref)) ? [`${kind}:${id}`] : []
+      })
+    }),
+  )
 }
 
 /** Reports a layout that was not applied, for the feedback evidence. */

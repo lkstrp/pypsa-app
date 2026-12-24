@@ -7,6 +7,7 @@ __all__ = ["BundleReviewReport", "node"]
 
 node = Autonomous(
     id="bundle_review",
+    title="Bundle review",
     tier=Tier.STANDARD,
     report=BundleReviewReport,
     tools=("bundle_review", "review_knowledge"),

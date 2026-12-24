@@ -1,6 +1,6 @@
 import { create } from "zustand"
 
-/** The tab key a chart card under the pointer or focus points at, in memory only. */
+/** The tab key a chart row under the pointer or focus points at, in memory only. */
 export const useHighlight = create<{ key: string | null }>(() => ({ key: null }))
 
 export const highlightTab = (key: string | null): void => useHighlight.setState({ key })

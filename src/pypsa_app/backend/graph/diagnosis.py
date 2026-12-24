@@ -7,6 +7,7 @@ __all__ = ["Accepts", "DiagnosisReport", "node"]
 
 node = Autonomous(
     id="diagnosis",
+    title="Diagnosis",
     tier=Tier.STANDARD,
     accepts=Accepts,
     report=DiagnosisReport,

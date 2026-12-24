@@ -113,7 +113,7 @@ above its body. There is no second card surface. A card never holds another card
     (the list of open surfaces, `shell/OnStage.tsx`) and `ChatToggle` (the stage and assistant toggle) show only there.
   - Workspace card, a group (`workspace/stage/Group.tsx`): a `ShellCard`; the stage is a flat row of 1 to 3 groups (2 below 1440px), with the transparent gaps between cards as the resize handles, `--stage-gap` (8px) wide, lit with a primary line on hover and drag (`workspace/stage/Stage.tsx`). Its header row is the soft-pill tab strip (below) and three slots: the tab strip, then the "Add a tab to this group" plus and the more menu. Tabs that do not fit collapse into an "N more" pill that opens the tab list. A new group comes from dragging a tab to the workspace's left or right edge, the tab menu's "Move to new group" or ⌘\; at the cap, an edge drop is refused. The Project and Runs panels open as 300px groups.
   - Side by side inside one tab exists only as the Compare tab (`features/compare/`): two surfaces at a fixed 50/50, under a slim header that names each half with its kind icon. Each half keeps its own top bar, and the bars share the 32px height (`SectionBar` `h-8`, `Toolbar` `min-h-8` with `py-1`, so its 24px controls fill it exactly) so the rules meet the divider at one height.
-  - Hovering or focusing a chart card in the chat marks its tab pill (or the overflow pill) with a neutral inset ring (`--ring`, `workspace/highlight.ts`), distinct from the active, pinned and placed-by-assistant marks and without changing the pill width.
+  - Hovering or focusing a chart row in the chat marks its tab pill (or the overflow pill) with a neutral inset ring (`--ring`, `workspace/highlight.ts`), distinct from the active, pinned and placed-by-assistant marks and without changing the pill width.
   - A group is never empty: closing its last tab removes it, and a project with no tab shows the empty stage (`data-empty-stage`, home) in a card with a header holding an active Home pill and the + button. A fresh project with no networks, runs or reports and no tab shows no stage at all: the assistant column alone, until a tab opens (`workspace/chat-only.ts`). A tab whose surface is gone shows the missing state ("This <noun> no longer exists", Close tab); a failed read shows the error state ("Could not load this <noun>", Retry, Details) (`workspace/stage/PaneState.tsx`). Both keep the layout.
   - The `wide:` breakpoint (`--breakpoint-wide`, 1600px) carries the 1920 values, such as the home column cap and the palette height; everything below it uses the 1280 values.
   - Pages render in `Outlet` and own their scroll (`h-full overflow-y-auto`). `body` never scrolls.
@@ -210,7 +210,6 @@ above its body. There is no second card surface. A card never holds another card
   | Button      | `command`                                      | 380x28, `--radius-control`, `--background`, `--pane-shadow`, `0 9px`, muted placeholder, `Kbd` on the right                                                                                                     |
   | InputGroup  | `composer`                                     | `--radius-dialog`, one row, `8px 8px 8px 14px`, `--card`, `shadow-composer`. Disabled: keeps `--card`, takes `--pane-shadow`; placeholder at opacity .7, the Send button area at .5 and Send at .45                           |
   | Item        | `bubble`                                       | `--card`, pane shadow, surface radius, `7px 12px`                                                                                                                                                             |
-  | ItemMedia   | `tile`                                         | 28x28, radius 8, `--muted` fill, muted-foreground `size-4` glyph; a card's leading icon (`asst-thread-parts` chart reference)                                                                                                  |
   | Item        | `row`                                          | `6px 12px`, gap 9, `--accent` when current                                                                                                                                                                   |
   | Skeleton    | `ground`                                       | `--foreground` at 9%, radius 6, for bars on the ground                                                                                                                                                        |
   | EmptyMedia  | `round`                                        | 36px, `rounded-full`, `--foreground` at 7%, muted-foreground `size-4` glyph; the icon of a column empty state                                                                                       |
@@ -246,11 +245,13 @@ above its body. There is no second card surface. A card never holds another card
   - `Badge` `chip`: border, `--card`, `--accent` on hover (monitor and run chips; link, button or span through
     `render`). `tag`: `--foreground` fill, `--background` text (capture labels).
   - `Button` `tile`: dashed border, `--muted` hover, radius 4 at `default` size (the add-tile). `knob`:
-    `--popover`, 1px `--border` ring, `--muted` hover, used as `shape="pill"` `icon-xs` (remove on a thumbnail).
+    `--popover` filled under its transparent border, 1px `--border` ring, `--muted` hover, used as `shape="pill"` over
+    content (`icon-xs` removes a thumbnail, `icon-sm` scrolls the thread to the bottom).
   - `Card` `tile`: radius 6, 1px border on `--card` (the data card). `slot`: top radius 6 on `--muted` 40% (its figure
     slot). `code`: radius 6, 1px border on `--surface-low` (a log or shell command). `log`: top hairline on
     `--surface-low`, no radius (the log panel). `band`: top and bottom hairlines on `--muted` 20%, overflow hidden
-    (the job peek). `fault`: radius 6 on `--destructive` 5% (a job error message).
+    (the job peek). `footer`: a row under a top hairline on `--muted` 50%, bottom radius 8, `8px 10px`, 12px (the
+    turn card's footer). `fault`: radius 6 on `--destructive` 5% (a job error message).
   - `Input` `command`: the `Button` `command` look on a typed field, no border, `--background`, `--pane-shadow` (the
     library search, through `SearchInput`).
   - `Item` `option`: radius 4, `4px 6px`, gap 8, `--muted` on hover (a checkbox row in a popover).
@@ -266,6 +267,49 @@ above its body. There is no second card surface. A card never holds another card
   `Timeline` (`ui/timeline.tsx`) draws the run timeline: `TimelineLabel` (hover and pressed `--muted`),
   `TimelineBar` (status fill, outline when `cached`, ring when `selected`), `TimelineHeader` and `TimelinePeek`
   (on `--background`), `TimelineTrack` (left hairline) and `TimelineLine` (`tick` or dashed `failure`).
+
+  `Rail` (`ui/rail.tsx`) draws the chat's work timeline, one row shape on a vertical line. `RailRow` is an icon, a
+  short verb phrase (medium, foreground), its object (muted, one line) and an optional trailing value (a report's summary
+  may wrap, and its icons then hold to the first line), and unfolds where it has something behind it, with a chevron on
+  hover, focus and while open. `Rail` `solid` is the main line; `dashed` is a side branch, indented under the rows it
+  left, headed by the branch's title and state (and "Stale" once the bundle changed after its review), its report the last row in foreground text. `RailStep` is a dot with
+  the step's title and duration, `waiting` a hollow dot. Both lines are `--ring`, and the main one starts and ends
+  on a dot where its first or last row is a step. A tool row's object is the first line of the call's first string
+  argument that is not a bare UUID, cut only by the row's width. Status badges in the chat's work are `sm`.
+
+  A reply has one timeline, where its first tool call happened (`features/assistant/WorkTimeline.tsx`), or after the
+  text of a study reply without one. Open while the turn streams under "Working" with a spinner, folded once it settles
+  to one line ("Worked 48s · 3 tools"), and a click toggles it. Show a duration or a count only where the data has one.
+
+  A watch is one row under the call that armed it, on the newest reply that did: "Watching", the run's name, then
+  "14 of 38 jobs" where the run has a total and the elapsed clock. It spins while live. Settled and not yet
+  delivered, it takes its status badge or "Timed out" and a frozen clock. Live clocks turn over together
+  (`lib/use-tick.ts`). The waiting step is a hollow dot with the
+  next step's title and "waits for the run", on the last reply once it settles with a live run watch of its own.
+
+  A reply has one turn card (`features/assistant/TurnCard.tsx`) after its text and timeline, listing what the turn
+  made and changed. It is an `EmbedCard` of rows between hairlines, ordered charts, documents, tabs, runs, files, and a
+  turn with no row has no card. A chart drawn inline in the answer stays there.
+
+  A row is an `Item` `xs` at 12px: icon, kind (muted), name (semibold, one line), a run's status badge, what the turn
+  did ("edited", "opened") and an up-right arrow. It is a link where its target can be opened, and has no arrow
+  where it cannot, such as a run or document that is gone ("unavailable") or a chart document on no figure. A compare tab is named by its two halves.
+  A document or figure the turn only linked carries no word for what happened. A placed figure and its chart document
+  share the chart row.
+
+  The files row is one `Item` `option` that toggles: "Files", "4 changed", the summed line counts and a chevron,
+  folded by default. Unfolded it lists every path in mono, indented, with its counts.
+
+  The footer is a `Card` `footer`: "Undo turn" (`outline` `xs`) beside one muted sentence on what it restores,
+  deletes, closes and stops, then what it keeps. Only the last settled reply has it, for someone who may edit.
+
+  Undone, each row shows its outcome ("kept", "removed", "restored", "closed", "stopped") in place of the arrow and
+  what the turn did, every name turns muted, and the footer, on any turn, says what Undo stopped and kept.
+
+  The running line (`features/assistant/RunningLine.tsx`) is one `EmbedCard` row docked between the thread and the
+  composer, at the composer's width, shown only while a blocking branch or a watch is live. It shows the first one,
+  branches before watches: spinner, name, status badge, progress, elapsed time (a branch has none) and "+N more".
+  A click unfolds the timeline and centres its row, and a run without a row opens its tab.
 
   Button sizes: `default` 28px (`0 11px`, `--radius-control`), `sm` 24px (`0 8px`, 12px), `lg` 36px (auth and
   full-width buttons); icon sizes follow. Stat tile, skeleton, `Kbd`, `Empty` and `Table` take token changes

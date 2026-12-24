@@ -9,8 +9,10 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { components } from "@/lib/api/schema"
 import { useSessionView } from "@/lib/api/queries"
-import { LIST_META, VERSION, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
+import { LIST_META, RUN, VERSION, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { ScriptedEventSource } from "@/test/scripted-event-source"
+import { runMonitor } from "./chat-pane.test.fixtures"
+import { useResolvedMonitors } from "./live-work"
 import { partsText, type TurnView } from "./turn"
 
 const { renderCounts, lastViews, lastProps } = vi.hoisted(() => ({
@@ -81,12 +83,21 @@ const assistantMessage = (
   created_at: "2026-08-17T09:30:00Z",
 })
 
+/** A settled reply whose run watch is still live. */
+const armingMessage = (id: string): TestMessage => {
+  const message = assistantMessage(id, "First answer")
+  const call = { id: "t1", name: "monitor", args: { subject_id: "run-1" }, summary: "ok" }
+  message.parts.parts?.push({ type: "tool-call", ...call })
+  return message
+}
+
 const view = (
   messages: TestMessage[] = [
     userMessage("u1", "First question"),
-    assistantMessage("a1", "First answer"),
+    armingMessage("a1"),
     assistantMessage("live-1", "", "streaming"),
   ],
+  monitors: AgentSession["monitors"] = [],
 ): AgentSession => ({
   id: "s1",
   name: "chat",
@@ -95,8 +106,7 @@ const view = (
   created_at: "2026-08-17T09:00:00Z",
   updated_at: "2026-08-17T09:00:00Z",
   seq: "0",
-  study: false,
-  monitors: [],
+  monitors,
   messages,
   cost: { amount: 0, currency: "EUR", unpriced: [] },
 })
@@ -108,20 +118,23 @@ const settledMessages = (): TestMessage[] => [
 
 function Host() {
   const { data } = useSessionView("s1", "p1")
-  return <ChatPane sessionId="s1" projectId="p1" view={data} />
+  const monitors = useResolvedMonitors(data?.monitors)
+  return <ChatPane sessionId="s1" projectId="p1" view={data} monitors={monitors} />
 }
 
-const setup = (messages?: TestMessage[]) => {
+const setup = (messages?: TestMessage[], monitors?: AgentSession["monitors"]) => {
   http.route("/api/v1/version/", { ...VERSION, agent: "ready" as const })
-  http.route(VIEW_PATH, view(messages), 200)
-  http.route("/api/v1/runs/", { data: [], meta: LIST_META })
+  http.route(VIEW_PATH, view(messages, monitors), 200)
+  const run = { ...RUN, id: "run-1", status: "RUNNING" as const }
+  http.route("/api/v1/runs/", { data: [run], meta: LIST_META })
+  http.route("/api/v1/runs/run-1", run)
 
   return renderApp(<Host />, { stub: http })
 }
 
 describe("ChatPane render cost", () => {
   it("stops re-rendering persisted messages once a reply is streaming", async () => {
-    setup()
+    setup(undefined, [runMonitor()])
 
     await waitFor(() => expect(ScriptedEventSource.instances.length).toBe(1))
     await waitFor(() => expect(renderCounts.get("u1")).toBeGreaterThan(0))
@@ -154,6 +167,7 @@ describe("ChatPane render cost", () => {
     // The live row keeps re-rendering every flush - proof the test would
     // have caught a memoization that silently stopped updating anything.
     expect(renderCounts.get("live-1")).toBeGreaterThan(1)
+    expect(lastProps.get("a1")?.watches).toHaveLength(1)
     // The persisted messages, untouched by the stream, must not have re-rendered.
     expect(renderCounts.get("u1")).toBe(before.u1)
     expect(renderCounts.get("a1")).toBe(before.a1)

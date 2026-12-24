@@ -5,11 +5,13 @@
 import {
   queryOptions,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query"
 import { api, unwrapSchema, unwrapVoid } from "../client"
+import { isNotFound } from "../errors"
 import type {
   DocumentCreate,
   DocumentKind,
@@ -105,6 +107,21 @@ export function useDocument(
 ) {
   const query = documentQuery(projectId, id)
   return useQuery({ ...query, ...gated(query, opts) })
+}
+
+/** The ids in `ids` whose document is gone. */
+export function useUnavailableDocumentIds(
+  projectId: string | undefined,
+  ids: string[],
+  opts?: ReadOptions,
+): string[] {
+  return useQueries({
+    queries: ids.map((id) => {
+      const query = documentQuery(projectId, id)
+      return { ...query, ...gated(query, opts) }
+    }),
+    combine: (results) => ids.filter((_, i) => isNotFound(results[i].error)),
+  })
 }
 
 const versionsQuery = (projectId: string | undefined, id: string | undefined) =>

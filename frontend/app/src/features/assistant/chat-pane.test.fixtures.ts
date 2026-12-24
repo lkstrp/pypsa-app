@@ -18,6 +18,7 @@ import {
 } from "@/test/query-harness"
 import { ScriptedEventSource } from "@/test/scripted-event-source"
 import { ChatPane } from "./ChatPane"
+import { useResolvedMonitors } from "./live-work"
 
 export let http: FetchStub
 let restoreClipboard: (() => void) | undefined
@@ -37,9 +38,6 @@ export function installChatPaneLifecycle() {
     restoreClipboard = undefined
     // The draft stash outlives the pane, so tests sharing session s1 must not inherit text.
     clearChatDraft(sessionDraftKey("s1"))
-    // The monitor card persists its collapse toggle per session, so a test that
-    // collapses it must not leave the key set for the next one.
-    localStorage.clear()
   })
 }
 
@@ -116,7 +114,6 @@ export const session = (over: Partial<AgentSession> = {}): AgentSession => ({
   created_at: "2026-08-17T09:00:00Z",
   updated_at: "2026-08-17T09:00:00Z",
   seq: "0",
-  study: false,
   monitors: [],
   messages: [],
   cost: { amount: 0, currency: "EUR", unpriced: [] },
@@ -126,7 +123,8 @@ export const session = (over: Partial<AgentSession> = {}): AgentSession => ({
 /** The pane under the view query, the seam the panel mounts it through. */
 export function Host({ sessionId = "s1" }: { sessionId?: string }) {
   const { data } = useSessionView(sessionId, "p1")
-  return createElement(ChatPane, { sessionId, projectId: "p1", view: data })
+  const monitors = useResolvedMonitors(data?.monitors)
+  return createElement(ChatPane, { sessionId, projectId: "p1", view: data, monitors })
 }
 
 export const setup = ({

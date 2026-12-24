@@ -18,6 +18,7 @@ export const cardVariants = cva(
         log: "gap-0 border-t bg-surface-low py-0",
         fault: "gap-0 rounded-md bg-destructive/5 py-0",
         band: "gap-0 overflow-hidden border-y bg-muted/20 py-0",
+        footer: "flex-row items-center gap-2 rounded-b-lg border-t bg-muted/50 px-2.5 py-2 text-xs",
       },
     },
     defaultVariants: {

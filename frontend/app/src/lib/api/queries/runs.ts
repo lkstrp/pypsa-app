@@ -7,6 +7,7 @@ import {
   keepPreviousData,
   queryOptions,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -105,10 +106,9 @@ const runQuery = (id: string | undefined) =>
     enabled: !!id,
   })
 
-export function useRun(id: string | undefined, opts?: ReadOptions) {
-  const query = runQuery(id)
-  return useQuery({
-    ...query,
+const polledRunQuery = (id: string | undefined) =>
+  queryOptions({
+    ...runQuery(id),
     // A finished run keeps polling until the worker settles its publish
     // (`published` false while a proposal is pending), so conflicts show up.
     refetchInterval: (q) => {
@@ -118,17 +118,14 @@ export function useRun(id: string | undefined, opts?: ReadOptions) {
       const logSettling = !NON_TERMINAL.has(run.status) && isLogSettling(run.log_state)
       return NON_TERMINAL.has(run.status) || run.published === false || logSettling ? 5000 : false
     },
-    ...gated(query, opts),
   })
+
+export function useRun(id: string | undefined, opts?: ReadOptions) {
+  const query = polledRunQuery(id)
+  return useQuery({ ...query, ...gated(query, opts) })
 }
 
-/**
- * A run's status, project and timing, for chips and rows that link to it. The
- * polled active-run list carries a live run for free; a run it lacks (a
- * finished one) is fetched once so the reference still resolves.
- * `fallbackStatus` is a caller's own snapshot (e.g. an armed monitor's), used
- * only until the two queries answer.
- */
+/** A run's status, project, timing and job counts, `fallbackStatus` standing in until read. */
 export function useResolvedRun(
   runId: string,
   fallbackStatus?: RunStatus | null,
@@ -145,12 +142,51 @@ export function useResolvedRun(
       | undefined,
     projectId: fromActive?.project_id ?? fallback.data?.project_id,
     startedAt: source?.started_at,
+    jobsFinished: source?.jobs_finished,
+    totalJobs: source?.total_job_count,
     completedAt: source?.completed_at,
     exitCode: source?.exit_code,
     cancelling: source?.cancelling ?? false,
     /** The run is in neither the active list nor a fetch that answered. */
     unavailable: !fromActive && fallback.isError,
   }
+}
+
+/** The reads behind each of `ids` the active list does not carry. */
+function useRunReads(ids: string[], opts?: ReadOptions) {
+  const active = useActiveRunSummaries({ ...opts, enabled: ids.length > 0 })
+  const listed = (id: string) => active?.find((r) => r.id === id)
+  const queries = ids.map((id) => {
+    const query = polledRunQuery(id)
+    return { ...query, ...gated(query, opts, !listed(id)) }
+  })
+  return { listed, queries }
+}
+
+/** `useResolvedRun`'s status and completion time by id, leaving out unread runs. */
+export function useResolvedRunStates(runIds: string[], opts?: ReadOptions) {
+  const ids = [...new Set(runIds)]
+  const { listed, queries } = useRunReads(ids, opts)
+  return useQueries({
+    queries,
+    // Structurally shared, so the result keeps its identity until a state changes.
+    combine: (results) =>
+      Object.fromEntries(
+        ids.flatMap((id, i) => {
+          const run = listed(id) ?? results[i].data
+          return run ? [[id, { status: run.status, completedAt: run.completed_at }]] : []
+        }),
+      ),
+  })
+}
+
+/** The ids in `runIds` whose run is gone. */
+export function useUnavailableRunIds(runIds: string[], opts?: ReadOptions): string[] {
+  const { listed, queries } = useRunReads(runIds, opts)
+  return useQueries({
+    queries,
+    combine: (results) => runIds.filter((id, i) => !listed(id) && isNotFound(results[i].error)),
+  })
 }
 
 // Rules and outputs change while a run progresses, so viewers of a live run

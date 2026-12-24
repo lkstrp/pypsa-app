@@ -70,6 +70,7 @@ from tests.support.knowledge import FIXTURE_TREE
 from tests.support.settings import settings_override
 from tests.support.side_rows import add_side_row, spawn_open
 from tests.support.streaming_asgi import StreamingASGITransport
+from tests.support.study import settle_all, study_for
 from tests.support.users import (
     add_member,
     add_user,
@@ -327,7 +328,7 @@ def test_get_session_returns_own_session(
     assert body["id"] == session_id
     assert (body["monitors"], body["messages"]) == ([], [])
     # A new session sits at the chat node, outside a study, bound to no report.
-    assert body["study"] is False
+    assert current_node(db, uuid.UUID(session_id)) == "chat"
     assert not {"agent_options", "active_agent", "report_id"} & set(body)
     assert db.scalar(select(func.count()).select_from(Study)) == 0
     assert db.scalar(select(func.count()).select_from(Document)) == 0
@@ -456,6 +457,57 @@ def _seed_reply(
     db.add(message)
     db.commit()
     return message
+
+
+def test_a_call_target_and_a_branch_report_round_trip_through_the_session_view(
+    agent_client, db: Session
+) -> None:
+    project = _add_project(db, _caller(db))
+    session_id = _create_session(agent_client, str(project.id))
+    node = {"id": "bundle_review", "title": "Bundle review"}
+    parts = [
+        {
+            "type": "tool-call",
+            "id": "c1",
+            "name": "bundle_review",
+            "args": {},
+            "summary": "",
+            "agent": None,
+            "parent_id": None,
+            "target": {"edge": "spawn", "node": node},
+        },
+        {
+            "type": "branch-report",
+            "call_id": "c1",
+            "node": node,
+            "outcome": "reported",
+            "summary": "fine",
+            "partial": False,
+            "dry_run_ok": True,
+            "findings": [
+                {
+                    "severity": "blocking",
+                    "target": "frame",
+                    "problem": "one year",
+                    "evidence": "config.yaml:2",
+                    "fix": {
+                        "file": "config.yaml",
+                        "key": "years",
+                        "old_value": "",
+                        "new_value": "2",
+                        "why": "too short",
+                    },
+                }
+            ],
+        },
+    ]
+    message = _seed_reply(db, session_id, "assistant", "a")
+    message.parts = {"version": 1, "parts": parts}
+    db.commit()
+
+    (shown,) = _session_row(agent_client, session_id)["messages"]
+
+    assert shown["parts"]["parts"] == parts
 
 
 def _message_spend(db: Session, message: AgentMessage, amount: int) -> None:
@@ -1043,7 +1095,6 @@ def test_a_new_session_starts_on_chat(agent_client, db: Session, extra: dict) ->
     )
 
     assert r.status_code == 201
-    assert r.json()["study"] is False
     session_id = uuid.UUID(r.json()["id"])
     assert current_node(db, session_id) == "chat"
 
@@ -1085,7 +1136,7 @@ def test_a_stored_button_session_loads_regenerates_and_continues(
     )
 
     row = _session_row(agent_client, session_id)
-    assert row["study"] is True
+    assert current_node(db, uuid.UUID(session_id)) == "study_scope"
     assert [m["role"] for m in row["messages"]] == ["user", "assistant"]
 
     r = agent_client.post(
@@ -1114,10 +1165,7 @@ def test_a_skill_in_the_message_body_changes_nothing(
     )
 
     assert r.status_code == 200
-    assert (
-        agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}").json()["study"]
-        is False
-    )
+    assert current_node(db, uuid.UUID(session_id)) == "chat"
 
 
 def _ask_batch() -> dict:
@@ -1604,7 +1652,26 @@ def test_a_fork_mid_study_starts_on_the_study_step(agent_client, db: Session) ->
     step = chat_engine(db).open(str(fork_id)).step(current_step(db, fork_id))
     assert step.node_id == "study_scope"
     assert step.received.fields["topic"] == "alpha"
-    assert agent_client.get(f"{AGENT_PREFIX}/sessions/{fork_id}").json()["study"]
+
+
+def test_a_fork_labels_no_message_with_a_step_it_was_not_written_in(
+    agent_client, db: Session
+) -> None:
+    sid = _add_button_session(agent_client, db)
+    first = _seed_reply(db, sid, "user", "one", seconds=0)
+    _seed_reply(db, sid, "assistant", "a", prompt_id=first.id, seconds=1)
+    second = _seed_reply(db, sid, "user", "two", seconds=2)
+    reply = _seed_reply(db, sid, "assistant", "b", prompt_id=second.id, seconds=3)
+    second.step_id = reply.step_id = _move_to_bundle(db, sid)
+    db.commit()
+
+    body = _fork(agent_client, sid, reply.id).json()
+
+    steps = [m["step"] for m in body["session"]["messages"]]
+    assert steps[:3] == [None, None, None]
+    assert steps[3]["node"]["id"] == "study_bundle"
+    row = _forked_rows(db, body)[0]
+    assert message_frame(db, row).message.step is None
 
 
 def test_fork_at_an_ask_card_leaves_the_batch_open(
@@ -1741,3 +1808,70 @@ def test_a_side_row_is_not_in_the_session_view(agent_client, db: Session) -> Non
 
     assert [m["id"] for m in body["messages"]] == [str(first.id), str(reply.id)]
     assert str(side.id) not in {m["id"] for m in body["messages"]}
+
+
+def _move_to_bundle(db: Session, session_id: str) -> str:
+    """Settle the specs, take the edge to `study_bundle` and return its step id."""
+    row = db.get_one(AgentSession, uuid.UUID(session_id))
+    settle_all(db, study_for(db, row))
+    engine = chat_engine(db)
+    step_id = engine.open(session_id).take_next("s1", "study_bundle", {}, None)
+    db.commit()
+    return step_id
+
+
+def test_a_study_scope_message_carries_its_step_and_next_bundle(
+    agent_client, db: Session
+) -> None:
+    session_id = _add_button_session(agent_client, db)
+    _seed_reply(db, session_id, "assistant", "a")
+
+    (message,) = _session_row(agent_client, session_id)["messages"]
+
+    assert message["step"] == {
+        "id": "s1",
+        "node": {"id": "study_scope", "title": "Scope"},
+        "next": {"id": "study_bundle", "title": "Bundle"},
+    }
+
+
+def test_a_study_bundle_message_carries_next_results(agent_client, db: Session) -> None:
+    session_id = _add_button_session(agent_client, db)
+    reply = _seed_reply(db, session_id, "assistant", "a")
+    reply.step_id = _move_to_bundle(db, session_id)
+    db.commit()
+
+    (message,) = _session_row(agent_client, session_id)["messages"]
+
+    assert message["step"] == {
+        "id": reply.step_id,
+        "node": {"id": "study_bundle", "title": "Bundle"},
+        "next": {"id": "study_results", "title": "Results"},
+    }
+
+
+def test_a_chat_message_has_an_untitled_step_and_no_next(
+    agent_client, db: Session, project, session_id
+) -> None:
+    _seed_reply(db, session_id, "assistant", "a")
+
+    (message,) = _session_row(agent_client, session_id)["messages"]
+
+    assert message["step"] == {
+        "id": "s1",
+        "node": {"id": "chat", "title": None},
+        "next": None,
+    }
+
+
+def test_the_message_frame_carries_the_step_of_the_view(
+    agent_client, db: Session
+) -> None:
+    session_id = _add_button_session(agent_client, db)
+    reply = _seed_reply(db, session_id, "assistant", "a")
+
+    frame = message_frame(db, reply).message.model_dump(mode="json")
+
+    (message,) = _session_row(agent_client, session_id)["messages"]
+    assert frame["step"]["node"]["title"] == "Scope"
+    assert frame["step"] == message["step"]

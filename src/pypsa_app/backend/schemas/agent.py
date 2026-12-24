@@ -29,12 +29,26 @@ from pypsa_app.backend.schemas.directive import definition_payload
 from pypsa_app.backend.schemas.documents import DocumentKind
 from pypsa_app.backend.schemas.feedback import COMMENT_MAX, FeedbackAssistantContext
 from pypsa_app.backend.schemas.questions import AnswerPart, AskPart, QuestionAnswer
-from pypsa_app.backend.schemas.study import BundleReview, Stage
+from pypsa_app.backend.schemas.study import BundleReview, ReviewFinding, Stage
 
 
 class TextPart(BaseModel):
     type: Literal["text"]
     text: str = ""
+
+
+class GraphNode(BaseModel):
+    """A node of the context graph, as the user sees it."""
+
+    id: str
+    title: str | None
+
+
+class CallTarget(BaseModel):
+    """The node a tool call leads to."""
+
+    edge: Literal["next", "spawn"]
+    node: GraphNode
 
 
 class ToolCallPart(BaseModel):
@@ -46,6 +60,21 @@ class ToolCallPart(BaseModel):
     # Set on a subagent's own tool call: its agent name and the parent call id.
     agent: str | None = None
     parent_id: str | None = None
+    target: CallTarget | None = None
+
+
+class BranchReportPart(BaseModel):
+    """What a side branch reported back to the call that spawned it."""
+
+    type: Literal["branch-report"]
+    call_id: str
+    node: GraphNode
+    outcome: Literal["reported", "declined", "failed"]
+    summary: str
+    # The branch was cut short, so its report covers only what it had found by then.
+    partial: bool = False
+    dry_run_ok: bool | None = None
+    findings: list[ReviewFinding] = Field(default_factory=list)
 
 
 class RunRefPart(BaseModel):
@@ -63,11 +92,12 @@ class ChangedFileEntry(BaseModel):
     deletions: int | None
 
 
-class CardOpened(BaseModel):
-    """How many surfaces a turn opened in one stage slot."""
+class CardTab(BaseModel):
+    """A stage tab a turn opened, or moved to another section."""
 
-    slot: Literal["main", "side"]
-    count: int
+    kind: str
+    id: str
+    action: Literal["opened", "switched"]
 
 
 class CardRun(BaseModel):
@@ -112,8 +142,7 @@ class ChangeCardPart(BaseModel):
     from_tree: str | None = None
     to_tree: str | None = None
     restorable: bool = False
-    opened: list[CardOpened] = []
-    switched: int = 0
+    tabs: list[CardTab] = []
     runs: list[CardRun] = []
     documents: list[CardDocument] = []
     study_steps: list[str] = []
@@ -151,7 +180,7 @@ class ChartPart(BaseModel):
 
 
 class DocumentRefPart(BaseModel):
-    """A write to a document, rendered as a chip linking it."""
+    """A write to a document, rendered as a row of the turn card linking it."""
 
     type: Literal["document-ref"]
     document_id: UUID
@@ -162,13 +191,15 @@ class DocumentRefPart(BaseModel):
 
 
 class ChartRefPart(BaseModel):
-    """A figure the agent placed on a board, rendered as a card opening it."""
+    """A figure the agent placed on a board, rendered as a turn card row opening it."""
 
     type: Literal["chart-ref"]
     project_id: UUID
     address: Address
     title: str
     gist: str | None = None
+    # The chart document behind the figure, None for a catalogue default.
+    document_id: UUID | None = None
 
 
 class CompactionPart(BaseModel):
@@ -265,7 +296,6 @@ class LayoutPart(BaseModel):
     type: Literal["layout"]
     layout: LayoutNode
     adds: list[LayoutAdd]
-    lines: list[str]
 
 
 class FeedbackDraftPart(BaseModel):
@@ -293,7 +323,8 @@ MessagePart = Annotated[
     | LayoutPart
     | AskPart
     | AnswerPart
-    | FeedbackDraftPart,
+    | FeedbackDraftPart
+    | BranchReportPart,
     Field(discriminator="type"),
 ]
 
@@ -346,8 +377,6 @@ class SessionFields(BaseModel):
     """What a session says about itself, the body of a ``session`` frame."""
 
     name: str
-    # Whether the session's current step is a study node.
-    study: bool = False
 
 
 class AgentSessionSummary(BaseModel):
@@ -398,6 +427,15 @@ class AgentSessionListResponse(BaseModel):
     meta: ListMeta
 
 
+class MessageStep(BaseModel):
+    """The graph step a message belongs to."""
+
+    id: str
+    node: GraphNode
+    # The titled node the step works towards, null when there is none.
+    next: GraphNode | None
+
+
 class AgentMessageResponse(BaseModel):
     id: UUID
     role: MessageRole
@@ -427,6 +465,7 @@ class AgentMessageResponse(BaseModel):
     version_count: int | None = None
     # Micro-units the turn cost, null when nothing is priced or it has no usage rows.
     cost: int | None = None
+    step: MessageStep | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

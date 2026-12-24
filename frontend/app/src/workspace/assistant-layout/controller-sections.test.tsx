@@ -21,7 +21,6 @@ const show = (section?: string, item?: string, id = A.id): LayoutPart => ({
   type: "layout",
   layout: { type: "pane", active: 0, tabs: [{ kind: "network", id }] },
   adds: [{ surface: { kind: "network", id }, slot: "main", anchor: null, section, item }],
-  lines: ["Changed the stage"],
 })
 const slice = () => useLayoutStore.getState().projects.p1
 const fields = () => slice().viewState[KEY]?.fields

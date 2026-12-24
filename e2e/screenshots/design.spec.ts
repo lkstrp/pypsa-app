@@ -65,7 +65,7 @@ const REPORT_BODY = [
   "| Gas | 5 GW | -40 % |",
 ].join("\n")
 
-const CHANGE_LINE = "Opened the report, run, map and network"
+const LAYOUT_REPLY = "I opened the report, the run, the map and the network."
 
 const RUN_TIMEOUT_MS = 10 * 60_000
 
@@ -336,7 +336,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
     parts: [
       {
         type: "text",
-        text: "I opened the report, the run, the map and the network.",
+        text: LAYOUT_REPLY,
       },
       {
         type: "layout",
@@ -356,7 +356,6 @@ test("capture design reference screenshots", async ({ page, request }) => {
           { kind: "map", id: mapId },
           { kind: "network", id: network.path },
         ].map((surface) => ({ surface, slot: "main", anchor: null })),
-        lines: [CHANGE_LINE],
       },
     ],
   })
@@ -394,7 +393,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await captureAll(page, "home")
   release()
 
-  await expect(page.getByText(CHANGE_LINE)).toBeVisible()
+  await expect(page.getByText(LAYOUT_REPLY)).toBeVisible()
   await expect(page.locator("[data-group-id]")).toHaveCount(1)
   await page.locator('[data-pill^="map:"]').click()
   await expect(page.locator('[data-map-idle="true"]')).toBeVisible({

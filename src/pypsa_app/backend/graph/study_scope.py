@@ -6,6 +6,7 @@ from pypsa_app.backend.graph._watch import WatchReport
 
 node = Interactive(
     id="study_scope",
+    title="Scope",
     tier=Tier.STANDARD,
     accepts=StudyStart,
     facts=("specs_ready",),

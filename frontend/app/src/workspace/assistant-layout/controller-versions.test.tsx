@@ -20,7 +20,6 @@ const replace = (to: string): LayoutPart => ({
     tabs: [{ kind: "network", id: to }],
   },
   adds: [{ surface: { kind: "network", id: to }, slot: "main", anchor: null }],
-  lines: ["Changed the stage"],
 })
 /** A session view whose newest active assistant message is `id` with this layout. */
 const viewOf = (id: string, part: LayoutPart): AgentSessionView => ({
@@ -31,7 +30,6 @@ const viewOf = (id: string, part: LayoutPart): AgentSessionView => ({
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   seq: "0",
-  study: false,
   cost: { amount: 0, currency: "EUR", unpriced: [] },
   monitors: [],
   messages: [

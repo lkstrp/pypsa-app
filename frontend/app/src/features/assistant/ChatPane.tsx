@@ -1,18 +1,15 @@
 import { useCallback, useMemo, useRef, useState } from "react"
+import type { StickToBottomContext } from "use-stick-to-bottom"
 import { Conversation, ConversationContent, ConversationFocus } from "./Conversation"
 import { PromptInput } from "./PromptInput"
 import { ChatMessage } from "./ChatMessage"
 import { ModelSettingsHint } from "./ModelSettingsHint"
-import { MonitorCard } from "./MonitorCard"
-import { StudyReviewCard } from "./StudyReviewCard"
-import { liveReply, messageActions, turnViewOf } from "./turn"
-import type { AgentSessionView } from "@/lib/api/types"
-import {
-  useCancelAgentSession,
-  useRegenerateMessage,
-  useSessionStudy,
-  useSetActiveVersion,
-} from "@/lib/api/queries"
+import { RunningLine } from "./RunningLine"
+import { liveItems, watchOwners } from "./live-work"
+import type { Reveal } from "./WorkTimeline"
+import { coveredChips, liveReply, messageActions, repeatsStepDot, turnViewOf } from "./turn"
+import type { AgentSessionView, MonitorResponse } from "@/lib/api/types"
+import { useCancelAgentSession, useRegenerateMessage, useSetActiveVersion } from "@/lib/api/queries"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/lib/stores/auth"
 import { useChatOnly, watchSession } from "@/workspace"
@@ -36,16 +33,18 @@ export function ChatPane({
   sessionId,
   projectId,
   view,
+  monitors,
 }: {
   sessionId: string
   projectId: string
   view: AgentSessionView | undefined
+  /** The view's monitors, from `useResolvedMonitors`. */
+  monitors: MonitorResponse[]
 }) {
   const chatOnly = useChatOnly()
   const regenerate = useRegenerateMessage(sessionId)
   const setVersion = useSetActiveVersion(sessionId)
   const cancel = useCancelAgentSession(sessionId)
-  const study = useSessionStudy(sessionId, view?.study ?? false)
   const { agent, mode } = useAuth()
   // Until the version loads, `agent` is only a default, so the composer stays usable.
   const noWorkingModel = mode !== "loading" && agent === "unconfigured"
@@ -56,6 +55,21 @@ export function ChatPane({
   const questions = useMemo(() => questionIndex(messages), [messages])
   const batch = useMemo(() => openBatch(messages, states), [messages, states])
   const live = liveReply(messages)
+  const ownersRef = useRef<ReturnType<typeof watchOwners>>(undefined)
+  const watches = useMemo(
+    () => (ownersRef.current = watchOwners(messages, monitors, ownersRef.current)),
+    [messages, monitors],
+  )
+  const running = useMemo(() => liveItems(messages, monitors), [messages, monitors])
+  const covered = useMemo(() => coveredChips(messages), [messages])
+  const lastReplyId = messages.findLast((m) => m.role === "assistant")?.id
+  const conversation = useRef<StickToBottomContext>(null)
+  const [reveal, setReveal] = useState<Reveal & { messageId: string }>()
+  const revealRow = (messageId: string, rowId: string) => {
+    // Still following the bottom, the unfold would snap the thread back down.
+    conversation.current?.stopScroll()
+    setReveal((prev) => ({ messageId, rowId, n: (prev?.n ?? 0) + 1 }))
+  }
   // Touched picks sit on the seeded defaults, per live batch.
   const [touchedPicks, setTouchedPicks] = useState<{
     id?: string
@@ -144,20 +158,12 @@ export function ChatPane({
     <ChatProjectContext.Provider value={projectId}>
       <AskContext.Provider value={ask}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <Conversation>
+          <Conversation contextRef={conversation}>
             <ConversationFocus projectId={projectId} sessionId={sessionId} ready={view} />
-            {/* The cards scroll with the conversation, so the pane keeps one
-                scroller and the composer below stays docked. */}
-            <ConversationContent
-              narrow={chatOnly}
-              footer={
-                <div data-slot="chat-notices" className="space-y-1.5 px-3.5 pb-1.5 empty:hidden">
-                  <StudyReviewCard study={study.data?.study} />
-                  <MonitorCard monitors={view?.monitors ?? []} sessionId={sessionId} />
-                </div>
-              }
-            >
+            <ConversationContent narrow={chatOnly}>
               {messages.map((m, i) => {
+                const coveredRuns = covered.get(m.id)
+                if (coveredRuns === null || repeatsStepDot(m, messages[i - 1])) return null
                 const actions = messageActions(m, i, last, {
                   busy,
                   live: live != null,
@@ -166,6 +172,7 @@ export function ChatPane({
                   <ChatMessage
                     key={m.id}
                     view={turnViewOf(m, sessionId)}
+                    coveredRuns={coveredRuns}
                     canRegenerate={actions.regenerate}
                     onRegenerate={onRegenerate}
                     canSetVersion={actions.setVersion}
@@ -173,12 +180,16 @@ export function ChatPane({
                     versionPending={i === last && busy}
                     isLast={i === last}
                     sessionTotals={i === last ? sessionTotals : undefined}
+                    watches={watches.get(m.id)}
+                    lastReply={watches.has(m.id) && m.id === lastReplyId}
+                    reveal={reveal?.messageId === m.id ? reveal : undefined}
                   />
                 )
               })}
             </ConversationContent>
           </Conversation>
           <div className={cn("shrink-0 px-2 pt-1.5 pb-2", chatOnly && "mx-auto w-full max-w-3xl")}>
+            <RunningLine items={running} onReveal={revealRow} />
             {composer}
           </div>
         </div>

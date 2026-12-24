@@ -542,6 +542,7 @@
         "mapping": {
          "answer": "#/components/schemas/AnswerPart",
          "ask": "#/components/schemas/AskPart",
+         "branch-report": "#/components/schemas/BranchReportPart",
          "change-card": "#/components/schemas/ChangeCardPart",
          "chart": "#/components/schemas/ChartPart",
          "chart-ref": "#/components/schemas/ChartRefPart",
@@ -591,6 +592,9 @@
         },
         {
          "$ref": "#/components/schemas/FeedbackDraftPart"
+        },
+        {
+         "$ref": "#/components/schemas/BranchReportPart"
         }
        ]
       },
@@ -730,6 +734,16 @@
      },
      "status": {
       "$ref": "#/components/schemas/MessageStatus"
+     },
+     "step": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MessageStep"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "version_count": {
       "anyOf": [
@@ -1232,11 +1246,6 @@
      "seq": {
       "title": "Seq",
       "type": "string"
-     },
-     "study": {
-      "default": false,
-      "title": "Study",
-      "type": "boolean"
      },
      "total_tokens": {
       "anyOf": [
@@ -1907,6 +1916,68 @@
     "title": "Body_upload_project_workdir_file_api_v1_projects__project_id__workdir_files_post",
     "type": "object"
    },
+   "BranchReportPart": {
+    "description": "What a side branch reported back to the call that spawned it.",
+    "properties": {
+     "call_id": {
+      "title": "Call Id",
+      "type": "string"
+     },
+     "dry_run_ok": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Dry Run Ok"
+     },
+     "findings": {
+      "items": {
+       "$ref": "#/components/schemas/ReviewFinding"
+      },
+      "title": "Findings",
+      "type": "array"
+     },
+     "node": {
+      "$ref": "#/components/schemas/GraphNode"
+     },
+     "outcome": {
+      "enum": [
+       "reported",
+       "declined",
+       "failed"
+      ],
+      "title": "Outcome",
+      "type": "string"
+     },
+     "partial": {
+      "default": false,
+      "title": "Partial",
+      "type": "boolean"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     },
+     "type": {
+      "const": "branch-report",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "type",
+     "call_id",
+     "node",
+     "outcome",
+     "summary"
+    ],
+    "title": "BranchReportPart",
+    "type": "object"
+   },
    "BundleReview": {
     "additionalProperties": false,
     "description": "The reviewer's complete verdict on one bundle.",
@@ -1992,6 +2063,28 @@
      "load"
     ],
     "title": "BusCarrierProfile",
+    "type": "object"
+   },
+   "CallTarget": {
+    "description": "The node a tool call leads to.",
+    "properties": {
+     "edge": {
+      "enum": [
+       "next",
+       "spawn"
+      ],
+      "title": "Edge",
+      "type": "string"
+     },
+     "node": {
+      "$ref": "#/components/schemas/GraphNode"
+     }
+    },
+    "required": [
+     "edge",
+     "node"
+    ],
+    "title": "CallTarget",
     "type": "object"
    },
    "CapacityMapChart": {
@@ -2136,29 +2229,6 @@
     "title": "CardDocument",
     "type": "object"
    },
-   "CardOpened": {
-    "description": "How many surfaces a turn opened in one stage slot.",
-    "properties": {
-     "count": {
-      "title": "Count",
-      "type": "integer"
-     },
-     "slot": {
-      "enum": [
-       "main",
-       "side"
-      ],
-      "title": "Slot",
-      "type": "string"
-     }
-    },
-    "required": [
-     "slot",
-     "count"
-    ],
-    "title": "CardOpened",
-    "type": "object"
-   },
    "CardRun": {
     "properties": {
      "name": {
@@ -2176,6 +2246,34 @@
      "name"
     ],
     "title": "CardRun",
+    "type": "object"
+   },
+   "CardTab": {
+    "description": "A stage tab a turn opened, or moved to another section.",
+    "properties": {
+     "action": {
+      "enum": [
+       "opened",
+       "switched"
+      ],
+      "title": "Action",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "title": "Kind",
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "id",
+     "action"
+    ],
+    "title": "CardTab",
     "type": "object"
    },
    "CardUndone": {
@@ -2374,14 +2472,6 @@
       "title": "Live",
       "type": "boolean"
      },
-     "opened": {
-      "default": [],
-      "items": {
-       "$ref": "#/components/schemas/CardOpened"
-      },
-      "title": "Opened",
-      "type": "array"
-     },
      "restorable": {
       "default": false,
       "title": "Restorable",
@@ -2403,10 +2493,13 @@
       "title": "Study Steps",
       "type": "array"
      },
-     "switched": {
-      "default": 0,
-      "title": "Switched",
-      "type": "integer"
+     "tabs": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/CardTab"
+      },
+      "title": "Tabs",
+      "type": "array"
      },
      "to_tree": {
       "anyOf": [
@@ -2907,10 +3000,22 @@
     "type": "object"
    },
    "ChartRefPart": {
-    "description": "A figure the agent placed on a board, rendered as a card opening it.",
+    "description": "A figure the agent placed on a board, rendered as a turn card row opening it.",
     "properties": {
      "address": {
       "$ref": "#/components/schemas/Address"
+     },
+     "document_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Document Id"
      },
      "gist": {
       "anyOf": [
@@ -4412,7 +4517,7 @@
     "type": "object"
    },
    "DocumentRefPart": {
-    "description": "A write to a document, rendered as a chip linking it.",
+    "description": "A write to a document, rendered as a row of the turn card linking it.",
     "properties": {
      "document_id": {
       "format": "uuid",
@@ -5667,69 +5772,7 @@
     "title": "GeometryQuery",
     "type": "object"
    },
-   "GraphData": {
-    "description": "A laid-out graph: nodes with positions in layout units and its edges.\n\n`sectors` holds one ellipse per sector when the graph spans two or more, else\nnothing.",
-    "properties": {
-     "edges": {
-      "items": {
-       "$ref": "#/components/schemas/GraphEdge"
-      },
-      "title": "Edges",
-      "type": "array"
-     },
-     "kind": {
-      "const": "graph",
-      "default": "graph",
-      "title": "Kind",
-      "type": "string"
-     },
-     "nodes": {
-      "items": {
-       "$ref": "#/components/schemas/GraphNode"
-      },
-      "title": "Nodes",
-      "type": "array"
-     },
-     "sectors": {
-      "items": {
-       "$ref": "#/components/schemas/GraphSector"
-      },
-      "title": "Sectors",
-      "type": "array"
-     }
-    },
-    "required": [
-     "nodes",
-     "edges"
-    ],
-    "title": "GraphData",
-    "type": "object"
-   },
-   "GraphEdge": {
-    "description": "A directed edge between two node names, coloured by the bus carrier.",
-    "properties": {
-     "bus_carrier": {
-      "title": "Bus Carrier",
-      "type": "string"
-     },
-     "source": {
-      "title": "Source",
-      "type": "string"
-     },
-     "target": {
-      "title": "Target",
-      "type": "string"
-     }
-    },
-    "required": [
-     "source",
-     "target",
-     "bus_carrier"
-    ],
-    "title": "GraphEdge",
-    "type": "object"
-   },
-   "GraphNode": {
+   "GraphChartNode": {
     "description": "A graph node at a layout position.\n\n`name` is the unique display name, `id` the raw carrier it is coloured by.",
     "properties": {
      "dimension": {
@@ -5774,6 +5817,94 @@
      "id",
      "x",
      "y"
+    ],
+    "title": "GraphChartNode",
+    "type": "object"
+   },
+   "GraphData": {
+    "description": "A laid-out graph: nodes with positions in layout units and its edges.\n\n`sectors` holds one ellipse per sector when the graph spans two or more, else\nnothing.",
+    "properties": {
+     "edges": {
+      "items": {
+       "$ref": "#/components/schemas/GraphEdge"
+      },
+      "title": "Edges",
+      "type": "array"
+     },
+     "kind": {
+      "const": "graph",
+      "default": "graph",
+      "title": "Kind",
+      "type": "string"
+     },
+     "nodes": {
+      "items": {
+       "$ref": "#/components/schemas/GraphChartNode"
+      },
+      "title": "Nodes",
+      "type": "array"
+     },
+     "sectors": {
+      "items": {
+       "$ref": "#/components/schemas/GraphSector"
+      },
+      "title": "Sectors",
+      "type": "array"
+     }
+    },
+    "required": [
+     "nodes",
+     "edges"
+    ],
+    "title": "GraphData",
+    "type": "object"
+   },
+   "GraphEdge": {
+    "description": "A directed edge between two node names, coloured by the bus carrier.",
+    "properties": {
+     "bus_carrier": {
+      "title": "Bus Carrier",
+      "type": "string"
+     },
+     "source": {
+      "title": "Source",
+      "type": "string"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     }
+    },
+    "required": [
+     "source",
+     "target",
+     "bus_carrier"
+    ],
+    "title": "GraphEdge",
+    "type": "object"
+   },
+   "GraphNode": {
+    "description": "A node of the context graph, as the user sees it.",
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     }
+    },
+    "required": [
+     "id",
+     "title"
     ],
     "title": "GraphNode",
     "type": "object"
@@ -6600,13 +6731,6 @@
       ],
       "title": "Layout"
      },
-     "lines": {
-      "items": {
-       "type": "string"
-      },
-      "title": "Lines",
-      "type": "array"
-     },
      "type": {
       "const": "layout",
       "title": "Type",
@@ -6616,8 +6740,7 @@
     "required": [
      "type",
      "layout",
-     "adds",
-     "lines"
+     "adds"
     ],
     "title": "LayoutPart",
     "type": "object"
@@ -8077,6 +8200,35 @@
     "title": "MessageStatus",
     "type": "string"
    },
+   "MessageStep": {
+    "description": "The graph step a message belongs to.",
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "next": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/GraphNode"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "node": {
+      "$ref": "#/components/schemas/GraphNode"
+     }
+    },
+    "required": [
+     "id",
+     "node",
+     "next"
+    ],
+    "title": "MessageStep",
+    "type": "object"
+   },
    "Meter": {
     "enum": [
      "llm",
@@ -8828,6 +8980,7 @@
        "mapping": {
         "answer": "#/components/schemas/AnswerPart",
         "ask": "#/components/schemas/AskPart",
+        "branch-report": "#/components/schemas/BranchReportPart",
         "change-card": "#/components/schemas/ChangeCardPart",
         "chart": "#/components/schemas/ChartPart",
         "chart-ref": "#/components/schemas/ChartRefPart",
@@ -8877,6 +9030,9 @@
        },
        {
         "$ref": "#/components/schemas/FeedbackDraftPart"
+       },
+       {
+        "$ref": "#/components/schemas/BranchReportPart"
        }
       ],
       "title": "Part"
@@ -11901,7 +12057,7 @@
     "type": "object"
    },
    "SessionFrame": {
-    "description": "The session's own fields after a rename, model change or skill load.",
+    "description": "The session's own fields after a rename.",
     "properties": {
      "event": {
       "const": "session",
@@ -11912,11 +12068,6 @@
      "name": {
       "title": "Name",
       "type": "string"
-     },
-     "study": {
-      "default": false,
-      "title": "Study",
-      "type": "boolean"
      }
     },
     "required": [
@@ -13927,6 +14078,16 @@
       "default": "",
       "title": "Summary",
       "type": "string"
+     },
+     "target": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/CallTarget"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "type": {
       "const": "tool-call",

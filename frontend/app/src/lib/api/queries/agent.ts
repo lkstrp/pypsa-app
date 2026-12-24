@@ -87,19 +87,18 @@ export function effectKeys(touched: readonly Resource[], ctx: ToolEffectContext)
   return out
 }
 
-/** The session's open study with its bundle review. Gated off outside a study node. */
-export function useSessionStudy(sessionId: string | undefined, enabled: boolean) {
+/** The session's open study with its newest stored bundle review. */
+export function useSessionStudy(sessionId: string) {
   return useQuery({
     queryKey: agentKeys.study(sessionId),
     queryFn: async ({ signal }) =>
       unwrap(
         await api.GET("/api/v1/agent/sessions/{session_id}/study", {
-          params: { path: { session_id: sessionId! } },
+          params: { path: { session_id: sessionId } },
           signal,
         }),
       ),
-    enabled: enabled && !!sessionId,
-    // A missing read leaves the card absent rather than failing the chat pane.
+    // A missing read leaves the mark off rather than failing the chat pane.
     throwOnError: false,
   })
 }

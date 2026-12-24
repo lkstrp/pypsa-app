@@ -52,6 +52,7 @@ import { assistantGate } from "./gate"
 import { HiddenAgentStatus } from "./HiddenAgentStatus"
 import { requestNewChat, useActiveSessions, useProjectSessions } from "./sessions"
 import { assistantStatus, type AssistantStatus } from "./thread"
+import { useResolvedMonitors } from "./live-work"
 import { liveReply } from "./turn"
 
 /** What Esc must leave to its own dismissal. */
@@ -256,6 +257,8 @@ function ColumnBody({ projectId }: { projectId: string }) {
     ...(activeId ? layoutCallbacks(projectId, activeId) : {}),
   })
 
+  const monitors = useResolvedMonitors(view?.monitors)
+
   const cancel = useCancelAgentSession(activeId ?? "")
 
   // Esc leaves a focused dialog, menu or popover to its own dismissal; a non-modal one open elsewhere does not block it.
@@ -280,7 +283,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
   })
   const status = assistantStatus({
     messages: view?.messages ?? [],
-    monitors: view?.monitors ?? [],
+    monitors,
     gated: gate.kind === "gate",
   })
   // With no open chat the title and the new-chat button have nothing to act on.
@@ -378,7 +381,13 @@ function ColumnBody({ projectId }: { projectId: string }) {
       <AssistantHeader status={status} title={title} action={headerAction} />
       <QueryBoundary resetKey={activeId ?? projectId} className="min-h-0 flex-1">
         {activeId ? (
-          <ChatPane key={activeId} sessionId={activeId} projectId={projectId} view={view} />
+          <ChatPane
+            key={activeId}
+            sessionId={activeId}
+            projectId={projectId}
+            view={view}
+            monitors={monitors}
+          />
         ) : (
           <NewChatComposer
             // The shell survives a project switch, so keying reseeds the composer from the new project's draft.

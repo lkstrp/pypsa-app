@@ -2,6 +2,7 @@ import type {
   AgentMessageResponse,
   MessageFailure,
   MessagePart,
+  MessageStep,
   TokenUsage,
   TurnOutcome,
 } from "@/lib/api/types"
@@ -14,6 +15,9 @@ export interface TurnView {
   parts: MessagePart[]
   status: "streaming" | TurnOutcome
   createdAt?: string
+  completedAt?: string | null
+  /** The graph step the message belongs to. */
+  step?: MessageStep | null
   usage?: TokenUsage | null
   error?: string | null
   /** The error is the provider refusing the model settings, so no Retry and a
@@ -47,6 +51,35 @@ export function liveReply(messages: AgentMessageResponse[]): AgentMessageRespons
   return messages.findLast(
     (m) => m.role === "assistant" && (m.status === "queued" || m.status === "streaming"),
   )
+}
+
+/** A handover's note, which the dot of the step it opened already says. */
+export function repeatsStepDot(
+  message: AgentMessageResponse,
+  previous: AgentMessageResponse | undefined,
+): boolean {
+  if (message.role !== "event" || !message.step?.node.title || !previous) return false
+  if (message.step.id === previous.step?.id) return false
+  return (message.parts.parts ?? []).every((p) => p.type === "text")
+}
+
+/** The run chips each event row leaves out by message id, null where the row drops. */
+export function coveredChips(messages: AgentMessageResponse[]): Map<string, string | null> {
+  const listed = new Set<string>()
+  const covered = new Map<string, string | null>()
+  for (const message of messages) {
+    const parts = message.parts.parts ?? []
+    if (message.role === "event") {
+      const chips = parts.flatMap((p) => (p.type === "run-ref" ? [p.run_id] : []))
+      const hidden = chips.filter((id) => listed.has(id))
+      // Joined to a string, so a memoized row keeps it.
+      if (hidden.length > 0)
+        covered.set(message.id, hidden.length < chips.length ? hidden.join(" ") : null)
+    }
+    for (const part of parts)
+      if (part.type === "change-card") for (const run of part.runs) listed.add(run.run_id)
+  }
+  return covered
 }
 
 /** The per-message actions a row offers. */
@@ -90,6 +123,8 @@ export function toTurnView(message: AgentMessageResponse, sessionId: string): Tu
     parts: message.parts.parts ?? [],
     status: message.status === "queued" ? "streaming" : message.status,
     createdAt: message.created_at,
+    completedAt: message.completed_at,
+    step: message.step,
     error: message.failure?.message,
     configError: isSettingsRefusal(message.failure),
     budgetRefusal: message.failure?.kind === "budget",
