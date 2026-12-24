@@ -189,7 +189,9 @@ themselves — subject to the same rules as acting on anyone else. Refusals:
 
 The last-owner rule is a live count, not a cached flag: both operations
 count current owner rows before acting, so it also catches the case where the
-caller is demoting or removing themselves as the sole remaining owner.
+caller is demoting or removing themselves as the sole remaining owner. Both lock
+the owner rows before counting them, so when two owners leave at the same moment, the
+second request waits for the first and then gets the 409.
 
 ## Compute backend access
 

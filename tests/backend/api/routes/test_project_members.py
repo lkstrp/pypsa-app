@@ -7,18 +7,31 @@ refusals (last owner, unknown/duplicate user) and the audit trail each write
 leaves.
 """
 
+import contextlib
 import logging
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from typing import Annotated
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Header
 from fastapi.testclient import TestClient
+from httpx import Response
+from sqlalchemy import event
 from sqlalchemy.orm import Session
 
+from pypsa_app.backend.api.deps import get_current_user_optional
 from pypsa_app.backend.api.routes.project_members import router as members_router
 from pypsa_app.backend.api.routes.projects import router as projects_router
-from pypsa_app.backend.database import new_session
-from pypsa_app.backend.models import Project, ProjectRole, UserStatus
+from pypsa_app.backend.database import new_session, session_factory
+from pypsa_app.backend.models import (
+    Project,
+    ProjectMember,
+    ProjectRole,
+    User,
+    UserStatus,
+)
 from pypsa_app.backend.services.access.audit import AUDIT_LOGGER
 from pypsa_app.backend.services.access.policy import Access
 from pypsa_app.backend.services.projects.members import lookup_users
@@ -220,6 +233,62 @@ def test_delete_only_owner_is_409_viewer_is_204_and_a_non_member_is_404(
     authenticate_as(app, viewer)
     res = client.get(f"/projects/{project.id}")
     assert res.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("method", "body", "success"),
+    [("DELETE", None, 204), ("PATCH", {"role": "viewer"}, 200)],
+    ids=["leave", "step_down"],
+)
+def test_two_owners_leaving_at_once_keep_one_owner(
+    app: FastAPI,
+    db: Session,
+    method: str,
+    body: dict[str, str] | None,
+    success: int,
+) -> None:
+    if db.get_bind().dialect.name != "postgresql":
+        pytest.skip("row locks need postgres")
+    first = add_user(db)
+    project = add_project(db, first)
+    second = add_user(db)
+    add_member(db, project, second, ProjectRole.OWNER)
+    members_url = f"/projects/{project.id}/members"
+
+    async def user_from_header(x_test_user: Annotated[uuid.UUID, Header()]) -> User:
+        with new_session() as session:
+            return session.get_one(User, x_test_user)
+
+    app.dependency_overrides[get_current_user_optional] = user_from_header
+
+    # Holds each write until both are past the owner check, and times out when a lock
+    # keeps the other request from getting that far.
+    both_writing = threading.Barrier(2, timeout=2)
+
+    def wait_for_the_other_write(session: Session, *_: object) -> None:
+        if any(isinstance(o, ProjectMember) for o in session.dirty | session.deleted):
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both_writing.wait()
+
+    event.listen(session_factory.current(), "before_flush", wait_for_the_other_write)
+
+    def drop_own_ownership(user_id: uuid.UUID) -> Response:
+        return TestClient(app).request(
+            method,
+            f"{members_url}/{user_id}",
+            json=body,
+            headers={"X-Test-User": str(user_id)},
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(drop_own_ownership, [first.id, second.id]))
+
+    authenticate_as(app, admin_user(db))
+    rows = TestClient(app).get(members_url).json()["data"]
+    assert [r["role"] for r in rows].count("owner") == 1
+    assert sorted(r.status_code for r in responses) == [success, 409]
+    [refused] = [r for r in responses if r.status_code == 409]
+    assert refused.json()["detail"] == "A project needs at least one owner"
 
 
 def test_lookup_exact_email_and_exact_username_case_insensitive(

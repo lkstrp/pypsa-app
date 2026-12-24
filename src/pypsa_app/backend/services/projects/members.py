@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import joinedload
 
 from pypsa_app.backend.errors import ConflictError, NotFoundError
@@ -49,22 +49,25 @@ def _escape_like(value: str) -> str:
 
 def _get_member(db: Session, project: Project, user_id: UUID) -> ProjectMember | None:
     """Return the membership row for ``user_id`` on ``project``, or None."""
-    return db.get(ProjectMember, (project.id, user_id))
+    # The access check loaded this row before the owner lock, so its role may be stale.
+    return db.get(ProjectMember, (project.id, user_id), populate_existing=True)
 
 
-def _owner_count(db: Session, project: Project) -> int:
-    """How many OWNER rows ``project`` currently has."""
-    return (
-        db.scalar(
-            select(func.count())
-            .select_from(ProjectMember)
-            .where(
-                ProjectMember.project_id == project.id,
-                ProjectMember.role == ProjectRole.OWNER,
-            )
+def _lock_owners(db: Session, project: Project) -> int:
+    """Lock the OWNER rows of ``project`` until commit and return how many there are."""
+    # An owner promoted while this waits for the lock is not counted, so the result can
+    # be too low, even 0, but never too high.
+    # Postgres refuses FOR UPDATE with an aggregate.
+    owner_ids = db.scalars(
+        select(ProjectMember.user_id)
+        .where(
+            ProjectMember.project_id == project.id,
+            ProjectMember.role == ProjectRole.OWNER,
         )
-        or 0
-    )
+        .order_by(ProjectMember.user_id)
+        .with_for_update()
+    ).all()
+    return len(owner_ids)
 
 
 def ensure_owner(project: Project, user_id: UUID) -> None:
@@ -131,17 +134,14 @@ def change_role(
     """
     require(access, ProjectRole.OWNER)
     project = access.project
+    owners = _lock_owners(db, project)
     member = _get_member(db, project, user_id)
     if member is None:
         msg = "Not a member"
         raise NotFoundError(msg)
 
     old_role = member.role
-    if (
-        old_role == ProjectRole.OWNER
-        and role != ProjectRole.OWNER
-        and _owner_count(db, project) == 1
-    ):
+    if old_role == ProjectRole.OWNER and role != ProjectRole.OWNER and owners <= 1:
         msg = "A project needs at least one owner"
         raise ConflictError(msg)
 
@@ -168,11 +168,12 @@ def remove_member(db: Session, access: Access, *, user_id: UUID) -> None:
     """
     require(access, ProjectRole.OWNER)
     project = access.project
+    owners = _lock_owners(db, project)
     member = _get_member(db, project, user_id)
     if member is None:
         msg = "Not a member"
         raise NotFoundError(msg)
-    if member.role == ProjectRole.OWNER and _owner_count(db, project) == 1:
+    if member.role == ProjectRole.OWNER and owners <= 1:
         msg = "A project needs at least one owner"
         raise ConflictError(msg)
 
