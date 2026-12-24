@@ -164,7 +164,7 @@ above its body. There is no second card surface. A card never holds another card
   Bindings are rebindable per user (`localStorage`, keyed by user id). The set: ⌘K palette and search, Esc stop the agent,
   ⌘/ shortcut list, ⇧⌘O new chat, ⇧Esc or / focus the composer, ⌘\ new group, ⌥W close tab, ⌥⌘←/→ switch tabs
   (Ctrl+Alt off Mac), ⌘Z and ⇧⌘Z undo and redo outside text fields, ⌘J chat, ⌘I inspector. ⌘K, ⌘I and Esc also fire in
-  the composer. Esc leaves an open dialog, menu or listbox alone. Rebinding refuses the browser-reserved list.
+  the composer. Esc leaves an open dialog, menu or listbox alone. Rebinding refuses the browser-reserved list and Tab, alone or with Shift or Alt.
 - Shortcut list: ⌘/ opens a dialog (`features/shortcuts/ShortcutListDialog.tsx`, requested with `showDialog({ kind: "shortcuts" })`)
   that lists every shortcut by group with its live binding, "Not set" when unbound, in dense ~32px rows so all groups fit at 800px high.
 - Containers: white space groups, surfaces emphasize. A view is one `ShellCard` (a workspace holds one to three side by side); inside it a

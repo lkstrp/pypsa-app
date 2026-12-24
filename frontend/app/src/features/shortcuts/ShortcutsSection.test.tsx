@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { isMac } from "@/lib/keys"
+import { ShortcutHost, useShortcut } from "@/lib/shortcuts/dispatch"
 import { DEFS, UNBOUND, formatBinding, type ShortcutId } from "@/lib/shortcuts/registry"
 import { effectiveBindings, useShortcutStore } from "@/lib/shortcuts/store"
 import { AuthContext, type AuthState } from "@/lib/stores/auth"
@@ -135,6 +136,44 @@ describe("ShortcutsSection", () => {
     fireEvent.keyDown(window, { key: "q", code: "KeyQ" })
     expect(bound("composer.focusSlash")).toBe("Q")
   })
+
+  it.each([false, true])("refuses Tab and keeps it moving the focus (shift: %s)", async (shift) => {
+    const user = userEvent.setup()
+    const close = vi.fn()
+    function CloseTab() {
+      useShortcut("tab.close", close)
+      return null
+    }
+    render(
+      <AuthContext.Provider value={{ user: { id: ME } } as AuthState}>
+        <ShortcutHost />
+        <CloseTab />
+        <ShortcutsSection />
+      </AuthContext.Provider>,
+    )
+    bindingButton("tab.close").focus()
+    await user.keyboard("{Enter}")
+    expect(useShortcutStore.getState().recording).toBe(true)
+    await user.tab({ shift })
+    expect(bound("tab.close")).toBe("Alt+W")
+    expect(within(row("tab.close")).getByText("Reserved by the browser")).toBeInTheDocument()
+    expect(bindingButton("tab.close")).toHaveFocus()
+    await user.tab({ shift })
+    expect(close).not.toHaveBeenCalled()
+    expect(bindingButton(shift ? "group.new" : "tab.prev")).toHaveFocus()
+  })
+
+  it.each([false, true])(
+    "refuses Option+Tab, which moves the focus in Safari (shift: %s)",
+    async (shiftKey) => {
+      const user = userEvent.setup()
+      setup()
+      await user.click(bindingButton("tab.close"))
+      fireEvent.keyDown(window, { key: "Tab", code: "Tab", altKey: true, shiftKey })
+      expect(within(row("tab.close")).getByText("Reserved by the browser")).toBeInTheDocument()
+      expect(bound("tab.close")).toBe("Alt+W")
+    },
+  )
 
   it("offers Replace on a conflict, and Replace unbinds the other", async () => {
     const user = userEvent.setup()

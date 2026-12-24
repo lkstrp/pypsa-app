@@ -63,6 +63,10 @@ export function ShortcutsSection() {
       if (typesInField(e) && DEFS[recordingId].contexts.some((c) => c !== "outside")) {
         return setNotice({ id: recordingId, kind: "types" })
       }
+      // Tab moves the focus everywhere (Option+Tab in Safari), so no shortcut may take it.
+      if (/^(Alt\+)?(Shift\+)?Tab$/.test(binding)) {
+        return setNotice({ id: recordingId, kind: "reserved" })
+      }
       if (binding === live.current[recordingId]) return
       const other = conflictFor(live.current, recordingId, binding)
       if (other) return setNotice({ id: recordingId, kind: "conflict", binding, other })
