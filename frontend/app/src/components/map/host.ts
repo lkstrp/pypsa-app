@@ -55,6 +55,22 @@ export interface MapHost {
 }
 
 const FIT_PADDING_PX = 48
+/**
+ * Clears the toolbar, up to 90px above the bottom edge on a phone, plus the 36px maximum marker radius at the
+ * default glyph scale. A larger scale can draw markers that reach under the toolbar.
+ */
+const FIT_PADDING_BOTTOM_PX = 136
+
+/** The bottom is capped at a third of the height, since maplibre skips a fit whose padding fills the canvas. */
+function fitPadding(height: number) {
+  const bottom = Math.min(FIT_PADDING_BOTTOM_PX, Math.round(height / 3))
+  return {
+    top: FIT_PADDING_PX,
+    right: FIT_PADDING_PX,
+    bottom: Math.max(FIT_PADDING_PX, bottom),
+    left: FIT_PADDING_PX,
+  }
+}
 
 const round = (v: number, decimals: number): number => {
   const f = 10 ** decimals
@@ -254,7 +270,7 @@ export function useMapHost(args: {
         [west, south],
         [east, north],
       ],
-      { padding: FIT_PADDING_PX, duration: 0 },
+      { padding: fitPadding(containerRef.current?.clientHeight ?? 0), duration: 0 },
     )
   }, [fitBounds])
 

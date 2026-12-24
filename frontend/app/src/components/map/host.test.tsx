@@ -387,6 +387,27 @@ describe("useMapHost first fit", () => {
     return <div ref={host.containerRef} data-testid="c" />
   }
 
+  // The bottom clears the floating toolbar, capped at a third of the height so a short map still fits.
+  it.each([
+    { height: 900, bottom: 136 },
+    { height: 400, bottom: 133 },
+    { height: 120, bottom: 48 },
+  ])("pads the bottom of a $height px high map by $bottom px", ({ height, bottom }) => {
+    const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400)
+    const clientHeight = vi
+      .spyOn(HTMLElement.prototype, "clientHeight", "get")
+      .mockReturnValue(height)
+    try {
+      render(<FitProbe />)
+      expect(fake.fitOptions).toEqual([
+        { padding: { top: 48, right: 48, bottom, left: 48 }, duration: 0 },
+      ])
+    } finally {
+      width.mockRestore()
+      clientHeight.mockRestore()
+    }
+  })
+
   it("waits for a sized container, then fits once on resize", () => {
     let notify: () => void = () => {}
     vi.stubGlobal(
@@ -418,7 +439,10 @@ describe("useMapHost first fit", () => {
       // the transform is synced to the container before the fit computes
       expect(fake.calls.indexOf("resize")).toBeLessThan(fake.calls.indexOf("fit"))
       // padded so the extreme points clear the overlays, and instant so its moveend is the first view
-      expect(fake.fitOptions[0]).toEqual({ padding: 48, duration: 0 })
+      expect(fake.fitOptions[0]).toEqual({
+        padding: { top: 48, right: 48, bottom: 133, left: 48 },
+        duration: 0,
+      })
       act(() => notify())
       expect(fake.fits).toBe(1)
     } finally {
