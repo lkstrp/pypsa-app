@@ -20,6 +20,7 @@ import {
   type SurfaceRef,
   type Tab,
 } from "./model"
+import { dropRetired, isRetired } from "./retired"
 
 /** What one project keeps in the browser: the layout with its tab flags, and the per-surface view state. */
 export interface StoredProject {
@@ -107,8 +108,6 @@ export interface FrameState {
   mobileView: "editor" | "chat"
   /** The most groups the stage holds at this viewport width. Not persisted. */
   maxGroups: 2 | 3
-  /** The stage's width in px, null until measured. Not persisted. */
-  stageWidth: number | null
 }
 
 export const DEFAULT_FRAME: FrameState = {
@@ -116,7 +115,6 @@ export const DEFAULT_FRAME: FrameState = {
   chatHidden: false,
   mobileView: "editor",
   maxGroups: 3,
-  stageWidth: null,
 }
 
 /** The persisted half of a frame. Fields failing their type check fall back to the default. */
@@ -136,13 +134,13 @@ function parseRecent(raw: unknown): SurfaceRef[] {
       out.push({ kind: r.kind, id: r.id })
     }
   }
-  return out.slice(0, RECENT_CAP)
+  return out.filter((r) => !isRetired(r)).slice(0, RECENT_CAP)
 }
 
 export function parseStoredProject(raw: unknown, projectId: string): StoredProject {
   const p = isRecord(raw) ? raw : {}
   return {
-    layout: parseStoredLayout(p.layout),
+    layout: dropRetired(parseStoredLayout(p.layout)).layout,
     viewState: parseViewState(p.viewState, projectId),
     recent: parseRecent(p.recent),
   }

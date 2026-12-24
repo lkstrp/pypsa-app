@@ -176,12 +176,12 @@ describe("pills", () => {
   })
 })
 
-describe("the Project tab", () => {
+describe("a Home tab", () => {
   it("is offered Pin in its pill menu like any tab", async () => {
-    stage([group("g1", [tab({ kind: "library", id: "" })])])
+    stage([group("g1", [tab({ kind: "home", id: "" })])])
     renderStage()
     const user = userEvent.setup()
-    fireEvent.contextMenu(await screen.findByRole("tab", { name: /Project/ }))
+    fireEvent.contextMenu(await screen.findByRole("tab", { name: /Home/ }))
     await user.click(await screen.findByRole("menuitem", { name: "Pin" }))
     expect(present().groups[0].tabs[0].pinned).toBe(true)
   })
@@ -459,26 +459,6 @@ describe("resize", () => {
     await screen.findAllByRole("tab")
     expect([...cards()].map((e) => e.getAttribute("data-group-id"))).toEqual(["g1", "g2"])
     expect(screen.getAllByRole("separator")).toHaveLength(1)
-  })
-
-  it("feeds the row width to the store", async () => {
-    const observed: ((e: unknown[]) => void)[] = []
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(cb: (e: unknown[]) => void) {
-          observed.push(cb)
-        }
-        observe() {}
-        disconnect() {}
-      },
-    )
-    stage([group("g1", [tab(report("r1"))])])
-    renderStage()
-    await screen.findAllByRole("tab")
-    act(() => observed.forEach((cb) => cb([{ contentRect: { width: 1234.4 } }])))
-    expect(useLayoutStore.getState().frame.stageWidth).toBe(1234)
-    vi.unstubAllGlobals()
   })
 })
 

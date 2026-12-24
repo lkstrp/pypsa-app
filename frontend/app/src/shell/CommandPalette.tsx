@@ -14,7 +14,7 @@ import {
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { Kbd } from "@/components/ui/kbd"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
-import { LIBRARY_KINDS } from "@/features/library"
+import { LIBRARY_KINDS, useProjectListing } from "@/features/library"
 import { useActiveSessions } from "@/features/assistant"
 import { useAuth } from "@/lib/stores/auth"
 import { useShellStore } from "./store"
@@ -65,9 +65,8 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
   const activeProjectRole = projects?.data?.find((p) => p.id === activeProjectId)?.effective_role
   // Same params as the library, so this shares its cache entry rather than adding one.
   const { data: contents } = useProjectContents(activeProjectId || undefined)
-  // A fixed loop over a static table, so the hooks run in the same order every render.
-  // The kinds share the library's queries, and a kind that is off lists nothing.
-  const lists = LIBRARY_KINDS.map((kind) => kind.explorer!.useList(activeProjectId || undefined))
+  // The library's own listing, in `LIBRARY_KINDS` order; a kind that is off lists nothing.
+  const lists = useProjectListing(activeProjectId || undefined)
   // Editor predicates read live layout-store state, so it is a memo input.
   const layoutState = useLayoutStore()
   const groupId = useShellStore((s) => s.paletteTarget) ?? undefined

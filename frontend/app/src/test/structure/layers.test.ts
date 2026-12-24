@@ -109,6 +109,8 @@ interface DebtLine {
 const DEBT: DebtLine[] = [
   // The group's plus asks the shell's command palette to open scoped to that group.
   { from: "workspace/stage/Group", to: "shell/store", unit: "group-scoped palette" },
+  // Mod+\ on a lone tab opens the shell's Explorer view.
+  { from: "workspace/actions", to: "shell/store", unit: "Explorer on Mod+\\" },
 ]
 
 const STORES_ALLOWED = ["auth", "auth-provider", "dialogs"]
@@ -139,6 +141,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/reports/kind.ts",
   "features/runs/RunStatusGlyph.tsx",
   "features/runs/RunChip.tsx",
+  "features/runs/RunJobsLine.tsx", // decoration on a row: no line until its jobs are read
   "workspace/references/kinds.tsx",
   // Overlays and partial-failure surfaces that render their own inline state beside the working part.
   "features/networks/map/NetworkPreview.tsx",

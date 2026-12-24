@@ -37,8 +37,8 @@ the same shell with no project: a blank assistant column whose first send create
 
 `src/workspace/` is the engine of that surface; `src/shell/` is the chrome (`RootLayout`,
 `AppShell`, rail, top bar, command palette, On stage, dialog host, shell store). Each
-library kind declares an `explorer` entry on its `kind.ts`; the library (`features/library`) and the palette's entity
-commands iterate the kinds.
+library kind declares an `explorer` entry on its `kind.ts`. The Explorer view (`features/library`) and the palette's
+entity commands iterate those kinds and read one shared listing (`features/library/use-project-listing.ts`).
 
 **Tabs** are the artifacts worth editing side by side, and there are three kinds: `network`,
 `report` and `run`. Each kind is one `features/<kind>/kind.ts`, registered in the one table

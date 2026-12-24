@@ -22,7 +22,7 @@ import {
 } from "@/test/query-harness"
 import { ScriptedEventSource, settledFrame } from "@/test/scripted-event-source"
 import { RECONNECT_BASE_MS } from "../stream"
-import { FLUSH_MS, useSessionView } from "./agent"
+import { FLUSH_MS, useAgentSessions, useSessionView } from "./agent"
 import { adminKeys } from "./admin"
 import { agentKeys } from "./agent"
 import { projectKeys } from "./projects"
@@ -33,6 +33,7 @@ import { takeAgentEdit } from "@/lib/report-edits"
 const SESSION = "s1"
 const PROJECT = "p1"
 const VIEW_PATH = `/api/v1/agent/sessions/${SESSION}`
+const SESSIONS_PATH = "/api/v1/agent/sessions/"
 const STREAM_PATH = `/api/v1/agent/sessions/${SESSION}/stream`
 
 const row = (id: string, extra: Partial<AgentMessageResponse> = {}): AgentMessageResponse => ({
@@ -186,6 +187,37 @@ afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   client.clear()
+})
+
+const listed = (running: boolean, id = SESSION): AgentSessionSummary => ({
+  id,
+  name: "Session",
+  node_models: {},
+  project_id: PROJECT,
+  updated_at: "2026-01-01T00:00:00Z",
+  running,
+})
+
+describe("useAgentSessions polling", () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("refetches every 5 s while a listed session is running and stops after", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const gets = () => apiRequests(http).filter((r) => r.path === SESSIONS_PATH).length
+    http.route(SESSIONS_PATH, [listed(false, "idle"), listed(true)])
+    const { result } = renderAppHook(() => useAgentSessions(), { client, stub: http })
+    await waitFor(() => expect(result.current.data?.[1].running).toBe(true))
+
+    http.route(SESSIONS_PATH, [listed(false, "idle"), listed(false)])
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    await waitFor(() => expect(result.current.data?.[1].running).toBe(false))
+    expect(gets()).toBe(2)
+
+    await act(() => vi.advanceTimersByTimeAsync(15000))
+    expect(gets()).toBe(2)
+  })
 })
 
 describe("useSessionView", () => {
@@ -594,6 +626,7 @@ describe("useSessionView", () => {
       name: "Session",
       project_id: PROJECT,
       updated_at: "2026-01-01T00:00:00Z",
+      running: false,
     }
     seed(agentKeys.sessionList(undefined), [summary])
     const { result } = await mounted()
@@ -608,6 +641,43 @@ describe("useSessionView", () => {
     expect(
       client.getQueryData<AgentSessionSummary[]>(agentKeys.sessionList(undefined))?.[0].name,
     ).toBe("Renamed")
+  })
+
+  it("marks the listed session running from a snapshot with a streaming reply", async () => {
+    seed(agentKeys.sessionList(undefined), [listed(false), listed(false, "other")])
+    await mounted()
+
+    expect(
+      client
+        .getQueryData<AgentSessionSummary[]>(agentKeys.sessionList(undefined))
+        ?.map((s) => s.running),
+    ).toEqual([true, false])
+    expect(apiRequests(http).filter((r) => r.path === SESSIONS_PATH)).toEqual([])
+  })
+
+  it("flips the listed session's running flag from its message frames, without a refetch", async () => {
+    seed(agentKeys.sessionList(undefined), [listed(false), listed(false, "other")])
+    await mounted()
+    const flags = () =>
+      client
+        .getQueryData<AgentSessionSummary[]>(agentKeys.sessionList(undefined))
+        ?.map((s) => s.running)
+
+    act(() =>
+      source().emit({ event: "message", message: row("m2", { status: "queued" }) } as WireFrame),
+    )
+    await waitFor(() => expect(flags()).toEqual([true, false]))
+    // `m2` is still open when `m1` settles.
+    act(() => source().emit(settledFrame("m1", "complete")))
+    act(() => source().emit(delta("a", "m2")))
+    await waitFor(() =>
+      expect(textOf(client.getQueryData(agentKeys.session(SESSION)), "m2")).toBe("a"),
+    )
+    expect(flags()).toEqual([true, false])
+
+    act(() => source().emit(settledFrame("m2", "cancelled")))
+    await waitFor(() => expect(flags()).toEqual([false, false]))
+    expect(apiRequests(http).filter((r) => r.path === SESSIONS_PATH)).toEqual([])
   })
 
   it("patches the project row and list on a project frame and nothing else", async () => {

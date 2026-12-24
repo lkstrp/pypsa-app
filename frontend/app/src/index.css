@@ -324,7 +324,10 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
   background-color: var(--scrim);
   backdrop-filter: none;
 }
-:is([data-slot="sheet-content"][data-side="right"], [data-slot="layer-sheet"]) {
+:is(
+  [data-slot="sheet-content"]:is([data-side="right"], [data-side="left"]),
+  [data-slot="layer-sheet"]
+) {
   border-radius: var(--radius-surface);
   box-shadow: var(--pop-shadow);
 }
@@ -495,14 +498,25 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
 }
 
 /* Sheets float inset from the edge, the same surface as a dialog. */
-[data-slot="sheet-content"][data-side="right"] {
+[data-slot="sheet-content"]:is([data-side="right"], [data-side="left"]) {
   top: 0.5rem;
-  right: 0.5rem;
   bottom: 0.5rem;
   height: auto;
   width: calc(100% - 1rem);
   max-width: 26rem;
   border: 0;
+}
+[data-slot="sheet-content"][data-side="right"] {
+  right: 0.5rem;
+}
+/* The rail view's sheet. Focus falls to the popup, a container and no control, when a
+   loading view swaps out its stand-in's Close; an outline there reads as a stray line. */
+[data-slot="sheet-content"][data-side="left"] {
+  left: 0.5rem;
+  outline-style: none;
+}
+[data-slot="sheet-content"][data-side="left"] [data-slot="shell-card-header"] {
+  border-bottom: 1px solid var(--border);
 }
 [data-slot="sheet-header"] {
   padding: 1.5rem 3.5rem 1rem 1.5rem;

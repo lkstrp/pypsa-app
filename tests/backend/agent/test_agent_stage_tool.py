@@ -111,7 +111,7 @@ async def test_main_skips_a_pinned_group(
 ) -> None:
     user, proj = owned_project
     pinned = StagePane(
-        type="pane", tabs=[StageTab(kind="library", id="", pinned=True)], active=0
+        type="pane", tabs=[StageTab(kind="home", id="", pinned=True)], active=0
     )
     stage = _row((pinned, 70), (_pane(("run", RUN_A)), 30))
 
@@ -120,7 +120,7 @@ async def test_main_skips_a_pinned_group(
     )
 
     (part,) = _parts("show_on_stage", result)
-    assert [t.kind for t in _groups(part)[0].tabs] == ["library"]
+    assert [t.kind for t in _groups(part)[0].tabs] == ["home"]
     assert [t.kind for t in _groups(part)[1].tabs] == ["run", "map"]
 
 
@@ -246,14 +246,14 @@ async def test_a_kind_without_an_id_is_addressed_by_its_kind(
     engine_db: Session, owned_project: tuple[User, Project]
 ) -> None:
     user, proj = owned_project
-    stage = _row((_pane(("library", "")), 50), (_pane(("home", "")), 50))
+    stage = _row((_pane(("home", "")), 50), (_pane(("map", "m")), 50))
 
     result = await show_on_stage(
-        _ctx(engine_db, user, proj, stage=stage), surface="library:"
+        _ctx(engine_db, user, proj, stage=stage), surface="home:"
     )
 
     assert result["lines"] == [
-        "Requested library as the front tab of group 1, applies as the call ends."
+        "Requested home as the front tab of group 1, applies as the call ends."
     ]
 
 

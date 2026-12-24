@@ -1,5 +1,6 @@
 import { matchPath } from "react-router"
 import { allFields, fieldOf, kindOf, type FieldName, type TabDescriptor } from "./kinds"
+import { RETIRED_KINDS } from "./layout/retired"
 import { renderers } from "./registry"
 import type { TabKind } from "./types"
 
@@ -63,15 +64,19 @@ export function resolveTab(pathname: string, search = ""): ResolvedTab | null {
 export type LocationResolution =
   | { status: "root" }
   | { status: "tab"; tab: ResolvedTab }
+  | { status: "retired" }
   | { status: "unknown" }
 
-/** Classify a location inside a project: its root, a tab, or a route no tab speaks for. */
+/** Classify a location inside a project as its root, a tab, a retired panel or unknown. */
 export function resolveLocation(
   pathname: string,
   search: string,
   projectId: string,
 ): LocationResolution {
   if (matchPath({ path: `/projects/${projectId}`, end: true }, pathname)) return { status: "root" }
+  if (RETIRED_KINDS.some((k) => matchPath(`/projects/${projectId}/${k}`, pathname))) {
+    return { status: "retired" }
+  }
   const tab = resolveTab(pathname, search)
   return tab ? { status: "tab", tab } : { status: "unknown" }
 }

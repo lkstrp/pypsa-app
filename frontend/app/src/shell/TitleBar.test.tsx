@@ -13,7 +13,7 @@ vi.mock("@/lib/hooks/use-mobile", () => ({ useIsMobile: () => true }))
 
 const P = PROJECT.id
 const home = { kind: "home", projectId: P } as const
-const library = { kind: "library", projectId: P } as const
+const map = { kind: "map", mapId: "m1", projectId: P } as const
 
 const tabs = () =>
   listTabs(useLayoutStore.getState().projects[P].history.present).map((t) => refKey(t.ref))
@@ -60,12 +60,12 @@ describe("TitleBar on a project page", () => {
   it("keeps undo and redo", async () => {
     const store = useLayoutStore.getState()
     store.open(home)
-    store.open(library)
+    store.open(map)
     renderBar(`/projects/${P}`)
 
     await userEvent.click(await screen.findByRole("button", { name: "Undo" }))
     await userEvent.click(screen.getByRole("button", { name: "Redo" }))
-    expect(tabs()).toContain(refKey(refOf(library)))
+    expect(tabs()).toContain(refKey(refOf(map)))
   })
 })
 

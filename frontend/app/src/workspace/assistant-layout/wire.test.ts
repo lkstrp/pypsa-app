@@ -46,7 +46,7 @@ const threeGroups = (): Layout => ({
       id: "g3",
       size: 20,
       active: 1,
-      tabs: [tab("library", ""), tab("report", REPORT, { pinned: true, byAssistant: true })],
+      tabs: [tab("inputs", "base"), tab("report", REPORT, { pinned: true, byAssistant: true })],
     },
   ],
 })
@@ -63,6 +63,8 @@ const wireTab = (kind: string, id: string, pinned = false, by_assistant = false)
   by_assistant,
 })
 
+const wireInputs = { ...wireTab("inputs", "base"), section: "inputs" }
+
 describe("viewContext", () => {
   it("sends one pane per group as an h split, with sizes, active index and flags", () => {
     seedLayout(threeGroups(), "g3")
@@ -76,7 +78,7 @@ describe("viewContext", () => {
           { size: 30, node: wirePane(0, [wireTab("home", "")]) },
           {
             size: 20,
-            node: wirePane(1, [wireTab("library", ""), wireTab("report", REPORT, true, true)]),
+            node: wirePane(1, [wireInputs, wireTab("report", REPORT, true, true)]),
           },
         ],
       },

@@ -17,6 +17,7 @@ import {
   EMPTY_CONTENTS,
   LIST_META,
   ME,
+  NETWORK_ENTRY,
   PROJECT,
   RUN,
   renderApp,
@@ -274,6 +275,7 @@ describe("Chat sessions in the palette", () => {
           node_models: {},
           project_id: "p1",
           updated_at: "2026-01-01T00:00:00Z",
+          running: false,
         },
       ],
     })
@@ -306,6 +308,7 @@ const setupScoped = (extra?: ReactNode) => {
   http.route("/api/v1/projects/", projectList("A", "editor"))
   const maps = [mapDoc({ id: "ma", name: "Alpha map", project_id: "A" })]
   http.route("/api/v1/projects/A/documents", () => maps)
+  http.route("/api/v1/projects/A/documents/ma", maps[0])
   http.route("/api/v1/projects/A/contents", {
     ...EMPTY_CONTENTS,
     reports: [
@@ -325,6 +328,7 @@ const setupScoped = (extra?: ReactNode) => {
         node_models: {},
         project_id: "A",
         updated_at: "2026-01-01T00:00:00Z",
+        running: false,
       },
     ],
   })
@@ -391,6 +395,21 @@ describe("Project-scoped palette", () => {
     expect(await screen.findByRole("option", { name: "Alpha summary" })).toBeInTheDocument()
     expect(await screen.findByRole("option", { name: "Alpha chat" })).toBeInTheDocument()
     expect(await screen.findByRole("option", { name: "alpha-1.yaml" })).toBeInTheDocument()
+  })
+
+  it("skips a row of the listing that cannot open", async () => {
+    const http = setupScoped()
+    http.route("/api/v1/projects/A/networks", {
+      data: [
+        { ...NETWORK_ENTRY, path: "networks/na.record", name: "Alpha grid" },
+        { ...NETWORK_ENTRY, path: "networks/nc.nc", name: "Alpha pending", state: "converting" },
+      ],
+    })
+    useLayoutStore.setState({ activeProjectId: "A" })
+
+    await search("Alpha")
+    expect(await screen.findByRole("option", { name: "Alpha grid" })).toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: "Alpha pending" })).not.toBeInTheDocument()
   })
 
   it("reaches every run of the project, past the old 50-run cap", async () => {
@@ -503,14 +522,14 @@ describe("Project-scoped palette", () => {
 
 describe("Command bar", () => {
   const home = { kind: "home", projectId: "A" } as const
-  const activity = { kind: "activity", projectId: "A" } as const
+  const map = { kind: "map", mapId: "ma", projectId: "A" } as const
   const groups = () => useLayoutStore.getState().projects.A.history.present.groups
   const keysIn = (i: number) => groups()[i].tabs.map((t) => `${t.ref.kind}:${t.ref.id}`)
-  /** Home in group 1, Activity in group 2, group 2 the default target. */
+  /** Home in group 1, a map in group 2, group 2 the default target. */
   const seedTwoGroups = () => {
-    seedTabs([home, activity])
+    seedTabs([home, map])
     const store = useLayoutStore.getState()
-    store.newGroup({ kind: "activity", id: "" }, "right", null)
+    store.newGroup(refOf(map), "right", null)
   }
   const openBar = async () => {
     const user = userEvent.setup()
@@ -527,7 +546,7 @@ describe("Command bar", () => {
 
   it("lists the open surfaces first on an empty query", async () => {
     setupScoped()
-    seedTabs([home, activity])
+    seedTabs([home, map])
     await openBar()
     await screen.findByRole("option", { name: "Settings" })
     const groups = document.querySelectorAll<HTMLElement>("[data-slot=command-group]")
@@ -618,7 +637,7 @@ describe("Command bar", () => {
     expect(keysIn(0)).toContain("report:ra")
   })
 
-  it("opens Project and Runs as surfaces and Home as a tab", async () => {
+  it("opens the Explorer view beside the stage and Home as a tab", async () => {
     setupScoped().route(
       "/api/v1/projects/A/documents/ra",
       reportDoc({
@@ -629,18 +648,15 @@ describe("Command bar", () => {
       }),
     )
     seedTabs([{ kind: "report", reportId: "ra", projectId: "A" }])
-    for (const [name, key] of [
-      ["Open Project", "library:"],
-      ["Open Runs", "activity:"],
-      ["Home", "home:"],
-    ]) {
+    for (const name of ["Open Explorer", "Home"]) {
       const user = await openBar()
       await user.type(screen.getByPlaceholderText(/search commands/i), name)
       await user.click(await screen.findByRole("option", { name }))
-      await waitFor(() => expect(stageKeys()).toContain(key))
     }
+    await waitFor(() => expect(stageKeys()).toContain("home:"))
+    expect(useShellStore.getState().views.A).toBe("explorer")
     expect(groups()).toHaveLength(1)
-    expect(keysIn(0)).toEqual(["report:ra", "library:", "activity:", "home:"])
+    expect(keysIn(0)).toEqual(["report:ra", "home:"])
   })
 })
 

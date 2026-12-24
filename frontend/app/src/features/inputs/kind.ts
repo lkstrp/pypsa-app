@@ -58,7 +58,7 @@ export const INPUTS_KIND = {
   explorer: {
     label: "Inputs",
     order: 1.5,
-    empty: "A run's input figures show here once its networks are in the project.",
+    empty: "Inputs show once a run has networks.",
     useList: (projectId) => {
       const { data } = useProjectNetworks(projectId)
       const key = (data?.data ?? []).flatMap((n) => n.run_folder ?? []).join("\n")

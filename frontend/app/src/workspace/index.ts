@@ -66,6 +66,7 @@ export {
   useOpenDescriptors,
   useProjectId,
   useScratch,
+  useShownKeys,
   useSetFields,
   useTabBridge,
   useTabEntry,

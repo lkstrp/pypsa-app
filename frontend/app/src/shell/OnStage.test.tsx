@@ -5,23 +5,29 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { focusedRef, refOf, useLayoutStore } from "@/workspace"
 import { refKey } from "@/workspace/layout/model"
 import { seedTabs, stageKeys } from "@/workspace/layout/test-support"
-import { renderApp, stubFetch } from "@/test/query-harness"
+import { mapDoc } from "@/test/fixtures/documents"
+import { NETWORK_ENTRY, renderApp, stubFetch } from "@/test/query-harness"
 import { groupTitles } from "./group-title"
 import { OnStage } from "./OnStage"
 
 const P = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 const home = { kind: "home", projectId: P } as const
-const library = { kind: "library", projectId: P } as const
-const activity = { kind: "activity", projectId: P } as const
+const map = { kind: "map", mapId: "m1", projectId: P } as const
+const network = { kind: "network", path: "n1", projectId: P } as const
 
-/** Home and Project in group 1, Runs in group 2. */
+/** Home and a map in group 1, a network in group 2. */
 function seedTwoGroups() {
-  seedTabs([home, library, activity])
-  useLayoutStore.getState().newGroup(refOf(activity), "right", null)
+  seedTabs([home, map, network])
+  useLayoutStore.getState().newGroup(refOf(network), "right", null)
 }
 
 const openPopover = async () => {
-  renderApp(<OnStage />, { stub: stubFetch() })
+  const stub = stubFetch()
+  stub.route(`/api/v1/projects/${P}/documents/m1`, mapDoc({ id: "m1", name: "Europe" }))
+  stub.route(`/api/v1/projects/${P}/networks`, {
+    data: [{ ...NETWORK_ENTRY, path: "n1", name: "Grid" }],
+  })
+  renderApp(<OnStage />, { stub })
   await userEvent.click(screen.getByRole("button", { name: "On stage" }))
   return screen.findByRole("dialog")
 }
@@ -34,9 +40,9 @@ describe("OnStage", () => {
 
     const group1 = within(popover).getByRole("group", { name: "Group 1" })
     expect(within(group1).getByRole("button", { name: "Home" })).toBeInTheDocument()
-    expect(within(group1).getByRole("button", { name: "Project" })).toBeInTheDocument()
+    expect(within(group1).getByRole("button", { name: "Europe" })).toBeInTheDocument()
     const group2 = within(popover).getByRole("group", { name: "Group 2" })
-    expect(within(group2).getByRole("button", { name: "Runs" })).toBeInTheDocument()
+    expect(within(group2).getByRole("button", { name: "Grid" })).toBeInTheDocument()
   })
 
   it("counts groups and surfaces and names each group by its position", async () => {
@@ -52,24 +58,24 @@ describe("OnStage", () => {
 
   it("activates a clicked surface and makes its group the target", async () => {
     const popover = await openPopover()
-    await userEvent.click(within(popover).getByRole("button", { name: "Runs" }))
-    expect(focusedRef(useLayoutStore.getState())).toEqual(refOf(activity))
+    await userEvent.click(within(popover).getByRole("button", { name: "Grid" }))
+    expect(focusedRef(useLayoutStore.getState())).toEqual(refOf(network))
 
-    await userEvent.click(within(popover).getByRole("button", { name: "Project" }))
-    expect(focusedRef(useLayoutStore.getState())).toEqual(refOf(library))
+    await userEvent.click(within(popover).getByRole("button", { name: "Europe" }))
+    expect(focusedRef(useLayoutStore.getState())).toEqual(refOf(map))
   })
 
   it("brings the stage back over the mobile chat when a surface is picked", async () => {
     useLayoutStore.setState((s) => ({ frame: { ...s.frame, mobileView: "chat" } }))
     const popover = await openPopover()
-    await userEvent.click(within(popover).getByRole("button", { name: "Runs" }))
+    await userEvent.click(within(popover).getByRole("button", { name: "Grid" }))
     expect(useLayoutStore.getState().frame.mobileView).toBe("editor")
   })
 
   it("closes a surface from its row", async () => {
     const popover = await openPopover()
-    await userEvent.click(within(popover).getByRole("button", { name: "Close Project" }))
-    expect(stageKeys(P)).not.toContain(refKey(refOf(library)))
+    await userEvent.click(within(popover).getByRole("button", { name: "Close Europe" }))
+    expect(stageKeys(P)).not.toContain(refKey(refOf(map)))
     expect(stageKeys(P)).toHaveLength(2)
   })
 })

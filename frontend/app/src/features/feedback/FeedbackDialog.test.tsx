@@ -132,6 +132,7 @@ function withSession() {
       node_models: {},
       project_id: "p1",
       updated_at: "2025-01-01T00:00:00Z",
+      running: false,
     },
   ])
   http.route(`/api/v1/agent/sessions/${SESSION}`, VIEW)

@@ -50,9 +50,6 @@ class TurnView:
 
 _WORDS = {2: ["left", "right"], 3: ["left", "middle", "right"]}
 
-# Tabs the browser relabels, by kind.
-_LABELS = {"library": "Project overview", "activity": "Runs"}
-
 
 def _key(surface: StageSurface) -> tuple[str, str]:
     return surface.kind, surface.id
@@ -136,8 +133,6 @@ def _name(tab: StageTab, reports: dict[str, Document]) -> tuple[str, str] | None
             if n
         )
         return f"Compare \N{MIDDLE DOT} {label}", address
-    if tab.kind in _LABELS:
-        return _LABELS[tab.kind], tab.id
     if tab.kind != "report":
         return tab.id.rsplit("/", 1)[-1] or tab.id or tab.kind, tab.id
     report = reports.get(tab.id)
@@ -257,8 +252,6 @@ STAGE_SURFACE_KINDS = frozenset(
         "inputs",
         "map",
         "home",
-        "library",
-        "activity",
         "compare",
     }
 )
@@ -290,7 +283,7 @@ def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurfac
 
     A report may be named by slug or UUID, comes back as its UUID, and must be the
     project's; a run must exist in the project. Any other kind in
-    ``STAGE_SURFACE_KINDS`` passes through, one without an id such as ``library:``
+    ``STAGE_SURFACE_KINDS`` passes through, one without an id such as ``home:``
     too; unknown kinds are refused.
     """
     kind, sep, ident = text.partition(":")

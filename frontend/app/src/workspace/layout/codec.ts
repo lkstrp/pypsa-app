@@ -1,6 +1,7 @@
 import { rendererOf, renderers } from "../registry"
 import { fromTree, type TreeNode, type TreePane } from "./legacy"
 import { MAX_GROUPS, normalize, type Layout, type SurfaceRef, type Tab } from "./model"
+import { dropRetired, isRetired } from "./retired"
 
 /** Token table the parse and print core runs against. */
 export interface TokenTable {
@@ -12,7 +13,9 @@ export interface TokenTable {
   resolves(kind: string, id: string): boolean
 }
 
-export type DecodeResult = { layout: Layout; unresolved: SurfaceRef[] } | { error: string }
+export type DecodeResult =
+  | { layout: Layout; unresolved: SurfaceRef[]; retired: boolean }
+  | { error: string }
 
 const RESERVED = /[%~,()*:]/g
 
@@ -228,7 +231,10 @@ export function parseLayout(hash: string, table: TokenTable): DecodeResult {
   const migrate = Object.hasOwn(MIGRATORS, m[1]) ? MIGRATORS[m[1]] : undefined
   if (!migrate) return { error: `Unknown version "${m[1]}"` }
   try {
-    return migrate(m[2], table)
+    const parsed = migrate(m[2], table)
+    const { layout, dropped } = dropRetired(parsed.layout)
+    const unresolved = parsed.unresolved.filter((ref) => !isRetired(ref))
+    return { layout, unresolved, retired: dropped }
   } catch (e) {
     if (e instanceof ParseError) return { error: e.message }
     throw e

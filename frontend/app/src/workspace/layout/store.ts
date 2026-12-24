@@ -69,8 +69,8 @@ interface LayoutStore {
   move: (ref: M.SurfaceRef, groupId: string, index: number) => void
   /**
    * Put a surface (moved when on the stage, else opened) in a new group beside group `of`, or
-   * at the row's edge when `of` is null. Refused at `frame.maxGroups`. `desc` names the kind
-   * that sizes the group when the ref is not on the stage yet.
+   * at the row's edge when `of` is null. Refused at `frame.maxGroups`, and when `desc` belongs
+   * to another project.
    */
   newGroup: (ref: M.SurfaceRef, side: M.Side, of: string | null, desc?: TabDescriptor) => void
   /** One whole percent per group, left to right. */
@@ -113,7 +113,6 @@ interface LayoutStore {
   focusGroup: (groupId: string) => void
   /** Lower the cap and the layout folds to it, as a replace; raising it keeps the layout. */
   setMaxGroups: (n: 2 | 3) => void
-  setStageWidth: (px: number) => void
 
   /** Patch a surface's view fields; null, empty and default values clear the field. */
   setFields: (ref: M.SurfaceRef, patch: FieldPatch) => void
@@ -125,7 +124,7 @@ interface LayoutStore {
   markDirty: (projectId: string, ref: M.SurfaceRef) => void
   clearDirty: (projectId: string, ref: M.SurfaceRef) => void
 
-  /** Panel sizes, chatHidden, the mobile view, the group cap and the stage width. Only sizes and chatHidden persist. */
+  /** Panel sizes, chatHidden, the mobile view and the group cap. Only sizes and chatHidden persist. */
   frame: FrameState
   /** Flip the mobile view between stage and assistant. The desktop column is always there. */
   toggleChat: () => void
@@ -243,14 +242,6 @@ function foldSlice(slice: ProjectSlice, projectId: string, max: number): Project
   return settle({ ...slice, history: H.replace(slice.history, folded) }, projectId, {
     prev: present,
   })
-}
-
-/** The group's share of the stage, in whole percent, from the kind's preferred width. */
-function groupSizeOf(kind: string, frame: FrameState): number | undefined {
-  const width = rendererOf(kind)?.groupWidth
-  const stage = frame.stageWidth
-  if (!width || !stage) return undefined
-  return Math.round(Math.min(Math.max((width / stage) * 100, 15), 50))
 }
 
 /**
@@ -510,8 +501,7 @@ export const useLayoutStore = create<LayoutStore>()(
         const state = useLayoutStore.getState()
         const id = state.activeProjectId
         if (!id || (desc && desc.projectId !== id)) return
-        const size = groupSizeOf((desc ?? ref).kind, state.frame)
-        run((l) => M.newGroup(l, ref, { side, of, max: state.frame.maxGroups, size }), {
+        run((l) => M.newGroup(l, ref, { side, of, max: state.frame.maxGroups }), {
           target: groupOf(ref),
         })
         const now = useLayoutStore.getState()
@@ -586,8 +576,6 @@ export const useLayoutStore = create<LayoutStore>()(
         set((s) => (s.frame.maxGroups === n ? s : { frame: { ...s.frame, maxGroups: n } }))
         onActive((slice, id) => foldSlice(slice, id, n))
       },
-      setStageWidth: (px) =>
-        set((s) => (s.frame.stageWidth === px ? s : { frame: { ...s.frame, stageWidth: px } })),
 
       setFields: (ref, patch) =>
         onActive((slice, projectId) => {
