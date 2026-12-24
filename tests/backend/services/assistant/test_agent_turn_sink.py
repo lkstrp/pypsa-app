@@ -355,10 +355,10 @@ async def test_a_second_document_ref_with_the_same_id_replaces_in_place(
     assert indexes == [0, 0]
 
 
-def _layout(*lines: str) -> LayoutPart:
-    tab = StageSurface(kind="map", id="europe")
-    pane = LayoutPane(type="pane", tabs=[tab], active=0)
-    return LayoutPart(type="layout", layout=pane, adds=[], lines=list(lines))
+def _layout(*maps: str) -> LayoutPart:
+    tabs = [StageSurface(kind="map", id=m) for m in maps]
+    pane = LayoutPane(type="pane", tabs=tabs, active=0)
+    return LayoutPart(type="layout", layout=pane, adds=[])
 
 
 async def test_a_second_layout_part_replaces_the_first_in_place(
@@ -1087,7 +1087,7 @@ async def test_the_settled_card_merges_the_files_and_is_not_live(
     assert card.from_tree
     assert card.to_tree
     assert card.from_tree != card.to_tree
-    assert [(o.slot, o.count) for o in card.opened] == [("side", 1)]
+    assert [t.action for t in card.tabs] == ["opened"]
     assert [r.run_id for r in card.runs] == [run.id]
 
 
@@ -1118,12 +1118,7 @@ async def test_a_workdir_only_turn_gives_a_files_only_card(
     (card,) = [p for p in _stored(turn.row(engine_db)) if isinstance(p, ChangeCardPart)]
     assert [(f.path, f.status) for f in card.files] == [("a.py", "modified")]
     assert card.live is False
-    assert (card.runs, card.documents, card.opened, card.study_steps) == (
-        [],
-        [],
-        [],
-        [],
-    )
+    assert (card.runs, card.documents, card.tabs, card.study_steps) == ([], [], [], [])
 
 
 async def test_a_live_card_is_read_off_the_event_loop(

@@ -17,7 +17,7 @@ export {
   type TabDescriptor,
   type TabKindId,
 } from "./kinds"
-export { renderers } from "./registry"
+export { rendererOf, renderers } from "./registry"
 
 export type {
   ExplorerCtx,
@@ -36,10 +36,16 @@ export { addressTab, reveal } from "./reveal"
 export { finishRename, useRenameStore, type Renaming } from "./rename"
 export { observe, show, unseenLabels, useUnseen, useUnseenMap } from "./attention"
 export { openReportIds, viewContext } from "./view-context"
-export { layoutCallbacks, turnLedger, watchSession } from "./assistant-layout/controller"
-export { revertTurn } from "./layout/assistant"
+export {
+  layoutCallbacks,
+  noteKeptTabs,
+  turnLedger,
+  useKeptTabs,
+  watchSession,
+} from "./assistant-layout/controller"
+export { keptTabs, revertTurn } from "./layout/assistant"
 export type { TurnRef } from "./layout/history"
-export { focusedReportId } from "./assistant-layout/wire"
+export { descriptorOf, focusedReportId } from "./assistant-layout/wire"
 export {
   canNewGroup,
   closeFocusedTab,

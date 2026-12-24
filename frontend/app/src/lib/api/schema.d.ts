@@ -2497,7 +2497,7 @@ export interface components {
          */
         AgentMessageParts: {
             /** Parts */
-            parts?: (components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["DocumentRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"])[];
+            parts?: (components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["DocumentRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"] | components["schemas"]["BranchReportPart"])[];
             /**
              * Version
              * @default 1
@@ -2543,6 +2543,7 @@ export interface components {
              */
             role: "user" | "assistant" | "event";
             status: components["schemas"]["MessageStatus"];
+            step?: components["schemas"]["MessageStep"] | null;
             /** Version Count */
             version_count?: number | null;
             /** Version Index */
@@ -2743,11 +2744,6 @@ export interface components {
             project_id: string;
             /** Seq */
             seq: string;
-            /**
-             * Study
-             * @default false
-             */
-            study: boolean;
             /** Total Tokens */
             total_tokens?: number | null;
             /**
@@ -3019,6 +3015,36 @@ export interface components {
             path: string;
         };
         /**
+         * BranchReportPart
+         * @description What a side branch reported back to the call that spawned it.
+         */
+        BranchReportPart: {
+            /** Call Id */
+            call_id: string;
+            /** Dry Run Ok */
+            dry_run_ok?: boolean | null;
+            /** Findings */
+            findings?: components["schemas"]["ReviewFinding"][];
+            node: components["schemas"]["GraphNode"];
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "reported" | "declined" | "failed";
+            /**
+             * Partial
+             * @default false
+             */
+            partial: boolean;
+            /** Summary */
+            summary: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "branch-report";
+        };
+        /**
          * BundleReview
          * @description The reviewer's complete verdict on one bundle.
          */
@@ -3061,6 +3087,18 @@ export interface components {
             name: string;
             /** Unit */
             unit: string | null;
+        };
+        /**
+         * CallTarget
+         * @description The node a tool call leads to.
+         */
+        CallTarget: {
+            /**
+             * Edge
+             * @enum {string}
+             */
+            edge: "next" | "spawn";
+            node: components["schemas"]["GraphNode"];
         };
         /**
          * CapacityMapChart
@@ -3135,19 +3173,6 @@ export interface components {
             /** Title */
             title: string;
         };
-        /**
-         * CardOpened
-         * @description How many surfaces a turn opened in one stage slot.
-         */
-        CardOpened: {
-            /** Count */
-            count: number;
-            /**
-             * Slot
-             * @enum {string}
-             */
-            slot: "main" | "side";
-        };
         /** CardRun */
         CardRun: {
             /** Name */
@@ -3157,6 +3182,21 @@ export interface components {
              * Format: uuid
              */
             run_id: string;
+        };
+        /**
+         * CardTab
+         * @description A stage tab a turn opened, or moved to another section.
+         */
+        CardTab: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "opened" | "switched";
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
         };
         /**
          * CardUndone
@@ -3257,11 +3297,6 @@ export interface components {
              */
             live: boolean;
             /**
-             * Opened
-             * @default []
-             */
-            opened: components["schemas"]["CardOpened"][];
-            /**
              * Restorable
              * @default false
              */
@@ -3277,10 +3312,10 @@ export interface components {
              */
             study_steps: string[];
             /**
-             * Switched
-             * @default 0
+             * Tabs
+             * @default []
              */
-            switched: number;
+            tabs: components["schemas"]["CardTab"][];
             /** To Tree */
             to_tree?: string | null;
             /**
@@ -3443,10 +3478,12 @@ export interface components {
         };
         /**
          * ChartRefPart
-         * @description A figure the agent placed on a board, rendered as a card opening it.
+         * @description A figure the agent placed on a board, rendered as a turn card row opening it.
          */
         ChartRefPart: {
             address: components["schemas"]["Address"];
+            /** Document Id */
+            document_id?: string | null;
             /** Gist */
             gist?: string | null;
             /**
@@ -4052,7 +4089,7 @@ export interface components {
         };
         /**
          * DocumentRefPart
-         * @description A write to a document, rendered as a chip linking it.
+         * @description A write to a document, rendered as a row of the turn card linking it.
          */
         DocumentRefPart: {
             /**
@@ -4549,44 +4586,12 @@ export interface components {
             wkt?: string | null;
         };
         /**
-         * GraphData
-         * @description A laid-out graph: nodes with positions in layout units and its edges.
-         *
-         *     `sectors` holds one ellipse per sector when the graph spans two or more, else
-         *     nothing.
-         */
-        GraphData: {
-            /** Edges */
-            edges: components["schemas"]["GraphEdge"][];
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "graph";
-            /** Nodes */
-            nodes: components["schemas"]["GraphNode"][];
-            /** Sectors */
-            sectors?: components["schemas"]["GraphSector"][];
-        };
-        /**
-         * GraphEdge
-         * @description A directed edge between two node names, coloured by the bus carrier.
-         */
-        GraphEdge: {
-            /** Bus Carrier */
-            bus_carrier: string;
-            /** Source */
-            source: string;
-            /** Target */
-            target: string;
-        };
-        /**
-         * GraphNode
+         * GraphChartNode
          * @description A graph node at a layout position.
          *
          *     `name` is the unique display name, `id` the raw carrier it is coloured by.
          */
-        GraphNode: {
+        GraphChartNode: {
             /**
              * Dimension
              * @enum {string}
@@ -4605,6 +4610,48 @@ export interface components {
             x: number;
             /** Y */
             y: number;
+        };
+        /**
+         * GraphData
+         * @description A laid-out graph: nodes with positions in layout units and its edges.
+         *
+         *     `sectors` holds one ellipse per sector when the graph spans two or more, else
+         *     nothing.
+         */
+        GraphData: {
+            /** Edges */
+            edges: components["schemas"]["GraphEdge"][];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "graph";
+            /** Nodes */
+            nodes: components["schemas"]["GraphChartNode"][];
+            /** Sectors */
+            sectors?: components["schemas"]["GraphSector"][];
+        };
+        /**
+         * GraphEdge
+         * @description A directed edge between two node names, coloured by the bus carrier.
+         */
+        GraphEdge: {
+            /** Bus Carrier */
+            bus_carrier: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+        };
+        /**
+         * GraphNode
+         * @description A node of the context graph, as the user sees it.
+         */
+        GraphNode: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string | null;
         };
         /**
          * GraphSector
@@ -4923,8 +4970,6 @@ export interface components {
             adds: components["schemas"]["LayoutAdd"][];
             /** Layout */
             layout: components["schemas"]["LayoutPane"] | components["schemas"]["LayoutSplit"];
-            /** Lines */
-            lines: string[];
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
@@ -5458,6 +5503,16 @@ export interface components {
          */
         MessageStatus: "complete" | "queued" | "streaming" | "error" | "cancelled" | "interrupted";
         /**
+         * MessageStep
+         * @description The graph step a message belongs to.
+         */
+        MessageStep: {
+            /** Id */
+            id: string;
+            next: components["schemas"]["GraphNode"] | null;
+            node: components["schemas"]["GraphNode"];
+        };
+        /**
          * Meter
          * @enum {string}
          */
@@ -5740,7 +5795,7 @@ export interface components {
              */
             message_id: string;
             /** Part */
-            part: components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["DocumentRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"];
+            part: components["schemas"]["TextPart"] | components["schemas"]["ToolCallPart"] | components["schemas"]["RunRefPart"] | components["schemas"]["ChangeCardPart"] | components["schemas"]["ChartPart"] | components["schemas"]["DocumentRefPart"] | components["schemas"]["ChartRefPart"] | components["schemas"]["CompactionPart"] | components["schemas"]["LayoutPart"] | components["schemas"]["AskPart"] | components["schemas"]["AnswerPart"] | components["schemas"]["FeedbackDraftPart"] | components["schemas"]["BranchReportPart"];
         };
         /**
          * PasswordChangeRequest
@@ -6904,7 +6959,7 @@ export interface components {
         };
         /**
          * SessionFrame
-         * @description The session's own fields after a rename, model change or skill load.
+         * @description The session's own fields after a rename.
          */
         SessionFrame: {
             /**
@@ -6914,11 +6969,6 @@ export interface components {
             event: "session";
             /** Name */
             name: string;
-            /**
-             * Study
-             * @default false
-             */
-            study: boolean;
         };
         /** SessionStudyResponse */
         SessionStudyResponse: {
@@ -7652,6 +7702,7 @@ export interface components {
              * @default
              */
             summary: string;
+            target?: components["schemas"]["CallTarget"] | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}

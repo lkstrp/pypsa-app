@@ -20,9 +20,9 @@ from pypsa_app.backend.schemas.charts import (
     ChartLint,
     ChartPayload,
     ConversionGraphChart,
+    GraphChartNode,
     GraphData,
     GraphEdge,
-    GraphNode,
     GraphSector,
 )
 from pypsa_app.backend.services.charts.bound import Bound
@@ -368,7 +368,7 @@ def graph_data(topology: Topology) -> tuple[GraphData, list[str]]:
         positions = _positions(keys, edges)
     names = _names(keys)
     nodes = [
-        GraphNode(
+        GraphChartNode(
             name=names[key],
             kind=kind,
             dimension="bus_carrier" if kind == "bus" else "carrier",

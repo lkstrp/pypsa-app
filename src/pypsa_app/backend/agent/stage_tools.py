@@ -40,9 +40,12 @@ def _plan(deps: TurnDeps) -> StagePlan:
 
 
 def _result(plan: StagePlan) -> dict[str, Any]:
-    """Return the plan so far, which `ref_parts` turns into the one layout part."""
+    """Return the plan so far, which `ref_parts` turns into the one layout part.
+
+    `lines` is for the model alone, the part leaves it out.
+    """
     part: LayoutPart = plan.part()
-    return part.model_dump(mode="json", exclude={"type"})
+    return {**part.model_dump(mode="json", exclude={"type"}), "lines": [*plan.lines]}
 
 
 async def _resolve(deps: TurnDeps, texts: list[str]) -> dict[str, Shown]:

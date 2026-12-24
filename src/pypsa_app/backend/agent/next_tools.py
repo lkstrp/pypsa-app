@@ -13,6 +13,7 @@ from contextgraph.nodes import handle_fields
 from pypsa_app.backend.agent import calls
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.spawn import NodeBuildError, edge_args_schema
+from pypsa_app.backend.schemas.agent import CallTarget, GraphNode
 from pypsa_app.backend.services.assistant import side_branch
 from pypsa_app.backend.services.assistant.graph import chat_engine
 
@@ -113,5 +114,6 @@ def _tool(graph: Graph, node_id: str, target: str) -> Tool[TurnDeps]:
         json_schema=edge_args_schema(node_id, target, node.accepts),
         takes_ctx=True,
     )
-    tool.metadata = {"touches": [], "part": None}
+    led_to = CallTarget(edge="next", node=GraphNode(id=target, title=node.title))
+    tool.metadata = {"touches": [], "part": None, "target": led_to.model_dump()}
     return tool

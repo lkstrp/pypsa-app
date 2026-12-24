@@ -41,7 +41,7 @@ from pypsa_app.backend.models import (
     ProjectMember,
     ProjectRole,
 )
-from pypsa_app.backend.schemas.agent import ToolCallPart
+from pypsa_app.backend.schemas.agent import BranchReportPart, ToolCallPart
 from pypsa_app.backend.schemas.exec import ExecConfig
 from pypsa_app.backend.schemas.turn import ModelConfig, MonitorContext, ProjectDirInfo
 from pypsa_app.backend.services.assistant.graph import CHAT, chat_graph
@@ -158,6 +158,11 @@ def of[T](events: Sequence[object], kind: type[T]) -> list[T]:
 def tool_calls(events: Sequence[object]) -> list[ToolCallPart]:
     """The tool-call parts the events add, in order."""
     return [e.part for e in of(events, NewPart) if isinstance(e.part, ToolCallPart)]
+
+
+def branch_reports(events: Sequence[object]) -> list[BranchReportPart]:
+    """The branch-report parts the events add, in order."""
+    return [e.part for e in of(events, NewPart) if isinstance(e.part, BranchReportPart)]
 
 
 def tool_results(events: Sequence[object], name: str) -> list[ToolResult]:

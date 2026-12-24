@@ -1,7 +1,15 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { ApiError } from "@/lib/api/errors"
 import { invalidateUndoneTurn, toast, undoAgentTurn } from "@/lib/api/queries"
-import { replaceLayout, revertTurn, turnLedger, useLayoutStore, type TurnRef } from "@/workspace"
+import {
+  keptTabs,
+  noteKeptTabs,
+  replaceLayout,
+  revertTurn,
+  turnLedger,
+  useLayoutStore,
+  type TurnRef,
+} from "@/workspace"
 
 /** Message ids of the turns whose undo is in flight, so the card and the shortcut post one. */
 const undoing = new Set<string>()
@@ -80,14 +88,19 @@ async function undoOnce(qc: QueryClient, turn: TurnRef): Promise<void> {
   if (projectId && slice) {
     const next = ledger ? revertTurn(slice.history.present, ledger) : slice.history.present
     const store = useLayoutStore.getState()
-    const apply = () =>
-      useLayoutStore
-        .getState()
-        .revertAssistantTurn(projectId, turn.messageId, next, ledger?.sections ?? [])
+    const apply = () => {
+      const { projects, revertAssistantTurn } = useLayoutStore.getState()
+      if (ledger) noteKeptTabs(turn, keptTabs(ledger, next, projects[projectId].viewState))
+      revertAssistantTurn(projectId, turn.messageId, next, ledger?.sections ?? [])
+    }
     // The dirty-tab guard reads the active project, so it only applies while the turn's project is it.
     if (store.activeProjectId !== projectId) apply()
     // The server has undone the turn, so its mark goes even if the discard dialog is cancelled.
-    else if (!replaceLayout(next, apply)) store.dropAssistantTurn(projectId, turn.messageId, next)
+    else if (!replaceLayout(next, apply)) {
+      // Until the dialog discards, nothing is closed or restored.
+      if (ledger) noteKeptTabs(turn, keptTabs(ledger, slice.history.present, {}))
+      store.dropAssistantTurn(projectId, turn.messageId, next)
+    }
   }
   invalidateUndoneTurn(qc, { sessionId: turn.sessionId, projectId: projectId ?? undefined })
 }

@@ -27,7 +27,12 @@ from pydantic_ai.messages import (
 from pypsa_app.backend.agent import effects
 from pypsa_app.backend.agent.effects import Effects
 from pypsa_app.backend.errors import DomainError
-from pypsa_app.backend.schemas.agent import ChangeCardPart, ToolCallPart
+from pypsa_app.backend.schemas.agent import (
+    BranchReportPart,
+    ChangeCardPart,
+    GraphNode,
+    ToolCallPart,
+)
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges, live_card
 from pypsa_app.backend.services.assistant.turn_scope import turn_scope
 from pypsa_app.backend.services.assistant.turn_sink import (
@@ -90,7 +95,11 @@ def summarize(content: object) -> str:
     return text[:SUMMARY_CAP]
 
 
-def tool_call_part(part: ModelToolCallPart, tag: Tag | None = None) -> ToolCallPart:
+def tool_call_part(
+    part: ModelToolCallPart,
+    tag: Tag | None = None,
+    call_effects: Effects | None = None,
+) -> ToolCallPart:
     return ToolCallPart(
         type="tool-call",
         id=part.tool_call_id,
@@ -98,6 +107,7 @@ def tool_call_part(part: ModelToolCallPart, tag: Tag | None = None) -> ToolCallP
         args=part.args_as_dict(),
         agent=tag.agent if tag else None,
         parent_id=tag.parent_id if tag else None,
+        target=call_effects.target if call_effects else None,
     )
 
 
@@ -135,6 +145,44 @@ def ref_parts(effects: Effects | None, content: object) -> list[NewPart]:
     items = placed if isinstance(placed, list) else [content]
     built = (_build_part(effects.part, item) for item in items)
     return [p for p in built if p is not None]
+
+
+def _branch_report(
+    call_id: str, node: GraphNode, result: dict[str, Any]
+) -> BranchReportPart:
+    """Return the part showing what a spawn tool's result reported."""
+    report = result["report"] or {}
+    if result["outcome"] != "done":
+        # The note is written for the model and may hold a raw provider error.
+        outcome, summary = "failed", "The branch failed before it could report."
+    elif report.get("outcome") in ("not_reviewable", "not_diagnosable"):
+        outcome, summary = "declined", report["reason"]
+    else:
+        outcome, summary = "reported", report.get("plain_summary")
+    return BranchReportPart(
+        type="branch-report",
+        call_id=call_id,
+        node=node,
+        outcome=outcome,
+        summary=summary or "",
+        # A finished branch has a note only when it was cut short.
+        partial=result["outcome"] == "done" and result["note"] is not None,
+        dry_run_ok=report.get("dry_run_ok"),
+        findings=report.get("findings", []),
+    )
+
+
+def _report_parts(
+    effects: Effects | None, result: ToolReturnPart | RetryPromptPart
+) -> list[NewPart]:
+    """Return the report part of a spawn tool's result, none for any other."""
+    target = effects.target if effects else None
+    if target is None or target.edge != "spawn" or isinstance(result, RetryPromptPart):
+        return []
+    content = result.content
+    if not isinstance(content, dict):
+        return []
+    return [NewPart(_branch_report(result.tool_call_id, target.node, content))]
 
 
 def effects_of_tool(run: AgentRun[Any, Any], tool_name: str | None) -> Effects | None:
@@ -260,11 +308,13 @@ async def _tool_events(
                 call_effects = effects_of_tool(run, event.part.tool_name)
                 if call_effects and "workdir" in call_effects.touches:
                     await window.open()
-                yield NewPart(tool_call_part(event.part, tag))
+                yield NewPart(tool_call_part(event.part, tag, call_effects))
             elif isinstance(event, FunctionToolResultEvent):
                 result = event.part
                 tool_effects = effects_of_tool(run, result.tool_name)
                 yield tool_result(result, tool_effects)
+                for out in _report_parts(tool_effects, result):
+                    yield out
                 noted = await note_changes(deps, result, tool_effects)
                 for out in (*noted, *ref_parts(tool_effects, result.content)):
                     yield out

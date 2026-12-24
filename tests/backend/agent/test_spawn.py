@@ -31,13 +31,21 @@ from pypsa_app.backend.agent.events import TreeBudget
 from pypsa_app.backend.agent.loop import turn_deps
 from pypsa_app.backend.agent.runner import ModelRunner, build_runners
 from pypsa_app.backend.models import AgentMessage, AgentRun, MessageStatus
+from pypsa_app.backend.schemas.agent import (
+    CallTarget,
+    GraphNode,
+)
 from pypsa_app.backend.schemas.agent import ToolCallPart as WireToolCall
 from pypsa_app.backend.services.assistant.graph_store import (
     DbSessionStore,
     MessageThreads,
 )
-from pypsa_app.backend.services.assistant.turn_sink import Failed, NewPart
-from tests.support.agent import make_turn, of
+from pypsa_app.backend.services.assistant.turn_sink import (
+    Failed,
+    NewPart,
+    ToolResult,
+)
+from tests.support.agent import branch_reports, make_turn, of, tool_calls
 from tests.support.agent_llm import patch_build_model, seed_agent_models
 from tests.support.agent_monitors import add_session
 from tests.support.settings import settings_override
@@ -295,6 +303,27 @@ async def test_the_helper_runs_tagged_and_its_report_is_the_tool_result(
     assert '\\"answer\\": \\"found it\\"' in json.dumps(history.messages)
 
 
+async def test_a_spawn_call_names_its_target_and_its_report_follows_the_result(
+    world: World,
+) -> None:
+    events = await world.run()
+
+    outer, inner = tool_calls(events)
+    node = GraphNode(id="helper", title=None)
+    assert outer.target == CallTarget(edge="spawn", node=node)
+    assert inner.target is None
+    (part,) = branch_reports(events)
+    assert (part.call_id, part.node, part.outcome) == (outer.id, node, "reported")
+    assert not part.partial
+    at = next(
+        i for i, e in enumerate(events) if isinstance(e, NewPart) and e.part == part
+    )
+    result = events[at - 1]
+    assert isinstance(result, ToolResult)
+    assert result.id == outer.id
+    assert events.index(NewPart(inner)) < at
+
+
 async def test_the_side_row_holds_the_transcript_and_the_brief_stands_alone(
     world: World,
 ) -> None:
@@ -338,6 +367,9 @@ async def test_a_wrong_typed_report_is_a_failed_report_and_chat_answers(
     assert not of(events, Failed)
     (report,) = world.engine_session().step("s1").reports
     assert report.outcome is Outcome.FAILED
+    (part,) = branch_reports(events)
+    assert part.outcome == "failed"
+    assert report.note not in part.summary
     assert world.db.scalars(select(AgentRun)).one().status == "failed"
     history = next(s for s in events if s.__class__.__name__ == "History")
     assert "failed" in json.dumps(history.messages)
@@ -349,8 +381,10 @@ async def test_the_request_limit_leads_to_a_salvaged_report(
     PROBE.helper = "loop"
     monkeypatch.setattr(spawn, "SIDE_REQUEST_LIMIT", 2)
 
-    await world.run()
+    events = await world.run()
 
+    (part,) = branch_reports(events)
+    assert (part.outcome, part.partial) == ("reported", True)
     (report,) = world.engine_session().step("s1").reports
     assert report.outcome is Outcome.DONE
     assert report.note == "cut short by the request budget"
@@ -383,6 +417,7 @@ async def test_an_exhausted_tree_budget_fails_the_turn_and_the_branch(
 
     (failed,) = of(events, Failed)
     assert failed.failure.kind == "budget"
+    assert branch_reports(events) == []
     assert "Request budget of 2" in failed.failure.message
     (report,) = world.engine_session().step("s1").reports
     assert report.outcome is Outcome.FAILED
@@ -437,10 +472,11 @@ async def test_cancelling_the_turn_mid_child_leaves_a_cancelled_report(
     world: World,
 ) -> None:
     PROBE.hold_forever = True
+    events: list[Any] = []
 
     async def drive() -> None:
-        async for _ in world.runner.run(world.turn, world.deps):
-            pass
+        async for signal in world.runner.run(world.turn, world.deps):
+            events.append(signal)  # noqa: PERF401 a cancel keeps what arrived
 
     task = asyncio.create_task(drive())
     await asyncio.wait_for(PROBE.entered.wait(), 10)
@@ -450,6 +486,7 @@ async def test_cancelling_the_turn_mid_child_leaves_a_cancelled_report(
 
     (report,) = world.engine_session().step("s1").reports
     assert report.outcome is Outcome.CANCELLED
+    assert branch_reports(events) == []
     assert world.db.scalars(select(AgentRun)).all() == []
 
 

@@ -99,6 +99,8 @@ export type TurnLedger = {
   shownAfter: M.SurfaceRef[]
   /** The tabs whose section the turn switched, one entry per tab. */
   sections: SectionSwitch[]
+  /** The turn's tabs its undo left as they were, absent before an undo. */
+  kept?: M.SurfaceRef[]
 }
 
 /** Adds a switch to the turn's: the first `before` and the last `after` of a tab stay. */
@@ -107,6 +109,25 @@ export function mergeSwitch(switches: SectionSwitch[], next: SectionSwitch): Sec
   const had = switches.find((s) => M.refKey(s.ref) === key)
   if (!had) return [...switches, next]
   return switches.map((s) => (s === had ? { ...had, after: next.after } : s))
+}
+
+type ViewState = Record<string, { fields: SectionFields }>
+
+/** Whether the tab still shows the section the turn left. */
+const showsSwitch = (viewState: ViewState, { ref, after }: SectionSwitch): boolean => {
+  const state = viewState[M.refKey(ref)]
+  return !!state && state.fields.section === after.section
+}
+
+/**
+ * The turn's tabs that its undo leaves on the stage as they are: opened ones still in `next`,
+ * and switched ones on a section picked since in `viewState`.
+ */
+export function keptTabs(ledger: TurnLedger, next: M.Layout, viewState: ViewState): M.SurfaceRef[] {
+  const switched = ledger.sections.filter((s) => !showsSwitch(viewState, s))
+  return [...ledger.opened, ...switched]
+    .map(({ ref }) => ref)
+    .filter((ref) => M.findTabGroup(next, ref))
 }
 
 /**
@@ -118,10 +139,11 @@ export function restoreSections<S extends { fields: SectionFields }>(
   switches: SectionSwitch[],
 ): Record<string, S> {
   let out = viewState
-  for (const { ref, before, after } of switches) {
+  for (const change of switches) {
+    if (!showsSwitch(out, change)) continue
+    const { ref, before } = change
     const key = M.refKey(ref)
     const state = out[key]
-    if (!state || state.fields.section !== after.section) continue
     const { section: _s, item: _i, ...rest } = state.fields
     const fields = {
       ...rest,

@@ -20,7 +20,6 @@ const replace = (to: string): LayoutPart => ({
     tabs: [{ kind: "network", id: to }],
   },
   adds: [{ surface: { kind: "network", id: to }, slot: "main", anchor: null }],
-  lines: ["Changed the stage"],
 })
 const shown = () =>
   useLayoutStore

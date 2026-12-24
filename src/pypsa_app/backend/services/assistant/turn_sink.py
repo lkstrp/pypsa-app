@@ -41,7 +41,6 @@ from pypsa_app.backend.schemas.session_events import (
     WireFrame,
 )
 from pypsa_app.backend.services.assistant.announce import announce_messages
-from pypsa_app.backend.services.assistant.graph import in_study, step_in_study
 from pypsa_app.backend.services.assistant.monitors import monitors_frame
 from pypsa_app.backend.services.assistant.session_log import SessionLog, publish
 from pypsa_app.backend.services.assistant.session_view import (
@@ -688,9 +687,6 @@ class TurnSink:
                     db.commit()
                     return None
                 if status is MessageStatus.COMPLETE:
-                    landed.session = landed.session or in_study(
-                        db, row.session_id
-                    ) != step_in_study(db, row.session_id, row.step_id)
                     landed.queued = queue_handover(
                         db, row.session, row, line=self._handover_line
                     )
@@ -701,7 +697,7 @@ class TurnSink:
             session = row.session
             if landed.session:
                 db.refresh(session)
-                frames.append(session_frame(db, session))
+                frames.append(session_frame(session))
             if landed.project_name is not None:
                 frames.append(
                     ProjectFrame(

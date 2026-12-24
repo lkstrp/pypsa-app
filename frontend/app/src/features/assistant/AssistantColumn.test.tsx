@@ -97,7 +97,6 @@ const view = (
 ): AgentSessionView => ({
   ...s,
   seq: "0",
-  study: false,
   monitors: [],
   messages: [],
   cost: { amount: 0, currency: "EUR", unpriced: [] },
@@ -520,6 +519,31 @@ describe("AssistantColumn", () => {
     await waitFor(() =>
       expect(screen.getByTestId("assistant-status")).toHaveTextContent("watching the run"),
     )
+  })
+
+  it("drops watching the run once the run has finished, though its monitor is still armed", async () => {
+    const waiting = view(session("s1", "Grid capacity", ALPHA), {
+      monitors: [
+        {
+          id: "mon-1",
+          kind: "run",
+          subject_id: "run-1",
+          name: "cfg.yaml",
+          state: "armed",
+          started_at: "2025-01-01T00:00:00Z",
+          run_status: "RUNNING",
+        },
+      ],
+    })
+    routes({ sessions: [session("s1", "Grid capacity", ALPHA)] })
+    http.route(viewPath("s1"), waiting, 200)
+    http.route("/api/v1/runs/run-1", { ...RUN, id: "run-1", status: "COMPLETED" }, 200)
+    renderUi(<AssistantColumn projectId={ALPHA} />)
+
+    await waitFor(() =>
+      expect(apiRequests(http).some((r) => r.path === "/api/v1/runs/run-1")).toBe(true),
+    )
+    await waitFor(() => expect(screen.getByTestId("assistant-status")).toHaveTextContent("ready"))
   })
 
   it("a row's Actions menu renames that row's session without changing the active one", async () => {

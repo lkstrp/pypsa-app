@@ -42,13 +42,15 @@ export function RunStatusGlyph({ status, className }: { status: RunStatus; class
 export function RunStatusBadge({
   status,
   cancelling,
+  size,
 }: {
   status: RunStatus
   cancelling?: boolean
+  size?: "sm"
 }) {
   const { icon: Icon } = STATUS_GLYPH[status]
   return (
-    <Badge variant={STATUS_VARIANT[status]}>
+    <Badge size={size} variant={STATUS_VARIANT[status]}>
       <Icon aria-hidden />
       {runStatusLabel(status, cancelling)}
     </Badge>

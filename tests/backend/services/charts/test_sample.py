@@ -11,8 +11,8 @@ from pypsa_app.backend.schemas.charts import (
     Encoding,
     GeoData,
     GeoPie,
+    GraphChartNode,
     GraphData,
-    GraphNode,
     PieSlice,
     SankeyData,
     SankeyLink,
@@ -93,7 +93,9 @@ def test_tree_rows_are_its_leaves_depth_first() -> None:
 
 
 def test_graph_rows_are_its_nodes() -> None:
-    node = GraphNode(name="b1", kind="bus", dimension="carrier", id="AC", x=0.0, y=0.0)
+    node = GraphChartNode(
+        name="b1", kind="bus", dimension="carrier", id="AC", x=0.0, y=0.0
+    )
     assert row_sample(GraphData(nodes=[node], edges=[])) == {
         "columns": ["name", "kind", "id"],
         "rows": [["b1", "bus", "AC"]],

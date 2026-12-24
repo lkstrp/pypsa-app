@@ -34,7 +34,6 @@ const upTo = (...ids: string[]): LayoutPart => ({
   type: "layout",
   layout: { type: "pane", active: 0, tabs: ids.map((id) => ({ kind: "network", id })) },
   adds: ids.map((id) => ({ surface: { kind: "network", id }, slot: "main", anchor: null })),
-  lines: ["Changed the stage"],
 })
 const card: ChangeCardPart = {
   type: "change-card",
@@ -42,8 +41,7 @@ const card: ChangeCardPart = {
   restorable: false,
   undoable: false,
   files: [],
-  opened: [],
-  switched: 0,
+  tabs: [],
   documents: [],
   runs: [],
   study_steps: [],
@@ -72,7 +70,6 @@ const view = (messages: AgentMessageResponse[], seq = "0"): AgentSessionView => 
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   seq,
-  study: false,
   cost: { amount: 0, currency: "EUR", unpriced: [] },
   monitors: [],
   messages,

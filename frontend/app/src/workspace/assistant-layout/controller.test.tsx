@@ -48,7 +48,6 @@ const part = (layout: LayoutNode, extra: Partial<LayoutPart> = {}): LayoutPart =
           anchor: null,
         }))
       : [],
-  lines: ["Changed the stage"],
   ...extra,
 })
 const replace = (to: string) => part(wirePane([to]))
@@ -75,7 +74,6 @@ const view = (messages: AgentMessageResponse[], seq = "0"): AgentSessionView => 
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   seq,
-  study: false,
   cost: { amount: 0, currency: "EUR", unpriced: [] },
   monitors: [],
   messages,

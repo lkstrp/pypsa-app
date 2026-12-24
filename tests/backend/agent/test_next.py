@@ -28,6 +28,7 @@ from pypsa_app.backend.agent.runner import ModelRunner, build_runners
 from pypsa_app.backend.agent.spawn import NodeBuildError
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import AgentMessage, User, UserStatus
+from pypsa_app.backend.schemas.agent import CallTarget, GraphNode
 from pypsa_app.backend.schemas.turn import RecordedEntry
 from pypsa_app.backend.services.assistant.graph_store import (
     DbSessionStore,
@@ -38,7 +39,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     History,
     TextDelta,
 )
-from tests.support.agent import make_turn, of
+from tests.support.agent import make_turn, of, tool_calls
 from tests.support.agent_llm import patch_build_model, seed_agent_models
 from tests.support.agent_monitors import add_session
 from tests.support.settings import settings_override
@@ -188,6 +189,9 @@ async def test_taking_b_ends_the_turn_on_a_b_step_that_received_the_fields(
 
     assert len(PROBE.requests) == 1
     assert of(events, TextDelta) == []
+    (call,) = tool_calls(events)
+    node = GraphNode(id="b", title="Second")
+    assert call.target == CallTarget(edge="next", node=node)
     session = world.session()
     holder = session.holder()
     step = session.step(holder)

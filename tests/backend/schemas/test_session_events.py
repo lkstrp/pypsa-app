@@ -72,7 +72,7 @@ FRAMES: list[BaseModel] = [
     ToolResultFrame(
         message_id=_MESSAGE_ID, id="t1", summary="ok", touched=["runs", "workdir"]
     ),
-    SessionFrame(name="s", study=True),
+    SessionFrame(name="s"),
     ProjectFrame(project_id=uuid.UUID(int=4), name="p"),
     MonitorsFrame(monitors=[_monitor()]),
 ]
@@ -121,13 +121,12 @@ def test_message_response_carries_the_prompt_id_of_a_reply(engine_db: Session) -
     assert prompt_body["prompt_id"] is None
 
 
-def test_session_view_carries_the_study_flag_and_no_live_message() -> None:
+def test_session_view_carries_no_live_message() -> None:
     view = AgentSessionView(
         id=uuid.UUID(int=5),
         name="s",
         node_models={"chat": "m"},
         project_id=uuid.UUID(int=4),
-        study=True,
         created_at=_NOW,
         updated_at=_NOW,
         monitors=[_monitor()],
@@ -135,7 +134,6 @@ def test_session_view_carries_the_study_flag_and_no_live_message() -> None:
         cost=CostBlock(amount=0, currency="EUR", unpriced=[]),
         seq="0-0",
     )
-    assert view.study is True
     assert "live_message_id" not in view.model_dump()
 
 

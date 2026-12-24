@@ -144,51 +144,7 @@ describe("ChatMessage parts", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument()
   })
 
-  it("renders a layout part as its lines", () => {
-    renderTurn(
-      assistantTurn([
-        {
-          type: "layout",
-          layout: { type: "pane", tabs: [], active: 0 },
-          adds: [],
-          lines: ["Opened the run beside the map", "Moved the report below"],
-        } as MessagePart,
-      ]),
-    )
-
-    expect(screen.getByText("Opened the run beside the map")).toBeInTheDocument()
-    expect(screen.getByText("Moved the report below")).toBeInTheDocument()
-  })
-
-  it("renders a change-card part with file rows and no link", () => {
-    renderTurn(
-      assistantTurn([
-        {
-          type: "change-card",
-          files: [
-            { path: "config/config.yaml", status: "modified", additions: 3, deletions: 1 },
-            { path: "scripts/build.py", status: "added", additions: 12, deletions: 0 },
-          ],
-          from_tree: "aaa",
-          to_tree: "bbb",
-          restorable: true,
-          undoable: false,
-          opened: [],
-          switched: 0,
-          runs: [],
-          documents: [],
-          study_steps: [],
-          live: false,
-        },
-      ]),
-    )
-
-    expect(screen.getByText("config/config.yaml")).toBeInTheDocument()
-    expect(screen.getByText("scripts/build.py")).toBeInTheDocument()
-    expect(screen.queryByRole("link")).not.toBeInTheDocument()
-  })
-
-  it("renders the compaction marker after the text and the change card", () => {
+  it("renders the compaction marker after the text and the turn card", () => {
     renderTurn(
       assistantTurn([
         { type: "compaction" },
@@ -200,8 +156,7 @@ describe("ChatMessage parts", () => {
           to_tree: "bbb",
           restorable: true,
           undoable: false,
-          opened: [],
-          switched: 0,
+          tabs: [],
           runs: [],
           documents: [],
           study_steps: [],
@@ -214,7 +169,7 @@ describe("ChatMessage parts", () => {
     expect(screen.getByText(/now works from a summary of the conversation/)).toBeInTheDocument()
     for (const before of [
       screen.getByText("All done here"),
-      screen.getByText("config/config.yaml"),
+      screen.getByRole("button", { name: /1 changed/ }),
     ]) {
       expect(before.compareDocumentPosition(marker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     }
@@ -223,31 +178,6 @@ describe("ChatMessage parts", () => {
   it("renders no compaction marker without the part", () => {
     renderTurn(assistantTurn([{ type: "text", text: "Plain reply" }]))
     expect(screen.queryByText("Context compacted")).not.toBeInTheDocument()
-  })
-
-  it("renders a change-card part as plain text without an active project", () => {
-    useLayoutStore.setState({ projects: {}, activeProjectId: undefined })
-    renderTurn(
-      assistantTurn([
-        {
-          type: "change-card",
-          files: [{ path: "config/config.yaml", status: "modified", additions: 3, deletions: 1 }],
-          from_tree: "aaa",
-          to_tree: "bbb",
-          restorable: true,
-          undoable: false,
-          opened: [],
-          switched: 0,
-          runs: [],
-          documents: [],
-          study_steps: [],
-          live: false,
-        },
-      ]),
-    )
-
-    expect(screen.getByText("config/config.yaml")).toBeInTheDocument()
-    expect(screen.queryByRole("link")).not.toBeInTheDocument()
   })
 })
 
@@ -261,12 +191,12 @@ describe("reply logo", () => {
     expect(document.querySelector('[data-slot="thinking-pulse"]')).toBeNull()
   })
 
-  it("shows the logo for a streaming reply with only tool calls, and none once it completes", () => {
+  it("leaves the logo off a streaming reply whose calls already show, and once it completes", () => {
     const calls: MessagePart[] = [
       { type: "tool-call", id: "t1", name: "read_network", args: {}, summary: "" },
     ]
     const { unmount } = renderTurn({ ...streamingTurn, parts: calls })
-    expect(screen.getByRole("status", { name: "Thinking" })).toBeInTheDocument()
+    expect(screen.queryByRole("status", { name: "Thinking" })).toBeNull()
     unmount()
 
     renderTurn(assistantTurn([...calls, { type: "text", text: "Done." }]))
@@ -341,86 +271,6 @@ describe("event text line with no ref part", () => {
   })
 })
 
-describe("tool entries", () => {
-  it("renders an ordinary tool entry unchanged", async () => {
-    const user = userEvent.setup()
-    renderTurn({
-      id: "m3",
-      sessionId: "s1",
-      role: "assistant",
-      status: "complete",
-      parts: [
-        {
-          type: "tool-call",
-          id: "t2",
-          name: "list_networks",
-          args: { project: "demo" },
-          summary: "3 networks found",
-        } as MessagePart,
-      ],
-    })
-
-    await user.click(screen.getByRole("button", { name: /Tools used/ }))
-    await user.click(screen.getByRole("button", { name: /list_networks/ }))
-
-    expect(screen.getByText(/"demo"/)).toBeInTheDocument()
-    expect(screen.getByText(/3 networks found/)).toBeInTheDocument()
-  })
-
-  const call = (over: Record<string, unknown>): MessagePart =>
-    ({ type: "tool-call", summary: "ok", args: {}, ...over }) as MessagePart
-
-  const nested = [
-    call({ id: "p1", name: "delegate", summary: "done" }),
-    call({ id: "c1", name: "read_file", agent: "diagnostician", parent_id: "p1" }),
-    call({ id: "c2", name: "run_shell", agent: "diagnostician", parent_id: "p1" }),
-  ]
-
-  async function expectNested(view: TurnView) {
-    const user = userEvent.setup()
-    const { container } = renderTurn(view)
-    // Parent plus two children.
-    await user.click(screen.getByRole("button", { name: /Tools used \(3\)/ }))
-    const group = container.querySelector('[data-slot="ai-tool-children"]')!
-    expect(group).not.toBeNull()
-    expect(group).toHaveTextContent("read_file")
-    expect(group).toHaveTextContent("run_shell")
-    expect(group.textContent?.match(/diagnostician/g)).toHaveLength(2)
-    // The parent sits outside the nested group, the children inside it.
-    expect(group).not.toHaveTextContent("delegate")
-    const entries = container.querySelectorAll('[data-slot="ai-tool-entry"]')
-    expect(entries).toHaveLength(3)
-    expect(entries[0]).toHaveTextContent("delegate")
-    expect(entries[0]).not.toHaveTextContent("diagnostician")
-  }
-
-  it("nests tagged children under their parent from persisted parts", async () => {
-    await expectNested(assistantTurn(nested))
-  })
-
-  it("nests tagged children under their parent from a live streaming view", async () => {
-    await expectNested({
-      id: "live",
-      sessionId: "s1",
-      role: "assistant",
-      status: "streaming",
-      parts: nested.map((p) => ({ ...p, summary: "" }) as MessagePart),
-    })
-  })
-
-  it("keeps a call whose parent is missing at the top level", async () => {
-    const user = userEvent.setup()
-    const { container } = renderTurn(
-      assistantTurn([
-        call({ id: "c9", name: "read_file", agent: "diagnostician", parent_id: "gone" }),
-      ]),
-    )
-    await user.click(screen.getByRole("button", { name: /Tools used \(1\)/ }))
-    expect(container.querySelector('[data-slot="ai-tool-children"]')).toBeNull()
-    expect(screen.getByText("diagnostician")).toBeInTheDocument()
-  })
-})
-
 describe("inline reference chips in text", () => {
   const NETWORK_PATH = "results/networks/base.record"
   const REPORT_ID = "66666666-6666-6666-6666-666666666666"
@@ -469,37 +319,15 @@ describe("inline reference chips in text", () => {
     expect(await screen.findByText("Overview")).toBeInTheDocument()
   })
 
-  it("renders a chart-ref part as a card linking to the figure", () => {
-    renderTurn(
-      assistantTurn([
-        {
-          type: "chart-ref",
-          project_id: "p1",
-          address: {
-            surface: "network:results/networks/base.record",
-            section: "results",
-            item: "e1",
-          },
-          title: "Capacity",
-          gist: "What is built",
-        },
-      ]),
-    )
-    const link = screen.getByRole("link", { name: /Capacity/ })
-    expect(link).toHaveTextContent("What is built")
-    expect(link).toHaveTextContent("Open in Results")
-  })
-
-  it("renders a document-ref part as a single report chip", async () => {
-    const fetch = http
-    fetch.route(`/api/v1/projects/p1/documents/${REPORT_ID}`, REPORT)
+  it("lists a document-ref part once, on the turn card", () => {
+    http.route(`/api/v1/projects/p1/documents/${REPORT_ID}`, REPORT)
     renderTurn(
       assistantTurn([
         { type: "document-ref", document_id: REPORT_ID, kind: "report", name: "Overview" },
       ]),
     )
 
-    expect(await screen.findByText("Overview")).toBeInTheDocument()
+    expect(screen.getByTestId("turn-card")).toHaveTextContent("Overview")
     expect(screen.getAllByText("Overview")).toHaveLength(1)
   })
 

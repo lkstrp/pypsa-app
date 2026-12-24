@@ -775,7 +775,6 @@ describe("an assistant layout", () => {
           tabs: [{ kind: "report", id: "r2" }],
         },
         adds: [{ surface: { kind: "report", id: "r2" }, slot: "main", anchor: null }],
-        lines: ["Swapped the report"],
       }),
     )
     expect(screen.queryByText("New layout ready")).toBeNull()

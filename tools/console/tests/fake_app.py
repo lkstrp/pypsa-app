@@ -551,7 +551,6 @@ class FakeApp:
             "name": body.get("name", _DEFAULT_SESSION_NAME),
             "node_models": self.session_models
             or {**self.node_models, **body.get("model_overrides", {})},
-            "study": False,
             "project_id": body.get("project_id"),
             "created_at": created_at,
             "updated_at": created_at,
@@ -636,7 +635,7 @@ class FakeApp:
             return httpx.Response(403, json={"detail": "Admin access required"})
         rows = [
             {
-                **{k: v for k, v in record.items() if k != "study"},
+                **record,
                 "user_id": str(uuid4()),
             }
             for record in self.session_records.values()

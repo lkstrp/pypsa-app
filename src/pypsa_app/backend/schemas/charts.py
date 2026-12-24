@@ -68,9 +68,9 @@ __all__ = [
     "GeoPie",
     "GeometryChart",
     "GeometryData",
+    "GraphChartNode",
     "GraphData",
     "GraphEdge",
-    "GraphNode",
     "GridChart",
     "GridData",
     "PieSlice",
@@ -878,7 +878,7 @@ class TreeData(BaseModel):
     root: TreeNode
 
 
-class GraphNode(BaseModel):
+class GraphChartNode(BaseModel):
     """A graph node at a layout position.
 
     `name` is the unique display name, `id` the raw carrier it is coloured by.
@@ -918,7 +918,7 @@ class GraphData(BaseModel):
     """
 
     kind: Literal["graph"] = "graph"
-    nodes: list[GraphNode]
+    nodes: list[GraphChartNode]
     edges: list[GraphEdge]
     sectors: list[GraphSector] = Field(default_factory=list)
 

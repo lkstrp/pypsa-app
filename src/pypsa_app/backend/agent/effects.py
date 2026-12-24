@@ -8,6 +8,7 @@ from pydantic_ai.tools import ToolDefinition, ToolPrepareFunc
 from pydantic_ai.toolsets import FunctionToolset
 
 from pypsa_app.backend.schemas.agent import (
+    CallTarget,
     ChartPart,
     ChartRefPart,
     DocumentRefPart,
@@ -30,10 +31,11 @@ _PARTS: dict[str, Part] = {
 
 @dataclass(frozen=True)
 class Effects:
-    """What a tool's result does to the UI: resources touched and a chip part."""
+    """What a tool's call does to the UI and where it leads."""
 
     touches: tuple[Resource, ...]
     part: Part | None
+    target: CallTarget | None = None
 
 
 def tool[F: Callable[..., Any]](
@@ -85,4 +87,9 @@ def of(tool_def: ToolDefinition) -> Effects:
         msg = f"tool {tool_def.name!r} declares no effects"
         raise RuntimeError(msg)
     kind = metadata.get("part")
-    return Effects(tuple(metadata["touches"]), None if kind is None else _PARTS[kind])
+    target = metadata.get("target")
+    return Effects(
+        tuple(metadata["touches"]),
+        None if kind is None else _PARTS[kind],
+        None if target is None else CallTarget.model_validate(target),
+    )

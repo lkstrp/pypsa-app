@@ -160,6 +160,7 @@ class Node(BaseModel):
 
     `report` is None when the node may not end a side branch. `tools` is opaque.
     `description` tells a spawner's model what the node is for, as a spawn target.
+    `title` is shown to the user, never to the model.
     """
 
     model_config = _CONFIG
@@ -167,6 +168,7 @@ class Node(BaseModel):
     kind: ClassVar[NodeKind]
 
     id: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
+    title: str | None = None
     entry: bool = False
     accepts: type[Fields] | None = None
     facts: tuple[str, ...] = ()

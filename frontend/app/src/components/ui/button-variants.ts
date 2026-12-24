@@ -30,7 +30,7 @@ export const buttonVariants = cva(
         bar: "rounded-(--radius-control) text-muted-foreground hover:bg-foreground/8 hover:text-foreground aria-expanded:bg-foreground/8 aria-expanded:text-foreground dark:hover:bg-foreground/8",
         tile: "border-border border-dashed text-xs font-normal text-muted-foreground hover:bg-muted",
         chip: "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:border-input dark:bg-input/30",
-        knob: "bg-popover text-foreground ring-1 ring-border hover:bg-muted",
+        knob: "bg-clip-border bg-popover text-foreground ring-1 ring-border hover:bg-muted",
         command:
           "h-7 w-[380px] justify-start gap-2 rounded-(--radius-control) bg-background px-[9px] text-muted-foreground shadow-pane [&>[data-slot=kbd]]:ml-auto",
       },

@@ -30,6 +30,7 @@ from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.events import Tag, TreeBudgetExceeded, stream_nodes
 from pypsa_app.backend.agent.loop import strip_instructions
 from pypsa_app.backend.agent.tree import TreeError
+from pypsa_app.backend.schemas.agent import CallTarget, GraphNode
 from pypsa_app.backend.services.assistant import side_branch
 
 if TYPE_CHECKING:
@@ -180,7 +181,12 @@ def _tool(
     )
     tool.prepare = prepare
     touched = {r for f in held for r in getattr(f, "report_touches", ())}
-    tool.metadata = {"touches": sorted(touched), "part": None}
+    led_to = CallTarget(edge="spawn", node=GraphNode(id=target, title=node.title))
+    tool.metadata = {
+        "touches": sorted(touched),
+        "part": None,
+        "target": led_to.model_dump(),
+    }
     return tool
 
 
