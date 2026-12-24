@@ -10,6 +10,7 @@
 import { expect, test as setup } from "@playwright/test"
 import { STORAGE_STATE } from "../playwright.config"
 import { E2E_USER, ensureUser } from "./api"
+import { rail } from "./shell"
 
 setup("authenticate", async ({ page, request }) => {
   // Before the browser opens /login, because that page bounces to /setup while
@@ -23,7 +24,7 @@ setup("authenticate", async ({ page, request }) => {
 
   // The shell only renders for an authenticated session, so seeing it is what
   // proves the cookie about to be saved is good.
-  await expect(page.getByRole("link", { name: "PyPSA - all projects" })).toBeVisible()
+  await expect(rail(page)).toBeVisible()
 
   await page.context().storageState({ path: STORAGE_STATE })
 })

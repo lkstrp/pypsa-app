@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto"
 import { expect, test } from "@playwright/test"
 
-import { importFixtureNetwork } from "../helpers/api"
+import { openPalette } from "../helpers/shell"
 
 test("a rebound chat shortcut survives a reload and shows in the list", async ({
   page,
@@ -13,10 +13,11 @@ test("a rebound chat shortcut survives a reload and shows in the list", async ({
   })
   expect(project.status(), await project.text()).toBe(201)
   const { id: projectId } = (await project.json()) as { id: string }
-  // An empty project is chat-only and has no chat separator, so seed a ready network first.
-  await importFixtureNetwork(request, projectId, `shortcuts-${randomUUID().slice(0, 8)}`)
 
   await page.goto(`/projects/${projectId}`)
+  // With no tab open the chat stands alone and cannot be toggled, so open one.
+  await openPalette(page)
+  await page.getByRole("option", { name: "Open Project" }).click()
   await expect(page.getByRole("separator", { name: "Resize chat" })).toBeVisible()
 
   await page.getByRole("button", { name: "Account" }).click()

@@ -51,6 +51,17 @@
 @utility bg-row-hover-ground {
   background-color: color-mix(in oklab, var(--foreground) 3%, transparent);
 }
+/* Clips a resizable panel without cutting off the edge and shadow a card paints outside its box.
+   Desktop only: below md the stage draws no edge. Safari has no clip margin, so it does not clip. */
+@utility overflow-card {
+  @variant md {
+    overflow: visible;
+    @supports (overflow-clip-margin: 4px) {
+      overflow: clip;
+      overflow-clip-margin: 4px;
+    }
+  }
+}
 @utility shadow-header-rule {
   box-shadow: 0 1px 0 0 var(--border);
 }

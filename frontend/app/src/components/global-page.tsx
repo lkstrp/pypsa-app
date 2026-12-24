@@ -25,7 +25,7 @@ export function GlobalPage({
   children: ReactNode
 }) {
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col px-(--stage-gap) pb-(--stage-gap)">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <ShellCard header={header} className="min-h-0 flex-1">
         <div className="flex min-h-0 flex-1 max-md:flex-col">
           {aside}

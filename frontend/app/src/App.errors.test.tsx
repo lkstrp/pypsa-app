@@ -58,7 +58,7 @@ const setup = (entries: string[]) => {
   http.route("/api/v1/version/", VERSION)
   http.route("/api/v1/auth/me", ME)
   http.route("/api/v1/projects/", { data: [], meta: LIST_META })
-  // The title bar's project switcher reads the open project's name.
+  // The project switcher reads the open project's name.
   http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1" })
 
   return renderApp(

@@ -12,6 +12,8 @@ import { WorkspaceFrame } from "./WorkspaceFrame"
 import { WorkspaceTitle } from "./WorkspaceTitle"
 import { NotFound } from "@/components/NotFound"
 import { QueryBoundary } from "@/components/QueryBoundary"
+import { ShellCard, ShellCardBody } from "@/components/ui/shell-card"
+import { isNotFound } from "@/lib/api/errors"
 import { removeProject } from "./close"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { useShortcut } from "@/lib/shortcuts/dispatch"
@@ -63,7 +65,17 @@ export default function WorkspaceShell(slots: Slots) {
     <QueryBoundary
       resetKey={projectId}
       onNotFound={() => projectId && removeProject(projectId)}
-      notFound={<NotFound variant="link" />}
+      notFound={<NotFound variant="link" framed />}
+      frame={(fallback, error) =>
+        // NotFound brings its own card.
+        isNotFound(error) ? (
+          fallback
+        ) : (
+          <ShellCard className="min-h-0 flex-1">
+            <ShellCardBody className="overflow-y-auto">{fallback}</ShellCardBody>
+          </ShellCard>
+        )
+      }
     >
       <Workspace {...slots} projectId={projectId} />
     </QueryBoundary>

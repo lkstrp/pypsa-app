@@ -87,7 +87,8 @@ function AccountMenuItems() {
   )
 }
 
-export function AccountMenu() {
+export function AccountMenu({ placement = "bar" }: { placement?: "bar" | "rail" }) {
+  const rail = placement === "rail"
   const { mode, user, feedbackEnabled } = useAuth()
   const balance = useBalanceCue()
   // Local mode is "authenticated" with no user: the menu still holds Settings and feedback.
@@ -98,7 +99,7 @@ export function AccountMenu() {
   const warning = balance?.alert ? balance.label : null
   const trigger = (
     <Button
-      variant="dock"
+      variant={rail ? "rail" : "dock"}
       aria-label={warning ? `Account, ${warning}` : "Account"}
       className="relative"
     />
@@ -113,7 +114,7 @@ export function AccountMenu() {
               <AvatarFallback>{initials}</AvatarFallback>
             </Avatar>
           ) : (
-            <CircleUser className="size-4" />
+            <CircleUser className={rail ? undefined : "size-4"} />
           )}
           {/* The menu's balance row is out of sight, so a warning tone also marks the avatar. */}
           {balance?.alert && (
@@ -121,17 +122,24 @@ export function AccountMenu() {
               data-slot="balance-dot"
               aria-hidden
               className={cn(
-                "absolute -top-0.5 -right-0.5 size-2 rounded-full bg-current ring-2 ring-ground",
+                "absolute size-2 rounded-full bg-current ring-2",
+                // The rail's button is wider than its avatar, so the dot moves in to meet it.
+                rail ? "top-1 right-1 ring-card" : "-top-0.5 -right-0.5 ring-ground",
                 balance.tone,
               )}
             />
           )}
         </TooltipTrigger>
-        <TooltipContent side="bottom">
+        <TooltipContent side={rail ? "right" : "bottom"}>
           {[user?.username ?? "Account", warning].filter(Boolean).join(" · ")}
         </TooltipContent>
       </Tooltip>
-      <DropdownMenuContent variant="panel" side="bottom" align="end" className="w-59">
+      <DropdownMenuContent
+        variant="panel"
+        side={rail ? "right" : "bottom"}
+        align="end"
+        className="w-59"
+      >
         {user && (
           <>
             <div className="flex items-center gap-2.5 px-3 py-2.5">

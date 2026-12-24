@@ -29,6 +29,7 @@ import {
   type AssistantTimeline,
 } from "../helpers/assistant"
 import { createNetworkMap, growGlyphs, openNetworkMap } from "../helpers/map"
+import { expectChatOnly, openPalette, rail } from "../helpers/shell"
 
 const OUTPUT_DIR = path.join(__dirname, "..", "..", "frontend", "screenshots")
 
@@ -377,7 +378,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
   const { id: emptyProjectId } = (await emptyProject.json()) as { id: string }
   await page.goto(`/projects/${emptyProjectId}`)
   await expect(page.getByPlaceholder("Describe a question or a scenario…")).toBeVisible()
-  await expect(page.locator("[data-empty-stage]")).toHaveCount(0)
+  await expectChatOnly(page)
   await page.waitForLoadState("networkidle")
   await expect(
     page.getByTestId("assistant-header").getByRole("button", { name: "History" }),
@@ -388,9 +389,16 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await captureAll(page, "chat-only")
 
   await page.goto(`/projects/${projectId}`)
-  await expect(page.locator("[data-empty-stage]")).toBeVisible()
+  await expectChatOnly(page)
+  await openPalette(page)
+  await page.getByRole("option", { name: "Home", exact: true }).click()
+  await expect(page.locator('[data-pill^="home:"]')).toBeVisible()
   await page.waitForLoadState("networkidle")
   await captureAll(page, "home")
+  // Closed again, so the reply's layout lands on an empty stage.
+  await page.locator('[data-pill^="home:"]').click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Close", exact: true }).click()
+  await expectChatOnly(page)
   release()
 
   await expect(page.getByText(LAYOUT_REPLY)).toBeVisible()
@@ -435,7 +443,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await captureAll(page, "run")
 
   // The Runs panel opens as a tab of the group and is closed again after the shot.
-  await page.getByRole("button", { name: "Type a command or search…" }).click()
+  await openPalette(page)
   await page.getByPlaceholder("Search commands").fill("Open Runs")
   await page.keyboard.press("Enter")
   await expect(page.locator('[data-pill^="activity:"]')).toBeVisible()
@@ -477,7 +485,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await page.goto("about:blank")
   await page.goto(stageUrl)
   await expect(page.locator('[data-pill^="report:"]')).toBeVisible()
-  await page.getByRole("button", { name: "Type a command or search…" }).click()
+  await openPalette(page)
   await page
     .locator('[data-slot="command-group"]', { hasText: "Compare with…" })
     .getByRole("option")
@@ -499,12 +507,9 @@ test("capture design reference screenshots", async ({ page, request }) => {
   })
   await page.keyboard.press("Escape")
 
-  const commandBar = page.getByRole("button", {
-    name: "Type a command or search…",
-  })
   const openCommand = (query?: string) => async () => {
     await page.keyboard.press("Escape")
-    await commandBar.click()
+    await openPalette(page)
     const input = page.getByPlaceholder("Search commands")
     await input.waitFor()
     if (query) await input.fill(query)
@@ -666,7 +671,7 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await page.goto("/admin/users")
   await page.waitForLoadState("networkidle")
   const releaseProjects = await holdRequests(page, projectsList)
-  await page.getByRole("link", { name: "PyPSA - all projects" }).click()
+  await rail(page).getByRole("link", { name: "Projects" }).click()
   await expect(page).toHaveURL(/\/projects$/)
   await captureAll(page, "global-projects-loading", undefined, {
     loading: true,

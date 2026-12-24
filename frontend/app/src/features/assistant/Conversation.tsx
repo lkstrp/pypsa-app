@@ -44,7 +44,7 @@ function ConversationContent({
   return (
     <StickToBottom.Content
       data-slot="ai-conversation-content"
-      className={cn("flex min-h-full flex-col", narrow && "mx-auto w-full max-w-3xl")}
+      className={cn("flex min-h-full flex-col", narrow && "mx-auto w-full max-w-160")}
     >
       <div role="log" className={cn("flex flex-col gap-4 px-3.5 pt-2 pb-1.5", className)}>
         {children}

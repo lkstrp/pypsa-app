@@ -64,6 +64,7 @@ vi.mock("@/lib/hooks/use-mobile", async () => {
 
 const setMobile = (v: boolean) => act(() => mobileFlag.set(v))
 
+let onLayoutChange: ((l: Record<string, number>) => void) | undefined
 let onLayoutChanged: ((l: Record<string, number>) => void) | undefined
 let collapsed = false
 const panelApi = {
@@ -82,19 +83,28 @@ vi.mock("@/components/ui/resizable", async () => {
   return {
     ResizablePanelGroup: ({
       defaultLayout,
+      className,
+      onLayoutChange: onChange,
       onLayoutChanged: onChanged,
       groupRef,
       children,
     }: {
       defaultLayout?: unknown
+      className?: string
+      onLayoutChange?: (l: Record<string, number>) => void
       onLayoutChanged?: (l: Record<string, number>) => void
       groupRef?: { current: unknown }
       children?: React.ReactNode
     }) => {
+      onLayoutChange = onChange
       onLayoutChanged = onChanged
       if (groupRef) groupRef.current = groupApi
       return (
-        <div data-testid="panel-group" data-default-layout={JSON.stringify(defaultLayout)}>
+        <div
+          data-testid="panel-group"
+          data-default-layout={JSON.stringify(defaultLayout)}
+          className={className}
+        >
           {children}
         </div>
       )
@@ -106,6 +116,7 @@ vi.mock("@/components/ui/resizable", async () => {
       maxSize,
       panelRef,
       inert,
+      className,
       children,
     }: {
       id?: string
@@ -114,6 +125,7 @@ vi.mock("@/components/ui/resizable", async () => {
       maxSize?: string
       panelRef?: { current: unknown }
       inert?: boolean
+      className?: string
       children?: React.ReactNode
     }) => {
       useEffect(() => {
@@ -126,6 +138,7 @@ vi.mock("@/components/ui/resizable", async () => {
           data-min-size={minSize}
           data-max-size={maxSize}
           inert={inert}
+          className={className}
         >
           {children}
         </div>
@@ -151,6 +164,7 @@ let fetchStub: FetchStub
 
 beforeEach(() => {
   mobileFlag.set(false)
+  onLayoutChange = undefined
   onLayoutChanged = undefined
   collapsed = false
   panelApi.collapse.mockClear()
@@ -438,6 +452,19 @@ describe("WorkspaceFrame on desktop", () => {
     })
   })
 
+  it("gives the column its gap and edge back while a drag opens it, before the release", async () => {
+    setFrame({ chatHidden: true })
+    renderFrame()
+    await screen.findByTestId("chat-pane")
+    expect(screen.getByTestId("panel-group")).toHaveClass("-ml-(--stage-gap)")
+    expect(screen.getByTestId("assistant")).toHaveClass("overflow-hidden!")
+
+    act(() => onLayoutChange?.({ assistant: 30, "editor-area": 70 }))
+    expect(useLayoutStore.getState().frame.chatHidden).toBe(true)
+    expect(screen.getByTestId("panel-group")).not.toHaveClass("-ml-(--stage-gap)")
+    expect(screen.getByTestId("assistant")).toHaveClass("overflow-card!")
+  })
+
   it("labels the handle Show chat while hidden and Resize chat while showing", async () => {
     renderFrame()
     await screen.findByTestId("chat-pane")
@@ -621,12 +648,13 @@ describe("the workspace shell's chat-only mode", () => {
     expect(screen.getByTestId("editor-area")).toBeInTheDocument()
   })
 
-  it("shows Home beside the column for a project with a network", async () => {
+  it("shows Home beside the column below md for a project with a network", async () => {
+    mobileFlag.set(true)
     routeProject(fetchStub, ALPHA, { networks: [NETWORK_ENTRY] })
     renderShell()
 
     expect(await screen.findByTestId("home")).toBeInTheDocument()
-    expect(screen.getByTestId("chat-pane")).toBeVisible()
+    expect(screen.getByRole("button", { name: "Show assistant" })).toBeInTheDocument()
     expect(screen.getByTestId("editor-area")).toBeInTheDocument()
   })
 
@@ -846,7 +874,8 @@ describe("the chat and group shortcuts on the workspace shell", () => {
   const renderOpen = async () => {
     routeProject(fetchStub, ALPHA, { networks: [NETWORK_ENTRY] })
     renderShell()
-    await screen.findByTestId("home")
+    act(() => openTabDoor(net("n1")))
+    await within(editorTabStrip()).findByRole("tab")
   }
 
   it("Mod+J toggles the chat once per press, also from a text field", async () => {
@@ -878,8 +907,6 @@ describe("the chat and group shortcuts on the workspace shell", () => {
 
   it("Mod+\\ opens a new group outside text fields only, and not below md", async () => {
     await renderOpen()
-    act(() => openTabDoor(net("n1")))
-    await within(editorTabStrip()).findByRole("tab")
     fireEvent.keyDown(draftBox(), { key: "\\", ...mod })
     expect(groups()).toBe(1)
     await setMobile(true)

@@ -190,7 +190,10 @@ export function ChatPane({
               </ConversationContent>
             </Conversation>
             <div
-              className={cn("shrink-0 px-2 pt-1.5 pb-2", chatOnly && "mx-auto w-full max-w-3xl")}
+              className={cn(
+                "shrink-0 px-2 pt-1.5 pb-2 md:px-3.5",
+                chatOnly && "mx-auto w-full max-w-160",
+              )}
             >
               <RunningLine items={running} onReveal={revealRow} />
               {composer}

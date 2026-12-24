@@ -327,13 +327,12 @@ describe("AssistantColumn", () => {
     await waitFor(() => expect(lastSessionFilter()).toEqual(projectFacet(ALPHA)))
   })
 
-  it("constrains the header to the centred column width only in chat-only", async () => {
+  it("does not centre the header in chat-only", async () => {
     routes({ sessions: TWO })
     renderUi(<AssistantColumn projectId={ALPHA} />)
     const header = await screen.findByTestId("assistant-header")
-    expect(header).not.toHaveClass("max-w-3xl")
     act(() => useLayoutStore.getState().setChatOnly(true))
-    expect(screen.getByTestId("assistant-header")).toHaveClass("mx-auto", "max-w-3xl")
+    expect(header).not.toHaveClass("mx-auto")
     act(() => useLayoutStore.getState().setChatOnly(false))
   })
 

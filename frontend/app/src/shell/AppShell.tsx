@@ -1,12 +1,13 @@
 /**
- * The application frame, a column of top bar and routed page. Run completion
- * notices and dialogs live here so pages stay pure content.
+ * The application frame, with the rail beside the routed page or the top bar above it below `md`.
+ * Run completion notices and dialogs live here so pages stay pure content.
  */
 import { Suspense, useEffect } from "react"
 import { Outlet, useLocation } from "react-router"
 import { useBaselineTitle } from "@/lib/document-title"
 import { useRunCompletionNotices } from "@/features/runs"
 import { useProjectId } from "@/workspace"
+import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { useAuth } from "@/lib/stores/auth"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { ShortcutHost, useShortcut } from "@/lib/shortcuts/dispatch"
@@ -14,6 +15,7 @@ import { useShellStore } from "./store"
 import { AppDialogs } from "./AppDialogs"
 import { CommandPalette } from "./CommandPalette"
 import { focusComposer, routeHasComposer } from "./composer"
+import { Rail } from "./Rail"
 import { RouteFallback } from "./RouteFallback"
 import { TitleBar } from "./TitleBar"
 
@@ -29,6 +31,7 @@ const sectionOf = (pathname: string): string => pathname.split("/").filter(Boole
 export function AppShell() {
   const { pathname } = useLocation()
   const { runsEnabled } = useAuth()
+  const isMobile = useIsMobile()
   // The baseline title for every routed page. A detail page below overrides it.
   useBaselineTitle(SECTIONS[sectionOf(pathname)])
   // A run outlives the user's attention, so finishing has to announce itself.
@@ -56,20 +59,17 @@ export function AppShell() {
 
   return (
     <>
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="relative flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col">
-            <TitleBar commandBar={<CommandPalette />} />
-            <div className="relative flex min-h-0 flex-1 flex-col">
-              <main className="flex min-h-0 flex-1 flex-col">
-                <Suspense fallback={<RouteFallback />}>
-                  <Outlet />
-                </Suspense>
-              </main>
-            </div>
-          </div>
-        </div>
+      {/* The one place the outer gap is set; pages and the workspace bring no padding. */}
+      <div className="flex h-full min-h-0 flex-col md:flex-row md:gap-(--stage-gap) md:p-(--stage-gap)">
+        {/* One slot for both, so crossing md never remounts the page. */}
+        {isMobile ? <TitleBar /> : <Rail />}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col max-md:px-(--stage-gap) max-md:pb-(--stage-gap)">
+          <Suspense fallback={<RouteFallback />}>
+            <Outlet />
+          </Suspense>
+        </main>
       </div>
+      <CommandPalette />
       <AppDialogs />
       <ShortcutHost />
     </>

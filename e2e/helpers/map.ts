@@ -42,6 +42,12 @@ export async function openNetworkMap(page: Page, projectId: string, mapId: strin
   await expect(
     page.locator("[data-map-chrome]").getByText("Installed Capacity", { exact: true }),
   ).toBeVisible({ timeout: 45_000 })
+  // The first fit runs when the network loads, before or after the panels narrowed the map, so frame it again.
+  await page.getByRole("button", { name: "Fit", exact: true }).click()
+  // The glyphs rebuild for the new zoom a frame later, which is when the map stops being idle.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  )
   await expect(mapRoot).toBeVisible({ timeout: 45_000 })
   await page.mouse.move(0, 0)
 }

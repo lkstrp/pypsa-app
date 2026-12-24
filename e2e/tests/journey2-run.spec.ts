@@ -14,6 +14,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test"
 
 import { fillFixtureWorkflow, submitFixtureRun } from "../helpers/api"
+import { expectChatOnly } from "../helpers/shell"
 
 /** The fixture workflow's happy-path config. `config/fail.yaml` is the other one. */
 const CONFIGFILE = "config/config.yaml"
@@ -111,7 +112,7 @@ test("a run launched from a new project reaches completed", async ({ page }) => 
   // beside it (the overview page is gone), so the run page is reached by its
   // own URL.
   await page.goto(`/projects/${projectId}`)
-  await expect(page.locator("[data-empty-stage]")).toBeVisible()
+  await expectChatOnly(page)
   await expect(page.getByTestId("assistant-header")).toBeVisible()
 
   await page.goto(`/projects/${projectId}/runs/${runId}`)

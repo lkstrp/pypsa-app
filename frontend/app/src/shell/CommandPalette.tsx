@@ -11,12 +11,9 @@ import {
   CommandItem,
   CommandList,
 } from "@/components/ui/command"
-import { IconButton } from "@/components/icon-button"
-import { Button } from "@/components/ui/button"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { Kbd } from "@/components/ui/kbd"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
-import { Search } from "lucide-react"
 import { LIBRARY_KINDS } from "@/features/library"
 import { useActiveSessions } from "@/features/assistant"
 import { useAuth } from "@/lib/stores/auth"
@@ -227,11 +224,10 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
 
 const ALL_CONTEXTS = ["outside", "composer", "field"] as const
 
-/** The title-bar field and the centred dialog it opens, the same at every width. */
+/** The palette's dialog and shortcut, mounted once. The rail and the phone's title bar toggle it. */
 export function CommandPalette() {
   const open = useShellStore((s) => s.paletteOpen)
   const setOpen = useShellStore((s) => s.setPaletteOpen)
-  const isMobile = useIsMobile()
 
   // Open, the palette's own input is a text field, so it must still close the palette from there.
   useShortcut(
@@ -243,33 +239,11 @@ export function CommandPalette() {
 
   useEffect(() => (open ? beginPicking() : undefined), [open])
 
-  // The bar would truncate to a stub on a phone's title bar, so it is a button there.
-  const trigger = isMobile ? (
-    <IconButton label="Type a command or search…" side="bottom" onClick={() => setOpen(!open)}>
-      <Search className="size-4" />
-    </IconButton>
-  ) : (
-    <Button
-      variant="command"
-      aria-label="Type a command or search…"
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      onClick={() => setOpen(!open)}
-    >
-      <Search className="size-4 shrink-0" />
-      <span className="min-w-0 truncate">Type a command or search…</span>
-      <ShortcutKbd id="palette.open" />
-    </Button>
-  )
-
   return (
-    <>
-      {trigger}
-      <CommandDialog open={open} onOpenChange={setOpen}>
-        <QueryBoundary>
-          <PaletteBody onDone={() => setOpen(false)} />
-        </QueryBoundary>
-      </CommandDialog>
-    </>
+    <CommandDialog open={open} onOpenChange={setOpen}>
+      <QueryBoundary>
+        <PaletteBody onDone={() => setOpen(false)} />
+      </QueryBoundary>
+    </CommandDialog>
   )
 }

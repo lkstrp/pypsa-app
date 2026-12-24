@@ -17,27 +17,27 @@ TypeScript 5.
 
 ## The shape of the app
 
-Almost every screen is an ordinary routed page inside `shell/AppShell.tsx`: a nav
-rail on the left and a title bar above, the routed page in the middle. Networks, runs, projects, settings and admin
+Almost every screen is an ordinary routed page inside `shell/AppShell.tsx`: a rail of icons
+on the left (below `md`, a top bar above), the routed page beside it. Networks, runs, projects, settings and admin
 are all just pages, declared in one route table in `src/App.tsx`.
 
 The exception is the workspace, the app's one tabbed surface, mounted under
 `/projects/:projectId/*`. There the shell reads:
 
 ```
-rail | stage (1 to 3 groups) | assistant column
+rail | assistant column | stage (1 to 3 groups)
 ```
 
-The rail, title bar (project switcher, command bar, undo and redo, On stage) and the Library and Activity flyouts belong to the shell (`src/shell/`); `App.tsx` is the route table only. `workspace/WorkspaceFrame.tsx` owns the
-stage and the assistant column as two resizable columns on the ground. The column is always mounted on
-desktop and has no toggle, and an empty stage shows Home, except in a fresh project with no networks,
-runs or reports, where the column stands alone until a tab opens. `workspace/` remembers how wide the two sit,
-so a reload restores the frame the user left. Below md the stage and the column swap. `/projects/new` mounts
+The rail, the top bar, the project switcher, the command palette and On stage belong to the shell (`src/shell/`); `App.tsx` is the route table only. `workspace/WorkspaceFrame.tsx` owns the
+assistant column and the stage as two resizable columns, each a card on desktop. On desktop the column stands alone
+while no tab is open, and beside a stage it can be hidden (⌘J). `workspace/` remembers how wide the two sit,
+so a reload restores the frame the user left. Below md the stage and the column swap, an empty stage shows Home, and
+only a fresh project with no networks, runs or reports shows the column alone. `/projects/new` mounts
 the same shell with no project: a blank assistant column whose first send creates the project.
 
 `src/workspace/` is the engine of that surface; `src/shell/` is the chrome (`RootLayout`,
-`AppShell`, rail, title bar, flyouts, command bar, On stage, dialog host, shell store). Each
-library kind declares an `explorer` entry on its `kind.ts`; the library (`features/library`) and the command bar's entity
+`AppShell`, rail, top bar, command palette, On stage, dialog host, shell store). Each
+library kind declares an `explorer` entry on its `kind.ts`; the library (`features/library`) and the palette's entity
 commands iterate the kinds.
 
 **Tabs** are the artifacts worth editing side by side, and there are three kinds: `network`,
@@ -63,7 +63,7 @@ explain most of the shell.
 |---|---|
 | `src/components/ui/` | Base UI primitives (Base UI + Tailwind), no domain knowledge |
 | `src/workspace/` | The one tabbed surface: kind table, layout store and codec (`layout/`), URL sync, stage of groups and pills (`stage/`), tab page |
-| `src/shell/` | App chrome: `RootLayout`, rail, title bar, flyouts, project switcher, command bar, On stage, dialog host, shell store |
+| `src/shell/` | App chrome: `RootLayout`, rail, top bar, project switcher, command palette, On stage, dialog host, shell store |
 | `src/components/` (root) | Widgets shared across features — list controls and rows, confirm dialog, error boundary |
 | `src/features/<domain>/` | One domain each: its pages, its panels, its dialogs |
 | `src/lib/stores/` | Zustand stores and the hooks that read them. `auth.ts` is the session and capability source of truth |

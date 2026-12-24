@@ -39,7 +39,8 @@ const itemVariants = cva(
         default: "border-transparent",
         outline: "border-border",
         muted: "border-transparent bg-muted/50",
-        bubble: "rounded-(--radius-surface) border-transparent bg-card shadow-pane",
+        bubble:
+          "rounded-(--radius-surface) border-transparent bg-card shadow-pane in-data-[surface=card]:bg-muted in-data-[surface=card]:shadow-none",
         option: "rounded-sm border-transparent hover:bg-muted",
         panel:
           "border-transparent hover:bg-accent [a]:hover:bg-accent aria-disabled:hover:bg-transparent [&[aria-current]:not([aria-current=false])]:bg-accent [&[aria-current]:not([aria-current=false])]:text-accent-foreground data-current:bg-accent data-current:text-accent-foreground",

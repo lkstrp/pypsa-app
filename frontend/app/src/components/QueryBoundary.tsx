@@ -44,17 +44,17 @@ export function QueryBoundary({
   onNotFound?: (error: ApiError) => void
   className?: string
   /** Wraps whichever fallback renders, for a caller whose children are not inline (a dialog). */
-  frame?: (fallback: ReactNode) => ReactNode
+  frame?: (fallback: ReactNode, error: Error) => ReactNode
   /** Replaces the fallback for a failed request; a 404 still renders `notFound`, a crash the disclosure. */
   renderError?: (error: RequestFailure, retry: () => void) => ReactNode
 }) {
-  const framed = (node: ReactNode) => (frame ? frame(node) : node)
   return (
     <QueryErrorResetBoundary>
       {({ reset }) => (
         <ErrorBoundary
           resetKey={resetKey}
           fallback={(error, resetBoundary) => {
+            const framed = (node: ReactNode) => (frame ? frame(node, error) : node)
             if (isNotFound(error)) {
               return framed(
                 <NotFoundFallback
