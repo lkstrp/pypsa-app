@@ -46,7 +46,9 @@ async def _attempt(spec: RunSpec) -> bool:
         sampled = True
         with new_session() as db:
             run = db.get(Run, spec.run_id)
+            user_id = None
             if run is not None:
+                user_id = run.user_id
                 # Only a confirmed stop closes the microVM's billing span.
                 if stopped:
                     _stamp_stop(db, run, REAL)
@@ -56,10 +58,9 @@ async def _attempt(spec: RunSpec) -> bool:
             # A failed final sample keeps the job, so a retry meters the tail.
             done = stopped and sampled
             db.commit()
-            if run is not None:
-                # A retry's sample can overdraw a hard wallet like a monitor's tick.
-                # Ahead of closing the job, so a failed enforcement is retried.
-                _enforce_wallet(db, run, SoftWarning())
+            # A retry's sample can overdraw a hard wallet like a monitor's tick.
+            # Ahead of closing the job, so a failed enforcement is retried.
+            _enforce_wallet(db, spec.run_id, user_id, SoftWarning())
             if done:
                 queue.mark_done(db, "stop", spec.run_id)
                 db.commit()

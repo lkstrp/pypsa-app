@@ -36,7 +36,12 @@ from pypsa_app.worker.jobs.run import (
 )
 from runner import _control as control
 from runner._models import JobStatusResponse, UsageSample
-from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.fakes.compute import (
+    FakeComputeBackend,
+    LockProbeBackend,
+    delete_run,
+    install_fake_backend,
+)
 from tests.support.settings import settings_override
 from tests.support.timing import FakeClock, fast_timing
 from tests.support.users import add_user
@@ -51,6 +56,8 @@ from tests.worker.jobs.run.helpers import (
 )
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.orm import Session
 
 RUNNING = JobStatusResponse(job_id="x", state="running")
@@ -768,3 +775,144 @@ async def test_a_timed_out_create_bills_its_request_time_and_the_retry_sleep(
     assert _reload(db, run).launched_at == start
     overbill = (created_at[0] - start).total_seconds()
     assert overbill == read_timeout + retry
+
+
+async def test_the_exit_is_stamped_before_the_ticks_sample(db: Session) -> None:
+    run = _run(db)
+    clock = FakeClock()
+    fake = FakeComputeBackend([_created(4), EXITED])
+    asked_at: list[datetime] = []
+
+    def slow_usage(final: bool) -> None:  # noqa: FBT001 the hook is positional
+        if not final:
+            asked_at.append(clock.wall)
+            clock.advance(50)
+
+    fake.on_usage = slow_usage
+    install_fake_backend(fake)
+
+    await _execute(run, fast_timing(clock))
+
+    assert [_reload(db, run).stopped_at] == asked_at
+
+
+# A monitor that never sees the exit, so only the run ending confirms the stop.
+STOPPED_BY_THE_ENDING = [_created(4), *([UnavailableError("down")] * 10)]
+
+
+async def test_a_stop_confirmed_by_the_ending_is_stamped_before_the_final_sample(
+    db: Session,
+) -> None:
+    run = _run(db)
+    clock = FakeClock()
+    fake = FakeComputeBackend(STOPPED_BY_THE_ENDING)
+    asked_at: list[datetime] = []
+
+    def slow_usage(final: bool) -> None:  # noqa: FBT001 the hook is positional
+        assert final
+        asked_at.append(clock.wall)
+        clock.advance(50)
+
+    fake.on_usage = slow_usage
+    install_fake_backend(fake)
+
+    with pytest.raises(WorkflowFailedError):
+        await _execute(
+            run, fast_timing(clock, monitor_interval=10.0, max_monitor_errors=3)
+        )
+
+    assert [_reload(db, run).stopped_at] == asked_at
+
+
+async def test_a_good_final_sample_makes_up_for_a_failed_earlier_one(
+    db: Session,
+) -> None:
+    run = _run(db)
+    fake = FakeComputeBackend(
+        [EXITED], usage_samples=[UnavailableError("sacct down"), [_sample(12)]]
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert [call[2] for call in fake.usage_calls] == [False, True]
+    assert _total(db) == Decimal(12)
+    assert not _meter_job_open(run)
+
+
+async def test_the_database_is_free_to_write_during_a_ticks_sample(
+    db: Session,
+) -> None:
+    if db.get_bind().dialect.name != "sqlite":
+        pytest.skip("only SQLite has one write lock")
+    run = _run(db)
+    fake = LockProbeBackend([RUNNING, EXITED])
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    probes = [error for final, error in fake.lock_probes if not final]
+    assert probes
+    assert set(probes) == {None}
+
+
+async def test_the_database_is_free_to_write_during_the_final_sample(
+    db: Session,
+) -> None:
+    if db.get_bind().dialect.name != "sqlite":
+        pytest.skip("only SQLite has one write lock")
+    run = _run(db)
+    fake = LockProbeBackend([RUNNING, EXITED])
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert [probe for probe in fake.lock_probes if probe[0]] == [(True, None)]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [[_sample(5)], UnavailableError("sacct down")],
+    ids=["sampled", "usage_failed"],
+)
+@pytest.mark.parametrize("at_final", [False, True], ids=["tick", "ending"])
+async def test_a_run_deleted_during_its_sample_ends_unbilled(
+    db: Session, answer: list[UsageSample] | Exception, *, at_final: bool
+) -> None:
+    settings_override(
+        mode="server", billing={"enabled": True, "default_monthly_credit": None}
+    )
+    run = _run(db)
+    run_id = run.id
+    samples = [[], answer] if at_final else [answer]
+    fake = FakeComputeBackend([EXITED], usage_samples=samples)
+
+    def delete_mid_sample(final: bool) -> None:  # noqa: FBT001 the hook is positional
+        if final is at_final:
+            delete_run(run_id)
+
+    fake.on_usage = delete_mid_sample
+    install_fake_backend(fake)
+
+    assert await _execute(run) is None
+
+    assert fake.usage_calls[-1][2] is at_final
+    assert _rows(db) == []
+
+
+async def test_a_worker_stop_during_the_final_sample_keeps_the_stop_stamp(
+    db: Session,
+) -> None:
+    run = _run(db)
+    clock = FakeClock()
+    fake = FakeComputeBackend(STOPPED_BY_THE_ENDING)
+    fake.on_usage = lambda _final: request_stop(asyncio.current_task())
+    install_fake_backend(fake)
+
+    with pytest.raises(WorkerStopping):
+        await _execute(
+            run, fast_timing(clock, monitor_interval=10.0, max_monitor_errors=3)
+        )
+
+    assert [call[2] for call in fake.usage_calls] == [True]
+    assert _reload(db, run).stopped_at == clock.wall

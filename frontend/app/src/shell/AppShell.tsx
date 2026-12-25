@@ -17,7 +17,9 @@ import { CommandPalette } from "./CommandPalette"
 import { focusComposer, routeHasComposer } from "./composer"
 import { Rail } from "./Rail"
 import { RouteFallback } from "./RouteFallback"
+import { usePageScope } from "./scope"
 import { TitleBar } from "./TitleBar"
+import { ViewSheet } from "./ViewHost"
 
 /** Root labels by first pathname segment, for the baseline document title. */
 const SECTIONS: Record<string, string> = {
@@ -41,6 +43,10 @@ export function AppShell() {
   useEffect(() => {
     if (projectId) useShellStore.getState().visitProject(projectId)
   }, [projectId])
+  // Cleared on the way out, not in, so a sheet opened while its project activates stays.
+  const scope = usePageScope()
+  const scopeProjectId = scope.kind === "project" ? scope.projectId : undefined
+  useEffect(() => () => useShellStore.getState().setSheetView(null), [isMobile, scopeProjectId])
 
   const inWorkspace = projectId !== undefined
   const hasComposer = routeHasComposer(pathname)
@@ -69,6 +75,7 @@ export function AppShell() {
           </Suspense>
         </main>
       </div>
+      {isMobile && <ViewSheet />}
       <CommandPalette />
       <AppDialogs />
       <ShortcutHost />

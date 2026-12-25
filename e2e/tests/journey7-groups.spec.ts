@@ -1,4 +1,4 @@
-/** Journey 7: Mod+Backslash opens Project as a narrow left group, closing its tab folds back. */
+/** Journey 7: Mod+Backslash on a single tab, edge drops up to the group cap and an old link. */
 import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 
@@ -18,7 +18,7 @@ async function groups(page: Page): Promise<string[][]> {
   )
 }
 
-test("mod+backslash opens Project on the left, closing it leaves one group", async ({
+test("mod+backslash on a single tab opens the Explorer and adds no group", async ({
   page,
   request,
 }) => {
@@ -36,27 +36,16 @@ test("mod+backslash opens Project on the left, closing it leaves one group", asy
   await page.goto(`/projects/${projectId}/reports/${reportId}`)
   await expect(page.locator('[data-pill^="report:"]')).toBeVisible()
   await expect(page.locator("[data-group-id]")).toHaveCount(1)
+  const explorer = page.getByRole("region", { name: "Explorer", exact: true })
+  await expect(explorer).toHaveCount(0)
 
   // No text field has focus, so the shortcut reaches the workspace.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.keyboard.press("ControlOrMeta+Backslash")
 
-  await expect(page.locator("[data-group-id]")).toHaveCount(2)
-  await expect
-    .poll(async () => (await groups(page)).map((g) => g[0]?.split(":")[0]))
-    .toEqual(["library", "report"])
-
-  const [left, right] = await page
-    .locator("[data-group-id]")
-    .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width))
-  expect(left).toBeGreaterThan(200)
-  expect(left).toBeLessThan(right)
-
-  await page.locator('[data-pill^="library:"]').click({ button: "right" })
-  await page.getByRole("menuitem", { name: "Close", exact: true }).click()
+  await expect(explorer).toBeVisible()
   await expect(page.locator("[data-group-id]")).toHaveCount(1)
-  await expect(page.locator('[data-pill^="library:"]')).toHaveCount(0)
-  await expect(page.locator('[data-pill^="report:"]')).toBeVisible()
+  await expect.poll(() => groups(page)).toEqual([[`report:${reportId}`]])
 })
 
 /** Drags a tab pill onto the right edge with stepped pointer input, which pragmatic-drag-and-drop needs. */

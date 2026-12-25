@@ -19,7 +19,7 @@ import { expect, test, type Page } from "@playwright/test"
 
 import { createDocument, importFixtureNetwork } from "../helpers/api"
 import { stubAssistantReply, stubAssistantTimeline } from "../helpers/assistant"
-import { expectChatOnly, openPalette } from "../helpers/shell"
+import { expectChatOnly, openView } from "../helpers/shell"
 
 /** The record of a turn the server undid without touching any file, run or report. */
 const UNDONE = {
@@ -95,10 +95,8 @@ test("a turn rearranges the stage, undo restores it, a reload applies nothing", 
   await stubUndo(page, [])
   await page.goto(`/projects/${projectId}`)
   await expectChatOnly(page)
-  await openPalette(page)
-  await page.getByPlaceholder("Search commands").fill("Open Project")
-  await page.getByRole("option", { name: "Open Project" }).click()
-  await page.getByRole("button", { name: mapName }).click()
+  const explorer = await openView(page, "Explorer")
+  await explorer.getByRole("button", { name: mapName }).click()
   await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
   await expect(page.locator("[data-group-id]")).toHaveCount(1)
   await page.keyboard.press("Escape")
@@ -174,10 +172,8 @@ test("a report opens mid-reply, undo from the card and Cmd+Z take turns back", a
 
   await page.goto(`/projects/${projectId}`)
   await expectChatOnly(page)
-  await openPalette(page)
-  await page.getByPlaceholder("Search commands").fill("Open Project")
-  await page.getByRole("option", { name: "Open Project" }).click()
-  await page.getByRole("button", { name: mapName }).click()
+  const explorer = await openView(page, "Explorer")
+  await explorer.getByRole("button", { name: mapName }).click()
   await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
   await page.keyboard.press("Escape")
   const before = await panes(page)

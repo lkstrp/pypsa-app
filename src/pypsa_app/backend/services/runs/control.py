@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from datetime import timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
 from starlette.concurrency import run_in_threadpool
@@ -42,6 +43,12 @@ if TYPE_CHECKING:
     from pypsa_app.backend.services.access.policy import Access
 
 logger = logging.getLogger(__name__)
+
+_DELETE_STOP_DELAY = timedelta(seconds=30)
+"""Hold on a deleted run's ``stop`` job, so the inline delete normally ends first.
+
+A stop overlapping the delete could write its marker back into the removed directory.
+"""
 
 
 async def stop_job(run_id: uuid.UUID, *, retired: bool = False) -> None:
@@ -126,16 +133,24 @@ def settle_and_stop(
     *,
     reason: str | None = None,
     only_from: RunStatus | None = None,
+    stop_delay: timedelta | None = None,
 ) -> bool:
     """Settle a run no worker will settle and hand its backend job to a ``stop`` job.
 
     Return whether the transition won, a lost one enqueues nothing. The caller commits,
-    so the status and the stop land together.
+    so the status and the stop land together. ``stop_delay`` holds a new stop job back.
     """
     won = transition(db, run_id, to, reason=reason, only_from=only_from)
     if won:
         # ``wake`` reuses an open stop job, so a repeated settle adds none.
-        queue.enqueue(db, "stop", run_id, group_key=f"run:{run_id}", wake=True)
+        queue.enqueue(
+            db,
+            "stop",
+            run_id,
+            group_key=f"run:{run_id}",
+            wake=True,
+            delay=stop_delay,
+        )
     return won
 
 
@@ -184,13 +199,13 @@ def cancel_session_run(
 def _settle_for_delete(db: Session, run: Run) -> _Target | None:
     """Return the DB half before the backend call.
 
-    It settles an active run CANCELLED, revokes its store token and loads the backend
-    and workdir.
+    It settles an active run CANCELLED, which also hands its job to a delayed ``stop``
+    job, revokes its store token and loads the backend and workdir.
 
     The token goes first, so a row kept for a retried delete grants no store writes.
     """
     if run.status not in TERMINAL_STATUSES:
-        transition(db, run.id, RunStatus.CANCELLED)
+        settle_and_stop(db, run.id, RunStatus.CANCELLED, stop_delay=_DELETE_STOP_DELAY)
         db.commit()
     if run.store_token_hash is not None:
         run.store_token_hash = None
@@ -210,7 +225,8 @@ async def release_run(db: Session, run: Run) -> None:
     """Settle an active run CANCELLED, remove its job and logs.
 
     The job removal is best-effort, so a project delete goes ahead whatever the backend
-    answers.
+    answers. Once the project's rows are gone, the run's ``stop`` job closes without
+    stopping anything.
     """
     target = await run_in_threadpool(_settle_for_delete, db, run)
     run_id = run.id
@@ -222,9 +238,10 @@ async def release_run(db: Session, run: Run) -> None:
 async def _delete_run(db: Session, run: Run, *, force: bool) -> MessageResponse:
     """Settle the run, remove its job, logs and row.
 
-    When the backend cannot remove the job, the row and logs stay so a second delete
-    retries the stop. ``force`` removes the row regardless. The run is settled
-    CANCELLED either way.
+    When the backend cannot remove the job, the ``stop`` job of a run that was active
+    keeps retrying the cancel. The row and logs stay until a second delete removes
+    them. ``force`` removes the row regardless. An active run is settled CANCELLED
+    either way.
     """
     target = await run_in_threadpool(_settle_for_delete, db, run)
     run_id = run.id

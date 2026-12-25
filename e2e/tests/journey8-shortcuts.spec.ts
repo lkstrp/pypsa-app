@@ -17,7 +17,7 @@ test("a rebound chat shortcut survives a reload and shows in the list", async ({
   await page.goto(`/projects/${projectId}`)
   // With no tab open the chat stands alone and cannot be toggled, so open one.
   await openPalette(page)
-  await page.getByRole("option", { name: "Open Project" }).click()
+  await page.getByRole("option", { name: "Home", exact: true }).click()
   await expect(page.getByRole("separator", { name: "Resize chat" })).toBeVisible()
 
   await page.getByRole("button", { name: "Account" }).click()

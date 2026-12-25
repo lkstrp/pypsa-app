@@ -69,7 +69,7 @@ const GOLDEN: [string, Layout][] = [
 describe("codec v2", () => {
   it.each(GOLDEN)("prints and parses %s", (str, layout) => {
     expect(printLayout(layout, table)).toBe(str)
-    expect(parseLayout(str, table)).toEqual({ layout, unresolved: [] })
+    expect(parseLayout(str, table)).toEqual({ layout, unresolved: [], retired: false })
   })
 
   it("encodes an empty layout as null", () => {
@@ -94,7 +94,7 @@ describe("codec v2", () => {
     )
     const str = printLayout(layout, table)!
     expect(str).toBe("#v2/map.a/b.c%7Ed~report.x%25%2C%28%29%2A%3Ay*")
-    expect(parseLayout(str, table)).toEqual({ layout, unresolved: [] })
+    expect(parseLayout(str, table)).toEqual({ layout, unresolved: [], retired: false })
   })
 
   it("does not fold below the group cap", () => {
@@ -262,5 +262,47 @@ describe("registry-backed codec", () => {
 
   it("encodes through the registry tokens", () => {
     expect(encodeLayout(L(group(1, [["network", "x"]], 100)))).toBe("#v2/net.x")
+  })
+})
+
+describe("retired panels", () => {
+  const read = (hash: string) => {
+    const decoded = decodeLayout(hash, "p1")
+    if ("error" in decoded) throw new Error(decoded.error)
+    return {
+      retired: decoded.retired,
+      unresolved: decoded.unresolved,
+      groups: decoded.layout.groups.map((g) => ({
+        tabs: g.tabs.map((t) => `${t.ref.kind}:${t.ref.id}`),
+        active: g.active,
+        size: g.size,
+      })),
+    }
+  }
+
+  it.each([
+    ["v2", "#v2/lib.:30,net.n1"],
+    ["v1", "#v1/h(lib.:30,net.n1:70)"],
+  ])("drops a %s group left empty and shares out its width", (_v, hash) => {
+    expect(read(hash)).toEqual({
+      retired: true,
+      unresolved: [],
+      groups: [{ tabs: ["network:n1"], active: 0, size: 100 }],
+    })
+  })
+
+  it.each([
+    ["a surviving active tab", "#v2/lib.~net.a~act.~net.b*", 1],
+    ["the next tab when the active one goes", "#v2/net.a~act.*~net.b", 1],
+  ])("keeps a mixed group's other tabs, with %s", (_n, hash, active) => {
+    expect(read(hash).groups).toEqual([{ tabs: ["network:a", "network:b"], active, size: 100 }])
+  })
+
+  it.each(["library", "activity"])("drops a compare holding %s:", (kind) => {
+    expect(read(`#v2/cmp.network%3Aa|${kind}%3A~net.a`)).toEqual({
+      retired: true,
+      unresolved: [],
+      groups: [{ tabs: ["network:a"], active: 0, size: 100 }],
+    })
   })
 })

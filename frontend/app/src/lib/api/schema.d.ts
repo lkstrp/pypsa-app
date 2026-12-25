@@ -2659,6 +2659,8 @@ export interface components {
              * Format: uuid
              */
             project_id: string;
+            /** Running */
+            running: boolean;
             /**
              * Updated At
              * Format: date-time
@@ -2739,6 +2741,8 @@ export interface components {
              * Format: uuid
              */
             project_id: string;
+            /** Running */
+            running: boolean;
             /**
              * Updated At
              * Format: date-time

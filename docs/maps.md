@@ -81,10 +81,10 @@ legend card say "showing <nearest>" while that layer is selected.
 ## Map documents
 
 A project's maps are stored documents: each has a name, is shared with everyone in the project and
-is listed under **Maps** in the Project overview (open it from the command palette). Opening one opens it in a Map tab; the tab title carries
+is listed under **Maps** in the Explorer view (open it from the rail). Opening one opens it in a Map tab; the tab title carries
 the map's name.
 
-The **+** on the Maps section of the Project overview creates "Untitled map" and opens it with the name ready to edit
+**Create map** in the Explorer's **Add** menu creates "Untitled map" and opens it with the name ready to edit
 (Enter or leaving the field saves, Escape cancels). Names may repeat. A map's row menu has
 Rename, Duplicate (named "<name> copy") and Delete, which asks first. With no maps the section
 shows "No maps yet · Create map". An empty map shows an **Add a layer** button in its centre.

@@ -219,7 +219,7 @@ export function useUploadNetwork() {
       // No "Open network" action: the record path is unknown until the
       // reconcile publishes it.
       toast.success("Import started", {
-        description: `${entry.name} is converting; it appears in the Project overview when ready.`,
+        description: `${entry.name} is converting; it appears in the Explorer when ready.`,
       })
     },
     onError: showApiError,

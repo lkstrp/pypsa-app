@@ -53,6 +53,7 @@ const session = (id: string, name: string) => ({
   project_id: ALPHA,
   created_at: "2025-01-01T00:00:00Z",
   updated_at: "2025-01-01T00:00:00Z",
+  running: false,
 })
 
 type AgentSessionView = components["schemas"]["AgentSessionView"]

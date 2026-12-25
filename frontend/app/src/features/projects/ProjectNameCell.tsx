@@ -23,7 +23,7 @@ export function ProjectNameCell({
         />
       )}
       <div className="min-w-0">
-        <div className="truncate font-medium">{project.name}</div>
+        <div className="max-w-72 truncate font-medium">{project.name}</div>
         {/* Shows the path, the only thing telling apart two checkouts of the same workflow. */}
         {project.path && (
           <div className="truncate font-mono text-xs text-muted-foreground">{project.path}</div>

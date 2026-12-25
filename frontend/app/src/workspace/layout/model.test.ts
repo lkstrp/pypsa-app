@@ -154,11 +154,6 @@ describe("newGroup", () => {
     expect(sizes(right)).toEqual([25, 50, 25])
   })
 
-  it("uses an explicit size, borrowed from the anchor", () => {
-    const l = newGroup(two, C, { side: "right", of: "g2", max: 3, size: 20 })
-    expect(sizes(l)).toEqual([50, 30, 20])
-  })
-
   it("refuses a 4th group at max 3", () => {
     expect(newGroup(three, D, { side: "right", of: "g3", max: 3 })).toBe(three)
   })

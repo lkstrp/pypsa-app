@@ -1,5 +1,4 @@
 import {
-  Activity,
   ArrowLeftToLine,
   ArrowRightToLine,
   Columns2,
@@ -10,7 +9,6 @@ import {
   FolderPlus,
   House,
   PanelRight,
-  LayoutGrid,
   MessageSquare,
   Monitor,
   Moon,
@@ -33,6 +31,8 @@ import { createProjectReport } from "@/lib/api/queries"
 import { openHome } from "@/features/home"
 import { requestNewChat } from "@/features/assistant"
 import { focusComposer } from "./composer"
+import { useShellStore } from "./store"
+import { VIEWS } from "./views"
 import { openSettings, showDialog } from "@/lib/stores/dialogs"
 import {
   activeSlice,
@@ -208,28 +208,6 @@ export const commands: Command[] = [
     },
   },
   {
-    id: "nav.library",
-    label: "Open Project",
-    group: "Navigation",
-    icon: LayoutGrid,
-    enabled: (c) => inWorkspace(c),
-    run: (c) => {
-      const projectId = activeProject()
-      if (projectId) openFromPalette({ kind: "library", projectId }, c)
-    },
-  },
-  {
-    id: "nav.activity",
-    label: "Open Runs",
-    group: "Navigation",
-    icon: Activity,
-    enabled: (c) => inWorkspace(c),
-    run: (c) => {
-      const projectId = activeProject()
-      if (projectId) openFromPalette({ kind: "activity", projectId }, c)
-    },
-  },
-  {
     id: "nav.projects",
     label: "Projects",
     group: "Navigation",
@@ -252,6 +230,19 @@ export const commands: Command[] = [
     run: (c) => c.navigate("/admin/users"),
   },
 
+  ...VIEWS.map(({ id, name, Icon }): Command => ({
+    id: `view.${id}`,
+    label: `Open ${name}`,
+    group: "View",
+    icon: Icon,
+    enabled: (c) => inWorkspace(c),
+    run: (c) => {
+      const projectId = activeProject()
+      const shell = useShellStore.getState()
+      if (c.isMobile) shell.setSheetView(id)
+      else if (projectId) shell.openView(projectId, id)
+    },
+  })),
   {
     id: "chat.toggle",
     label: "Toggle chat",

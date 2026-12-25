@@ -1,4 +1,6 @@
 import type { ReactNode } from "react"
+import { ChevronDown, ChevronRight } from "lucide-react"
+import { Item } from "@/components/ui/item"
 import { RunStatusGlyph } from "@/components/run-status"
 import { Row } from "@/components/list-rows"
 import { RenameInput } from "@/components/rename-input"
@@ -12,7 +14,7 @@ import {
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { UnseenDot } from "@/components/unseen-dot"
 import { finishRename, useEntryDrag, type RowMenuItem } from "@/workspace"
-import type { LibraryRow as RowModel } from "./model"
+import type { LibraryGroup, LibraryRow as RowModel } from "./model"
 
 const STATUS = {
   running: { glyph: "RUNNING", label: "Running" },
@@ -28,7 +30,7 @@ function orderMenu(menu: readonly RowMenuItem[]) {
 }
 
 /** A row's or group's actions as menu items, where `kind` picks the dropdown or context-menu parts. */
-export function RowMenuItems({
+function RowMenuItems({
   menu,
   kind,
 }: {
@@ -58,7 +60,7 @@ export function RowMenuItems({
 }
 
 /** The dot on a row that wants the user's eye. */
-export function AttentionDot() {
+function AttentionDot() {
   return (
     <span
       role="img"
@@ -68,12 +70,58 @@ export function AttentionDot() {
   )
 }
 
-/** One library entry: icon, label, note, status glyph and attention dot, a row menu, draggable onto the stage. */
+/** A foldable group's toggle header, with the group's menu on right-click. */
+export function GroupHeader({
+  group,
+  folded,
+  onToggle,
+}: {
+  group: LibraryGroup
+  folded: boolean
+  onToggle: () => void
+}) {
+  const button = (
+    <Item
+      variant="row"
+      size="xs"
+      render={
+        <button type="button" aria-expanded={!folded} title={group.title} onClick={onToggle} />
+      }
+      className="h-6 min-w-0 flex-nowrap gap-1 border-0 pt-1 pr-2 pb-0 pl-6 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+    >
+      {group.icon}
+      <span className="truncate">{group.label}</span>
+      {group.attention && <AttentionDot />}
+      {folded ? (
+        <ChevronRight className="ml-auto size-3 shrink-0" />
+      ) : (
+        <ChevronDown className="ml-auto size-3 shrink-0" />
+      )}
+    </Item>
+  )
+  if (group.menu.length === 0) return button
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={<div />}>{button}</ContextMenuTrigger>
+      <ContextMenuContent>
+        <RowMenuItems menu={group.menu} kind="context" />
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
+/** One library entry with its row menu, draggable onto the stage. */
 export function LibraryRow({
   row,
   onOpen,
   rename,
+  active,
+  open,
 }: {
+  /** Whether a group shows the row's surface. */
+  active: boolean
+  /** Whether it has a tab on the stage. */
+  open: boolean
   row: RowModel
   onOpen: () => void
   /** The commit of the inline rename running on this row, if any. */
@@ -114,10 +162,13 @@ export function LibraryRow({
       onClick={rename || !openable ? undefined : onOpen}
       icon={row.icon}
       label={label}
-      subtitle={row.note}
+      subtitle={row.note ?? row.detail}
       title={row.title ?? row.label}
       trailing={trailing}
-      className="group/row"
+      variant="view"
+      active={active}
+      open={open && !active}
+      className="group/row pl-6"
       menu={
         row.menu.length
           ? {

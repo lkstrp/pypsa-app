@@ -20,6 +20,7 @@ from pypsa_app.backend.schemas.charts import (
     SeriesSpec,
     TableData,
 )
+from pypsa_app.backend.services.charts.aggregate import named
 from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.carriers import carrier_styles
 from pypsa_app.backend.services.charts.encoding import OTHER, fold_series
@@ -453,10 +454,10 @@ def _generation_payload(
         .sum()
         .reset_index()
     )
-    frame["carrier"] = frame["carrier"].astype(str)
+    frame["carrier"] = frame["carrier"].map(named)
     # Weighted energy, so a storage that cycles over uneven snapshots nets out.
     energy = balance("sum")
-    totals = energy.groupby(energy["carrier"].astype(str))["value"].sum()
+    totals = energy.groupby(energy["carrier"].map(named))["value"].sum()
     gross = float(totals[totals > 0].sum())
     suppliers = totals[totals > NET_NOISE * gross] if gross > 0 else totals.iloc[:0]
     if suppliers.empty:

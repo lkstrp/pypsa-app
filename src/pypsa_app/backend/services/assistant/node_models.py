@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
+
 from contextgraph import NodeKind
 from pypsa_app.backend.errors import UnavailableError
+from pypsa_app.backend.models import OPEN_STATUSES, AgentMessage
 from pypsa_app.backend.services.assistant.graph import chat_graph
 from pypsa_app.backend.services.llm.catalogue import allowed_models
 from pypsa_app.backend.services.llm.tiers import node_model
@@ -46,13 +49,24 @@ def node_models(db: Session, overrides: Mapping[str, str]) -> dict[str, str]:
 def summaries[S: BaseModel](
     db: Session, sessions: Sequence[AgentSession], cls: type[S]
 ) -> list[S]:
-    """Return `sessions` as `cls` rows, each carrying its resolved `node_models`."""
+    """Return `sessions` as `cls` rows with their `node_models` and `running`."""
     allowed = allowed_models(db)
+    running = set(
+        db.scalars(
+            select(AgentMessage.session_id).where(
+                AgentMessage.session_id.in_([s.id for s in sessions]),
+                AgentMessage.status.in_(OPEN_STATUSES),
+                AgentMessage.role == "assistant",
+            )
+        )
+    )
+    computed = {"node_models", "running"}
     return [
         cls.model_validate(
             {
-                **{f: getattr(s, f) for f in cls.model_fields if f != "node_models"},
+                **{f: getattr(s, f) for f in cls.model_fields if f not in computed},
                 "node_models": resolve_node_models(s.model_overrides, allowed),
+                "running": s.id in running,
             }
         )
         for s in sessions

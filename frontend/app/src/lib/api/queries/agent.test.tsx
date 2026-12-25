@@ -95,6 +95,7 @@ describe("createAgentSession", () => {
       node_models: {},
       project_id: "p1",
       updated_at: "t",
+      running: false,
     })
   })
 
@@ -112,7 +113,7 @@ describe("createAgentSession", () => {
 
 describe("useAgentSessions", () => {
   it("GETs the session list", async () => {
-    http.route(SESSIONS_PATH, [session])
+    http.route(SESSIONS_PATH, [{ ...session, running: false }])
     const { result } = renderAppHook(() => useAgentSessions(), { stub: http })
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(apiRequests(http).at(-1)).toMatchObject({ method: "GET", path: SESSIONS_PATH })

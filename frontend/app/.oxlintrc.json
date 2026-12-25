@@ -289,6 +289,7 @@
       "files": [
         "src/App.tsx",
         "src/shell/AppDialogs.tsx",
+        "src/shell/views.ts",
         "src/workspace/kinds.ts",
         "src/features/networks/sections.tsx",
         "src/features/networks/kind.ts",

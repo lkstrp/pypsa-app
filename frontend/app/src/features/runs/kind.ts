@@ -1,4 +1,4 @@
-import { createElement, lazy } from "react"
+import { createElement, lazy, useMemo } from "react"
 import { Ban, Play, Trash2 } from "lucide-react"
 import { DateTime } from "@/components/date-time"
 import { RunStatusDot } from "@/components/run-status"
@@ -9,6 +9,7 @@ import { runLabel } from "@/lib/run-label"
 import { showDialog } from "@/lib/stores/dialogs"
 import type { RowMenuItem, TabKind } from "@/workspace"
 import { JOB_FIELDS, RUN_FIELDS } from "./fields"
+import { RunJobsLine } from "./RunJobsLine"
 import { RunStatusGlyph } from "./RunStatusGlyph"
 import { CONFIG_SCRATCH, EXECUTION_SCRATCH } from "./scratch"
 
@@ -117,7 +118,17 @@ export const RUN_KIND = {
     useList: (projectId) => {
       const { runsEnabled } = useAuth()
       const { data } = useProjectRuns(projectId, { enabled: runsEnabled })
-      return { items: data?.data, unavailable: !runsEnabled }
+      const runs = data?.data
+      // Live runs first, each part in the server's newest-first order.
+      const items = useMemo(
+        () =>
+          runs && [
+            ...runs.filter((r) => !isTerminalRun(r.status)),
+            ...runs.filter((r) => isTerminalRun(r.status)),
+          ],
+        [runs],
+      )
+      return { items, total: data?.meta.total, unavailable: !runsEnabled }
     },
     rowOf: (r, projectId) => ({
       desc: { kind: "run", runId: r.id, projectId },
@@ -131,10 +142,14 @@ export const RUN_KIND = {
             : r.status === "FAILED" || r.status === "CRASHED"
               ? "failed"
               : undefined,
+      detail:
+        r.status === "RUNNING" && r.total_job_count
+          ? createElement(RunJobsLine, { run: r })
+          : undefined,
       trailing: createElement(
         "span",
         { className: "text-2xs text-muted-foreground" },
-        createElement(DateTime, { value: r.created_at }),
+        createElement(DateTime, { value: r.created_at, variant: "short" }),
       ),
     }),
     actions: (r, ctx): RowMenuItem[] => {

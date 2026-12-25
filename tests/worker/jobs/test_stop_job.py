@@ -15,13 +15,24 @@ from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import Outcome
-from pypsa_app.backend.models import ComputeBackendRow, LedgerEntry, Run, RunStatus
+from pypsa_app.backend.models import (
+    ComputeBackendRow,
+    LedgerEntry,
+    Run,
+    RunStatus,
+    utcnow,
+)
 from pypsa_app.backend.services.runs.budget import cancel_for_budget
 from pypsa_app.backend.services.runs.reconcile import sweep_stuck_runs
 from pypsa_app.backend.services.runs.status import REASON_BUDGET, REASON_TIMED_OUT
 from pypsa_app.worker.jobs import stop as job
 from runner._models import JobStatusResponse, UsageSample
-from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.fakes.compute import (
+    FakeComputeBackend,
+    LockProbeBackend,
+    delete_run,
+    install_fake_backend,
+)
 from tests.support.jobs import drain_jobs
 from tests.support.settings import settings_override
 from tests.support.users import add_user
@@ -33,6 +44,8 @@ from tests.worker.jobs.run.helpers import (
 )
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.orm import Session
 
 
@@ -257,3 +270,55 @@ def test_a_swept_vm_run_is_stamped_and_billed_to_its_stop(db: Session) -> None:
     span = (run.stopped_at - run.launched_at).total_seconds()
     assert span >= 3600
     assert float(billed) == pytest.approx(2 * span, abs=0.01)
+
+
+def test_the_stop_is_stamped_before_the_final_sample(db: Session) -> None:
+    run = _handed_over(db)
+    run.vm_cpus = 4
+    db.commit()
+    fake = install_fake_backend(FakeComputeBackend())
+    asked_at: list[datetime] = []
+    fake.on_usage = lambda _final: asked_at.append(utcnow())
+
+    assert job.entry(run.id) == Outcome.SETTLED
+
+    db.expire_all()
+    (asked,) = asked_at
+    assert run.stopped_at is not None
+    assert run.stopped_at <= asked
+
+
+def test_the_database_is_free_to_write_during_the_final_sample(db: Session) -> None:
+    if db.get_bind().dialect.name != "sqlite":
+        pytest.skip("only SQLite has one write lock")
+    run = _handed_over(db)
+    fake = LockProbeBackend()
+    install_fake_backend(fake)
+
+    assert job.entry(run.id) == Outcome.SETTLED
+
+    assert fake.lock_probes == [(True, None)]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [[_sample(5)], UnavailableError("sacct down")],
+    ids=["sampled", "usage_failed"],
+)
+def test_a_run_deleted_during_the_final_sample_closes_the_job(
+    db: Session, answer: list[UsageSample] | Exception
+) -> None:
+    settings_override(
+        mode="server", billing={"enabled": True, "default_monthly_credit": None}
+    )
+    run = _handed_over(db)
+    run_id = run.id
+    fake = install_fake_backend(FakeComputeBackend(usage_samples=[answer]))
+    fake.on_usage = lambda _final: delete_run(run_id)
+
+    assert job.entry(run_id) == Outcome.SETTLED
+
+    assert len(fake.usage_calls) == 1
+    with new_session() as peek:
+        assert queue.open_job(peek, "stop", run_id) is None
+    assert _billed(db) == Decimal(0)

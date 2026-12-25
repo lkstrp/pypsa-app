@@ -995,6 +995,10 @@
       "title": "Project Id",
       "type": "string"
      },
+     "running": {
+      "title": "Running",
+      "type": "boolean"
+     },
      "updated_at": {
       "format": "date-time",
       "title": "Updated At",
@@ -1012,6 +1016,7 @@
      "project_id",
      "node_models",
      "updated_at",
+     "running",
      "user_id",
      "created_at"
     ],
@@ -1158,6 +1163,10 @@
       "title": "Project Id",
       "type": "string"
      },
+     "running": {
+      "title": "Running",
+      "type": "boolean"
+     },
      "updated_at": {
       "format": "date-time",
       "title": "Updated At",
@@ -1169,7 +1178,8 @@
      "name",
      "project_id",
      "node_models",
-     "updated_at"
+     "updated_at",
+     "running"
     ],
     "title": "AgentSessionSummary",
     "type": "object"

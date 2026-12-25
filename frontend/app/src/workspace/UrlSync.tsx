@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useRef } from "react"
 import { useLocation, useNavigate, useParams } from "react-router"
 import { toast } from "@/lib/api/queries"
+import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { useShortcut } from "@/lib/shortcuts/dispatch"
+import { openExplorer } from "./actions"
 import { normalizeField, resolveLocation, tabKey } from "./codec"
 import { requestFocus } from "./focus"
 import { kindOf } from "./kinds"
 import { decodeLayout, encodeLayout } from "./layout/codec"
+import type { Layout } from "./layout/model"
 import { activeSlice, useLayoutStore } from "./layout/store"
 import { redoLayout, replaceLayout, undoLayout } from "./stage/close"
 
@@ -20,7 +23,8 @@ const LAYOUT_HASH = /^#v\d+(\/|$)/
  *
  * URL to store: a location change that is not our own echo is read. A layout
  * hash is applied as a link, a single-entity path opens that surface, and an
- * unreadable location leaves the stage alone.
+ * unreadable location leaves the stage alone. A location naming a retired panel
+ * opens the Explorer instead and is rewritten at once.
  *
  * Store to URL: layout changes are written with `replace`, never mid-drag. After a
  * link or entry location, writes wait for `settled`, so the first write is not
@@ -33,6 +37,7 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
   const { pathname, search, hash } = useLocation()
   const { projectId } = useParams()
   const location = pathname + search + hash
+  const isMobile = useIsMobile()
   useShortcut("layout.undo", undoLayout)
   useShortcut("layout.redo", redoLayout)
 
@@ -51,6 +56,8 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
   const unreadableAt = useRef<unknown>(null)
   /** The project this sync last read a location for, so entering one counts as a first layout. */
   const enteredProject = useRef<string | undefined>(undefined)
+  /** The project whose location just read named a retired panel. */
+  const retiredFor = useRef<string | null>(null)
 
   const presentLayout = () => {
     const s = useLayoutStore.getState()
@@ -97,15 +104,19 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
         return
       }
       const link = decoded.layout
-      let refused = false
-      const ranNow = replaceLayout(link, () => {
-        if (useLayoutStore.getState().applyLink(link)) return
-        refused = true
-        toast.error(UNREADABLE_LAYOUT)
-      })
-      if (refused || !ranNow) {
-        keepAddress()
-        return
+      if (decoded.retired) retiredFor.current = projectId
+      // Retired panels alone say nothing about the stage, which keeps the project's own layout.
+      if (!decoded.retired || link.groups.length > 0) {
+        let refused = false
+        const ranNow = replaceLayout(link, () => {
+          if (useLayoutStore.getState().applyLink(link)) return
+          refused = true
+          toast.error(UNREADABLE_LAYOUT)
+        })
+        if (refused || !ranNow) {
+          keepAddress()
+          return
+        }
       }
     } else {
       const resolution = resolveLocation(pathname, search, projectId)
@@ -114,6 +125,7 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
         toast.error("This link could not be opened")
         return
       }
+      if (resolution.status === "retired") retiredFor.current = projectId
       if (resolution.status === "tab") {
         const { desc, fields } = resolution.tab
         store.open(desc, { fields })
@@ -129,6 +141,19 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
   }, [location])
 
   // Store -> URL.
+  const write = (id: string, next: Layout) => {
+    const target = `/projects/${encodeURIComponent(id)}${encodeLayout(next) ?? ""}`
+    // Navigations commit in a transition, so a pending write counts as the current address.
+    if (target === (echoes.current.at(-1) ?? current.current)) return
+    try {
+      navigate(target, { replace: true })
+      echoes.current.push(target)
+    } catch (e) {
+      // A refused write (replaceState is throttled) is harmless, the next layout change writes again.
+      if (!(e instanceof DOMException && e.name === "SecurityError")) throw e
+    }
+  }
+
   const layout = useLayoutStore((s) => activeSlice(s)?.history.present)
   useEffect(() => {
     if (settled !== seenSettled.current) {
@@ -143,20 +168,21 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
     if (unreadableAt.current !== null && unreadableAt.current === layout) return
     unreadableAt.current = null
 
-    const target = `/projects/${encodeURIComponent(projectId)}${encodeLayout(layout) ?? ""}`
-    // The router commits a navigation in a transition, so a render in between still holds the old
-    // location: the last write not yet arrived is the address we are already going to.
-    if (target === (echoes.current.at(-1) ?? current.current)) return
-    try {
-      navigate(target, { replace: true })
-      echoes.current.push(target)
-    } catch (e) {
-      // A refused write (replaceState is throttled) is harmless, the next layout change writes again.
-      if (!(e instanceof DOMException && e.name === "SecurityError")) throw e
-    }
+    write(projectId, layout)
     // `navigate` is left out on purpose, the effect is driven by the layout and the settle signal.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout, settled, projectId])
+
+  // A passive effect, since AppShell's cleanup would close a sheet opened any earlier.
+  useEffect(() => {
+    const id = retiredFor.current
+    if (!id) return
+    retiredFor.current = null
+    openExplorer(id, isMobile)
+    // Not left to the settle signal, which an empty stage never sends.
+    const present = presentLayout()
+    if (present && present !== unreadableAt.current) write(id, present)
+  })
 
   return null
 }

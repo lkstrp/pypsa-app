@@ -363,6 +363,8 @@ class AgentSessionSummary(BaseModel):
     parent_session_id: UUID | None = None
     parent_message_id: UUID | None = None
     updated_at: datetime
+    # A reply is queued or streaming.
+    running: bool
 
     model_config = ConfigDict(from_attributes=True)
 

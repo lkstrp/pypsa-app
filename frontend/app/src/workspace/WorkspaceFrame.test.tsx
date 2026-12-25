@@ -4,6 +4,7 @@
  * driven by the mobile view. Opening a tab brings the stage forward on mobile,
  * and the persisted desktop chat preference of old layouts is ignored.
  */
+import { useShellStore } from "@/shell/store"
 import { useState } from "react"
 import { Route, Routes } from "react-router"
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
@@ -850,8 +851,8 @@ describe("the inspector column", () => {
 
   it("shows no button and ignores Mod+I for a kind without sections", async () => {
     renderShell()
-    act(() => openTabDoor({ kind: "library", projectId: "A" }))
-    await screen.findByRole("tab", { name: /project/i })
+    act(() => openTabDoor({ kind: "home", projectId: "A" }))
+    await screen.findByRole("tab", { name: /home/i })
     expect(button()).toBeNull()
     pressI()
     expect(column()).toBeNull()
@@ -905,8 +906,16 @@ describe("the chat and group shortcuts on the workspace shell", () => {
     expect(hidden()).toBe(false)
   })
 
+  it("Mod+\\ on a single tab opens the Explorer view and leaves the stage alone", async () => {
+    await renderOpen()
+    fireEvent.keyDown(window, { key: "\\", ...mod })
+    expect(useShellStore.getState().views.A).toBe("explorer")
+    expect(groups()).toBe(1)
+  })
+
   it("Mod+\\ opens a new group outside text fields only, and not below md", async () => {
     await renderOpen()
+    act(() => openTabDoor(net("n2")))
     fireEvent.keyDown(draftBox(), { key: "\\", ...mod })
     expect(groups()).toBe(1)
     await setMobile(true)

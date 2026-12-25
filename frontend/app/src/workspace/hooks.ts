@@ -1,3 +1,4 @@
+import { tabKey } from "./codec"
 import { createContext, useCallback, useContext, useMemo } from "react"
 import { useStoredDefaults } from "@/lib/use-stored-defaults"
 import type { FieldPatch } from "./codec"
@@ -93,6 +94,23 @@ export function useOpenDescriptors(): TabDescriptor[] {
             return desc ? [desc] : []
           })
         : [],
+    [projectId, layout],
+  )
+}
+
+/** The tab keys of the surfaces on screen, one per group. */
+export function useShownKeys(): ReadonlySet<string> {
+  const projectId = useLayoutStore((s) => s.activeProjectId)
+  const layout = useLayoutStore((s) => activeSlice(s)?.history.present)
+  return useMemo(
+    () =>
+      new Set(
+        layout?.groups.flatMap((g) => {
+          const tab = g.tabs[g.active]
+          const desc = tab && projectId ? descOf(tab.ref, projectId) : null
+          return desc ? [tabKey(desc)] : []
+        }),
+      ),
     [projectId, layout],
   )
 }

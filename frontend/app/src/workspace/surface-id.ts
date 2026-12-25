@@ -14,8 +14,6 @@ export function surfaceId(desc: SingleDescriptor): string {
     case "map":
       return desc.mapId
     case "home":
-    case "library":
-    case "activity":
       return ""
   }
 }
@@ -38,8 +36,6 @@ export function singleDescriptor(
     case "map":
       return { kind, mapId: id, projectId }
     case "home":
-    case "library":
-    case "activity":
       return { kind, projectId }
     default:
       return null

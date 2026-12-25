@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest"
-import { parseShellState, RECENTS_CAP, useShellStore } from "./store"
+import { parseShellState, RECENTS_CAP, useShellStore, VIEW_IDS } from "./store"
 
 const store = () => useShellStore.getState()
 
@@ -56,6 +56,7 @@ describe("persistence", () => {
     store().visitProject("p1")
     expect(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state).toEqual({
       recentProjects: ["p1"],
+      views: {},
     })
   })
 
@@ -82,7 +83,54 @@ describe("persistence", () => {
 
   it("falls back to defaults for non-record input", () => {
     for (const bad of ["x", null, 7, ["a"]]) {
-      expect(parseShellState(bad)).toEqual({ recentProjects: [] })
+      expect(parseShellState(bad)).toEqual({ recentProjects: [], views: {} })
+    }
+  })
+})
+
+describe("views", () => {
+  const rehydrate = async (payload: unknown) => {
+    useShellStore.setState(useShellStore.getInitialState())
+    localStorage.setItem("pypsa-sidebar", JSON.stringify({ state: payload, version: 0 }))
+    await useShellStore.persist.rehydrate()
+  }
+
+  it("starts with none open", () => {
+    expect(store().views).toEqual({})
+    expect(store().sheetView).toBeNull()
+  })
+
+  it("remembers a different view per project after a rehydrate", async () => {
+    store().openView("p1", "chats")
+    store().openView("p2", "explorer")
+    await rehydrate(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state)
+    expect(store().views).toEqual({ p1: "chats", p2: "explorer" })
+  })
+
+  it("replaces a project's view and closes it", () => {
+    store().openView("p1", "chats")
+    store().openView("p1", "explorer")
+    expect(store().views).toEqual({ p1: "explorer" })
+    store().closeView("p1")
+    expect(store().views).toEqual({})
+  })
+
+  it("keeps the sheet out of storage", () => {
+    store().setSheetView("chats")
+    store().visitProject("p1")
+    expect(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state).not.toHaveProperty("sheetView")
+  })
+
+  it.each(VIEW_IDS)("keeps a stored %s view", (id) => {
+    expect(parseShellState({ views: { p1: id } }).views).toEqual({ p1: id })
+  })
+
+  it("drops unknown ids and malformed records", async () => {
+    await rehydrate({ views: { p1: "chats", p2: "library", p3: 4 } })
+    expect(store().views).toEqual({ p1: "chats" })
+    for (const bad of [["chats"], "chats", null]) {
+      await rehydrate({ views: bad })
+      expect(store().views).toEqual({})
     }
   })
 })

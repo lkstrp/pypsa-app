@@ -167,16 +167,6 @@ export function Stage({
     }
   }, [layout])
 
-  useEffect(() => {
-    const el = stageRef.current
-    if (!el) return
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry) useLayoutStore.getState().setStageWidth(Math.round(entry.contentRect.width))
-    })
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [projectId])
-
   if (!projectId) return null
   const groups = layout
     ? isMobile && targetGroupId && findGroup(layout, targetGroupId)
