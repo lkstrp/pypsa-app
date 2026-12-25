@@ -7264,6 +7264,8 @@ export interface components {
         };
         /** SnapshotResponse */
         SnapshotResponse: {
+            /** Base Bundle Hash */
+            base_bundle_hash: string | null;
             /** Base Version */
             base_version: number;
             /** Bundle Hash */

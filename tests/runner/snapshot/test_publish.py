@@ -5,15 +5,27 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
+import pytest
+
+from runner.plugin.pypsa_app_snapshot import GitBase, materialise
+from runner.plugin.pypsa_app_snapshot import _gitbundle as gitbundle
 from runner.plugin.pypsa_app_snapshot._publish import Producer, publish
+from tests.support.gitstate import (
+    PIN_BYTES,
+    anchor_tree,
+    commit_file,
+    git_state,
+    pinned_clone,
+)
 from tests.support.snapshot_tree import link_tree
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from runner.plugin.pypsa_app_snapshot._client import HttpStore
+    from runner.plugin.pypsa_app_snapshot._client import HttpStore, Snapshot
     from tests.support.fakes.storeapi import FakeStoreApi
 
 PRODUCER = Producer(cause="write")
@@ -232,3 +244,112 @@ def test_the_stores_conflicts_reach_the_result(
     result = publish(workdir, tier, store, base=None, producer=PRODUCER)
 
     assert result.conflicts == ("a.txt",)
+
+
+@pytest.fixture
+def templated(tmp_path: Path, api: FakeStoreApi) -> tuple[Path, GitBase]:
+    """A checkout at its template's pin, and the template's bundle in the store."""
+    repo, pin = pinned_clone(tmp_path)
+    bundle = tmp_path / "template.bundle"
+    gitbundle.create_bundle(repo, bundle)
+    digest = gitbundle.refs_digest(repo)
+    assert digest is not None
+    return repo, GitBase(pin, api.add_file("tpl", bundle.read_bytes()), digest)
+
+
+def _published(store: HttpStore) -> Snapshot:
+    snap = store.snapshot(None)
+    assert snap is not None
+    return snap
+
+
+def _restored(
+    snap: Snapshot, base: str | None, tmp_path: Path, store: HttpStore
+) -> Path:
+    """The snapshot in an empty workdir with an empty tier, on the base named."""
+    dest = tmp_path / "restored"
+    dest.mkdir()
+    header = replace(snap.header, base_bundle_hash=base)
+    materialise(replace(snap, header=header), dest, tmp_path / "tier-2", store)
+    return dest
+
+
+def test_a_project_that_added_nothing_names_the_templates_bundle(
+    templated: tuple[Path, GitBase], tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    repo, base = templated
+    publish(repo, tier, store, base=None, producer=PRODUCER, git_base=base)
+    first = _published(store)
+    held = set(api.blobs) | set(api.chunks)
+    put(repo, "f.txt", b"edited")
+
+    result = publish(repo, tier, store, base=first, producer=PRODUCER, git_base=base)
+
+    assert first.header.bundle_hash == base.bundle_hash
+    assert (result.version, result.uploaded) == (2, 1)
+    assert _published(store).header.bundle_hash == base.bundle_hash
+    assert (set(api.blobs) | set(api.chunks)) - held == {sha(b"edited")}
+
+
+def test_added_history_uploads_a_small_bundle_that_restores_on_the_base(
+    templated: tuple[Path, GitBase],
+    tmp_path: Path,
+    tier: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+) -> None:
+    repo, base = templated
+    git(repo, "switch", "-q", "-c", "work")
+    commit_file(repo, "a.txt", "a\n")
+    anchor_tree(repo, "turn-1", "edited\n")
+
+    publish(repo, tier, store, base=None, producer=PRODUCER, git_base=base)
+
+    snap = _published(store)
+    assert snap.header.bundle_hash != base.bundle_hash
+    assert api.blob_size(snap.header.bundle_hash) < PIN_BYTES / 10
+    dest = _restored(snap, base.bundle_hash, tmp_path, store)
+    assert git_state(dest) == git_state(repo)
+
+
+def test_a_project_without_a_base_restores_from_its_own_bundle(
+    templated: tuple[Path, GitBase], tmp_path: Path, tier: Path, store: HttpStore
+) -> None:
+    repo, _base = templated
+    commit_file(repo, "a.txt", "a\n")
+
+    publish(repo, tier, store, base=None, producer=PRODUCER)
+
+    dest = _restored(_published(store), None, tmp_path, store)
+    assert git_state(dest) == git_state(repo)
+
+
+def test_an_unshallowed_repo_keeps_its_older_history(
+    templated: tuple[Path, GitBase], tmp_path: Path, tier: Path, store: HttpStore
+) -> None:
+    repo, base = templated
+    git(repo, "fetch", "-q", "--unshallow")
+    commit_file(repo, "a.txt", "a\n")
+
+    publish(repo, tier, store, base=None, producer=PRODUCER, git_base=base)
+
+    # Full, so it restores without the base.
+    dest = _restored(_published(store), None, tmp_path, store)
+    state = git_state(dest)
+    assert state == git_state(repo)
+    assert state["shallow"] == []
+
+
+def test_a_cached_full_bundle_is_not_reused_once_there_is_a_base(
+    templated: tuple[Path, GitBase], tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    repo, base = templated
+    commit_file(repo, "a.txt", "a\n")
+    publish(repo, tier, store, base=None, producer=PRODUCER)
+    full = _published(store)
+    put(repo, "b.txt", b"beta")
+
+    publish(repo, tier, store, base=full, producer=PRODUCER, git_base=base)
+
+    thin = _published(store).header.bundle_hash
+    assert api.blob_size(thin) < PIN_BYTES / 10 < api.blob_size(full.header.bundle_hash)

@@ -478,7 +478,7 @@ def _place_entries(
     return other, sorted(e.path for e in pending)
 
 
-def _ensure_bundle(store: SnapshotStore, tier: Path, digest: str) -> int:
+def ensure_bundle(store: SnapshotStore, tier: Path, digest: str) -> int:
     """Make the bundle `digest` present in the tier, recording its use; 1 if fetched."""
     if tier_object(tier, digest).exists():
         touch_use(tier, digest)
@@ -492,13 +492,20 @@ def _restore_git(
 ) -> tuple[set[str], dict[str, str], int]:
     """Restore the git state from the header's bundle.
 
-    It fetches the bundle when the tier lacks it. Returns the tracked paths, the tracked
-    symlinks that stay inside the workdir, and the blobs fetched.
+    It fetches the bundle when the tier lacks it, and the base bundle too when the
+    workdir lacks the commit a thin one builds on. Returns the tracked paths, the
+    tracked symlinks that stay inside the workdir, and the blobs fetched.
     """
     if not header.bundle_hash:
         return set(), {}, 0
     bundle = tier_object(tier, header.bundle_hash)
-    fetched = _ensure_bundle(store, tier, header.bundle_hash)
+    fetched = ensure_bundle(store, tier, header.bundle_hash)
+    base = header.base_bundle_hash
+    if base and gitbundle.lacks_prerequisites(workdir, bundle):
+        fetched += ensure_bundle(store, tier, base)
+        gitbundle.restore(
+            workdir, tier_object(tier, base), header.origin_url, header.pinned_ref
+        )
     tracked = gitbundle.restore(workdir, bundle, header.origin_url, header.pinned_ref)
     links = {
         path: target

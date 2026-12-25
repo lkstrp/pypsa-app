@@ -8,8 +8,16 @@ import pytest
 
 from runner.plugin.pypsa_app_snapshot import _gitbundle as gitbundle
 from tests.support.git import git
+from tests.support.gitstate import (
+    anchor_tree,
+    assert_fsck_clean,
+    commit_file,
+    git_state,
+    pinned_clone,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -137,3 +145,79 @@ def test_a_full_bundle_unshallows_a_shallow_workdir(
 
     assert git("rev-list", "--count", "HEAD", cwd=shallow) == "2"
     assert gitbundle.refs_digest(shallow) == gitbundle.refs_digest(origin)
+
+
+def _anchor_only(repo: Path) -> None:
+    anchor_tree(repo, "turn-1", "edited\n")
+
+
+def _new_branch_at_the_pin(repo: Path) -> None:
+    git("switch", "-q", "-c", "work", cwd=repo)
+
+
+def _commits_branch_and_anchor(repo: Path) -> None:
+    git("switch", "-q", "-c", "work", cwd=repo)
+    commit_file(repo, "a.txt", "a\n")
+    commit_file(repo, "b.txt", "b\n")
+    anchor_tree(repo, "turn-1", "edited\n")
+
+
+def _detached_commit(repo: Path) -> None:
+    git("switch", "-q", "--detach", cwd=repo)
+    commit_file(repo, "a.txt", "a\n")
+
+
+@pytest.mark.parametrize(
+    "add",
+    [
+        _anchor_only,
+        _new_branch_at_the_pin,
+        _commits_branch_and_anchor,
+        _detached_commit,
+    ],
+)
+def test_a_thin_bundle_on_its_base_restores_the_same_repository(
+    tmp_path: Path, add: Callable[[Path], None]
+) -> None:
+    repo, pin = pinned_clone(tmp_path)
+    base, thin = tmp_path / "base.bundle", tmp_path / "thin.bundle"
+    gitbundle.create_bundle(repo, base)
+    add(repo)
+
+    gitbundle.create_thin_bundle(repo, thin, pin)
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    gitbundle.restore(dest, base, None, None)
+    gitbundle.restore(dest, thin, None, None)
+
+    assert git_state(dest) == git_state(repo)
+    assert_fsck_clean(dest)
+    assert thin.stat().st_size < base.stat().st_size / 10
+
+
+def test_a_ref_only_the_base_has_is_gone_after_the_thin_restore(tmp_path: Path) -> None:
+    repo, pin = pinned_clone(tmp_path)
+    git("update-ref", "refs/pypsa-app/old", pin, cwd=repo)
+    base, thin = tmp_path / "base.bundle", tmp_path / "thin.bundle"
+    gitbundle.create_bundle(repo, base)
+    git("update-ref", "-d", "refs/pypsa-app/old", cwd=repo)
+    commit_file(repo, "a.txt", "a\n")
+    gitbundle.create_thin_bundle(repo, thin, pin)
+    dest = tmp_path / "dest"
+    dest.mkdir()
+
+    gitbundle.restore(dest, base, None, None)
+    assert git("for-each-ref", "refs/pypsa-app/old", cwd=dest)
+    gitbundle.restore(dest, thin, None, None)
+
+    assert git("for-each-ref", "refs/pypsa-app/old", cwd=dest) == ""
+
+
+def test_a_failed_thin_bundle_leaves_no_file(tmp_path: Path) -> None:
+    repo, _pin = pinned_clone(tmp_path)
+    out = tmp_path / "out"
+
+    with pytest.raises(gitbundle.GitError):
+        gitbundle.create_thin_bundle(repo, out / "thin.bundle", "0" * 39 + "1")
+
+    assert not out.exists() or list(out.iterdir()) == []

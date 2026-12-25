@@ -37,7 +37,9 @@ on the first need for the source and never again. See
 ## Snapshot
 
 One version of a project's tree: every file by path, content hash, size, mtime and mode, plus a
-git bundle of the checkout's history. A snapshot holds no bytes itself, only names of blobs.
+git bundle of the checkout's history. For a project filled from a template the bundle holds only
+what the project added, and a restore needs the template's bundle first. A snapshot holds no bytes
+itself, only names of blobs.
 
 ## Pointer
 

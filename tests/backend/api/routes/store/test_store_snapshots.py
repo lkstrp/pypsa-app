@@ -22,6 +22,7 @@ from pypsa_app.backend.models import (
     RunStatus,
     StorePendingUpload,
     StoreSnapshot,
+    WorkflowTemplate,
 )
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import (
@@ -244,6 +245,48 @@ def test_a_snapshot_bundle_is_downloadable_through_objects(
     res = client.get(f"/store/objects/{bundle}")
 
     assert res.status_code == 307
+
+
+def test_a_snapshot_names_the_templates_bundle_as_the_base_of_its_own(
+    client: TestClient, db: Session, project: Project, editor: dict[str, str]
+) -> None:
+    own, _size = _put_blob(b"thin bundle")
+    base, _size = _put_blob(b"template bundle")
+    entry = _entry("a", b"payload")
+    client.post(_url(project), json=_body(1, [entry], bundle_hash=own), headers=editor)
+
+    def current() -> dict:
+        return client.get(_url(project, "/current"), headers=editor).json()
+
+    assert current()["base_bundle_hash"] is None
+
+    holder = Project(name="holder", snapshot_version=1)
+    db.add(holder)
+    db.flush()
+    db.add(
+        StoreSnapshot(
+            project_id=holder.id,
+            version=1,
+            bundle_hash=base,
+            refs_digest="b" * 64,
+            base_version=0,
+            cause="template",
+        )
+    )
+    template = WorkflowTemplate(
+        model_id="m",
+        commit="1" * 40,
+        pinned_ref="v1",
+        project_id=holder.id,
+        version=1,
+    )
+    db.add(template)
+    db.flush()
+    project.template_id = template.id
+    db.commit()
+
+    assert current()["bundle_hash"] == own
+    assert current()["base_bundle_hash"] == base
 
 
 def test_an_unreachable_bucket_during_blob_checks_is_503(

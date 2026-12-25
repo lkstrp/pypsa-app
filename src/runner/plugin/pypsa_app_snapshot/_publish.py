@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 from . import _gitbundle as gitbundle
 from ._client import EntryRow, FileRow, Header, part_hashes, put_part
-from ._walk import STATE_DIR, Skipped, hash_file, walk
+from ._materialise import ensure_bundle
+from ._walk import STATE_DIR, Skipped, hash_file, tier_object, walk
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -26,6 +27,15 @@ class Producer:
     message_id: str | None = None
     pinned_ref: str | None = None
     origin_url: str | None = None
+
+
+@dataclass(frozen=True)
+class GitBase:
+    """The template's pinned commit and the bundle that already stores it."""
+
+    commit: str
+    bundle_hash: str
+    refs_digest: str
 
 
 @dataclass(frozen=True)
@@ -47,25 +57,50 @@ def _entry_key(e: EntryRow) -> tuple[object, ...]:
     return (e.path, e.kind, e.target, e.mode)
 
 
-def _bundle(workdir: Path, digest: str) -> tuple[str, int, Path]:
+def _bundle(
+    workdir: Path,
+    digest: str,
+    git_base: GitBase | None,
+    tier: Path,
+    store: SnapshotStore,
+) -> tuple[str, int, Path]:
     """Return the bundle of the current refs as `(hash, size, path)`.
 
-    The last one is reused.
+    The last one is reused when the refs and the base are the same.
     """
     state = workdir / STATE_DIR
     path, meta = state / "bundle.git", state / "bundle.json"
+    base = git_base.bundle_hash if git_base else None
     try:
         saved = json.loads(meta.read_text())
-        if saved["refs_digest"] == digest and path.is_file():
+        if (saved["refs_digest"], saved["base"]) == (digest, base) and path.is_file():
             return saved["hash"], saved["size"], path
     except (OSError, ValueError, KeyError):
         pass
-    gitbundle.create_bundle(workdir, path)
+    if git_base is not None and _fits(workdir, git_base, tier, store):
+        gitbundle.create_thin_bundle(workdir, path, git_base.commit)
+    else:
+        gitbundle.create_bundle(workdir, path)
     bundle_hash, size = hash_file(path), path.stat().st_size
     meta.write_text(
-        json.dumps({"refs_digest": digest, "hash": bundle_hash, "size": size})
+        json.dumps(
+            {"refs_digest": digest, "base": base, "hash": bundle_hash, "size": size}
+        )
     )
     return bundle_hash, size, path
+
+
+def _fits(workdir: Path, base: GitBase, tier: Path, store: SnapshotStore) -> bool:
+    """Whether the base's bundle holds all the workdir has from the pin down.
+
+    A deepened repository has parents of the pin that the base lacks and a thin
+    bundle would leave out.
+    """
+    if not gitbundle.has_commit(workdir, base.commit):
+        return False
+    ensure_bundle(store, tier, base.bundle_hash)
+    held = gitbundle.bundle_shallow_shas(tier_object(tier, base.bundle_hash))
+    return gitbundle.shallow_shas(workdir) == held
 
 
 def _under(path: str, roots: Sequence[str]) -> bool:
@@ -116,6 +151,7 @@ def publish(  # noqa: PLR0913 the options are keyword-only
     keep_absent: Sequence[str] = (),
     held: Sequence[str] = (),
     refused: Sequence[str] = (),
+    git_base: GitBase | None = None,
 ) -> PublishResult:
     """Propose the tree from `base` and let the store merge it.
 
@@ -126,13 +162,21 @@ def publish(  # noqa: PLR0913 the options are keyword-only
     whose blob is not in the tier is proposed without an upload. What lies at or
     under a `refused` path, one materialise could not restore, or above it, is left
     out and the path named as held, so the store keeps its own rows there.
+
+    With a `git_base` the bundle holds only what the project added to it, and a
+    project that added nothing names the base's bundle.
     """
     result = walk(workdir, tier, exclude=exclude)
     walked = [w for w in result.files if not meets_held(w.path, refused)]
     entries = [e for e in result.entries if not meets_held(e.path, refused)]
     skipped = tuple(k for k in result.skipped if not meets_held(k.path, refused))
     digest = gitbundle.refs_digest(workdir)
-    bundle = _bundle(workdir, digest) if digest else None
+    bundle = bundle_hash = None
+    if digest and git_base and git_base.refs_digest == digest:
+        bundle_hash = git_base.bundle_hash
+    elif digest:
+        bundle = _bundle(workdir, digest, git_base, tier, store)
+        bundle_hash = bundle[0]
     files = [FileRow(w.path, w.hash, w.size, w.mtime_ns, w.mode) for w in walked]
     if base is not None and keep_absent:
         present = {f.path for f in files}
@@ -170,7 +214,7 @@ def publish(  # noqa: PLR0913 the options are keyword-only
     header = Header(
         version=None,
         base_version=0 if base is None else base.header.version or 0,
-        bundle_hash=bundle[0] if bundle else None,
+        bundle_hash=bundle_hash,
         refs_digest=digest,
         origin_url=producer.origin_url or gitbundle.origin_url(workdir),
         pinned_ref=producer.pinned_ref,

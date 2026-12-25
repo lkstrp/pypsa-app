@@ -19,7 +19,7 @@ from ._client import (
 )
 from ._guest_stat import guest_symlink_target, raw_link_target, read_guest_stat
 from ._materialise import Materialised, fetch_blob, fetch_lazy, materialise
-from ._publish import Producer, PublishResult, publish, upload_blob
+from ._publish import GitBase, Producer, PublishResult, publish, upload_blob
 from ._rules import (
     EXCLUDED,
     OLD_MTIME_NS,
@@ -39,6 +39,7 @@ __all__ = [
     "BlobMissing",
     "EntryRow",
     "FileRow",
+    "GitBase",
     "Header",
     "HttpStore",
     "Materialised",

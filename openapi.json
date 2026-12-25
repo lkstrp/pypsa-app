@@ -12766,6 +12766,17 @@
    },
    "SnapshotResponse": {
     "properties": {
+     "base_bundle_hash": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Base Bundle Hash"
+     },
      "base_version": {
       "title": "Base Version",
       "type": "integer"
@@ -12883,6 +12894,7 @@
      "project_id",
      "version",
      "bundle_hash",
+     "base_bundle_hash",
      "refs_digest",
      "origin_url",
      "pinned_ref",
