@@ -6,6 +6,7 @@ import urllib.parse
 
 import redis
 import redis.asyncio as aioredis
+from redis.connection import parse_url
 
 from pypsa_app.backend.settings import Settings, env_var
 
@@ -13,6 +14,13 @@ logger = logging.getLogger(__name__)
 
 ASYNC_SOCKET_TIMEOUT = 30.0
 """Read timeout of the async client, above the longest blocking read (SSE_WAIT)."""
+
+
+def redis_address(url: str) -> str:
+    """Return the URL without its credentials and query, fit for a log line."""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc.rpartition("@")[2]
+    return f"{parts.scheme}://{host}{parts.path}"
 
 
 def redis_client(url: str) -> redis.Redis:
@@ -48,6 +56,7 @@ def check_server_infrastructure(settings: Settings) -> None:
     if not settings.infra.redis_url:
         msg = f"{env_var('infra.redis_url')} is required for {env_var('mode')}=server"
         raise RuntimeError(msg)
+    check_redis_password(settings.infra.redis_url)
     needs_exec_host = settings.runs.exec_runtime != "disabled"
     if (needs_exec_host or settings.runs.exec_host_url) and not (
         settings.runs.exec_host_url and settings.runs.exec_host_secret
@@ -57,6 +66,22 @@ def check_server_infrastructure(settings: Settings) -> None:
             f"are required when {env_var('runs.exec_runtime')} is not 'disabled', "
             f"and {env_var('runs.exec_host_secret')} whenever "
             f"{env_var('runs.exec_host_url')} is set"
+        )
+        raise RuntimeError(msg)
+
+
+def check_redis_password(url: str) -> None:
+    """Refuse a Redis URL without a password, never quoting the URL."""
+    try:
+        password = parse_url(url).get("password")
+    except ValueError:
+        # The parser's message can quote a part of the password.
+        msg = f"{env_var('infra.redis_url')} is not a valid Redis URL"
+        raise RuntimeError(msg) from None
+    if not password:
+        msg = (
+            f"{env_var('infra.redis_url')} must carry a password "
+            f"for {env_var('mode')}=server"
         )
         raise RuntimeError(msg)
 

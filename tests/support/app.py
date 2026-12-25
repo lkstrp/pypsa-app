@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 # Server mode needs both URLs, but nothing connects until lifespan.
 POSTGRES_URL = "postgresql+psycopg2://u:p@localhost:5432/db"
-REDIS_URL = "redis://localhost:6379/0"
+REDIS_URL = "redis://:pw@localhost:6379/0"
 VERSION_PATH = f"{API_V1_PREFIX}/version/"
 # Local mode refuses the TestClient default host `testserver`.
 LOCAL_BASE_URL = "http://localhost"

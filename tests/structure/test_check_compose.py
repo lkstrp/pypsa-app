@@ -6,7 +6,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 SCRIPT = Path(__file__).parents[2] / "tools" / "check_compose.py"
+PASSWORD = "render-redis-password"
 
 
 def _compliant() -> dict[str, Any]:
@@ -39,6 +42,7 @@ def _compliant() -> dict[str, Any]:
                     },
                     {"type": "volume", "source": "runner", "target": "/data/runner"},
                 ],
+                "networks": {"exec": None},
             },
             "api": {
                 "environment": {
@@ -55,15 +59,23 @@ def _compliant() -> dict[str, Any]:
                         "target": "/etc/pypsa-app/backends.yaml",
                     }
                 ],
+                "networks": {"data": None, "default": None, "exec": None},
             },
             "worker": {
                 "environment": {
                     "PYPSA_APP_INFRA_DATABASE_URL": "postgresql://x",
                     "PYPSA_APP_RUNS_EXEC_RUNTIME": "microvm",
-                }
+                },
+                "networks": {"data": None, "default": None, "exec": None},
             },
-            "postgres": {"environment": {"POSTGRES_DB": "d"}},
-            "redis": {},
+            "postgres": {
+                "environment": {"POSTGRES_DB": "d"},
+                "networks": {"data": None},
+            },
+            "redis": {
+                "command": ["redis-server", "--requirepass", PASSWORD],
+                "networks": {"data": None},
+            },
         }
     }
 
@@ -234,3 +246,122 @@ def test_a_runner_bind_outside_the_exec_host_still_trips_the_bind_rule(
 
     assert result.returncode == 1
     assert _output(result).startswith("worker: volume /r/data-exec/runner")
+
+
+@pytest.mark.parametrize(
+    ("service", "networks", "expected"),
+    [
+        ("exec-host", ["data", "exec"], ["exec-host: must not join network data"]),
+        (
+            "exec-host",
+            ["default", "exec"],
+            ["exec-host: must not join network default"],
+        ),
+        (
+            "exec-host",
+            None,
+            [
+                "exec-host: missing from network exec",
+                "exec-host: must not join network default",
+            ],
+        ),
+        ("redis", ["data", "exec"], ["redis: must not join network exec"]),
+        ("postgres", ["data", "default"], ["postgres: must not join network default"]),
+        ("fakellm", ["data"], ["fakellm: must not join network data"]),
+        ("fakellm", ["default", "exec"], ["fakellm: must not join network exec"]),
+        ("worker", ["default", "exec"], ["worker: missing from network data"]),
+        ("worker", ["data", "default"], ["worker: missing from network exec"]),
+    ],
+    ids=[
+        "exec-host-on-data",
+        "exec-host-on-default",
+        "exec-host-without-networks",
+        "redis-on-exec",
+        "postgres-on-default",
+        "test-service-on-data",
+        "test-service-on-exec",
+        "worker-off-data",
+        "worker-off-exec",
+    ],
+)
+def test_a_broken_network_split_is_reported(
+    tmp_path: Path, service: str, networks: list[str] | None, expected: list[str]
+) -> None:
+    render = _compliant()
+    target = render["services"].setdefault(service, {})
+    target.pop("networks", None)
+    if networks is not None:
+        target["networks"] = dict.fromkeys(networks)
+
+    result = _run(tmp_path, render)
+
+    assert result.returncode == 1
+    assert _output(result).splitlines() == expected
+
+
+def test_network_mode_bypassing_the_split_is_reported(tmp_path: Path) -> None:
+    render = _compliant()
+    host = render["services"]["exec-host"]
+    del host["networks"]
+    host["network_mode"] = "host"
+
+    result = _run(tmp_path, render)
+
+    assert result.returncode == 1
+    assert _output(result).splitlines() == [
+        "exec-host: network_mode bypasses the network split"
+    ]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        None,
+        ["redis-server", "--maxmemory", "2gb"],
+        ["redis-server", "--requirepass", ""],
+        ["redis-server", "--requirepass"],
+        ["redis-server", "--requirepass", "--maxmemory", "2gb"],
+        ["redis-server", "--requirepass", PASSWORD, "--requirepass", ""],
+        "redis-server --requirepass ''",
+    ],
+    ids=[
+        "no-command",
+        "no-flag",
+        "empty",
+        "no-value",
+        "next-flag",
+        "reset-by-a-later-flag",
+        "empty-in-a-string",
+    ],
+)
+def test_redis_without_a_password_is_reported(
+    tmp_path: Path, command: list[str] | str | None
+) -> None:
+    render = _compliant()
+    render["services"]["redis"]["command"] = command
+
+    result = _run(tmp_path, render)
+
+    assert result.returncode == 1
+    assert _output(result).splitlines() == [
+        "redis: command sets no --requirepass password"
+    ]
+
+
+def test_a_redis_password_in_a_string_command_passes(tmp_path: Path) -> None:
+    render = _compliant()
+    render["services"]["redis"]["command"] = f"redis-server --requirepass {PASSWORD}"
+
+    result = _run(tmp_path, render)
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_redis_password_is_never_printed(tmp_path: Path) -> None:
+    render = _compliant()
+    render["services"]["redis"]["networks"] = {"default": None}
+
+    result = _run(tmp_path, render)
+
+    assert result.returncode == 1
+    assert PASSWORD not in _output(result)

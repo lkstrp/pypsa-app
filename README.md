@@ -14,7 +14,8 @@ analysis and runs.
 **Local mode** needs no Docker, see [Local mode](#local-mode).
 
 **Self-host** runs the published image with Postgres, Redis, a worker and the exec host. Edit
-`compose/.env` (secrets, `EXEC_HOST_SECRET`, the runtime), then start it unchanged:
+`compose/.env` (secrets, `EXEC_HOST_SECRET`, the runtime) and set `REDIS_PASSWORD` there, which
+ships empty and is required (`openssl rand -hex 32`). Then start it unchanged:
 
 ```bash
 docker compose -f compose/compose.yaml up -d

@@ -21,7 +21,7 @@ from tests.support.knowledge import FIXTURE_TREE, broken_manifest_tree
 from tests.support.settings import BUCKET_SETTINGS, merged
 
 POSTGRES_URL = "postgresql+psycopg2://u:p@localhost:5432/db"
-REDIS_URL = "redis://localhost:6379/0"
+REDIS_URL = "redis://:pw@localhost:6379/0"
 
 EXPECTED_SERVER_ONLY = {
     "auth.registration_enabled",
@@ -188,6 +188,51 @@ def test_each_server_requirement_missing_fails(drop: str, match: str) -> None:
     settings = Settings(**_without(server_kwargs(), "infra", drop))
     with pytest.raises(RuntimeError, match=match):
         check_server_infrastructure(settings)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "redis://:hunter2@redis:6379/0",
+        "redis://user:hunter2@redis:6379/0",
+        "redis://redis:6379/0?password=hunter2",
+    ],
+    ids=["userinfo", "user-and-password", "query"],
+)
+def test_a_redis_url_with_a_password_passes(url: str) -> None:
+    check_server_infrastructure(Settings(**server_kwargs(infra={"redis_url": url})))
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "redis://secret-host:6379/0",
+        "redis://:@secret-host:6379/0",
+        "redis://secret-user@secret-host:6379/0",
+        "redis://secret-host:6379/0?password=",
+    ],
+    ids=["none", "empty", "user-alone", "empty-query"],
+)
+def test_a_redis_url_without_a_password_is_refused(url: str) -> None:
+    settings = Settings(**server_kwargs(infra={"redis_url": url}))
+    with pytest.raises(
+        RuntimeError, match=r"PYPSA_APP_INFRA_REDIS_URL.*PYPSA_APP_MODE=server"
+    ) as exc_info:
+        check_server_infrastructure(settings)
+    assert "secret" not in str(exc_info.value)
+
+
+def test_an_unparsable_redis_url_is_refused_without_quoting_it() -> None:
+    url = "redis://:hunter2/x@redis:6379/0"
+    settings = Settings(**server_kwargs(infra={"redis_url": url}))
+    with pytest.raises(RuntimeError, match="PYPSA_APP_INFRA_REDIS_URL") as exc_info:
+        check_server_infrastructure(settings)
+    assert "hunter2" not in str(exc_info.value)
+    assert exc_info.value.__suppress_context__
+
+
+def test_local_mode_needs_no_redis_password() -> None:
+    check_server_infrastructure(Settings())
 
 
 @pytest.mark.parametrize("name", sorted(NEWLY_SERVER_ONLY_VALUES))

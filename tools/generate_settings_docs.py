@@ -45,7 +45,7 @@ SERVER_TEMPLATE: dict[str, str] = {
     "store.file_host_url": "https://pypsa-usercontent.example.net",
     "app.data_dir": "/var/lib/pypsa-app",
     "infra.database_url": "postgresql://pypsa_app:changeme@localhost:5432/pypsa_app",
-    "infra.redis_url": "redis://localhost:6379/0",
+    "infra.redis_url": "redis://:changeme@localhost:6379/0",
     "store.bucket_endpoint": "http://localhost:3900",
     "store.bucket_name": "pypsa-app",
     "store.bucket_access_key_id": "changeme",
@@ -69,6 +69,10 @@ DOCKER_VARS = """
 POSTGRES_DB=pypsa_app
 POSTGRES_USER=pypsa_app
 POSTGRES_PASSWORD=changeme
+
+# Redis password, required and URL-safe, e.g. from `openssl rand -hex 32`
+# (used by the redis container and to build the Redis URL)
+REDIS_PASSWORD=
 
 # Port compose publishes the app on
 APP_PORT=8000

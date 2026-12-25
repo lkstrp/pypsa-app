@@ -15,7 +15,7 @@ services:
     environment:
       PYPSA_APP_MODE: server
       PYPSA_APP_INFRA_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      PYPSA_APP_INFRA_REDIS_URL: redis://redis:6379/0
+      PYPSA_APP_INFRA_REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
       PYPSA_APP_APP_DATA_DIR: /data
       # The model trees packed into the image, published as templates on start.
       PYPSA_APP_APP_TEMPLATES_DIR: /app/workflows
@@ -45,6 +45,7 @@ services:
     ports:
     - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"
     - "${APP_BIND:-127.0.0.1}:${FILE_HOST_PORT:-8001}:8001"
+    networks: [default, data, exec]
     volumes:
     - data:/data
     # Shared with the worker and exec host so run outputs are visible in place.
@@ -77,7 +78,7 @@ services:
     environment:
       PYPSA_APP_MODE: server
       PYPSA_APP_INFRA_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      PYPSA_APP_INFRA_REDIS_URL: redis://redis:6379/0
+      PYPSA_APP_INFRA_REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
       PYPSA_APP_APP_DATA_DIR: /data
       # The api's, settings validate the same origins; a run's store host is PYPSA_APP_STORE_APP_URL.
       PYPSA_APP_APP_BASE_URL: ${PYPSA_APP_APP_BASE_URL:-http://localhost:${APP_PORT:-8000}}
@@ -111,6 +112,7 @@ services:
       PYPSA_APP_INFRA_TELEMETRY_SALT: ${PYPSA_APP_INFRA_TELEMETRY_SALT:-}
       OTEL_EXPORTER_OTLP_HEADERS: ${OTEL_EXPORTER_OTLP_HEADERS:-}
     command: ["python", "-m", "pypsa_app.worker"]
+    networks: [default, data, exec]
     volumes:
     - data:/data
     - projects:/data/projects
@@ -128,7 +130,8 @@ services:
         condition: service_healthy
 
   # Executes workflow runs and tool calls. It holds no database, Redis, LLM key or
-  # backends file, which tools/check_compose.py enforces.
+  # backends file and reaches no service but the api and worker, which
+  # tools/check_compose.py enforces.
   exec-host:
     image: *app-image
     restart: unless-stopped
@@ -143,6 +146,7 @@ services:
       VM_PIXI_DIR: /data/runner/pixi
       # The run-files store, the same path as in api and worker.
       VM_STORE_DIR: /data/store
+    networks: [exec]
     volumes:
     - projects:/data/projects
     - store:/data/store
@@ -162,6 +166,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    networks: [data]
     volumes:
     - postgres_data:/var/lib/postgresql
     healthcheck:
@@ -173,12 +178,32 @@ services:
   redis:
     image: redis:8-alpine@sha256:becdda6c7f4b3fb42e42fd7f120bbf5c54c4caaaf16f26da24e4563d2c1f0576
     restart: unless-stopped
-    command: redis-server --maxmemory 2gb --maxmemory-policy allkeys-lru
+    command:
+    - redis-server
+    - --maxmemory
+    - 2gb
+    - --maxmemory-policy
+    - allkeys-lru
+    - --requirepass
+    - ${REDIS_PASSWORD:?set REDIS_PASSWORD in compose/.env}
+    environment:
+      # Read by redis-cli in the healthcheck.
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}
+    networks: [data]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # redis-cli exits 0 on an auth error, so match the reply.
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
+
+# tools/check_compose.py enforces the members of both.
+networks:
+  # Postgres and Redis with the api and worker, no internet egress.
+  data:
+    internal: true
+  # The exec host with the api and worker. It keeps egress for pixi and image pulls.
+  exec:
 
 volumes:
   postgres_data:

@@ -146,6 +146,8 @@ class Settings(BaseSettings):
         extra="ignore",
         env_ignore_empty=True,
         frozen=True,
+        # The input holds every secret, and a failed boot logs the error.
+        hide_input_in_errors=True,
     )
 
     @classmethod

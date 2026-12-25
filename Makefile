@@ -147,11 +147,11 @@ chart-gallery:
 	@echo "open data/chart-gallery/index.html"
 
 # Prints the compose config for SHAPE and STACK as JSON.
-# The production file requires the operator's bucket, so the render supplies placeholders.
-# Dev and test load the dev Garage from compose/dev.env, so only prod needs placeholders.
+# The production file requires the operator's bucket and Redis password, so the render supplies
+# placeholders. Dev and test load both from compose/dev.env, so only prod needs placeholders.
 compose-config:
 	@$(if $(filter prod,$(SHAPE)),PYPSA_APP_STORE_BUCKET_ENDPOINT=http://bucket.invalid PYPSA_APP_STORE_BUCKET_NAME=bucket \
-	PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID=key PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY=secret )\
+	PYPSA_APP_STORE_BUCKET_ACCESS_KEY_ID=key PYPSA_APP_STORE_BUCKET_SECRET_ACCESS_KEY=secret REDIS_PASSWORD=password )\
 	$(COMPOSE_SHAPE) config --format json
 
 # Runs every shape, with and without the microvm overlay, through the checker.

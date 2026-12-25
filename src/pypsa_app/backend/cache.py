@@ -7,7 +7,7 @@ import json
 import logging
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
-from pypsa_app.backend.infrastructure import redis_client
+from pypsa_app.backend.infrastructure import redis_address, redis_client
 from pypsa_app.backend.observability.health import Check, healthy, unhealthy
 from pypsa_app.backend.process_state import Holder
 from pypsa_app.backend.schemas.cache import ClearCacheResponse, RedisStatsResponse
@@ -37,8 +37,9 @@ class CacheService:
         """Initialize Redis connection."""
         # redis-py types sync client methods as Awaitable | Any. Annotate as Any
         # so call sites here don't each have to unwrap it.
-        self.redis_client: Any = redis_client(cast("str", settings.infra.redis_url))
-        logger.info("Connected to Redis at %s", settings.infra.redis_url)
+        url = cast("str", settings.infra.redis_url)
+        self.redis_client: Any = redis_client(url)
+        logger.info("Connected to Redis at %s", redis_address(url))
 
     def get(self, key: str) -> Any:
         """Return the cached JSON for a key, or None when there is nothing stored.

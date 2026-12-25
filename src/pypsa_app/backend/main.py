@@ -45,6 +45,7 @@ from pypsa_app.backend.api.routes import (
 from pypsa_app.backend.api.routes import settings as settings_routes
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.filehost.listener import configured_origin
+from pypsa_app.backend.infrastructure import check_redis_password
 from pypsa_app.backend.observability.bootstrap import bootstrap
 from pypsa_app.backend.observability.correlation import RequestIdMiddleware
 from pypsa_app.backend.observability.health import check_health
@@ -210,6 +211,9 @@ def create_app(
         _install_stored_overrides()
     settings = current()
     bootstrap(settings)
+    if settings.infra.redis_url:
+        # The clients built below quote a URL they cannot parse.
+        check_redis_password(settings.infra.redis_url)
 
     app = FastAPI(
         title="PyPSA App",

@@ -150,7 +150,7 @@ The app's own settings are `PYPSA_APP_<DOMAIN>_<FIELD>`, plus `PYPSA_APP_MODE`. 
 
 | Variable | Description | Default | Mode | Editable |
 |----------|-------------|---------|------|----------|
-| `PYPSA_APP_INFRA_REDIS_URL` | Redis connection URL for caching (optional) | - | server | restart |
+| `PYPSA_APP_INFRA_REDIS_URL` | Redis connection URL for sessions, caching and rate limits. Server mode requires one with a password, `redis://:<password>@<host>:6379/0`. | - | server | restart |
 | `PYPSA_APP_INFRA_CHART_CACHE_TTL` | Time-to-live in seconds for the chart render Redis cache entries. | `86400` | server | live |
 
 ## Rate limiting
