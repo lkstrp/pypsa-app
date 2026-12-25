@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import contextmanager
+from datetime import timedelta
 from typing import TYPE_CHECKING, NamedTuple
 
-from pypsa_app.backend.database import new_session
+from sqlalchemy import event
+
+from pypsa_app.backend.database import db_now, get_engine, new_session
+from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import (
     ComputeBackendRow,
@@ -15,6 +20,7 @@ from pypsa_app.backend.models import (
     utcnow,
 )
 from pypsa_app.backend.services.runs import control
+from pypsa_app.backend.services.runs.budget import cancel_for_budget
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import execute_run
 from tests.support.fakes.compute import (
@@ -25,10 +31,13 @@ from tests.support.timing import fast_timing
 from tests.support.users import editor_access
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+
     from sqlalchemy.orm import Session
 
     from pypsa_app.worker.timing import Timing
-    from runner._models import JobStatusResponse
+    from runner import JobCreate, Stream
+    from runner._models import JobStatusResponse, TailResponse
 
 WORKFLOW_URL = "https://example.invalid/workflow.git"
 
@@ -161,5 +170,140 @@ def _running_run(
     return run
 
 
-async def _adopt(run: Run):
-    return await execute_run(run.id, adoption=True, timing=fast_timing())
+async def _adopt(run: Run, timing: Timing | None = None):
+    return await execute_run(run.id, adoption=True, timing=timing or fast_timing())
+
+
+def _claim(db: Session, run: Run) -> None:
+    """Lease the run's job to a worker, so a cancel only flags it."""
+    job = queue.open_job(db, "run", run.id)
+    job.claimed_by = uuid.uuid4()
+    job.lease_until = db_now(timedelta(seconds=60))
+    db.commit()
+
+
+def _user_cancel(run_id: uuid.UUID) -> Callable[[Session], object]:
+    """The cancel a user asks for, through the cancel service."""
+
+    def cancel(session: Session) -> object:
+        run = session.get(Run, run_id)
+        return control.cancel_run(session, editor_access(run.project), run)
+
+    return cancel
+
+
+def _settle_cancelled(run_id: uuid.UUID, reason: str) -> Callable[[Session], object]:
+    """Another writer settling the row, its job left open."""
+
+    def settle(session: Session) -> None:
+        run = session.get(Run, run_id)
+        run.status = RunStatus.CANCELLED
+        run.status_reason = reason
+        run.completed_at = utcnow()
+        session.commit()
+
+    return settle
+
+
+def _budget_cancel(run_id: uuid.UUID) -> Callable[[Session], object]:
+    """The cancel the budget check asks for, on a run that has a user."""
+
+    def cancel(session: Session) -> object:
+        return cancel_for_budget(session, session.get(Run, run_id).user_id)
+
+    return cancel
+
+
+@contextmanager
+def _one_failed_status_read() -> Generator[Callable[[], None]]:
+    """Yield a function that makes the next read of a run's status alone fail."""
+    armed = False
+
+    def fail_once(*args: object) -> None:
+        nonlocal armed
+        if armed and str(args[2]).split()[:3] == ["SELECT", "runs.status", "FROM"]:
+            armed = False
+            msg = "db blip"
+            raise RuntimeError(msg)
+
+    def arm() -> None:
+        nonlocal armed
+        armed = True
+
+    engine = get_engine()
+    event.listen(engine, "before_cursor_execute", fail_once)
+    try:
+        yield arm
+    finally:
+        event.remove(engine, "before_cursor_execute", fail_once)
+
+
+class _OutageBackend(FakeComputeBackend):
+    """Calls `on_outage` in a second session once the backend is first unavailable.
+
+    `cancel` fails too while `cancel_down` is set, and `ensure_env` while `env_down` is.
+    """
+
+    def __init__(
+        self,
+        statuses: list[JobStatusResponse | Exception],
+        on_outage: Callable[[Session], object] | None = None,
+        *,
+        console: list[str | Exception] = (),
+        shares_storage: bool = True,
+    ) -> None:
+        super().__init__(statuses, console=console, shares_storage=shares_storage)
+        self.on_outage = on_outage
+        self.cancel_down = True
+        self.env_down = False
+        self.polls = 0
+
+    def _outage(self) -> None:
+        on_outage, self.on_outage = self.on_outage, None
+        if on_outage is not None:
+            with new_session() as other:
+                on_outage(other)
+
+    async def ensure_env(self, workdir: str) -> None:
+        if self.env_down:
+            self._outage()
+            msg = "env check unavailable"
+            raise UnavailableError(msg)
+
+    async def create(
+        self, job_id: str, spec: JobCreate
+    ) -> tuple[JobStatusResponse, bool]:
+        try:
+            return await super().create(job_id, spec)
+        except UnavailableError:
+            self._outage()
+            raise
+
+    async def status(self, job_id: str, workdir: str) -> JobStatusResponse:
+        self.polls += 1
+        try:
+            return await super().status(job_id, workdir)
+        except UnavailableError:
+            self._outage()
+            raise
+
+    async def tail(
+        self,
+        job_id: str,
+        workdir: str,
+        stream: Stream,
+        offset: int,
+        limit: int = 65536,
+    ) -> TailResponse:
+        try:
+            return await super().tail(job_id, workdir, stream, offset, limit)
+        except UnavailableError:
+            self._outage()
+            raise
+
+    async def cancel(self, job_id: str, workdir: str) -> JobStatusResponse:
+        result = await super().cancel(job_id, workdir)
+        if self.cancel_down:
+            msg = "cancel unavailable"
+            raise UnavailableError(msg)
+        return result

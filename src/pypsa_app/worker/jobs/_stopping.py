@@ -5,14 +5,16 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import contextmanager
+from enum import Enum, auto
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, update
+from sqlalchemy import func, select, update
 
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import DomainError, NotFoundError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run
+from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
 from pypsa_app.worker.jobs._runspec import RunNotFoundError
 
 if TYPE_CHECKING:
@@ -90,6 +92,32 @@ def _convert_stop(exc: BaseException) -> BaseException:
     stopping = WorkerStopping()
     stopping.__cause__ = exc
     return stopping
+
+
+class _StopRequest(Enum):
+    """Why a run should stop."""
+
+    SETTLED = auto()  # the row is terminal or gone
+    CANCELLED = auto()  # the run's open job carries the cancel flag
+
+
+def _read_stop_request(run_id: uuid.UUID) -> _StopRequest | None:
+    """Return why the run should stop, None when it should not or the read failed.
+
+    A settled row wins over the cancel flag.
+    """
+    try:
+        with new_session() as db:
+            status = db.scalar(select(Run.status).where(Run.id == run_id))
+            job = queue.open_job(db, "run", run_id)
+    except Exception:
+        logger.warning("Could not read the state of run %s", run_id, exc_info=True)
+        return None
+    if status is None or status in TERMINAL_STATUSES:
+        return _StopRequest.SETTLED
+    if job is not None and job.cancel_requested:
+        return _StopRequest.CANCELLED
+    return None
 
 
 def _stamp_stop(db: Session, run: Run, timing: Timing) -> None:

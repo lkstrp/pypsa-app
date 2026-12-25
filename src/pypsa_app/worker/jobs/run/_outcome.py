@@ -39,6 +39,10 @@ class _SettledElsewhereError(RuntimeError):
     """Another writer settled the row before or during launch."""
 
 
+class _CancelledMaybeLiveError(_SettledElsewhereError):
+    """The job carries the cancel flag and the backend may hold a live job."""
+
+
 class _CancelledBeforeCreateError(RuntimeError):
     """The job carries the cancel flag and the backend never created anything."""
 

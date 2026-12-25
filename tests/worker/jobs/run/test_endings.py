@@ -30,6 +30,7 @@ from pypsa_app.worker.jobs.run._outcome import (
     PreparationError,
     _BackendUnreachableError,
     _CancelledBeforeCreateError,
+    _CancelledMaybeLiveError,
     _Ending,
     _Outcome,
     _Phase,
@@ -268,6 +269,46 @@ EXCEPTION_ROWS = [
             settle_outputs=True,
         ),
         id="settled-elsewhere-A",
+    ),
+    # Cancelled with a job possibly live, which is stopped and its outputs settled.
+    pytest.param(
+        _CancelledMaybeLiveError(),
+        L,
+        _raised(
+            status=CANCELLED,
+            reason=None,
+            stop_job=True,
+            ending=SETTLE,
+            reraise=False,
+            settle_outputs=True,
+        ),
+        id="cancelled-maybe-live-L",
+    ),
+    pytest.param(
+        _CancelledMaybeLiveError(),
+        M,
+        _raised(
+            status=CANCELLED,
+            reason=None,
+            stop_job=True,
+            ending=SETTLE,
+            reraise=False,
+            settle_outputs=True,
+        ),
+        id="cancelled-maybe-live-M",
+    ),
+    pytest.param(
+        _CancelledMaybeLiveError(),
+        A,
+        _raised(
+            status=CANCELLED,
+            reason=None,
+            stop_job=True,
+            ending=SETTLE,
+            reraise=False,
+            settle_outputs=True,
+        ),
+        id="cancelled-maybe-live-A",
     ),
     # Job unknown to the backend.
     pytest.param(
