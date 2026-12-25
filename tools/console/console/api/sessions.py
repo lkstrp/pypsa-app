@@ -56,10 +56,6 @@ def iso_week(now: datetime) -> str:
     return now.strftime("%G-W%V")
 
 
-def current_week(now: datetime | None = None) -> str:
-    return iso_week(now or datetime.now(UTC))
-
-
 def _model_names(spans: list[SpanRecord]) -> tuple[str, ...]:
     return tuple(
         sorted(

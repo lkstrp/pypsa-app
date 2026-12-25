@@ -158,17 +158,6 @@ def port_columns(c: pypsa.Components) -> dict[str, tuple[str, int]]:
 # Mirrors datarecord's `_INTERNAL_RESULTS`: a port-less `p` is a Link's or
 # Process's internal flow, which the record cannot store as `p`.
 _INTERNAL_RESULTS = {"p": "p_internal"}
-_INTERNAL_COLUMNS = {attr: name for name, attr in _INTERNAL_RESULTS.items()}
-
-
-def pypsa_name(ctype: str, attribute: str, port: int | None = None) -> str:
-    """Return the pypsa column of record `attribute` at `port`.
-
-    Names match otherwise.
-    """
-    if port is None:
-        return _INTERNAL_COLUMNS.get(attribute, attribute)
-    return _tables()[ctype].column(attribute, port)
 
 
 def record_name(ctype: str, column: str) -> tuple[str, int | None]:

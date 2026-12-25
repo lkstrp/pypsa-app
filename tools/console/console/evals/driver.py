@@ -59,7 +59,6 @@ if TYPE_CHECKING:
     from console.evals.interview import SharedSpend, Until
     from console.evals.personas import Persona
 
-_BATCH_FORMAT = "%Y%m%d-%H%M%S"
 _CONFIG_ERROR = 2
 
 

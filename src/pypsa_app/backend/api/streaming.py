@@ -12,7 +12,7 @@ from fastapi import UploadFile
 NOSNIFF = {"X-Content-Type-Options": "nosniff"}
 
 
-def iter_upload_file(file: UploadFile, chunk_size: int = 8192) -> Iterator[bytes]:
-    """Read ``file`` in chunks of at most ``chunk_size`` bytes."""
-    while chunk := file.file.read(chunk_size):
+def iter_upload_file(file: UploadFile) -> Iterator[bytes]:
+    """Read ``file`` in chunks of at most 8192 bytes."""
+    while chunk := file.file.read(8192):
         yield chunk

@@ -13,7 +13,6 @@ from pypsa_app.backend.services.store.pointers import (
 )
 from pypsa_app.backend.services.store.snapshots import (
     commit_proposal,
-    current_files,
     publish_snapshot,
     read_snapshot,
 )
@@ -29,7 +28,6 @@ __all__ = [
     "collect",
     "commit_proposal",
     "complete_upload",
-    "current_files",
     "lookup_pointer",
     "object_location",
     "pending_upload_live",

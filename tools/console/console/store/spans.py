@@ -407,14 +407,6 @@ class SpanStore:
             ).fetchall()
         return {row["session_id"] for row in rows}
 
-    def last_received_ns(self) -> int | None:
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT MAX(received_ns) AS latest FROM spans"
-            ).fetchone()
-        latest: int | None = row["latest"]
-        return latest
-
     def last_span_by_source(self) -> dict[str, int]:
         """Each source's (`service.name`) newest `received_ns`."""
         with self._lock:

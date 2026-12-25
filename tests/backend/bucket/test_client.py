@@ -99,11 +99,11 @@ def test_put_bytes_get_bytes_round_trip_outside_objects(bucket: Bucket) -> None:
     bucket.put_bytes("index/pointers/x/y.json", b"{}")
     bucket.put_bytes("index/pointers/x/z.json", b"[]")
     assert bucket.get_bytes("index/pointers/x/y.json") == b"{}"
-    assert bucket.list_keys("index/pointers/x/") == [
+    assert [o.key for o in bucket.list_objects("index/pointers/x/")] == [
         "index/pointers/x/y.json",
         "index/pointers/x/z.json",
     ]
-    assert bucket.list_keys("nothing/") == []
+    assert bucket.list_objects("nothing/") == []
 
 
 def test_delete_keys_passes_over_a_missing_key() -> None:
@@ -122,10 +122,11 @@ def test_delete_keys_raises_on_a_refused_key(
         bucket.delete_keys(["k"])
 
 
-def test_list_keys_pages_past_a_thousand(bucket: Bucket) -> None:
+def test_list_objects_pages_past_a_thousand(bucket: Bucket) -> None:
     for i in range(1001):
         bucket.put_bytes(f"many/{i:04d}", b"")
-    assert len(bucket.list_keys("many/")) == 1001
+    listed = [o.key for o in bucket.list_objects("many/")]
+    assert listed == [f"many/{i:04d}" for i in range(1001)]
 
 
 def test_head_blob_sizes_a_chunked_blob_from_its_list(bucket: Bucket) -> None:

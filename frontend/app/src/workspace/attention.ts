@@ -53,10 +53,6 @@ export function markUnseen(tabKey: string, sectionId: string) {
   )
 }
 
-export function clearUnseen(tabKey: string, sectionId: string) {
-  useAttention.setState((s) => withoutFlag(s, tabKey, sectionId))
-}
-
 /**
  * Feed a slot's latest entry ids. The first call sets the baseline, and a later new id flags
  * the slot unless it is visible.

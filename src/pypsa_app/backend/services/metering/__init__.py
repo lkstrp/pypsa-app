@@ -4,7 +4,6 @@ from pypsa_app.backend.services.metering import prices
 from pypsa_app.backend.services.metering.compute import meter_spec
 from pypsa_app.backend.services.metering.ledger import (
     Cost,
-    UsageTotal,
     balance,
     record_sample,
     record_usage,
@@ -44,7 +43,6 @@ __all__ = [
     "Cost",
     "DaySpend",
     "ProjectSpend",
-    "UsageTotal",
     "UserMeterSpend",
     "admit",
     "balance",

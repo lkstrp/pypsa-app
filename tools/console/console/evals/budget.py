@@ -101,9 +101,6 @@ class Budget:
         """Whether a refresh has found the cap reached. Without a cap, never."""
         return self._exhausted_at is not None
 
-    def run_spend(self, run_id: UUID) -> RunSpend | None:
-        return self._runs.get(run_id)
-
 
 class BudgetWatch:
     """What an interview passes as `wait_for_resume`'s `on_poll`.

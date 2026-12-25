@@ -148,15 +148,6 @@ class Bucket:
         finally:
             body.close()
 
-    def list_keys(self, prefix: str) -> list[str]:
-        keys: list[str] = []
-        pages = self._client.get_paginator("list_objects_v2").paginate(
-            Bucket=self.name, Prefix=prefix
-        )
-        for page in pages:
-            keys.extend(obj["Key"] for obj in page.get("Contents", []))
-        return keys
-
     def list_objects(self, prefix: str) -> list[ListedObject]:
         """Every object under ``prefix`` with its size and last-modified time."""
         found: list[ListedObject] = []

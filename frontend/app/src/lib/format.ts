@@ -95,21 +95,9 @@ export function formatRelativeShort(iso: string | null | undefined): string {
   return `${Math.floor(seconds / 86400)} d ago`
 }
 
-export type DateGroup = "Today" | "Yesterday" | "Previous 7 days" | "Older"
-
-/** Buckets a server timestamp by age, for date-grouped lists. A future
- * timestamp (client clock behind the server) counts as today. */
-export function relativeDateGroup(iso: string): DateGroup {
-  const days = differenceInCalendarDays(new Date(), parseServerDate(iso))
-  if (days <= 0) return "Today"
-  if (days === 1) return "Yesterday"
-  if (days <= 7) return "Previous 7 days"
-  return "Older"
-}
-
 /** Calendar-day label for a grouped list, "Today", "Yesterday", or the day
  * as "MMM d", with the year appended ("MMM d, yyyy") outside the current
- * year. A future timestamp counts as today, as relativeDateGroup does. */
+ * year. A future timestamp (client clock behind the server) counts as today. */
 export function dayGroupLabel(iso: string): string {
   const date = parseServerDate(iso)
   const now = new Date()

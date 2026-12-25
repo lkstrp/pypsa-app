@@ -23,11 +23,11 @@ def normalize_repo_url(url: str) -> str:
     return f"https://{host.rpartition('@')[2]}/{path}"
 
 
-def model_for_repo_url(url: str | None, registry: Registry | None = None) -> str | None:
+def model_for_repo_url(url: str | None) -> str | None:
     """Return the id of the manifest whose workflow repository is `url`, else `None`."""
     if not url:
         return None
-    registry = registry or Registry.open(settings.knowledge_path)
+    registry = Registry.open(settings.knowledge_path)
     wanted = normalize_repo_url(url)
     for model_id in registry.ids():
         if (

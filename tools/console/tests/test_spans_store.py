@@ -38,7 +38,8 @@ def test_last_span_by_source_groups_and_falls_back_to_unknown() -> None:
     found = store.last_span_by_source()
 
     assert set(found) == {"app", "unknown"}
-    assert set(found.values()) == {store.last_received_ns()}
+    newest = db.conn.execute("SELECT MAX(received_ns) FROM spans").fetchone()[0]
+    assert set(found.values()) == {newest}
     db.close()
 
 

@@ -45,8 +45,8 @@ async def test_refresh_sums_the_tracked_runs_amounts() -> None:
 
     assert spend.eur == pytest.approx(0.25)
     assert not budget.exhausted()
-    assert budget.run_spend(run_a).eur == pytest.approx(0.25)
-    assert budget.run_spend(run_b).eur == 0
+    per_run = {run.run_id: run.eur for run in spend.runs}
+    assert per_run == {run_a: pytest.approx(0.25), run_b: 0}
 
 
 async def test_cap_reached_marks_the_ledger_exhausted_and_stays() -> None:

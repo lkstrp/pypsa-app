@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -182,11 +183,11 @@ async def test_eval_session_shows_source_eval_and_its_verdict(
 async def test_detail_returns_the_record_and_can_act_follows_the_app(
     console_app: Harness,
 ) -> None:
-    from console.api.sessions import current_week
+    from console.api.sessions import iso_week
 
     app, http_client, _fake = console_app
     await post_spans(http_client, load_fixture("content"))
-    app.state.sessions.put_sample(current_week(), [("another", "random")])
+    app.state.sessions.put_sample(iso_week(datetime.now(UTC)), [("another", "random")])
 
     detail = (await http_client.get(f"/api/sessions/{CONTENT_ID}")).json()
 
@@ -243,11 +244,11 @@ async def test_detail_logs_an_unreachable_app_and_hides_the_composer(
 async def test_detail_carries_the_label_and_queue_membership(
     console_app: Harness,
 ) -> None:
-    from console.api.sessions import current_week
+    from console.api.sessions import iso_week
 
     app, http_client, _fake = console_app
     await post_spans(http_client, load_fixture("content"))
-    app.state.sessions.put_sample(current_week(), [(CONTENT_ID, "random")])
+    app.state.sessions.put_sample(iso_week(datetime.now(UTC)), [(CONTENT_ID, "random")])
     app.state.sessions.put_label(
         CONTENT_ID,
         Label(

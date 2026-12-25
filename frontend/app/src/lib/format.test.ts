@@ -12,7 +12,6 @@ import {
   formatRelativeDetailed,
   formatRelativeShort,
   formatSeconds,
-  relativeDateGroup,
 } from "./format"
 
 describe("formatNumber", () => {
@@ -137,26 +136,6 @@ describe("formatRelativeDetailed", () => {
     expect(formatRelativeDetailed(ago(364 * DAY))).toBe("11 months, 29 days ago")
     expect(formatRelativeDetailed(ago(365 * DAY))).toBe("1 year ago")
     expect(formatRelativeDetailed(ago(30 * DAY))).toBe("30 days ago")
-    vi.useRealTimers()
-  })
-})
-
-describe("relativeDateGroup", () => {
-  const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
-  const DAY = 24 * 60 * 60 * 1000
-
-  it("buckets by calendar age", () => {
-    vi.useFakeTimers()
-    // Midday anchor so "yesterday" and "today" stay on their own calendar days.
-    vi.setSystemTime(new Date("2026-01-10T12:00:00Z"))
-    expect(relativeDateGroup(ago(0))).toBe("Today")
-    expect(relativeDateGroup(ago(1 * DAY))).toBe("Yesterday")
-    expect(relativeDateGroup(ago(4 * DAY))).toBe("Previous 7 days")
-    expect(relativeDateGroup(ago(7 * DAY))).toBe("Previous 7 days")
-    expect(relativeDateGroup(ago(8 * DAY))).toBe("Older")
-    expect(relativeDateGroup(ago(30 * DAY))).toBe("Older")
-    // A future timestamp (client clock behind the server) still reads as today.
-    expect(relativeDateGroup(ago(-1 * DAY))).toBe("Today")
     vi.useRealTimers()
   })
 })

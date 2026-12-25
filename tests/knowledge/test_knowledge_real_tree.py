@@ -31,7 +31,11 @@ def test_every_card_kind_parses_for_the_model(model: str):
         assert carrier.section is not None
         assert carrier.section.boundary, carrier.id
     assert handle.methods()
-    assert handle.data_quality_cards()
+    countries = default_root() / "models" / model / "data_quality" / "countries"
+    scorecards = sorted(countries.glob("*.yaml"))
+    assert scorecards
+    for path in scorecards:
+        assert handle.data_quality(path.stem).country == path.stem
 
 
 @pytest.mark.parametrize("model", MODELS)

@@ -1,7 +1,6 @@
 /** The attention store flags a slot when new entries land off screen. */
 import { beforeEach, describe, expect, it } from "vitest"
 import {
-  clearUnseen,
   markUnseen,
   observe,
   resetAttention,
@@ -19,7 +18,7 @@ describe("attention store", () => {
   it("marks and clears a slot", () => {
     markUnseen("t", "results")
     expect(unseen("t")).toEqual(["results"])
-    clearUnseen("t", "results")
+    show("t", "results")
     expect(unseen("t")).toEqual([])
   })
 
@@ -30,7 +29,7 @@ describe("attention store", () => {
     expect(unseen("t")).toEqual([])
     observe("t", "results", ["a", "b"])
     expect(unseen("t")).toEqual(["results"])
-    clearUnseen("t", "results")
+    show("t", "results")()
     observe("t", "results", ["a", "b"])
     expect(unseen("t")).toEqual([])
   })

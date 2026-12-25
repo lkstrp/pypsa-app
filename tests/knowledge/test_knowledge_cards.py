@@ -77,7 +77,6 @@ def test_the_general_only_handle_leaves_every_card_uncovered():
     assert not any(c.covered for c in handle.methods())
     assert handle.context() == []
     assert handle.input_files() == []
-    assert handle.data_quality_cards() == []
     with pytest.raises(KnowledgeError, match=r"topics/alpha has no model section"):
         handle.topic("alpha")
     topic, section = handle.topic("alpha", strict=False)
@@ -471,12 +470,6 @@ def test_data_quality_upper_cases_the_iso2():
 
     assert handle.data_quality("de").name == "Germany"
     assert handle.data_quality("DE").families["demand-balances"] == {"grade": "B"}
-
-
-def test_data_quality_cards_per_model(tree: Path):
-    assert [c.country for c in fixture_knowledge().data_quality_cards()] == ["DE"]
-    shutil.rmtree(tree / "models" / "alpha" / "data_quality")
-    assert alpha(tree).data_quality_cards() == []
 
 
 def test_data_quality_unknown_raises():

@@ -234,10 +234,3 @@ class BundleReview(_Strict):
     dry_run_tail: str = ""
     plain_summary: str
     outcome: Literal["reviewed"] = "reviewed"
-
-
-class NotReviewable(_Strict):
-    """The bundle cannot be reviewed."""
-
-    outcome: Literal["not_reviewable"]
-    reason: str

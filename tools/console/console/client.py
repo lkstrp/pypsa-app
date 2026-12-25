@@ -38,7 +38,6 @@ _ALREADY_SET_UP = 409
 _CONFLICT = 409
 _NOT_FOUND = 404
 _PROJECTS_PAGE_LIMIT = 500
-_TASK_TERMINAL = frozenset({"SUCCESS", "FAILURE"})
 
 logger = logging.getLogger(__name__)
 
@@ -213,18 +212,6 @@ def _run_ids_of(parts: list[dict[str, Any]]) -> list[UUID]:
     called on an event row's parts.
     """
     return [UUID(str(p["run_id"])) for p in parts if p.get("type") == "run-ref"]
-
-
-def jobs_of(body: Any) -> list[dict[str, Any]]:
-    """Return the job rows of a `GET /runs/{id}/jobs` body.
-
-    The body is `{"jobs": [...], "rules": [...], "rulegraph": ...}` today, a bare
-    list or `{"data": [...]}` tolerated.
-    """
-    rows = body.get("jobs", body.get("data")) if isinstance(body, dict) else body
-    if not isinstance(rows, list):
-        return []
-    return [dict(row) for row in rows if isinstance(row, dict)]
 
 
 def _fold(row: dict[str, Any]) -> TurnResult:

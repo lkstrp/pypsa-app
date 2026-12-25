@@ -47,7 +47,6 @@ HUB_OWNED_MARKER = ".hub-owned"
 @dataclass
 class SweepResult:
     deleted: list[str] = field(default_factory=list)
-    freed_bytes: int = 0
     kept_bytes: int = 0
 
 
@@ -213,7 +212,6 @@ def sweep(
             candidates = [o for o in candidates if o.digest not in late]
     gone, total = evict(candidates, lambda o: _delete(tier_root, o, started))
     result.deleted = [o.digest for o in gone]
-    result.freed_bytes = sum(o.size for o in gone)
     result.kept_bytes = total
     return result
 

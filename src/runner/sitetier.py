@@ -25,7 +25,6 @@ __all__ = [
 STORAGE_SUBDIR = "storage"
 OBJECTS_SUBDIR = "objects"
 INDEX_SUBDIR = "index"
-TMP_SUBDIR = "tmp"
 # The tier's own directory inside a store, beside the store's `.views`.
 TIER_DIRNAME = "tier"
 OUTPUT_CACHE_ENV = "SNAKEMAKE_OUTPUT_CACHE"

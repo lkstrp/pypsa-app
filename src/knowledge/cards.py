@@ -700,20 +700,6 @@ class Knowledge:
             raise KnowledgeError(msg)
         return files
 
-    def data_quality_cards(self) -> list[DataQuality]:
-        """Every country scorecard for the model, sorted by file name."""
-        countries = self._model_dir("data_quality", "countries")
-        if countries is None:
-            return []
-        return [
-            _parse(
-                DataQuality,
-                _read(path, "data_quality", path.stem),
-                f"data_quality/{path.stem}",
-            )
-            for path in sorted(countries.glob("*.yaml"))
-        ]
-
     def data_quality(self, iso2: str) -> DataQuality:
         """Return a country's scorecard, by case-insensitive ISO2 code."""
         code = iso2.strip()

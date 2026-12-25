@@ -88,13 +88,3 @@ async def test_wait_for_resume_calls_on_poll_and_skips_the_wake() -> None:
     assert turn.text == "results"
     assert len(run_ids) == 1
     assert polls >= 0
-
-
-def test_jobs_of_reads_the_jobs_key_a_bare_list_and_data() -> None:
-    from console.client import jobs_of
-
-    row = {"rule": "solve_network", "wall_seconds": 1.0, "threads": 4}
-    assert jobs_of({"jobs": [row], "rules": [], "rulegraph": None}) == [row]
-    assert jobs_of([row]) == [row]
-    assert jobs_of({"data": [row]}) == [row]
-    assert jobs_of({"jobs": []}) == []

@@ -27,7 +27,6 @@ from recordstats.record import (
     load_network,
     open_datarecord,
     port_columns,
-    pypsa_name,
     record_name,
 )
 from recordstats.views import LONG_COLUMNS
@@ -303,17 +302,12 @@ def test_port_columns_of_a_three_port_link() -> None:
     assert "efficiency0" not in columns
 
 
-def test_the_name_helpers_invert_each_other() -> None:
+def test_record_name_splits_the_port_off_a_column() -> None:
     assert record_name("Link", "efficiency2") == ("efficiency", 2)
     assert record_name("Link", "efficiency") == ("efficiency", 1)
     assert record_name("Link", "p_nom") == ("p_nom", None)
     assert record_name("Generator", "p") == ("p", 0)
     assert record_name("Line", "bus1") == ("bus", 1)
-    assert pypsa_name("Link", "efficiency", 1) == "efficiency"
-    assert pypsa_name("Link", "efficiency", 2) == "efficiency2"
-    assert pypsa_name("Link", "p", 2) == "p2"
-    assert pypsa_name("Generator", "p", 0) == "p"
-    assert pypsa_name("Generator", "p_nom") == "p_nom"
 
 
 def test_a_record_round_trips_through_load_network(tmp_path: Path) -> None:
@@ -365,9 +359,8 @@ def test_a_link_output_p_is_its_internal_flow_not_its_port_rows(
     assert "bus" not in link.columns or link["bus"].isna().all()
 
 
-def test_the_internal_flow_name_maps_both_ways() -> None:
+def test_a_link_flow_maps_to_the_internal_name() -> None:
     assert record_name("Link", "p") == ("p_internal", None)
-    assert pypsa_name("Link", "p_internal") == "p"
 
 
 @pytest.mark.parametrize("component", ["Bus", "Generator"])
