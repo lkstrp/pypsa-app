@@ -76,8 +76,7 @@ const projectRowMenu = (p: ProjectResponse) => (
 )
 
 /** The projects manager. A project is the container everything else lives in. */
-/** `hold` keeps the list loading while the caller still decides whether to show it. */
-export default function ProjectsListPage({ hold = false }: { hold?: boolean }) {
+export default function ProjectsListPage() {
   const { authEnabled, localFiles } = useAuth()
   // Without auth every project reads as owned, so roles are hidden.
 
@@ -110,7 +109,6 @@ export default function ProjectsListPage({ hold = false }: { hold?: boolean }) {
       <QueryBoundary>
         <ListPage
           storageKey="projects"
-          hold={hold}
           query={projectsQuery}
           columns={columns}
           sort={{ by: "created_at" }}

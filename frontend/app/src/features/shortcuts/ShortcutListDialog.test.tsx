@@ -1,23 +1,29 @@
 import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it } from "vitest"
+import { MemoryRouter, useLocation } from "react-router"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { DEFS, SHORTCUT_IDS, formatBinding } from "@/lib/shortcuts/registry"
 import { useShortcutStore } from "@/lib/shortcuts/store"
 import { AuthContext, type AuthState } from "@/lib/stores/auth"
-import { useDialogStore } from "@/lib/stores/dialogs"
 import { ShortcutListDialog } from "./ShortcutListDialog"
 import "@/test/jsdom-shims"
 
 beforeEach(() => {
   localStorage.clear()
   useShortcutStore.setState({ overrides: {}, recording: false })
-  useDialogStore.setState({ open: null })
 })
 
-function setup() {
+function Probe() {
+  return <div data-testid="path">{useLocation().pathname}</div>
+}
+
+function setup(onOpenChange: (open: boolean) => void = () => {}) {
   return render(
     <AuthContext.Provider value={{ user: { id: "u1" } } as AuthState}>
-      <ShortcutListDialog request={{ kind: "shortcuts" }} onOpenChange={() => {}} />
+      <MemoryRouter>
+        <ShortcutListDialog request={{ kind: "shortcuts" }} onOpenChange={onOpenChange} />
+        <Probe />
+      </MemoryRouter>
     </AuthContext.Provider>,
   )
 }
@@ -46,13 +52,12 @@ describe("ShortcutListDialog", () => {
     expect(within(of(DEFS["inspector.toggle"].label)).getByText("Not set")).toBeInTheDocument()
   })
 
-  it("opens the Shortcuts section of Settings from Customize", async () => {
+  it("closes and goes to the Shortcuts section of Settings from Customize", async () => {
     const user = userEvent.setup()
-    setup()
+    const onOpenChange = vi.fn()
+    setup(onOpenChange)
     await user.click(screen.getByRole("button", { name: "Customize" }))
-    expect(useDialogStore.getState().open).toEqual({
-      kind: "settings",
-      section: "shortcuts",
-    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(screen.getByTestId("path")).toHaveTextContent(/^\/settings\/shortcuts$/)
   })
 })

@@ -37,6 +37,12 @@ from runner.plugin.pypsa_app_snapshot._walk import (
     tier_object,
 )
 from tests.support.git import git as support_git
+from tests.support.gitstate import (
+    anchor_tree,
+    commit_file,
+    git_state,
+    pinned_clone,
+)
 from tests.support.snapshot_tree import link_tree
 from tests.support.xattr import plant_guest_stat
 
@@ -1113,3 +1119,62 @@ def test_an_entry_under_a_link_to_a_file_is_refused(tmp_path: Path) -> None:
     )
 
     assert refused == ["d/empty"]
+
+
+@pytest.fixture
+def thin(tmp_path: Path, api: FakeStoreApi) -> tuple[Path, Snapshot]:
+    """A repo with work on its pin, and the snapshot naming its thin bundle and base."""
+    repo, pin = pinned_clone(tmp_path)
+    base, bundle = tmp_path / "base.bundle", tmp_path / "thin.bundle"
+    gitbundle.create_bundle(repo, base)
+    commit_file(repo, "a.txt", "a\n")
+    anchor_tree(repo, "turn-1", "edited\n")
+    gitbundle.create_thin_bundle(repo, bundle, pin)
+    header = Header(
+        version=1,
+        base_version=0,
+        bundle_hash=api.add_file("thin", bundle.read_bytes()),
+        base_bundle_hash=api.add_file("base", base.read_bytes()),
+    )
+    return repo, Snapshot(header, [])
+
+
+def test_a_thin_bundle_is_restored_on_the_base_the_header_names(
+    thin: tuple[Path, Snapshot], tmp_path: Path, store: HttpStore
+) -> None:
+    repo, snap = thin
+    work = tmp_path / "work"
+    (work / ".git").mkdir(parents=True)
+
+    done = materialise(snap, work, tmp_path / "tier", store)
+
+    assert git_state(work) == git_state(repo)
+    assert done.fetched == 2
+
+
+def test_a_workdir_that_has_the_pin_does_not_fetch_the_base(
+    thin: tuple[Path, Snapshot], tmp_path: Path, store: HttpStore
+) -> None:
+    repo, snap = thin
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    pin = git(repo, "rev-parse", "HEAD~1")
+    git(tmp_path, "clone", "-q", "--depth=1", (tmp_path / "origin").as_uri(), str(work))
+    assert git(work, "rev-parse", "HEAD") == pin
+
+    done = materialise(snap, work, tier, store)
+
+    assert git_state(work) == git_state(repo)
+    assert done.fetched == 1
+    assert not tier_object(tier, snap.header.base_bundle_hash).exists()
+
+
+def test_a_thin_bundle_without_a_base_or_the_pin_is_refused(
+    thin: tuple[Path, Snapshot], tmp_path: Path, store: HttpStore
+) -> None:
+    _repo, snap = thin
+    work = tmp_path / "work"
+    work.mkdir()
+    orphan = replace(snap, header=replace(snap.header, base_bundle_hash=None))
+
+    with pytest.raises(gitbundle.GitError, match="prerequisite"):
+        materialise(orphan, work, tmp_path / "tier", store)

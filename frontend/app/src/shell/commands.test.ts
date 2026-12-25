@@ -98,6 +98,13 @@ describe("groupedCommands", () => {
     expect(all).not.toContain("nav.workspace")
   })
 
+  it("replaces the history entry when Settings is opened from within Settings", () => {
+    const settings = commands.find((c) => c.id === "nav.settings")!
+    const navigate = vi.fn()
+    settings.run({ ...FULL, navigate, onSettings: true })
+    expect(navigate).toHaveBeenCalledWith("/settings", { replace: true })
+  })
+
   it("lists New project first in Create and navigates to the new-project route", () => {
     const create = groupedCommands(FULL).find(([name]) => name === "Create")?.[1] ?? []
     expect(create[0]).toMatchObject({

@@ -1,4 +1,4 @@
-/** The Settings dialog's own section panes, the ones not borrowed from elsewhere. */
+/** The Settings page's own section panes, the ones not borrowed from elsewhere. */
 import { useState, type FormEvent } from "react"
 import { Loader2, Monitor, Moon, Sun } from "lucide-react"
 import { Button } from "@/components/ui/button"

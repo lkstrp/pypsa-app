@@ -1,8 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { clickToastAction, toasts } from "@/test/query-harness"
 import { ApiError } from "@/lib/api/errors"
-import { useDialogStore } from "@/lib/stores/dialogs"
-import { buildFilterQ, gated, showApiError } from "./shared"
+import { buildFilterQ, gated, setViewUsageAction, showApiError } from "./shared"
 
 const parse = (q: string | undefined) => (q === undefined ? undefined : JSON.parse(q))
 
@@ -38,12 +37,19 @@ describe("showApiError", () => {
     expect(toasts()).toEqual([{ kind: "error", message: "You do not have permission to do that." }])
   })
 
-  it("adds a View usage action to a 402 that opens Settings on Usage", () => {
-    useDialogStore.setState({ open: null })
+  it("adds a View usage action to a 402 while one is registered", () => {
+    const viewUsage = vi.fn()
+    setViewUsageAction(viewUsage)
     showApiError(new ApiError(402, "Out of credit"))
     expect(toasts()).toEqual([{ kind: "error", message: "Out of credit", action: "View usage" }])
     clickToastAction()
-    expect(useDialogStore.getState().open).toEqual({ kind: "settings", section: "usage" })
+    expect(viewUsage).toHaveBeenCalledOnce()
+    setViewUsageAction(undefined)
+  })
+
+  it("shows a 402 bare with no action registered", () => {
+    showApiError(new ApiError(402, "Out of credit"))
+    expect(toasts()).toEqual([{ kind: "error", message: "Out of credit" }])
   })
 
   it("shows the message of any other failure", () => {

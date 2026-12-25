@@ -130,6 +130,8 @@ class Header:
     run_id: str | None = None
     message_id: str | None = None
     cause: str = "write"
+    # Set by the hub only, never sent in a publish.
+    base_bundle_hash: str | None = None
 
 
 @dataclass(frozen=True)
@@ -204,6 +206,7 @@ def parse_snapshot(resp: dict[str, Any]) -> Snapshot:
             run_id=resp.get("run_id"),
             message_id=resp.get("message_id"),
             cause=resp["cause"],
+            base_bundle_hash=resp.get("base_bundle_hash"),
         )
         files = [_row(f) for f in resp["files"]]
         entries = [_entry_row(e) for e in resp.get("entries") or []]
@@ -500,7 +503,11 @@ class HttpStore:
         paths.
         """
         body: dict[str, Any] = {
-            **{k: v for k, v in asdict(header).items() if k != "version"},
+            **{
+                k: v
+                for k, v in asdict(header).items()
+                if k not in ("version", "base_bundle_hash")
+            },
             "files": [asdict(f) for f in files],
             "entries": [asdict(e) for e in entries],
         }

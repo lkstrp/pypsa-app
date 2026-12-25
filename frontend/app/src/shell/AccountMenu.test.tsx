@@ -1,7 +1,7 @@
 /** The account menu, with its items, theme, Admin, balance and feedback. */
 import { cleanup, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { useLocation } from "react-router"
+import { useLocation, useNavigationType } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ME, VERSION, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useThemeStore } from "@/lib/theme"
@@ -49,7 +49,12 @@ afterEach(() => vi.unstubAllGlobals())
 const SLOW = { timeout: 15_000 }
 
 function Probe() {
-  return <div data-testid="path">{useLocation().pathname}</div>
+  return (
+    <>
+      <div data-testid="path">{useLocation().pathname}</div>
+      <div data-testid="navigation">{useNavigationType()}</div>
+    </>
+  )
 }
 
 function renderMenu(path = "/projects/A", ui = <AccountMenu />) {
@@ -105,7 +110,15 @@ describe("AccountMenu", SLOW, () => {
     renderMenu()
     await userEvent.click(await account())
     await userEvent.click(await screen.findByRole("menuitem", { name: "Settings" }))
-    expect(useDialogStore.getState().open).toMatchObject({ kind: "settings" })
+    expect(screen.getByTestId("path")).toHaveTextContent(/^\/settings$/)
+  })
+
+  it("replaces the history entry when opened from within Settings", async () => {
+    renderMenu("/settings/usage")
+    await userEvent.click(await account())
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Settings" }))
+    expect(screen.getByTestId("path")).toHaveTextContent(/^\/settings$/)
+    expect(screen.getByTestId("navigation")).toHaveTextContent("REPLACE")
   })
 
   it("offers feedback only when enabled", async () => {
@@ -147,7 +160,7 @@ describe("AccountMenu", SLOW, () => {
       const row = await within(menu).findByRole("menuitem", { name: /Balance · 50\.00 EUR/ })
       expect(row.querySelector("svg")).toHaveClass("text-muted-foreground")
       await userEvent.click(row)
-      expect(useDialogStore.getState().open).toEqual({ kind: "settings", section: "usage" })
+      expect(screen.getByTestId("path")).toHaveTextContent(/^\/settings\/usage$/)
     })
 
     it("warns below 10% of the monthly credit", async () => {

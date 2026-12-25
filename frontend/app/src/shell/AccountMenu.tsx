@@ -11,7 +11,7 @@ import {
   Sun,
   Wallet,
 } from "lucide-react"
-import { useNavigate } from "react-router"
+import { useLocation, useNavigate } from "react-router"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import {
@@ -25,7 +25,8 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useLogout } from "@/lib/api/queries"
 import { cn } from "@/lib/utils"
-import { openSettings, showDialog } from "@/lib/stores/dialogs"
+import { isSettingsPath, settingsPath } from "@/lib/settings-sections"
+import { showDialog } from "@/lib/stores/dialogs"
 import { useThemeStore, type Theme } from "@/lib/theme"
 import { useAuth } from "@/lib/stores/auth"
 import { useBalanceCue } from "./use-balance-cue"
@@ -88,6 +89,8 @@ function AccountMenuItems() {
 }
 
 export function AccountMenu({ placement = "bar" }: { placement?: "bar" | "rail" }) {
+  const navigate = useNavigate()
+  const replace = isSettingsPath(useLocation().pathname)
   const rail = placement === "rail"
   const { mode, user, feedbackEnabled } = useAuth()
   const balance = useBalanceCue()
@@ -156,12 +159,15 @@ export function AccountMenu({ placement = "bar" }: { placement?: "bar" | "rail" 
           </>
         )}
         <div className="px-1 py-1">
-          <DropdownMenuItem tier="panel" onClick={() => openSettings()}>
+          <DropdownMenuItem tier="panel" onClick={() => navigate(settingsPath(), { replace })}>
             <Settings className="size-4" />
             Settings
           </DropdownMenuItem>
           {balance && (
-            <DropdownMenuItem tier="panel" onClick={() => openSettings("usage")}>
+            <DropdownMenuItem
+              tier="panel"
+              onClick={() => navigate(settingsPath("usage"), { replace })}
+            >
               <Wallet className={cn("size-4", balance.tone)} />
               {balance.label}
             </DropdownMenuItem>

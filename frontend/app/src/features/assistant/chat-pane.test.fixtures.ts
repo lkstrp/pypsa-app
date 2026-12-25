@@ -4,7 +4,7 @@ import { waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, expect, vi } from "vitest"
 import type { AnswerPart, MessagePart, Question } from "@/lib/api/types"
 import { useSessionView } from "@/lib/api/queries"
-import { clearChatDraft, sessionDraftKey } from "./drafts"
+import { clearChatDraft, sessionDraftKey, useTouchedPicks } from "./drafts"
 import { useLayoutStore } from "@/workspace"
 import type { components } from "@/lib/api/schema"
 import {
@@ -36,8 +36,9 @@ export function installChatPaneLifecycle() {
     useLayoutStore.setState({ projects: {}, activeProjectId: null })
     restoreClipboard?.()
     restoreClipboard = undefined
-    // The draft stash outlives the pane, so tests sharing session s1 must not inherit text.
+    // Drafts and picks outlive the pane, so tests sharing session s1 must not inherit them.
     clearChatDraft(sessionDraftKey("s1"))
+    useTouchedPicks.setState({}, true)
   })
 }
 
@@ -102,7 +103,7 @@ export interface SetupOptions {
   /** Fields of the routed view beyond its messages. */
   view?: Partial<AgentSession>
   runs?: components["schemas"]["RunResponse"][]
-  modelManagement?: "admin_page" | "settings_dialog" | null
+  modelManagement?: "admin_page" | "settings_page" | null
   agent?: "ready" | "unconfigured"
 }
 

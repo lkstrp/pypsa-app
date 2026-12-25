@@ -1,3 +1,4 @@
+import { Link } from "react-router"
 import { format } from "date-fns"
 import {
   Check,
@@ -27,7 +28,7 @@ import { compactTokens, parseServerDate } from "@/lib/format"
 import { useCopied } from "@/lib/use-copied"
 import { TurnCard } from "./TurnCard"
 import { useMoney } from "@/lib/stores/auth"
-import { openSettings } from "@/lib/stores/dialogs"
+import { settingsPath } from "@/lib/settings-sections"
 import { RunChip } from "@/features/runs"
 import { ChatChart } from "./ChatChart"
 import { CompactionMarker } from "./CompactionMarker"
@@ -189,7 +190,7 @@ export const ChatMessage = memo(function ChatMessage({
                 variant="link-destructive"
                 size="sm"
                 className="shrink-0"
-                onClick={() => openSettings("usage")}
+                render={<Link to={settingsPath("usage")} />}
               >
                 View usage
               </Button>

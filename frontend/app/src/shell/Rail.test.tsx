@@ -1,7 +1,7 @@
 /** The desktop rail at the app shell, its entries and the top bar it replaces. */
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { Route, Routes, useLocation } from "react-router"
+import { Route, Routes, useLocation, useNavigationType } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useLayoutStore } from "@/workspace"
 import { useDialogStore } from "@/lib/stores/dialogs"
@@ -44,6 +44,7 @@ function Page() {
     <>
       <div data-testid="path">{pathname}</div>
       <div data-testid="search">{search}</div>
+      <div data-testid="navigation">{useNavigationType()}</div>
       <textarea aria-label="Draft" />
     </>
   )
@@ -96,6 +97,8 @@ describe("Rail", () => {
     ["/projects", ["Start", "Projects", "Search and commands", "Settings", "Account"]],
     ["/projects/new", ["Start", "Projects", "Search and commands", "Settings", "Account"]],
     ["/admin/users", ["Start", "Projects", "Search and commands", "Settings", "Account"]],
+    ["/settings", ["Start", "Projects", "Search and commands", "Settings", "Account"]],
+    ["/settings/usage", ["Start", "Projects", "Search and commands", "Settings", "Account"]],
   ])("lists its entries in order at %s, with no top bar", async (route, names) => {
     renderShell(route)
     await account()
@@ -173,15 +176,33 @@ describe("Rail", () => {
     await waitFor(() => expect(tooltip()).toHaveTextContent("Search and commands"))
   })
 
-  it("opens the settings dialog and the account menu", async () => {
+  it("links Settings to the page and opens the account menu", async () => {
     renderShell("/projects")
     const trigger = await account()
-    await userEvent.click(inRail().getByRole("button", { name: "Settings" }))
-    expect(useDialogStore.getState().open).toMatchObject({ kind: "settings" })
-    act(() => useDialogStore.setState({ open: null }))
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    const settings = inRail().getByRole("link", { name: "Settings" })
+    expect(settings).not.toHaveAttribute("aria-current")
+    await userEvent.click(settings)
+    expect(path()).toBe("/settings")
     await userEvent.click(trigger)
     expect(await screen.findByRole("menu")).toBeInTheDocument()
+  })
+
+  it.each([
+    ["/projects", "PUSH"],
+    ["/settings/usage", "REPLACE"],
+  ])("opens Settings from %s with a history %s", async (route, type) => {
+    renderShell(route)
+    await userEvent.click(inRail().getByRole("link", { name: "Settings" }))
+    expect(path()).toBe("/settings")
+    expect(screen.getByTestId("navigation")).toHaveTextContent(type)
+  })
+
+  it.each(["/settings", "/settings/usage"])("marks only Settings current at %s", async (route) => {
+    renderShell(route)
+    await account()
+    const marked = [...rail().querySelectorAll('[aria-current="page"]')]
+    expect(marked).toHaveLength(1)
+    expect(marked[0]).toHaveAccessibleName("Settings")
   })
 
   it.each([1024, 500])("opens exactly one palette on the shortcut at %ipx", async (px) => {

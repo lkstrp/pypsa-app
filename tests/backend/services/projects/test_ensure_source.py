@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import threading
 from typing import TYPE_CHECKING
 
@@ -19,6 +20,7 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.projects.fork import copy_project, copy_project_files
 from pypsa_app.backend.services.projects.publish import (
+    ensure_current,
     publish_project,
     request_publish,
 )
@@ -33,9 +35,15 @@ from pypsa_app.backend.services.store.snapshots import (
     current_files,
 )
 from pypsa_app.backend.services.store.tier import durable_tier
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.paths import local_store, project_dir
 from tests.support.git import git
-from tests.support.template import failed_fill
+from tests.support.gitstate import (
+    anchor_tree,
+    assert_fsck_clean,
+    commit_file,
+    git_state,
+)
+from tests.support.template import evict_bundles, failed_fill
 from tests.support.users import admin_user
 
 if TYPE_CHECKING:
@@ -373,3 +381,102 @@ def test_a_registered_project_is_a_no_op(world, tmp_path: Path) -> None:
 
     assert ensure_source(project.id) is False
     assert _snapshots(db, project) == []
+
+
+def _on_a_second_hub(project: Project) -> Path:
+    """Rebuild the project where neither its workdir nor any bundle is cached."""
+    root = project_dir(project)
+    shutil.rmtree(root)
+    evict_bundles()
+    ensure_current(project.id)
+    return root
+
+
+def _add_history(root: Path) -> dict[str, object]:
+    """Commit on a new branch, anchor a turn, and return the state to get back."""
+    git("switch", "-q", "-c", "work", cwd=root)
+    commit_file(root, "added.txt", "mine\n")
+    (root / "f.txt").write_text("plain\n")
+    anchor_tree(root, "turn-1", "edited\n")
+    return git_state(root)
+
+
+def _bundles(db: Session, project: Project) -> list[str | None]:
+    return [s.bundle_hash for s in _snapshots(db, project)]
+
+
+def _template_bundle(db: Session, project: Project) -> str | None:
+    template = db.get_one(WorkflowTemplate, project.template_id)
+    return _bundles(db, db.get_one(Project, template.project_id))[-1]
+
+
+def _fetched_the_templates(db: Session, project: Project) -> bool:
+    """Whether the rebuild needed the template's bundle, as only a thin one does."""
+    digest = _template_bundle(db, project)
+    assert digest is not None
+    return local_store().local_path(digest).exists()
+
+
+def test_an_untouched_fill_restores_on_a_second_hub(world) -> None:
+    _db, project, _commit = world
+    ensure_source(project.id)
+    before = git_state(project_dir(project))
+
+    root = _on_a_second_hub(project)
+
+    assert git_state(root) == before
+
+
+def test_history_added_to_a_fill_restores_on_a_second_hub(world) -> None:
+    db, project, _commit = world
+    ensure_source(project.id)
+    before = _add_history(project_dir(project))
+    publish_project(project.id)
+    assert _bundles(db, project)[-1] != _template_bundle(db, project)
+
+    root = _on_a_second_hub(project)
+
+    assert _fetched_the_templates(db, project)
+    assert git_state(root) == before
+    assert_fsck_clean(root)
+
+
+def test_an_edit_after_the_fill_keeps_the_templates_bundle(world) -> None:
+    db, project, _commit = world
+    ensure_source(project.id)
+    (project_dir(project) / "Snakefile").write_text("mine\n")
+
+    publish_project(project.id)
+
+    assert _bundles(db, project) == [_template_bundle(db, project)] * 2
+
+
+def test_history_added_to_a_fork_of_a_fill_restores_on_a_second_hub(world) -> None:
+    db, project, _commit = world
+    ensure_source(project.id)
+    db.refresh(project)
+    fork, _ids = copy_project(db, project, admin_user(db))
+    db.commit()
+    copy_project_files(project, fork, session_ids={})
+    before = _add_history(project_dir(fork))
+    publish_project(fork.id)
+
+    root = _on_a_second_hub(fork)
+
+    assert _fetched_the_templates(db, fork)
+    assert git_state(root) == before
+    assert_fsck_clean(root)
+
+
+def test_a_project_without_a_template_restores_on_a_second_hub(world) -> None:
+    db, project, _commit = world
+    ensure_source(project.id)
+    db.refresh(project)
+    project.template_id = None
+    db.commit()
+    before = _add_history(project_dir(project))
+    publish_project(project.id)
+
+    root = _on_a_second_hub(project)
+
+    assert git_state(root) == before

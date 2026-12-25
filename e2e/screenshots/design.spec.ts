@@ -529,29 +529,25 @@ test("capture design reference screenshots", async ({ page, request }) => {
   await page.keyboard.press("Escape")
 
   await stubMeUsage(page)
-  const settingsDialog = page.getByRole("dialog", { name: "Settings" })
-  const openSettings = async (label?: string) => {
-    await page.keyboard.press("Escape")
-    await accountButton.click()
-    await page.getByRole("menuitem", { name: "Settings" }).click()
-    await settingsDialog.waitFor()
-    if (label) await settingsDialog.getByRole("tab", { name: label, exact: true }).click()
+  const workUrl = page.url()
+  const sectionNav = page.getByRole("tablist", { name: "Settings sections" })
+  const openSettings = async (section: string) => {
+    await page.goto(`/settings/${section}`)
+    await sectionNav.waitFor()
   }
-  await openSettings()
-  const sectionLabels = (
-    await settingsDialog
-      .getByRole("tablist", { name: "Settings sections" })
-      .getByRole("tab")
-      .allInnerTexts()
-  ).map((label) => label.trim())
-  expect(sectionLabels.length).toBeGreaterThan(0)
-  await page.keyboard.press("Escape")
-  for (const label of sectionLabels) {
-    // Named after the board ids, where "Assistant model" is `model`.
-    const section = label === "Assistant model" ? "model" : label.toLowerCase()
-    await captureAll(page, `settings-${section}`, () => openSettings(label))
-    await page.keyboard.press("Escape")
+  await page.goto("/settings")
+  await sectionNav.waitFor()
+  const sections = (await sectionNav.getByRole("tab").allInnerTexts()).map((label) =>
+    label.trim().toLowerCase().replaceAll(" ", "-"),
+  )
+  expect(sections.length).toBeGreaterThan(0)
+  for (const section of sections) {
+    // Named after the board ids, where `assistant-model` is `model`.
+    const name = section === "assistant-model" ? "model" : section
+    await captureAll(page, `settings-${name}`, () => openSettings(section))
   }
+  await page.goto(workUrl)
+  await expect(page.locator("[data-group-id]").first()).toBeVisible()
 
   await captureAll(page, "shortcuts-dialog", async () => {
     await page.keyboard.press("Escape")

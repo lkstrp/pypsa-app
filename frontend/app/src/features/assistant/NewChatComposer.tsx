@@ -30,11 +30,11 @@ export function NewChatComposer({
   const { agent, mode } = useAuth()
   // Until the version loads, `agent` is only a default, so the composer stays usable.
   const noWorkingModel = mode !== "loading" && agent === "unconfigured"
-  const draftKey = projectId ? newChatDraftKey(projectId) : undefined
-  const [input, setInput] = useState(() => (draftKey && peekChatDraft(draftKey)) || "")
+  const draftKey = newChatDraftKey(projectId)
+  const [input, setInput] = useState(() => peekChatDraft(draftKey) ?? "")
   const changeInput = (text: string) => {
     setInput(text)
-    if (draftKey) stashChatDraft(draftKey, text)
+    stashChatDraft(draftKey, text)
   }
   const own = useStartChat(projectId)
   const { start, sending } = chat ?? own
@@ -49,7 +49,7 @@ export function NewChatComposer({
   const submit = async (message: Omit<OutgoingMessage, "context">) => {
     if (!(await startAndNotify(message))) return
     setInput("")
-    if (draftKey) clearChatDraft(draftKey)
+    clearChatDraft(draftKey)
   }
 
   // A requested message leaves the typed input alone.

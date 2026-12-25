@@ -404,9 +404,16 @@ Snapshot index, `projects/<project_id>/snapshots/<version:010d>.json`:
 ```
 
 `bundle_hash` names the git bundle blob that carries the workdir's `.git` history, with
-`refs_digest` fingerprinting its refs. The dev and test stacks run a single-node Garage
-(`compose/garage/`) as this bucket, set up by the one-shot `garage-init` service. Production names
-its own through `PYPSA_APP_STORE_BUCKET_*`, which server mode requires.
+`refs_digest` fingerprinting its refs. For a project filled from a template that bundle holds only
+what the project added, and restores on top of the template's bundle, which the snapshot API names
+as `base_bundle_hash`. The index does not record it, as the hub derives it from the project's
+template. After a database reset, restore the `workflow_templates` rows, their holder projects and
+each project's `template_id` before `reindex`, or such a bundle has no known base and cannot be
+restored into an empty workdir.
+
+The dev and test stacks run a single-node Garage (`compose/garage/`) as this bucket, set up by the
+one-shot `garage-init` service. Production names its own through `PYPSA_APP_STORE_BUCKET_*`, which
+server mode requires.
 
 A file the hub holds only as a dangling tier link lists as a file with its size.
 Downloading it through the project or run output download route fetches it on demand,

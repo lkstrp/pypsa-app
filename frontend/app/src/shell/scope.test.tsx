@@ -24,16 +24,15 @@ describe("usePageScope", () => {
   it("names the global pages", () => {
     expect(scopeAt("/projects")).toEqual({ kind: "global", title: "All projects" })
     expect(scopeAt("/admin/users")).toEqual({ kind: "global", title: "Admin" })
+    expect(scopeAt("/settings")).toEqual({ kind: "global", title: "Settings" })
+    expect(scopeAt("/settings/about")).toEqual({ kind: "global", title: "Settings" })
     expect(scopeAt("/")).toEqual({ kind: "global", title: "Start" })
     expect(scopeAt("/foo")).toEqual({ kind: "global", title: "Not found" })
   })
 
-  it("is a global New project page on the new-project route", () => {
+  it("is the global Start page on the new-project route", () => {
     useLayoutStore.setState({ activeProjectId: "A" })
-    expect(scopeAt("/projects/new")).toEqual({
-      kind: "global",
-      title: "New project",
-    })
+    expect(scopeAt("/projects/new")).toEqual({ kind: "global", title: "Start" })
   })
 
   it("keeps the raw id on a malformed escape instead of throwing", () => {

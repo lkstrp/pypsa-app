@@ -1,4 +1,4 @@
-/** The Settings dialog's sections in display order, each gated on the capabilities it needs. */
+/** The Settings sections in display order, each gated on the capabilities it needs. */
 import type { ComponentType } from "react"
 import {
   Bot,
@@ -65,7 +65,7 @@ const DEFS: Record<SettingsSectionId, Omit<SettingsSectionDef, "id">> = {
     label: "Instance",
     description: "Settings for this installation.",
     Component: InstanceCard,
-    available: ({ instanceSettings }) => instanceSettings === "settings_dialog",
+    available: ({ instanceSettings }) => instanceSettings === "settings_page",
   },
   "assistant-model": {
     group: "installation",
@@ -74,7 +74,7 @@ const DEFS: Record<SettingsSectionId, Omit<SettingsSectionDef, "id">> = {
     label: "Assistant model",
     description: "Any OpenAI-compatible endpoint.",
     Component: AgentModelsPanel,
-    available: ({ modelManagement }) => modelManagement === "settings_dialog",
+    available: ({ modelManagement }) => modelManagement === "settings_page",
   },
   account: {
     group: "you",
@@ -110,7 +110,7 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = SETTINGS_SECTION_IDS.map(
   ...DEFS[id],
 }))
 
-/** The rail's groups in order, empty groups dropped. */
+/** The nav's groups in order, empty groups dropped. */
 export function groupSections(sections: readonly SettingsSectionDef[]) {
   return SETTINGS_GROUPS.map((g) => ({
     ...g,
@@ -118,13 +118,11 @@ export function groupSections(sections: readonly SettingsSectionDef[]) {
   })).filter((g) => g.sections.length > 0)
 }
 
-/** Picks the requested section, else the last used, falling back to General when unavailable. */
+/** The section a bare `/settings` opens: the last used, or General when there is none or it is unavailable. */
 export function resolveSection(
-  requested: SettingsSectionId | undefined,
   last: SettingsSectionId | null,
   available: readonly SettingsSectionId[],
 ): SettingsSectionId {
-  if (requested) return available.includes(requested) ? requested : "general"
   if (last && available.includes(last)) return last
   return "general"
 }

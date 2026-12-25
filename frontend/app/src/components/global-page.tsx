@@ -2,12 +2,13 @@ import type { ReactNode } from "react"
 import { ShellCard } from "@/components/ui/shell-card"
 import { cn } from "@/lib/utils"
 
-type GlobalPageWidth = "projects" | "admin" | "center"
+type GlobalPageWidth = "full" | "admin" | "settings" | "center"
 
 /** Content cap and top padding per page kind; `center` has neither and centres both ways. */
 const WIDTH: Record<GlobalPageWidth, string> = {
-  projects: "max-w-[920px] pt-7",
+  full: "pt-7",
   admin: "max-w-[1152px] pt-2.5",
+  settings: "max-w-190 pt-2.5",
   center: "justify-center pt-4.5",
 }
 

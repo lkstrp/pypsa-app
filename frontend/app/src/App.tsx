@@ -17,6 +17,7 @@ import { queryClient } from "@/lib/api/query-client"
 const ProjectsPage = lazy(() => import("@/features/projects/ProjectsPage"))
 const HomeSurface = lazy(() => import("@/features/home").then((m) => ({ default: m.HomeSurface })))
 const AdminPage = lazy(() => import("@/features/admin/AdminPage"))
+const SettingsPage = lazy(() => import("@/features/settings/SettingsPage"))
 
 /**
  * The route table, exported for tests — BrowserRouter is the app's own concern.
@@ -43,12 +44,13 @@ export function AppRoutes() {
         <Route path="/verify" element={<VerifyPage />} />
         <Route path="/setup" element={<SetupPage />} />
         <Route element={<RootLayout />}>
-          <Route index element={<Navigate to="/projects" replace />} />
+          <Route index element={<Navigate to="/projects/new" replace />} />
           <Route path="projects" element={<ProjectsPage />} />
           <Route path="projects/new" element={workspace} />
           <Route path="projects/:projectId/*" element={workspace} />
           <Route path="admin" element={<Navigate to="/admin/users" replace />} />
           <Route path="admin/:resource" element={<AdminPage />} />
+          <Route path="settings/:section?" element={<SettingsPage />} />
           <Route path="*" element={<NotFound framed />} />
         </Route>
       </Routes>

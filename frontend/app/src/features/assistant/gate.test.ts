@@ -4,7 +4,7 @@ import { assistantGate, type AssistantGate, type ChatListState } from "./gate"
 
 const agents: AgentState[] = ["ready", "unconfigured"]
 const pixis = [true, false]
-const modes: ModelManagement[] = ["settings_dialog", "admin_page", null]
+const modes: ModelManagement[] = ["settings_page", "admin_page", null]
 const lists: ChatListState[] = ["pending", "empty", "some"]
 
 const grid = agents.flatMap((agent) =>
@@ -33,7 +33,7 @@ describe("assistantGate", () => {
 
   it.each([
     [
-      "settings_dialog",
+      "settings_page",
       {
         title: "No model connected",
         description: "Connect a model to start chatting.",

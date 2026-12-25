@@ -357,45 +357,6 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
     max-width: 40rem;
   }
 }
-/* xl is Settings, full-screen below md and clamped to the viewport. Padding 0, the panes own theirs. */
-[data-slot="dialog-content"][data-size="xl"] {
-  top: 0;
-  left: 0;
-  translate: none;
-  width: 100%;
-  max-width: none;
-  height: 100dvh;
-  max-height: none;
-  gap: 0;
-  padding: 0;
-  overflow: hidden;
-  border-radius: 0;
-}
-@media (min-width: 48rem) {
-  [data-slot="dialog-content"][data-size="xl"] {
-    top: 50%;
-    left: 50%;
-    translate: -50% -50%;
-    width: min(960px, calc(100vw - 2rem));
-    max-width: none;
-    height: min(640px, calc(100dvh - 2rem));
-    max-height: none;
-    border-radius: var(--radius-dialog);
-  }
-}
-/* At the `wide:` breakpoint (--breakpoint-wide); a media query cannot read the variable. */
-@media (min-width: 100rem) {
-  [data-slot="dialog-content"][data-size="xl"] {
-    width: min(1200px, calc(100vw - 2rem));
-    height: min(800px, calc(100dvh - 2rem));
-  }
-}
-/* The Settings close button: muted, at the content's inset. */
-[data-slot="dialog-content"]:has([data-slot="settings-nav"]) > [data-slot="dialog-close"] {
-  top: 20px;
-  right: 26px;
-  color: var(--muted-foreground);
-}
 /* Settings fields: 32px inputs, a 5px label gap and 12px hints. */
 [data-slot="settings-content"] [data-slot="field"] {
   gap: 5px;
@@ -409,47 +370,6 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
 /* The "Or continue with" label knocks the rule out against the ground the login form sits on. */
 [data-slot="field-separator-content"] {
   background-color: var(--ground);
-}
-/* The Settings section list, a 200px column on the ground. */
-[data-slot="settings-nav"] {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  gap: 2px;
-  padding: 14px 8px;
-  background-color: var(--ground);
-}
-[data-slot="settings-nav"] [data-slot="tabs-list"] {
-  padding: 0;
-  gap: 2px;
-}
-@media (min-width: 48rem) {
-  [data-slot="settings-nav"] {
-    width: 200px;
-  }
-}
-@media (max-width: 47.99rem) {
-  [data-slot="settings-nav"] [data-slot="tabs-list"] {
-    flex-direction: row;
-    overflow-x: auto;
-    /* The horizontal tabs' indicator hangs below the row; it is not drawn in the nav variant. */
-    overflow-y: hidden;
-  }
-}
-[data-slot="settings-nav"] > [data-slot="settings-title"] {
-  padding: 2px 8px 10px;
-  font-size: 0.875rem;
-  line-height: 1.45;
-  font-weight: 600;
-}
-[data-slot="settings-content"] {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-[data-slot="settings-heading"] {
-  font-size: 1rem;
-  font-weight: 600;
 }
 /* Outside the media query, so a 416-640px viewport doesn't squeeze the viewer
    to the sm width. width still bounds it on phones. */

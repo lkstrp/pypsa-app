@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   createAgentSession,
@@ -9,29 +9,31 @@ import {
   useCreateProject,
   type OutgoingMessage,
 } from "@/lib/api/queries"
+import { isNotFound } from "@/lib/api/errors"
 import { showChat, viewContext, watchSession } from "@/workspace"
-import { sessionDraftKey, stashChatDraft } from "./drafts"
+import { peekStartProject, sessionDraftKey, setStartProject, stashChatDraft } from "./drafts"
 import { useActiveSessions } from "./sessions"
 
 /** Starts a chat, creating the project first when there is no `projectId`, and resolves to the project id or undefined on a failed create. */
 export function useStartChat(projectId?: string) {
   const [sending, setSending] = useState(false)
   const createProject = useCreateProject()
-  // A retry after a failed session create must not make a second project.
-  const createdProjectId = useRef<string | null>(null)
   const qc = useQueryClient()
   const setActiveSession = useActiveSessions((s) => s.setActiveSession)
 
   const start = async (message: Omit<OutgoingMessage, "context">): Promise<string | undefined> => {
     setSending(true)
-    let resolvedProjectId = projectId ?? createdProjectId.current ?? undefined
+    // A retry after a failed session create must not make a second project.
+    let resolvedProjectId = projectId ?? peekStartProject()
     try {
       if (!resolvedProjectId) {
         resolvedProjectId = (await createProject.mutateAsync({})).id
-        createdProjectId.current = resolvedProjectId
+        setStartProject(resolvedProjectId)
         seedEmptyProject(qc, resolvedProjectId)
       }
       const session = await createAgentSession(qc, resolvedProjectId)
+      // Once the project holds a chat, from Start or from its own page, Start must not reuse it.
+      if (resolvedProjectId === peekStartProject()) setStartProject(undefined)
       // A failed send, such as a 409, still leaves the session watched.
       watchSession(session.id)
       let sent: { messageId: string; content: string } | undefined
@@ -53,6 +55,8 @@ export function useStartChat(projectId?: string) {
     } catch (error) {
       // The project create reports its own failure, so a resolved project id means the session create failed.
       if (resolvedProjectId) showApiError(error)
+      // The project may have been deleted since, so the next retry makes a new one.
+      if (!projectId && isNotFound(error)) setStartProject(undefined)
       return undefined
     } finally {
       // The composer stays mounted after a failed create and must take a retry.

@@ -20,7 +20,7 @@ export type AuthMode = "loading" | "authenticated" | "anonymous" | "error"
 /** The assistant surface, lacking an LLM config or usable. */
 export type AgentState = "unconfigured" | "ready"
 
-export type ModelManagement = "admin_page" | "settings_dialog" | null
+export type ModelManagement = "admin_page" | "settings_page" | null
 
 export interface AuthState {
   mode: AuthMode
@@ -35,7 +35,7 @@ export interface AuthState {
   /** Where the current user configures models, or null when they may not. */
   modelManagement: ModelManagement
   /** Where the instance settings page lives for the current user, or null when they may not open it. */
-  instanceSettings: "admin_page" | "settings_dialog" | null
+  instanceSettings: "admin_page" | "settings_page" | null
   /** Pixi resolves for in-process execution. True while `/version` loads. */
   pixiAvailable: boolean
   user: UserResponse | null

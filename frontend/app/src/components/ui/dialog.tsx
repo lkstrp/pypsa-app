@@ -43,7 +43,7 @@ function DialogContent({
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
-  size?: "sm" | "md" | "lg" | "xl" | "full"
+  size?: "sm" | "md" | "lg" | "full"
   /** `ground` paints the shell's ground, for dialogs whose content is white cards. */
   tone?: "default" | "ground"
 }) {

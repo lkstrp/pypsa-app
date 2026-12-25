@@ -85,7 +85,7 @@ def test_local_mode_capabilities(app: FastAPI, db: Session) -> None:
 
     assert body["local_files"] is True
     assert body["feedback_enabled"] is True
-    assert body["model_management"] == "settings_dialog"
+    assert body["model_management"] == "settings_page"
 
 
 def test_server_mode_anonymous_capabilities(app: FastAPI) -> None:
@@ -132,7 +132,7 @@ def test_instance_settings_follows_the_admin_surface(app: FastAPI, db: Session) 
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_instance_settings_is_the_dialog_in_local_mode(
+def test_instance_settings_is_the_settings_page_in_local_mode(
     app: FastAPI, db: Session
 ) -> None:
     settings_override(mode="local")
@@ -140,4 +140,4 @@ def test_instance_settings_is_the_dialog_in_local_mode(
 
     body = TestClient(app).get("/version/").json()
 
-    assert body["instance_settings"] == "settings_dialog"
+    assert body["instance_settings"] == "settings_page"

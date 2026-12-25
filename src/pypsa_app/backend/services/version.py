@@ -64,14 +64,14 @@ def _sharing_capabilities() -> SharingCapabilities:
 
 def _admin_surface(
     user: User | None,
-) -> Literal["admin_page", "settings_dialog"] | None:
-    """Where the user configures the instance, the admin page, the dialog, or nowhere.
+) -> Literal["admin_page", "settings_page"] | None:
+    """Name the page where the user configures the instance, None when they may not.
 
     The admin page exists only while auth is on, which also mounts its router.
     """
     if user is None or user.status != UserStatus.ACTIVE or not is_admin(user):
         return None
-    return "admin_page" if settings.auth_enabled else "settings_dialog"
+    return "admin_page" if settings.auth_enabled else "settings_page"
 
 
 def version_response(db: Session, user: User | None = None) -> VersionResponse:

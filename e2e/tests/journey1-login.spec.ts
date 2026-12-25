@@ -1,5 +1,5 @@
 /**
- * Journey 1: a signed-out visitor logs in and reaches the projects list, or the new-project chat on a fresh instance.
+ * Journey 1: a signed-out visitor logs in and lands on Start.
  *
  * The one journey that must start anonymous, so it throws away the session the
  * `setup` project stored. Journeys 2 and 3 omit this `test.use` and inherit it.
@@ -10,10 +10,7 @@ import { rail } from "../helpers/shell"
 
 test.use({ storageState: { cookies: [], origins: [] } })
 
-test("logging in from the landing page lands on the projects list or the new-project chat", async ({
-  page,
-  request,
-}) => {
+test("logging in from the landing page lands on Start", async ({ page, request }) => {
   // The stack may be cold. Without an admin, /login bounces to /setup.
   await ensureUser(request)
 
@@ -26,12 +23,8 @@ test("logging in from the landing page lands on the projects list or the new-pro
   await page.getByLabel("Password", { exact: true }).fill(E2E_USER.password)
   await page.getByRole("button", { name: "Sign in", exact: true }).click()
 
-  // `next` was "/", which the route table sends to the projects list, or to
-  // /projects/new while the user has no projects.
-  await expect(page).toHaveURL(/\/projects(\/new)?$/)
-  if (page.url().endsWith("/projects/new")) {
-    await expect(page.getByRole("heading", { name: "What do you want to model?" })).toBeVisible()
-  } else {
-    await expect(rail(page)).toBeVisible()
-  }
+  // `next` was `/`, which the route table sends to Start.
+  await expect(page).toHaveURL(/\/projects\/new$/)
+  await expect(page.getByRole("heading", { name: "What do you want to model?" })).toBeVisible()
+  await expect(rail(page)).toBeVisible()
 })
