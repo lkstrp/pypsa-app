@@ -18,7 +18,7 @@ export function ViewHost({ view, ...props }: ViewProps & { view: ViewDef }) {
   )
   const key = `${props.projectId}:${view.id}`
   return (
-    <QueryBoundary key={key} resetKey={key} frame={frame}>
+    <QueryBoundary key={key} resetKey={key} notFound={null} frame={frame}>
       <Suspense fallback={frame(<Spinner />)}>
         <View {...props} />
       </Suspense>

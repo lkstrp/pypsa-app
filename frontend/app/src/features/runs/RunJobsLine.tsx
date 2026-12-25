@@ -11,7 +11,6 @@ function RunningRules({ runId }: { runId: string }) {
 
 /** Done of total jobs, from the run summary, since the job rows hold only scheduled jobs. */
 export function RunJobsLine({ run }: { run: RunSummary }) {
-  if (!run.total_job_count) return null
   return (
     <>
       {run.jobs_finished ?? 0} of {run.total_job_count} jobs

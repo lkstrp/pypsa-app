@@ -181,7 +181,7 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
     openExplorer(id, isMobile)
     // Not left to the settle signal, which an empty stage never sends.
     const present = presentLayout()
-    if (present) write(id, present)
+    if (present && present !== unreadableAt.current) write(id, present)
   })
 
   return null

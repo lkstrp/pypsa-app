@@ -443,6 +443,23 @@ describe("workspace page routing", () => {
     expect(screen.getByRole("navigation", { name: "Rail" })).toBeInTheDocument()
   })
 
+  it("draws one not-found page when a missing project has a remembered view", async () => {
+    // Loaded up front, so the view reads the project as soon as the shell mounts.
+    await import("@/features/library/ExplorerView")
+    fetchStub.route("/api/v1/projects/Z", { detail: "Project not found" }, 404)
+    fetchStub.route("/api/v1/runs/", { data: [], meta: LIST_META })
+    useShellStore.setState({ views: { Z: "explorer" } })
+    renderAt("/projects/Z", true, true)
+
+    await screen.findByRole("heading", { name: "Page not found" })
+    // Longer than the spinner's delay, so a view still loading would show it.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    const view = screen.getByRole("region", { name: "Explorer" })
+    expect(view.querySelector(".animate-spin")).toBeNull()
+    expect(within(view).getByRole("button", { name: "Close" })).toBeInTheDocument()
+    expect(screen.getAllByRole("link", { name: "Go to projects" })).toHaveLength(1)
+  })
+
   it("shows a failed project read in one page card", async () => {
     fetchStub.route("/api/v1/projects/Z", { detail: "Database unavailable" }, 500)
     renderAt("/projects/Z")
@@ -516,6 +533,24 @@ describe("links naming the retired panels", () => {
     expect(stageKeys()).toEqual([])
     expect(view()).toBe("explorer")
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it("keeps the address while a link asks before closing a dirty tab", async () => {
+    const router = renderAt("/projects/A/networks/n1")
+    await within(editorTabStrip()).findByRole("tab")
+    await waitFor(() => expect(router.state.location.hash).toMatch(/^#v2\//))
+    act(() => markDirty(NET))
+    const before = stageKeys()
+
+    await act(async () => {
+      await router.navigate("/projects/A#v2/lib.,net.n2")
+    })
+
+    expect(useDialogStore.getState().open).toMatchObject({ kind: "discard-tab", mode: "replace" })
+    expect(view()).toBe("explorer")
+    expect(stageKeys()).toEqual(before)
+    expect(router.state.location.hash).toBe("#v2/lib.,net.n2")
+    useDialogStore.setState({ open: null })
   })
 
   it("keeps the error toast for a malformed link naming a retired panel", async () => {
