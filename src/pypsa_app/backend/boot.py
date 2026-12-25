@@ -20,6 +20,7 @@ from pypsa_app.backend.database import DatabaseProbe, get_engine, new_session
 from pypsa_app.backend.filehost.listener import start_file_host
 from pypsa_app.backend.infrastructure import (
     check_server_infrastructure,
+    redis_address,
     warn_dropped_feedback_bearer_fallback,
 )
 from pypsa_app.backend.jobs import liveness, nudge
@@ -372,7 +373,10 @@ def make_lifespan() -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
         if app.state.rate_limiter is not None and not (
             await app.state.rate_limiter.storage.check()
         ):
-            msg = f"Rate limit storage unreachable at {settings.infra.redis_url}"
+            msg = (
+                "Rate limit storage unreachable at "
+                f"{redis_address(settings.infra.redis_url or '')}"
+            )
             raise RuntimeError(msg)
 
         # Built per entry, so a second lifespan never inherits a stopped worker.

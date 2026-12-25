@@ -20,7 +20,7 @@ from pypsa_app.backend.settings.renamed import RENAMED_ENV
 from tests.support.settings import BUCKET_ENV, BUCKET_SETTINGS, merged
 
 POSTGRES_URL = "postgresql+psycopg2://u:p@localhost:5432/db"
-REDIS_URL = "redis://localhost:6379/0"
+REDIS_URL = "redis://:pw@localhost:6379/0"
 
 
 def _auth_kwargs(**overrides: Any) -> dict[str, Any]:
@@ -100,6 +100,16 @@ def test_oidc_env_variables_land_in_auth(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_mode_is_a_root_variable(monkeypatch: pytest.MonkeyPatch) -> None:
     _server_env(monkeypatch)
     assert Settings().mode == "server"
+
+
+def test_a_settings_error_never_quotes_the_redis_password(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PYPSA_APP_MODE", "server")
+    monkeypatch.setenv("PYPSA_APP_INFRA_REDIS_URL", "redis://:hunter2@r:1/0")
+    with pytest.raises(ValidationError, match="PYPSA_APP_APP_BASE_URL") as exc_info:
+        Settings()
+    assert "hunter2" not in str(exc_info.value)
 
 
 def test_an_old_bare_name_is_refused_naming_its_new_variable(

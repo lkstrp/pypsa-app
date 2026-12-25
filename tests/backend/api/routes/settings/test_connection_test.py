@@ -20,7 +20,7 @@ UNREACHABLE_URL = "http://127.0.0.1:1/v1"
 POSTGRES_URL = "postgresql+psycopg2://u:p@localhost:5432/db"
 
 
-REDIS_URL = "redis://localhost:6379/0"
+REDIS_URL = "redis://:pw@localhost:6379/0"
 
 
 # --- connection test ---------------------------------------------------------

@@ -45,7 +45,7 @@ _SERVER = Settings(
     },
     infra={
         "database_url": "postgresql://dummy:dummy@localhost:5432/dummy",
-        "redis_url": "redis://localhost:6379/0",
+        "redis_url": "redis://:pw@localhost:6379/0",
     },
     runs={
         "backends_file": str(_backends_file),

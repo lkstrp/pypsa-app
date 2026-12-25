@@ -8,7 +8,7 @@ from uuid import UUID
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
-from pypsa_app.backend.infrastructure import redis_client
+from pypsa_app.backend.infrastructure import redis_address, redis_client
 from pypsa_app.backend.process_state import Holder
 from pypsa_app.backend.settings import settings
 
@@ -30,11 +30,12 @@ class SessionStore:
 
         # redis-py types sync client methods as Awaitable | Any. Annotate as Any
         # so call sites here don't each have to unwrap it.
-        self.redis_client: Any = redis_client(cast("str", settings.infra.redis_url))
+        url = cast("str", settings.infra.redis_url)
+        self.redis_client: Any = redis_client(url)
         logger.info(
             "Session store initialized",
             extra={
-                "redis_url": settings.infra.redis_url,
+                "redis_url": redis_address(url),
                 "session_ttl": settings.auth.session_ttl,
             },
         )

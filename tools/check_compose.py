@@ -1,12 +1,15 @@
 """Check a rendered compose model: the service set and the exec-host isolation.
 
 The exec host is the only service with KVM, VM settings, the guest image and the
-`runner` volume. Usage: `python3 -I tools/check_compose.py [rendered.json]`.
+`runner` volume. It shares the `exec` network with the api and the worker alone, who
+alone share the `data` network with Postgres and Redis. Redis requires a password.
+Usage: `python3 -I tools/check_compose.py [rendered.json]`.
 Stdlib only, so it runs under `python -I`.
 """
 
 import json
 import re
+import shlex
 import sys
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -21,6 +24,14 @@ EXEC_HOST_FORBIDDEN_ENV = re.compile(r"^PYPSA_APP_")
 FORBIDDEN_TARGET = "/etc/pypsa-app"
 # Host paths only the exec host may see, the guest image and the VM caches.
 EXEC_ONLY_SOURCE = re.compile(r"(^|/)(guest-image|(data|data-exec)/runner)(/|$)")
+NETWORK_MEMBERS = {
+    "data": frozenset({"api", "worker", "postgres", "redis"}),
+    "exec": frozenset({"api", "worker", EXEC_HOST}),
+}
+# Services that join nothing beyond those networks.
+SEALED = frozenset({"postgres", "redis", EXEC_HOST})
+REDIS = "redis"
+REDIS_PASSWORD_FLAG = "--requirepass"  # noqa: S105 a flag name
 MAX_ARGV = 2
 
 
@@ -73,6 +84,30 @@ def _exec_only_sources(render: dict[str, Any]) -> list[PurePosixPath]:
     ]
 
 
+def _network_violations(name: str, service: dict[str, Any]) -> list[str]:
+    if service.get("network_mode"):
+        return [f"{name}: network_mode bypasses the network split"]
+    # Compose puts a service that names no network on `default`.
+    joined = set(service.get("networks") or ["default"])
+    required = {n for n, members in NETWORK_MEMBERS.items() if name in members}
+    refused = joined - required
+    if name not in SEALED:
+        refused &= NETWORK_MEMBERS.keys()
+    return [f"{name}: missing from network {n}" for n in sorted(required - joined)] + [
+        f"{name}: must not join network {n}" for n in sorted(refused)
+    ]
+
+
+def _requires_password(service: dict[str, Any]) -> bool:
+    command = service.get("command") or []
+    argv = shlex.split(command) if isinstance(command, str) else command
+    if REDIS_PASSWORD_FLAG not in argv:
+        return False
+    # Redis takes the last occurrence, and reads a leading `--` as the next flag.
+    after = argv[len(argv) - argv[::-1].index(REDIS_PASSWORD_FLAG) :]
+    return bool(after and after[0].strip()) and not after[0].startswith("--")
+
+
 def check(render: dict[str, Any]) -> list[str]:
     """Return one line per isolation violation in a rendered compose model."""
     violations = []
@@ -86,6 +121,10 @@ def check(render: dict[str, Any]) -> list[str]:
         for name in sorted(services.keys() - CORE_SERVICES - TEST_SERVICES)
     )
     for name, service in services.items():
+        violations.extend(_network_violations(name, service))
+        # The value stays out of the message.
+        if name == REDIS and not _requires_password(service):
+            violations.append(f"{name}: command sets no {REDIS_PASSWORD_FLAG} password")
         if name != EXEC_HOST:
             if _runner_volume_mounted(service):
                 violations.append(f"{name}: runner volume outside {EXEC_HOST}")

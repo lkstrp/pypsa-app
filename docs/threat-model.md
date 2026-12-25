@@ -23,7 +23,12 @@ carries `/dev/kvm`. The api and worker reach it over HTTP with a bearer
 `EXEC_HOST_SECRET`, and it confines every cwd to its projects root and enforces the mount policy.
 A call's record paths, `.git` and `.snakemake` must resolve inside its workdir: the route
 confines the record paths, and the mount table checks all three on the finished bind.
-`make check-compose` enforces that split on the compose stacks.
+
+The exec host's network holds only the api and worker besides it. Postgres and Redis sit on
+an internal `data` network that only the api and worker join, so code that escapes a VM onto the exec
+host reaches neither. Redis holds the login sessions and requires a password (`REDIS_PASSWORD`),
+which the exec host is not given. `make check-compose` enforces the credentials, both networks and
+the password on the compose stacks.
 
 `unsafe-process` is the documented fallback: tool calls run as plain subprocesses
 with no boundary. It is for single-user local mode and trusted deployments, and it

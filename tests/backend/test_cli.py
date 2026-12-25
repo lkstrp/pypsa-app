@@ -588,10 +588,8 @@ def test_settings_set_and_get_mask_a_secret(db_url: str) -> None:
 def test_settings_list_masks_the_password_in_a_url(tmp_path: Path) -> None:
     settings_override(
         mode="server",
-        infra={
-            "database_url": f"sqlite:///{tmp_path}/pypsa-app.db",
-            "redis_url": "redis://user:hunter2@localhost:6379/0",
-        },
+        infra={"database_url": f"sqlite:///{tmp_path}/pypsa-app.db"},
+        agent={"llm_base_url": "http://user:hunter2@localhost:8080/v1"},
         app={"data_dir": str(tmp_path)},
     )
 

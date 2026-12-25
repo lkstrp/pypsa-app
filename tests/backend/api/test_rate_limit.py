@@ -345,7 +345,7 @@ def test_default_tier_covers_routes_mounted_by_create_app(real_app) -> None:
     """The router-level default tier reaches a real mounted API route."""
     app = real_app(
         infra={
-            "redis_url": "redis://localhost:6379/0",
+            "redis_url": "redis://:pw@localhost:6379/0",
             "ratelimit_default": "3/minute",
         },
         mode="server",
@@ -417,15 +417,27 @@ def test_startup_refuses_an_unreachable_storage(
     cache_module.service.install(SimpleNamespace(ping=lambda: True))
     # The sqlite harness has no postgres or exec host for the infrastructure check.
     monkeypatch.setattr(boot, "check_server_infrastructure", lambda _settings: None)
-    app = real_app(infra={"redis_url": "redis://localhost:6379/0"}, mode="server")
+    app = real_app(infra={"redis_url": "redis://:hunter2@redis:6379/0"}, mode="server")
     app.state.rate_limiter = build_rate_limiter(
         settings_module.settings.infra, storage=_DeadStorage()
     )
     with (
-        pytest.raises(RuntimeError, match="Rate limit storage unreachable"),
+        pytest.raises(
+            RuntimeError,
+            match=r"^Rate limit storage unreachable at redis://redis:6379/0$",
+        ),
         TestClient(app),
     ):
         pass
+
+
+def test_an_unparsable_redis_url_is_refused_before_the_limiter_quotes_it(
+    real_app,
+) -> None:
+    url = "redis://:hunter2/x@redis:6379/0"
+    with pytest.raises(RuntimeError, match="PYPSA_APP_INFRA_REDIS_URL") as exc_info:
+        real_app(mode="server", infra={"redis_url": url, "ratelimit_enabled": True})
+    assert "hunter2" not in str(exc_info.value)
 
 
 def test_disabled_settings_leave_the_limiter_unset(real_app) -> None:
