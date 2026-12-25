@@ -4,16 +4,17 @@ one.
 `stop_job` is the best-effort follow-up.
 """
 
+import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 import pypsa_app.backend.settings as settings_module
-from pypsa_app.backend.database import new_session
+from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import claim_job
@@ -29,7 +30,11 @@ from pypsa_app.backend.services.runs import control, tokens
 from pypsa_app.backend.services.runs.compute import resolve
 from pypsa_app.worker.jobs import CARRIER
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
-from tests.support.jobs import assert_no_archive_log, assert_one_archive_log
+from tests.support.jobs import (
+    assert_no_archive_log,
+    assert_one_archive_log,
+    drain_jobs,
+)
 from tests.support.settings import settings_override
 from tests.support.users import editor_access
 
@@ -268,6 +273,81 @@ async def test_release_run_goes_ahead_when_the_backend_delete_fails(
     await control.release_run(db, run)
 
     assert _load(run.id).status == RunStatus.CANCELLED
+
+
+async def _drain_stops() -> int:
+    """Drain the stops once their delay has passed.
+
+    Off the event loop, since the stop entry calls `asyncio.run`.
+    """
+    with new_session() as fresh:
+        fresh.execute(update(Job).where(Job.kind == "stop").values(run_after=db_now()))
+        fresh.commit()
+    return await asyncio.to_thread(drain_jobs, kinds=("stop",))
+
+
+async def test_the_stop_is_not_claimable_while_the_inline_delete_runs(
+    db: Session,
+) -> None:
+    claimed: list[Job | None] = []
+
+    class _ClaimingDelete(FakeComputeBackend):
+        async def delete(self, job_id: str, workdir: str) -> None:
+            with new_session() as claimer:
+                claimed.append(
+                    claim_job(claimer, kinds=("stop",), claimed_by=uuid.uuid4())
+                )
+            await super().delete(job_id, workdir)
+
+    install_fake_backend(_ClaimingDelete())
+    run = _local_run(db)
+
+    await control.delete_run(db, editor_access(run.project), run)
+
+    assert claimed == [None]
+
+
+async def test_delete_run_hands_the_job_to_a_stop_when_the_backend_delete_fails(
+    db: Session,
+) -> None:
+    fake = install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    run = _local_run(db)
+
+    with pytest.raises(UnavailableError):
+        await control.delete_run(db, editor_access(run.project), run)
+
+    _assert_one_open_stop(run.id)
+    assert await _drain_stops() == 1
+    assert fake.cancelled == [str(run.id)]
+    assert _open_stops(run.id) == []
+
+
+async def test_release_run_hands_the_job_to_a_stop_when_the_backend_delete_fails(
+    db: Session,
+) -> None:
+    fake = install_fake_backend(_FailingDelete(RuntimeError("cluster down")))
+    run = _local_run(db)
+
+    await control.release_run(db, run)
+
+    _assert_one_open_stop(run.id)
+    assert await _drain_stops() == 1
+    assert fake.cancelled == [str(run.id)]
+    assert _open_stops(run.id) == []
+
+
+async def test_a_successful_delete_run_leaves_no_open_stop_after_a_drain(
+    db: Session,
+) -> None:
+    fake = install_fake_backend(FakeComputeBackend())
+    run = _local_run(db)
+    run_id = run.id
+
+    await control.delete_run(db, editor_access(run.project), run)
+
+    assert await _drain_stops() == 1
+    assert fake.cancelled == []
+    assert _open_stops(run_id) == []
 
 
 async def test_delete_run_settles_an_active_run_cancelled_and_closes_its_job(

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP, TASK_ATTEMPTS_CAP
 from pypsa_app.backend.models import (
@@ -32,6 +33,7 @@ from pypsa_app.worker.jobs import settle as settle_job
 from runner._models import JobStatusResponse
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import mark_checkout
+from tests.support.jobs import drain_jobs
 from tests.support.study import study_of
 
 if TYPE_CHECKING:
@@ -125,10 +127,11 @@ def test_a_failed_run_still_exits_zero(
     assert _settled(db, run).status is RunStatus.FAILED
 
 
+@pytest.mark.parametrize("status", [RunStatus.RUNNING, RunStatus.QUEUED])
 def test_a_run_past_the_attempts_cap_is_settled_crashed(
-    db: Session, monkeypatch: pytest.MonkeyPatch
+    db: Session, status: RunStatus
 ) -> None:
-    run = _run(db, RunStatus.RUNNING)
+    run = _run(db, status)
     _set_attempts(db, "run", run.id, RUN_ATTEMPTS_CAP + 1)
     fake = install_fake_backend(_fake_exited())
 
@@ -139,6 +142,47 @@ def test_a_run_past_the_attempts_cap_is_settled_crashed(
     assert row.status_reason == REASON_WORKER_LOST
     assert fake.created == []
     assert queue.open_job(db, "run", run.id) is None
+
+
+@pytest.mark.parametrize("status", [RunStatus.RUNNING, RunStatus.QUEUED])
+def test_a_run_past_the_attempts_cap_has_its_backend_job_stopped(
+    db: Session, status: RunStatus
+) -> None:
+    run = _run(db, status)
+    _set_attempts(db, "run", run.id, RUN_ATTEMPTS_CAP + 1)
+    fake = install_fake_backend(_fake_exited())
+
+    assert child.main(["run", str(run.id)]) == 0
+
+    db.expire_all()
+    stop = queue.open_job(db, "stop", run.id)
+    assert stop is not None
+    assert stop.group_key == f"run:{run.id}"
+
+    assert drain_jobs(kinds=("stop",)) == 1
+
+    db.expire_all()
+    assert fake.cancelled == [str(run.id)]
+    assert queue.open_job(db, "stop", run.id) is None
+
+
+def test_a_run_past_the_attempts_cap_without_a_backend_job_closes_its_stop(
+    db: Session,
+) -> None:
+    class _UnknownJob(FakeComputeBackend):
+        async def cancel(self, job_id: str, workdir: str) -> JobStatusResponse:
+            msg = "no such job"
+            raise NotFoundError(msg)
+
+    run = _run(db, RunStatus.RUNNING)
+    _set_attempts(db, "run", run.id, RUN_ATTEMPTS_CAP + 1)
+    install_fake_backend(_UnknownJob())
+
+    assert child.main(["run", str(run.id)]) == 0
+    assert drain_jobs(kinds=("stop",)) == 1
+
+    db.expire_all()
+    assert queue.open_job(db, "stop", run.id) is None
 
 
 def test_a_run_at_the_attempts_cap_still_runs(

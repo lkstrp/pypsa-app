@@ -20,6 +20,7 @@ from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP
 from pypsa_app.backend.models import Run, RunStatus, StorePublishRequest
 from pypsa_app.backend.services.projects.publish import ensure_current, publish_project
 from pypsa_app.backend.services.runs import console
+from pypsa_app.backend.services.runs.control import settle_and_stop
 from pypsa_app.backend.services.runs.record import apply_events
 from pypsa_app.backend.services.runs.status import (
     REASON_WORKDIR_UNAVAILABLE,
@@ -268,7 +269,7 @@ def entry(run_id: uuid.UUID) -> int:
     if attempts > RUN_ATTEMPTS_CAP:
         logger.warning("Run gave up after %d attempts", attempts)
         with stop_deferred(), new_session() as db:
-            transition(db, run_id, RunStatus.CRASHED, reason=REASON_WORKER_LOST)
+            settle_and_stop(db, run_id, RunStatus.CRASHED, reason=REASON_WORKER_LOST)
             queue.mark_done(db, "run", run_id)
             db.commit()
         return 0
