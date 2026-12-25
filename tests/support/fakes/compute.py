@@ -6,10 +6,14 @@ because one run body (`worker/jobs/run/`) drives local and HPC runs alike.
 
 from __future__ import annotations
 
+import asyncio
 import posixpath
+import sqlite3
 import time
 from typing import TYPE_CHECKING, Any
 
+from pypsa_app.backend.database import get_engine, new_session
+from pypsa_app.backend.models import Run
 from pypsa_app.backend.services.runs.compute import (
     ProposalState,
     PulledProposal,
@@ -25,6 +29,7 @@ from runner._models import HealthResponse, JobStatusResponse, TailResponse
 from tests.support.fakes.transport import FakeTransport
 
 if TYPE_CHECKING:
+    import uuid
     from collections.abc import Callable
 
     from runner._control import Stream
@@ -33,6 +38,8 @@ if TYPE_CHECKING:
 __all__ = [
     "FakeComputeBackend",
     "FakePullMirror",
+    "LockProbeBackend",
+    "delete_run",
     "install_fake_backend",
 ]
 
@@ -105,7 +112,9 @@ class FakeComputeBackend:
     ``usage()`` walks ``usage_samples``, one list per call, holding on the last
     entry once exhausted and answering ``[]`` when none is given. An ``Exception``
     entry is raised. ``usage_calls`` records ``(job_id, workdir, final)`` and
-    ``events`` the order of ``usage`` and ``delete`` calls.
+    ``events`` the order of ``usage`` and ``delete`` calls. ``on_usage`` runs with
+    ``final`` when set, after the call is recorded and before it answers or raises,
+    and ``usage()`` then yields once so a cancellation requested there lands.
 
     ``deliver_proposal()`` records the call, runs ``on_proposal`` when set (so a
     test can sleep or inspect the database mid-settle), then answers
@@ -131,6 +140,7 @@ class FakeComputeBackend:
         self._events = list(events)
         self.health_response = health_response
         self.on_proposal: Callable[[], None] | None = None
+        self.on_usage: Callable[[bool], None] | None = None
         self._position = 0
         self._console_calls = 0
         self._events_calls = 0
@@ -245,6 +255,9 @@ class FakeComputeBackend:
         self.events.append("usage-final" if final else "usage")
         index = min(len(self.usage_calls), len(self.usage_samples) - 1)
         self.usage_calls.append((job_id, workdir, final))
+        if self.on_usage is not None:
+            self.on_usage(final)
+            await asyncio.sleep(0)
         if index < 0:
             return []
         entry = self.usage_samples[index]
@@ -275,6 +288,43 @@ class FakeComputeBackend:
         if isinstance(self.proposal_state, Exception):
             raise self.proposal_state
         return self.proposal_state
+
+
+class LockProbeBackend(FakeComputeBackend):
+    """Tries SQLite's write lock from a second connection on every ``usage()`` call.
+
+    ``lock_probes`` records ``(final, error)``, the error None when the database was
+    free to write.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.lock_probes: list[tuple[bool, str | None]] = []
+
+    async def usage(
+        self, job_id: str, workdir: str, *, final: bool = False
+    ) -> list[UsageSample]:
+        self.lock_probes.append((final, self._probe()))
+        return await super().usage(job_id, workdir, final=final)
+
+    @staticmethod
+    def _probe() -> str | None:
+        other = sqlite3.connect(get_engine().url.database, timeout=0.1)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            other.rollback()
+        except sqlite3.OperationalError as exc:
+            return str(exc)
+        finally:
+            other.close()
+        return None
+
+
+def delete_run(run_id: uuid.UUID) -> None:
+    """Delete the run in a session of its own, as another process would."""
+    with new_session() as db:
+        db.delete(db.get(Run, run_id))
+        db.commit()
 
 
 def install_fake_backend(fake: FakeComputeBackend) -> FakeComputeBackend:

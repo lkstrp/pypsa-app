@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.models import Run
 from pypsa_app.backend.services.metering.compute import meter_spec, record_run_samples
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
 from pypsa_app.backend.services.runs.compute.kinds.base import UsageSource
@@ -21,7 +22,6 @@ if TYPE_CHECKING:
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import Run
     from pypsa_app.backend.services.runs.compute import ComputeBackend
     from pypsa_app.worker.jobs._runspec import RunSpec
     from pypsa_app.worker.timing import Timing
@@ -85,15 +85,23 @@ async def _meter_tick(
     ):
         return
     meter.last_usage = now
+    user_id = run.user_id
     await _record_usage(db, run, backend, spec, timing=timing)
     db.commit()
-    _enforce_wallet(db, run, meter.soft_warning)
+    _enforce_wallet(db, spec.run_id, user_id, meter.soft_warning)
 
 
-def _enforce_wallet(db: Session, run: Run, warning: SoftWarning) -> None:
-    """Settle the user's runs once a committed sample overdraws a hard wallet."""
-    if settings.billing.enabled and run.user_id is not None:
-        enforce_wallet(db, run.user_id, warning)
+def _enforce_wallet(
+    db: Session, run_id: uuid.UUID, user_id: uuid.UUID | None, warning: SoftWarning
+) -> None:
+    """Settle the user's runs once a committed sample overdraws a hard wallet.
+
+    Does nothing when the run was deleted during the sample.
+    """
+    if not settings.billing.enabled or user_id is None:
+        return
+    if db.get(Run, run_id) is not None:
+        enforce_wallet(db, user_id, warning)
 
 
 async def _record_usage(
@@ -107,9 +115,16 @@ async def _record_usage(
 ) -> bool:
     """Meter the job's cumulative usage into `db`.
 
-    False when the backend could not report it, the error logged.
+    False when the backend could not report it, the error logged. A run deleted while
+    the backend was asked counts as metered.
+
+    Commits `db` before asking the backend, since a backend call under an open write
+    makes every other SQLite writer wait for the cluster. The caller commits the
+    samples.
     """
     if meter_spec(run.backend).usage_source is UsageSource.BACKEND:
+        db.commit()
+        samples: list[UsageSample] | None = None
         try:
             samples = await backend.usage(
                 str(spec.run_id), str(spec.workdir), final=final
@@ -118,10 +133,14 @@ async def _record_usage(
             logger.warning(
                 "usage metering failed for run %s", spec.run_id, exc_info=True
             )
+        current = db.get(Run, spec.run_id)
+        if current is None:
+            return True
+        if samples is None:
             return False
+        record_run_samples(db, current, samples)
     else:
-        samples = vm_usage(run, timing.now())
-    record_run_samples(db, run, samples)
+        record_run_samples(db, run, vm_usage(run, timing.now()))
     return True
 
 
