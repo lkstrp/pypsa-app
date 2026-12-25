@@ -347,7 +347,10 @@ def versions(db: Session, access: Access, document_id: uuid.UUID) -> list[Versio
 def restore(
     db: Session, access: Access, document_id: uuid.UUID, number: int
 ) -> DocumentResponse:
-    """Append version ``number``'s body as a new version, by the restoring user."""
+    """Append version ``number``'s body as a new version, by the restoring user.
+
+    A body that a board showing the document would not take is refused.
+    """
     require(access, ProjectRole.EDITOR)
     kind = cast("DocumentKind", store.get(db, access.project.id, document_id).kind)
     document = store.lock(db, document_id)
@@ -371,6 +374,12 @@ def restore(
             previous=ReportBody.model_validate(newest.body),
             message_id=None,
         )
+    try:
+        for holder in HOLDERS:
+            holder.check(db, access, document.id, restored)
+    except Exception:
+        db.rollback()
+        raise
     saved = newest
     if store.dump(restored) != newest.body:
         document.name = name_after(

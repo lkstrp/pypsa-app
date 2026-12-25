@@ -781,6 +781,23 @@ def test_a_save_the_board_would_not_place_is_refused(scope: Scope) -> None:
     assert scope.figure(placed.entry_id).definition == variant(scope)
 
 
+def test_a_restore_the_board_would_not_place_is_refused(scope: Scope) -> None:
+    here = variant(scope)
+    other = add_example_record(scope.project, "networks/other.record")
+    elsewhere = here.model_copy(update={"networks": [other]})
+    chart = scope.chart(elsewhere)
+    documents.save(
+        scope.db, scope.editor, chart.id, version=1, body=ChartBody(definition=here)
+    )
+    [placed] = scope.place(PlaceAddress(address=f"chart:{chart.id}"))
+
+    with pytest.raises(UnprocessableError, match="does not draw the network"):
+        documents.restore(scope.db, scope.editor, chart.id, 1)
+
+    assert scope.figure(placed.entry_id).definition == here
+    assert documents.read(scope.db, scope.editor, chart.id).version.number == 2
+
+
 def test_a_restore_that_repeats_another_figure_keeps_both(scope: Scope) -> None:
     first = variant(scope)
     [x] = scope.place(PlaceDefinition(definition=first))
