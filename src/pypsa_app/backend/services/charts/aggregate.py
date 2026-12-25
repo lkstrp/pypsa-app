@@ -22,11 +22,12 @@ UNASSIGNED = "unassigned"
 """The name of a dimension value the network leaves empty.
 
 An empty string and a missing value (NaN, None) are the same thing in a
-grouping column, so both come out of `pair_frame` as this one label.
+grouping column, so `named` maps both to this one label.
 """
 
 
-def _named(value: object) -> str:
+def named(value: object) -> str:
+    """Return `value` as text, an empty or missing one as `UNASSIGNED`."""
     if pd.isna(value):
         return UNASSIGNED
     return str(value) or UNASSIGNED
@@ -79,6 +80,6 @@ def pair_frame(  # noqa: PLR0913 one query's knobs, all keyword-only past the ke
                 f"total, so use a source that keeps {column} as a dimension"
             )
             raise UnprocessableError(msg)
-    data = data.assign(**{key: data[key].map(_named) for key in keys})
+    data = data.assign(**{key: data[key].map(named) for key in keys})
     pair = data.groupby(list(keys), sort=False)["value"].sum()
     return pair.reset_index(), result.unit

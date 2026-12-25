@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import math
 import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import pypsa
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
@@ -18,12 +20,11 @@ from tests.recordstats.fixtures import group_of
 from tests.recordstats.networks import dispatch_network
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests.recordstats.fixtures import FixtureStore
 
 pytestmark = group_of("model_energy")
 
+E2E_FIXTURES = Path(__file__).resolve().parents[4] / "e2e" / "fixtures"
 WEEK = {"start": "2019-01-01T00:00:00", "end": "2019-01-08T00:00:00"}
 BATTERY = "battery storage"
 HYDROGEN = "hydrogen storage"
@@ -364,3 +365,17 @@ def test_idle_window_is_refused(stats_fixtures: FixtureStore) -> None:
     night = {"start": "2019-01-01T00:00:00", "end": "2019-01-01T06:00:00"}
     with pytest.raises(UnprocessableError, match="carrier 'solar' never operates"):
         draw(stats_fixtures, form="generator", carrier="solar", window=night)
+
+
+def test_a_generator_without_a_carrier_is_named_unassigned(tmp_path: Path) -> None:
+    n = pypsa.Network(E2E_FIXTURES / "network-solved.nc")
+    n.add("Carrier", "demand")
+    n.generators.loc["south gas", "carrier"] = ""
+    n.loads["carrier"] = "demand"
+    n.lines["carrier"] = "AC"
+    record = tmp_path / "net.record"
+    write_network_record(n, record)
+    payload = render_payload("dispatch", {}, [record], ["n"], "generator")
+    assert isinstance(payload.data, TableData)
+    at = payload.data.columns.index("carrier")
+    assert {row[at] for row in payload.data.rows} == {"wind", "unassigned"}

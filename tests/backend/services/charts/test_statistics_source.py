@@ -4,9 +4,11 @@ the registry.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+import pypsa
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
@@ -30,14 +32,13 @@ from tests.recordstats.fixtures import group_of
 from tests.recordstats.networks import timed_network
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests.recordstats.fixtures import FixtureStore
 
 
 pytestmark = group_of("comparison")
 
 
+E2E_FIXTURES = Path(__file__).resolve().parents[4] / "e2e" / "fixtures"
 NO_TIME = 'needs a time axis: set groupby_time="none" or a step'
 BALANCE: dict[str, Any] = {
     "metric": "energy_balance",
@@ -864,3 +865,35 @@ def test_emissions_chart_carries_its_order(stats_fixtures: FixtureStore) -> None
     signs = [v > 0 for v in values]
     assert signs == sorted(signs, reverse=True)
     assert any("emitted" in n for n in payload["notes"])
+
+
+@pytest.mark.parametrize(
+    ("network", "form", "query"),
+    [
+        pytest.param(
+            "network-solved.nc",
+            "area",
+            {
+                "metric": "energy_balance",
+                "groupby": ["carrier"],
+                "groupby_time": "none",
+            },
+            id="balance",
+        ),
+        # The solve stamps the lines with AC, so only the unsolved file has bare ones.
+        pytest.param(
+            "network.nc",
+            "bar",
+            {"metric": "installed_capacity", "groupby": ["carrier"]},
+            id="capacity",
+        ),
+    ],
+)
+def test_components_without_a_carrier_are_named_unassigned(
+    tmp_path: Path, network: str, form: str, query: dict[str, Any]
+) -> None:
+    record = tmp_path / "net.record"
+    write_network_record(pypsa.Network(E2E_FIXTURES / network), record)
+    payload = render_payload("statistics", query, [record], ["n"], form)
+    carriers = column(payload.model_dump(), "carrier")
+    assert set(carriers) == {"gas", "wind", "unassigned"}

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 import pandas as pd
 
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.services.charts.aggregate import UNASSIGNED
+from pypsa_app.backend.services.charts.aggregate import named
 from pypsa_app.backend.services.charts.currency import letter_currency
 from pypsa_app.backend.services.charts.encoding import VALUE, zero_noise
 from pypsa_app.backend.services.charts.limits import require_within_row_limit
@@ -296,7 +296,7 @@ def _tidy(data: pd.DataFrame, metric: str, time: Time, bus: str | None) -> pd.Da
     grouped = data.groupby(keys, sort=False, dropna=False, as_index=False)[VALUE]
     data = grouped.sum(min_count=1) if additive else grouped.mean()
     for column in ("carrier", "bus_carrier"):
-        data[column] = data[column].map(_named)
+        data[column] = data[column].map(named)
     if metric == "prices":
         data["carrier"] = data["bus_carrier"]
     data[SECTOR] = [
@@ -310,9 +310,3 @@ def _tidy(data: pd.DataFrame, metric: str, time: Time, bus: str | None) -> pd.Da
         data["month"] = pd.to_datetime(data.pop("step")).dt.strftime("%b")
         extra = ["month"]
     return data[["carrier", "bus_carrier", SECTOR, *extra, VALUE]]
-
-
-def _named(value: object) -> str:
-    if value is None or (isinstance(value, float) and math.isnan(value)):
-        return UNASSIGNED
-    return str(value) or UNASSIGNED

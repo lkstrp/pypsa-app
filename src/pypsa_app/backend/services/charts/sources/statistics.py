@@ -18,6 +18,7 @@ from pypsa_app.backend.schemas.charts import (
     ReferenceLine,
     StatisticsChart,
 )
+from pypsa_app.backend.services.charts.aggregate import named
 from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.carriers import carrier_styles
 from pypsa_app.backend.services.charts.encoding import (
@@ -99,6 +100,8 @@ def compute_encoded(
     snapped = zero_noise(data)
     if query.drop_zero:
         snapped = snapped[snapped[VALUE] != 0].reset_index(drop=True)
+    if "carrier" in snapped.columns:
+        snapped = snapped.assign(carrier=snapped["carrier"].map(named))
     result = dataclasses.replace(result, frame=snapped)
     if facet == SECTOR:
         result = by_sector(
