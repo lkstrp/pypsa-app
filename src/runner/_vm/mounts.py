@@ -2,6 +2,11 @@
 
 Every bind sends the real path as its source, since microsandbox refuses a
 source reached through a symlink.
+
+What a call mounts from the project must lie inside its workdir. The guest can swap
+a path for a link at any time, so the check reads the finished mount's `bind` and
+never resolves the path a second time. A swap after the check is refused by
+microsandbox.
 """
 
 from __future__ import annotations
@@ -14,8 +19,9 @@ from typing import TYPE_CHECKING
 from microsandbox import HostPermissions, MountConfig, MountKind
 
 from runner import _control as control
+from runner._checkpoint import checkpoint
 from runner._control import APP_DIR
-from runner._errors import ExecutorError
+from runner._errors import ExecutorError, PathOutsideRootError
 from runner.calls import LIVE_WRITABLE_DIRS, MountPolicy
 from runner.sitetier import objects_path, tier_root
 
@@ -225,6 +231,17 @@ def view_mounts(views: dict[Path, Path]) -> dict[str, MountConfig]:
     return {str(root): readonly_mount(str(view)) for root, view in views.items()}
 
 
+def _inside(mount: MountConfig, cwd: Path, what: str) -> MountConfig:
+    """Return `mount`, refusing a bind source that is not strictly below `cwd`."""
+    root = cwd.resolve()
+    assert mount.bind is not None  # noqa: S101 every constructor here sets it
+    source = Path(mount.bind)
+    if source == root or not source.is_relative_to(root):
+        msg = f"{what} leaves the project directory"
+        raise PathOutsideRootError(msg)
+    return mount
+
+
 def tool_volumes(
     cwd: Path,
     shadow_root: Path,
@@ -241,11 +258,15 @@ def tool_volumes(
     yet gets an empty read-only shadow so the guest cannot pre-plant one for a
     later checkout. A read-only workdir has its `.pypsa-app` and `.git` mountpoints
     created host-side, since the guest cannot create them.
+
+    Raises `PathOutsideRootError` when a record path, `.git` or a live-writable
+    directory resolves outside `cwd`.
     """
     quota = settings.workdir_quota_mib
     app_dir_shadow = make_app_dir_shadow(shadow_root)
     git_dir = cwd / GIT_DIR
-    if not git_dir.is_dir():
+    has_checkout = git_dir.is_dir()
+    if not has_checkout:
         git_dir = shadow_root / "git"
         git_dir.mkdir()
     volumes = isolated_workdir_mounts(
@@ -255,6 +276,8 @@ def tool_volumes(
         quota,
         readonly=policy.workdir_readonly,
     )
+    if has_checkout:
+        _inside(volumes[f"{cwd}/{GIT_DIR}"], cwd, GIT_DIR)
     volumes.update(env_store_mounts(pixi.envs_dir, settings.cache_quota_mib))
     if views:
         volumes.update(view_mounts(views))
@@ -266,14 +289,19 @@ def tool_volumes(
             sub = cwd / name
             with contextlib.suppress(FileExistsError):
                 sub.mkdir()
-            # Bind sources resolve host-side, so a symlink becomes an RW host bind.
-            if sub.is_symlink() or not sub.is_dir():
-                msg = f"{name} in the project is not a plain directory"
-                raise ExecutorError(msg)
+            checkpoint("runner.vm.live_dir_binding")
             # Each sub-bind carries the full quota, so total writes can reach ~3x.
-            volumes[str(sub)] = workdir_mount(str(sub), quota)
+            mount = workdir_mount(str(sub), quota)
+            msg = f"{name} in the project is not a plain directory"
+            # Bind sources resolve host-side, so a symlink becomes an RW host bind.
+            if mount.bind != str(cwd.resolve() / name):
+                raise PathOutsideRootError(msg)
+            if not sub.is_dir():
+                raise ExecutorError(msg)
+            volumes[str(sub)] = mount
     for record_path in policy.readonly_paths:
-        volumes[os.path.realpath(record_path)] = readonly_mount(record_path)
+        record = _inside(readonly_mount(record_path), cwd, "a network record")
+        volumes[str(record.bind)] = record
     return volumes
 
 

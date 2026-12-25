@@ -22,6 +22,7 @@ from pypsa_app.backend.errors import (
 from pypsa_app.backend.schemas.store import SnapshotPublish
 from pypsa_app.backend.services.runs.compute import (
     BackendBusyError,
+    ExecHostMissingError,
     ProfileError,
     PulledProposal,
     require_valid_job_id,
@@ -31,7 +32,7 @@ from pypsa_app.backend.services.runs.compute.local import build_local_exec
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
 from pypsa_app.backend.services.store.snapshots import commit_proposal
 from pypsa_app.backend.services.store.tier import durable_tier
-from pypsa_app.backend.settings import settings
+from pypsa_app.backend.settings import env_var, settings
 from pypsa_app.backend.workdir.paths import pixi_store_dir, store_dir
 from runner import (
     EnvBusyError,
@@ -181,6 +182,19 @@ def _map_errors() -> Generator[None]:
         raise UnavailableError(str(exc)) from exc
 
 
+def in_process_surface(local_runtime: Runtime) -> JobSurface:
+    """Build the shell that runs jobs as children of this process."""
+    return build_job_surface(
+        LocalSpec(
+            pixi_path=settings.runs.pixi_path,
+            site_tier=tier_root(str(store_dir())),
+            pixi=PixiLayout.from_root(str(pixi_store_dir())),
+            local=build_local_exec(settings),
+            runtime=local_runtime,
+        )
+    )
+
+
 class ComputeAdapter:
     """`ComputeBackend` over a `JobSurface` and a `Mirror`.
 
@@ -195,7 +209,10 @@ class ComputeAdapter:
 
     @classmethod
     def from_settings(cls, *, local_runtime: Runtime) -> ComputeAdapter:
-        """Build over the exec host if `runs.exec_host_url` is set, else in process."""
+        """Build over the exec host if `runs.exec_host_url` is set, else in process.
+
+        Raises `ExecHostMissingError` without an exec host outside local mode.
+        """
         if settings.runs.exec_host_url:
             secret = settings.runs.exec_host_secret
             assert secret is not None  # noqa: S101 the settings validator pairs it with the URL
@@ -206,17 +223,13 @@ class ComputeAdapter:
                     expected_runtime=settings.resolved_exec_runtime,
                 )
             )
-        return cls(
-            build_job_surface(
-                LocalSpec(
-                    pixi_path=settings.runs.pixi_path,
-                    site_tier=tier_root(str(store_dir())),
-                    pixi=PixiLayout.from_root(str(pixi_store_dir())),
-                    local=build_local_exec(settings),
-                    runtime=local_runtime,
-                )
+        if not settings.in_process_exec_allowed:
+            msg = (
+                "no exec host is configured to execute runs, "
+                f"set {env_var('runs.exec_host_url')}"
             )
-        )
+            raise ExecHostMissingError(msg)
+        return cls(in_process_surface(local_runtime))
 
     @property
     def image_digest(self) -> str | None:

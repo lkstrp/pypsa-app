@@ -10,6 +10,7 @@ from pypsa_app.backend.models import AgentSession, Project, Study, User
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from tests.support.agent import deps_for
 from tests.support.knowledge import FIXTURE_TREE
+from tests.support.settings import EXEC_HOST_SETTINGS
 from tests.support.study import local_git_repo, registered_project, study_for
 
 if TYPE_CHECKING:
@@ -25,6 +26,7 @@ def study_settings() -> dict[str, object]:
     return {
         "mode": "server",
         "app": {"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"},
+        **EXEC_HOST_SETTINGS,
     }
 
 

@@ -198,7 +198,7 @@ def walk(
             other.append(outcome)
 
     scan(workdir, "")
-    other.sort(key=lambda e: e.path)
+    other = sorted(_without_leftovers(workdir, other), key=lambda e: e.path)
     save_state(
         workdir,
         started,
@@ -206,6 +206,21 @@ def walk(
         {e.path: ["dir"] if e.kind == "dir" else ["link", e.target] for e in other},
     )
     return WalkResult(rows, other, skipped)
+
+
+def _without_leftovers(workdir: Path, other: list[EntryRow]) -> list[EntryRow]:
+    """Drop the folder rows that only stand for a nested `.git`, which a prune keeps.
+
+    A folder the saved state lists stays, as the snapshot placed it.
+    """
+    saved = load_other(workdir)
+    return [
+        e
+        for e in other
+        if e.kind != "dir"
+        or e.path in saved
+        or all(p.name.casefold() != ".git" for p in (workdir / e.path).iterdir())
+    ]
 
 
 def _dir_row(entry: os.DirEntry[str], rel: str) -> EntryRow:

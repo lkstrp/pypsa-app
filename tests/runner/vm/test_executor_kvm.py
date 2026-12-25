@@ -6,13 +6,14 @@ They skip without a usable `/dev/kvm` and guest image.
 import asyncio
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from runner._control import APP_DIR
-from runner._errors import VmBusyError
+from runner._errors import VmBusyError, VmStartError
 from runner._vm import VmCap
 from runner.calls._call import Call, ExecResult, collect
 from runner.calls._policy import MountPolicy
@@ -672,15 +673,14 @@ async def test_output_cap_holds_under_an_output_flood(
 async def test_readonly_record_path_is_mounted_and_readable_but_not_writable(
     microvm_runtime, tmp_path: Path
 ) -> None:
-    """A network record outside the workdir is bound read-only at its real host path and readable through pyarrow."""
+    """A network record in the workdir is bound read-only at its real host path and readable through pyarrow."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    record_dir = tmp_path / "record"
-    record_dir.mkdir()
-    pq.write_table(pa.table({"a": [1, 2, 3]}), record_dir / "data.parquet")
     workdir = tmp_path / "workdir"
-    workdir.mkdir()
+    record_dir = workdir / "networks" / "x.record"
+    record_dir.mkdir(parents=True)
+    pq.write_table(pa.table({"a": [1, 2, 3]}), record_dir / "data.parquet")
     executor = microvm_runtime.surface().executor
 
     read = await collect(
@@ -715,6 +715,33 @@ async def test_readonly_record_path_is_mounted_and_readable_but_not_writable(
     )
     assert write.exit_code != 0
     assert not (record_dir / "write-attempt.txt").exists()
+
+
+async def test_a_record_swapped_for_a_link_after_the_mount_table_boots_no_vm(
+    microvm_runtime,
+    tmp_path: Path,
+    at_checkpoint: Callable[[str, Callable[[], None]], None],
+) -> None:
+    """microsandbox refuses a bind source that became a symlink after the containment check."""
+    workdir = tmp_path / "workdir"
+    record = workdir / "networks" / "x.record"
+    record.mkdir(parents=True)
+    outside = tmp_path / "other"
+    outside.mkdir()
+
+    def swap() -> None:
+        record.rmdir()
+        record.symlink_to(outside)
+
+    at_checkpoint("runner.vm.mounts_built", swap)
+
+    with pytest.raises(VmStartError):
+        await collect(
+            microvm_runtime.surface().executor,
+            _call(["true"], workdir, policy=MountPolicy(readonly_paths=[str(record)])),
+        )
+
+    assert record.is_symlink()
 
 
 async def test_promoted_record_under_app_dir_is_readable_via_nested_bind(

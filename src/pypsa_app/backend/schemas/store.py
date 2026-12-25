@@ -155,6 +155,8 @@ class SnapshotResponse(BaseModel):
     project_id: uuid.UUID
     version: int
     bundle_hash: str | None
+    # The template's bundle, which a thin `bundle_hash` restores only on top of.
+    base_bundle_hash: str | None
     refs_digest: str | None
     origin_url: str | None
     pinned_ref: str | None

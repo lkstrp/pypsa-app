@@ -21,8 +21,17 @@ from pypsa_app.backend.services.runs.status import (
 from pypsa_app.backend.settings import settings
 from pypsa_app.worker.jobs._metering import _meter_tick, _MeterState
 from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec, _tail_of
-from pypsa_app.worker.jobs._stopping import _cancel_and_stamp, _commit_stop
-from pypsa_app.worker.jobs.run._outcome import _BackendUnreachableError
+from pypsa_app.worker.jobs._stopping import (
+    _cancel_and_stamp,
+    _commit_stop,
+    _read_stop_request,
+    _StopRequest,
+)
+from pypsa_app.worker.jobs.run._outcome import (
+    _BackendUnreachableError,
+    _CancelledMaybeLiveError,
+    _SettledElsewhereError,
+)
 from runner import SCHEMA_VERSION, parse_events
 
 if TYPE_CHECKING:
@@ -170,6 +179,41 @@ class MonitorResult:
         return self.status.state != "exited" and not self.stop_confirmed
 
 
+@dataclass
+class _Stop:
+    """What the monitor knows of a requested stop across its ticks."""
+
+    cancel_requested: bool = False
+    confirmed: bool = False
+    deadline: float | None = None
+
+    async def begin(
+        self, spec: RunSpec, backend: ComputeBackend, timing: Timing, *, exited: bool
+    ) -> None:
+        """Start the deadline on the first call, cancelling a job not yet exited."""
+        if self.deadline is not None:
+            return
+        if not exited:
+            self.confirmed = await _cancel_and_stamp(spec, backend, timing)
+        self.deadline = timing.monotonic() + timing.settled_exit_timeout
+
+    async def ask(self, spec: RunSpec, backend: ComputeBackend, timing: Timing) -> None:
+        """Ask a job the backend reports live to stop, until one cancel is confirmed.
+
+        An earlier cancel may have been lost to an outage, so a late confirmation
+        restarts the deadline.
+        """
+        if self.deadline is None:
+            await self.begin(spec, backend, timing, exited=False)
+        elif not self.confirmed:
+            self.confirmed = await _cancel_and_stamp(spec, backend, timing)
+            if self.confirmed:
+                self.deadline = timing.monotonic() + timing.settled_exit_timeout
+
+    def expired(self, timing: Timing) -> bool:
+        return self.deadline is not None and timing.monotonic() >= self.deadline
+
+
 async def monitor(
     spec: RunSpec,
     backend: ComputeBackend,
@@ -186,13 +230,18 @@ async def monitor(
     idempotent upserts.
 
     A terminal row or a job row's cancel flag asks a job that has not exited to stop
-    once and gives it `timing.settled_exit_timeout` to exit.
+    and gives it `timing.settled_exit_timeout` to exit. Both are read on every tick, a
+    failed one included. An unconfirmed cancel is resent on each good tick, and its
+    confirmation restarts the timeout.
 
     An `UnavailableError` is retried in place, even once the job has exited, so the
     final drain is not dropped. Past `timing.max_monitor_errors` in a row it
-    raises `_BackendUnreachableError`. The console drain is persisted before the events
-    drain, so a transient events error never re-fetches it. An events header with
-    another schema version stops the events drain for the rest of the run.
+    raises `_BackendUnreachableError`, unless the cancel flag was seen, as a cancelled
+    run never ends as unreachable. Giving up before any status was read raises
+    `_CancelledMaybeLiveError` or `_SettledElsewhereError`. The console drain is
+    persisted before the events drain, so a transient events error never re-fetches it.
+    An events header with another schema version stops the events drain for the rest of
+    the run.
 
     A segment cut still running when the loop ends is waited out before returning.
     """
@@ -203,6 +252,37 @@ async def monitor(
         )
     finally:
         await cutter.settle()
+
+
+async def _final_status(
+    spec: RunSpec,
+    backend: ComputeBackend,
+    timing: Timing,
+    stop: _Stop,
+    status: JobStatusResponse | None,
+    errors: int,
+    exc: UnavailableError,
+) -> JobStatusResponse | None:
+    """Return `status` if a tick that failed with `exc` ends the monitor, else None.
+
+    Raises instead at the poll cap without a cancel, or with no status read yet.
+    """
+    request = _read_stop_request(spec.run_id)
+    if request is _StopRequest.CANCELLED:
+        stop.cancel_requested = True
+    if request is not None:
+        exited = status is not None and status.state == "exited"
+        await stop.begin(spec, backend, timing, exited=exited)
+    capped = errors >= timing.max_monitor_errors
+    if capped and not stop.cancel_requested:
+        raise _BackendUnreachableError from exc
+    if not capped and not stop.expired(timing):
+        return None
+    if status is None:
+        if stop.cancel_requested:
+            raise _CancelledMaybeLiveError from exc
+        raise _SettledElsewhereError from exc
+    return status
 
 
 async def _poll(
@@ -218,9 +298,8 @@ async def _poll(
     consecutive_errors = 0
     events_seen = 0
     events_stopped = False
-    cancel_requested = False
-    stop_confirmed = False
-    stop_deadline: float | None = None
+    stop = _Stop()
+    status: JobStatusResponse | None = None
     while True:
         try:
             status = await backend.status(str(spec.run_id), str(spec.workdir))
@@ -237,15 +316,16 @@ async def _poll(
             # Any other `DomainError` (`NotFoundError` included) propagates, only an
             # `UnavailableError` is retried in place.
             consecutive_errors += 1
-            if consecutive_errors >= timing.max_monitor_errors:
-                raise _BackendUnreachableError from exc
-            if stop_deadline is not None and timing.monotonic() >= stop_deadline:
+            final_status = await _final_status(
+                spec, backend, timing, stop, status, consecutive_errors, exc
+            )
+            if final_status is not None:
                 return MonitorResult(
-                    status,
+                    final_status,
                     events_seen,
                     events_stopped,
-                    cancel_requested,
-                    stop_confirmed,
+                    stop.cancel_requested,
+                    stop.confirmed,
                 )
             await timing.sleep(timing.monitor_interval)
             continue
@@ -259,7 +339,7 @@ async def _poll(
             # Only `finalize` writes a terminal, so one here was settled elsewhere.
             settled_elsewhere = run.status in TERMINAL_STATUSES
             job = queue.open_job(db, "run", spec.run_id)
-            cancel_requested = cancel_requested or (
+            stop.cancel_requested = stop.cancel_requested or (
                 job is not None and job.cancel_requested
             )
             if events_text:
@@ -274,20 +354,16 @@ async def _poll(
             )
             db.commit()
 
-        if (
-            (settled_elsewhere or cancel_requested)
-            and status.state != "exited"
-            and stop_deadline is None
-        ):
-            stop_confirmed = await _cancel_and_stamp(spec, backend, timing)
-            stop_deadline = timing.monotonic() + timing.settled_exit_timeout
-        if status.state == "exited":
+        exited = status.state == "exited"
+        if (settled_elsewhere or stop.cancel_requested) and not exited:
+            await stop.ask(spec, backend, timing)
+        if exited or stop.expired(timing):
             return MonitorResult(
-                status, events_seen, events_stopped, cancel_requested, stop_confirmed
-            )
-        if stop_deadline is not None and timing.monotonic() >= stop_deadline:
-            return MonitorResult(
-                status, events_seen, events_stopped, cancel_requested, stop_confirmed
+                status,
+                events_seen,
+                events_stopped,
+                stop.cancel_requested,
+                stop.confirmed,
             )
         # Finalize cuts the rest of an exited or stopped job.
         cutter.tick(size)

@@ -9,12 +9,13 @@ while they settle. The reconcile sweep, the cancel service and ``delete_run`` ar
 only other terminal writers.
 
 A cancel request is the ``cancel_requested`` flag on the run's open job row, read on
-every monitor tick and during the busy poll, and a row settled by anyone else also stops
-the job. ``WorkerStopping`` leaves the job live and the row untouched for the adopting
-worker, which resumes at ``monitor`` from the app-side console offset. A stop the
-backend never confirms is handed to a ``stop`` job, which keeps cancelling and metering
-the job after the row settles, and a final usage sample a confirmed stop fails to take
-is handed to a ``meter`` job, which retries it.
+every monitor tick, failed ones included, during the busy poll and in the launch retry,
+and a row settled by anyone else also stops the job. ``WorkerStopping`` leaves the job
+live and the row untouched for the adopting worker, which resumes at ``monitor`` from
+the app-side console offset. A stop the backend never confirms is handed to a ``stop``
+job, which keeps cancelling and metering the job after the row settles, and a final
+usage sample a confirmed stop fails to take is handed to a ``meter`` job, which retries
+it.
 """
 
 from __future__ import annotations

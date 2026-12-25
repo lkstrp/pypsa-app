@@ -35,7 +35,7 @@ from runner._errors import (
     VmImageError,
     WorkdirBusyError,
 )
-from runner._git import hardened_env
+from runner._git import GIT_ENV_NAMES, hardened_env
 from runner._models import (
     HealthResponse,
     JobCreate,
@@ -152,6 +152,7 @@ def __getattr__(name: str) -> object:
 
 __all__ = [
     "APP_DIR",
+    "GIT_ENV_NAMES",
     "SCHEMA_VERSION",
     "Benchmark",
     "EnvBusyError",

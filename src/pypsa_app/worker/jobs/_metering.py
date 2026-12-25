@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run
+from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.metering.compute import meter_spec, record_run_samples
 from pypsa_app.backend.services.runs.budget import SoftWarning, enforce_wallet
 from pypsa_app.backend.services.runs.compute.kinds.base import UsageSource
@@ -76,7 +77,11 @@ async def _meter_tick(
     *,
     exited: bool,
 ) -> None:
-    """Stamp the stop of a run seen exited, then meter once per usage interval."""
+    """Stamp the stop of a run seen exited, then meter once per usage interval.
+
+    Each metering first reloads the `live` settings, since a run can outlast a price
+    or billing change by days.
+    """
     if exited:
         _stamp_stop(db, run, timing)
     now = timing.monotonic()
@@ -86,6 +91,7 @@ async def _meter_tick(
         return
     meter.last_usage = now
     user_id = run.user_id
+    runtime_settings.reload(db)
     await _record_usage(db, run, backend, spec, timing=timing)
     db.commit()
     _enforce_wallet(db, spec.run_id, user_id, meter.soft_warning)

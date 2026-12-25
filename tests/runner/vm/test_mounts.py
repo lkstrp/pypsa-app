@@ -10,7 +10,7 @@ from microsandbox import HostPermissions, MountKind
 
 from runner import _control as control
 from runner._control import APP_DIR
-from runner._errors import ExecutorError
+from runner._errors import ExecutorError, PathOutsideRootError
 from runner._vm import mounts
 from runner.calls._policy import MountPolicy
 from runner.sitetier import objects_path, tier_root
@@ -386,8 +386,8 @@ def test_tool_volumes_adds_one_readonly_noexec_bind_per_record_path(
     mark_checkout(cwd)
     shadow_root = tmp_path / "shadow"
     shadow_root.mkdir()
-    record_a = tmp_path / "networks" / "a"
-    record_b = tmp_path / "networks" / "b"
+    record_a = cwd / "networks" / "a"
+    record_b = cwd / "networks" / "b"
 
     settings = vm_settings(workdir_quota_mib=512)
     volumes = mounts.tool_volumes(
@@ -415,7 +415,7 @@ def test_tool_volumes_mounts_a_symlinked_record_path_at_its_real_path(
     mark_checkout(cwd)
     shadow_root = tmp_path / "shadow"
     shadow_root.mkdir()
-    real = tmp_path / "cache" / "record"
+    real = cwd / "cache" / "record"
     real.mkdir(parents=True)
     link = cwd / "results" / "base.record"
     link.parent.mkdir()
@@ -434,6 +434,114 @@ def test_tool_volumes_mounts_a_symlinked_record_path_at_its_real_path(
     mount = volumes[os.path.realpath(link)]
     assert mount.bind == os.path.realpath(real)
     assert mount.readonly is True
+
+
+def _record_link(cwd: Path, outside: Path) -> Path:
+    record = cwd / "x.record"
+    record.symlink_to(outside)
+    return record
+
+
+def _record_under_a_linked_parent(cwd: Path, outside: Path) -> Path:
+    (outside / "x.record").mkdir()
+    (cwd / "networks").symlink_to(outside)
+    return cwd / "networks" / "x.record"
+
+
+def _record_link_to_the_workdir(cwd: Path, _outside: Path) -> Path:
+    return _record_link(cwd, cwd)
+
+
+def _sibling_sharing_the_prefix(cwd: Path, _outside: Path) -> Path:
+    sibling = cwd.with_name(f"{cwd.name}-2")
+    sibling.mkdir()
+    return sibling
+
+
+@pytest.mark.parametrize(
+    "plant",
+    [
+        pytest.param(_record_link, id="link"),
+        pytest.param(_record_under_a_linked_parent, id="linked-parent"),
+        pytest.param(_record_link_to_the_workdir, id="workdir-itself"),
+        pytest.param(_sibling_sharing_the_prefix, id="prefix-sibling"),
+    ],
+)
+def test_tool_volumes_refuses_a_record_path_that_leaves_the_workdir(
+    tmp_path: Path,
+    vm_settings: Callable[..., VmSettings],
+    plant: Callable[[Path, Path], Path],
+) -> None:
+    cwd = tmp_path / "project"
+    mark_checkout(cwd)
+    outside = tmp_path / "other"
+    outside.mkdir()
+    shadow_root = tmp_path / "shadow"
+    shadow_root.mkdir()
+    record = plant(cwd, outside)
+
+    settings = vm_settings()
+    with pytest.raises(PathOutsideRootError, match="a network record") as refused:
+        mounts.tool_volumes(
+            cwd,
+            shadow_root,
+            pixi=settings.pixi_layout,
+            settings=settings,
+            policy=MountPolicy(readonly_paths=[str(record)]),
+        )
+
+    assert str(tmp_path) not in str(refused.value)
+
+
+def test_tool_volumes_refuses_a_git_link_that_leaves_the_workdir(
+    tmp_path: Path, vm_settings: Callable[..., VmSettings]
+) -> None:
+    cwd = tmp_path / "project"
+    cwd.mkdir()
+    outside = tmp_path / "other"
+    mark_checkout(outside)
+    (cwd / ".git").symlink_to(outside / ".git")
+    shadow_root = tmp_path / "shadow"
+    shadow_root.mkdir()
+
+    settings = vm_settings()
+    with pytest.raises(PathOutsideRootError, match=r"^\.git leaves"):
+        mounts.tool_volumes(
+            cwd, shadow_root, pixi=settings.pixi_layout, settings=settings
+        )
+
+
+def test_tool_volumes_refuses_a_snakemake_dir_swapped_right_before_the_bind(
+    tmp_path: Path,
+    vm_settings: Callable[..., VmSettings],
+    at_checkpoint: Callable[[str, Callable[[], None]], None],
+) -> None:
+    cwd = tmp_path / "project"
+    mark_checkout(cwd)
+    sub = cwd / ".snakemake"
+    sub.mkdir()
+    outside = tmp_path / "other"
+    outside.mkdir()
+    shadow_root = tmp_path / "shadow"
+    shadow_root.mkdir()
+
+    def swap() -> None:
+        sub.rmdir()
+        sub.symlink_to(outside)
+
+    at_checkpoint("runner.vm.live_dir_binding", swap)
+
+    settings = vm_settings()
+    with pytest.raises(PathOutsideRootError, match="not a plain directory"):
+        mounts.tool_volumes(
+            cwd,
+            shadow_root,
+            pixi=settings.pixi_layout,
+            settings=settings,
+            policy=MountPolicy(workdir_readonly=True),
+        )
+
+    assert sub.is_symlink()
 
 
 def test_tool_volumes_workdir_readonly_keeps_only_snakemake_writable(
@@ -501,17 +609,18 @@ def _regular_file(sub: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "plant",
+    ("plant", "error"),
     [
-        pytest.param(_symlink_to_a_dir, id="symlink"),
-        pytest.param(_dangling_symlink, id="dangling-symlink"),
-        pytest.param(_regular_file, id="regular-file"),
+        pytest.param(_symlink_to_a_dir, PathOutsideRootError, id="symlink"),
+        pytest.param(_dangling_symlink, PathOutsideRootError, id="dangling-symlink"),
+        pytest.param(_regular_file, ExecutorError, id="regular-file"),
     ],
 )
 def test_tool_volumes_workdir_readonly_refuses_a_non_directory_sub_dir(
     tmp_path: Path,
     vm_settings: Callable[..., VmSettings],
     plant: Callable[[Path], None],
+    error: type[ExecutorError],
 ) -> None:
     cwd = tmp_path / "project"
     mark_checkout(cwd)
@@ -521,7 +630,7 @@ def test_tool_volumes_workdir_readonly_refuses_a_non_directory_sub_dir(
     shadow_root.mkdir()
 
     settings = vm_settings(workdir_quota_mib=512)
-    with pytest.raises(ExecutorError, match=r"\.snakemake.*plain directory"):
+    with pytest.raises(ExecutorError, match=r"\.snakemake.*plain directory") as refused:
         mounts.tool_volumes(
             cwd,
             shadow_root,
@@ -529,6 +638,8 @@ def test_tool_volumes_workdir_readonly_refuses_a_non_directory_sub_dir(
             settings=settings,
             policy=MountPolicy(workdir_readonly=True),
         )
+
+    assert type(refused.value) is error
 
 
 def test_tool_volumes_defaults_keep_the_workdir_writable_with_no_sub_binds(

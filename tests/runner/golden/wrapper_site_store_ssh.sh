@@ -30,9 +30,9 @@ if ! PYTHONPATH="$CTL/snapshot" /opt/pixi run --no-install python -m pypsa_app_s
     exit 1
 fi
 GIT_WD=/work/p
-if [ -e "$GIT_WD/.git" ] && GIT_SHA="$(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null GIT_CONFIG_KEY_2=credential.helper GIT_CONFIG_VALUE_2='' git -C "$GIT_WD" rev-parse HEAD 2>/dev/null)" && [ -n "$GIT_SHA" ]; then
+if [ -e "$GIT_WD/.git" ] && GIT_SHA="$(GIT_CONFIG_COUNT=6 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null GIT_CONFIG_KEY_2=credential.helper GIT_CONFIG_VALUE_2='' GIT_CONFIG_KEY_3=safe.bareRepository GIT_CONFIG_VALUE_3=explicit GIT_CONFIG_KEY_4=submodule.recurse GIT_CONFIG_VALUE_4=false GIT_CONFIG_KEY_5=fetch.recurseSubmodules GIT_CONFIG_VALUE_5=false git -C "$GIT_WD" rev-parse HEAD 2>/dev/null)" && [ -n "$GIT_SHA" ]; then
     GIT_DIRTY=false
-    [ -n "$(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null GIT_CONFIG_KEY_2=credential.helper GIT_CONFIG_VALUE_2='' git -C "$GIT_WD" status --porcelain -- . ':(exclude).pypsa-app' 2>/dev/null)" ] && GIT_DIRTY=true
+    [ -n "$(GIT_CONFIG_COUNT=6 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=core.hooksPath GIT_CONFIG_VALUE_1=/dev/null GIT_CONFIG_KEY_2=credential.helper GIT_CONFIG_VALUE_2='' GIT_CONFIG_KEY_3=safe.bareRepository GIT_CONFIG_VALUE_3=explicit GIT_CONFIG_KEY_4=submodule.recurse GIT_CONFIG_VALUE_4=false GIT_CONFIG_KEY_5=fetch.recurseSubmodules GIT_CONFIG_VALUE_5=false git -C "$GIT_WD" status --porcelain --ignore-submodules=all -- . ':(exclude).pypsa-app' 2>/dev/null)" ] && GIT_DIRTY=true
     printf '{"sha": "%s", "dirty": %s}' "$GIT_SHA" "$GIT_DIRTY" > "$CTL/git.json"
 fi
 if PYTHONPATH="$ORIG_PYTHONPATH" /opt/pixi run --no-install python -c "import snakemake_storage_plugin_pypsa_app" >/dev/null 2>&1; then

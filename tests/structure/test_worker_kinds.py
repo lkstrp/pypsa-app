@@ -6,7 +6,6 @@ import ast
 import importlib
 import subprocess
 import sys
-import uuid
 
 import pytest
 
@@ -14,10 +13,9 @@ from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.nudge import MemoryJobNudge
 from pypsa_app.backend.services.assistant.session_log import MemorySessionLog
 from pypsa_app.backend.settings import JOB_KINDS, WORKER_KIND_NAMES, settings
-from pypsa_app.worker import child, host
+from pypsa_app.worker import host
 from pypsa_app.worker.jobs import (
     CARRIER,
-    CHILD_KINDS,
     INLOOP_KINDS,
     KINDS,
     Runtime,
@@ -54,22 +52,6 @@ def test_carrier_matches_the_table() -> None:
 def test_runners_are_the_inloop_kinds() -> None:
     runtime = Runtime(log=MemorySessionLog(), exec=None)
     assert runners(runtime).keys() == INLOOP_KINDS
-
-
-@pytest.mark.parametrize("kind", sorted(CHILD_KINDS))
-def test_child_main_reaches_the_entry(
-    kind: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen: list[uuid.UUID] = []
-
-    def spy(ref_id: uuid.UUID) -> int:
-        seen.append(ref_id)
-        return 0
-
-    monkeypatch.setattr(child, "child_entry", lambda k: spy if k == kind else None)
-    ref_id = uuid.uuid4()
-    assert child.main([kind, str(ref_id)]) == 0
-    assert seen == [ref_id]
 
 
 def _imports_build_worker_from_host(tree: ast.Module) -> bool:

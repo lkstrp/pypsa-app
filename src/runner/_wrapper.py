@@ -163,7 +163,8 @@ def _git_record(workdir: str) -> str:
         'if [ -e "$GIT_WD/.git" ] '
         f'&& GIT_SHA="$({git} rev-parse HEAD 2>/dev/null)" && [ -n "$GIT_SHA" ]; then\n'
         "    GIT_DIRTY=false\n"
-        f'    [ -n "$({git} status --porcelain -- . '
+        f'    [ -n "$({git} status --porcelain --ignore-submodules=all '
+        f"-- . "
         f"':(exclude){APP_DIR}' 2>/dev/null)\" ] && GIT_DIRTY=true\n"
         '    printf \'{"sha": "%s", "dirty": %s}\' "$GIT_SHA" "$GIT_DIRTY" '
         f'> "$CTL/{GIT_FILE}"\n'

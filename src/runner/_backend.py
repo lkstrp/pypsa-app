@@ -26,7 +26,7 @@ from runner._errors import (
     LocalRunsDisabledError,
     WorkdirBusyError,
 )
-from runner._git import hardened_prefix
+from runner._git import isolated_prefix
 from runner._models import HealthResponse, JobStatusResponse, TailResponse
 from runner._runstate import Facts, Verdict, decide_state, resolve_reason
 from runner._transports.process import ProcessTransport
@@ -337,17 +337,18 @@ class ShellBackend:
     async def _probe_git(self, workdir: str) -> tuple[str, bool]:
         """`(sha, dirty)` of `workdir`'s checkout, or `LaunchError`."""
         probe = await self._transport.run(
-            f"{hardened_prefix()} git rev-parse --is-inside-work-tree", cwd=workdir
+            f"{isolated_prefix()} git rev-parse --is-inside-work-tree", cwd=workdir
         )
         if probe.exit_status != 0:
             msg = f"workdir is not a git checkout: {workdir}"
             raise LaunchError(msg)
 
         sha_result = await self._transport.run(
-            f"{hardened_prefix()} git rev-parse HEAD", cwd=workdir
+            f"{isolated_prefix()} git rev-parse HEAD", cwd=workdir
         )
         status_result = await self._transport.run(
-            f"{hardened_prefix()} git status --porcelain", cwd=workdir
+            f"{isolated_prefix()} git status --porcelain --ignore-submodules=all",
+            cwd=workdir,
         )
         if sha_result.exit_status != 0 or status_result.exit_status != 0:
             msg = f"git probe failed in workdir: {workdir}"

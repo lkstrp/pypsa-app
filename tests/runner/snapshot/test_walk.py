@@ -9,7 +9,8 @@ import os
 import stat
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+
+import pytest
 
 from pypsa_app.backend.services.store.snapshots import _check_path
 from runner.plugin.pypsa_app_snapshot._walk import (
@@ -19,9 +20,6 @@ from runner.plugin.pypsa_app_snapshot._walk import (
     walk,
 )
 from tests.support.xattr import plant_guest_stat
-
-if TYPE_CHECKING:
-    import pytest
 
 walk_mod = importlib.import_module("runner.plugin.pypsa_app_snapshot._walk")
 
@@ -494,3 +492,36 @@ def test_repro_lazy_link_through_a_guest_pseudo_link(
 
     assert by_path(result.files) == {"data": sha(b"p")}
     assert [e.path for e in result.entries] == ["out"], result.skipped
+
+
+@pytest.mark.parametrize("dot_git", ["sub/.git/config", "sub/.git", "sub/.GIT/config"])
+def test_walk_leaves_a_nested_git_out_silently(tmp_path: Path, dot_git: str) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, dot_git, b"gitdir: ../x")
+    put(work, "sub/f", b"f")
+
+    result = walk(work, tier)
+
+    assert [r.path for r in result.files] == ["sub/f"]
+    assert (result.entries, result.skipped) == ([], [])
+
+
+def test_walk_excludes_in_any_case_and_keeps_git_like_names(tmp_path: Path) -> None:
+    work, tier = tmp_path / "work", tmp_path / "tier"
+    put(work, ".PYPSA-APP/state/walk.json", b"x")
+    for rel in (".gitignore", "sub/.gitmodules", "sub/.gitattributes", "sub/.github/w"):
+        put(work, rel, b"x")
+    (work / ".Snakemake").symlink_to("sub")
+
+    result = walk(work, tier)
+
+    assert [r.path for r in result.files] == [
+        ".gitignore",
+        "sub/.gitattributes",
+        "sub/.github/w",
+        "sub/.gitmodules",
+    ]
+    assert result.entries == []
+    assert [(s.path, s.reason) for s in result.skipped] == [
+        (".Snakemake", "outside_root")
+    ]

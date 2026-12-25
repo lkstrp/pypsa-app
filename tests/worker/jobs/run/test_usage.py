@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from datetime import timedelta
 from decimal import Decimal
@@ -21,12 +22,15 @@ from pypsa_app.backend.models import (
     Project,
     Run,
     RunStatus,
+    RuntimeSetting,
 )
+from pypsa_app.backend.services import runtime_settings
 from pypsa_app.backend.services.metering import update_wallet
 from pypsa_app.backend.services.metering.compute import record_run_samples
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
+from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker.jobs.run import (
     WorkerStopping,
@@ -42,7 +46,7 @@ from tests.support.fakes.compute import (
     delete_run,
     install_fake_backend,
 )
-from tests.support.settings import settings_override
+from tests.support.settings import drop_from_base, settings_override
 from tests.support.timing import FakeClock, fast_timing
 from tests.support.users import add_user
 from tests.worker.jobs.run.helpers import (
@@ -56,6 +60,7 @@ from tests.worker.jobs.run.helpers import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from datetime import datetime
 
     from sqlalchemy.orm import Session
@@ -303,6 +308,100 @@ async def test_a_soft_wallet_overdrawn_keeps_running(
     assert db.get(Run, run.id).status is RunStatus.COMPLETED
     assert db.get(Run, sibling.id).status is RunStatus.QUEUED
     assert "soft wallet" in caplog.text
+
+
+def _store_setting(name: str, value: object) -> None:
+    """Store an admin's override from a session of its own, as the api does."""
+    with new_session() as db:
+        db.merge(RuntimeSetting(key=name, value=json.dumps(value)))
+        db.commit()
+
+
+def _on_sample(fake: FakeComputeBackend, number: int, act: Callable[[], None]) -> None:
+    """Run ``act`` while the backend answers its ``number``-th usage call."""
+
+    def hook(final: bool) -> None:  # noqa: FBT001 the hook is positional
+        if len(fake.usage_calls) == number:
+            act()
+
+    fake.on_usage = hook
+
+
+async def test_a_price_stored_mid_run_applies_to_the_later_samples(
+    db: Session,
+) -> None:
+    drop_from_base("billing.backend_core_hour_rates")
+    run = _run(db)
+    name = run.backend.name
+    _store_setting("billing.backend_core_hour_rates", {name: 3.6})
+    runtime_settings.reload(db, at_boot=True)
+    fake = install_fake_backend(
+        FakeComputeBackend(
+            [RUNNING, RUNNING, RUNNING, EXITED],
+            usage_samples=[[_sample(10)], [_sample(25)], [_sample(45)]],
+        )
+    )
+    # The second tick has read its price by then, so the third is the first to differ.
+    _on_sample(
+        fake,
+        2,
+        lambda: _store_setting("billing.backend_core_hour_rates", {name: 7.2}),
+    )
+
+    await _execute(run)
+
+    prices = {row.quantity: row.unit_price for row in _rows(db)}
+    assert prices == {
+        Decimal(10): Decimal(1000),
+        Decimal(15): Decimal(1000),
+        Decimal(20): Decimal(2000),
+    }
+
+
+async def test_billing_enabled_mid_run_cancels_an_overdrawn_hard_wallet(
+    db: Session,
+) -> None:
+    settings_override(mode="server", billing={"default_monthly_credit": None})
+    drop_from_base("billing.enabled", "billing.backend_core_hour_rates")
+    run = _run(db)
+    _store_setting("billing.backend_core_hour_rates", {run.backend.name: 3.6})
+    runtime_settings.reload(db, at_boot=True)
+    update_wallet(db, run.user_id, {"hard_limit": True})
+    fake = install_fake_backend(
+        FakeComputeBackend([RUNNING] * 6 + [EXITED], usage_samples=[[_sample(10)]])
+    )
+    _on_sample(fake, 1, lambda: _store_setting("billing.enabled", value=True))
+
+    await _execute(run)
+
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert row.status is RunStatus.CANCELLED
+    assert row.status_reason == REASON_BUDGET
+
+
+async def test_an_exec_host_stored_mid_run_waits_for_the_next_process(
+    db: Session,
+) -> None:
+    settings_override(mode="server")
+    drop_from_base("runs.exec_host_url", "runs.exec_host_secret")
+    run = _run(db)
+    _store_setting("runs.exec_host_url", "http://first:8000")
+    _store_setting("runs.exec_host_secret", "s" * 16)
+    runtime_settings.reload(db, at_boot=True)
+    fake = install_fake_backend(
+        FakeComputeBackend(
+            [RUNNING, RUNNING, RUNNING, EXITED], usage_samples=[[_sample(10)]]
+        )
+    )
+    _on_sample(
+        fake, 1, lambda: _store_setting("runs.exec_host_url", "http://second:8000")
+    )
+
+    await _execute(run)
+
+    assert len(fake.usage_calls) > 1
+    assert settings.runs.exec_host_url == "http://first:8000"
 
 
 async def test_a_slurm_backend_meters_on_the_slurm_interval(db: Session) -> None:

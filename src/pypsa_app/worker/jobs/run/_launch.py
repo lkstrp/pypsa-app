@@ -5,8 +5,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
-
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import DomainError, NotFoundError, UnavailableError
 from pypsa_app.backend.jobs import queue
@@ -23,9 +21,11 @@ from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import exclude_app_dir, is_checkout
 from pypsa_app.backend.workdir.record import RECORD_SUFFIX
 from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec, _spec_from
+from pypsa_app.worker.jobs._stopping import _read_stop_request, _StopRequest
 from pypsa_app.worker.jobs.run._outcome import (
     PreparationError,
     _CancelledBeforeCreateError,
+    _CancelledMaybeLiveError,
     _SettledElsewhereError,
 )
 from pypsa_app.worker.timing import REAL, Timing
@@ -162,9 +162,10 @@ async def launch(
 
     A `BackendBusyError` keeps the run QUEUED and polling until it is admitted, settled
     or cancelled. An `UnavailableError` is retried `LAUNCH_ATTEMPTS` times before it
-    propagates. The stamp is that of the first attempt that may have created the VM:
-    a lost reply may hide a spawned VM, so an `UnavailableError` keeps it, while a
-    `BackendBusyError` created nothing and resets it. The billed span therefore
+    propagates. Settling or cancelling the run also ends that retry, and the ending
+    stops the job, since a lost reply may hide a spawned VM. The stamp is that of the
+    first attempt that may have created the VM, so an `UnavailableError` keeps it, while
+    a `BackendBusyError` created nothing and resets it. The billed span therefore
     includes, for up to `LAUNCH_ATTEMPTS` failed creates, the full elapsed time of
     each failed request, its `launch_retry_seconds` sleep and the `ensure_env`
     re-check that follows it. That time has no fixed bound: the exec host's read
@@ -181,10 +182,10 @@ async def launch(
             status, created = await backend.create(str(spec.run_id), _job_create(spec))
         except BackendBusyError as exc:
             launched_at = None
-            if (stop := _stop_requested(spec.run_id)) is not None:
-                raise stop from exc
+            _raise_if_stopped(spec.run_id, exc)
             await timing.sleep(timing.busy_poll_seconds)
-        except UnavailableError:
+        except UnavailableError as exc:
+            _raise_if_stopped(spec.run_id, exc, maybe_live=True)
             if retries >= LAUNCH_ATTEMPTS:
                 raise
             retries += 1
@@ -219,21 +220,28 @@ async def launch(
     return status
 
 
-def _stop_requested(run_id: uuid.UUID) -> RuntimeError | None:
+def _raise_if_stopped(
+    run_id: uuid.UUID, cause: Exception, *, maybe_live: bool = False
+) -> None:
+    """Raise what `_stop_requested` returns, chained from `cause`."""
+    if (stop := _stop_requested(run_id, maybe_live=maybe_live)) is not None:
+        raise stop from cause
+
+
+def _stop_requested(
+    run_id: uuid.UUID, *, maybe_live: bool = False
+) -> RuntimeError | None:
     """Return the error to raise when the run should stop.
 
     That is when the row is terminal or gone, or its job carries a cancel
-    request. None when neither or the read failed.
+    request. None when neither or the read failed. `maybe_live` says an earlier
+    `create` may have left a job behind, so a cancelled run still needs a stop.
     """
-    try:
-        with new_session() as db:
-            status = db.scalar(select(Run.status).where(Run.id == run_id))
-            job = queue.open_job(db, "run", run_id)
-    except Exception:
-        logger.warning("Could not read the state of run %s", run_id, exc_info=True)
-        return None
-    if status is None or status in TERMINAL_STATUSES:
-        return _SettledElsewhereError()
-    if job is not None and job.cancel_requested:
-        return _CancelledBeforeCreateError()
+    match _read_stop_request(run_id):
+        case _StopRequest.SETTLED:
+            return _SettledElsewhereError()
+        case _StopRequest.CANCELLED:
+            if maybe_live:
+                return _CancelledMaybeLiveError()
+            return _CancelledBeforeCreateError()
     return None

@@ -63,8 +63,14 @@ In server mode every provisioned project is a versioned snapshot in the bucket, 
 a cache of it. A snapshot lists each file by path, content hash, size, mtime and mode, plus a git
 bundle for the checkout's history. Content sits in `objects/<sha256>` (see
 [backends.md](backends.md#the-bucket-layout)), so equal files cost one copy across versions and
-projects. The walk excludes `.git/` (carried by the bundle), `.pixi/`, `.pypsa-app/state` and the
-engine directories `.snakemake/{conda,conda-archive,storage,locks,shadow,iocache,source_cache,auxiliary,singularity}`.
+projects. The bundle of a project filled from a template holds only what the project added on top
+of the template's pinned commit, and a project that added nothing names the template's bundle. A
+restore into a workdir without that commit therefore takes the template's bundle first, then the
+project's own. The walk excludes every `.git` at any depth (the bundle carries the top-level
+history), `.pixi/`, `.pypsa-app/state` and the engine directories
+`.snakemake/{conda,conda-archive,storage,locks,shadow,iocache,source_cache,auxiliary,singularity}`,
+all matched without regard to case. A folder that holds nothing but a nested `.git` is left out too,
+unless the snapshot already lists it.
 
 Versions are strict: the next one is always the current version plus 1, and a stale or taken
 version is refused with 409. A tree equal to the current snapshot publishes nothing, so a no-op
@@ -116,7 +122,8 @@ workdir. Re-running it reports `unchanged`.
 versions from the bucket's `index/pointers/` and `projects/<id>/snapshots/` objects after a
 database reset, and points each project at its newest version. Snapshot versions come back only for projects
 whose rows exist with their original IDs, so restore the project rows first; otherwise only cache
-pointers return. An index object without a row is adopted (the index is written before the
+pointers return. Restore
+[the template rows their git bundles build on](backends.md#the-bucket-layout) with them. An index object without a row is adopted (the index is written before the
 commit). Objects of unknown projects and unreadable ones are reported, and so is an index whose
 blobs are missing from the bucket (incomplete). Reindex refuses with an error while the collector
 holds the `STORE_GC` lock. A version retention dropped is not adopted, since retention deletes its index

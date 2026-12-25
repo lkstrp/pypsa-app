@@ -24,6 +24,7 @@ from pypsa_app.backend.errors import (
 from pypsa_app.backend.models import ComputeBackendRow
 from pypsa_app.backend.services.runs.compute import (
     BackendBusyError,
+    ExecHostMissingError,
     ProposalState,
     adapter,
 )
@@ -234,6 +235,18 @@ def test_from_settings_builds_in_process_without_an_exec_host_url() -> None:
     backend = ComputeAdapter.from_settings(local_runtime="unsafe-process")
 
     assert isinstance(backend._shell, ShellBackend)
+
+
+def test_from_settings_refuses_to_run_in_process_in_server_mode() -> None:
+    settings_override(
+        mode="server",
+        infra={"database_url": POSTGRES_URL, "redis_url": REDIS_URL},
+    )
+
+    with pytest.raises(ExecHostMissingError) as exc:
+        ComputeAdapter.from_settings(local_runtime="unsafe-process")
+
+    assert "PYPSA_APP_RUNS_EXEC_HOST_URL" in exc.value.detail
 
 
 def test_from_settings_picks_the_client_when_the_exec_host_url_is_set() -> None:

@@ -245,6 +245,7 @@ class HubStore:
                 run_id=None if got.run_id is None else str(got.run_id),
                 message_id=None if got.message_id is None else str(got.message_id),
                 cause=got.cause,
+                base_bundle_hash=got.base_bundle_hash,
             ),
             [FileRow(f.path, f.hash, f.size, f.mtime_ns, f.mode) for f in got.files],
             [
@@ -389,7 +390,10 @@ def _publish(
     tier = Path(tier_root(str(store_dir())))
     base = store.snapshot(_marker_version(workdir))
     keep_absent: Sequence[str] = held
+    git_base = None
     if not registered:
+        with new_session() as db:
+            git_base = snapshots.template_git_base(db, project_id)
         keep_absent = [
             f.path
             for f in (base.files if base is not None else [])
@@ -405,6 +409,7 @@ def _publish(
         keep_absent=keep_absent,
         held=held,
         refused=_marker_held(workdir),
+        git_base=git_base,
     )
 
 

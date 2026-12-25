@@ -53,7 +53,7 @@ from tests.support.fakes.redis import FakeRedis
 from tests.support.fakes.session_store import FakeSessionStore
 from tests.support.git import mark_checkout
 from tests.support.mail import smtp
-from tests.support.settings import merged, settings_override
+from tests.support.settings import EXEC_HOST_SETTINGS, merged, settings_override
 from tests.support.study import add_backend
 from tests.support.template import MODEL, pinned_world
 from tests.support.users import add_project, add_user, admin_user
@@ -229,6 +229,7 @@ def install_engine(
         assert postgres_url, "the postgres leg needs the worker's database URL"
         url = postgres_url
         rest = merged(
+            EXEC_HOST_SETTINGS,
             {"app": {"data_dir": str(tmp_path)}},
             {key: value for key, value in overrides.items() if key != "mode"},
             {"infra": {"database_url": url}},

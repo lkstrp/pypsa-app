@@ -43,6 +43,7 @@ from pypsa_app.backend.services.store.pending import claim_digests, clear_pendin
 from pypsa_app.backend.services.store.tier import BlobTier
 from pypsa_app.backend.services.store.verify_evidence import record_proposal_evidence
 from runner.plugin.pypsa_app_snapshot import (
+    GitBase,
     climbs_after_name,
     link_destination,
     path_problem,
@@ -951,6 +952,30 @@ def commit_proposal(
     )
 
 
+def template_git_base(db: Session, project_id: uuid.UUID) -> GitBase | None:
+    """Return the template commit and bundle the project's own bundle builds on.
+
+    None without a template, or while its published snapshot carries no git state.
+    """
+    row = db.execute(
+        select(
+            WorkflowTemplate.commit,
+            StoreSnapshot.bundle_hash,
+            StoreSnapshot.refs_digest,
+        )
+        .join(Project, Project.template_id == WorkflowTemplate.id)
+        .join(
+            StoreSnapshot,
+            (StoreSnapshot.project_id == WorkflowTemplate.project_id)
+            & (StoreSnapshot.version == WorkflowTemplate.version),
+        )
+        .where(Project.id == project_id)
+    ).one_or_none()
+    if row is None or row.bundle_hash is None or row.refs_digest is None:
+        return None
+    return GitBase(row.commit, row.bundle_hash, row.refs_digest)
+
+
 def read_snapshot(
     db: Session, project_id: uuid.UUID, version: int | None
 ) -> SnapshotResponse:
@@ -963,10 +988,14 @@ def read_snapshot(
     if snapshot is None:
         msg = "no such snapshot"
         raise NotFoundError(msg)
+    base = template_git_base(db, project_id) if snapshot.bundle_hash else None
     return SnapshotResponse(
         project_id=project_id,
         version=snapshot.version,
         bundle_hash=snapshot.bundle_hash,
+        base_bundle_hash=base.bundle_hash
+        if base and base.bundle_hash != snapshot.bundle_hash
+        else None,
         refs_digest=snapshot.refs_digest,
         origin_url=snapshot.origin_url,
         pinned_ref=snapshot.pinned_ref,

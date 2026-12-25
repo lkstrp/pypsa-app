@@ -47,6 +47,7 @@ from tests.worker.jobs.run.helpers import (
     _backend,
     _CancelsThenReports,
     _execute,
+    _one_failed_status_read,
     _project,
     _queued_run,
     _RouteCancelsAfterFirstTick,
@@ -266,16 +267,14 @@ async def test_row_settled_while_create_is_in_flight_cancels_the_created_job(
 
 
 def test_stop_requested_reads_failing_count_as_not_requested(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    db: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
-    def _boom() -> None:
-        msg = "db blip"
-        raise RuntimeError(msg)
-
-    monkeypatch.setattr(_launch, "new_session", _boom)
     run_id = uuid.uuid4()
 
-    assert _launch._stop_requested(run_id) is None
+    with _one_failed_status_read() as fail_next_read:
+        fail_next_read()
+        assert _launch._stop_requested(run_id) is None
+
     assert any(
         r.levelname == "WARNING" and r.exc_info and str(run_id) in r.getMessage()
         for r in caplog.records

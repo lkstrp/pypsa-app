@@ -13,6 +13,8 @@ import sys
 import uuid
 from typing import TYPE_CHECKING
 
+from pypsa_app.backend.database import new_session
+from pypsa_app.backend.services import runtime_settings
 from pypsa_app.worker.jobs import CHILD_KINDS, child_entry
 from pypsa_app.worker.jobs.run import WorkerStopping, deliver_stop
 from pypsa_app.worker.scope import job_scope
@@ -36,12 +38,23 @@ def _on_sigterm(signum: int, frame: FrameType | None) -> None:
     deliver_stop()
 
 
+def _load_stored_settings() -> None:
+    """Install the stored overrides, which a fresh process does not inherit.
+
+    A failed read raises, since the environment alone may lack the exec host or prices.
+    """
+    with new_session() as db:
+        runtime_settings.reload(db, at_boot=True)
+
+
 def _dispatch(kind: JobKind, ref_id: uuid.UUID) -> int:
     child = child_entry(kind)
     if kind in ("run", "settle", "proposal", "stop", "meter", "archive_log"):
         with job_scope(run_id=ref_id):
+            _load_stored_settings()
             return child(ref_id)
     with job_scope():
+        _load_stored_settings()
         return child(ref_id)
 
 

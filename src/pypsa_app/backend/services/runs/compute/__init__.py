@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import (
     BlobGoneError,
+    ErrorCode,
     NotFoundError,
     UnavailableError,
     UnprocessableError,
@@ -54,6 +55,7 @@ if TYPE_CHECKING:
 __all__ = [
     "BackendBusyError",
     "ComputeBackend",
+    "ExecHostMissingError",
     "Mirror",
     "ProfileError",
     "ProposalState",
@@ -82,6 +84,12 @@ class BackendBusyError(Exception):
     def __init__(self, detail: str) -> None:
         self.detail = detail
         super().__init__(detail)
+
+
+class ExecHostMissingError(UnavailableError):
+    """No exec host is configured and the mode refuses in-process execution."""
+
+    code = ErrorCode.EXEC_HOST_MISSING
 
 
 class Mirror(Protocol):
