@@ -22,6 +22,7 @@ import { AppShell } from "./AppShell"
 beforeEach(() => {
   useLayoutStore.setState({ activeProjectId: null })
   useShellStore.setState(useShellStore.getInitialState())
+  useDialogStore.setState({ open: null })
 })
 
 describe("AppShell chat toggle", () => {
@@ -132,7 +133,6 @@ describe("AppShell chat toggle", () => {
 
     it("reaches the project switcher and Project settings", async () => {
       useLayoutStore.setState({ activeProjectId: "p1" })
-      useDialogStore.setState({ open: null })
       renderShell()
 
       await userEvent.click(await screen.findByRole("button", { name: "Switch project" }))
@@ -187,6 +187,7 @@ describe("AppShell composer shortcuts", () => {
   })
 
   it("focuses the composer on / without touching a text field's own slash", async () => {
+    expect(useDialogStore.getState().open).toBeNull()
     useLayoutStore.setState({ activeProjectId: "p1" })
     renderComposer()
     await screen.findByLabelText("Message")
@@ -224,9 +225,6 @@ describe("AppShell composer shortcuts off the workspace", () => {
 })
 
 describe("AppShell shortcut list", () => {
-  beforeEach(() => useDialogStore.setState({ open: null }))
-  afterEach(() => useDialogStore.setState({ open: null }))
-
   it("toggles the shortcut dialog on the list shortcut", async () => {
     useLayoutStore.setState({ activeProjectId: null })
     const stub = stubFetch()
