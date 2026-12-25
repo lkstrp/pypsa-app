@@ -17,6 +17,7 @@ from ._client import (
     Upload,
     put_part,
 )
+from ._gitbundle import GitError, head_commit
 from ._githardening import GIT_ENV_NAMES, GIT_HARDENING, git_env, hardened_env
 from ._guest_stat import guest_symlink_target, raw_link_target, read_guest_stat
 from ._materialise import Materialised, fetch_blob, fetch_lazy, materialise
@@ -24,9 +25,11 @@ from ._publish import GitBase, Producer, PublishResult, publish, upload_blob
 from ._rules import (
     EXCLUDED,
     OLD_MTIME_NS,
+    beneath_link,
     climbs_after_name,
     is_copied,
     link_destination,
+    link_inside,
     matches_any,
     path_problem,
 )
@@ -43,6 +46,7 @@ __all__ = [
     "EntryRow",
     "FileRow",
     "GitBase",
+    "GitError",
     "Header",
     "HttpStore",
     "Materialised",
@@ -56,6 +60,7 @@ __all__ = [
     "Upload",
     "WalkResult",
     "Walked",
+    "beneath_link",
     "climbs_after_name",
     "fetch_blob",
     "fetch_lazy",
@@ -63,8 +68,10 @@ __all__ = [
     "guest_symlink_target",
     "hardened_env",
     "hash_file",
+    "head_commit",
     "is_copied",
     "link_destination",
+    "link_inside",
     "load_state",
     "matches_any",
     "materialise",

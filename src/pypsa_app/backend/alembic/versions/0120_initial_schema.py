@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0117
+Revision ID: 0120
 Revises:
-Create Date: 2026-12-24 13:58:58.780555
+Create Date: 2026-12-25 20:33:56.265976
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0117"
+revision: str = "0120"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -816,8 +816,7 @@ def upgrade() -> None:
         sa.Column("config_snapshot", sa.Text(), nullable=True),
         sa.Column("store_token_hash", sa.String(length=64), nullable=True),
         sa.Column("log_hash", sa.String(length=64), nullable=True),
-        sa.Column("git_sha", sa.String(length=40), nullable=True),
-        sa.Column("git_dirty", sa.Boolean(), nullable=True),
+        sa.Column("git_sha", sa.String(length=64), nullable=True),
         sa.Column("published", sa.Boolean(), nullable=True),
         sa.Column("publish_conflicts", sa.JSON(), nullable=True),
         sa.Column(
@@ -1155,6 +1154,8 @@ def upgrade() -> None:
         sa.Column("refs_digest", sa.String(length=64), nullable=True),
         sa.Column("origin_url", sa.Text(), nullable=True),
         sa.Column("pinned_ref", sa.Text(), nullable=True),
+        sa.Column("git_sha", sa.String(length=64), nullable=True),
+        sa.Column("tracked_links", sa.JSON(), nullable=False),
         sa.Column("base_version", sa.Integer(), nullable=False),
         sa.Column("run_id", sa.Uuid(), nullable=True),
         sa.Column("message_id", sa.Uuid(), nullable=True),
@@ -1249,6 +1250,7 @@ def upgrade() -> None:
         sa.Column("size", sa.BigInteger(), nullable=False),
         sa.Column("mtime_ns", sa.BigInteger(), nullable=True),
         sa.Column("mode", sa.Integer(), nullable=True),
+        sa.Column("tracked", sa.Boolean(), server_default=sa.false(), nullable=False),
         sa.Column("producer_run_id", sa.Uuid(), nullable=True),
         sa.Column("last_used_at", sa.TIMESTAMP(), nullable=True),
         sa.Column(

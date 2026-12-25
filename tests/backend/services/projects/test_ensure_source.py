@@ -92,6 +92,35 @@ def test_fill_places_the_pinned_tree_with_a_clean_git_state(world) -> None:
     assert workflow_state(project) == ("ready", None)
 
 
+@pytest.mark.parametrize(
+    ("name", "content", "tracked"),
+    [
+        pytest.param("Snakefile", "mine\n", True, id="edited-tracked-file"),
+        pytest.param("notes.txt", "keep\n", False, id="added-upload"),
+        pytest.param(
+            "Snakefile",
+            "rule all:\n    input: []\n",
+            True,
+            id="same-content-as-tracked-file",
+        ),
+    ],
+)
+def test_a_fill_over_own_files_keeps_the_templates_git_state(
+    world,
+    name: str,
+    content: str,
+    tracked: bool,  # noqa: FBT001
+) -> None:
+    db, project, commit = world
+    (project_dir(project) / name).write_text(content)
+
+    ensure_source(project.id)
+
+    snap = _snapshots(db, project)[-1]
+    assert (snap.cause.value, snap.git_sha) == ("template", commit)
+    assert current_files(db, project.id)[name].tracked is tracked
+
+
 def test_adoption_checks_no_file_blob_the_template_committed(
     world, monkeypatch: pytest.MonkeyPatch
 ) -> None:

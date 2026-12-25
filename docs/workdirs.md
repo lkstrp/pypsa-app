@@ -60,14 +60,17 @@ source are fixed once set.
 The terms used here (store, bucket, snapshot, version) are defined in the [glossary](glossary.md).
 
 In server mode every provisioned project is a versioned snapshot in the bucket, and the workdir is
-a cache of it. A snapshot lists each file by path, content hash, size, mtime and mode, plus a git
-bundle for the checkout's history. Content sits in `objects/<sha256>` (see
+a cache of it. A snapshot lists each file by path, content hash, size, mtime, mode and whether
+git tracks it. It also holds the checkout's commit, tracked symlinks (path and target)
+and a git bundle for its history. Content sits in `objects/<sha256>` (see
 [backends.md](backends.md#the-bucket-layout)), so equal files cost one copy across versions and
 projects. The bundle of a project filled from a template holds only what the project added on top
 of the template's pinned commit, and a project that added nothing names the template's bundle. A
 restore into a workdir without that commit therefore takes the template's bundle first, then the
-project's own. The walk excludes every `.git` at any depth (the bundle carries the top-level
-history), `.pixi/`, `.pypsa-app/state` and the engine directories
+project's own. Git state never travels to a run site or back: a site gets the files and tracked
+links without a `.git`, and a run's proposal keeps the git state the hub holds. The walk excludes
+every `.git` at any depth (the bundle carries the top-level history), `.pixi/`, `.pypsa-app/state`
+and the engine directories
 `.snakemake/{conda,conda-archive,storage,locks,shadow,iocache,source_cache,auxiliary,singularity}`,
 all matched without regard to case. A folder that holds nothing but a nested `.git` is left out too,
 unless the snapshot already lists it.
@@ -108,9 +111,11 @@ from the bucket when one is opened. A run whose proposal is not yet delivered ha
 `proposal` worker job retries the delivery with the same backoff.
 
 **Rebuilding.** Before a run or a turn, and at worker boot, a cold or stale workdir is rebuilt
-from its snapshot (`ensure_current`): git-tracked files, everything under `.snakemake/` and
-`.pypsa-app/` and `.snakemake_timestamp` files are copied, since Snakemake rewrites metadata in
-place and git must see regular files, and every other file is a link into the tier. Downloaded
+from its snapshot (`ensure_current`): `.git` is restored from the bundle, tracked symlinks are
+recreated, git-tracked files, everything under `.snakemake/` and `.pypsa-app/` and
+`.snakemake_timestamp` files are copied, since Snakemake rewrites metadata in place and git must
+see regular files, and every other file is a link into the tier. A registered directory gets
+neither `.git` nor links from the snapshot. Downloaded
 blobs are stamped 2000-01-01T00:00:00Z. A run on a rebuilt workdir finds its outputs and ends
 up to date with zero jobs computed (`RunResponse.work`).
 

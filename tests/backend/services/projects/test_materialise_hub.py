@@ -335,6 +335,22 @@ def test_a_registered_git_directory_keeps_its_refs_and_head(
     assert git("for-each-ref", cwd=root) == refs
 
 
+def test_a_registered_directory_gets_no_tracked_link_back(registered_env) -> None:
+    db, _user, project = registered_env
+    root = project_dir(project)
+    _init_repo(project)
+    (root / "current").symlink_to("results/later")
+    git("add", "current", cwd=root)
+    git("commit", "-qm", "link", cwd=root)
+    _publish(db, project)
+    (root / "current").unlink()
+    hub._write_marker(root, 0)
+
+    assert hub.ensure_current(project.id) is not None
+
+    assert not (root / "current").is_symlink()
+
+
 def test_a_bucket_eager_materialise_fills_retrieved_rows(
     world, monkeypatch: pytest.MonkeyPatch
 ) -> None:

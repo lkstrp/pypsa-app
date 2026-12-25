@@ -35,12 +35,10 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from runner._control import (
-    APP_DIR,
     CONSOLE_LOG,
     DELIVERED_FILE,
     EVENTS_LOG,
     EXIT_FILE,
-    GIT_FILE,
     HEARTBEAT_FILE,
     PID_FILE,
     PLUGIN_DIR,
@@ -53,7 +51,6 @@ from runner._control import (
     STORE_TOKEN_FILE,
     TMP_DIR,
 )
-from runner._git import hardened_prefix
 from runner.sitetier import (
     INDEX_SUBDIR,
     OUTPUT_CACHE_ENV,
@@ -148,28 +145,6 @@ def _site_args(
             ]
         ),
     }
-
-
-def _git_record(workdir: str) -> str:
-    """Shell lines writing git.json from the materialised checkout, if it has one.
-
-    The format is `backend._dump_git`'s, and the run's own `.pypsa-app` state does
-    not count as dirty. The create-time probe is skipped for a store
-    run because the mirror is still empty.
-    """
-    git = f'{hardened_prefix()} git -C "$GIT_WD"'
-    return (
-        f"GIT_WD={shlex.quote(workdir)}\n"
-        'if [ -e "$GIT_WD/.git" ] '
-        f'&& GIT_SHA="$({git} rev-parse HEAD 2>/dev/null)" && [ -n "$GIT_SHA" ]; then\n'
-        "    GIT_DIRTY=false\n"
-        f'    [ -n "$({git} status --porcelain --ignore-submodules=all '
-        f"-- . "
-        f"':(exclude){APP_DIR}' 2>/dev/null)\" ] && GIT_DIRTY=true\n"
-        '    printf \'{"sha": "%s", "dirty": %s}\' "$GIT_SHA" "$GIT_DIRTY" '
-        f'> "$CTL/{GIT_FILE}"\n'
-        "fi\n"
-    )
 
 
 def _proposal_body(flags: dict[str, str], ctl: str) -> str:
@@ -319,7 +294,7 @@ def build_wrapper_script(  # noqa: PLR0913 keyword-only knobs of one builder
             f"    printf '%s\\n' {shlex.quote(REASON_MATERIALISE_FAILED)} "
             f'> "$CTL/{REASON_FILE}"\n'
             f"{fail_and_exit('1')}"
-            "fi\n" + _git_record(workdir)
+            "fi\n"
         )
         if ssh:
             site_exit = (

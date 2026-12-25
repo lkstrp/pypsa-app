@@ -16,6 +16,7 @@ from pypsa_app.backend.models import (
     Run,
     RunStatus,
     StorePublishRequest,
+    StoreSnapshot,
 )
 from pypsa_app.backend.schemas.store import SnapshotFile, SnapshotPublish
 from pypsa_app.backend.services.projects import publish as hub
@@ -23,6 +24,7 @@ from pypsa_app.backend.services.projects.workdir import upload_workdir_file
 from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import current_files
 from pypsa_app.backend.workdir.paths import local_store, project_dir
+from tests.support.git import git
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.users import editor_access
@@ -155,6 +157,30 @@ def test_an_unchanged_tree_publishes_nothing(world) -> None:
 
     assert (first.version, first.written) == (1, True)
     assert (again.version, again.written) == (1, False)
+
+
+def test_a_publish_stores_the_checkouts_git_facts(world) -> None:
+    db, project, _ = world
+    wd = project_dir(project)
+    git("init", "-b", "main", cwd=wd)
+    put_file(project, "a.txt", b"committed")
+    git("add", "a.txt", cwd=wd)
+    git("commit", "-m", "init", cwd=wd)
+    put_file(project, "new.txt", b"new")
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+
+    hub.publish_project(project.id)
+
+    snap = db.scalar(
+        sa.select(StoreSnapshot).where(StoreSnapshot.project_id == project.id)
+    )
+    assert snap.git_sha == git("rev-parse", "HEAD", cwd=wd)
+    files = current_files(db, project.id)
+    assert {path: f.tracked for path, f in files.items()} == {
+        "a.txt": True,
+        "new.txt": False,
+    }
 
 
 def test_a_missing_workdir_consumes_its_requests(world) -> None:

@@ -87,7 +87,7 @@ def publish_template(model_id: str) -> WorkflowTemplate | None:
     if packed is None:
         logger.warning("No packed template tree for %s", model_id)
         return None
-    commit = head_sha_at(packed, trusted=True)
+    commit = head_sha_at(packed)
     if commit is None:
         msg = f"packed tree of {model_id!r} has a HEAD that cannot be read"
         raise ConflictError(msg)

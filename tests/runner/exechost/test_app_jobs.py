@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 from runner import _control as control
 from runner._errors import RunnerBusyError, TransportError, VmBusyError, VmStartError
-from runner._transport import CommandResult
 from runner.exechost._wire import ERROR_STATUS, ErrorBody, error_body, exception_for
 from tests.runner.exechost.helpers import (
     backend,
@@ -21,15 +20,9 @@ if TYPE_CHECKING:
     from runner._models import JobCreate
 
 
-def _git_ready(transport: FakeTransport) -> None:
-    transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-    transport.responses["status --porcelain"] = CommandResult(0, "", "")
-
-
 async def test_put_twice_is_201_then_200(tmp_path: Path) -> None:
     wd = workdir(tmp_path)
     transport = FakeTransport(live_on_spawn=True)
-    _git_ready(transport)
     async with exec_host_http(backend(transport), projects_root=tmp_path) as http:
         first = await http.put("/jobs/job-1", json={"workdir_path": wd})
         second = await http.put("/jobs/job-1", json={"workdir_path": wd})
@@ -43,7 +36,6 @@ async def test_put_twice_is_201_then_200(tmp_path: Path) -> None:
 async def test_status_tail_cancel_delete_round_trip(tmp_path: Path) -> None:
     wd = workdir(tmp_path)
     transport = FakeTransport(live_on_spawn=True)
-    _git_ready(transport)
     console = str(control.control_file(wd, "job-1", control.CONSOLE_LOG))
     async with exec_host_http(backend(transport), projects_root=tmp_path) as http:
         await http.put("/jobs/job-1", json={"workdir_path": wd})
@@ -91,7 +83,6 @@ async def test_unknown_job_is_404(tmp_path: Path) -> None:
 async def test_running_sibling_is_409(tmp_path: Path) -> None:
     wd = workdir(tmp_path)
     transport = FakeTransport(live_on_spawn=True)
-    _git_ready(transport)
     sibling = str(control.control_file(wd, "job-0", control.RUN_SCRIPT))
     transport.files[sibling] = b"#!/bin/bash\n"
     transport.files[sibling.rsplit("/", 1)[0] + f"/{control.PID_FILE}"] = b"1"

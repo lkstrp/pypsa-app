@@ -51,6 +51,5 @@ def test_project_fills_from_template_then_runs(
 
         body = api.get(f"/api/v1/runs/{run['id']}").json()
         assert body["git_sha"] == fixture_workflow_sha(), body
-        assert body["git_dirty"] is False, body
     finally:
         api.delete(f"/api/v1/projects/{project['id']}")

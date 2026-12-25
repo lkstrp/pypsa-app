@@ -252,10 +252,6 @@ async def test_a_refused_pull_leaves_the_run_unpublished_with_a_proposal_job(
             "project_id": str(project.id),
             "run_id": str(run.id),
             "base_version": 0,
-            "bundle_hash": None,
-            "refs_digest": "a" * 64,
-            "origin_url": None,
-            "pinned_ref": None,
             "files": [{"path": "a.txt", "hash": "c" * 64, "size": 1}],
             "blobs": [],
         }

@@ -11524,17 +11524,6 @@
        }
       ]
      },
-     "git_dirty": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Git Dirty"
-     },
      "git_sha": {
       "anyOf": [
        {
@@ -11812,17 +11801,6 @@
        }
       ],
       "title": "Exit Code"
-     },
-     "git_dirty": {
-      "anyOf": [
-       {
-        "type": "boolean"
-       },
-       {
-        "type": "null"
-       }
-      ],
-      "title": "Git Dirty"
      },
      "git_sha": {
       "anyOf": [
@@ -12580,6 +12558,11 @@
       "minimum": 0.0,
       "title": "Size",
       "type": "integer"
+     },
+     "tracked": {
+      "default": false,
+      "title": "Tracked",
+      "type": "boolean"
      }
     },
     "required": [
@@ -12644,6 +12627,18 @@
       },
       "title": "Files",
       "type": "array"
+     },
+     "git_sha": {
+      "anyOf": [
+       {
+        "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Git Sha"
      },
      "held": {
       "default": [],
@@ -12710,6 +12705,14 @@
        }
       ],
       "title": "Run Id"
+     },
+     "tracked_links": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "default": {},
+      "title": "Tracked Links",
+      "type": "object"
      },
      "version": {
       "anyOf": [
@@ -12823,6 +12826,17 @@
       "title": "Files",
       "type": "array"
      },
+     "git_sha": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Git Sha"
+     },
      "message_id": {
       "anyOf": [
        {
@@ -12885,6 +12899,13 @@
       ],
       "title": "Run Id"
      },
+     "tracked_links": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "title": "Tracked Links",
+      "type": "object"
+     },
      "version": {
       "title": "Version",
       "type": "integer"
@@ -12898,6 +12919,8 @@
      "refs_digest",
      "origin_url",
      "pinned_ref",
+     "git_sha",
+     "tracked_links",
      "base_version",
      "run_id",
      "message_id",

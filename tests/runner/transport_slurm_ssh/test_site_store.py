@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import shutil
-import subprocess
 import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,6 +16,7 @@ from runner._models import JobCreate, SiteStore
 from runner.plugin.pypsa_app_snapshot import HttpStore, Producer, publish
 from tests.runner.transport_slurm_ssh.helpers import JOB_ID, _rctl
 from tests.support.fakes.storestate import RefusableApi, launcher, load, save
+from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
 from tests.support.runner import wait_for_state
 
@@ -48,12 +48,8 @@ def api(state: Path, monkeypatch: pytest.MonkeyPatch) -> RefusableApi:
     return fake
 
 
-@pytest.fixture
-def seeded(api: RefusableApi, state: Path, tmp_path: Path) -> Path:
-    """The project's version 1 holds `a.txt`, the state file is where it lives."""
-    src = tmp_path / "src"
-    src.mkdir()
-    (src / "a.txt").write_bytes(b"alpha")
+def _seed(src: Path, api: RefusableApi, state: Path, tmp_path: Path) -> None:
+    """Publish `src` as the project's version 1."""
     publish(
         src,
         tmp_path / "srctier",
@@ -62,6 +58,15 @@ def seeded(api: RefusableApi, state: Path, tmp_path: Path) -> Path:
         producer=Producer("write"),
     )
     save(api, state)
+
+
+@pytest.fixture
+def seeded(api: RefusableApi, state: Path, tmp_path: Path) -> Path:
+    """The project's version 1 holds `a.txt`, the state file is where it lives."""
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.txt").write_bytes(b"alpha")
+    _seed(src, api, state, tmp_path)
     return state
 
 
@@ -199,41 +204,28 @@ async def test_stage_with_a_site_store_makes_the_directories_and_pushes_nothing(
     assert not (mirror / "Snakefile").exists()
 
 
-def _git_source(src: Path) -> str:
-    """A one-commit git checkout of `a.txt` at `src`, returning its HEAD sha."""
-    src.mkdir()
-    (src / "a.txt").write_bytes(b"alpha")
-    env = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
-    for args in (["init", "-q"], ["add", "a.txt"], [*env, "commit", "-q", "-m", "x"]):
-        subprocess.run(["git", "-C", str(src), *args], check=True)
-    return subprocess.run(
-        ["git", "-C", str(src), "rev-parse", "HEAD"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
-
-
-async def test_the_materialised_checkout_sha_reaches_the_status_response(
+async def test_a_run_records_the_handed_commit_without_a_checkout(
     shell: ShellBackend,
+    make_transport: Callable[..., SlurmSshTransport],
     workdir: Path,
     api: RefusableApi,
     state: Path,
     tmp_path: Path,
 ) -> None:
-    src = tmp_path / "gitsrc"
-    sha = _git_source(src)
-    publish(
-        src,
-        tmp_path / "srctier",
-        HttpStore(api.host, TOKEN, PROJECT),
-        base=None,
-        producer=Producer("write"),
-    )
-    save(api, state)
-
-    await _run(shell, workdir, api)
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.txt").write_bytes(b"alpha")
+    git("init", "-b", "main", cwd=src)
+    git("add", "a.txt", cwd=src)
+    git("commit", "-m", "init", cwd=src)
+    _seed(src, api, state, tmp_path)
+    assert api.snapshots[PROJECT][0]["bundle_hash"] is not None
+    spec = _spec(workdir, api).model_copy(update={"git_sha": "deadbeef"})
+    await shell.create(JOB_ID, spec)
+    await wait_for_state(shell, JOB_ID, str(workdir), "exited", timeout=60.0)
 
     status = await shell.status(JOB_ID, str(workdir))
-    assert status.git_sha == sha
-    assert status.git_dirty is False
+    assert status.git_sha == "deadbeef"
+    mirror, _ = await _mirror_ctl(make_transport, workdir)
+    assert (mirror / "a.txt").read_bytes() == b"alpha"
+    assert not (mirror / ".git").exists()

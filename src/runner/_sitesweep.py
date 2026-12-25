@@ -239,8 +239,6 @@ def _proposal_digests(control_dir: Path) -> set[str]:
     document = json.loads(text)
     digests = {f["hash"] for f in document.get("files", [])}
     digests |= {b["hash"] for b in document.get("blobs", [])}
-    if document.get("bundle_hash"):
-        digests.add(document["bundle_hash"])
     return {d for d in digests if isinstance(d, str)}
 
 

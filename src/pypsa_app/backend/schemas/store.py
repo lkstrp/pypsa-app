@@ -7,6 +7,7 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+GitSha = Annotated[str, StringConstraints(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")]
 # The PostgreSQL INTEGER maximum of StoreSnapshot.version.
 MAX_VERSION = 2**31 - 1
 
@@ -92,6 +93,8 @@ class SnapshotFile(BaseModel):
     size: int = Field(ge=0)
     mtime_ns: int | None = None
     mode: int | None = None
+    # Whether git tracks the path where the snapshot was published.
+    tracked: bool = False
 
 
 class SnapshotEntry(BaseModel):
@@ -124,6 +127,9 @@ class SnapshotPublish(BaseModel):
     refs_digest: Digest | None = None
     origin_url: str | None = None
     pinned_ref: str | None = None
+    git_sha: GitSha | None = None
+    # Tracked symlinks, path to target.
+    tracked_links: dict[str, str] = {}
     run_id: uuid.UUID | None = None
     message_id: uuid.UUID | None = None
     cause: SnapshotCauseName
@@ -160,6 +166,8 @@ class SnapshotResponse(BaseModel):
     refs_digest: str | None
     origin_url: str | None
     pinned_ref: str | None
+    git_sha: str | None
+    tracked_links: dict[str, str]
     base_version: int
     run_id: uuid.UUID | None
     message_id: uuid.UUID | None

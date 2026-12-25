@@ -23,25 +23,30 @@ from pypsa_app.backend.models import (
     RunJobStatus,
     RunStatus,
 )
+from pypsa_app.backend.schemas.store import SnapshotPublish
 from pypsa_app.backend.services.runs import console
+from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.console import _files
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import (
     REASON_BACKEND_UNREACHABLE,
+    REASON_GIT_UNREADABLE,
     REASON_JOB_UNKNOWN,
     REASON_NONZERO_EXIT,
     REASON_PREPARATION_FAILED,
     REASON_PROCESS_DIED,
     REASON_SUBMIT_FAILED,
 )
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.services.store.snapshots import publish_snapshot
+from pypsa_app.backend.services.store.tier import durable_tier
+from pypsa_app.backend.workdir.paths import exclude_app_dir, project_dir
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs.run import _launch, _monitor
 from runner import _control as control
 from runner._backend import ShellBackend
 from runner._config import RunnerConfig
 from runner._events import SCHEMA_VERSION, JobError, parse_events
-from runner._models import JobStatusResponse, TailResponse
+from runner._models import JobCreate, JobStatusResponse, TailResponse
 from tests.support.events import (
     TS,
     job_finished,
@@ -56,7 +61,7 @@ from tests.support.fakes.compute import (
     install_fake_backend,
 )
 from tests.support.fakes.transport import FakeTransport
-from tests.support.git import mark_checkout
+from tests.support.git import git, mark_checkout
 from tests.support.settings import settings_override
 from tests.support.timing import fast_timing
 
@@ -94,15 +99,12 @@ async def test_walks_queued_running_completed_with_console_and_job_rows(
     fake = FakeComputeBackend(
         statuses=[
             JobStatusResponse(job_id="x", state="queued"),
-            JobStatusResponse(
-                job_id="x", state="running", git_sha="abc123", git_dirty=False
-            ),
+            JobStatusResponse(job_id="x", state="running", git_sha="abc123"),
             JobStatusResponse(
                 job_id="x",
                 state="exited",
                 exit_code=0,
                 git_sha="abc123",
-                git_dirty=False,
             ),
         ],
         console=["line one\n", "line two\n"],
@@ -123,7 +125,6 @@ async def test_walks_queued_running_completed_with_console_and_job_rows(
     assert row.completed_at is not None
     assert row.exit_code == 0
     assert row.git_sha == "abc123"
-    assert row.git_dirty is False
     assert row.telemetry_missing is False
 
     log_text = console.tail(run.id, 1 << 20)
@@ -579,6 +580,152 @@ async def test_create_failing_transiently_twice_then_succeeding_is_retried(
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.COMPLETED
+
+
+def _commit_checkout(project: Project) -> str:
+    """Make the project's workdir a real checkout with one commit."""
+    wd = project_dir(project)
+    wd.mkdir(parents=True, exist_ok=True)
+    git("init", "-b", "main", cwd=wd)
+    exclude_app_dir(wd)
+    (wd / "Snakefile").write_text("rule all:\n")
+    git("add", ".", cwd=wd)
+    git("commit", "-m", "init", cwd=wd)
+    return git("rev-parse", "HEAD", cwd=wd)
+
+
+def _handed(fake: FakeComputeBackend) -> list[str | None]:
+    return [spec.git_sha for _job_id, spec in fake.created]
+
+
+async def test_store_mode_hands_over_the_current_snapshots_commit(
+    db: Session,
+) -> None:
+    project = _project(db)
+    hub_sha = _commit_checkout(project)
+    for version, sha in enumerate(("a" * 40, "b" * 64), start=1):
+        body = SnapshotPublish(version=version, cause="write", git_sha=sha, files=[])
+        publish_snapshot(db, durable_tier(), project.id, body)
+        db.commit()
+    run = _queued_run(db, project, _backend(db))
+    fake = FakeComputeBackend(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0, git_sha="b" * 64)],
+        shares_storage=False,
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert hub_sha != "b" * 64
+    assert _handed(fake) == ["b" * 64]
+    db.expire_all()
+    assert db.get(Run, run.id).git_sha == "b" * 64
+
+
+async def test_shared_mode_hands_over_the_checkouts_commit(db: Session) -> None:
+    project = _project(db)
+    sha = _commit_checkout(project)
+    run = _queued_run(db, project, _backend(db))
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert _handed(fake) == [sha]
+
+
+@pytest.mark.parametrize("busy", [False, True], ids=["unavailable", "busy"])
+async def test_only_a_busy_host_makes_a_retried_launch_read_the_commit_again(
+    db: Session, *, busy: bool
+) -> None:
+    project = _project(db)
+    sha = _commit_checkout(project)
+
+    class _CheckoutMovesOn(FakeComputeBackend):
+        async def create(
+            self, job_id: str, spec: JobCreate
+        ) -> tuple[JobStatusResponse, bool]:
+            try:
+                return await super().create(job_id, spec)
+            finally:
+                wd = project_dir(project)
+                git("commit", "--allow-empty", "-m", "later", cwd=wd)
+
+    run = _queued_run(db, project, _backend(db))
+    fake = _CheckoutMovesOn(
+        [
+            BackendBusyError("no free slot")
+            if busy
+            else UnavailableError("backend restarting"),
+            JobStatusResponse(job_id="x", state="exited", exit_code=0),
+        ]
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    second = git("rev-parse", "HEAD~1", cwd=project_dir(project)) if busy else sha
+    assert (second != sha) is busy
+    assert _handed(fake) == [sha, second]
+
+
+async def test_the_commit_is_read_after_the_environment_install(db: Session) -> None:
+    project = _project(db)
+    sha = _commit_checkout(project)
+
+    class _CommitDuringInstall(FakeComputeBackend):
+        async def ensure_env(self, workdir: str) -> None:
+            git("commit", "--allow-empty", "-m", "later", cwd=Path(workdir))
+
+    run = _queued_run(db, project, _backend(db))
+    fake = _CommitDuringInstall(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
+    )
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    launched = git("rev-parse", "HEAD", cwd=project_dir(project))
+    assert launched != sha
+    assert _handed(fake) == [launched]
+
+
+async def test_a_repository_without_commits_launches_without_one(db: Session) -> None:
+    project = _project(db)
+    wd = project_dir(project)
+    wd.mkdir(parents=True)
+    git("init", "-b", "main", cwd=wd)
+    run = _queued_run(db, project, _backend(db))
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    await _execute(run)
+
+    assert _handed(fake) == [None]
+    db.expire_all()
+    assert db.get(Run, run.id).status is RunStatus.COMPLETED
+
+
+@pytest.mark.parametrize("lost", ["HEAD", "objects"])
+async def test_an_unreadable_repository_fails_the_run_and_names_the_git_state(
+    db: Session, lost: str
+) -> None:
+    project = _project(db)
+    _commit_checkout(project)
+    path = project_dir(project) / ".git" / lost
+    path.rename(path.with_name("lost"))
+    run = _queued_run(db, project, _backend(db))
+    fake = _one_shot_fake()
+    install_fake_backend(fake)
+
+    with pytest.raises(run_job.PreparationError):
+        await _execute(run)
+
+    assert fake.created == []
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert row.status is RunStatus.FAILED
+    assert row.status_reason == REASON_GIT_UNREADABLE
 
 
 async def test_launch_db_write_failing_after_create_still_cancels_the_live_job(

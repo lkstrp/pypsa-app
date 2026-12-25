@@ -69,7 +69,6 @@ class RunSummary(BaseModel):
     workflow: str
     configfile: str | None = None
     git_sha: str | None = None
-    git_dirty: bool | None = None
     total_job_count: int | None = None
     jobs_finished: int | None = None
     exit_code: int | None = None

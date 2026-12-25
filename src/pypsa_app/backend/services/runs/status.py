@@ -41,6 +41,9 @@ REASON_NO_WORKER = "No worker picked up the run within the allowed queue time"
 REASON_TIMED_OUT = "The run exceeded the maximum allowed duration and was stopped"
 REASON_WORKER_LOST = "The worker executing the run stopped responding"
 REASON_PREPARATION_FAILED = "The workflow directory could not be prepared"
+REASON_GIT_UNREADABLE = (
+    "The project's git state could not be read, its .git folder is damaged"
+)
 REASON_WORKDIR_UNAVAILABLE = (
     "The project files could not be restored from the store, try again later"
 )
@@ -139,13 +142,11 @@ def transition(  # noqa: PLR0913 every terminal writer shares this one guarded w
 def apply_backend_status(db: Session, run: Run, status: JobStatusResponse) -> None:
     """Apply a backend ``JobStatusResponse`` onto a Run row, never writing a terminal.
 
-    Copies the git fields and moves QUEUED to RUNNING on a ``running`` or ``exited``
+    Copies the commit and moves QUEUED to RUNNING on a ``running`` or ``exited``
     report. The caller commits.
     """
     if status.git_sha is not None:
         run.git_sha = status.git_sha
-    if status.git_dirty is not None:
-        run.git_dirty = status.git_dirty
 
     if status.state in ("running", "exited") and run.status is RunStatus.QUEUED:
         transition(db, run.id, RunStatus.RUNNING)
@@ -157,6 +158,7 @@ __all__ = [
     "REASON_ADOPTION_FAILED",
     "REASON_BACKEND_UNREACHABLE",
     "REASON_BUDGET",
+    "REASON_GIT_UNREADABLE",
     "REASON_JOB_UNKNOWN",
     "REASON_NONZERO_EXIT",
     "REASON_NO_WORKER",

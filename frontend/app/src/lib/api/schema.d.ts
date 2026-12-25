@@ -6788,8 +6788,6 @@ export interface components {
             /** Exit Code */
             exit_code?: number | null;
             failed_job?: components["schemas"]["RunJobFailure"] | null;
-            /** Git Dirty */
-            git_dirty?: boolean | null;
             /** Git Sha */
             git_sha?: string | null;
             /**
@@ -6882,8 +6880,6 @@ export interface components {
             effective_role: components["schemas"]["ProjectRole"];
             /** Exit Code */
             exit_code?: number | null;
-            /** Git Dirty */
-            git_dirty?: boolean | null;
             /** Git Sha */
             git_sha?: string | null;
             /**
@@ -7199,6 +7195,11 @@ export interface components {
             path: string;
             /** Size */
             size: number;
+            /**
+             * Tracked
+             * @default false
+             */
+            tracked: boolean;
         };
         /**
          * SnapshotPublish
@@ -7224,6 +7225,8 @@ export interface components {
             entries: components["schemas"]["SnapshotEntry"][];
             /** Files */
             files: components["schemas"]["SnapshotFile"][];
+            /** Git Sha */
+            git_sha?: string | null;
             /**
              * Held
              * @default []
@@ -7239,6 +7242,13 @@ export interface components {
             refs_digest?: string | null;
             /** Run Id */
             run_id?: string | null;
+            /**
+             * Tracked Links
+             * @default {}
+             */
+            tracked_links: {
+                [key: string]: string;
+            };
             /** Version */
             version?: number | null;
         };
@@ -7284,6 +7294,8 @@ export interface components {
             entries: components["schemas"]["SnapshotEntry"][];
             /** Files */
             files: components["schemas"]["SnapshotFile"][];
+            /** Git Sha */
+            git_sha: string | null;
             /** Message Id */
             message_id: string | null;
             /** Origin Url */
@@ -7299,6 +7311,10 @@ export interface components {
             refs_digest: string | null;
             /** Run Id */
             run_id: string | null;
+            /** Tracked Links */
+            tracked_links: {
+                [key: string]: string;
+            };
             /** Version */
             version: number;
         };

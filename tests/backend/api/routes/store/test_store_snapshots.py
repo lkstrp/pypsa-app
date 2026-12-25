@@ -4,6 +4,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 
 import boto3
@@ -30,9 +31,11 @@ from pypsa_app.backend.schemas.store import (
     SnapshotFile,
     SnapshotPublish,
 )
+from pypsa_app.backend.services.projects.publish import HubStore
 from pypsa_app.backend.services.runs.tokens import mint_run_token
 from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import commit_proposal
+from runner.plugin.pypsa_app_snapshot import FileRow, Header
 from tests.backend.api.routes.store.helpers import NAME
 from tests.support.hubstore import pending
 from tests.support.users import add_member, add_user, authenticate_as
@@ -1760,3 +1763,278 @@ def test_a_publish_at_the_wrong_version_is_409(
     assert res.json()["code"] == "snapshot_conflict"
     assert "the version holds a different snapshot" in res.json()["detail"]
     env.assert_unwritten()
+
+
+SHA1 = "1" * 40
+SHA256 = "2" * 64
+
+
+@pytest.mark.parametrize("sha", [SHA1, SHA256])
+def test_the_git_fields_round_trip_through_get_and_the_bucket_index(
+    client: TestClient,
+    bkt: Bucket,
+    project: Project,
+    editor: dict[str, str],
+    sha: str,
+) -> None:
+    files = [dict(_entry("a", b"a"), tracked=True), _entry("b", b"b")]
+    links = {"data/latest": "../a"}
+    body = _body(1, files, git_sha=sha, tracked_links=links)
+
+    assert client.post(_url(project), json=body, headers=editor).status_code == 200
+
+    current = client.get(_url(project, "/current"), headers=editor).json()
+    doc = json.loads(bkt.get_bytes(f"projects/{project.id}/snapshots/0000000001.json"))
+    for got in (current, doc):
+        assert got["git_sha"] == sha
+        assert got["tracked_links"] == links
+        assert [(f["path"], f["tracked"]) for f in got["files"]] == [
+            ("a", True),
+            ("b", False),
+        ]
+
+
+def test_a_proposal_differing_only_in_the_commit_writes_a_version(
+    client: TestClient,
+    db: Session,
+    project: Project,
+    editor: dict[str, str],
+) -> None:
+    files = [_entry("a", b"a")]
+    body = _body(1, files, git_sha=SHA1)
+    client.post(_url(project), json=body, headers=editor)
+    proposal = {**body, "base_version": 1, "git_sha": SHA256}
+    del proposal["version"]
+
+    res = client.post(_url(project), json=proposal, headers=editor)
+
+    assert res.json()["written"] is True
+    current = client.get(_url(project, "/current"), headers=editor).json()
+    assert current["git_sha"] == SHA256
+
+
+def test_marking_a_file_tracked_alone_writes_nothing(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    a = _entry("a", b"a")
+    client.post(_url(project), json=_body(1, [a]), headers=editor)
+
+    res = client.post(
+        _url(project), json=_body(2, [dict(a, tracked=True)]), headers=editor
+    )
+
+    assert res.json() == {
+        "version": 1,
+        "written": False,
+        "merged": False,
+        "conflicts": [],
+    }
+
+
+def test_a_proposal_correcting_only_a_tracked_flag_writes_a_version(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    a = _entry("a", b"a")
+    client.post(_url(project), json=_body(1, [a]), headers=editor)
+
+    res = client.post(
+        _url(project), json=_proposal(1, None, [dict(a, tracked=True)]), headers=editor
+    )
+
+    assert res.json()["written"] is True
+    assert _current(client, project, editor)["files"][0]["tracked"] is True
+
+
+@pytest.mark.parametrize(
+    "git",
+    [
+        {"tracked_links": {"l": "/etc/hosts"}},
+        {"tracked_links": {"l": "../x"}},
+        {"tracked_links": {"d/l": "../../x"}},
+        {"tracked_links": {"l": ""}},
+        {"tracked_links": {"l": "a/../x"}},
+        {"tracked_links": {"../l": "a"}},
+        {"tracked_links": {".git/l": "a"}},
+        {"tracked_links": {"l": ".git"}},
+        {"tracked_links": {"d/l": "../.git/hooks"}},
+        {"tracked_links": {"l": "d", "l/m": "a"}},
+        {"git_sha": "1" * 39},
+        {"git_sha": "1" * 41},
+        {"git_sha": "A" * 40},
+    ],
+)
+@pytest.mark.parametrize("target", [{"version": 1}, {"base_version": 0}])
+def test_unsafe_git_fields_are_refused(
+    client: TestClient,
+    project: Project,
+    editor: dict[str, str],
+    git: dict[str, object],
+    target: dict[str, int],
+) -> None:
+    body = {**_body(1, [_entry("a", b"a")]), **git}
+    del body["version"]
+
+    res = client.post(_url(project), json={**body, **target}, headers=editor)
+
+    assert res.status_code == 422
+    assert client.get(_url(project, "/current"), headers=editor).status_code == 404
+
+
+def test_the_hub_store_keeps_the_git_fields(
+    bkt: Bucket, db: Session, project: Project
+) -> None:
+    digest, size = _put_blob(b"a")
+    store = HubStore(lambda: nullcontext(db), bkt, project.id)
+    header = Header(
+        version=None,
+        base_version=0,
+        git_sha=SHA1,
+        tracked_links={"l": "a"},
+    )
+
+    store.publish(header, [FileRow("a", digest, size, 5, 0o644, tracked=True)], [])
+    snap = store.snapshot(None)
+
+    assert snap is not None
+    got = snap.header
+    assert (got.git_sha, got.tracked_links) == (SHA1, {"l": "a"})
+    assert [(f.path, f.tracked) for f in snap.files] == [("a", True)]
+
+
+_HUB_GIT = {
+    "refs_digest": "a" * 64,
+    "origin_url": "https://example.invalid/x",
+    "pinned_ref": "main",
+    "git_sha": SHA1,
+    "tracked_links": {"latest": "a"},
+}
+
+
+def _current(
+    client: TestClient, project: Project, auth: dict[str, str]
+) -> dict[str, object]:
+    return client.get(_url(project, "/current"), headers=auth).json()
+
+
+def _git_of(doc: dict[str, object]) -> dict[str, object]:
+    return {k: doc[k] for k in ("bundle_hash", *_HUB_GIT)}
+
+
+@pytest.mark.parametrize("base", [1, 2], ids=["stale-base", "current-base"])
+def test_a_run_proposal_merges_files_and_keeps_the_hubs_git_state(
+    client: TestClient,
+    db: Session,
+    project: Project,
+    editor: dict[str, str],
+    base: int,
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a = _entry("a", b"a")
+    bundle, _ = _put_blob(b"bundle")
+    hub = {**_HUB_GIT, "bundle_hash": bundle}
+    client.post(_url(project), json=_body(1, [a], **hub), headers=editor)
+    client.post(
+        _url(project),
+        json=_body(2, [a, _entry("h", b"h")], **hub),
+        headers=editor,
+    )
+    new = _entry("n", b"n")
+    files = [a, new] if base == 1 else [a, _entry("h", b"h"), new]
+
+    res = client.post(
+        _url(project),
+        json=_proposal(
+            base,
+            run_id,
+            files,
+            bundle_hash="f" * 64,
+            refs_digest="b" * 64,
+            origin_url="https://run.invalid/y",
+            pinned_ref="run",
+            git_sha=SHA256,
+            tracked_links={"evil": "/etc/hosts"},
+        ),
+        headers=auth,
+    )
+
+    assert res.json()["written"] is True
+    current = _current(client, project, editor)
+    assert _git_of(current) == hub
+    assert {f["path"] for f in current["files"]} == {"a", "h", "n"}
+
+
+def test_a_first_run_proposal_records_no_git_state(
+    client: TestClient, db: Session, project: Project
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    files = [dict(_entry("a", b"a"), tracked=True)]
+
+    client.post(
+        _url(project),
+        json=_proposal(0, run_id, files, git_sha=SHA1),
+        headers=auth,
+    )
+
+    current = _current(client, project, auth)
+    assert _git_of(current) == {
+        "bundle_hash": None,
+        "refs_digest": None,
+        "origin_url": None,
+        "pinned_ref": None,
+        "git_sha": None,
+        "tracked_links": {},
+    }
+    assert [f["tracked"] for f in current["files"]] == [False]
+
+
+@pytest.mark.parametrize("base", [1, 2], ids=["stale-base", "current-base"])
+def test_a_run_proposal_keeps_edited_files_tracked_and_new_ones_untracked(
+    client: TestClient,
+    db: Session,
+    project: Project,
+    editor: dict[str, str],
+    base: int,
+) -> None:
+    auth, run_id = _run_auth(db, project)
+    a = dict(_entry("a", b"a"), tracked=True)
+    client.post(_url(project), json=_body(1, [a]), headers=editor)
+    client.post(_url(project), json=_body(2, [a, _entry("h", b"h")]), headers=editor)
+    edited = _entry("a", b"run-a")
+    new = dict(_entry("n", b"n"), tracked=True)
+
+    client.post(
+        _url(project), json=_proposal(base, run_id, [edited, new]), headers=auth
+    )
+
+    tracked = {
+        f["path"]: f["tracked"] for f in _current(client, project, editor)["files"]
+    }
+    assert (tracked["a"], tracked["n"]) == (True, False)
+
+
+def test_a_stale_session_proposal_with_new_refs_moves_the_git_state(
+    client: TestClient, project: Project, editor: dict[str, str]
+) -> None:
+    a = dict(_entry("a", b"a"), tracked=True)
+    kept = dict(_entry("k", b"k"), tracked=True)
+    client.post(_url(project), json=_body(1, [a, kept], **_HUB_GIT), headers=editor)
+    client.post(
+        _url(project),
+        json=_body(2, [a, kept, _entry("h", b"h")], **_HUB_GIT),
+        headers=editor,
+    )
+    moved = {**_HUB_GIT, "refs_digest": "b" * 64, "git_sha": SHA256}
+    n = dict(_entry("n", b"n"), tracked=True)
+    proposal = _proposal(1, None, [dict(a, tracked=False), n], **moved)
+
+    res = client.post(_url(project), json={**proposal, "held": ["k"]}, headers=editor)
+
+    assert res.json()["written"] is True
+    current = _current(client, project, editor)
+    assert _git_of(current) == {**moved, "bundle_hash": None}
+    assert {f["path"]: f["tracked"] for f in current["files"]} == {
+        "a": False,
+        "h": False,
+        "k": True,
+        "n": True,
+    }

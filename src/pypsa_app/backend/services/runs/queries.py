@@ -111,7 +111,6 @@ def _run_summary_fields(run: Run, role: ProjectRole) -> dict[str, Any]:
         "workflow": run.workflow,
         "configfile": run.configfile,
         "git_sha": run.git_sha,
-        "git_dirty": run.git_dirty,
         "total_job_count": run.total_job_count,
         "jobs_finished": run.jobs_finished,
         "exit_code": run.exit_code,

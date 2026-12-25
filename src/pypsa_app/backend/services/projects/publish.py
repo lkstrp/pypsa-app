@@ -186,6 +186,8 @@ class HubStore:
             refs_digest=header.refs_digest,
             origin_url=header.origin_url,
             pinned_ref=header.pinned_ref,
+            git_sha=header.git_sha,
+            tracked_links=header.tracked_links,
             run_id=None if header.run_id is None else uuid.UUID(header.run_id),
             message_id=None
             if header.message_id is None
@@ -198,6 +200,7 @@ class HubStore:
                     size=f.size,
                     mtime_ns=f.mtime_ns,
                     mode=f.mode,
+                    tracked=f.tracked,
                 )
                 for f in files
             ],
@@ -242,12 +245,17 @@ class HubStore:
                 refs_digest=got.refs_digest,
                 origin_url=got.origin_url,
                 pinned_ref=got.pinned_ref,
+                git_sha=got.git_sha,
+                tracked_links=got.tracked_links,
                 run_id=None if got.run_id is None else str(got.run_id),
                 message_id=None if got.message_id is None else str(got.message_id),
                 cause=got.cause,
                 base_bundle_hash=got.base_bundle_hash,
             ),
-            [FileRow(f.path, f.hash, f.size, f.mtime_ns, f.mode) for f in got.files],
+            [
+                FileRow(f.path, f.hash, f.size, f.mtime_ns, f.mode, f.tracked)
+                for f in got.files
+            ],
             [
                 EntryRow(e.path, e.kind, e.target, e.mtime_ns, e.mode)
                 for e in got.entries
@@ -676,11 +684,9 @@ def _materialise_locked(  # noqa: PLR0913 the options are keyword-only
     copy_if: Callable[[FileRow], bool] | None
     optional: Callable[[FileRow], bool] | None
     if plan.copies_only:
-        # A registered folder holds copies only, and never a link or a file for a
-        # retrieved row whose blob the cluster has not delivered.
-        # Its git state is the user's: the bundle is never restored over it.
+        # A registered folder holds copies only and its git state is the user's.
         snap = Snapshot(
-            replace(snap.header, bundle_hash=None),
+            replace(snap.header, bundle_hash=None, tracked_links={}),
             [
                 row
                 for row in snap.files

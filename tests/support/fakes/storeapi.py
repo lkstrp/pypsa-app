@@ -293,7 +293,11 @@ class FakeStoreApi(urllib.request.BaseHandler):
             merged = body["base_version"] != len(history)
             if body.get("held") and history:
                 body = _hold(body, history[-1], body["held"])
-            if history and _snapshot_key(history[-1]) == _snapshot_key(body):
+            if (
+                history
+                and _snapshot_key(history[-1]) == _snapshot_key(body)
+                and _tracked(history[-1]) == _tracked(body)
+            ):
                 last = history[-1]["version"]
                 return self._reply(
                     req,
@@ -348,7 +352,11 @@ def _hold(body: dict, current: dict, held: list[str]) -> dict:
     return {**body, "files": rows("files"), "entries": rows("entries")}
 
 
-def _snapshot_key(snapshot: dict[str, Any]) -> tuple[Any, frozenset, frozenset]:
+def _tracked(snapshot: dict[str, Any]) -> set[str]:
+    return {f["path"] for f in snapshot["files"] if f.get("tracked")}
+
+
+def _snapshot_key(snapshot: dict[str, Any]) -> tuple[tuple, frozenset, frozenset]:
     entries = frozenset(
         (e["path"], e["kind"], e.get("target"), e.get("mtime_ns"), e.get("mode"))
         for e in snapshot.get("entries", [])
@@ -357,4 +365,5 @@ def _snapshot_key(snapshot: dict[str, Any]) -> tuple[Any, frozenset, frozenset]:
         (f["path"], f["hash"], f["size"], f.get("mtime_ns"), f.get("mode"))
         for f in snapshot["files"]
     )
-    return snapshot.get("refs_digest"), files, entries
+    git = tuple(snapshot.get(k) for k in ("refs_digest", "git_sha"))
+    return git, files, entries

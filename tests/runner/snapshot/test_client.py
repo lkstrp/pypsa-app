@@ -9,7 +9,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from runner.plugin.pypsa_app_snapshot import Producer, StoreError, publish
+from runner.plugin.pypsa_app_snapshot import (
+    FileRow,
+    Header,
+    Producer,
+    StoreError,
+    publish,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -181,5 +187,67 @@ def test_unsafe_entries_are_refused(
 ) -> None:
     _publish_one(workdir, tier, store)
     api.snapshots[store.project_id][-1]["entries"] = [entry]
+    with pytest.raises(StoreError):
+        store.snapshot(None)
+
+
+def test_the_git_fields_survive_publish_and_read(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    _publish_one(workdir, tier, store)  # uploads the blob of b"x"
+    digest = hashlib.sha256(b"x").hexdigest()
+    header = Header(
+        version=2,
+        base_version=1,
+        git_sha="1" * 40,
+        tracked_links={"d/l": "../a.txt"},
+    )
+    files = [FileRow("a.txt", digest, 1, 5, 0o644, tracked=True)]
+
+    store.publish(header, files, [])
+    snap = store.snapshot(None)
+
+    assert snap is not None
+    got = snap.header
+    assert got.git_sha == "1" * 40
+    assert got.tracked_links == {"d/l": "../a.txt"}
+    assert [f.tracked for f in snap.files] == [True]
+
+
+@pytest.mark.parametrize(
+    "git",
+    [
+        {"tracked_links": {"l": "/etc/hosts"}},
+        {"tracked_links": {"l": "../x"}},
+        {"tracked_links": {"../l": "a"}},
+        {"tracked_links": {"l": ".git"}},
+        {"tracked_links": {"l": "d", "l/m": "a"}},
+        {"tracked_links": {"l": 1}},
+        {"tracked_links": ["l"]},
+        {"git_sha": "1" * 39},
+        {"git_sha": "A" * 40},
+    ],
+)
+def test_unsafe_git_fields_are_refused(
+    workdir: Path,
+    tier: Path,
+    store: HttpStore,
+    api: FakeStoreApi,
+    git: dict[str, object],
+) -> None:
+    _publish_one(workdir, tier, store)
+    api.snapshots[store.project_id][-1].update(git)
+    with pytest.raises(StoreError):
+        store.snapshot(None)
+
+
+@pytest.mark.parametrize("field", ["tracked", "git_sha", "tracked_links"])
+def test_a_snapshot_without_a_git_field_is_refused(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi, field: str
+) -> None:
+    _publish_one(workdir, tier, store)
+    snapshot = api.snapshots[store.project_id][-1]
+    del (snapshot["files"][0] if field == "tracked" else snapshot)[field]
+
     with pytest.raises(StoreError):
         store.snapshot(None)

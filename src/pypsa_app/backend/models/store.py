@@ -73,6 +73,10 @@ class StoreSnapshot(Base):
     refs_digest: Mapped[str | None] = mapped_column(String(64))
     origin_url: Mapped[str | None] = mapped_column(Text)
     pinned_ref: Mapped[str | None] = mapped_column(Text)
+    git_sha: Mapped[str | None] = mapped_column(String(64))
+    tracked_links: Mapped[dict[str, str]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
     # The version the proposing site started from.
     base_version: Mapped[int] = mapped_column(Integer, nullable=False)
     run_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -182,6 +186,9 @@ class StorePointer(Base):
     # File metadata of snapshot rows.
     mtime_ns: Mapped[int | None] = mapped_column(BigInteger)
     mode: Mapped[int | None] = mapped_column(Integer)
+    tracked: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
     # The run that wrote the pointer, kept when the run is deleted.
     producer_run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("runs.id", ondelete="SET NULL")

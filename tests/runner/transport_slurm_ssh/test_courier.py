@@ -100,7 +100,8 @@ async def test_ssh_stage_writes_the_rows_and_pushes_the_missing_hub_objects(
 
     ctl = await _ctl(rig, workdir)
     assert (ctl / control.SNAPSHOT_ROWS_FILE).read_bytes() == rig.rows
-    assert _tier_files(rig.site) == {a, b, bundle}
+    # A site has no `.git`, so the bundle stays on the hub.
+    assert _tier_files(rig.site) == {a, b}
     assert not (rig.site / "objects" / dangling[:2] / dangling).exists()
 
 
@@ -141,17 +142,12 @@ async def _proposal(rig: Rig, workdir: Path, blobs: dict[str, bytes]) -> dict[st
     ctl = await _ctl(rig, workdir)
     ctl.mkdir(parents=True, exist_ok=True)
     held = {path: _put(rig.site, data) for path, data in blobs.items()}
-    bundle = _put(rig.site, b"new bundle")
     document = {
         "project_id": "p",
-        "bundle_hash": bundle,
         "files": [
             _row(path, digest, len(blobs[path])) for path, digest in held.items()
         ],
-        "blobs": [
-            *({"hash": h, "size": len(blobs[p])} for p, h in held.items()),
-            {"hash": bundle, "size": 10},
-        ],
+        "blobs": [{"hash": h, "size": len(blobs[p])} for p, h in held.items()],
     }
     (ctl / control.PROPOSAL_FILE).write_text(json.dumps(document))
     return document
@@ -171,7 +167,7 @@ async def test_deliver_proposal_pulls_non_retrieved_blobs_and_reports_the_rest(
     assert isinstance(pulled, PulledProposal)
     assert pulled.document == document
     assert pulled.site_held == {big: 3}
-    assert _tier_files(rig.hub) == {out, document["bundle_hash"]}
+    assert _tier_files(rig.hub) == {out}
 
 
 async def test_a_retrieved_row_already_in_the_base_is_still_site_held(
@@ -351,7 +347,6 @@ async def test_pulled_proposal_refuses_same_size_wrong_bytes(
     ctl.mkdir(parents=True, exist_ok=True)
     document = {
         "project_id": "p",
-        "bundle_hash": None,
         "files": [_row("results/a", good, 4)],
         "blobs": [{"hash": good, "size": 4}],
     }
@@ -374,7 +369,6 @@ async def test_a_required_output_already_in_the_base_reaches_the_hub(
     # blobs; results/a is not retrieved and still needs it on the hub.
     document = {
         "project_id": "p",
-        "bundle_hash": None,
         "files": [
             _row("resources/a", digest, len(data)),
             _row("results/a", digest, len(data)),

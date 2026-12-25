@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass, field
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, NoReturn, Protocol
 
-from ._rules import link_destination
+from ._rules import beneath_link, link_destination, link_inside
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -32,6 +32,7 @@ USER_AGENT = "pypsa-app-snapshot"
 
 
 _HASH = re.compile(r"[0-9a-f]{64}")
+_GIT_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 def _check_path(path: object) -> str:
@@ -61,7 +62,32 @@ def _row(f: dict[str, Any]) -> FileRow:
         int(f["size"]),
         f.get("mtime_ns"),
         None if mode is None else int(mode) & 0o777,
+        bool(f["tracked"]),
     )
+
+
+def _git_sha(sha: object) -> str | None:
+    if sha is not None and not (isinstance(sha, str) and _GIT_SHA.fullmatch(sha)):
+        msg = f"bad commit id in snapshot: {sha!r}"
+        raise ValueError(msg)
+    return sha
+
+
+def _tracked_links(links: object) -> dict[str, str]:
+    """Parse the tracked symlinks, refusing any that could write outside its path."""
+    if not isinstance(links, dict):
+        msg = "tracked_links is not an object"
+        raise TypeError(msg)
+    for path, target in links.items():
+        _check_path(path)
+        if (
+            not isinstance(target, str)
+            or not link_inside(path, target)
+            or beneath_link(path, links)
+        ):
+            msg = f"unsafe tracked link in snapshot for {path!r}: {target!r}"
+            raise ValueError(msg)
+    return links
 
 
 def _entry_row(e: dict[str, Any]) -> EntryRow:
@@ -106,6 +132,7 @@ class FileRow:
     size: int
     mtime_ns: int | None
     mode: int | None
+    tracked: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,6 +154,8 @@ class Header:
     refs_digest: str | None = None
     origin_url: str | None = None
     pinned_ref: str | None = None
+    git_sha: str | None = None
+    tracked_links: dict[str, str] = field(default_factory=dict)
     run_id: str | None = None
     message_id: str | None = None
     cause: str = "write"
@@ -203,6 +232,8 @@ def parse_snapshot(resp: dict[str, Any]) -> Snapshot:
             refs_digest=resp.get("refs_digest"),
             origin_url=resp.get("origin_url"),
             pinned_ref=resp.get("pinned_ref"),
+            git_sha=_git_sha(resp["git_sha"]),
+            tracked_links=_tracked_links(resp["tracked_links"]),
             run_id=resp.get("run_id"),
             message_id=resp.get("message_id"),
             cause=resp["cause"],

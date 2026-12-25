@@ -890,6 +890,11 @@ class TestSiteStepScript:
     def test_the_ssh_courier_matches_its_golden(self):
         assert self._ssh() == (GOLDEN / "wrapper_site_store_ssh.sh").read_text()
 
+    def test_the_site_step_runs_no_git(self):
+        # A materialised mirror has no checkout, so `create` writes the commit.
+        for script in (self._ssh(), self._site()):
+            assert not re.search(r"\bgit\b", script)
+
     def test_the_tmpdir_outlives_every_pixi_call(self):
         # pixi activation writes a temp file under $TMPDIR, so the propose
         # after snakemake fails once the run's TMPDIR is gone.

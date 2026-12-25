@@ -20,7 +20,7 @@ class JobNotFoundError(LookupError):
 
 
 class LaunchError(RuntimeError):
-    """A run failed to launch, or its workdir is not a git checkout."""
+    """A run failed to launch."""
 
 
 class LocalRunsDisabledError(RuntimeError):

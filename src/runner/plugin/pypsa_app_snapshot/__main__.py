@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 
 from ._client import HttpStore, RowsFileStore, SnapshotStore, StoreError
-from ._gitbundle import GitError
 from ._site import deliver, materialise_site, propose
 
 
@@ -93,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         print(f"{args.command}: {exc}", file=sys.stderr)  # noqa: T201
         return 1
-    except (StoreError, GitError, OSError, ValueError) as exc:
+    except (StoreError, OSError, ValueError) as exc:
         print(f"{args.command}: {exc}", file=sys.stderr)  # noqa: T201
         return 1
 

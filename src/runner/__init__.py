@@ -35,7 +35,6 @@ from runner._errors import (
     VmImageError,
     WorkdirBusyError,
 )
-from runner._git import GIT_ENV_NAMES, hardened_env
 from runner._models import (
     HealthResponse,
     JobCreate,
@@ -48,6 +47,7 @@ from runner._models import (
     vm_headroom_mib,
 )
 from runner._protocols import JobSurface
+from runner.plugin.pypsa_app_snapshot import GIT_ENV_NAMES, hardened_env
 
 if TYPE_CHECKING:
     from runner._events import (

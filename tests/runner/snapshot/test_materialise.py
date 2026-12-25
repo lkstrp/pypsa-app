@@ -27,7 +27,11 @@ from runner.plugin.pypsa_app_snapshot import (
     walk,
 )
 from runner.plugin.pypsa_app_snapshot import _gitbundle as gitbundle
-from runner.plugin.pypsa_app_snapshot._materialise import _adopt, _place_entries
+from runner.plugin.pypsa_app_snapshot._materialise import (
+    _adopt,
+    _place_entries,
+    _place_links,
+)
 from runner.plugin.pypsa_app_snapshot._publish import Producer
 from runner.plugin.pypsa_app_snapshot._uses import touch_use, use_record
 from runner.plugin.pypsa_app_snapshot._walk import (
@@ -149,6 +153,7 @@ def test_materialise_rebuilds_links_copies_and_git(
     # The index matches HEAD, so only untracked files show up.
     assert "tracked" not in git(work, "diff", "--cached", "--stat")
     assert git(work, "diff", "--cached", "--name-only") == ""
+    assert git(work, "status", "--porcelain", "--untracked-files=no") == ""
 
     # The bundle is fetched ahead of the counted file blobs.
     assert result.fetched == seen[-1][1] + 1 == seen[-1][0] + 1
@@ -184,9 +189,8 @@ def test_an_existing_bundle_gets_its_use_recorded(
     touch_use(tier, digest, old)
     os.utime(use_record(tier, digest), (old, old))
 
-    def restore(workdir: Path, *_a: object) -> set[str]:
+    def restore(workdir: Path, *_a: object) -> None:
         support_git("init", "-q", str(workdir), cwd=workdir.parent)
-        return set()
 
     monkeypatch.setattr(gitbundle, "restore", restore)
 
@@ -777,6 +781,14 @@ def test_a_tracked_symlink_leaving_the_workdir_is_not_recreated(
 
     assert not (mirror / "config/up.yaml").is_symlink()
     assert not (mirror / "config/abs.yaml").is_symlink()
+
+
+def test_no_tracked_link_is_placed_inside_git(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+
+    _place_links(tmp_path, {"a": ".git", "a/planted": "../evil"}, set())
+
+    assert list((tmp_path / ".git").iterdir()) == []
 
 
 def _publish_entries(tmp_path: Path, store: HttpStore) -> Path:

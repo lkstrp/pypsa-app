@@ -13,6 +13,7 @@ import pytest
 from runner.plugin.pypsa_app_snapshot import GitBase, materialise
 from runner.plugin.pypsa_app_snapshot import _gitbundle as gitbundle
 from runner.plugin.pypsa_app_snapshot._publish import Producer, publish
+from tests.support.git import git
 from tests.support.gitstate import (
     PIN_BYTES,
     anchor_tree,
@@ -20,6 +21,7 @@ from tests.support.gitstate import (
     git_state,
     pinned_clone,
 )
+from tests.support.nested_repo import plant_filter
 from tests.support.snapshot_tree import link_tree
 
 if TYPE_CHECKING:
@@ -133,23 +135,14 @@ def test_publish_excludes_the_given_patterns(
     assert [f.path for f in snap.files] == ["a.txt"]
 
 
-def git(workdir: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
-        cwd=workdir,
-        check=True,
-        capture_output=True,
-    )
-
-
 def test_git_history_is_bundled_and_the_bundle_reused(
     workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
 ) -> None:
-    git(workdir, "init", "-q", "-b", "main")
+    git("init", "-q", "-b", "main", cwd=workdir)
     put(workdir, "a.txt", b"alpha")
-    git(workdir, "add", "a.txt")
-    git(workdir, "commit", "-qm", "init")
-    git(workdir, "update-ref", "refs/pypsa-app/anchor", "HEAD")
+    git("add", "a.txt", cwd=workdir)
+    git("commit", "-qm", "init", cwd=workdir)
+    git("update-ref", "refs/pypsa-app/anchor", "HEAD", cwd=workdir)
 
     publish(workdir, tier, store, base=None, producer=PRODUCER)
     base = store.snapshot(None)
@@ -246,6 +239,221 @@ def test_the_stores_conflicts_reach_the_result(
     assert result.conflicts == ("a.txt",)
 
 
+def committed(workdir: Path, *names: str) -> None:
+    git("init", "-q", "-b", "main", cwd=workdir)
+    for name in names:
+        put(workdir, name, name.encode())
+    git("add", *names, cwd=workdir)
+    git("commit", "-qm", "init", cwd=workdir)
+
+
+def test_rows_say_whether_head_tracks_them_and_the_header_names_the_commit(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    committed(workdir, "a.txt")
+    put(workdir, "staged.txt", b"staged")
+    git("add", "staged.txt", cwd=workdir)
+    put(workdir, "new.txt", b"new")
+
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    current = store.snapshot(None)
+    assert current is not None
+    assert {f.path: f.tracked for f in current.files} == {
+        "a.txt": True,
+        "new.txt": False,
+        "staged.txt": False,
+    }
+    assert current.header.git_sha == git("rev-parse", "HEAD", cwd=workdir)
+
+
+def test_a_publish_that_corrects_only_a_tracked_flag_writes_a_version(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    committed(workdir, "a.txt")
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+    api.snapshots[store.project_id][-1]["files"][0]["tracked"] = False
+
+    again = publish(workdir, tier, store, base=store.snapshot(None), producer=PRODUCER)
+
+    assert again.written is True
+    current = store.snapshot(None)
+    assert current is not None
+    assert [f.tracked for f in current.files] == [True]
+
+
+def test_an_unchanged_checkout_publishes_nothing(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    committed(workdir, "a.txt")
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+    base = store.snapshot(None)
+    api.requests.clear()
+
+    again = publish(workdir, tier, store, base=base, producer=PRODUCER)
+
+    assert again.written is False
+    assert api.requests == []
+
+
+def test_a_carried_row_is_flagged_by_the_current_head(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    committed(workdir, "a.txt")
+    put(workdir, "cutouts/c.nc", b"cutout")
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+    git("add", "cutouts/c.nc", cwd=workdir)
+    git("commit", "-qm", "track the cutout", cwd=workdir)
+    (workdir / "cutouts/c.nc").unlink()
+
+    publish(
+        workdir,
+        tier,
+        store,
+        base=store.snapshot(None),
+        producer=PRODUCER,
+        keep_absent=["cutouts"],
+    )
+
+    current = store.snapshot(None)
+    assert current is not None
+    assert {f.path: f.tracked for f in current.files} == {
+        "a.txt": True,
+        "cutouts/c.nc": True,
+    }
+
+
+def test_every_in_project_link_of_head_is_listed_even_when_dangling(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    git("init", "-q", "-b", "main", cwd=workdir)
+    (workdir / "data").mkdir()
+    (workdir / "data/later").symlink_to("../results/later.nc")
+    (workdir / "outside").symlink_to("../elsewhere")
+    git("add", "data/later", "outside", cwd=workdir)
+    git("commit", "-qm", "links", cwd=workdir)
+
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    current = store.snapshot(None)
+    assert current is not None
+    assert current.header.tracked_links == {"data/later": "../results/later.nc"}
+
+
+def test_a_folder_without_git_publishes_empty_git_fields(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    put(workdir, "a.txt", b"alpha")
+
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    current = store.snapshot(None)
+    assert current is not None
+    header = current.header
+    assert (header.git_sha, header.tracked_links) == (None, {})
+    assert [f.tracked for f in current.files] == [False]
+
+
+def test_a_repository_without_a_commit_publishes_empty_git_fields(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    git("init", "-q", "-b", "main", cwd=workdir)
+    put(workdir, "a.txt", b"alpha")
+
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    current = store.snapshot(None)
+    assert current is not None
+    assert (current.header.git_sha, current.header.refs_digest) == (None, None)
+
+
+def test_an_unreadable_repository_publishes_nothing(
+    workdir: Path, tier: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    committed(workdir, "a.txt")
+    (workdir / ".git" / "HEAD").unlink()
+
+    with pytest.raises(gitbundle.GitError):
+        publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert api.requests == []
+
+
+def test_a_filter_the_repository_configures_never_runs(
+    workdir: Path, tier: Path, store: HttpStore, tmp_path: Path
+) -> None:
+    committed(workdir, "f")
+    ran = tmp_path / "ran"
+    plant_filter(workdir, ran, ".")
+
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    assert not ran.exists()
+    # Control, the filter is live for a git call that reads the working tree.
+    git("status", cwd=workdir)
+    assert ran.exists()
+
+
+def test_a_tracked_name_the_snapshot_cannot_carry_does_not_fail_the_publish(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    git("init", "-q", "-b", "main", cwd=workdir)
+    (workdir / "back\\slash").symlink_to("a.txt")
+    git("add", "--all", cwd=workdir)
+    git("commit", "-qm", "odd link", cwd=workdir)
+
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    current = store.snapshot(None)
+    assert current is not None
+    assert current.header.tracked_links == {}
+
+
+def test_a_link_beneath_a_tracked_link_does_not_fail_the_publish(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    git("init", "-q", "-b", "main", cwd=workdir)
+
+    def plumb(*args: str, stdin: str = "") -> str:
+        return subprocess.check_output(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=workdir,
+            input=stdin,
+            text=True,
+        ).strip()
+
+    # A tree only plumbing can write: `l` is both a link and a folder.
+    blob = plumb("hash-object", "-w", "--stdin", stdin="a.txt")
+    below = plumb("mktree", stdin=f"120000 blob {blob}\tm\n")
+    rows = f"120000 blob {blob}\tl\n040000 tree {below}\tl\n"
+    sha = plumb("commit-tree", "-m", "crafted", plumb("mktree", stdin=rows))
+    plumb("update-ref", "HEAD", sha)
+
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    current = store.snapshot(None)
+    assert current is not None
+    assert current.header.tracked_links == {"l": "a.txt"}
+
+
+def test_a_tracked_link_on_an_excluded_path_does_not_fail_the_publish(
+    workdir: Path, tier: Path, store: HttpStore
+) -> None:
+    git("init", "-q", "-b", "main", cwd=workdir)
+    (workdir / ".snakemake").symlink_to("cache")
+    (workdir / ".pixi").mkdir()
+    (workdir / ".pixi/link").symlink_to("../a.txt")
+    (workdir / "into").symlink_to(".git")
+    git("add", "--force", ".snakemake", ".pixi/link", "into", cwd=workdir)
+    git("commit", "-qm", "excluded links", cwd=workdir)
+
+    publish(workdir, tier, store, base=None, producer=PRODUCER)
+
+    current = store.snapshot(None)
+    assert current is not None
+    assert current.header.tracked_links == {}
+
+
 @pytest.fixture
 def templated(tmp_path: Path, api: FakeStoreApi) -> tuple[Path, GitBase]:
     """A checkout at its template's pin, and the template's bundle in the store."""
@@ -299,7 +507,7 @@ def test_added_history_uploads_a_small_bundle_that_restores_on_the_base(
     api: FakeStoreApi,
 ) -> None:
     repo, base = templated
-    git(repo, "switch", "-q", "-c", "work")
+    git("switch", "-q", "-c", "work", cwd=repo)
     commit_file(repo, "a.txt", "a\n")
     anchor_tree(repo, "turn-1", "edited\n")
 
@@ -328,7 +536,7 @@ def test_an_unshallowed_repo_keeps_its_older_history(
     templated: tuple[Path, GitBase], tmp_path: Path, tier: Path, store: HttpStore
 ) -> None:
     repo, base = templated
-    git(repo, "fetch", "-q", "--unshallow")
+    git("fetch", "-q", "--unshallow", cwd=repo)
     commit_file(repo, "a.txt", "a\n")
 
     publish(repo, tier, store, base=None, producer=PRODUCER, git_base=base)

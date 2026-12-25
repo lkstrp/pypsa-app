@@ -222,9 +222,6 @@ def _require_shape(document: Any) -> None:
             _refuse("a blob lacks a string `hash`")
         if "size" not in blob:
             _refuse("a blob lacks its `size`")
-    bundle = document.get("bundle_hash")
-    if bundle and not isinstance(bundle, str):
-        _refuse("`bundle_hash` is not a string")
 
 
 def pull_plan(document: Any, roots: Sequence[str]) -> PullPlan:
@@ -241,8 +238,6 @@ def pull_plan(document: Any, roots: Sequence[str]) -> PullPlan:
         for row in document["files"]
         if not matches_any(row["path"], stripped)
     }
-    if document.get("bundle_hash"):
-        pull.add(document["bundle_hash"])
     blobs = {b["hash"]: b["size"] for b in document["blobs"]}
     files = {row["hash"] for row in document["files"]}
     _require_digests(pull | blobs.keys() | files, _PROPOSAL)
@@ -691,10 +686,7 @@ class SlurmSshTransport(Transport):
             f"{shlex.quote(f'{rctl}/{control.SNAPSHOT_ROWS_FILE}')}",
             stdin=rows,
         )
-        snapshot = json.loads(rows)
-        digests = {row["hash"] for row in snapshot["files"]}
-        if snapshot.get("bundle_hash"):
-            digests.add(snapshot["bundle_hash"])
+        digests = {row["hash"] for row in json.loads(rows)["files"]}
         _require_digests(digests, "the snapshot rows")
         await self._rsync_objects(hub_tier, digests, push=True)
 

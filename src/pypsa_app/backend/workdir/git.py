@@ -22,6 +22,7 @@ from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.process.command import run_git
 from pypsa_app.backend.workdir.paths import has_workflow, project_dir
 from pypsa_app.backend.workdir.tree import top_level_symlinks
+from runner.plugin.pypsa_app_snapshot import GitError, head_commit
 
 if TYPE_CHECKING:
     import uuid
@@ -357,18 +358,30 @@ def anchored(project: Project, name: str) -> str | None:
     return result.stdout.strip() or None
 
 
-def head_sha_at(path: Path, *, trusted: bool = False) -> str | None:
+def head_sha_at(path: Path) -> str | None:
     """HEAD commit SHA of a repo at a path, or None when it is not readable.
 
     Path-based because registration inspects a directory before any Project row
-    exists to resolve it from. `trusted` reads a repo another uid owns, such as
-    an operator-mounted tree, which git otherwise refuses as dubious ownership.
+    exists to resolve it from. Naming the git dir never finds a parent repository,
+    and also reads a repo another uid owns, such as an operator-mounted tree.
     """
-    trust = ["-c", f"safe.directory={path}"] if trusted else []
-    result = run_git([*trust, "rev-parse", "HEAD"], cwd=path, check=False)
+    result = run_git(["--git-dir=.git", "rev-parse", "HEAD"], cwd=path, check=False)
     if result.returncode != 0:
         return None
     return result.stdout.strip() or None
+
+
+def checkout_commit(path: Path) -> str | None:
+    """HEAD commit SHA of the checkout at a path, None without a repository or commit.
+
+    A parent repository never counts. Raises `UnprocessableError` for a `.git` that
+    is there but cannot be read.
+    """
+    try:
+        return head_commit(path)
+    except GitError as exc:
+        msg = "The project's git state could not be read"
+        raise UnprocessableError(msg) from exc
 
 
 def origin_url(path: Path) -> str | None:

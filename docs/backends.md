@@ -173,8 +173,9 @@ ready there, before the job starts:
    mid-install, and an ssh failure during the pixi bootstrap are transient and retried; a
    symlinked lock file, a missing `pixi.lock`, a failed bootstrap command and a failed or
    timed-out install fail the run.
-7. **Control files.** The git state, the logger plugin, the optional configfile and the wrapper
-   script are written into the run's `.pypsa-app/` control directory on the cluster.
+7. **Control files.** The logger plugin, the optional configfile, the wrapper script and the
+   commit the app hands over are written into the run's `.pypsa-app/` control directory on the
+   cluster.
 8. **Detach.** The wrapper starts under `setsid`, in the run's directory.
 
 The install is a job because a warm `pixi install` spawns enough threads to hit the login
@@ -212,6 +213,7 @@ instead of syncing the workdir:
 1. **Materialise.** Before Snakemake the wrapper materialises the project's current version onto
    the cluster's site tier. A file already on the cluster with the right hash is adopted, so a
    first run on a cluster that already holds earlier downloads keeps its retrieved data and cutouts.
+   The cluster gets the files and tracked symlinks, never a `.git` or the git bundle.
 2. **Propose.** After Snakemake the wrapper walks the run's tree and writes the proposal and its
    new blobs into the control directory and the site tier. Delivery then uploads the blobs by
    presigned URL and posts the proposal to the hub, which merges it into the project's current
@@ -242,8 +244,8 @@ version 1 from a full walk for a project that has none. The stage writes that ve
 `snapshot.json` in the run's control directory and pushes the objects the cluster's tier
 (`<remote_root>/.cache`) lacks with one `rsync --ignore-existing --files-from`, listing every
 hash the hub's tier holds. Objects are immutable, so a second run of an unchanged project pushes
-nothing. Before Snakemake the cluster materialises the tree from `snapshot.json`, adopting files
-already there by hash.
+nothing. The git bundle is not pushed. Before Snakemake the cluster materialises the tree from
+`snapshot.json`, without a `.git`, adopting files already there by hash.
 
 **After the run.** The wrapper writes `proposal.json` and stops. The hub reads it over SSH and
 pulls every object it names, apart from retrieved inputs, into its tier with one
@@ -397,11 +399,13 @@ Snapshot index, `projects/<project_id>/snapshots/<version:010d>.json`:
 ```json
 {"project_id": "<uuid>", "version": <int>, "bundle_hash": "<sha256>" | null,
  "refs_digest": "<sha256>" | null, "origin_url": "<str>" | null,
- "pinned_ref": "<str>" | null, "run_id": "<uuid>" | null,
+ "pinned_ref": "<str>" | null, "git_sha": "<hex>" | null,
+ "tracked_links": {"<relpath>": "<target>"},
+ "run_id": "<uuid>" | null,
  "message_id": "<uuid>" | null, "cause": "run|turn|upload|write|backfill",
  "created_at": "<iso8601>",
  "files": [{"path": "<relpath>", "hash": "<sha256>", "size": <int>,
-            "mtime_ns": <int> | null, "mode": <int> | null}]}
+            "mtime_ns": <int> | null, "mode": <int> | null, "tracked": <bool>}]}
 ```
 
 `bundle_hash` names the git bundle blob that carries the workdir's `.git` history, with

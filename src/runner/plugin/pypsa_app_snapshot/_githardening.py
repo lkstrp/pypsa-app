@@ -55,7 +55,10 @@ def hardened_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
 
 
 def git_env() -> dict[str, str]:
-    """Return the allowlisted part of `os.environ` plus the hardening."""
-    return hardened_env(
-        {name: os.environ[name] for name in GIT_ENV_NAMES if name in os.environ}
-    )
+    """Return the allowlisted part of `os.environ` plus the hardening.
+
+    A missing object stays missing. Fetching it from a remote the workdir's config
+    names could run that config's `core.sshCommand`.
+    """
+    kept = {name: os.environ[name] for name in GIT_ENV_NAMES if name in os.environ}
+    return hardened_env({**kept, "GIT_NO_LAZY_FETCH": "1"})

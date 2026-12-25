@@ -163,7 +163,6 @@ def test_local_run_completes_end_to_end_through_the_api(
     assert row.status is RunStatus.COMPLETED
     assert row.exit_code == 0
     assert row.git_sha == _head_sha(origin_repo)
-    assert row.git_dirty is False
 
     log_text = console.tail(run_id, 1 << 20)
     assert "snakemake starting" in log_text

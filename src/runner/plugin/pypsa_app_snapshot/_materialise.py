@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import posixpath
 import shutil
 import stat
 import tempfile
@@ -489,15 +488,14 @@ def ensure_bundle(store: SnapshotStore, tier: Path, digest: str) -> int:
 
 def _restore_git(
     header: Header, workdir: Path, tier: Path, store: SnapshotStore
-) -> tuple[set[str], dict[str, str], int]:
-    """Restore the git state from the header's bundle.
+) -> int:
+    """Restore `.git` from the header's bundle and return how many blobs it fetched.
 
-    It fetches the bundle when the tier lacks it, and the base bundle too when the
-    workdir lacks the commit a thin one builds on. Returns the tracked paths, the
-    tracked symlinks that stay inside the workdir, and the blobs fetched.
+    The base bundle is taken first when the workdir lacks the commit a thin one
+    builds on.
     """
     if not header.bundle_hash:
-        return set(), {}, 0
+        return 0
     bundle = tier_object(tier, header.bundle_hash)
     fetched = ensure_bundle(store, tier, header.bundle_hash)
     base = header.base_bundle_hash
@@ -506,21 +504,8 @@ def _restore_git(
         gitbundle.restore(
             workdir, tier_object(tier, base), header.origin_url, header.pinned_ref
         )
-    tracked = gitbundle.restore(workdir, bundle, header.origin_url, header.pinned_ref)
-    links = {
-        path: target
-        for path, target in gitbundle.tracked_links(workdir).items()
-        if _link_inside(path, target)
-    }
-    return tracked, links, fetched
-
-
-def _link_inside(path: str, target: str) -> bool:
-    """Whether the link at `path` names a relative target inside the workdir."""
-    if not target or posixpath.isabs(target):
-        return False
-    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
-    return resolved != ".." and not resolved.startswith("../")
+    gitbundle.restore(workdir, bundle, header.origin_url, header.pinned_ref)
+    return fetched
 
 
 def _place_links(workdir: Path, links: dict[str, str], rows: set[str]) -> None:
@@ -539,7 +524,10 @@ def _place_links(workdir: Path, links: dict[str, str], rows: set[str]) -> None:
             dest.unlink()
         elif dest.exists():
             continue
-        if not dest.parent.resolve().is_relative_to(root):
+        parent = dest.parent.resolve()
+        if not parent.is_relative_to(root) or is_excluded(
+            parent.relative_to(root).as_posix()
+        ):
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.symlink_to(target)
@@ -606,13 +594,12 @@ def materialise(  # noqa: PLR0913
     prune: Literal["all", "known", "none"] = "all",
     keep_local: bool = False,
 ) -> Materialised:
-    """Make `workdir` hold the snapshot's files and git state.
+    """Make `workdir` hold the snapshot's files and tracked links.
 
     Only the rows that differ are touched. A placed row stays, a file on disk with the
     row's bytes joins the tier instead of being fetched, a linked row `lazy` selects is
-    placed dangling, and a row `copy_if` selects is a copy instead of a link. A row
-    `optional` selects whose blob the store lacks is left absent. A symlink the git
-    state tracks is recreated when its relative target stays inside `workdir`. `prune`
+    placed dangling, and a tracked row or one `copy_if` selects is a copy instead of a
+    link. A row `optional` selects whose blob the store lacks is left absent. `prune`
     is `all` for every path outside the snapshot, `known` for those the walk state
     knows, `none` for no path. Unless `none`, a link above a snapshot path goes too, so
     nothing is placed through it. `keep_local` leaves a path edited since the last walk,
@@ -622,7 +609,9 @@ def materialise(  # noqa: PLR0913
     started = fs_now_ns(workdir)
     written_ns, known = load_state(workdir)
     header = snapshot.header
-    tracked, links, fetched = _restore_git(header, workdir, tier, store)
+    tracked = {r.path for r in snapshot.files if r.tracked}
+    links = header.tracked_links
+    fetched = _restore_git(header, workdir, tier, store)
     if prune != "none":
         # The walk skips a link that leaves the project, so the prune may not know it.
         _unlink_parents(workdir, {r.path for r in (*snapshot.files, *snapshot.entries)})

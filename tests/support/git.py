@@ -32,9 +32,10 @@ def git(*args: str, cwd: Path) -> str:
 
 
 def mark_checkout(path: Path) -> None:
-    """Leave what a clone leaves, as far as `is_checkout` cares: `.git/HEAD`."""
-    (path / ".git").mkdir(parents=True, exist_ok=True)
-    (path / ".git" / "HEAD").touch()
+    """Leave the least git reads as a repository, one without a commit."""
+    for folder in ("objects", "refs"):
+        (path / ".git" / folder).mkdir(parents=True, exist_ok=True)
+    (path / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
 
 
 def clone_seeded(project: Project, root: Path, files: Mapping[str, str]) -> Path:

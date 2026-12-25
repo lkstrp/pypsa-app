@@ -232,7 +232,6 @@ def test_run_completes_records_git_state_and_holds_its_networks(
         text=True,
     ).stdout.strip()
     assert detail["git_sha"] == head_sha
-    assert detail["git_dirty"] is False
     assert detail["project_id"] == project_id
 
     record = checkout / "results" / "networks" / "solved.record"

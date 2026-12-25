@@ -53,6 +53,13 @@ class TestJobCreate:
         with pytest.raises(ValidationError, match="workflow"):
             JobCreate(workdir_path="/abs", workflow="https://example.com/repo.git")
 
+    def test_carries_the_handed_over_commit(self):
+        spec = JobCreate(workdir_path="/abs", git_sha="a" * 40)
+        assert JobCreate.model_validate_json(spec.model_dump_json()) == spec
+        assert spec.git_sha == "a" * 40
+        bare = JobCreate(workdir_path="/abs")
+        assert bare.git_sha is None
+
 
 class TestVmHeadroomMib:
     def test_one_slot_is_the_base_plus_one_increment(self) -> None:

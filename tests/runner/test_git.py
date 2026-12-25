@@ -1,13 +1,11 @@
-"""The git hardening runner owns: env form for local calls, prefix for transports."""
+"""The git hardening the runner appends to a subprocess env."""
 
 from __future__ import annotations
 
 import subprocess
 from typing import TYPE_CHECKING
 
-from runner import GIT_ENV_NAMES
-from runner._git import GIT_HARDENING, hardened_env, hardened_prefix, isolated_prefix
-from runner.plugin.pypsa_app_snapshot import git_env
+from runner.plugin.pypsa_app_snapshot import GIT_HARDENING, git_env, hardened_env
 from tests.support.git import git
 from tests.support.nested_repo import commit_gitlink, plant_uploadpack
 
@@ -49,37 +47,6 @@ def test_hardened_env_does_not_mutate_its_argument() -> None:
     hardened_env(original)
 
     assert original == {"X": "1"}
-
-
-def test_hardened_prefix_names_every_key_and_quotes_the_empty_value() -> None:
-    prefix = hardened_prefix()
-
-    assert prefix.startswith(f"GIT_CONFIG_COUNT={len(GIT_HARDENING)} ")
-    for key, _ in GIT_HARDENING:
-        assert key in prefix
-    assert "GIT_CONFIG_VALUE_2=''" in prefix
-
-
-def test_isolated_prefix_passes_only_the_allowlisted_environment(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("DATABASE_URL", "postgresql://secret")
-    monkeypatch.setenv("HOME", "/home/with a space")
-    monkeypatch.delenv("LC_CTYPE", raising=False)
-
-    result = subprocess.run(
-        ["bash", "-c", f"{isolated_prefix()} env"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-
-    env = dict(line.split("=", 1) for line in result.stdout.splitlines())
-    assert "DATABASE_URL" not in env
-    assert "LC_CTYPE" not in env
-    assert env["HOME"] == "/home/with a space"
-    assert set(env) <= {*GIT_ENV_NAMES, *hardened_env()}
-    assert env["GIT_CONFIG_COUNT"] == str(len(GIT_HARDENING))
 
 
 def test_a_recursing_fetch_runs_the_planted_uploadpack(tmp_path: Path) -> None:

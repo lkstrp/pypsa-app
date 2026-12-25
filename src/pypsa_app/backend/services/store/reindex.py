@@ -137,6 +137,8 @@ def _insert_snapshot(
         refs_digest=doc.refs_digest,
         origin_url=doc.origin_url,
         pinned_ref=doc.pinned_ref,
+        git_sha=doc.git_sha,
+        tracked_links=doc.tracked_links,
         base_version=doc.base_version,
         run_id=run_id,
         message_id=doc.message_id,
@@ -155,6 +157,7 @@ def _insert_snapshot(
             size=f.size,
             mtime_ns=f.mtime_ns,
             mode=f.mode,
+            tracked=f.tracked,
             producer_run_id=run_id,
             created_at=doc.created_at,
         )

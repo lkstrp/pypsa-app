@@ -72,6 +72,8 @@ class JobCreate(BaseModel):
     # Set when a bucket backs the project: the cluster materialises before the
     # run and proposes its outputs after it, instead of a mirror push and pull.
     site_store: SiteStore | None = None
+    # The workdir's commit, None when it has none.
+    git_sha: str | None = None
 
     @field_validator("store_host")
     @classmethod
@@ -111,7 +113,6 @@ class JobStatusResponse(BaseModel):
     exit_code: int | None = None
     reason: str | None = None
     git_sha: str | None = None
-    git_dirty: bool | None = None
     # SHA-256 of the store token the job holds, set only by `create`.
     store_token_digest: str | None = None
     # Only `create` fills it: the CPU count a microVM run's VM was given.

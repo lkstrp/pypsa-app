@@ -5,9 +5,11 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import subprocess
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ._githardening import git_env
+from ._rules import beneath_link, link_inside, path_problem
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -40,6 +42,8 @@ def _run(
         env=git_env(),
         capture_output=True,
         text=True,
+        # File names need not be UTF-8.
+        errors="surrogateescape",
         check=False,
     )
     if check and proc.returncode:
@@ -83,9 +87,41 @@ def _shallow_refs(workdir: Path) -> Generator[None]:
         _drop_shallow_refs(workdir)
 
 
+# The exit code of `git show-ref --exists` for a missing ref, 1 is a failed lookup.
+_REF_MISSING = 2
+
+
 def _has_repo(workdir: Path) -> bool:
     # Without it `config --get` still answers, from the user's global config.
     return (workdir / ".git" / "HEAD").is_file()
+
+
+def head_commit(workdir: Path) -> str | None:
+    """Return the commit HEAD names, None without a repository or before its first one.
+
+    Raises `GitError` for a `.git` that is there but cannot be read.
+    """
+    dot_git = workdir / ".git"
+    try:
+        # A tool VM leaves an empty `.git` mountpoint, which is no repository yet.
+        if not dot_git.is_symlink() and not any(dot_git.iterdir()):
+            return None
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        # A `.git` file names a repository elsewhere, which is never followed.
+        msg = f".git is not a readable folder: {exc.strerror}"
+        raise GitError(msg) from exc
+    head = git(workdir, "rev-parse", "-q", "--verify", "HEAD^{commit}", check=False)
+    if head.returncode == 0:
+        return head.stdout.strip()
+    branch = git(workdir, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
+    if branch:
+        ref = git(workdir, "show-ref", "--exists", branch, check=False)
+        if ref.returncode == _REF_MISSING:
+            return None
+    msg = f"HEAD names no readable commit: {head.stderr.strip()}"
+    raise GitError(msg)
 
 
 def refs_digest(workdir: Path) -> str | None:
@@ -93,10 +129,8 @@ def refs_digest(workdir: Path) -> str | None:
 
     The result is None without a repository or commit.
     """
-    if not _has_repo(workdir):
-        return None
-    head = git(workdir, "rev-parse", "-q", "--verify", "HEAD", check=False)
-    if head.returncode or not head.stdout.strip():
+    head = head_commit(workdir)
+    if head is None:
         return None
     branch = git(workdir, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
     anchors = git(
@@ -105,7 +139,7 @@ def refs_digest(workdir: Path) -> str | None:
     # The `shallow` lines below already hash the boundary.
     anchors = "".join(f"{a}\n" for a in anchors.splitlines() if _SHALLOW_REF not in a)
     shallow = "".join(f"shallow {sha}\n" for sha in shallow_shas(workdir))
-    text = f"HEAD {head.stdout.strip()}\nbranch {branch}\n{anchors}{shallow}"
+    text = f"HEAD {head}\nbranch {branch}\n{anchors}{shallow}"
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -225,8 +259,8 @@ def restore(
     bundle: Path,
     origin: str | None,
     pinned_ref: str | None,
-) -> set[str]:
-    """Rebuild the repository from `bundle` and return the paths HEAD tracks."""
+) -> None:
+    """Rebuild the repository from `bundle`."""
     # A tool VM leaves an empty `.git` mountpoint, which is no repository yet.
     if not (workdir / ".git" / "HEAD").exists():
         _init(workdir)
@@ -256,7 +290,7 @@ def restore(
             git(workdir, "update-ref", "-d", ref)
     head = heads.get("HEAD")
     if head is None:
-        return set()
+        return
     branches = sorted(
         r for r, sha in heads.items() if sha == head and r.startswith("refs/heads/")
     )
@@ -274,20 +308,49 @@ def restore(
         else:
             git(workdir, "remote", "set-url", "origin", origin)
     git(workdir, "read-tree", "HEAD")
-    names = git(workdir, "ls-files", "-z").stdout
-    return {n for n in names.split("\0") if n}
 
 
 _LINK_MODE = "120000"
 
 
-def tracked_links(workdir: Path) -> dict[str, str]:
-    """Return the symlinks the index tracks, by path, with their target text."""
+@dataclass(frozen=True)
+class HeadState:
+    """What the checkout's HEAD holds."""
+
+    sha: str
+    tracked: frozenset[str]
+    links: dict[str, str]
+
+
+def _sendable(path: str, target: str) -> bool:
+    """Whether a snapshot can carry the link, one it refuses would fail the publish."""
+    try:
+        f"{path}{target}".encode()
+    except UnicodeEncodeError:
+        return False
+    return path_problem(path) is None
+
+
+def head_state(workdir: Path) -> HeadState | None:
+    """Return the state of HEAD, None without a repository or commit.
+
+    The paths and links are those of the commit's tree, not of the index.
+    """
+    sha = head_commit(workdir)
+    if sha is None:
+        return None
+    tracked: set[str] = set()
     links: dict[str, str] = {}
-    for line in git(workdir, "ls-files", "-s", "-z").stdout.split("\0"):
+    for line in git(workdir, "ls-tree", "-r", "-z", sha).stdout.split("\0"):
         meta, _, path = line.partition("\t")
-        mode, _, rest = meta.partition(" ")
-        if mode == _LINK_MODE and path:
-            blob = rest.split(" ", 1)[0]
-            links[path] = git(workdir, "cat-file", "blob", blob).stdout
-    return links
+        if not path:
+            continue
+        mode, _kind, blob = meta.split(" ")
+        tracked.add(path)
+        if mode == _LINK_MODE:
+            target = git(workdir, "cat-file", "blob", blob).stdout
+            if _sendable(path, target) and link_inside(path, target):
+                links[path] = target
+    # Git tracks nothing beneath a link, but a crafted tree can.
+    links = {p: t for p, t in links.items() if not beneath_link(p, links)}
+    return HeadState(sha, frozenset(tracked), links)

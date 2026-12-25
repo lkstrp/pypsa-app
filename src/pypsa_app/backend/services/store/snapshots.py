@@ -44,8 +44,10 @@ from pypsa_app.backend.services.store.tier import BlobTier
 from pypsa_app.backend.services.store.verify_evidence import record_proposal_evidence
 from runner.plugin.pypsa_app_snapshot import (
     GitBase,
+    beneath_link,
     climbs_after_name,
     link_destination,
+    link_inside,
     path_problem,
 )
 
@@ -111,6 +113,20 @@ def _check_files(files: list[SnapshotFile], entries: list[SnapshotEntry]) -> Non
             _check_link_target(e.path, e.target)
 
 
+def _check_tracked_links(links: dict[str, str]) -> None:
+    for path, target in links.items():
+        _check_path(path)
+        if not link_inside(path, target):
+            msg = (
+                f"tracked link {path!r} targets {target!r}, outside the project "
+                "or excluded"
+            )
+            raise UnprocessableError(msg)
+        if beneath_link(path, links):
+            msg = f"tracked link {path!r} lies beneath another tracked link"
+            raise UnprocessableError(msg)
+
+
 def _check_blobs(
     db: Session,
     tier: BlobTier,
@@ -158,6 +174,11 @@ def _cmp_key(r: _Row) -> tuple[object, ...]:
     return (r.path, r.kind, r.mode, r.target)
 
 
+def _flagged_key(r: _Row) -> tuple[object, ...]:
+    """`_cmp_key` with whether HEAD tracks the file."""
+    return (*_cmp_key(r), isinstance(r, SnapshotFile) and r.tracked)
+
+
 def _content(r: _Row | None) -> _ContentKey | None:
     """Return what a row holds, without its mtime."""
     if r is None:
@@ -165,6 +186,23 @@ def _content(r: _Row | None) -> _ContentKey | None:
     if isinstance(r, SnapshotFile):
         return ("file", r.hash, r.mode, None)
     return (r.kind, None, r.mode, r.target)
+
+
+def _flag_tracked(
+    rows: dict[str, _Row], tracked: set[str], held: Sequence[str] = ()
+) -> dict[str, _Row]:
+    """Flag each file of `rows` by `tracked`, but leave those at or under `held`."""
+    held_set = set(held)
+    return {
+        path: row.model_copy(update={"tracked": path in tracked})
+        if isinstance(row, SnapshotFile) and not _is_held(path, held_set)
+        else row
+        for path, row in rows.items()
+    }
+
+
+def _is_held(path: str, held: set[str]) -> bool:
+    return path in held or any(a in held for a in _parents(path))
 
 
 def _header(db: Session, project_id: uuid.UUID, version: int) -> StoreSnapshot | None:
@@ -186,7 +224,12 @@ def _rows(db: Session, snapshot: StoreSnapshot) -> list[SnapshotFile]:
     )
     return [
         SnapshotFile(
-            path=r.key, hash=r.hash, size=r.size, mtime_ns=r.mtime_ns, mode=r.mode
+            path=r.key,
+            hash=r.hash,
+            size=r.size,
+            mtime_ns=r.mtime_ns,
+            mode=r.mode,
+            tracked=r.tracked,
         )
         for r in rows
     ]
@@ -221,7 +264,7 @@ def _proposed(body: SnapshotPublish) -> list[_Row]:
 
 
 def _same(db: Session, snapshot: StoreSnapshot, body: SnapshotPublish) -> bool:
-    if snapshot.refs_digest != body.refs_digest:
+    if (snapshot.refs_digest, snapshot.git_sha) != (body.refs_digest, body.git_sha):
         return False
     files = db.scalar(
         select(func.count())
@@ -260,6 +303,8 @@ def _publish_index(
         "refs_digest": snapshot.refs_digest,
         "origin_url": snapshot.origin_url,
         "pinned_ref": snapshot.pinned_ref,
+        "git_sha": snapshot.git_sha,
+        "tracked_links": snapshot.tracked_links,
         "base_version": snapshot.base_version,
         "run_id": None if snapshot.run_id is None else str(snapshot.run_id),
         "message_id": (
@@ -308,6 +353,7 @@ def publish_snapshot(
         msg = "publish_snapshot needs a version"
         raise UnprocessableError(msg)
     _check_files(body.files, body.entries)
+    _check_tracked_links(body.tracked_links)
     project = lock_project(db, project_id)
     current = project.snapshot_version or 0
 
@@ -350,9 +396,8 @@ def adopt_template(
 ) -> int:
     """Write the project's next snapshot as the template's, under its own rows.
 
-    The files and entries are the template snapshot's overlaid by the project's
-    current ones, the project winning a clash. The git fields are the template's.
-    No blob is copied, as blobs are content-addressed. Return the new version.
+    The project's current files and entries win a clash, and the git state stays the
+    template's. Return the new version.
     """
     project = lock_project(db, project_id)
     source = (
@@ -366,22 +411,36 @@ def adopt_template(
     current = project.snapshot_version or 0
     latest = _header(db, project_id, current) if current else None
     rows = _all_rows(db, source)
+    tracked = {
+        path for path, r in rows.items() if isinstance(r, SnapshotFile) and r.tracked
+    }
     if latest is not None:
         own = _all_rows(db, latest)
         rows.update(own)
         _resolve_subtrees(rows, set(own), set())
+    rows = _flag_tracked(rows, tracked)
     files = [r for r in rows.values() if isinstance(r, SnapshotFile)]
     entries = [r for r in rows.values() if isinstance(r, SnapshotEntry)]
     _check_files(files, entries)
     _check_count(len(rows))
     version = current + 1
-    body = SnapshotPublish(version=version, cause="template", files=files)
+    body = SnapshotPublish(
+        version=version,
+        cause="template",
+        bundle_hash=source.bundle_hash,
+        refs_digest=source.refs_digest,
+        origin_url=source.origin_url,
+        pinned_ref=source.pinned_ref,
+        git_sha=source.git_sha,
+        tracked_links=source.tracked_links,
+        files=files,
+    )
     _write_snapshot(
         db,
         tier,
         project,
         body,
-        git=source,
+        git=body,
         files=files,
         entries=entries,
         version=version,
@@ -422,6 +481,8 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
         refs_digest=git.refs_digest,
         origin_url=git.origin_url,
         pinned_ref=git.pinned_ref,
+        git_sha=git.git_sha,
+        tracked_links=git.tracked_links,
         run_id=body.run_id,
         message_id=body.message_id,
         cause=SnapshotCause(body.cause),
@@ -443,6 +504,7 @@ def _write_snapshot(  # noqa: PLR0913 one writer for both commit paths
             size=f.size,
             mtime_ns=f.mtime_ns,
             mode=f.mode,
+            tracked=f.tracked,
             producer_run_id=body.run_id,
         )
         for f in files
@@ -561,16 +623,12 @@ def _hold(
     if not held:
         return proposal, {}
     held_set = set(held)
-
-    def is_held(path: str) -> bool:
-        return path in held_set or any(a in held_set for a in _parents(path))
-
-    from_base = {path: row for path, row in base.items() if is_held(path)}
+    from_base = {path: row for path, row in base.items() if _is_held(path, held_set)}
     above = {a for path in from_base for a in _parents(path)}
     kept = {
         path: row
         for path, row in proposal.items()
-        if not is_held(path) and (path not in above or _is_dir(row))
+        if not _is_held(path, held_set) and (path not in above or _is_dir(row))
     }
     rows = kept | from_base
     _check_files(
@@ -826,6 +884,25 @@ def _record_evidence(
     )
 
 
+def _git_side(
+    body: SnapshotPublish,
+    latest: StoreSnapshot | None,
+    current_rows: dict[str, _Row],
+    rows: dict[str, _Row],
+    *,
+    keep_latest: bool,
+) -> tuple["SnapshotPublish | StoreSnapshot", dict[str, _Row]]:
+    """Return a proposal's git state and `rows` flagged by that state."""
+    source = current_rows.values() if keep_latest else body.files
+    tracked = {f.path for f in source if isinstance(f, SnapshotFile) and f.tracked}
+    rows = _flag_tracked(rows, tracked, body.held)
+    if not keep_latest:
+        return body, rows
+    # Without a snapshot the run keeps empty git state, never the site's.
+    empty = SnapshotPublish(base_version=0, cause="run", files=[])
+    return latest or empty, rows
+
+
 def commit_proposal(
     db: Session,
     tier: BlobTier,
@@ -838,7 +915,8 @@ def commit_proposal(
 ) -> SnapshotPublished:
     """Merge a site's proposal into the project's current snapshot by path ownership.
 
-    Commit the result as the next version.
+    Commit the result as the next version. A run's proposal (``caller_run_id``)
+    keeps the latest git fields, not the body's.
 
     A replay of a run id that already has a version, and a merge that changes
     nothing, answer ``written=False``. ``body.run_id`` attributes the snapshot,
@@ -853,6 +931,9 @@ def commit_proposal(
         msg = "commit_proposal needs a base_version"
         raise UnprocessableError(msg)
     _check_files(body.files, body.entries)
+    from_site = caller_run_id is not None
+    if not from_site:
+        _check_tracked_links(body.tracked_links)
     _check_held(body.held)
     project = lock_project(db, project_id)
     current_version = project.snapshot_version or 0
@@ -889,36 +970,38 @@ def commit_proposal(
     proposal: dict[str, _Row] = {f.path: f for f in _proposed(body)}
     conflicts: list[str] = []
     merged = base_version != current_version
-    git: SnapshotPublish | StoreSnapshot
     if not merged:
         rows, held_rows = _hold(proposal, current_rows, body.held)
         own = rows
-        git = body
     else:
         base_rows = {} if base_header is None else _all_rows(db, base_header)
         proposal, held_rows = _hold(proposal, base_rows, body.held)
         own = proposal
         rows, conflicts = _merge(base_rows, current_rows, proposal)
-        keep_current = (
-            latest is not None
-            and (None if base_header is None else base_header.refs_digest)
-            == body.refs_digest
-        )
-        git = latest if keep_current and latest is not None else body
+    keep_latest = from_site or (
+        merged
+        and latest is not None
+        and (None if base_header is None else base_header.refs_digest)
+        == body.refs_digest
+    )
     site_held = {
         **site_held,
         **_kept_blobs(rows, held_rows),
         **_kept_blobs(rows, current_rows),
     }
+    # Flagged ahead of the comparison below, as a site's rows carry no flag, and after
+    # `_kept_blobs`, which tells a kept row by identity.
+    git, rows = _git_side(body, latest, current_rows, rows, keep_latest=keep_latest)
     _check_count(len(rows))
 
     if latest is not None and (
-        {_cmp_key(f) for f in rows.values()}
-        == {_cmp_key(f) for f in current_rows.values()}
+        {_flagged_key(f) for f in rows.values()}
+        == {_flagged_key(f) for f in current_rows.values()}
         and git.refs_digest == latest.refs_digest
         and git.bundle_hash == latest.bundle_hash
         and git.origin_url == latest.origin_url
         and git.pinned_ref == latest.pinned_ref
+        and git.git_sha == latest.git_sha
     ):
         # A no-change retry keeps the evidence of an earlier acknowledgement at
         # this version; one against a newer version replaces it.
@@ -999,6 +1082,8 @@ def read_snapshot(
         refs_digest=snapshot.refs_digest,
         origin_url=snapshot.origin_url,
         pinned_ref=snapshot.pinned_ref,
+        git_sha=snapshot.git_sha,
+        tracked_links=snapshot.tracked_links,
         base_version=snapshot.base_version,
         run_id=snapshot.run_id,
         message_id=snapshot.message_id,
@@ -1007,6 +1092,15 @@ def read_snapshot(
         files=_rows(db, snapshot),
         entries=_entries(db, snapshot),
     )
+
+
+def current_commit(db: Session, project_id: uuid.UUID) -> str | None:
+    """Return the current snapshot's commit, None before the first."""
+    version = db.scalar(
+        select(Project.snapshot_version).where(Project.id == project_id)
+    )
+    snapshot = None if version is None else _header(db, project_id, version)
+    return None if snapshot is None else snapshot.git_sha
 
 
 def snapshot_by_version(
@@ -1062,6 +1156,7 @@ def current_files(db: Session, project_id: uuid.UUID) -> dict[str, SnapshotFile]
 
 __all__ = [
     "commit_proposal",
+    "current_commit",
     "current_files",
     "publish_snapshot",
     "read_snapshot",

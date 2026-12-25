@@ -26,7 +26,6 @@ from runner._errors import (
     LocalRunsDisabledError,
     WorkdirBusyError,
 )
-from runner._git import isolated_prefix
 from runner._models import HealthResponse, JobStatusResponse, TailResponse
 from runner._runstate import Facts, Verdict, decide_state, resolve_reason
 from runner._transports.process import ProcessTransport
@@ -97,32 +96,19 @@ def cut_chunk(raw: bytes, *, exited: bool, filled: bool, stream: Stream) -> byte
     return b""
 
 
-def _parse_git(text: str) -> tuple[str | None, bool | None, bool]:
-    """`(sha, dirty, corrupt)` from a git.json body; bad parts read as None."""
+def _parse_git(text: str) -> str | None:
+    """Return the sha from a git.json body, None for a corrupt one."""
     try:
         data = json.loads(text)
     except ValueError:
-        return None, None, True
-    if not isinstance(data, dict):
-        return None, None, True
-    sha = data.get("sha")
-    dirty = data.get("dirty")
-    corrupt = False
-    if sha is not None and not isinstance(sha, str):
-        sha, corrupt = None, True
-    if dirty is not None and not isinstance(dirty, bool):
-        dirty, corrupt = None, True
-    return sha, dirty, corrupt
+        return None
+    sha = data.get("sha") if isinstance(data, dict) else None
+    return sha if isinstance(sha, str) else None
 
 
 def _token_digest(token: str | None) -> str | None:
     """Return the store's digest of a run token, the form its row keeps."""
     return hashlib.sha256(token.encode()).hexdigest() if token else None
-
-
-def _dump_git(sha: str, *, dirty: bool) -> str:
-    """Serialise the git.json body `_parse_git` reads back."""
-    return json.dumps({"sha": sha, "dirty": dirty})
 
 
 def _read_app_file(workdir: str, rel: str, limit: int) -> bytes:
@@ -239,13 +225,6 @@ class ShellBackend:
 
             env = await self.ensure_env(workdir)
 
-            # A site-store mirror holds no checkout until the wrapper materialises it.
-            git_sha, git_dirty = (
-                (None, None)
-                if spec.site_store is not None
-                else await self._probe_git(workdir)
-            )
-
             try:
                 snakemake_args = render(
                     merge(
@@ -258,10 +237,10 @@ class ShellBackend:
 
             configfile = await self._stage_configfile(workdir, job_id, spec.configfile)
 
-            if git_sha is not None and git_dirty is not None:
+            if spec.git_sha is not None:
                 await self._transport.write_file(
                     str(control.control_file(workdir, job_id, control.GIT_FILE)),
-                    _dump_git(git_sha, dirty=git_dirty),
+                    json.dumps({"sha": spec.git_sha}),
                 )
 
             packages = [
@@ -322,8 +301,7 @@ class ShellBackend:
             JobStatusResponse(
                 job_id=job_id,
                 state="queued",
-                git_sha=git_sha,
-                git_dirty=git_dirty,
+                git_sha=spec.git_sha,
                 store_token_digest=_token_digest(spec.store_token),
                 vm_cpus=self._vm_cpus(),
             ),
@@ -333,29 +311,6 @@ class ShellBackend:
     def _vm_cpus(self) -> int | None:
         report = self._transport.vm_health()
         return report.vm_cpus if report else None
-
-    async def _probe_git(self, workdir: str) -> tuple[str, bool]:
-        """`(sha, dirty)` of `workdir`'s checkout, or `LaunchError`."""
-        probe = await self._transport.run(
-            f"{isolated_prefix()} git rev-parse --is-inside-work-tree", cwd=workdir
-        )
-        if probe.exit_status != 0:
-            msg = f"workdir is not a git checkout: {workdir}"
-            raise LaunchError(msg)
-
-        sha_result = await self._transport.run(
-            f"{isolated_prefix()} git rev-parse HEAD", cwd=workdir
-        )
-        status_result = await self._transport.run(
-            f"{isolated_prefix()} git status --porcelain --ignore-submodules=all",
-            cwd=workdir,
-        )
-        if sha_result.exit_status != 0 or status_result.exit_status != 0:
-            msg = f"git probe failed in workdir: {workdir}"
-            raise LaunchError(msg)
-        git_sha = sha_result.stdout.strip()
-        git_dirty = any(line.strip() for line in status_result.stdout.splitlines())
-        return git_sha, git_dirty
 
     async def _cleanup_failed_launch(self, job_id: str, control_dir: str) -> None:
         """Remove the control dir of a launch that never reached its spawn.
@@ -477,7 +432,7 @@ class ShellBackend:
             reason_text = await self._read_text(
                 str(control.control_file(workdir, job_id, control.REASON_FILE))
             )
-        git_sha, git_dirty = await self._read_git(job_id, workdir)
+        git_sha = await self._read_git(job_id, workdir)
 
         return JobStatusResponse(
             job_id=job_id,
@@ -485,24 +440,21 @@ class ShellBackend:
             exit_code=verdict.exit_code,
             reason=resolve_reason(verdict, reason_text),
             git_sha=git_sha,
-            git_dirty=git_dirty,
         )
 
-    async def _read_git(
-        self, job_id: str, workdir: str
-    ) -> tuple[str | None, bool | None]:
-        """Return the run's recorded git sha and dirty flag, None where unknown."""
+    async def _read_git(self, job_id: str, workdir: str) -> str | None:
+        """Return the run's recorded git sha, None when unknown."""
         git_text = await self._read_text(
             str(control.control_file(workdir, job_id, control.GIT_FILE))
         )
         if git_text is None:
-            return None, None
-        git_sha, git_dirty, corrupt = _parse_git(git_text)
-        if corrupt:
+            return None
+        git_sha = _parse_git(git_text)
+        if git_sha is None:
             logger.warning(
                 "Job %s: unreadable %s control file", job_id, control.GIT_FILE
             )
-        return git_sha, git_dirty
+        return git_sha
 
     async def tail(
         self, job_id: str, workdir: str, stream: Stream, offset: int, limit: int

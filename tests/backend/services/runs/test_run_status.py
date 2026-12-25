@@ -154,21 +154,18 @@ def test_running_report_loses_to_a_concurrent_cancel(db: Session) -> None:
     assert run.status is RunStatus.CANCELLED
 
 
-def test_git_sha_and_dirty_are_copied_but_the_project_pin_stays(db: Session) -> None:
+def test_git_sha_is_copied_but_the_project_pin_stays(db: Session) -> None:
     run = _run(db, RunStatus.RUNNING)
 
     apply_backend_status(
         db,
         run,
-        JobStatusResponse(
-            job_id="x", state="running", git_sha="abc123", git_dirty=True
-        ),
+        JobStatusResponse(job_id="x", state="running", git_sha="abc123"),
     )
     db.commit()
 
     row = _reload(run.id)
     assert row.git_sha == "abc123"
-    assert row.git_dirty is True
     with new_session() as other:
         project = other.get(Project, run.project_id)
         assert project is not None

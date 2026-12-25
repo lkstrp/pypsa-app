@@ -15,6 +15,7 @@ from runner.plugin.pypsa_app_snapshot._client import BlobMissing, RowsFileStore
 from runner.plugin.pypsa_app_snapshot._site import deliver, materialise_site, propose
 from runner.plugin.pypsa_app_snapshot._walk import tier_object
 from tests.support.fakes.storeapi import PROJECT, TOKEN
+from tests.support.git import git
 from tests.support.site_tier import stock
 
 if TYPE_CHECKING:
@@ -40,6 +41,60 @@ def seed(tmp_path: Path, store: HttpStore) -> None:
     src.mkdir()
     put(src, "a.txt", b"alpha")
     publish(src, tmp_path / "srctier", store, base=None, producer=Producer("write"))
+
+
+def seed_checkout(tmp_path: Path, store: HttpStore) -> None:
+    """Publish a checkout with a tracked file and link, and an untracked file."""
+    src = tmp_path / "src"
+    src.mkdir()
+    put(src, "config.yaml", b"scenario: a\n")
+    (src / "current.yaml").symlink_to("results/later.yaml")
+    git("init", "-q", cwd=src)
+    git("add", "config.yaml", "current.yaml", cwd=src)
+    git("commit", "-qm", "i", cwd=src)
+    put(src, "upload.csv", b"1,2\n")
+    publish(src, tmp_path / "srctier", store, base=None, producer=Producer("write"))
+
+
+def test_a_site_materialise_brings_the_files_and_links_but_no_git(
+    workdir: Path, tier: Path, tmp_path: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    seed_checkout(tmp_path, store)
+    # A site never needs the history, so a lost bundle does not stop it.
+    bundle = api.snapshots[PROJECT][-1]["bundle_hash"]
+    api.blobs.pop(bundle, None)
+    api.chunks.pop(bundle, None)
+
+    materialise_site(workdir, tier, store)
+
+    assert not (workdir / ".git").exists()
+    assert (workdir / "config.yaml").read_bytes() == b"scenario: a\n"
+    assert not (workdir / "config.yaml").is_symlink()
+    assert (workdir / "upload.csv").is_symlink()
+    assert (workdir / "upload.csv").read_bytes() == b"1,2\n"
+    # Dangling, so the snapshot holds it on the header and not as an entry.
+    assert str((workdir / "current.yaml").readlink()) == "results/later.yaml"
+
+
+def test_a_site_proposal_carries_no_git_state(
+    workdir: Path, tier: Path, tmp_path: Path, store: HttpStore, api: FakeStoreApi
+) -> None:
+    seed_checkout(tmp_path, store)
+    materialise_site(workdir, tier, store)
+    # A repository the run made itself stays on the site.
+    git("init", "-q", cwd=workdir)
+
+    path = propose(workdir, tier, tmp_path / "c", run_id="r1", project_id=PROJECT)
+
+    git_fields = {
+        "bundle_hash",
+        "refs_digest",
+        "origin_url",
+        "pinned_ref",
+        "git_sha",
+        "tracked_links",
+    }
+    assert not git_fields & set(json.loads(path.read_text()))
 
 
 def test_propose_writes_the_document_and_the_blobs_without_network(
@@ -137,7 +192,9 @@ def test_propose_puts_a_rebuilt_retrieved_file_into_the_tier(tmp_path: Path) -> 
                 "version": 3,
                 "base_version": 2,
                 "cause": "write",
-                "files": [{**row, "mtime_ns": None, "mode": None}],
+                "git_sha": None,
+                "tracked_links": {},
+                "files": [{**row, "mtime_ns": None, "mode": None, "tracked": False}],
             }
         )
     )
@@ -293,6 +350,8 @@ def rows_file(
                 "version": 3,
                 "base_version": 2,
                 "cause": "write",
+                "git_sha": None,
+                "tracked_links": {},
                 "files": [
                     {
                         "path": rel,
@@ -300,6 +359,7 @@ def rows_file(
                         "size": len(data),
                         "mtime_ns": None,
                         "mode": None,
+                        "tracked": False,
                         **(meta or {}).get(rel, {}),
                     }
                     for rel, data in files.items()

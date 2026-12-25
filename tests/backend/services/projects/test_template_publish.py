@@ -72,6 +72,7 @@ def test_a_missing_template_is_published_from_the_packed_tree(world) -> None:
         sa.select(StoreSnapshot).where(StoreSnapshot.project_id == holder.id)
     )
     assert snap.cause.value == "template"
+    assert snap.git_sha == commit
     assert published_template(db, MODEL, commit) is not None
     assert not project_dir(holder).exists()
 

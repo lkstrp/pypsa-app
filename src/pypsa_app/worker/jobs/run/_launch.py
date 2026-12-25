@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import DomainError, NotFoundError, UnavailableError
+from pypsa_app.backend.errors import (
+    DomainError,
+    NotFoundError,
+    UnavailableError,
+    UnprocessableError,
+)
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus
 from pypsa_app.backend.services.runs import console
@@ -17,12 +23,15 @@ from pypsa_app.backend.services.runs.status import (
     transition,
 )
 from pypsa_app.backend.services.runs.tokens import mint_run_token
+from pypsa_app.backend.services.store.snapshots import current_commit
 from pypsa_app.backend.settings import settings
+from pypsa_app.backend.workdir.git import checkout_commit
 from pypsa_app.backend.workdir.paths import exclude_app_dir, is_checkout
 from pypsa_app.backend.workdir.record import RECORD_SUFFIX
 from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec, _spec_from
 from pypsa_app.worker.jobs._stopping import _read_stop_request, _StopRequest
 from pypsa_app.worker.jobs.run._outcome import (
+    GitUnreadableError,
     PreparationError,
     _CancelledBeforeCreateError,
     _CancelledMaybeLiveError,
@@ -57,8 +66,25 @@ def _load_spec(run_id: uuid.UUID) -> RunSpec:
     raise RunNotFoundError(msg)
 
 
-def _job_create(spec: RunSpec) -> JobCreate:
+def _checkout_commit(spec: RunSpec) -> str | None:
+    """Return the workdir's commit, None before its first one."""
+    try:
+        return checkout_commit(spec.workdir)
+    except UnprocessableError as exc:
+        raise GitUnreadableError(exc.detail) from exc
+
+
+def _read_commit(spec: RunSpec) -> str | None:
+    """Return the commit of the tree the run executes."""
+    if spec.store_mode:
+        with new_session() as db:
+            return current_commit(db, spec.project_id)
+    return _checkout_commit(spec)
+
+
+def _job_create(spec: RunSpec, git_sha: str | None) -> JobCreate:
     return JobCreate(
+        git_sha=git_sha,
         workdir_path=str(spec.workdir),
         configfile=spec.configfile,
         snakemake_args=spec.snakemake_args,
@@ -136,6 +162,8 @@ def prepare(spec: RunSpec) -> None:
     A registered project's directory runs as-is.
     """
     if not is_checkout(spec.workdir):
+        # Raises for a damaged `.git`, so the reason names it.
+        _checkout_commit(spec)
         if spec.in_place:
             msg = f"project directory is not a git repository: {spec.workdir}"
         else:
@@ -173,14 +201,21 @@ async def launch(
     """
     retries = 0
     launched_at: datetime | None = None
+    commit: str | None = None
     while True:
         try:
             # Ahead of `create` so an install of minutes stays out of the billed span.
             await backend.ensure_env(str(spec.workdir))
             if launched_at is None:
+                # After the install, during which the tree may move on. Kept with the
+                # stamp, as a lost reply may hide a launched job.
+                commit = await asyncio.to_thread(_read_commit, spec)
                 launched_at = timing.now()
-            status, created = await backend.create(str(spec.run_id), _job_create(spec))
+            status, created = await backend.create(
+                str(spec.run_id), _job_create(spec, commit)
+            )
         except BackendBusyError as exc:
+            # Nothing was launched, so the next attempt reads the commit again too.
             launched_at = None
             _raise_if_stopped(spec.run_id, exc)
             await timing.sleep(timing.busy_poll_seconds)

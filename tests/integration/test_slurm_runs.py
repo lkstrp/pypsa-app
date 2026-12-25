@@ -24,6 +24,7 @@ from tests.integration.helpers import (
     cache_outcome,
     create_session,
     ensure_workflow,
+    fixture_workflow_sha,
     list_project_files,
     poll_run,
     read_project_file,
@@ -123,6 +124,9 @@ def test_round_trip_and_rerun_are_both_clean(
     body = finished.json()
 
     assert body["published"] is True, body
+    # The cluster has no checkout, so this is the hub's commit.
+    assert body["git_sha"] == fixture_workflow_sha(), body
+    assert ".git" not in service_shell("slurm", 'ls -A "$1"', _mirror(project)).split()
 
     # The cluster proposed the run's tree itself, so the hub's current version
     # carries the run id, and its rows include the run's outputs.

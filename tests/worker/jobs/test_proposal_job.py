@@ -296,10 +296,6 @@ def _pulled(db: Session, project: Project, *, mark_fails: bool = False):
             "project_id": str(project.id),
             "run_id": str(run.id),
             "base_version": 0,
-            "bundle_hash": None,
-            "refs_digest": "a" * 64,
-            "origin_url": None,
-            "pinned_ref": None,
             "files": [
                 {
                     "path": "results/out.csv",

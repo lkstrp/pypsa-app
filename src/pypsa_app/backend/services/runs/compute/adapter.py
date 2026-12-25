@@ -116,10 +116,6 @@ def _pulled_body(document: dict[str, Any]) -> SnapshotPublish:
     """
     return SnapshotPublish(
         base_version=document["base_version"],
-        bundle_hash=document["bundle_hash"],
-        refs_digest=document["refs_digest"],
-        origin_url=document["origin_url"],
-        pinned_ref=document["pinned_ref"],
         run_id=document["run_id"],
         cause="run",
         files=document["files"],

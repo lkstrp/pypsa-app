@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from . import _gitbundle as gitbundle
@@ -49,7 +49,7 @@ class PublishResult:
 
 
 def _key(f: FileRow) -> tuple[object, ...]:
-    return (f.path, f.hash, f.size, f.mtime_ns, f.mode)
+    return (f.path, f.hash, f.size, f.mtime_ns, f.mode, f.tracked)
 
 
 def _entry_key(e: EntryRow) -> tuple[object, ...]:
@@ -155,7 +155,7 @@ def publish(  # noqa: PLR0913 the options are keyword-only
 ) -> PublishResult:
     """Propose the tree from `base` and let the store merge it.
 
-    Nothing is sent when the tree equals `base`.
+    Nothing is sent when the tree and its tracked flags equal those of `base`.
 
     A base row under a `keep_absent` prefix that is not on disk carries into the
     proposal unchanged, for files another site owns. A link under a `held` prefix
@@ -188,6 +188,9 @@ def publish(  # noqa: PLR0913 the options are keyword-only
             and not meets_held(f.path, refused)
         ]
         files.sort(key=lambda f: f.path)
+    state = gitbundle.head_state(workdir)
+    tracked = state.tracked if state else frozenset()
+    files = [replace(f, tracked=f.path in tracked) for f in files]
     if (
         base is not None
         and base.header.refs_digest == digest
@@ -218,6 +221,8 @@ def publish(  # noqa: PLR0913 the options are keyword-only
         refs_digest=digest,
         origin_url=producer.origin_url or gitbundle.origin_url(workdir),
         pinned_ref=producer.pinned_ref,
+        git_sha=state.sha if state else None,
+        tracked_links=state.links if state else {},
         run_id=producer.run_id,
         message_id=producer.message_id,
         cause=producer.cause,

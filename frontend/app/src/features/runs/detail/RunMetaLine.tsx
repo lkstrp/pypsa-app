@@ -53,11 +53,6 @@ export function RunMetaLine({
           Bundle
         </Badge>
       )}
-      {run.git_dirty && (
-        <Badge variant="warning" title="this run executed against a modified tree">
-          edited inputs
-        </Badge>
-      )}
       {run.published === false && (
         <Badge
           variant="warning"

@@ -5,9 +5,11 @@ drives the module the way the routes do. Nothing here touches a real working
 tree the module isn't allowed to mutate.
 """
 
+from __future__ import annotations
+
 import shutil
 import uuid
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -17,6 +19,7 @@ from pypsa_app.backend.process.command import run_git
 from pypsa_app.backend.workdir.git import (
     ChangedFile,
     anchor_ref,
+    checkout_commit,
     commit_tree_of,
     current_branch,
     diff_summary,
@@ -29,6 +32,9 @@ from pypsa_app.backend.workdir.paths import app_dir, has_workflow, project_dir
 from tests.support.git import clone_seeded, git
 from tests.support.nested_repo import commit_gitlink, plant_filter
 from tests.support.settings import settings_override
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 @pytest.fixture
@@ -381,6 +387,58 @@ def test_head_sha_at_is_none_for_a_non_repo(tmp_path: Path) -> None:
     plain.mkdir()
 
     assert head_sha_at(plain) is None
+
+
+def test_checkout_commit_reads_the_commit(project: tuple[Project, Path]) -> None:
+    _proj, wd = project
+
+    assert checkout_commit(wd) == git("rev-parse", "HEAD", cwd=wd)
+
+
+def test_a_damaged_checkout_never_reads_as_its_parent_repository(
+    project: tuple[Project, Path],
+) -> None:
+    _proj, wd = project
+    nested = wd / "nested"
+    nested.mkdir()
+    git("init", "-b", "main", cwd=nested)
+    (nested / ".git" / "HEAD").write_text("")
+    # Control, plain git finds the parent.
+    assert git("rev-parse", "HEAD", cwd=nested) == git("rev-parse", "HEAD", cwd=wd)
+
+    assert head_sha_at(nested) is None
+    with pytest.raises(UnprocessableError, match="git state could not be read"):
+        checkout_commit(nested)
+
+
+def test_checkout_commit_never_climbs_to_a_parent_repo(
+    project: tuple[Project, Path],
+) -> None:
+    _proj, wd = project
+    (wd / "nested").mkdir()
+
+    assert checkout_commit(wd / "nested") is None
+
+
+def test_checkout_commit_is_none_without_a_commit(tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    git("init", "-b", "main", cwd=empty)
+
+    assert checkout_commit(empty) is None
+
+
+def test_checkout_commit_is_none_for_a_bare_repo_beside_an_empty_git_dir(
+    project: tuple[Project, Path], tmp_path: Path
+) -> None:
+    _proj, wd = project
+    bare = tmp_path / "bare"
+    git("clone", "--bare", str(wd), str(bare), cwd=tmp_path)
+    git("config", "core.bare", "false", cwd=bare)
+    git("config", "core.worktree", str(bare), cwd=bare)
+    (bare / ".git").mkdir()
+
+    assert checkout_commit(bare) is None
 
 
 def test_origin_url_reads_the_remote_by_path(

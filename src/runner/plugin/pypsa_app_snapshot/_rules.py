@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from fnmatch import fnmatchcase
-from posixpath import basename, dirname, join, normpath
+from posixpath import basename, dirname, isabs, join, normpath
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
 _SNAKEMAKE = (
     "conda",
@@ -85,6 +85,27 @@ def climbs_after_name(target: str) -> bool:
         elif part not in ("", "."):
             named = True
     return False
+
+
+def link_inside(path: str, target: str) -> bool:
+    """Whether the link at `path` names a relative target inside the workdir.
+
+    An excluded path such as `.git` does not count as inside.
+    """
+    if not target or isabs(target) or "\0" in target or climbs_after_name(target):
+        return False
+    resolved = normpath(join(dirname(path), target))
+    return (
+        resolved != ".."
+        and not resolved.startswith("../")
+        and not is_excluded(resolved)
+    )
+
+
+def beneath_link(path: str, links: Collection[str]) -> bool:
+    """Whether a folder on the way to `path` is itself one of `links`."""
+    parts = path.split("/")
+    return any("/".join(parts[:i]) in links for i in range(1, len(parts)))
 
 
 def link_destination(path: str, target: str) -> str | None:

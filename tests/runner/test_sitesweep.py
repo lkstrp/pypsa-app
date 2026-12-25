@@ -198,7 +198,6 @@ def test_live_digests_reads_links_and_proposals(store, tmp_path):
             {
                 "files": [{"hash": prop_file}],
                 "blobs": [{"hash": prop_blob}],
-                "bundle_hash": None,
             }
         )
     )

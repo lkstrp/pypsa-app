@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import threading
@@ -20,8 +21,6 @@ import pytest
 from runner import _control as control
 from runner._backend import (
     ShellBackend,
-    _dump_git,
-    _parse_git,
     _read_app_file,
     build_backend,
     cut_chunk,
@@ -41,7 +40,6 @@ from runner._runstate import (
     REASON_NEVER_STARTED,
     REASON_UNREADABLE_EXIT,
 )
-from runner._transport import CommandResult
 from runner.calls._envstore import EnvRef
 from runner.pixi import PixiLayout
 from runner.plugin import LOGGER_PACKAGE, STORAGE_PACKAGE, plugin_files
@@ -256,12 +254,6 @@ class _FailingEnvs:
         raise LaunchError("env boom")
 
 
-def _git_ok(transport: FakeTransport) -> FakeTransport:
-    transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-    transport.responses["status --porcelain"] = CommandResult(0, "", "")
-    return transport
-
-
 def _control_files(transport: FakeTransport) -> list[str]:
     cdir = str(control.control_dir(WORKDIR, JOB_ID))
     return [key for key in transport.files if key.startswith(cdir)]
@@ -270,8 +262,6 @@ def _control_files(transport: FakeTransport) -> list[str]:
 class TestCreate:
     async def test_script_uses_the_store_manifest_when_there_is_a_store(self) -> None:
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         backend = ShellBackend(transport, _config(), _FixedEnvs())
 
         await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
@@ -279,35 +269,40 @@ class TestCreate:
         script = transport.files[_marker()].decode()
         assert "--manifest-path /store/h/pixi.toml --no-install" in script
 
-    async def test_issues_git_commands_with_workdir_as_cwd(self) -> None:
+    async def test_launch_without_a_checkout_reports_the_handed_commit(
+        self, tmp_path: Path
+    ) -> None:
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
+        backend = ShellBackend(transport, _config())
+        spec = JobCreate(workdir_path=str(tmp_path), git_sha="abc123")
+
+        status, created = await backend.create(JOB_ID, spec)
+
+        assert created is True
+        assert status.git_sha == "abc123"
+        written = transport.files[
+            str(control.control_file(str(tmp_path), JOB_ID, control.GIT_FILE))
+        ]
+        assert json.loads(written) == {"sha": "abc123"}
+        assert not any("git" in c.split() for c in transport.commands)
+
+    async def test_launch_without_a_commit_writes_no_git_file(self) -> None:
+        transport = FakeTransport(live_on_spawn=True)
         backend = ShellBackend(transport, _config())
 
-        await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+        status, _ = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
 
-        assert transport.run_cwds == [WORKDIR, WORKDIR, WORKDIR]
-
-    async def test_git_probes_carry_the_hardening(self) -> None:
-        transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
-        backend = ShellBackend(transport, _config())
-
-        await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
-        probes = [c for c in transport.commands if " git " in f" {c}"]
-        assert len(probes) == 3
-        assert all("credential.helper" in c for c in probes)
+        assert _git_path() not in transport.files
+        assert status.git_sha is None
 
     async def test_writes_the_three_control_files(self) -> None:
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         backend = ShellBackend(transport, _config())
 
-        await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+        await backend.create(
+            JOB_ID,
+            JobCreate(workdir_path=WORKDIR, git_sha="deadbeef"),
+        )
 
         cdir = str(control.control_dir(WORKDIR, JOB_ID))
         expected = {
@@ -329,37 +324,25 @@ class TestCreate:
             f"{cdir}/{control.HEARTBEAT_FILE}",
         }
 
-    async def test_git_json_records_sha_and_dirty(self) -> None:
+    async def test_a_retried_create_reports_the_first_commit(self) -> None:
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(
-            0, " M changed.py\n", ""
+        backend = ShellBackend(transport, _config())
+        await backend.create(
+            JOB_ID,
+            JobCreate(workdir_path=WORKDIR, git_sha="deadbeef"),
         )
-        backend = ShellBackend(transport, _config())
 
-        status, created = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
-        assert created is True
-        assert status.git_sha == "deadbeef"
-        assert status.git_dirty is True
-
-    async def test_second_create_is_idempotent(self) -> None:
-        transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
-        backend = ShellBackend(transport, _config())
-        spec = JobCreate(workdir_path=WORKDIR)
-        await backend.create(JOB_ID, spec)
-        transport.commands.clear()
-
-        status, created = await backend.create(JOB_ID, spec)
+        status, created = await backend.create(
+            JOB_ID,
+            JobCreate(workdir_path=WORKDIR, git_sha="cafecafe"),
+        )
 
         assert created is False
-        assert transport.commands == []
+        assert len(transport.spawned) == 1
         assert status.git_sha == "deadbeef"
 
     async def test_a_handed_back_job_reports_its_own_token_digest(self) -> None:
-        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        transport = FakeTransport(live_on_spawn=True)
         backend = ShellBackend(transport, _config())
         await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR, store_token="old"))
 
@@ -376,8 +359,6 @@ class TestCreate:
         dead on every backend that acts on it (the microVM transport).
         """
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         backend = ShellBackend(transport, _config())
         spec = JobCreate(workdir_path=WORKDIR, max_duration_seconds=3600)
 
@@ -392,8 +373,6 @@ class TestCreate:
         """A run VM shadows `.pypsa-app` except the run's own control dir, so
         a configfile elsewhere under it is copied in and the copy is run."""
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         workdir = str(tmp_path)
         source = _write_hub_config(tmp_path, b"fail: false\n")
         backend = ShellBackend(transport, _config())
@@ -412,8 +391,6 @@ class TestCreate:
         """A remote transport never pushes `.pypsa-app/`, so the source is read
         from the hub's own workdir, not through the transport."""
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         workdir = str(tmp_path)
         source = _write_hub_config(tmp_path, b"fail: false\n")
         assert f"{workdir}/{source}" not in transport.files
@@ -428,8 +405,6 @@ class TestCreate:
 
     async def test_workflow_configfile_is_passed_through(self) -> None:
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         backend = ShellBackend(transport, _config())
 
         await backend.create(
@@ -442,8 +417,6 @@ class TestCreate:
         self, tmp_path: Path
     ) -> None:
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         backend = ShellBackend(transport, _config())
 
         with pytest.raises(LaunchError, match="configfile not found"):
@@ -463,8 +436,6 @@ class TestCreate:
         """A non-UTF-8 study config is refused, never staged with its bytes
         replaced."""
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         source = _write_hub_config(tmp_path, b"a: \xe9\n")
         backend = ShellBackend(transport, _config())
 
@@ -480,8 +451,6 @@ class TestCreate:
         self, tmp_path: Path
     ) -> None:
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         source = ".pypsa-app/sessions/s1/runs/1/config.yaml"
         (tmp_path / source).mkdir(parents=True)
         backend = ShellBackend(transport, _config())
@@ -497,8 +466,6 @@ class TestCreate:
         self, tmp_path: Path
     ) -> None:
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         workdir = str(tmp_path)
         source = _write_hub_config(tmp_path, b"")
         backend = ShellBackend(transport, _config())
@@ -512,8 +479,6 @@ class TestCreate:
         self, tmp_path: Path
     ) -> None:
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         source = _write_hub_config(tmp_path, b"x" * ((1 << 20) + 1))
         backend = ShellBackend(transport, _config())
 
@@ -526,7 +491,7 @@ class TestCreate:
         token = tmp_path / ".pypsa-app" / "runs" / "other" / control.STORE_TOKEN_FILE
         token.parent.mkdir(parents=True)
         token.write_bytes(b"bearer-of-other-run\n")
-        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        transport = FakeTransport(live_on_spawn=True)
         backend = ShellBackend(transport, _config())
 
         with pytest.raises(LaunchError):
@@ -548,7 +513,7 @@ class TestCreate:
         link = workdir / ".pypsa-app" / "sessions" / "s1" / "runs" / "1" / "config.yaml"
         link.parent.mkdir(parents=True)
         link.symlink_to(secret)
-        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        transport = FakeTransport(live_on_spawn=True)
         backend = ShellBackend(transport, _config())
 
         with pytest.raises(LaunchError):
@@ -569,7 +534,7 @@ class TestCreate:
         sessions = workdir / ".pypsa-app" / "sessions"
         sessions.mkdir(parents=True)
         (sessions / "s1").symlink_to(tmp_path / "outside")
-        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        transport = FakeTransport(live_on_spawn=True)
         backend = ShellBackend(transport, _config())
 
         with pytest.raises(LaunchError):
@@ -614,8 +579,6 @@ class TestCreate:
         """The read itself is capped, so a file that grows past the limit between
         the fstat and the read is refused, not read whole."""
         transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
         source = _write_hub_config(tmp_path, b"x" * ((1 << 20) + 1))
         real_fstat = os.fstat
 
@@ -634,21 +597,6 @@ class TestCreate:
 
         staged = control.control_file(str(tmp_path), JOB_ID, control.CONFIG_FILE)
         assert str(staged) not in transport.files
-
-    async def test_git_probe_failure_raises_launch_error(self) -> None:
-        transport = FakeTransport(live_on_spawn=True)
-        transport.responses["rev-parse HEAD"] = CommandResult(
-            128, "", "fatal: ambiguous argument 'HEAD'"
-        )
-        transport.responses["status --porcelain"] = CommandResult(0, "", "")
-        backend = ShellBackend(transport, _config())
-
-        with pytest.raises(LaunchError):
-            await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
-        # Nothing was written. An unborn-HEAD or lock-contended probe leaves
-        # no half-launched control directory behind.
-        assert transport.files == {}
 
     @pytest.mark.parametrize(
         ("transport", "spec", "error"),
@@ -675,7 +623,7 @@ class TestCreate:
         self, transport: _FailsOnceTransport, spec: JobCreate, error: type[Exception]
     ) -> None:
         """A launch that never started must not leave `run.sh` behind, or a retry reports `queued` forever."""
-        backend = ShellBackend(_git_ok(transport), _config())
+        backend = ShellBackend(transport, _config())
 
         with pytest.raises(error):
             await backend.create(JOB_ID, spec)
@@ -690,7 +638,7 @@ class TestCreate:
     async def test_an_env_failure_leaves_no_control_dir_and_a_retry_relaunches(
         self,
     ) -> None:
-        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        transport = FakeTransport(live_on_spawn=True)
         spec = JobCreate(workdir_path=WORKDIR)
 
         with pytest.raises(LaunchError, match="env boom"):
@@ -710,7 +658,7 @@ class TestCreate:
     async def test_a_failed_cleanup_keeps_the_original_error(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        transport = _git_ok(_FailsOnceTransport("marker", cleanup_fails=True))
+        transport = _FailsOnceTransport("marker", cleanup_fails=True)
         backend = ShellBackend(transport, _config())
 
         with (
@@ -725,7 +673,7 @@ class TestCreate:
         )
 
     async def test_a_cancelled_launch_leaves_no_control_dir(self) -> None:
-        transport = _git_ok(_HangsOnMarkerTransport())
+        transport = _HangsOnMarkerTransport()
         backend = ShellBackend(transport, _config())
 
         task = asyncio.create_task(
@@ -741,15 +689,10 @@ class TestCreate:
         assert _control_files(transport) == []
 
 
-@pytest.mark.parametrize("dirty", [True, False])
-def test_git_json_round_trips(*, dirty: bool) -> None:
-    assert _parse_git(_dump_git("deadbeef", dirty=dirty)) == ("deadbeef", dirty, False)
-
-
 class TestCreateVmCpus:
     @staticmethod
     def _backend() -> ShellBackend:
-        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        transport = FakeTransport(live_on_spawn=True)
         transport.health_report = make_vm_health()
         return ShellBackend(transport, _config())
 
@@ -765,7 +708,7 @@ class TestCreateVmCpus:
         assert again.vm_cpus == 4
 
     async def test_create_without_vm_health_reports_none(self) -> None:
-        transport = _git_ok(FakeTransport(live_on_spawn=True))
+        transport = FakeTransport(live_on_spawn=True)
         backend = ShellBackend(transport, _config())
 
         status, _ = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
@@ -791,18 +734,15 @@ class TestCreateQueued:
 
     async def test_returns_queued_without_waiting_for_a_pid(self) -> None:
         transport = FakeTransport()
-        transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-        transport.responses["status --porcelain"] = CommandResult(0, " M x\n", "")
         backend = ShellBackend(transport, _config())
 
-        status, created = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
+        status, created = await backend.create(
+            JOB_ID,
+            JobCreate(workdir_path=WORKDIR, git_sha="deadbeef"),
+        )
 
         assert created is True
-        assert (status.state, status.git_sha, status.git_dirty) == (
-            "queued",
-            "deadbeef",
-            True,
-        )
+        assert (status.state, status.git_sha) == ("queued", "deadbeef")
         assert transport.released == []
 
     async def test_stage_runs_after_the_sibling_check_before_any_write(self) -> None:
@@ -868,8 +808,6 @@ class TestCreateWorkdirBusyGuard:
         with pytest.raises(WorkdirBusyError):
             await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
 
-        # Refused before ever touching git or writing this job's own files.
-        assert transport.run_cwds == []
         assert _marker() not in transport.files
         assert transport.spawned == []
 
@@ -998,18 +936,18 @@ class TestStatus:
 
         status = await backend.status(JOB_ID, WORKDIR)
 
-        assert (status.git_sha, status.git_dirty) == (None, None)
+        assert status.git_sha is None
 
     async def test_reads_a_well_formed_git_file(self) -> None:
         transport = FakeTransport()
         transport.files[_marker()] = b"#!/bin/bash\n"
         transport.files[_exit_path()] = b"0"
-        transport.files[_git_path()] = b'{"sha": "abc123", "dirty": true}'
+        transport.files[_git_path()] = b'{"sha": "abc123"}'
         backend = ShellBackend(transport, _config())
 
         status = await backend.status(JOB_ID, WORKDIR)
 
-        assert (status.git_sha, status.git_dirty) == ("abc123", True)
+        assert status.git_sha == "abc123"
 
     @pytest.mark.parametrize("exit_bytes", [b"1\x00", b"garbage"])
     async def test_unreadable_exit_file_is_exited_without_code(
@@ -1064,35 +1002,7 @@ class TestStatus:
             status = await backend.status(JOB_ID, WORKDIR)
 
         assert (status.state, status.exit_code) == ("exited", 0)
-        assert (status.git_sha, status.git_dirty) == (None, None)
-        assert JOB_ID in caplog.text
-        assert control.GIT_FILE in caplog.text
-        assert git_bytes.decode() not in caplog.text
-
-    @pytest.mark.parametrize(
-        ("git_bytes", "expected"),
-        [
-            (b'{"sha": 5, "dirty": "yes"}', (None, None)),
-            (b'{"sha": "abc", "dirty": 1}', ("abc", None)),
-        ],
-    )
-    async def test_wrongly_typed_git_fields_are_unknown(
-        self,
-        git_bytes: bytes,
-        expected: tuple[str | None, bool | None],
-        caplog: pytest.LogCaptureFixture,
-    ) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = b"0"
-        transport.files[_git_path()] = git_bytes
-        backend = ShellBackend(transport, _config())
-
-        with caplog.at_level("WARNING", logger="runner._backend"):
-            status = await backend.status(JOB_ID, WORKDIR)
-
-        assert (status.state, status.exit_code) == ("exited", 0)
-        assert (status.git_sha, status.git_dirty) == expected
+        assert status.git_sha is None
         assert JOB_ID in caplog.text
         assert control.GIT_FILE in caplog.text
         assert git_bytes.decode() not in caplog.text

@@ -149,7 +149,7 @@ def test_a_delivered_proposal_no_longer_protects(root: Path) -> None:
     control = root / "stale-cccccccc/.pypsa-app/runs/r1"
     control.mkdir(parents=True)
     (control / "proposal.json").write_text(
-        json.dumps({"bundle_hash": sha(b"proposed")})
+        json.dumps({"files": [{"hash": sha(b"proposed")}]})
     )
     (control / "delivered.json").write_text("{}")
 

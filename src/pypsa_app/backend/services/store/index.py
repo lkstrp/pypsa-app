@@ -12,12 +12,15 @@ Snapshot index, ``projects/<project_id>/snapshots/<version:010d>.json``::
 
     {"project_id": "<uuid>", "version": <int>, "bundle_hash": "<sha256>" | null,
      "refs_digest": "<sha256>" | null, "origin_url": <str> | null,
-     "pinned_ref": <str> | null, "base_version": <int>,
+     "pinned_ref": <str> | null, "git_sha": "<commit>" | null,
+     "tracked_links": {"<relpath>": "<relative to the link's directory>"},
+     "base_version": <int>,
      "run_id": "<uuid>" | null,
      "message_id": "<uuid>" | null, "cause": "run|turn|upload|write|backfill",
      "created_at": "<iso8601>",
      "files": [{"path": "<relpath>", "hash": "<sha256>", "size": <int>,
-                "mtime_ns": <int> | null, "mode": <int> | null}],
+                "mtime_ns": <int> | null, "mode": <int> | null,
+                "tracked": <bool>}],
      "entries": [{"path": "<relpath>", "kind": "dir|link",
                   "target": "<relative to the link's directory>" | null,
                   "mtime_ns": <int> | null, "mode": <int> | null}]}
@@ -91,6 +94,7 @@ class IndexFile:
     size: int
     mtime_ns: int | None = None
     mode: int | None = None
+    tracked: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,6 +129,8 @@ class SnapshotDoc:
     refs_digest: str | None
     origin_url: str | None
     pinned_ref: str | None
+    git_sha: str | None
+    tracked_links: dict[str, str]
     base_version: int
     run_id: uuid.UUID | None
     message_id: uuid.UUID | None
@@ -146,6 +152,20 @@ def _opt_str(value: object) -> str | None:
     return None if value is None else str(value)
 
 
+def _bool(value: object) -> bool:
+    if not isinstance(value, bool):
+        msg = f"{value!r} is not a boolean"
+        raise TypeError(msg)
+    return value
+
+
+def _links(raw: object) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        msg = "tracked_links is not an object"
+        raise TypeError(msg)
+    return {str(path): str(target) for path, target in raw.items()}
+
+
 def _utc_naive(value: str) -> datetime:
     parsed = datetime.fromisoformat(value)
     if parsed.tzinfo is not None:
@@ -153,7 +173,9 @@ def _utc_naive(value: str) -> datetime:
     return parsed
 
 
-def _files(raw: object, seen: set[str] | None = None) -> list[IndexFile]:
+def _files(
+    raw: object, seen: set[str] | None = None, *, snapshot: bool = False
+) -> list[IndexFile]:
     if not isinstance(raw, list):
         msg = "files is not a list"
         raise TypeError(msg)
@@ -166,6 +188,7 @@ def _files(raw: object, seen: set[str] | None = None) -> list[IndexFile]:
             size=int(f["size"]),
             mtime_ns=_opt_int(f.get("mtime_ns")),
             mode=_opt_int(f.get("mode")),
+            tracked=_bool(f["tracked"]) if snapshot else False,
         )
         if file.size < 0:
             msg = f"negative size for {file.path!r}"
@@ -233,12 +256,14 @@ def parse_snapshot_index(data: bytes) -> SnapshotDoc:
             refs_digest=_opt_str(doc.get("refs_digest")),
             origin_url=_opt_str(doc.get("origin_url")),
             pinned_ref=_opt_str(doc.get("pinned_ref")),
+            git_sha=_opt_str(doc["git_sha"]),
+            tracked_links=_links(doc["tracked_links"]),
             base_version=int(doc["base_version"]),
             run_id=_opt_uuid(doc.get("run_id")),
             message_id=_opt_uuid(doc.get("message_id")),
             cause=str(doc["cause"]),
             created_at=_utc_naive(doc["created_at"]),
-            files=_files(doc["files"], seen),
+            files=_files(doc["files"], seen, snapshot=True),
             entries=_entries(doc.get("entries", []), seen),
         )
     except (KeyError, TypeError, AttributeError, OverflowError) as exc:

@@ -46,7 +46,6 @@ from runner._errors import (
     VmImageError,
 )
 from runner._models import JobCreate
-from runner._transport import CommandResult
 from runner._transports.slurm_ssh import ProfileError
 from runner.exechost._wire import ErrorBody
 from runner.exechost.client import ExecHostClient
@@ -64,11 +63,8 @@ REDIS_URL = "redis://localhost:6379/0"
 
 
 def _live_transport() -> FakeTransport:
-    """A fake whose spawned run is live at once, over a clean git checkout."""
-    transport = FakeTransport(live_on_spawn=True)
-    transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-    transport.responses["status --porcelain"] = CommandResult(0, "", "")
-    return transport
+    """A fake whose spawned run is live at once."""
+    return FakeTransport(live_on_spawn=True)
 
 
 class _FlakyStartTransport(FakeTransport):
@@ -394,8 +390,6 @@ async def test_unreachable_exec_host_surfaces_as_a_503_and_health_as_degraded() 
 
 async def test_runner_busy_error_surfaces_as_backend_busy() -> None:
     transport = _AlwaysBusyTransport()
-    transport.responses["rev-parse HEAD"] = CommandResult(0, "deadbeef\n", "")
-    transport.responses["status --porcelain"] = CommandResult(0, "", "")
     backend = _backend(transport)
 
     with pytest.raises(BackendBusyError) as exc:
@@ -602,10 +596,6 @@ def test_a_pulled_proposal_carries_its_held_paths_and_link_entries(
 ) -> None:
     document = {
         "base_version": 1,
-        "bundle_hash": None,
-        "refs_digest": None,
-        "origin_url": None,
-        "pinned_ref": None,
         "run_id": "00000000-0000-0000-0000-000000000001",
         "project_id": "00000000-0000-0000-0000-000000000002",
         "files": [],

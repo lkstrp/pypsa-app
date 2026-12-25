@@ -12,15 +12,14 @@ import json
 import os
 import shutil
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any
 
-from . import _gitbundle as gitbundle
 from ._client import EntryRow, FileRow, Header, Snapshot
 from ._materialise import materialise
 from ._publish import meets_held, upload_blob
 from ._rules import matches_any
-from ._walk import STATE_DIR, hash_file, tier_object, walk
+from ._walk import STATE_DIR, tier_object, walk
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -59,8 +58,9 @@ def materialise_site(
 ) -> int:
     """Bring `workdir` to the project's current snapshot and return its version.
 
-    The version is 0 when there is none. A row under a `retrieved` prefix whose blob
-    the store lacks stays absent for the workflow to rebuild.
+    No `.git` is restored on a site. The version is 0 when there is no snapshot. A row
+    under a `retrieved` prefix whose blob the store lacks stays absent for the workflow
+    to rebuild.
     """
     snapshot = store.snapshot(None)
     if snapshot is None:
@@ -72,7 +72,7 @@ def materialise_site(
         print(f"materialise: fetched {done}/{total}", flush=True)  # noqa: T201
 
     done = materialise(
-        snapshot,
+        replace(snapshot, header=replace(snapshot.header, bundle_hash=None)),
         workdir,
         tier,
         store,
@@ -170,34 +170,12 @@ def propose(
         if w.source.exists():
             _into_tier(w.source, tier_object(tier, w.hash))
 
-    digest = gitbundle.refs_digest(workdir)
     header = base.header if base else None
-    bundle_hash = None
-    new_bundle: tuple[str, int] | None = None
-    if header is not None and header.refs_digest == digest:
-        bundle_hash = header.bundle_hash
-    elif digest:
-        control.mkdir(parents=True, exist_ok=True)
-        scratch = control / "bundle.git"
-        gitbundle.create_bundle(workdir, scratch)
-        bundle_hash = hash_file(scratch)
-        new_bundle = (bundle_hash, scratch.stat().st_size)
-        _into_tier(scratch, tier_object(tier, bundle_hash))
-        scratch.unlink()
-
     blobs = {w.hash: w.size for w in walked if w.hash not in known}
-    if new_bundle and new_bundle[0] != (header.bundle_hash if header else None):
-        blobs[new_bundle[0]] = new_bundle[1]
-
     document = {
         "project_id": project_id,
         "run_id": run_id,
         "base_version": header.version or 0 if header else 0,
-        "bundle_hash": bundle_hash,
-        "refs_digest": digest,
-        "origin_url": gitbundle.origin_url(workdir)
-        or (header.origin_url if header else None),
-        "pinned_ref": header.pinned_ref if header else None,
         "files": [
             {
                 "path": w.path,
@@ -232,10 +210,6 @@ def deliver(control: Path, tier: Path, store: SnapshotStore) -> dict[str, Any]:
     header = Header(
         version=None,
         base_version=document["base_version"],
-        bundle_hash=document["bundle_hash"],
-        refs_digest=document["refs_digest"],
-        origin_url=document["origin_url"],
-        pinned_ref=document["pinned_ref"],
         run_id=document["run_id"],
         cause="run",
     )

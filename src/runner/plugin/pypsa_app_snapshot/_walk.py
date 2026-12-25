@@ -8,7 +8,7 @@ import logging
 import os
 import stat
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -42,7 +42,7 @@ _MAX_HOPS = 40
 class Walked(FileRow):
     """A row with the file its bytes are read from."""
 
-    source: Path
+    source: Path = field(kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -411,7 +411,7 @@ def _file_row(
         st.st_size,
         st.st_mtime_ns,
         stat.S_IMODE(st.st_mode),
-        Path(entry.path),
+        source=Path(entry.path),
     )
     return row, [st.st_ino, st.st_size, st.st_mtime_ns, digest]
 
@@ -452,5 +452,5 @@ def _link_row(
         size,
         link.lstat().st_mtime_ns,
         mode,
-        target,
+        source=target,
     )

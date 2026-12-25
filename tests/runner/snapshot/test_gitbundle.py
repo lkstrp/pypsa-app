@@ -224,6 +224,86 @@ def test_a_bare_repository_beside_an_empty_git_dir_is_not_read(
     assert not marker.exists()
 
 
+def _lose_the_head(repo: Path) -> None:
+    (repo / ".git" / "HEAD").unlink()
+
+
+def _garble_the_branch(repo: Path) -> None:
+    (repo / ".git" / "refs" / "heads" / "main").write_text("garbage\n")
+
+
+def _garble_the_config(repo: Path) -> None:
+    (repo / ".git" / "config").write_text("[broken\n")
+
+
+def _lose_the_objects(repo: Path) -> None:
+    shutil.rmtree(repo / ".git" / "objects")
+    (repo / ".git" / "objects").mkdir()
+
+
+def _detach_at_a_missing_commit(repo: Path) -> None:
+    (repo / ".git" / "HEAD").write_text("1" * 40 + "\n")
+
+
+def _point_to_another_repository(repo: Path) -> None:
+    (repo / ".git").rename(repo / "elsewhere")
+    (repo / ".git").write_text("gitdir: elsewhere\n")
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        _lose_the_head,
+        _garble_the_branch,
+        _garble_the_config,
+        _lose_the_objects,
+        _detach_at_a_missing_commit,
+        _point_to_another_repository,
+    ],
+)
+def test_a_repository_that_cannot_be_read_is_an_error_not_a_missing_commit(
+    origin: Path, damage: Callable[[Path], None]
+) -> None:
+    damage(origin)
+
+    with pytest.raises(gitbundle.GitError):
+        gitbundle.head_commit(origin)
+
+
+def test_a_missing_object_is_never_fetched_from_a_configured_remote(
+    tmp_path: Path, origin: Path
+) -> None:
+    (origin / "link").symlink_to("f.txt")
+    git("add", "link", cwd=origin)
+    git("commit", "-m", "link", cwd=origin)
+    blob = git("rev-parse", "HEAD:link", cwd=origin)
+    (origin / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+    marker = tmp_path / "marker"
+    for key, value in {
+        "core.repositoryformatversion": "1",
+        "extensions.partialClone": "origin",
+        "remote.origin.url": "ssh://host.invalid/repo",
+        "remote.origin.promisor": "true",
+        "core.sshCommand": f"touch {shlex.quote(str(marker))}; false",
+    }.items():
+        git("config", key, value, cwd=origin)
+
+    with pytest.raises(gitbundle.GitError):
+        gitbundle.head_state(origin)
+    assert not marker.exists()
+
+    # Control, plain git asks the remote.
+    with pytest.raises(subprocess.CalledProcessError):
+        git("cat-file", "blob", blob, cwd=origin)
+    assert marker.exists()
+
+
+def test_a_new_branch_without_a_commit_has_no_head_commit(origin: Path) -> None:
+    git("symbolic-ref", "HEAD", "refs/heads/new", cwd=origin)
+
+    assert gitbundle.head_commit(origin) is None
+
+
 def test_bundling_a_shallow_checkout_runs_no_hook(
     tmp_path: Path, shallow: Path
 ) -> None:

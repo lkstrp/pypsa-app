@@ -11,6 +11,7 @@ from pypsa_app.backend.models import RunStatus
 from pypsa_app.backend.services.runs.status import (
     REASON_ADOPTION_FAILED,
     REASON_BACKEND_UNREACHABLE,
+    REASON_GIT_UNREADABLE,
     REASON_JOB_UNKNOWN,
     REASON_NONZERO_EXIT,
     REASON_PREPARATION_FAILED,
@@ -29,6 +30,10 @@ class WorkflowFailedError(RuntimeError):
 
 class PreparationError(RuntimeError):
     """The workflow checkout could not be brought into a runnable state."""
+
+
+class GitUnreadableError(PreparationError):
+    """The project has a `.git` that cannot be read."""
 
 
 class _BackendUnreachableError(RuntimeError):
@@ -175,6 +180,10 @@ def _ending_for(  # noqa: PLR0911 one flat mapping table, one return per ending
     stop_job = may_be_live
     if not isinstance(exc, Exception):
         return _Outcome(RunStatus.CANCELLED, stop_job=stop_job)
+    if isinstance(exc, GitUnreadableError):
+        return _Outcome(
+            RunStatus.FAILED, reason=REASON_GIT_UNREADABLE, stop_job=stop_job
+        )
     if isinstance(exc, PreparationError) or phase is _Phase.PREPARE:
         return _Outcome(RunStatus.FAILED, reason=REASON_PREPARATION_FAILED)
     if adoption:

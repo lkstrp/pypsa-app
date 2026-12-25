@@ -9,7 +9,7 @@ import pytest
 from runner._errors import TransportError
 from runner._transports.slurm_ssh import pull_plan
 
-A, B, C, D = ("a" * 64, "b" * 64, "c" * 64, "d" * 64)
+A, B, C = ("a" * 64, "b" * 64, "c" * 64)
 
 
 def _row(path: str, digest: str, size: int = 1) -> dict[str, Any]:
@@ -17,9 +17,9 @@ def _row(path: str, digest: str, size: int = 1) -> dict[str, Any]:
 
 
 def _doc(
-    files: list[dict[str, Any]], blobs: list[dict[str, Any]] | None = None, **extra: Any
+    files: list[dict[str, Any]], blobs: list[dict[str, Any]] | None = None
 ) -> dict[str, Any]:
-    return {"files": files, "blobs": blobs or [], **extra}
+    return {"files": files, "blobs": blobs or []}
 
 
 @pytest.mark.parametrize(
@@ -41,27 +41,6 @@ def _doc(
             id="roots-with-leading-or-trailing-slash",
         ),
         pytest.param(
-            _doc([_row("scripts/b.py", B)], bundle_hash=D),
-            [],
-            {B, D},
-            {},
-            id="bundle-hash-set",
-        ),
-        pytest.param(
-            _doc([_row("scripts/b.py", B)], bundle_hash=None),
-            [],
-            {B},
-            {},
-            id="bundle-hash-none",
-        ),
-        pytest.param(
-            _doc([_row("scripts/b.py", B)], bundle_hash=""),
-            [],
-            {B},
-            {},
-            id="bundle-hash-empty",
-        ),
-        pytest.param(
             _doc([_row("results/a.nc", A, 7)], [{"hash": C, "size": 2}]),
             ["results"],
             set(),
@@ -81,13 +60,6 @@ def _doc(
             {B},
             {},
             id="pulled-row-without-size",
-        ),
-        pytest.param(
-            _doc([_row("scripts/b.py", B)], bundle_hash=0),
-            [],
-            {B},
-            {},
-            id="falsy-non-str-bundle-hash",
         ),
         pytest.param(
             _doc([{"path": "results/a.nc", "hash": A, "size": "big"}]),
@@ -118,9 +90,6 @@ def test_pull_plan(
             _doc([_row("results/a.nc", A)], [{"hash": "../x", "size": 1}]),
             id="hash-in-a-blob",
         ),
-        pytest.param(
-            _doc([_row("results/a.nc", A)], bundle_hash="A" * 64), id="bundle-hash"
-        ),
     ],
 )
 def test_pull_plan_refuses_a_malformed_hash(document: dict[str, Any]) -> None:
@@ -148,7 +117,6 @@ def test_pull_plan_refuses_a_malformed_hash(document: dict[str, Any]) -> None:
         pytest.param(_doc([], [{"size": 1}]), id="blob-without-hash"),
         pytest.param(_doc([], [{"hash": 7, "size": 1}]), id="blob-hash-not-str"),
         pytest.param(_doc([], [{"hash": A}]), id="blob-without-size"),
-        pytest.param(_doc([], bundle_hash=["x"]), id="bundle-hash-not-str"),
         pytest.param(
             _doc([{"path": "results/a.nc", "hash": A}]),
             id="site-held-row-without-size",
