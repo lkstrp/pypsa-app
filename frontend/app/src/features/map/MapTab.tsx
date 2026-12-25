@@ -1,5 +1,5 @@
 /** A map document's tab: its layers stacked, bottom-first, over the shared basemap. */
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react"
 import { sameViewport, type Bounds, type Viewport } from "@/components/map"
 import { Button } from "@/components/ui/button"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
@@ -39,6 +39,19 @@ export default function MapTab() {
   const [cam, setCam] = useTabField("cam")
   // The engine's first report is its own fit, never a user move.
   const reported = useRef(false)
+
+  // Measured, since the strip's controls wrap in a narrow pane.
+  const [stripHeight, setStripHeight] = useState(0)
+  const stripRef = useCallback((strip: HTMLDivElement) => {
+    const measure = () => setStripHeight(strip.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(strip)
+    return () => {
+      observer.disconnect()
+      setStripHeight(0)
+    }
+  }, [])
 
   const [viewBounds, setViewBounds] = useState<Bounds | null>(null)
   const { map, rows, states } = useMapLayers(
@@ -102,12 +115,16 @@ export default function MapTab() {
 
   return (
     <PickerHostContext.Provider value={groupId}>
-      <div className="@container absolute inset-0 flex">
-        {/* Beside the map from @3xl, narrower it floats over the map's left edge. */}
+      <div
+        className="@container absolute inset-0 flex"
+        style={{ "--strip-height": `${stripHeight}px` } as CSSProperties}
+      >
+        {/* Beside the map from @3xl, narrower it floats over the map's left edge and ends above the
+            bottom-centre pill, which the time strip lifts by its own height. */}
         {drawer && (
           <div
             data-slot="layers-drawer"
-            className="absolute top-2 bottom-20 left-2 z-sticky flex w-72 max-w-full flex-col overflow-hidden bg-popover @3xl:static @3xl:z-auto @3xl:m-2 @3xl:mr-0 @3xl:shrink-0"
+            className="absolute top-2 bottom-20 left-2 mb-(--strip-height) max-md:bottom-24 z-sticky flex w-72 max-w-full flex-col overflow-hidden bg-popover @3xl:static @3xl:z-auto @3xl:m-2 @3xl:mr-0 @3xl:shrink-0"
           >
             <LayersDrawer />
           </div>
@@ -126,6 +143,7 @@ export default function MapTab() {
             drawer={drawer}
             onToggleDrawer={() => setDrawer(!drawer)}
             legendCard={legendCard}
+            stripRef={stripRef}
             emptyState={
               <EmptyMap
                 buttonRef={addButton}
@@ -139,7 +157,7 @@ export default function MapTab() {
         {sheetOpen && (
           <div
             data-slot="layer-sheet"
-            className="absolute top-2 right-2 bottom-20 z-sticky w-72 max-w-full overflow-hidden bg-popover @3xl:static @3xl:z-auto @3xl:m-2 @3xl:ml-0 @3xl:shrink-0"
+            className="absolute top-2 right-2 bottom-20 mb-(--strip-height) max-md:bottom-24 z-sticky w-72 max-w-full overflow-hidden bg-popover @3xl:static @3xl:z-auto @3xl:m-2 @3xl:ml-0 @3xl:shrink-0"
           >
             <LayerSheet
               key={selectedRow.id}

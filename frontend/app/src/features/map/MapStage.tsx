@@ -1,5 +1,5 @@
 /** The map stage of the Map tab. */
-import { useMemo, useRef, useState, type ReactNode } from "react"
+import { useMemo, useRef, useState, type ReactNode, type Ref } from "react"
 import {
   MapCanvas,
   type Bounds,
@@ -29,6 +29,7 @@ export function MapStage({
   onToggleDrawer,
   legendCard,
   emptyState,
+  stripRef,
 }: {
   /** What `useLayerMap` made of the host's layers: groups, bounds, clock, selection and hover. */
   map: LayerMap
@@ -47,6 +48,8 @@ export function MapStage({
   legendCard?: ReactNode
   /** Shown over the canvas when the map is empty; the basemap controls stay. */
   emptyState?: ReactNode
+  /** The time strip's box, mounted only while a layer varies in time. */
+  stripRef?: Ref<HTMLDivElement>
 }) {
   const { data: version } = useVersion({ throwOnError: false })
   const [hover, setHover] = useState<SceneHover | null>(null)
@@ -156,14 +159,16 @@ export function MapStage({
         </MapCanvas>
       </div>
       {merged && (
-        <TimeStrip
-          axis={merged}
-          value={selectionOf(clock.live, merged)}
-          onChange={(sel) => clock.setLive(clockOf(sel, merged))}
-          onCommit={(sel) => clock.commit(clockOf(sel, merged))}
-          playing={clock.playing}
-          onPlayingChange={clock.setPlaying}
-        />
+        <div ref={stripRef} className="shrink-0">
+          <TimeStrip
+            axis={merged}
+            value={selectionOf(clock.live, merged)}
+            onChange={(sel) => clock.setLive(clockOf(sel, merged))}
+            onCommit={(sel) => clock.commit(clockOf(sel, merged))}
+            playing={clock.playing}
+            onPlayingChange={clock.setPlaying}
+          />
+        </div>
       )}
     </div>
   )
