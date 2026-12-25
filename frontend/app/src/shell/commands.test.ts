@@ -24,6 +24,7 @@ import {
   enterActionLabel,
 } from "./commands"
 import { LIBRARY_KINDS } from "@/features/library"
+import { useShellStore } from "./store"
 
 const MAP = { kind: "map", mapId: "m1", projectId: "p1" } as const
 const MAP_REF = { kind: "map", id: "m1" }
@@ -123,7 +124,7 @@ describe("groupedCommands", () => {
   it("offers no sidebar or explorer toggle", () => {
     expect(commands.find((c) => c.id === "panel.sidebar")).toBeUndefined()
     expect(commands.find((c) => c.id === "panel.explorer")).toBeUndefined()
-    expect(commands.some((c) => /sidebar|explorer/i.test(c.label))).toBe(false)
+    expect(commands.some((c) => /sidebar|toggle explorer/i.test(c.label))).toBe(false)
   })
 
   it("sends no text to the assistant; only the chat toggle addresses it", () => {
@@ -131,8 +132,8 @@ describe("groupedCommands", () => {
     expect(addressing).toEqual([])
   })
 
-  it("offers Home, Project and Runs in a workspace only", () => {
-    const names = ["nav.home", "nav.library", "nav.activity"]
+  it("offers Home, the Explorer and Chats in a workspace only", () => {
+    const names = ["nav.home", "view.explorer", "view.chats"]
     expect(ids(groupedCommands(FULL))).toEqual(expect.arrayContaining(names))
     const outside = ids(groupedCommands({ ...FULL, inWorkspace: false }))
     for (const id of names) expect(outside).not.toContain(id)
@@ -314,7 +315,7 @@ describe("dynamic command builders", () => {
 
   it("opens beside into the focused group at 3 groups when the cap is 3", () => {
     twoGroups()
-    useLayoutStore.getState().newGroup({ kind: "activity", id: "" }, "right", null)
+    useLayoutStore.getState().newGroup({ kind: "network", id: "n1" }, "right", null)
     expect(groupsNow()).toHaveLength(3)
     home().run({ ...FULL, beside: true })
     expect(groupsNow()).toHaveLength(3)
@@ -370,8 +371,23 @@ describe("dynamic command builders", () => {
       kind: "home",
       projectId: "p1",
     })
+    useLayoutStore.getState().open({ kind: "report", reportId: "r9", projectId: "p1" })
     expect(groupsNow()).toHaveLength(3)
     expect(newGroupCmd().enabled?.(FULL)).toBe(false)
+  })
+
+  it("opens the Explorer from a single-tab group at the cap", () => {
+    useShellStore.setState(useShellStore.getInitialState())
+    twoGroups()
+    useLayoutStore.getState().newGroup({ kind: "home", id: "" }, "right", null, {
+      kind: "home",
+      projectId: "p1",
+    })
+    expect(groupsNow()).toHaveLength(3)
+    expect(newGroupCmd().enabled?.(FULL)).toBe(true)
+    newGroupCmd().run(FULL)
+    expect(useShellStore.getState().views.p1).toBe("explorer")
+    expect(groupsNow()).toHaveLength(3)
   })
 
   it("opens one project per entry at its workspace route", () => {
@@ -695,7 +711,8 @@ describe("tabCommands", () => {
   })
 
   it("no longer carries the global view commands", () => {
-    expect(commands.some((c) => c.id.startsWith("view.") && c.id !== "view.chat")).toBe(false)
+    const views = commands.map((c) => c.id).filter((id) => id.startsWith("view."))
+    expect(views.filter((id) => id !== "view.chat").sort()).toEqual(["view.chats", "view.explorer"])
     expect(commands.find((c) => c.id === "view.map")).toBeUndefined()
   })
 })
@@ -709,5 +726,46 @@ describe("enterActionLabel", () => {
     expect(enterActionLabel("Compare with…")).toBe("Compare")
     for (const g of ["Actions", "Create", "Navigation", "View", "Editor", "Chat", "Help", "Theme"])
       expect(enterActionLabel(g)).toBe("Run command")
+  })
+})
+
+describe("the view commands", () => {
+  const command = (id: string) => commands.find((c) => c.id === id)!
+
+  beforeEach(() => {
+    useShellStore.setState(useShellStore.getInitialState())
+    resetLayoutStore()
+    useLayoutStore.getState().setActiveProject("p1")
+    seedTabs([MAP])
+  })
+
+  afterEach(() => {
+    useLayoutStore.setState({ projects: {}, activeProjectId: null })
+  })
+
+  it.each([
+    ["view.explorer", "Open Explorer", "explorer"],
+    ["view.chats", "Open Chats", "chats"],
+  ] as const)("%s opens its view and leaves the stage alone", (id, label, view) => {
+    const before = stageKeys()
+    expect(command(id)).toMatchObject({ label, group: "View" })
+    expect(command(id).enabled!(FULL)).toBe(true)
+    command(id).run(FULL)
+    expect(useShellStore.getState().views.p1).toBe(view)
+    expect(useShellStore.getState().sheetView).toBeNull()
+    expect(stageKeys()).toEqual(before)
+  })
+
+  it.each([
+    ["view.explorer", "explorer"],
+    ["view.chats", "chats"],
+  ] as const)("%s opens the sheet below md", (id, view) => {
+    command(id).run({ ...FULL, isMobile: true })
+    expect(useShellStore.getState().sheetView).toBe(view)
+    expect(useShellStore.getState().views).toEqual({})
+  })
+
+  it("is offered inside a project alone", () => {
+    expect(command("view.explorer").enabled!({ ...FULL, inWorkspace: false })).toBe(false)
   })
 })

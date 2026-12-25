@@ -24,11 +24,11 @@ const redo = (page: Page) => page.getByRole("button", { name: "Redo", exact: tru
 const account = (page: Page) => page.getByRole("button", { name: "Account" })
 const commandBar = (page: Page) => page.locator('[data-slot="command-bar"]')
 
-/** "Open Project" from the palette: one layout change, so the stage gains history. */
-async function openProject(page: Page) {
+/** Open Home from the palette, one layout change that gives the stage history. */
+async function openHome(page: Page) {
   await page.getByRole("button", { name: "Type a command or search…" }).click()
-  await page.getByPlaceholder("Search commands").fill("Open Project")
-  await page.getByRole("option", { name: "Open Project" }).click()
+  await page.getByPlaceholder("Search commands").fill("Home")
+  await page.getByRole("option", { name: "Home", exact: true }).click()
 }
 
 test.describe("phone", () => {
@@ -51,7 +51,7 @@ test.describe("phone", () => {
     expect((await box(onStage)).right).toBeLessThanOrEqual((await box(account(page))).left)
     const centreBefore = (await box(commandBar(page))).centre
 
-    await openProject(page)
+    await openHome(page)
     await expect(undo(page)).toBeVisible()
     await expect(undo(page)).toBeEnabled()
     await expect(redo(page)).toBeVisible()

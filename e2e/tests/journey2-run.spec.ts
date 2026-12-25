@@ -85,7 +85,7 @@ async function launchRun(
 
 /**
  * The active strip tab's status glyph (RunStatusDot). Scoped to the tab strip
- * because the Project tab lists the same run with its own glyph.
+ * because the Explorer lists the same run with its own glyph.
  */
 function runStatusGlyph(page: Page): Locator {
   return page

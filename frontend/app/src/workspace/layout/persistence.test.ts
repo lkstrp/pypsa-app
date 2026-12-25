@@ -55,3 +55,35 @@ describe("parseStoredWorkspace layout", () => {
     expect(layoutOf(raw)).toEqual({ groups: [] })
   })
 })
+
+describe("parseStoredWorkspace retired panels", () => {
+  const stored = (kind: string, id = "") => ({ ref: { kind, id } })
+  const compare = stored("compare", "library:|network:a")
+
+  it("drops them from a stored layout and the recent list", () => {
+    const { layout, recent } = parseStoredWorkspace({
+      projects: {
+        p1: {
+          layout: {
+            groups: [
+              { tabs: [stored("library")], active: 0, size: 30 },
+              { tabs: [stored("activity"), compare, tab("a")], active: 2, size: 70 },
+            ],
+          },
+          recent: [stored("library").ref, compare.ref, tab("a").ref, stored("activity").ref],
+        },
+      },
+    }).projects.p1
+    expect(layout.groups.map((g) => [g.size, g.active, g.tabs.map((t) => t.ref.id)])).toEqual([
+      [100, 0, ["a"]],
+    ])
+    expect(recent).toEqual([tab("a").ref])
+  })
+
+  it("drops them from a stored legacy tree", () => {
+    const l = layoutOf({
+      root: { type: "pane", id: "p1", tabs: [stored("library"), tab("a")], active: 1 },
+    })
+    expect(l.groups.map((g) => [g.active, g.tabs.map((t) => t.ref.id)])).toEqual([[0, ["a"]]])
+  })
+})

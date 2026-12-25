@@ -4,7 +4,7 @@ import { QueryBoundary } from "@/components/QueryBoundary"
 import { UnseenDot } from "@/components/unseen-dot"
 import { Row } from "@/components/list-rows"
 import { RunStatusDot } from "@/components/run-status"
-import { LIBRARY_KINDS } from "@/features/library"
+import { LIBRARY_KINDS, useProjectListing } from "@/features/library"
 import { isTerminalRun, useProject, useProjectRuns } from "@/lib/api/queries"
 import { canEdit } from "@/lib/roles"
 import { runLabel } from "@/lib/run-label"
@@ -49,18 +49,14 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
 /** Recent surfaces that are off the stage and still in the project's library. */
 function LeftOff({ projectId, onStage }: { projectId: string; onStage: readonly TabDescriptor[] }) {
   const recents = useRecentSurfaces()
-  // Fixed loop over a static table, so hook order is stable.
-  const lists = LIBRARY_KINDS.map((kind) => ({
-    kind,
-    list: kind.explorer!.useList(projectId),
-  }))
+  const lists = useProjectListing(projectId)
   /** A library kind's surface its loaded list no longer holds, say a deleted report. */
   const gone = (desc: TabDescriptor) => {
-    const entry = lists.find((l) => l.kind.id === desc.kind)
-    const items = entry?.list.items
-    if (!entry || !items || entry.list.unavailable) return false
+    const list = lists.find((l) => l.kind === desc.kind)
+    if (!list?.items || list.unavailable) return false
+    const { explorer } = kindOf(desc)
     const key = tabKey(desc)
-    return !items.some((i) => tabKey(entry.kind.explorer!.rowOf(i, projectId).desc) === key)
+    return !list.items.some((i) => tabKey(explorer!.rowOf(i, projectId).desc) === key)
   }
 
   const stageKeys = new Set(onStage.map(tabKey))

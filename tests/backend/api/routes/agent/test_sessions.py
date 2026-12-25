@@ -9,7 +9,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from pypsa_app.backend.agent.loop import turn_deps
@@ -37,6 +37,7 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.schemas.address import Address
+from pypsa_app.backend.schemas.agent import AgentSessionSummary
 from pypsa_app.backend.schemas.session_events import TextDeltaFrame
 from pypsa_app.backend.services.assistant import monitors as monitors_module
 from pypsa_app.backend.services.assistant.graph import (
@@ -44,6 +45,7 @@ from pypsa_app.backend.services.assistant.graph import (
     current_node,
     current_step,
 )
+from pypsa_app.backend.services.assistant.node_models import summaries
 from pypsa_app.backend.services.assistant.session_log import publish
 from pypsa_app.backend.services.assistant.session_view import message_frame
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
@@ -933,6 +935,58 @@ def test_session_list_filters_by_parent(agent_client, db: Session) -> None:
     assert r.json()[0]["parent_message_id"] == str(message.id)
 
 
+def _listed_running(agent_client) -> dict[str, bool]:
+    listed = agent_client.get(f"{AGENT_PREFIX}/sessions/").json()
+    return {s["id"]: s["running"] for s in listed}
+
+
+@pytest.mark.parametrize(
+    ("status", "running"),
+    [
+        ("queued", True),
+        ("streaming", True),
+        ("complete", False),
+        ("cancelled", False),
+        ("interrupted", False),
+    ],
+)
+def test_session_list_reports_a_running_reply(
+    agent_client, db: Session, session_id, status, running
+) -> None:
+    assert _listed_running(agent_client) == {session_id: False}
+    _seed_reply(db, session_id, "assistant", "a", status=status)
+
+    assert _listed_running(agent_client) == {session_id: running}
+
+
+def test_session_summaries_read_running_in_a_fixed_number_of_queries(
+    agent_client, db: Session, project
+) -> None:
+    ids = [_create_session(agent_client, str(project.id)) for _ in range(3)]
+    _seed_reply(db, ids[1], "assistant", "a", status="streaming")
+    rows = [db.get(AgentSession, uuid.UUID(i)) for i in ids]
+
+    def count(sessions: list[AgentSession]) -> int:
+        statements: list[str] = []
+
+        def _capture(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        event.listen(db.get_bind(), "before_cursor_execute", _capture)
+        try:
+            summaries(db, sessions, AgentSessionSummary)
+        finally:
+            event.remove(db.get_bind(), "before_cursor_execute", _capture)
+        return len(statements)
+
+    assert count(rows) == count(rows[:1])
+    assert [s.running for s in summaries(db, rows, AgentSessionSummary)] == [
+        False,
+        True,
+        False,
+    ]
+
+
 def _post_with_context(
     agent_client: TestClient, session_id: str, context: dict | None
 ) -> uuid.UUID:
@@ -1012,6 +1066,7 @@ async def test_the_turn_renders_the_stage_with_positions_and_every_kind(
         "group 2 (right, side, last used):",
         'report "Scenario notes", address report:scenario-notes (shown)',
         "map:main",
+        # A browser tab on an older build may still list retired surface kinds.
         "library:l",
         "activity:feed",
         "home:start",

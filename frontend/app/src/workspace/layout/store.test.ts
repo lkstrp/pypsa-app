@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import "../kinds"
 import * as H from "./history"
 import type { TabDescriptor } from "../kinds"
-import { rendererOf } from "../registry"
 import { refKey, type Layout, type SurfaceRef } from "./model"
 import { DEFAULT_FRAME, parseFrame } from "./persistence"
 import {
@@ -297,48 +296,6 @@ describe("actions", () => {
   })
 })
 
-describe("newGroup sizing", () => {
-  const net_ = () => rendererOf("network")!
-  afterEach(() => {
-    delete net_().groupWidth
-  })
-
-  beforeEach(() => {
-    s().open(A)
-    s().open(B)
-  })
-
-  it("sizes the group from the kind's groupWidth and the stage width", () => {
-    net_().groupWidth = 300
-    s().setStageWidth(1200)
-    s().newGroup(refOf(B), "right", null)
-    expect(groups().map((g) => g.size)).toEqual([75, 25])
-  })
-
-  it("clamps to 15 and 50 percent", () => {
-    net_().groupWidth = 100
-    s().setStageWidth(1200)
-    s().newGroup(refOf(B), "right", null)
-    expect(groupOf(B).size).toBe(15)
-    s().undo()
-    net_().groupWidth = 1000
-    s().newGroup(refOf(B), "right", null)
-    expect(groupOf(B).size).toBe(50)
-  })
-
-  it("uses the model default without a stage width", () => {
-    net_().groupWidth = 300
-    s().newGroup(refOf(B), "right", null)
-    expect(groups().map((g) => g.size)).toEqual([50, 50])
-  })
-
-  it("uses the model default without a groupWidth", () => {
-    s().setStageWidth(1200)
-    s().newGroup(refOf(B), "right", null)
-    expect(groups().map((g) => g.size)).toEqual([50, 50])
-  })
-})
-
 describe("maxGroups", () => {
   beforeEach(() => {
     s().open(A)
@@ -371,9 +328,8 @@ describe("maxGroups", () => {
     expect(groups()).toHaveLength(2)
   })
 
-  it("is not persisted, nor is the stage width", () => {
+  it("is not persisted", () => {
     s().setMaxGroups(2)
-    s().setStageWidth(900)
     const stored = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
     expect(stored.frame).toEqual({ sizes: {}, chatHidden: false })
   })

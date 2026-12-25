@@ -23,6 +23,7 @@ export const LIBRARY_KINDS: readonly TabKind[] = renderers()
 export interface KindList {
   kind: TabKindId
   items?: readonly unknown[]
+  total?: number
   unavailable?: boolean
   groupSource?: unknown
 }
@@ -51,6 +52,7 @@ export interface LibraryRow {
   label: string
   icon: ReactNode
   note?: string
+  detail?: ReactNode
   title?: string
   trailing?: ReactNode
   status?: ExplorerRowSpec["status"]
@@ -83,8 +85,6 @@ export interface LibrarySection {
   kind: TabKindId
   label: string
   count: number
-  /** The "New" menu items. */
-  actions: RowMenuItem[]
   body:
     | { state: "empty"; message: string; action?: { label: string; run(): void } }
     | { state: "loading" }
@@ -123,6 +123,7 @@ export function buildLibrary(input: LibraryInput): LibrarySection[] {
         label: spec.label,
         icon: spec.icon,
         note: spec.note,
+        detail: spec.detail,
         title: spec.title,
         trailing: spec.trailing,
         status: spec.status,
@@ -173,8 +174,7 @@ export function buildLibrary(input: LibraryInput): LibrarySection[] {
       {
         kind: id,
         label: explorer.label,
-        count: shown.length,
-        actions: explorer.categoryActions(ctx),
+        count: searching ? shown.length : (list?.total ?? shown.length),
         body: empty
           ? {
               state: "empty" as const,

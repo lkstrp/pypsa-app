@@ -75,6 +75,8 @@ export interface ExplorerCtx {
 /** One kind's list for the active project. `unavailable` hides the category (runs off). */
 interface ExplorerList<T, S = undefined> {
   items?: readonly T[]
+  /** How many there are, when `items` holds only the fetched page. */
+  total?: number
   unavailable?: boolean
   /** Extra data `groupsOf` builds its groups from. */
   groupSource?: S
@@ -102,6 +104,8 @@ export interface ExplorerRowSpec {
   status?: "running" | "queued" | "failed"
   /** Subtitle of a row that cannot open. */
   note?: string
+  /** A second line on a row that can open. */
+  detail?: ReactNode
   /** Tooltip of the row; defaults to the label. */
   title?: string
   /** A group id, see `ExplorerKind.groupsOf`. */
@@ -168,8 +172,6 @@ export interface TabKind<
   key(desc: D): string
   /** The URL after the segment. */
   encodeId(desc: D): string
-  /** Preferred px width when the surface opens as its own group. */
-  groupWidth?: number
   decodeId(raw: string, projectId: string): D | null
   fields: readonly FieldDef[]
   /** Each section owns its fields. */

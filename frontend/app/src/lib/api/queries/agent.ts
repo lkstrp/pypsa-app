@@ -125,6 +125,8 @@ const agentSessionsQuery = (filterQ?: string) =>
         }),
       ),
     staleTime: 5000,
+    // Only the open chat streams, so a reply running elsewhere settles by polling.
+    refetchInterval: (query) => (query.state.data?.some((s) => s.running) ? 5000 : false),
   })
 
 export function useAgentSessions(filterQ?: string, opts?: ReadOptions) {
@@ -152,6 +154,9 @@ interface StampedFrame {
 }
 
 const isOpen = (m: AgentMessageResponse) => m.status === "queued" || m.status === "streaming"
+
+const hasOpenReply = (view: AgentSessionView | undefined) =>
+  !!view?.messages?.some((m) => m.role === "assistant" && isOpen(m))
 
 /** The last layout part of a message, which is cumulative over the turn's steps. */
 function lastLayout(message: AgentMessageResponse): LayoutPart | null {
@@ -311,6 +316,8 @@ export function useSessionView(
           case "message": {
             const { message } = frame
             if (!fresh || message.role !== "assistant") break
+            const view = qc.getQueryData<AgentSessionView>(queryKey)
+            applySessionRunning(qc, sessionId, isOpen(message) || hasOpenReply(view))
             if (isOpen(message) || !message.active) break
             // A row settled before, or new here with versions, is a version switch, not a turn ending.
             const prior = before?.messages?.find((m) => m.id === message.id)
@@ -368,7 +375,10 @@ export function useSessionView(
             synced = generation
             handle.markSynced()
             // Runs before the buffer so the ledgers are seeded before the frames over it apply.
-            onLayoutSnapshotRef.current?.(qc.getQueryData<AgentSessionView>(queryKey))
+            const view = qc.getQueryData<AgentSessionView>(queryKey)
+            onLayoutSnapshotRef.current?.(view)
+            // A reply opened before the connect sends no `message` frame.
+            applySessionRunning(qc, sessionId, hasOpenReply(view))
             const frames = buffer
             buffer = []
             deliver(frames)
@@ -429,6 +439,7 @@ export async function createAgentSession(
     node_models: session.node_models,
     project_id: session.project_id,
     updated_at: session.updated_at,
+    running: false,
   }
   qc.setQueryData<AgentSessionSummary[]>(
     agentKeys.sessionList(projectFilterQ(projectId)),
@@ -600,6 +611,13 @@ function applySessionTitle(qc: QueryClient, sessionId: string, sessionTitle: str
   if (!sessionTitle) return
   qc.setQueriesData<AgentSessionSummary[]>({ queryKey: agentKeys.sessions() }, (old) =>
     old?.map((s) => (s.id === sessionId ? { ...s, name: sessionTitle } : s)),
+  )
+}
+
+/** Fold the open chat's reply state into the session lists without a refetch. */
+function applySessionRunning(qc: QueryClient, sessionId: string, running: boolean): void {
+  qc.setQueriesData<AgentSessionSummary[]>({ queryKey: agentKeys.sessions() }, (old) =>
+    old?.map((s) => (s.id === sessionId ? { ...s, running } : s)),
   )
 }
 

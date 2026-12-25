@@ -117,6 +117,38 @@ describe("Row leading and menu", () => {
   })
 })
 
+describe("Row view value", () => {
+  const menu = { label: "Actions for Bus", reveal: true, content: <DropdownMenuItem /> }
+
+  it("keeps the value of a medium row in the regular weight", () => {
+    render(<Row label="Bus" variant="view" open trailing="6m" />)
+    expect(screen.getByText("6m").closest("[data-slot=item-actions]")).toHaveClass("font-normal")
+  })
+
+  it("lays a revealed menu over the value and keeps it in the tab order", async () => {
+    render(<Row label="Bus" variant="view" trailing="6m" menu={menu} />)
+    const trigger = screen.getByRole("button", { name: "Actions for Bus" })
+    expect(trigger.closest("[data-slot=row-menu]")).toHaveClass("absolute")
+    expect(screen.getByText("6m")).toHaveAttribute("data-slot", "row-value")
+    await userEvent.tab()
+    await userEvent.tab()
+    expect(trigger).toHaveFocus()
+  })
+})
+
+describe("Row menu reveal", () => {
+  // jsdom applies no CSS: the classes are the only trace of when the trigger shows.
+  it("shows a focused trigger only for keyboard focus, so it never covers the value", () => {
+    const menu = { label: "Actions for Bus", reveal: true, content: <DropdownMenuItem /> }
+    render(<Row label="Bus" variant="view" trailing="6m" menu={menu} />)
+    const wrapper = screen
+      .getByRole("button", { name: "Actions for Bus" })
+      .closest("[data-slot=row-menu]")
+    expect(wrapper).toHaveClass("has-[button:focus-visible]:opacity-100")
+    expect(wrapper).not.toHaveClass("focus-within:opacity-100")
+  })
+})
+
 describe("ErrorState", () => {
   it("shows the message of a thrown Error", () => {
     render(<ErrorState error={new Error("backend is down")} />)

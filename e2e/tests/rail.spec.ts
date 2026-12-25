@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto"
 import { expect, test, type APIRequestContext, type Locator } from "@playwright/test"
 
+import { createDocument } from "../helpers/api"
 import { expectChatOnly, openPalette, rail } from "../helpers/shell"
 
 async function createProject(request: APIRequestContext): Promise<string> {
@@ -47,6 +48,8 @@ test.describe("desktop", () => {
     request,
   }) => {
     const projectId = await createProject(request)
+    const title = `e2e-report-${randomUUID().slice(0, 8)}`
+    await createDocument(request, projectId, "report", title, { markdown: "Findings." })
     await page.goto(`/projects/${projectId}`)
     await expectChatOnly(page)
     const undo = page.getByRole("button", { name: "Undo", exact: true })
@@ -55,15 +58,15 @@ test.describe("desktop", () => {
     await expect(redo).toHaveCount(0)
 
     await openPalette(page)
-    await page.getByRole("option", { name: "Open Project" }).click()
+    await page.getByRole("option", { name: "Home", exact: true }).click()
     const first = page.getByRole("region", { name: "Tab group 1" })
     await expect(first.getByRole("button", { name: "Undo", exact: true })).toBeEnabled()
     await expect(first.getByRole("button", { name: "Redo", exact: true })).toBeDisabled()
 
     // A second group to the right takes the pair over.
     await openPalette(page)
-    await page.getByPlaceholder("Search commands").fill("Open Runs")
-    await expect(page.getByRole("option", { name: "Open Runs" })).toBeVisible()
+    await page.getByPlaceholder("Search commands").fill(title)
+    await expect(page.getByRole("option", { name: title })).toBeVisible()
     await page.keyboard.press("ControlOrMeta+Enter")
     const last = page.getByRole("region", { name: "Tab group 2" })
     await expect(last.getByRole("button", { name: "Undo", exact: true })).toBeEnabled()

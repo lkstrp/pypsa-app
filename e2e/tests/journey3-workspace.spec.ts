@@ -1,9 +1,9 @@
-/** Journey 3: Project from the palette, an edge drop opening a group, a run in a new group, resize, link reopen, undo, legacy link. */
+/** Journey 3: the Explorer from the rail, an edge drop opening a group, a run in a new group, resize, link reopen, undo, legacy link. */
 import { randomUUID } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 
 import { createDocument, fillFixtureWorkflow, importFixtureNetwork } from "../helpers/api"
-import { expectChatOnly, openPalette } from "../helpers/shell"
+import { expectChatOnly, openPalette, openView } from "../helpers/shell"
 
 // Three groups need a viewport of 1440 px or more, the default 1280 caps the stage at two.
 test.use({ viewport: { width: 1600, height: 900 } })
@@ -58,21 +58,16 @@ test("groups: edge drop, resize, share, undo and an old link", async ({
   )
 
   await expectChatOnly(page)
-  await openPalette(page)
-  await page.getByPlaceholder("Search commands").fill("Open Project")
-  await page.getByRole("option", { name: "Open Project" }).click()
-  const library = page.locator('[data-pill^="library:"]')
-  await expect(library).toBeVisible()
+  const explorer = await openView(page, "Explorer")
   // Pills carry the kind id, not the URL token.
-  await page.getByRole("button", { name: network.name }).click()
+  await explorer.getByRole("button", { name: network.name }).click()
   await expect(page.locator('[data-pill^="network:"]')).toBeVisible()
   await expect(page.locator("[data-group-id]")).toHaveCount(1)
   await expect.poll(() => hashOf(page)).toMatch(/^#v2\//)
 
   // Drag the map row onto the right edge.
   // pragmatic-drag-and-drop needs real pointer input, so the drag is stepped by hand.
-  await library.click()
-  const row = page.getByRole("button", { name: mapName })
+  const row = explorer.getByRole("button", { name: mapName })
   const stage = (await page.locator("[data-stage]").boundingBox())!
   const from = (await row.boundingBox())!
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
@@ -84,7 +79,7 @@ test("groups: edge drop, resize, share, undo and an old link", async ({
   await page.mouse.up()
 
   await expect(page.locator("[data-group-id]")).toHaveCount(2)
-  await expect.poll(async () => (await panes(page)).map((p) => p.length)).toEqual([2, 1])
+  await expect.poll(async () => (await panes(page)).map((p) => p.length)).toEqual([1, 1])
   await expect.poll(() => hashOf(page)).toMatch(/^#v2\/[^,]+,/)
   await expect(page.locator('[data-pill^="map:"]')).toBeVisible()
   expect((await workerScript).headers()["content-type"]).toContain("text/javascript")

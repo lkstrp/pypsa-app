@@ -183,7 +183,6 @@ export function newGroup(
     side: Side
     of: string | null
     max: number
-    size?: number
     flags?: TabFlags
   },
 ): Layout {
@@ -207,7 +206,7 @@ export function newGroup(
   if (opts.of !== null && anchor < 0) anchor = 0
   const donor =
     anchor >= 0 ? anchor : groups.reduce((best, g, i) => (g.size > groups[best].size ? i : best), 0)
-  const want = Math.max(1, opts.size ?? Math.floor(groups[donor].size / 2))
+  const want = Math.max(1, Math.floor(groups[donor].size / 2))
   let need = want
   const order = [
     donor,

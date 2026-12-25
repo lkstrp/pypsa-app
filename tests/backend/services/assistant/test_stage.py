@@ -105,9 +105,7 @@ def test_the_block_lists_every_group_and_every_kind(db: Session) -> None:
             (
                 _pane(
                     _tab("map", "main"),
-                    _tab("library", "all"),
-                    _tab("activity", "feed", by_assistant=True),
-                    _tab("home", "start"),
+                    _tab("home", "start", by_assistant=True),
                     _tab("brand-new", "z9"),
                 ),
                 70,
@@ -125,9 +123,7 @@ def test_the_block_lists_every_group_and_every_kind(db: Session) -> None:
         '- network "base.nc", address network:results/base.nc (shown)',
         "group 2 (right, main, last used):",
         '- map "main", address map:main (shown)',
-        '- library "Project overview", address library:all',
-        '- activity "Runs", address activity:feed (placed by the assistant)',
-        '- home "start", address home:start',
+        '- home "start", address home:start (placed by the assistant)',
         '- brand-new "z9", address brand-new:z9',
     ]
     assert view.line == "\n".join(expected)
@@ -136,11 +132,11 @@ def test_the_block_lists_every_group_and_every_kind(db: Session) -> None:
 
 def test_a_kind_without_an_id_is_named_by_its_kind(db: Session) -> None:
     project = add_project(db, add_user(db))
-    context = _context(_pane(_tab("library", "")), focused=1)
+    context = _context(_pane(_tab("home", "")), focused=1)
 
     view = describe_stage(db, project.id, context)
 
-    assert '- library "Project overview", address library: (shown)' in view.line
+    assert '- home "home", address home: (shown)' in view.line
 
 
 def test_a_report_of_another_project_is_left_out(db: Session) -> None:
@@ -231,6 +227,14 @@ def test_an_unknown_surface_kind_is_refused_with_the_valid_kinds(db: Session) ->
     assert all(kind in str(e.value) for kind in STAGE_SURFACE_KINDS)
 
 
+@pytest.mark.parametrize("surface", ["library:", "activity:"])
+def test_a_retired_surface_kind_is_refused(db: Session, surface: str) -> None:
+    access = editor_access(add_project(db, add_user(db)))
+
+    with pytest.raises(UnprocessableError, match="not a surface kind"):
+        resolve_surface(db, access, surface)
+
+
 def test_a_compare_tab_is_named_after_its_halves(db: Session) -> None:
     project = add_project(db, add_user(db))
     a = add_report(db, project, "A")
@@ -283,7 +287,7 @@ def test_main_is_the_widest_unpinned_group_and_side_the_next() -> None:
     stage = _context(
         _split(
             "h",
-            (_pane(_tab("library", "", pinned=True)), 40),
+            (_pane(_tab("home", "", pinned=True)), 40),
             (_pane(_tab("map", "a")), 30),
             (_pane(_tab("map", "b")), 30),
         )
@@ -293,7 +297,7 @@ def test_main_is_the_widest_unpinned_group_and_side_the_next() -> None:
         for (g, _), c in zip(flat_groups(stage), stage.children, strict=True)
     ]
 
-    main, side = roles(groups, {("library", "")})
+    main, side = roles(groups, {("home", "")})
 
     assert main is groups[1][0]
     assert side is groups[2][0]
@@ -360,7 +364,7 @@ def test_an_item_without_a_section_is_ignored(db: Session) -> None:
 def test_a_hidden_tab_with_a_section_has_no_mark(db: Session) -> None:
     hidden = {**_tab("network", "results/base.nc"), "section": "results"}
 
-    assert "open at" not in _line_of(db, [_tab("library", ""), hidden])
+    assert "open at" not in _line_of(db, [_tab("home", ""), hidden])
 
 
 @pytest.mark.parametrize("item", ["a b", "a\nb", ""])

@@ -9,7 +9,7 @@ import { parseStoredProject } from "./layout/persistence"
 import { refKey } from "./layout/model"
 import { refOf } from "./layout/store"
 import { renderers } from "./registry"
-import { allFields, KINDS, kindOf, type FieldName, type TabDescriptor } from "./kinds"
+import { allFields, KINDS, type FieldName, type TabDescriptor } from "./kinds"
 import { nonDefault } from "@/test/fixtures/field-probe"
 import type { ExplorerCtx, ExplorerKind, SectionDef, TabKind, TabState } from "./types"
 
@@ -88,24 +88,10 @@ const SAMPLES: Record<keyof typeof KINDS, Sample> = {
       b: { kind: "run", runId: "r1", projectId },
     }),
   },
-  activity: {
-    desc: { kind: "activity", projectId: "p1" },
-    id: "",
-    entities: [{ kind: "activity", projectId: "p1" }],
-    idKind: false,
-    singleton: true,
-  },
   home: {
     desc: { kind: "home", projectId: "p1" },
     id: "",
     entities: [{ kind: "home", projectId: "p1" }],
-    idKind: false,
-    singleton: true,
-  },
-  library: {
-    desc: { kind: "library", projectId: "p1" },
-    id: "",
-    entities: [{ kind: "library", projectId: "p1" }],
     idKind: false,
     singleton: true,
   },
@@ -625,22 +611,5 @@ describe("explorer contract", () => {
       expect(explorer.actions(listedRun("RUNNING"), ctx(false))).toEqual([])
       expect((explorer as ExplorerKind<unknown>).categoryActions(ctx(true))).toEqual([])
     })
-  })
-})
-
-describe("Project and Runs kinds", () => {
-  it("keep their ids and tokens under the new labels, 300 px as a group", () => {
-    const projectDesc = { kind: "library", projectId: "p1" } as const
-    const runsDesc = { kind: "activity", projectId: "p1" } as const
-    expect(renderers().find((k) => k.id === "library")).toMatchObject({
-      token: "lib",
-      groupWidth: 300,
-    })
-    expect(renderers().find((k) => k.id === "activity")).toMatchObject({
-      token: "act",
-      groupWidth: 300,
-    })
-    expect(kindOf(projectDesc).useName(projectDesc)).toBe("Project")
-    expect(kindOf(runsDesc).useName(runsDesc)).toBe("Runs")
   })
 })

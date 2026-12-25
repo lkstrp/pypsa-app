@@ -45,6 +45,7 @@ const itemVariants = cva(
         panel:
           "border-transparent hover:bg-accent [a]:hover:bg-accent aria-disabled:hover:bg-transparent [&[aria-current]:not([aria-current=false])]:bg-accent [&[aria-current]:not([aria-current=false])]:text-accent-foreground data-current:bg-accent data-current:text-accent-foreground",
         row: "border-transparent hover:bg-list-item-hover aria-disabled:hover:bg-transparent data-[link=fill]:bg-list-item-hover [&[aria-current]:not([aria-current=false])]:bg-accent [&[aria-current]:not([aria-current=false])]:text-accent-foreground data-current:bg-accent data-current:text-accent-foreground data-[link=fill]:data-current:bg-accent",
+        view: "rounded-(--radius-control) border-transparent hover:bg-muted aria-disabled:hover:bg-transparent data-current:bg-accent data-current:text-accent-foreground",
       },
       size: {
         default: "gap-2.5 px-3 py-2.5",
@@ -58,6 +59,7 @@ const itemVariants = cva(
       { variant: "row", size: ["default", "sm", "xs"], class: "gap-[9px] px-3 py-1.5" },
       { variant: "panel", size: ["default", "sm", "xs"], class: "min-h-8 gap-2.5 px-2.5 py-1" },
       { variant: "option", size: ["default", "sm", "xs"], class: "gap-2 px-1.5 py-1" },
+      { variant: "view", size: ["default", "sm", "xs"], class: "gap-2 px-2 py-0" },
     ],
     defaultVariants: {
       variant: "default",
