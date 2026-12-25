@@ -19,10 +19,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
-from runner import hardened_env
+from runner import GIT_ENV_NAMES, hardened_env
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
     from pathlib import Path
 
 # A generic command's ceiling.
@@ -53,25 +53,32 @@ def run_command(
     timeout: float,
     env: Mapping[str, str] | None = None,
     check: bool = True,
+    inherit: Collection[str] | None = None,
+    exact: bool = False,
 ) -> CommandResult:
     """Run `argv` in `cwd`, capturing its output.
 
     `env` overrides are layered over the inherited environment; callers pass
-    overrides, never a full environment. Non-zero exit with `check=True`
+    overrides, never a full environment. `inherit` names the inherited
+    variables to keep, None keeps all. Non-zero exit with `check=True`
     raises `UnprocessableError`, its message the stripped stderr (or a generic
     one when stderr is empty). A missing binary or unreadable `cwd` raises it too
     when `check`, else comes back as a `returncode=127` result. A timeout
-    always raises `UnavailableError`, `check` or not.
+    always raises `UnavailableError`, `check` or not. `exact` decodes stdout as
+    a file name, so a path read from it names the same file when passed back.
     """
-    full_env = {**os.environ, **env} if env else None
+    full_env = None
+    if env or inherit is not None:
+        kept = {k: v for k, v in os.environ.items() if inherit is None or k in inherit}
+        full_env = {**kept, **(env or {})}
     try:
         result = subprocess.run(  # noqa: S603
             argv,
             cwd=cwd,
             env=full_env,
             capture_output=True,
-            text=True,
-            errors="replace",
+            text=not exact,
+            errors=None if exact else "replace",
             timeout=timeout,
             check=False,
         )
@@ -84,16 +91,17 @@ def run_command(
         return CommandResult(
             argv=tuple(argv), returncode=127, stdout="", stderr=str(exc)
         )
+    stdout, stderr = result.stdout, result.stderr
+    if exact:
+        stdout, stderr = os.fsdecode(stdout), stderr.decode(errors="replace")
     if check and result.returncode != 0:
-        message = (
-            result.stderr.strip() or f"{argv[0]} failed (exit {result.returncode})"
-        )
+        message = stderr.strip() or f"{argv[0]} failed (exit {result.returncode})"
         raise UnprocessableError(message)
     return CommandResult(
         argv=tuple(argv),
         returncode=result.returncode,
-        stdout=result.stdout,
-        stderr=result.stderr,
+        stdout=stdout,
+        stderr=stderr,
     )
 
 
@@ -104,12 +112,14 @@ def run_git(
     timeout: float = GIT_TIMEOUT,
     env: Mapping[str, str] | None = None,
     check: bool = True,
+    exact: bool = False,
 ) -> CommandResult:
     """Run a git command in `cwd` under the app's fixed commit identity.
 
     Terminal prompts and credential helpers are always disabled, so a private
     url fails instead of hanging a background flow on a prompt or a helper,
-    and fsmonitor and hooks are always off, whatever `env` says. Raises
+    and the git hardening always applies, whatever `env` says. Of the inherited
+    environment only `GIT_ENV_NAMES` reach git. Raises
     `UnprocessableError` or `UnavailableError`, as `run_command` does.
     """
     full_env = hardened_env({"GIT_TERMINAL_PROMPT": "0", **(env or {})})
@@ -119,6 +129,8 @@ def run_git(
         timeout=timeout,
         env=full_env,
         check=check,
+        inherit=GIT_ENV_NAMES,
+        exact=exact,
     )
 
 

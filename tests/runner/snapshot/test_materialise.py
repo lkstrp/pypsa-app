@@ -36,6 +36,7 @@ from runner.plugin.pypsa_app_snapshot._walk import (
     save_state,
     tier_object,
 )
+from tests.support.git import git as support_git
 from tests.support.gitstate import (
     anchor_tree,
     commit_file,
@@ -184,7 +185,7 @@ def test_an_existing_bundle_gets_its_use_recorded(
     os.utime(use_record(tier, digest), (old, old))
 
     def restore(workdir: Path, *_a: object) -> set[str]:
-        gitbundle.git(workdir.parent, "init", "-q", str(workdir))
+        support_git("init", "-q", str(workdir), cwd=workdir.parent)
         return set()
 
     monkeypatch.setattr(gitbundle, "restore", restore)
@@ -296,6 +297,43 @@ def _first(published: Path, tmp_path: Path, store: HttpStore):
     work, tier = tmp_path / "dst", tmp_path / "dst-tier"
     materialise(snap, work, tier, store)
     return snap, work, tier
+
+
+def test_a_prune_leaves_a_nested_git_in_place(
+    published: Path, tmp_path: Path, store: HttpStore
+) -> None:
+    snap, work, tier = _first(published, tmp_path, store)
+    put(work, "results/.git/config", b"nested", 1_600_000_100)
+    put(work, "results/stale.txt", b"stale", 1_600_000_101)
+
+    materialise(snap, work, tier, store)
+
+    assert not (work / "results/stale.txt").exists()
+    assert (work / "results/.git/config").read_bytes() == b"nested"
+
+
+@pytest.mark.parametrize("prune", ["all", "known"])
+@pytest.mark.parametrize("in_snapshot", [True, False], ids=["folder-row", "no-row"])
+def test_a_folder_left_with_only_a_nested_git_walks_as_the_snapshot_has_it(
+    published: Path,
+    tmp_path: Path,
+    store: HttpStore,
+    prune: Literal["all", "known"],
+    *,
+    in_snapshot: bool,
+) -> None:
+    snap, work, tier = _first(published, tmp_path, store)
+    put(work, "lib/foo/.git/HEAD", b"ref", 1_600_000_100)
+    put(work, "lib/foo/a.py", b"a", 1_600_000_101)
+    walk(work, tier)
+    if in_snapshot:
+        row = EntryRow("lib/foo", "dir", None, None, None)
+        snap = replace(snap, entries=[*snap.entries, row])
+
+    materialise(snap, work, tier, store, prune=prune)
+
+    walked = walk(work, tier).entries
+    assert [e.path for e in walked] == [e.path for e in snap.entries]
 
 
 def test_a_second_materialise_places_and_fetches_nothing(

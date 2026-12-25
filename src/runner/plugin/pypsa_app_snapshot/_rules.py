@@ -33,16 +33,23 @@ OLD_MTIME_NS = 946684800 * 10**9
 
 
 def is_excluded(path: str) -> bool:
-    """Whether the workdir-relative `path` is an excluded path or lies under one."""
-    return any(path == ex or path.startswith(f"{ex}/") for ex in EXCLUDED)
+    """Whether the workdir-relative `path` is an excluded path or lies under one.
+
+    A `.git` counts at any depth, and case is ignored as some file systems do.
+    """
+    folded = path.casefold()
+    return ".git" in folded.split("/") or any(
+        folded == ex or folded.startswith(f"{ex}/") for ex in EXCLUDED
+    )
 
 
 def holds_excluded(path: str) -> bool:
     """Say whether an excluded path lies below the directory `path`.
 
-    That is the case for `.pypsa-app`, which holds the walk state.
+    That is the case for `.pypsa-app`, which holds the walk state. A nested `.git`
+    does not count.
     """
-    return any(ex.startswith(f"{path}/") for ex in EXCLUDED)
+    return any(ex.startswith(f"{path.casefold()}/") for ex in EXCLUDED)
 
 
 def matches_any(path: str, patterns: Sequence[str]) -> bool:

@@ -7,6 +7,8 @@ import hashlib
 import subprocess
 from typing import TYPE_CHECKING
 
+from ._githardening import git_env
+
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
@@ -20,9 +22,22 @@ class GitError(Exception):
 def git(
     workdir: Path, *args: str, check: bool = True
 ) -> subprocess.CompletedProcess[str]:
+    """Run git on `workdir`'s own `.git`, so it never finds another repository."""
+    return _run(workdir, "--git-dir=.git", *args, check=check)
+
+
+def _init(workdir: Path) -> None:
+    # `--git-dir` would make `init` write `core.worktree`.
+    _run(workdir, "init", "-q")
+
+
+def _run(
+    workdir: Path, *args: str, check: bool = True
+) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(  # noqa: S603
         ["git", *args],  # noqa: S607
         cwd=workdir,
+        env=git_env(),
         capture_output=True,
         text=True,
         check=False,
@@ -68,12 +83,17 @@ def _shallow_refs(workdir: Path) -> Generator[None]:
         _drop_shallow_refs(workdir)
 
 
+def _has_repo(workdir: Path) -> bool:
+    # Without it `config --get` still answers, from the user's global config.
+    return (workdir / ".git" / "HEAD").is_file()
+
+
 def refs_digest(workdir: Path) -> str | None:
     """Return the sha256 of the bundled refs (HEAD, its branch, `refs/pypsa-app/*`).
 
     The result is None without a repository or commit.
     """
-    if not (workdir / ".git").exists():
+    if not _has_repo(workdir):
         return None
     head = git(workdir, "rev-parse", "-q", "--verify", "HEAD", check=False)
     if head.returncode or not head.stdout.strip():
@@ -145,8 +165,9 @@ def _pack(workdir: Path, revs: str, out: BinaryIO) -> None:
     """Append a thin pack of `revs` to `out`."""
     args = ["pack-objects", "--revs", "--thin", "--stdout", "--delta-base-offset", "-q"]
     proc = subprocess.run(  # noqa: S603
-        ["git", *args],  # noqa: S607
+        ["git", "--git-dir=.git", *args],  # noqa: S607
         cwd=workdir,
+        env=git_env(),
         input=revs.encode(),
         stdout=out,
         stderr=subprocess.PIPE,
@@ -159,8 +180,7 @@ def _pack(workdir: Path, revs: str, out: BinaryIO) -> None:
 
 def has_commit(workdir: Path, sha: str) -> bool:
     """Whether the workdir's repository holds the commit, False without one."""
-    # Without its own HEAD git would look for a repository in the parents.
-    if not (workdir / ".git" / "HEAD").exists():
+    if not _has_repo(workdir):
         return False
     return not git(
         workdir, "cat-file", "-e", f"{sha}^{{commit}}", check=False
@@ -180,22 +200,22 @@ def lacks_prerequisites(workdir: Path, bundle: Path) -> bool:
 
 
 def origin_url(workdir: Path) -> str | None:
-    if not (workdir / ".git").exists():
+    if not _has_repo(workdir):
         return None
     proc = git(workdir, "config", "--get", "remote.origin.url", check=False)
     return proc.stdout.strip() or None
 
 
-def _bundle_heads(bundle: Path) -> dict[str, str]:
-    out = git(bundle.parent, "bundle", "list-heads", str(bundle)).stdout
+def _bundle_heads(workdir: Path, bundle: Path) -> dict[str, str]:
+    out = git(workdir, "bundle", "list-heads", str(bundle)).stdout
     return {ref: sha for sha, ref in (line.split(" ", 1) for line in out.splitlines())}
 
 
-def bundle_shallow_shas(bundle: Path) -> list[str]:
+def bundle_shallow_shas(workdir: Path, bundle: Path) -> list[str]:
     """Return the boundary commits the bundle's refs carry, sorted."""
     return sorted(
         ref.removeprefix(_SHALLOW_REF)
-        for ref in _bundle_heads(bundle)
+        for ref in _bundle_heads(workdir, bundle)
         if ref.startswith(_SHALLOW_REF)
     )
 
@@ -209,8 +229,8 @@ def restore(
     """Rebuild the repository from `bundle` and return the paths HEAD tracks."""
     # A tool VM leaves an empty `.git` mountpoint, which is no repository yet.
     if not (workdir / ".git" / "HEAD").exists():
-        git(workdir, "init", "-q")
-    shallow = bundle_shallow_shas(bundle)
+        _init(workdir)
+    shallow = bundle_shallow_shas(workdir, bundle)
     if shallow:
         # The boundary must be known before the fetch, or it rejects the bundle.
         (workdir / ".git" / "shallow").write_text("".join(f"{s}\n" for s in shallow))
@@ -224,11 +244,12 @@ def restore(
         "fetch",
         "-q",
         "--update-head-ok",
+        "--no-recurse-submodules",
         str(bundle),
         "+refs/*:refs/*",
         "HEAD",
     )
-    heads = _bundle_heads(bundle)
+    heads = _bundle_heads(workdir, bundle)
     have = git(workdir, "for-each-ref", "--format=%(refname)").stdout.split()
     for ref in have:
         if ref not in heads:

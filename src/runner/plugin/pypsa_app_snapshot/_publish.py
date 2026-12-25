@@ -99,7 +99,7 @@ def _fits(workdir: Path, base: GitBase, tier: Path, store: SnapshotStore) -> boo
     if not gitbundle.has_commit(workdir, base.commit):
         return False
     ensure_bundle(store, tier, base.bundle_hash)
-    held = gitbundle.bundle_shallow_shas(tier_object(tier, base.bundle_hash))
+    held = gitbundle.bundle_shallow_shas(workdir, tier_object(tier, base.bundle_hash))
     return gitbundle.shallow_shas(workdir) == held
 
 

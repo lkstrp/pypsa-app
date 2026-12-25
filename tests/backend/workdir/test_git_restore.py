@@ -8,6 +8,7 @@ import pytest
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.workdir.git import restore_paths, snapshot_tree
 from tests.support.git import clone_seeded, git
+from tests.support.nested_repo import commit_gitlink, plant_filter
 from tests.support.settings import settings_override
 
 
@@ -156,3 +157,21 @@ def test_restore_keeps_the_paths_changed_after_the_turn(
     assert not (wd / "old.txt").exists()
     assert not (wd / "added.txt").exists()
     assert (wd / "notes.md").read_text() == "mine\n"
+
+
+def test_restore_runs_no_filter_of_a_nested_repository(
+    project: tuple[Project, Path], tmp_path: Path
+) -> None:
+    proj, wd = project
+    commit_gitlink(wd)
+    from_tree = snapshot_tree(proj)
+    (wd / "config.yaml").write_text("scenario: agent\n")
+    to_tree = snapshot_tree(proj)
+    marker = tmp_path / "ran"
+    plant_filter(wd, marker)
+
+    restored = restore_paths(proj, from_tree, to_tree)
+
+    assert restored == (1, [])
+    assert (wd / "config.yaml").read_text() == "scenario: base\n"
+    assert not marker.exists()

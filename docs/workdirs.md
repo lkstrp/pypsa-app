@@ -66,8 +66,11 @@ bundle for the checkout's history. Content sits in `objects/<sha256>` (see
 projects. The bundle of a project filled from a template holds only what the project added on top
 of the template's pinned commit, and a project that added nothing names the template's bundle. A
 restore into a workdir without that commit therefore takes the template's bundle first, then the
-project's own. The walk excludes `.git/` (carried by the bundle), `.pixi/`, `.pypsa-app/state` and the
-engine directories `.snakemake/{conda,conda-archive,storage,locks,shadow,iocache,source_cache,auxiliary,singularity}`.
+project's own. The walk excludes every `.git` at any depth (the bundle carries the top-level
+history), `.pixi/`, `.pypsa-app/state` and the engine directories
+`.snakemake/{conda,conda-archive,storage,locks,shadow,iocache,source_cache,auxiliary,singularity}`,
+all matched without regard to case. A folder that holds nothing but a nested `.git` is left out too,
+unless the snapshot already lists it.
 
 Versions are strict: the next one is always the current version plus 1, and a stale or taken
 version is refused with 409. A tree equal to the current snapshot publishes nothing, so a no-op
