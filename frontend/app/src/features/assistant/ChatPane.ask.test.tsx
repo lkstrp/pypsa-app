@@ -356,6 +356,230 @@ describe("ChatPane ask cards", () => {
       })
     })
 
+    const answersOf = async () => ((await sent())[0] as { answers: unknown }).answers
+    const other = () => screen.getByPlaceholderText("Other…")
+    const ownAnswer = () => screen.getByPlaceholderText("Your own answer…")
+    const continueButton = () => screen.getByRole("button", { name: "Continue" })
+
+    it("sends a lone single choice's typed text on Enter", async () => {
+      start({ messages: [prompt, askMessage([choice])] })
+      await userEvent.type(await screen.findByPlaceholderText("Other…"), "France{Enter}")
+      expect(await answersOf()).toEqual([{ question_id: "q1", values: ["France"] }])
+    })
+
+    it("replaces typed text with a clicked option", async () => {
+      start({ messages: [prompt, askMessage([choice, number])] })
+      await userEvent.type(await screen.findByPlaceholderText("Other…"), "France")
+      await userEvent.click(screen.getByRole("radio", { name: /Germany/ }))
+      expect(other()).toHaveValue("")
+      expect(screen.getByRole("radio", { name: /Germany/ })).toBeChecked()
+      await userEvent.click(footerSend())
+      expect(await answersOf()).toEqual([
+        { question_id: "q1", values: ["de"] },
+        { question_id: "q2", values: [] },
+      ])
+    })
+
+    it("replaces typed text with a clicked reading", async () => {
+      start({ messages: [prompt, askMessage([text, number])] })
+      await userEvent.type(await screen.findByPlaceholderText("Your own answer…"), "Only wind")
+      await userEvent.click(screen.getByRole("radio", { name: "Add storage" }))
+      expect(ownAnswer()).toHaveValue("")
+      expect(screen.getByRole("radio", { name: "Add storage" })).toBeChecked()
+      await userEvent.click(footerSend())
+      expect(await answersOf()).toEqual([
+        { question_id: "q3", values: ["Add storage"] },
+        { question_id: "q2", values: [] },
+      ])
+    })
+
+    const multiple = { ...noDefault, multiple: true } as Question
+
+    it("keeps typed text while options of a multiple choice are ticked and unticked", async () => {
+      start({ messages: [prompt, askMessage([multiple])] })
+      await userEvent.type(await screen.findByPlaceholderText("Other…"), "France")
+      await userEvent.click(screen.getByRole("checkbox", { name: /Europe/ }))
+      await userEvent.click(screen.getByRole("checkbox", { name: /Germany/ }))
+      await userEvent.click(screen.getByRole("checkbox", { name: /Europe/ }))
+      expect(other()).toHaveValue("France")
+      await userEvent.click(continueButton())
+      const [answer] = (await answersOf()) as { values: string[] }[]
+      expect([...answer.values].sort()).toEqual(["France", "de"])
+    })
+
+    it("keeps ticked options when the typed text is cleared", async () => {
+      start({ messages: [prompt, askMessage([multiple])] })
+      await userEvent.click(await screen.findByRole("checkbox", { name: /Germany/ }))
+      await userEvent.type(other(), "France")
+      await userEvent.clear(other())
+      expect(screen.getByRole("checkbox", { name: /Germany/ })).toBeChecked()
+      await userEvent.click(continueButton())
+      expect(await answersOf()).toEqual([{ question_id: "q1", values: ["de"] }])
+    })
+
+    it.each([
+      { kind: "choice", question: choice, value: "de", row: "Germany", field: "" },
+      { kind: "choice", question: choice, value: "Nordics only", row: null, field: "Nordics only" },
+      { kind: "text", question: text, value: "Add storage", row: "Add storage", field: "" },
+      { kind: "text", question: text, value: "Only wind", row: null, field: "Only wind" },
+    ])(
+      "shows the stored answer $value on a $kind card",
+      async ({ question, value, row, field }) => {
+        setup({
+          messages: [
+            prompt,
+            askMessage([question]),
+            answerMessage([
+              { question_id: question.id, key: question.key, values: [value], other: row === null },
+            ]),
+          ],
+        })
+        await screen.findByTestId("answer-cards")
+        const cards = within(screen.getByTestId("ask-cards"))
+        const checked = cards
+          .getAllByRole("radio")
+          .filter((r) => r.getAttribute("aria-checked") === "true")
+        expect(checked).toHaveLength(row ? 1 : 0)
+        if (row) expect(checked[0]).toHaveTextContent(row)
+        expect(cards.getByRole("textbox")).toHaveValue(field)
+      },
+    )
+
+    describe("typed text that passes through an offered answer", () => {
+      const rule = {
+        ...choice,
+        question: "Which band rule?",
+        options: [
+          { value: "current", label: "Ends after 2031", detail: null, default: false },
+          { value: "kept", label: "Stays for the asset's life", detail: null, default: false },
+          { value: "none", label: "No discount", detail: null, default: false },
+        ],
+      } as Question
+      const rules = { ...rule, multiple: true } as Question
+      const freeMark = () => other().parentElement!.querySelector("[data-slot='choice-mark']")!
+      const noDiscount = (role: "radio" | "checkbox") =>
+        screen.getByRole(role, { name: "No discount" })
+
+      it("keeps and posts it whole on a single choice", async () => {
+        start({ messages: [prompt, askMessage([rule])] })
+        await userEvent.type(await screen.findByPlaceholderText("Other…"), "nonetheless")
+        expect(other()).toHaveValue("nonetheless")
+        await userEvent.click(continueButton())
+        expect(await answersOf()).toEqual([{ question_id: "q1", values: ["nonetheless"] }])
+      })
+
+      it("keeps and posts an extended reading whole", async () => {
+        start({ messages: [prompt, askMessage([text, number])] })
+        await userEvent.type(
+          await screen.findByPlaceholderText("Your own answer…"),
+          "Add storage and wind",
+        )
+        expect(ownAnswer()).toHaveValue("Add storage and wind")
+        await userEvent.click(footerSend())
+        expect(await answersOf()).toEqual([
+          { question_id: "q3", values: ["Add storage and wind"] },
+          { question_id: "q2", values: [] },
+        ])
+      })
+
+      it("sends an extended reading whole on Enter", async () => {
+        start({ messages: [prompt, askMessage([text])] })
+        await userEvent.type(
+          await screen.findByPlaceholderText("Your own answer…"),
+          "Add storage and wind{Enter}",
+        )
+        expect(await answersOf()).toEqual([{ question_id: "q3", values: ["Add storage and wind"] }])
+      })
+
+      it("never ticks an option of a multiple choice", async () => {
+        start({ messages: [prompt, askMessage([rules])] })
+        await screen.findByPlaceholderText("Other…")
+        for (const letter of "nonetheless") {
+          await userEvent.type(other(), letter)
+          expect(noDiscount("checkbox")).not.toBeChecked()
+        }
+        expect(other()).toHaveValue("nonetheless")
+        await userEvent.click(continueButton())
+        expect(await answersOf()).toEqual([{ question_id: "q1", values: ["nonetheless"] }])
+      })
+
+      it("leaves a ticked option ticked", async () => {
+        start({ messages: [prompt, askMessage([rules])] })
+        await userEvent.click(await screen.findByRole("checkbox", { name: "No discount" }))
+        for (const letter of "nonetheless") {
+          await userEvent.type(other(), letter)
+          expect(noDiscount("checkbox")).toBeChecked()
+        }
+        await userEvent.click(continueButton())
+        expect(await answersOf()).toEqual([{ question_id: "q1", values: ["none", "nonetheless"] }])
+      })
+
+      it.each(["none", "none "])("posts a ticked option once when %j is typed", async (typed) => {
+        start({ messages: [prompt, askMessage([rules])] })
+        await userEvent.click(await screen.findByRole("checkbox", { name: "No discount" }))
+        await userEvent.type(other(), typed)
+        expect(other()).toHaveValue(typed)
+        await userEvent.click(continueButton())
+        expect(await answersOf()).toEqual([{ question_id: "q1", values: ["none"] }])
+      })
+
+      it("keeps a typed option value while that option is ticked and unticked", async () => {
+        start({ messages: [prompt, askMessage([rules])] })
+        await userEvent.type(await screen.findByPlaceholderText("Other…"), "none")
+        expect(noDiscount("checkbox")).not.toBeChecked()
+        await userEvent.click(noDiscount("checkbox"))
+        expect(noDiscount("checkbox")).toBeChecked()
+        await userEvent.click(noDiscount("checkbox"))
+        expect(noDiscount("checkbox")).not.toBeChecked()
+        expect(other()).toHaveValue("none")
+      })
+
+      it("marks the free row for a typed option value and posts it", async () => {
+        start({ messages: [prompt, askMessage([rule])] })
+        await userEvent.type(await screen.findByPlaceholderText("Other…"), "none")
+        expect(other()).toHaveValue("none")
+        expect(noDiscount("radio")).not.toBeChecked()
+        expect(freeMark().querySelector("svg")).toBeInTheDocument()
+        await userEvent.click(continueButton())
+        expect(await answersOf()).toEqual([{ question_id: "q1", values: ["none"] }])
+      })
+
+      it("gives way to a clicked option on a single choice", async () => {
+        start({ messages: [prompt, askMessage([rule, number])] })
+        await userEvent.type(await screen.findByPlaceholderText("Other…"), "none")
+        await userEvent.click(noDiscount("radio"))
+        expect(other()).toHaveValue("")
+        expect(noDiscount("radio")).toBeChecked()
+      })
+
+      it("moves to the option row once the answer arrives", async () => {
+        start({ messages: [prompt, askMessage([rule])] })
+        await userEvent.type(await screen.findByPlaceholderText("Other…"), "none{Enter}")
+        await sent()
+        const answer = answerMessage([
+          { question_id: "q1", key: "scope", values: ["none"], other: false },
+        ])
+        act(() => source().emit({ event: "message", message: answer }))
+        await screen.findByTestId("answer-cards")
+        expect(noDiscount("radio")).toBeChecked()
+        expect(other()).toHaveValue("")
+      })
+    })
+
+    it("keeps a clicked option over earlier typed text when the send is rejected", async () => {
+      start({ messages: [prompt, askMessage([choice])] })
+      http.route(MESSAGES_PATH, { detail: "A turn is already running" }, 409)
+      await userEvent.type(await screen.findByPlaceholderText("Other…"), "France")
+      await userEvent.click(screen.getByRole("radio", { name: /Germany/ }))
+      await sent()
+      await waitFor(() => expect(screen.getByRole("radio", { name: /Germany/ })).toBeEnabled())
+      expect(other()).toHaveValue("")
+      expect(screen.getByRole("radio", { name: /Germany/ })).toBeChecked()
+      await userEvent.click(continueButton())
+      const bodies = await sent(2)
+      expect(bodies[1]).toMatchObject({ answers: [{ question_id: "q1", values: ["de"] }] })
+    })
+
     it("sends a lone number on Continue", async () => {
       start({
         messages: [prompt, askMessage([{ ...number, position: null, total: null }])],

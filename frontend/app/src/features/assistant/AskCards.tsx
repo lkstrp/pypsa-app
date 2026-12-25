@@ -93,9 +93,10 @@ function AskRow({
         <div className="text-sm font-medium text-foreground">{q.question}</div>
         {q.hint && <div className="text-xs text-muted-foreground">{q.hint}</div>}
       </div>
-      {q.kind === "choice" && <ChoiceBody {...body} q={q} />}
+      {/* Keyed by state, so an answered card shows the stored answer over text typed while live. */}
+      {q.kind === "choice" && <ChoiceBody key={state} {...body} q={q} />}
       {q.kind === "number" && <NumberBody {...body} q={q} />}
-      {q.kind === "text" && <TextBody {...body} q={q} />}
+      {q.kind === "text" && <TextBody key={state} {...body} q={q} />}
     </div>
   )
 }
@@ -203,16 +204,51 @@ const enterSends =
     if (ready) send()
   }
 
+/** The typed answer, kept apart from the pick so text that spells an offered value stays text. */
+function useOwnAnswer(
+  q: Choice | TextQ,
+  values: string[],
+  setPick: (values: string[]) => void,
+): {
+  text: string
+  /** Whether the text counts as an answer, which blank text does not. */
+  held: boolean
+  isOn: (value: string) => boolean
+  edit: (text: string) => void
+  choose: (value: string) => void
+} {
+  const [text, setText] = useState(() => freeText(q, values))
+  const multiple = q.kind === "choice" && q.multiple
+  const held = text.trim() !== ""
+  // `withFreeText` puts the text last, so an equal value before it is a ticked option.
+  const textAt = held ? values.lastIndexOf(text) : -1
+  const ticked = values.filter((_, i) => i !== textAt)
+  return {
+    text,
+    held,
+    isOn: (value) => (multiple || !held) && ticked.includes(value),
+    edit: (next) => {
+      setText(next)
+      setPick(withFreeText(q, ticked, next))
+    },
+    choose: (value) => {
+      if (multiple) {
+        const next = ticked.includes(value) ? ticked.filter((v) => v !== value) : [...ticked, value]
+        setPick(withFreeText(q, next, text))
+      } else {
+        // A click wins over text typed before it.
+        setText("")
+        setPick([value])
+      }
+    },
+  }
+}
+
 function ChoiceBody({ q, values, live, setPick, sole, sendSole }: BodyProps<Choice>) {
-  const own = freeText(q, values)
+  const own = useOwnAnswer(q, values, setPick)
   const choose = (value: string) => {
-    if (q.multiple) {
-      setPick(values.includes(value) ? values.filter((v) => v !== value) : [...values, value])
-    } else if (sole) {
-      sendSole([value])
-    } else {
-      setPick([value])
-    }
+    own.choose(value)
+    if (sole && !q.multiple) sendSole([value])
   }
   const ready = isPicked(q, { values, touched: true })
   return (
@@ -225,7 +261,7 @@ function ChoiceBody({ q, values, live, setPick, sole, sendSole }: BodyProps<Choi
         {q.options.map((o) => (
           <AnswerRow
             key={o.value}
-            on={values.includes(o.value)}
+            on={own.isOn(o.value)}
             multiple={q.multiple}
             live={live}
             onClick={() => choose(o.value)}
@@ -234,15 +270,15 @@ function ChoiceBody({ q, values, live, setPick, sole, sendSole }: BodyProps<Choi
             recommended={o.default}
           />
         ))}
-        <FreeRow on={own !== ""} multiple={q.multiple}>
+        <FreeRow on={own.held} multiple={q.multiple}>
           <Input
             placeholder="Other…"
             aria-label={`Other answer to ${q.question}`}
             className="max-md:h-11 data-kept:disabled:opacity-100"
-            data-kept={kept(own)}
+            data-kept={kept(own.text)}
             disabled={!live}
-            value={own}
-            onChange={(e) => setPick(withFreeText(q, values, e.target.value))}
+            value={own.text}
+            onChange={(e) => own.edit(e.target.value)}
             onKeyDown={sole ? enterSends(ready, () => sendSole(values)) : undefined}
           />
         </FreeRow>
@@ -255,7 +291,7 @@ function ChoiceBody({ q, values, live, setPick, sole, sendSole }: BodyProps<Choi
 }
 
 function TextBody({ q, values, live, setPick, sole, sendSole }: BodyProps<TextQ>) {
-  const own = freeText(q, values)
+  const own = useOwnAnswer(q, values, setPick)
   const ready = isPicked(q, { values, touched: true })
   return (
     <>
@@ -267,24 +303,24 @@ function TextBody({ q, values, live, setPick, sole, sendSole }: BodyProps<TextQ>
         {(q.readings ?? []).map((r) => (
           <AnswerRow
             key={r}
-            on={values.includes(r)}
+            on={own.isOn(r)}
             multiple={false}
             live={live}
-            onClick={() => setPick([r])}
+            onClick={() => own.choose(r)}
             label={r}
           />
         ))}
         {/* A one-line textarea is 38px tall. */}
-        <FreeRow on={own !== ""} multiple={false} markHeight="h-9.5">
+        <FreeRow on={own.held} multiple={false} markHeight="h-9.5">
           <Textarea
             rows={1}
             placeholder="Your own answer…"
             aria-label={`Your own answer to ${q.question}`}
             className="min-h-0 resize-none max-md:min-h-11 data-kept:disabled:opacity-100"
-            data-kept={kept(own)}
+            data-kept={kept(own.text)}
             disabled={!live}
-            value={own}
-            onChange={(e) => setPick(withFreeText(q, values, e.target.value))}
+            value={own.text}
+            onChange={(e) => own.edit(e.target.value)}
             onKeyDown={sole ? enterSends(ready, () => sendSole(values), true) : undefined}
           />
         </FreeRow>

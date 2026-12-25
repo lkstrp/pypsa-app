@@ -301,4 +301,13 @@ describe("toAnswers", () => {
       { question_id: "q3", values: ["hi"] },
     ])
   })
+
+  it.each([
+    { values: ["a", "a "], sent: ["a"] },
+    { values: ["b", "a", "b"], sent: ["b", "a"] },
+  ])("sends each value of $values once", ({ values, sent }) => {
+    expect(toAnswers([text], { q3: { values, touched: true } }, { ownOnly: false })).toEqual([
+      { question_id: "q3", values: sent },
+    ])
+  })
 })

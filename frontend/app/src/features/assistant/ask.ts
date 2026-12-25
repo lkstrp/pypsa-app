@@ -121,7 +121,7 @@ export function isPicked(q: Question, pick: Picks[string] | undefined): boolean 
 const offered = (q: Question): string[] =>
   q.kind === "choice" ? q.options.map((o) => o.value) : q.kind === "text" ? (q.readings ?? []) : []
 
-/** The value that is not an offered one, what the free row shows. */
+/** The value that is not an offered one, which seeds the free row. */
 export function freeText(q: Question, values: string[]): string {
   const own = offered(q)
   return values.find((v) => !own.includes(v)) ?? ""
@@ -137,7 +137,7 @@ export function withFreeText(q: Question, values: string[], text: string): strin
   return hasText(text) ? [text] : []
 }
 
-/** The picks as answers in batch order, `[]` for an unpicked question, with `ownOnly` keeping just the touched, picked ones. */
+/** The picks as answers in batch order without repeated values, `[]` for an unpicked question, with `ownOnly` keeping just the touched, picked ones. */
 export function toAnswers(
   questions: Question[],
   picks: Picks,
@@ -148,7 +148,7 @@ export function toAnswers(
     const picked = isPicked(q, pick)
     if (ownOnly && !(pick?.touched && picked)) return []
     const values = picked && pick ? pick.values.map((v) => v.trim()).filter(Boolean) : []
-    return [{ question_id: q.id, values }]
+    return [{ question_id: q.id, values: [...new Set(values)] }]
   })
 }
 
