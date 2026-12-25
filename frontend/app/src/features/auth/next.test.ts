@@ -24,6 +24,19 @@ describe("safeNext", () => {
     expect(safeNext("\\/evil.com")).toBe("/")
   })
 
+  it("rejects origins smuggled behind dot segments", () => {
+    for (const next of [
+      "/..//evil.com/x",
+      "/.//evil.com/x",
+      "/a/..//evil.com/x",
+      "/%2e%2e//evil.com/x",
+      "/..\\\\evil.com/x",
+      `${window.location.origin}//evil.com/x`,
+    ]) {
+      expect(safeNext(next), next).toBe("/")
+    }
+  })
+
   it("keeps an absolute same-origin URL as a path", () => {
     expect(safeNext(`${window.location.origin}/runs`)).toBe("/runs")
   })
