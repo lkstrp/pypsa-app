@@ -5,6 +5,7 @@ drives the module the way the routes do. Nothing here touches a real working
 tree the module isn't allowed to mutate.
 """
 
+import shutil
 import uuid
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from pypsa_app.backend.workdir.git import (
 )
 from pypsa_app.backend.workdir.paths import app_dir, has_workflow, project_dir
 from tests.support.git import clone_seeded, git
+from tests.support.nested_repo import commit_gitlink, plant_filter
 from tests.support.settings import settings_override
 
 
@@ -74,6 +76,148 @@ def test_snapshot_keeps_tracked_files_that_an_ignore_rule_matches(
     assert [(f.path, f.status) for f in diff_summary(proj, head_tree, snap)] == [
         ("data/costs.csv", "modified")
     ]
+
+
+@pytest.mark.parametrize("name", ["sub", "s\rb"], ids=["plain", "carriage-return"])
+def test_snapshot_runs_no_filter_of_a_nested_repository(
+    project: tuple[Project, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+) -> None:
+    proj, wd = project
+    commit_gitlink(wd, name)
+    marker = tmp_path / "ran"
+    plant_filter(wd, marker, name)
+    # Control, a plain throwaway-index snapshot does run it.
+    with monkeypatch.context() as patch:
+        patch.setenv("GIT_INDEX_FILE", str(tmp_path / "index"))
+        git("read-tree", "HEAD", cwd=wd)
+        git("add", "-A", cwd=wd)
+    assert marker.exists()
+    marker.unlink()
+
+    snapshot_tree(proj)
+
+    assert not marker.exists()
+
+
+def test_snapshot_keeps_the_pin_of_an_uninitialised_submodule(
+    project: tuple[Project, Path],
+) -> None:
+    proj, wd = project
+    commit_gitlink(wd)
+    shutil.rmtree(wd / "sub")
+    (wd / "sub").mkdir()
+
+    assert snapshot_tree(proj) == commit_tree_of(proj, "HEAD")
+
+
+def test_snapshot_reports_a_deleted_submodule_folder(
+    project: tuple[Project, Path],
+) -> None:
+    proj, wd = project
+    commit_gitlink(wd)
+    shutil.rmtree(wd / "sub")
+
+    snap = snapshot_tree(proj)
+
+    changes = diff_summary(proj, commit_tree_of(proj, "HEAD"), snap)
+    assert [(c.path, c.status) for c in changes] == [("sub", "deleted")]
+
+
+@pytest.mark.parametrize(("pin", "link"), [("sub", "sub"), ("vendor/sub", "vendor")])
+def test_snapshot_reports_a_submodule_folder_behind_a_symlink(
+    project: tuple[Project, Path], tmp_path: Path, pin: str, link: str
+) -> None:
+    proj, wd = project
+    (wd / pin).parent.mkdir(exist_ok=True)
+    commit_gitlink(wd, pin)
+    (wd / link).rename(tmp_path / "moved")
+    (wd / link).symlink_to(tmp_path / "moved")
+
+    snap = snapshot_tree(proj)
+
+    changes = diff_summary(proj, commit_tree_of(proj, "HEAD"), snap)
+    assert [(c.path, c.status) for c in changes] == [(pin, "deleted")]
+
+
+def test_snapshot_adds_no_gitlink_for_an_untracked_nested_repository(
+    project: tuple[Project, Path],
+) -> None:
+    proj, wd = project
+    nested = wd / "nested"
+    nested.mkdir()
+    git("init", cwd=nested)
+    git("commit", "--allow-empty", "-m", "nested", cwd=nested)
+
+    assert snapshot_tree(proj) == commit_tree_of(proj, "HEAD")
+
+
+@pytest.mark.parametrize("pinned", [True, False], ids=["pinned", "untracked"])
+def test_snapshot_passes_over_a_nested_repository_without_a_commit(
+    project: tuple[Project, Path], *, pinned: bool
+) -> None:
+    proj, wd = project
+    if pinned:
+        commit_gitlink(wd)
+        shutil.rmtree(wd / "sub")
+    (wd / "sub").mkdir()
+    git("init", cwd=wd / "sub")
+    (wd / "config.yaml").write_text("scenario: high\n")
+
+    snap = snapshot_tree(proj)
+
+    changes = diff_summary(proj, commit_tree_of(proj, "HEAD"), snap)
+    assert [(c.path, c.status) for c in changes] == [("config.yaml", "modified")]
+
+
+@pytest.mark.parametrize("committed", [True, False], ids=["commit", "no-commit"])
+def test_snapshot_reads_a_file_replaced_by_a_nested_repository_as_deleted(
+    project: tuple[Project, Path], *, committed: bool
+) -> None:
+    proj, wd = project
+    (wd / "config.yaml").unlink()
+    (wd / "config.yaml").mkdir()
+    git("init", cwd=wd / "config.yaml")
+    if committed:
+        git("commit", "--allow-empty", "-m", "nested", cwd=wd / "config.yaml")
+
+    snap = snapshot_tree(proj)
+
+    changes = diff_summary(proj, commit_tree_of(proj, "HEAD"), snap)
+    assert [(c.path, c.status) for c in changes] == [("config.yaml", "deleted")]
+
+
+def test_snapshot_takes_plain_files_in_place_of_a_submodule(
+    project: tuple[Project, Path],
+) -> None:
+    proj, wd = project
+    commit_gitlink(wd)
+    shutil.rmtree(wd / "sub" / ".git")
+
+    snap = snapshot_tree(proj)
+
+    changes = diff_summary(proj, commit_tree_of(proj, "HEAD"), snap)
+    assert [(c.path, c.status) for c in changes] == [
+        ("sub", "deleted"),
+        ("sub/f", "added"),
+    ]
+
+
+def test_snapshot_drops_a_nested_pin_whose_parent_became_a_file(
+    project: tuple[Project, Path],
+) -> None:
+    proj, wd = project
+    commit_gitlink(wd)
+    pin = git("rev-parse", "HEAD:sub", cwd=wd)
+    git("update-index", "--add", "--cacheinfo", f"160000,{pin},vendor/sub", cwd=wd)
+    git("commit", "-m", "nested pin", cwd=wd)
+    (wd / "vendor").write_text("a file\n")
+
+    snap = snapshot_tree(proj)
+
+    assert show_file(proj, snap, "vendor") == "a file\n"
 
 
 def _modify(wd: Path) -> None:

@@ -1409,6 +1409,7 @@ _BAD_LINK_TARGETS = [
     ("x/../a", "invalid link target"),
     ("a/./../a", "invalid link target"),
     (".snakemake/conda", "outside the project or excluded"),
+    ("sub/.git/config", "outside the project or excluded"),
 ]
 _BAD_ENTRIES = [
     ("link-without-target", {"path": "l", "kind": "link"}, "a link needs a target"),
@@ -1421,6 +1422,7 @@ _BAD_ENTRIES = [
     ("dir-in-git", _dir(".git/x"), "excluded snapshot path"),
     ("dir-absolute", _dir("/abs"), "invalid snapshot path"),
     ("link-named-pypsa-app", _link(".pypsa-app", "a"), "excluded snapshot path"),
+    ("dir-nested-git", _dir("sub/.git"), "excluded snapshot path"),
 ]
 
 
@@ -1486,6 +1488,14 @@ _BAD_ENTRIES = [
             "snapshot path '../x'",
             id="proposal-bad-held-path",
         ),
+        *[
+            pytest.param(
+                lambda e, p=p: e.propose(0, [_entry(p, b"a")]),
+                f"excluded snapshot path {p!r}",
+                id=f"proposal-path-{p}",
+            )
+            for p in ["sub/.git/config", ".GIT/hooks/post-checkout"]
+        ],
         pytest.param(
             _merged_over_the_cap, "at most 2 files", id="proposal-merged-over-the-cap"
         ),

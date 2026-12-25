@@ -5,6 +5,7 @@ Nothing here is faked — a passing suite is a passing subprocess policy.
 
 from __future__ import annotations
 
+import os
 import time
 from typing import TYPE_CHECKING
 
@@ -43,6 +44,12 @@ def test_run_command_returns_output_for_a_failing_command_with_check_false(
     assert result.stderr == "err\n"
     assert result.returncode == 3
     assert result.ok is False
+
+
+def test_exact_output_round_trips_every_byte(tmp_path: Path) -> None:
+    result = run_command(["printf", r"a\rb\377"], cwd=tmp_path, timeout=5, exact=True)
+
+    assert os.fsencode(result.stdout) == b"a\rb\xff"
 
 
 def test_check_true_on_nonzero_raises_unprocessable_with_stripped_stderr(
@@ -96,6 +103,21 @@ def test_env_overrides_are_layered_over_the_inherited_environment(
 
 
 # --- run_git -------------------------------------------------------------
+
+
+def test_run_git_does_not_pass_on_server_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://secret")
+    printenv = [
+        "-c",
+        "alias.printvars=!echo [$DATABASE_URL] [$HOME] [$CALLER]",
+        "printvars",
+    ]
+
+    result = run_git(printenv, cwd=tmp_path, env={"CALLER": "kept"})
+
+    assert result.stdout == f"[] [{os.environ['HOME']}] [kept]\n"
 
 
 def test_run_git_commits_with_the_fixed_identity(tmp_path: Path) -> None:

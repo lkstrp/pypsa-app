@@ -63,8 +63,11 @@ In server mode every provisioned project is a versioned snapshot in the bucket, 
 a cache of it. A snapshot lists each file by path, content hash, size, mtime and mode, plus a git
 bundle for the checkout's history. Content sits in `objects/<sha256>` (see
 [backends.md](backends.md#the-bucket-layout)), so equal files cost one copy across versions and
-projects. The walk excludes `.git/` (carried by the bundle), `.pixi/`, `.pypsa-app/state` and the
-engine directories `.snakemake/{conda,conda-archive,storage,locks,shadow,iocache,source_cache,auxiliary,singularity}`.
+projects. The walk excludes every `.git` at any depth (the bundle carries the top-level history),
+`.pixi/`, `.pypsa-app/state` and the engine directories
+`.snakemake/{conda,conda-archive,storage,locks,shadow,iocache,source_cache,auxiliary,singularity}`,
+all matched without regard to case. A folder that holds nothing but a nested `.git` is left out too,
+unless the snapshot already lists it.
 
 Versions are strict: the next one is always the current version plus 1, and a stale or taken
 version is refused with 409. A tree equal to the current snapshot publishes nothing, so a no-op

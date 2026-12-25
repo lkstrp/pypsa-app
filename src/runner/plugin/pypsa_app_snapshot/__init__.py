@@ -17,6 +17,7 @@ from ._client import (
     Upload,
     put_part,
 )
+from ._githardening import GIT_ENV_NAMES, GIT_HARDENING, git_env, hardened_env
 from ._guest_stat import guest_symlink_target, raw_link_target, read_guest_stat
 from ._materialise import Materialised, fetch_blob, fetch_lazy, materialise
 from ._publish import Producer, PublishResult, publish, upload_blob
@@ -34,6 +35,8 @@ from ._walk import Skipped, Walked, WalkResult, hash_file, load_state, tier_obje
 
 __all__ = [
     "EXCLUDED",
+    "GIT_ENV_NAMES",
+    "GIT_HARDENING",
     "OLD_MTIME_NS",
     "TOUCH_INTERVAL_S",
     "BlobMissing",
@@ -55,7 +58,9 @@ __all__ = [
     "climbs_after_name",
     "fetch_blob",
     "fetch_lazy",
+    "git_env",
     "guest_symlink_target",
+    "hardened_env",
     "hash_file",
     "is_copied",
     "link_destination",

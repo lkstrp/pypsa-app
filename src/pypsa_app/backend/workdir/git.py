@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.process.command import run_git
 from pypsa_app.backend.workdir.paths import has_workflow, project_dir
 from pypsa_app.backend.workdir.tree import top_level_symlinks
@@ -79,12 +80,21 @@ def snapshot_tree(project: Project) -> str:
     of files under ignored directories (data/*.csv, benchmarks/.gitkeep), which
     would then diff as deleted on every turn. Seeded from HEAD, the ignore
     rules apply only to untracked files, as they do in a real checkout.
+
+    git never looks inside a nested repository, whose config can name commands
+    to run, so the only gitlinks in the tree are HEAD's own submodule pins.
     """
     index_dir = tempfile.mkdtemp(prefix="pypsa-app-git-")
     try:
         env = {"GIT_INDEX_FILE": str(Path(index_dir) / "index")}
         _git(project, "read-tree", "HEAD", env=env)
-        _git(project, "add", "-A", env=env)
+        pins = _drop_gitlinks(project, env)
+        _drop_replaced_files(project, env)
+        nested = _nested_repositories(project, env)
+        skip = [f":(exclude,literal){path}" for path in nested]
+        _git(project, "add", "-A", "--", *skip, env=env)
+        # A repository created since the listing is not in `nested`.
+        _drop_gitlinks(project, env)
         drop = top_level_symlinks(project)
         if drop:
             _git(
@@ -97,9 +107,87 @@ def snapshot_tree(project: Project) -> str:
                 *drop,
                 env=env,
             )
+        _restore_gitlinks(project, pins, env)
         return _git(project, "write-tree", env=env).stdout.strip()
     finally:
         shutil.rmtree(index_dir, ignore_errors=True)
+
+
+def _drop_gitlinks(project: Project, env: dict[str, str]) -> dict[str, str]:
+    """Remove every gitlink from the index, return them as {path: sha}."""
+    gitlinks = _gitlinks(project, env)
+    if gitlinks:
+        literal = {**env, "GIT_LITERAL_PATHSPECS": "1"}
+        _git(project, "update-index", "--force-remove", "--", *gitlinks, env=literal)
+        # `--force-remove` exits 0 for a path it does not find.
+        if _gitlinks(project, env):
+            msg = "A submodule could not be left out of the snapshot."
+            raise UnprocessableError(msg)
+    return gitlinks
+
+
+def _gitlinks(project: Project, env: dict[str, str]) -> dict[str, str]:
+    """Return every gitlink in the index as {path: sha}."""
+    listed = _git(project, "ls-files", "-s", "-z", env=env, exact=True).stdout
+    gitlinks = {}
+    for line in listed.split("\0"):
+        if line.startswith("160000 "):
+            meta, path = line.split("\t", 1)
+            gitlinks[path] = meta.split()[1]
+    return gitlinks
+
+
+def _drop_replaced_files(project: Project, env: dict[str, str]) -> None:
+    """Remove each file from the index that is a folder on disk.
+
+    git lists a nested repository only when no index entry has its path.
+    """
+    root = project_dir(project)
+    listed = _git(project, "ls-files", "-z", env=env, exact=True).stdout
+    replaced = [
+        path
+        for path in listed.split("\0")
+        if path and (root / path).is_dir() and not (root / path).is_symlink()
+    ]
+    if replaced:
+        literal = {**env, "GIT_LITERAL_PATHSPECS": "1"}
+        _git(project, "update-index", "--force-remove", "--", *replaced, env=literal)
+
+
+def _nested_repositories(project: Project, env: dict[str, str]) -> list[str]:
+    """Return the nested repositories outside the index, which git lists as `path/`."""
+    listed = _git(
+        project,
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+        env=env,
+        exact=True,
+    ).stdout
+    return [path[:-1] for path in listed.split("\0") if path.endswith("/")]
+
+
+def _restore_gitlinks(
+    project: Project, gitlinks: dict[str, str], env: dict[str, str]
+) -> None:
+    """Put gitlinks back, except where the folder is gone, a symlink or plain files."""
+    if not gitlinks:
+        return
+    listed = _git(project, "ls-files", "-z", env=env, exact=True).stdout
+    files = set(listed.split("\0"))
+    folders = {str(parent) for f in files for parent in PurePosixPath(f).parents}
+    root = project_dir(project).resolve()
+    entries = []
+    for path, sha in gitlinks.items():
+        parents = {str(parent) for parent in PurePosixPath(path).parents}
+        folder = root / path
+        present = folder.is_dir() and folder.resolve() == folder
+        if present and path not in files | folders and not parents & files:
+            entries += ["--cacheinfo", f"160000,{sha},{path}"]
+    if entries:
+        literal = {**env, "GIT_LITERAL_PATHSPECS": "1"}
+        _git(project, "update-index", "--add", *entries, env=literal)
 
 
 def diff_summary(project: Project, from_tree: str, to_tree: str) -> list[ChangedFile]:
@@ -296,9 +384,10 @@ def _git(
     *args: str,
     env: dict[str, str] | None = None,
     check: bool = True,
+    exact: bool = False,
 ) -> CommandResult:
     """Run a git command in the project's checkout, raising on failure."""
-    return run_git(args, cwd=project_dir(project), env=env, check=check)
+    return run_git(args, cwd=project_dir(project), env=env, check=check, exact=exact)
 
 
 def _parse_name_status(
