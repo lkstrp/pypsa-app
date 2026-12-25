@@ -1,4 +1,5 @@
 /** Every shortcut by group with its current binding, opened by the shortcut that lists them. */
+import { useLocation, useNavigate } from "react-router"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { DialogBody } from "@/components/DialogBody"
@@ -15,11 +16,14 @@ import { Kbd } from "@/components/ui/kbd"
 import { DEFS } from "@/lib/shortcuts/registry"
 import { useBindings } from "@/lib/shortcuts/store"
 import { formatBinding } from "@/lib/shortcuts/registry"
-import { showDialog, type DialogProps } from "@/lib/stores/dialogs"
+import { isSettingsPath, settingsPath } from "@/lib/settings-sections"
+import type { DialogProps } from "@/lib/stores/dialogs"
 import { shortcutGroups } from "./groups"
 
 export function ShortcutListDialog({ onOpenChange }: DialogProps<"shortcuts">) {
   const bindings = useBindings()
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent size="md" tone="ground">
@@ -58,7 +62,10 @@ export function ShortcutListDialog({ onOpenChange }: DialogProps<"shortcuts">) {
           </DialogClose>
           <Button
             className="min-w-24"
-            onClick={() => showDialog({ kind: "settings", section: "shortcuts" })}
+            onClick={() => {
+              onOpenChange(false)
+              void navigate(settingsPath("shortcuts"), { replace: isSettingsPath(pathname) })
+            }}
           >
             Customize
           </Button>

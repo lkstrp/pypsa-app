@@ -289,13 +289,13 @@ describe("AuthProvider server capabilities", () => {
         ...versionWith({ enabled: false }),
         local_files: true,
         feedback_enabled: false,
-        model_management: "settings_dialog",
+        model_management: "settings_page",
         pixi_available: false,
       },
       200,
     )
     renderApp(<Flags />, { stub: http })
-    await waitFor(() => expect(flags()).toBe("false:true:false:settings_dialog:true:false"))
+    await waitFor(() => expect(flags()).toBe("false:true:false:settings_page:true:false"))
   })
 
   it("carries no capabilities when the payload omits them", async () => {

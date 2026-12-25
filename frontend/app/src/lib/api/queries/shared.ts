@@ -44,8 +44,8 @@ export function buildFilterQ(search: string, facets: Record<string, string[]>): 
 
 let viewUsage: (() => void) | undefined
 
-/** What a 402 toast's View usage action does; stores/dialogs sets it, since lib/ sits below the dialogs. */
-export function setViewUsageAction(action: () => void) {
+/** What a 402 toast's View usage action does, set by the shell since a toast fires outside React. */
+export function setViewUsageAction(action: (() => void) | undefined) {
   viewUsage = action
 }
 

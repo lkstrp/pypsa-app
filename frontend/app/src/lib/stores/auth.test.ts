@@ -30,7 +30,7 @@ describe("capabilities", () => {
     })
   })
 
-  it("lets anyone configure models when the settings dialog manages them", () => {
-    expect(capabilities("authenticated", null, "settings_dialog").canConfigureModels).toBe(true)
+  it("lets anyone configure models when the Settings page manages them", () => {
+    expect(capabilities("authenticated", null, "settings_page").canConfigureModels).toBe(true)
   })
 })

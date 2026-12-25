@@ -1,7 +1,5 @@
 import { create } from "zustand"
-import { setViewUsageAction } from "@/lib/api/queries"
 import type { FeedbackAssistantContext, FeedbackReport } from "@/lib/api/types"
-import type { SettingsSectionId } from "@/lib/settings-sections"
 import type { TabDescriptor } from "@/workspace"
 
 /**
@@ -49,8 +47,6 @@ export type DialogRequest =
   | { kind: "edit-project"; projectId: string; tab?: "general" | "members" }
   | { kind: "delete-project"; projectId: string }
   | { kind: "feedback"; prefill?: FeedbackPrefill }
-  /** Omitted, `section` reopens the last one used this session, General at first. */
-  | { kind: "settings"; section?: SettingsSectionId }
   /** Every shortcut by group, with Customize leading to Settings. */
   | { kind: "shortcuts" }
 
@@ -82,8 +78,3 @@ export const useDialogStore = create<DialogStore>((set) => ({
 }))
 
 export const showDialog = (dialog: DialogRequest) => useDialogStore.getState().show(dialog)
-
-export const openSettings = (section?: SettingsSectionId) =>
-  showDialog({ kind: "settings", section })
-
-setViewUsageAction(() => openSettings("usage"))

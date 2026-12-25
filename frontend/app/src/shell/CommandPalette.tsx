@@ -24,6 +24,7 @@ import { isMac } from "@/lib/keys"
 import { useShortcut } from "@/lib/shortcuts/dispatch"
 import { ShortcutKbd } from "@/lib/shortcuts/ShortcutKbd"
 import { useShortcutLabel } from "@/lib/shortcuts/store"
+import { isSettingsPath } from "@/lib/settings-sections"
 import { canEdit } from "@/lib/roles"
 import {
   beginPicking,
@@ -60,7 +61,9 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
   const { data: projects } = useProjects()
   const activeProjectId = useProjectId()
   const inWorkspace = activeProjectId !== undefined
-  const hasComposer = routeHasComposer(useLocation().pathname)
+  const { pathname } = useLocation()
+  const onSettings = isSettingsPath(pathname)
+  const hasComposer = routeHasComposer(pathname)
   const isMobile = useIsMobile()
   const activeProjectRole = projects?.data?.find((p) => p.id === activeProjectId)?.effective_role
   // Same params as the library, so this shares its cache entry rather than adding one.
@@ -81,6 +84,7 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
       runsEnabled,
       canAdminister,
       inWorkspace,
+      onSettings,
       hasComposer,
       isMobile,
       localFiles,
@@ -94,6 +98,7 @@ function PaletteBody({ onDone }: { onDone: () => void }) {
       runsEnabled,
       canAdminister,
       inWorkspace,
+      onSettings,
       hasComposer,
       isMobile,
       localFiles,

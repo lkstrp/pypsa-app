@@ -8105,7 +8105,7 @@ export interface components {
             /** Feedback Enabled */
             feedback_enabled: boolean;
             /** Instance Settings */
-            instance_settings: ("admin_page" | "settings_dialog") | null;
+            instance_settings: ("admin_page" | "settings_page") | null;
             /** Local Files */
             local_files: boolean;
             /** Map Style Url */
@@ -8118,7 +8118,7 @@ export interface components {
              */
             mode: "local" | "server";
             /** Model Management */
-            model_management: ("admin_page" | "settings_dialog") | null;
+            model_management: ("admin_page" | "settings_page") | null;
             /** Node Models */
             node_models: {
                 [key: string]: string;

@@ -178,6 +178,23 @@ describe("useStartChat", () => {
     expect(projectCreates()).toHaveLength(1)
   })
 
+  it("makes a new project once a chat was started inside the one a failed Start left", async () => {
+    http.route(SESSIONS_PATH, { detail: "boom" }, 500)
+    const start = mount()
+    await act(async () => {
+      await start.current.start({ content: "hi" })
+    })
+    http.route(SESSIONS_PATH, view, 200)
+    const inProject = mount("p9")
+    await act(async () => {
+      await inProject.current.start({ content: "hi" })
+    })
+    await act(async () => {
+      await start.current.start({ content: "other" })
+    })
+    expect(projectCreates()).toHaveLength(2)
+  })
+
   it("stashes the draft on a failed post and still lands the session", async () => {
     http.route("/api/v1/agent/sessions/s9/messages", { detail: "boom" }, 500)
     const probe = mount("p1")

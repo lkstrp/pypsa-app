@@ -4,13 +4,11 @@
  */
 import { reportDoc } from "@/test/fixtures/documents"
 import type { ReactNode } from "react"
-import type { QueryClient } from "@tanstack/react-query"
-import { screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { useLocation, useNavigationType } from "react-router"
+import { useLocation, useNavigate, useNavigationType } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { useLastSettingsSection } from "@/features/settings"
-import { projectsQuery } from "@/lib/api/queries"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { DEFAULT_FRAME, useLayoutStore } from "@/workspace"
 import { seedTabs } from "@/workspace/layout/test-support"
@@ -20,6 +18,7 @@ import {
   EMPTY_CONTENTS,
   EMPTY_MAP_GEO,
   EMPTY_MAP_SOURCES,
+  clickToastAction,
   LIST_META,
   ME,
   PROJECT,
@@ -27,11 +26,13 @@ import {
   RUN,
   RUN_JOBS,
   stubFetch,
-  testQueryClient,
   VERSION,
   type FetchStub,
 } from "@/test/query-harness"
 import { resetEvidenceForTests, snapshotEvidence } from "@/lib/evidence"
+import { showApiError } from "@/lib/api/queries"
+import { ApiError } from "@/lib/api/errors"
+import { clearChatDraft, newChatDraftKey } from "@/features/assistant/drafts"
 import { AppRoutes } from "./App"
 // Warm the lazy page chunks. A redirect only commits once its target chunk has
 // loaded, and vitest's on-demand transform would blow the waitFor budget.
@@ -39,7 +40,7 @@ import "@/features/projects/ProjectsPage"
 import "@/workspace/WorkspaceShell"
 import "@/features/runs/RunPage"
 import "@/features/runs/sections"
-import "@/features/settings/SettingsDialog"
+import "@/features/settings/SettingsPage"
 import "@/test/jsdom-shims"
 
 // jsdom measures every rect as zero, so the real group's pointer hit-test would swallow a click
@@ -58,20 +59,25 @@ beforeEach(() => {
   // An open dialog leaves the page behind it inert, so none carries over.
   useDialogStore.setState({ open: null })
   useLastSettingsSection.setState({ last: null })
+  clearChatDraft(newChatDraftKey())
 })
 
 function LocationProbe() {
   const { pathname, search } = useLocation()
   const navType = useNavigationType()
+  const navigate = useNavigate()
   return (
     <>
+      <button type="button" onClick={() => void navigate(-1)}>
+        History back
+      </button>
       <div data-testid="location">{pathname + search}</div>
       <div data-testid="navtype">{navType}</div>
     </>
   )
 }
 
-const setup = (path: string, extra?: (http: FetchStub) => void, client?: QueryClient) => {
+const setup = (path: string, extra?: (http: FetchStub) => void) => {
   http.route("/api/v1/version/", { ...VERSION, agent: "unconfigured" })
   http.route("/api/v1/auth/me", ME)
   http.route("/api/v1/projects/p1/documents", [])
@@ -144,7 +150,7 @@ const setup = (path: string, extra?: (http: FetchStub) => void, client?: QueryCl
       <AppRoutes />
       <LocationProbe />
     </>,
-    { stub: http, route: path, client },
+    { stub: http, route: path },
   ).client
 }
 
@@ -158,20 +164,18 @@ describe("AppRoutes", () => {
     expect(snapshotEvidence().recent_routes).toEqual(["/nonsense"])
   })
 
-  it("sends the root to the projects list when there are projects", async () => {
+  it.each([
+    ["one project", 1],
+    ["no projects", 0],
+  ])("lands on Start from the root with %s", async (_, total) => {
     setup("/", (h) => {
       h.route("/api/v1/projects/", {
-        data: [projectRow("p1", "Acme")],
-        meta: { ...LIST_META, total: 1, count: 1 },
+        data: total ? [projectRow("p1", "Acme")] : [],
+        meta: { ...LIST_META, total, count: total },
       })
     })
-    await waitFor(() => expect(location()).toBe("/projects"))
-    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument()
-  })
-
-  it("sends the root to /projects/new with zero projects", async () => {
-    setup("/")
     await waitFor(() => expect(location()).toBe("/projects/new"))
+    expect(screen.getByTestId("navtype").textContent).toBe("REPLACE")
   })
 
   it("says so on the withdrawn networks list route", async () => {
@@ -260,63 +264,30 @@ describe("AppRoutes global pages", () => {
     expect(screen.queryByPlaceholderText(/ask about your networks/i)).not.toBeInTheDocument()
   })
 
-  it("redirects /projects to /projects/new with zero projects", async () => {
+  it("stays on /projects with zero projects and says so", async () => {
     setup("/projects")
-    await waitFor(() => expect(location()).toBe("/projects/new"))
-    expect(screen.getByTestId("navtype").textContent).toBe("REPLACE")
-  })
-
-  it("shows no empty list before the zero-projects redirect", async () => {
-    let answer: () => void = () => {}
-    const lookup = new Promise<void>((resolve) => (answer = resolve))
-    setup("/projects", (h) =>
-      h.route("/api/v1/projects/", async (r: { url: string }) => {
-        if (new URL(r.url).searchParams.get("limit") === "100") await lookup
-        return { data: [], meta: LIST_META }
-      }),
-    )
-    await waitFor(() =>
-      expect(http.requests.filter((r) => r.path === "/api/v1/projects/")).toHaveLength(2),
-    )
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(screen.queryByText("No projects")).not.toBeInTheDocument()
-    answer()
-    await waitFor(() => expect(location()).toBe("/projects/new"))
-  })
-
-  it("waits for the refetch before redirecting on a stale cached zero", async () => {
-    const client = testQueryClient()
-    const { queryKey } = projectsQuery()
-    client.setQueryDefaults(queryKey, { gcTime: Infinity })
-    client.setQueryData(queryKey, { data: [], meta: LIST_META })
-    await client.invalidateQueries({ queryKey, refetchType: "none" })
-    let answer: () => void = () => {}
-    const lookup = new Promise<void>((resolve) => (answer = resolve))
-    setup(
-      "/projects",
-      (h) =>
-        h.route("/api/v1/projects/", async () => {
-          await lookup
-          return {
-            data: [projectRow("p1", "Acme")],
-            meta: { ...LIST_META, total: 1, count: 1 },
-          }
-        }),
-      client,
-    )
-    await screen.findByRole("heading", { name: "Projects" })
-    await waitFor(() => expect(client.isFetching({ queryKey })).toBe(1))
-    expect(location()).toBe("/projects")
-    answer()
-    expect(await screen.findByText("Acme")).toBeInTheDocument()
+    expect(await screen.findByText("No projects")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "New project" })).toBeInTheDocument()
     expect(location()).toBe("/projects")
   })
 
-  it("does not redirect while the projects query errors", async () => {
+  it("shows a failed projects query on /projects", async () => {
     setup("/projects", (h) => h.route("/api/v1/projects/", { detail: "boom" }, 500))
     expect(await screen.findByText(/boom/i)).toBeInTheDocument()
     expect(location()).toBe("/projects")
   })
+
+  it.each(["/projects/new", "/projects", "/admin/users"])(
+    "draws %s as one card beside the rail",
+    async (path) => {
+      setup(path, (h) => {
+        h.route("/api/v1/auth/me", { ...ME, role: "admin" })
+        h.route("/api/v1/admin/users", { data: [], meta: { ...LIST_META, limit: 200 } })
+      })
+      const main = await screen.findByRole("main")
+      await waitFor(() => expect(main.querySelectorAll('[data-slot="shell-card"]')).toHaveLength(1))
+    },
+  )
 
   it("offers search on the rail of /projects", async () => {
     setup("/projects")
@@ -335,9 +306,34 @@ describe("AppRoutes global pages", () => {
 })
 
 describe("AppRoutes settings paths", () => {
-  it.each(["/settings", "/settings/about"])("renders NotFound at %s", async (path) => {
+  it("lands a 402 toast's View usage on the Usage section", async () => {
+    setup("/projects", (h) => {
+      h.route("/api/v1/me/wallet", { currency: "EUR", gating: false })
+      h.route("/api/v1/me/usage", {
+        currency: "EUR",
+        month: "2026-12",
+        first_month: null,
+        priced: true,
+        total: 0,
+        daily: [],
+        meters: [],
+        projects: [],
+      })
+    })
+    await screen.findByRole("navigation", { name: "Rail" })
+    act(() => showApiError(new ApiError(402, "Out of credit")))
+    act(() => clickToastAction())
+    await waitFor(() => expect(location()).toBe("/settings/usage"))
+  })
+
+  it.each([
+    ["/settings", "/settings/general", "General"],
+    ["/settings/about", "/settings/about", "About"],
+  ])("renders the settings page at %s", async (path, landed, section) => {
     setup(path)
-    expect(await screen.findByText(/page not found/i)).toBeInTheDocument()
+    expect(await screen.findByRole("tab", { name: section, selected: true })).toBeInTheDocument()
+    expect(location()).toBe(landed)
+    expect(screen.queryByRole("dialog")).toBeNull()
   })
 })
 
@@ -474,7 +470,7 @@ describe("AppRoutes bare project route", () => {
     expect(screen.getByRole("button", { name: "Show assistant" })).toBeInTheDocument()
   })
 
-  it("keeps a half-typed message in the workspace composer across opening and closing Settings", async () => {
+  it("keeps a half-typed message in the workspace composer across a visit to Settings", async () => {
     setup("/projects/p1", (h) => {
       h.route("/api/v1/version/", {
         ...VERSION,
@@ -491,13 +487,11 @@ describe("AppRoutes bare project route", () => {
 
     await userEvent.click(await account())
     await userEvent.click(await screen.findByRole("menuitem", { name: "Settings" }))
-    await screen.findByRole("dialog", { name: "Settings" })
-    await userEvent.keyboard("{Escape}")
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    await screen.findByRole("tab", { name: "General", selected: true })
+    await userEvent.click(screen.getByRole("button", { name: "History back" }))
 
-    expect(screen.getByRole("textbox")).toBe(composer)
-    expect(composer).toHaveValue("Half a thought")
-    expect(location()).toBe("/projects/p1")
+    await waitFor(() => expect(location()).toBe("/projects/p1"))
+    expect(await screen.findByRole("textbox")).toHaveValue("Half a thought")
   })
 
   it("opens /projects/new from the New project button without a POST", async () => {
@@ -850,7 +844,7 @@ describe("AppRoutes new project", () => {
     ).toBeInTheDocument()
     expect(await screen.findByPlaceholderText(/describe a question/i)).toHaveFocus()
     expect(screen.queryByRole("group", { name: "Study topics" })).not.toBeInTheDocument()
-    await waitFor(() => expect(document.title).toBe("New project · PyPSA App"))
+    await waitFor(() => expect(document.title).toBe("Start · PyPSA App"))
     expect(location()).toBe("/projects/new")
     expect(posts()).toEqual([])
   })
@@ -884,6 +878,18 @@ describe("AppRoutes new project", () => {
     watcher.disconnect()
     expect(homeSeen).not.toHaveBeenCalled()
     expect(starters()).toBeNull()
+  })
+
+  it("keeps a half-typed message on Start across a visit to Settings", async () => {
+    newProject()
+    const box = await screen.findByPlaceholderText(/describe a question/i)
+    await userEvent.type(box, "Half a thought")
+
+    await userEvent.click(screen.getByRole("link", { name: "Settings" }))
+    await screen.findByRole("tab", { name: "General", selected: true })
+    await userEvent.click(screen.getByRole("button", { name: "History back" }))
+
+    expect(await screen.findByPlaceholderText(/describe a question/i)).toHaveValue("Half a thought")
   })
 
   it("disables the composer and shows the setup hint with the agent unconfigured", async () => {

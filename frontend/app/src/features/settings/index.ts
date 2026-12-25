@@ -1,5 +1,2 @@
-/**
- * The settings domain's public surface is its section registry. The dialog
- * stays off this barrel, reached through shell/AppDialogs.tsx's dynamic import().
- */
+/** The page stays off this barrel, reached through a dynamic import(). */
 export { useLastSettingsSection } from "./sections"

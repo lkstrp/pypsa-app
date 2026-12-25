@@ -450,16 +450,12 @@ describe("Project-scoped palette", () => {
     expect(screen.getByTestId("path")).toHaveTextContent(/^\/projects\/new$/)
   })
 
-  it("opens the Settings dialog in place from the Settings command", async () => {
+  it("navigates to /settings from the Settings command", async () => {
     setupScoped()
 
     const user = await search("Settings")
     await user.click(await screen.findByRole("option", { name: "Settings" }))
-    expect(useDialogStore.getState().open).toEqual({
-      kind: "settings",
-      section: undefined,
-    })
-    expect(screen.getByTestId("path")).toHaveTextContent(/^\/$/)
+    expect(screen.getByTestId("path")).toHaveTextContent(/^\/settings$/)
   })
 
   it("opens a picked report as a tab in the active project", async () => {

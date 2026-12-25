@@ -51,7 +51,7 @@ Control = Literal[
     "boolean", "integer", "number", "string", "enumeration", "list", "json", "secret"
 ]
 
-# The dialog's category order is a contract, not the order the domains walk in.
+# The settings page's category order is a contract, not the order the domains walk in.
 CATEGORY_ORDER: tuple[str, ...] = (
     "Application",
     "File host",

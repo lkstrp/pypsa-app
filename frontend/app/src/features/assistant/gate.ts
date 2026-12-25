@@ -20,7 +20,7 @@ export type AssistantGate =
   | { kind: "gate"; model: ModelGate | null; pixi: boolean }
 
 function modelGate(modelManagement: ModelManagement): ModelGate {
-  if (modelManagement === "settings_dialog")
+  if (modelManagement === "settings_page")
     return {
       title: "No model connected",
       description: "Connect a model to start chatting.",

@@ -255,6 +255,19 @@ describe("ChatPane ask cards", () => {
       })
     })
 
+    it("keeps unsent picks when the pane is left and reopened", async () => {
+      const { view } = setup({ messages: [prompt, askMessage(threeCardBatch)] })
+      await userEvent.click(await screen.findByRole("radio", { name: /Germany/ }))
+      await userEvent.type(screen.getByLabelText("2030"), "100")
+      await userEvent.type(screen.getByPlaceholderText("Your own answer…"), "Only wind")
+      view.unmount()
+
+      setup({ messages: [prompt, askMessage(threeCardBatch)] })
+      expect(await screen.findByRole("radio", { name: /Germany/ })).toBeChecked()
+      expect(screen.getByLabelText("2030")).toHaveValue(100)
+      expect(screen.getByPlaceholderText("Your own answer…")).toHaveValue("Only wind")
+    })
+
     it("posts the unpicked questions with empty values", async () => {
       start({ messages: [prompt, askMessage(threeCardBatch)] })
       await userEvent.click(await screen.findByRole("radio", { name: /Germany/ }))

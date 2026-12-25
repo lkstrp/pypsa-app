@@ -25,6 +25,7 @@ import {
   type Picks,
 } from "./ask"
 import { useChatSend } from "./chat-send"
+import { touchPick, useTouchedPicks } from "./drafts"
 
 /**
  * One conversation over the caller's `useSessionView` data, plus the composer.
@@ -71,14 +72,11 @@ export function ChatPane({
     setReveal((prev) => ({ messageId, rowId, n: (prev?.n ?? 0) + 1 }))
   }
   // Touched picks sit on the seeded defaults, per live batch.
-  const [touchedPicks, setTouchedPicks] = useState<{
-    id?: string
-    picks: Picks
-  }>({ picks: {} })
+  const touched = useTouchedPicks((s) => s[sessionId])
   const picks = useMemo<Picks>(() => {
     const seeded = batch ? seedPicks(batch.questions) : {}
-    return touchedPicks.id === batch?.id ? { ...seeded, ...touchedPicks.picks } : seeded
-  }, [batch, touchedPicks])
+    return batch && touched?.batchId === batch.id ? { ...seeded, ...touched.picks } : seeded
+  }, [batch, touched])
 
   const blocked = regenerate.isPending || noWorkingModel
   const { input, changeInput, submitTyped, sendCards, cardsBusy, sendPending, hasText } =
@@ -113,14 +111,9 @@ export function ChatPane({
     answers,
     questions,
     hasText,
-    setPick: (questionId, values) =>
-      setTouchedPicks((prev) => ({
-        id: batch?.id,
-        picks: {
-          ...(prev.id === batch?.id ? prev.picks : {}),
-          [questionId]: { values, touched: true },
-        },
-      })),
+    setPick: (questionId, values) => {
+      if (batch) touchPick(sessionId, batch.id, questionId, values)
+    },
     busy: cardsBusy,
     send: sendCards,
   }

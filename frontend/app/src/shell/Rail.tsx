@@ -8,7 +8,7 @@ import { Separator } from "@/components/ui/separator"
 import { ShellCard } from "@/components/ui/shell-card"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useShortcutLabel } from "@/lib/shortcuts/store"
-import { openSettings } from "@/lib/stores/dialogs"
+import { isSettingsPath, settingsPath } from "@/lib/settings-sections"
 import { AccountMenu } from "./AccountMenu"
 import { useAppVersion } from "./app-version"
 import { ProjectSwitcher } from "./ProjectSwitcher"
@@ -27,6 +27,7 @@ export function Rail() {
   const setPaletteOpen = useShellStore((s) => s.setPaletteOpen)
   const paletteKey = useShortcutLabel("palette.open")
   const current = (to: string) => (pathname === to ? "page" : undefined)
+  const onSettings = isSettingsPath(pathname)
   const projectId = scope.kind === "project" ? scope.projectId : undefined
   const open = useShellStore((s) => (projectId ? s.views[projectId] : undefined))
   const view = VIEWS.find((v) => v.id === open)
@@ -118,7 +119,8 @@ export function Rail() {
           side="right"
           variant="rail"
           size="default"
-          onClick={() => openSettings()}
+          aria-current={onSettings ? "page" : undefined}
+          render={<Link to={settingsPath()} replace={onSettings} />}
         >
           <Settings />
         </IconButton>

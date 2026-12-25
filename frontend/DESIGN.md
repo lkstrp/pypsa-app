@@ -103,7 +103,7 @@ ground with no card (`ShellCard surface="ground"`, the same element painting not
   thread text and the composer share one 14px side inset (`px-3.5`). There is no flyout and no layout
   mini-map.
   - Rail (`shell/Rail.tsx`): a 52px card of `Button variant="rail"` icons, each with a tooltip on its right, no labels
-    and no palette field. From the top: Start (the logo, linking to `/projects/new`; its tooltip shows the app and PyPSA
+    and no palette field. From the top: Start (the logo, linking to `/projects/new`, the landing, where `/` redirects; its tooltip shows the app and PyPSA
     versions, a line each at 75% of the tooltip's own text colour); in a project the switcher, a tile with the name's
     first grapheme (`Surface variant="mark"`), elsewhere Projects; Search and commands (⌘K). At the bottom: Settings and
     Account. The switcher's "All projects" row carries the Projects icon on the rail and the logo on the top bar.
@@ -140,12 +140,12 @@ ground with no card (`ShellCard surface="ground"`, the same element painting not
   - Pages render in `Outlet` and own their scroll (`h-full overflow-y-auto`). `body` never scrolls.
 - Card header row: a card's header row is 42px. The rail has none, and the chat card's is its own
   (`features/assistant/AssistantHeader.tsx`). `ShellCardHeader` holds one of three things: tabs
-  (a workspace card), a path (`ShellCardPath`, Admin › Users, the last segment in foreground) or a title
+  (a workspace card), a path (`ShellCardPath`, Admin › Users or Settings › General, the last segment in foreground) or a title
   (`ShellCardTitle`, Projects and the 404). Actions sit on its right. A page title lives in this row only; the
   body repeats none.
 - Tabs, soft pill (`Tabs variant="pill"`): the active tab is a filled rounded pill on `--accent`, 30px high, `0 12px`,
   9px radius. No dividers between tabs, no folder shape, no top rule. Inactive tabs are muted text. The prototype's T8 is the reference.
-- Global page: `GlobalPage` (`components/global-page.tsx`), a `ShellCard` filling the stage on the ground, with the page's header row above a scrolling body. The body is centred with `18px 22px` padding, capped at 920px with 28px top (`projects`) or 1152px with 10px top (`admin`); `center` centres one block both ways (404, access denied). An optional `aside` column holds the vertical Admin nav. Projects and Admin render this card; Admin shows no chat. `GlobalPageHeader` is the muted description and the right-aligned actions under the card header's title, as an h2. `ListShell` is that header over the list. A tab's `NotFound` renders without the card; the catch-all route and a missing project pass `framed`.
+- Global page: `GlobalPage` (`components/global-page.tsx`), a `ShellCard` filling the stage on the ground, with the page's header row above a scrolling body. The body is centred with `18px 22px` padding, uncapped with 28px top (`full`, Projects) or capped at 1152px with 10px top (`admin`) or at 760px with 10px top (`settings`); `center` centres one block both ways (404, access denied). An optional `aside` column holds the Admin or Settings nav. Projects, Admin and Settings render this card; Admin shows no chat. `GlobalPageHeader` is the muted description and the right-aligned actions under the card header's title, as an h2. `ListShell` is that header over the list. A tab's `NotFound` renders without the card; the catch-all route and a missing project pass `framed`.
   Header row `flex flex-wrap items-end gap-4`: one-line
   `p.text-sm.text-muted-foreground` left, actions right (`ProjectsListPage.tsx`). Admin `max-w-6xl`.
 - Start screen (`features/assistant/NewChatComposer.tsx`, `shell/StartRecents.tsx`), in the chat card (below `md`, on
@@ -171,13 +171,14 @@ ground with no card (`ShellCard surface="ground"`, the same element painting not
   (`features/runs/detail/ConfigTab.tsx`), never a second bar; one item's detail is a sheet addressed in
   the URL (`features/runs/detail/JobSheet.tsx`); the tab strip names the entity, so no group repeats it.
 - Inspector (`workspace/stage/`): a right column inside the focused group's card, toggled by ⌘I and the Inspector `IconButton` at the right end of the tab row. It is hidden by default and its open state is remembered per tab. Its sections (labels in sentence case) come from the tab kind's `inspector` declaration, and a kind with none shows no button. A report has Outline, Properties, Linked and History; maps have a History section too. History shows the author, the origin chat and the versions with Restore. Anything not tied to one tab is a tab or a group, never a panel.
-- Settings is a dialog, not a page, on the ground (`DialogContent tone="ground"`): a 200px section rail beside a scrolling
-  pane (`features/settings/SettingsDialog.tsx`, panes in `panes.tsx`). The rail is a `Tabs variant="nav"` list grouped
-  under the labels "You" and "This installation" (`features/settings/sections.ts`), each section with an icon, the active
-  one filled with `--foreground` at 10% (`--accent` is invisible on the ground). The labels are `aria-hidden` inside the one tablist, so arrow keys keep one order. The
-  pane holds the section's title and description over white `Card variant="settings"` cards (`--card`, `--pane-shadow`,
-  `--radius-surface`, rows ruled apart); a section that brings its own containers (`framing: "own"`: Shortcuts, Assistant
-  model) is left unwrapped. Size: 960x640, 1200x800 at `wide`, full screen on phones. Its Shortcuts section (`features/shortcuts/ShortcutsSection.tsx`) has one row per shortcut under
+- Settings is a `GlobalPage` at `/settings/<section>` (`features/settings/SettingsPage.tsx`, panes in `panes.tsx`), its
+  header row the path "Settings > section". The `aside` nav is a `Tabs variant="nav"` list grouped under the labels "You"
+  and "This installation" (`features/settings/sections.ts`), each section with an icon, a column from `md` up and a
+  scrolling row below. The labels are `aria-hidden` inside the one tablist, so arrow keys keep one order. The body holds
+  the section's description over `Card variant="settings"` cards (`--card`, `--pane-shadow`, `--radius-surface`, rows
+  ruled apart); a section that brings its own containers (`framing: "own"`: Shortcuts, Assistant model) is left
+  unwrapped. These cards are the one exception to "No card inside a card". `/settings` opens the last section used,
+  and picking a section replaces the history entry. Its Shortcuts section (`features/shortcuts/ShortcutsSection.tsx`) has one row per shortcut under
   the same four groups as the list dialog: a button that records the next key (Esc cancels), a Reset
   that appears only for an override, and Reset all. A reserved key is refused inline, a key another shortcut holds
   shows "Already used by <label>" with Replace and Cancel, and reset obeys the same check.
@@ -400,8 +401,8 @@ ground with no card (`ShellCard surface="ground"`, the same element painting not
   which sets padding, not a second recipe. Menu rows never wrap (`whitespace-nowrap`) and a menu grows with its rows from 176px (or its trigger's width) to 320px, where a user-supplied name truncates; a menu shortcut keeps at least 16px from its label;
   panel rows sit 4px in from the panel edge, as the palette's do. Dialogs have 24px padding and
   no footer band. The dark `--scrim` is 60% black (28% in light), so the dialog body reads against the backdrop. Width comes from `DialogContent size`: `sm` 384 (default, short forms and confirms),
-  `md` 480, `lg` 640, `xl` 960x640 (Settings, 1200x800 at `wide`, full screen on phones), `full` 85vw (viewers), never a `max-w-*` class. A body that can outgrow the viewport
-  goes in `DialogBody` (`components/DialogBody.tsx`), which scrolls and shows hairlines only on overflow (Settings' pane too).
+  `md` 480, `lg` 640, `full` 85vw (viewers), never a `max-w-*` class. A body that can outgrow the viewport
+  goes in `DialogBody` (`components/DialogBody.tsx`), which scrolls and shows hairlines only on overflow.
   Tabs in a dialog sit under the header with one footer below them (`features/projects/dialogs.tsx`).
   Sheets float inset from the edge, header ruled off, actions pinned at the bottom
   (`features/runs/detail/JobSheet.tsx`).
@@ -560,10 +561,10 @@ they cannot see:
 The shell-level look, light and dark, is the shell prototype, rows H - Shell and H - Dark (start screen S1, soft-pill
 tabs T8). The old design canvas is retired as a reference. New screens must match one of these (routes in `src/App.tsx`):
 
-- `/projects` list page: `features/projects/ProjectsListPage.tsx`
+- `/projects` list page, the full-width table: `features/projects/ProjectsListPage.tsx`
 - run tab, inside a project workspace (`/projects/:projectId/*`, `workspace/kinds.ts`): `features/runs/RunPage.tsx`
-- settings dialog: `features/settings/SettingsDialog.tsx`, opened only through `openSettings` (the rail's Settings button, the account menu's Settings item); `/settings` renders NotFound
+- settings page: `features/settings/SettingsPage.tsx` at `/settings/<section>`
 
 The repo-root `e2e/screenshots/design.spec.ts` captures these screens, plus the start screen, the workspace, the
-account menu and Settings (both opened from the rail's Account button), the shortcut list dialog, Admin and its sections, on the e2e test stack via `make screenshots`, at 1280 and 1920 wide, light and dark, into the gitignored
+account menu (opened from the rail's Account button), each Settings section at its route, the shortcut list dialog, Admin and its sections, on the e2e test stack via `make screenshots`, at 1280 and 1920 wide, light and dark, into the gitignored
 `frontend/screenshots/`. It commits nothing.

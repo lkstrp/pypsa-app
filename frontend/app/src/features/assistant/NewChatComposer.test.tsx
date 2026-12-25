@@ -19,13 +19,13 @@ import {
   type FetchStub,
 } from "@/test/query-harness"
 import { useDialogStore } from "@/lib/stores/dialogs"
-import { peekChatDraft, sessionDraftKey } from "./drafts"
+import { clearChatDraft, newChatDraftKey, peekChatDraft, sessionDraftKey } from "./drafts"
 import { useActiveSessions } from "./sessions"
 import { focusedReportId, useLayoutStore } from "@/workspace"
 import { seedTabs } from "@/workspace/layout/test-support"
 import { NewChatComposer } from "./NewChatComposer"
 
-let modelManagement: "admin_page" | "settings_dialog" | null = null
+let modelManagement: "admin_page" | "settings_page" | null = null
 let agent: "ready" | "unconfigured" = "ready"
 
 let http: FetchStub
@@ -119,6 +119,7 @@ beforeEach(() => {
   useDialogStore.setState({ open: null })
   modelManagement = null
   agent = "ready"
+  clearChatDraft(newChatDraftKey())
   routeCreate()
   http.route("/api/v1/agent/sessions/s9/messages", { message_id: "m9" }, 200)
   http.route("/api/v1/projects/", { ...PROJECT_FIXTURE, id: NEW_PROJECT }, 200)
@@ -159,17 +160,15 @@ describe("NewChatComposer", () => {
 
   it("points a user managing models in Settings there, and anyone else to an admin", async () => {
     agent = "unconfigured"
-    modelManagement = "settings_dialog"
+    modelManagement = "settings_page"
     const { unmount } = await renderComposer({
       projectId: PROJECT,
       onStarted: vi.fn(),
     })
-    expect(screen.queryByRole("link", { name: "Manage models" })).toBeNull()
-    await userEvent.click(screen.getByRole("button", { name: "Manage models" }))
-    expect(useDialogStore.getState().open).toEqual({
-      kind: "settings",
-      section: "assistant-model",
-    })
+    expect(screen.getByRole("link", { name: "Manage models" })).toHaveAttribute(
+      "href",
+      "/settings/assistant-model",
+    )
     unmount()
 
     modelManagement = null
@@ -415,6 +414,53 @@ describe("NewChatComposer with no project yet", () => {
       { project_id: NEW_PROJECT },
       { project_id: NEW_PROJECT },
     ])
+  })
+
+  const failThenReopen = async () => {
+    failCreate()
+    const onStarted = vi.fn()
+    const { unmount } = await renderComposer({ onStarted })
+    await userEvent.type(screen.getByPlaceholderText(/ask/i), "Kept text")
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() => expect(errorToasts()).toHaveLength(1))
+    unmount()
+    await renderComposer({ onStarted })
+    return onStarted
+  }
+
+  it("reuses that project when the restored draft is sent after leaving the page", async () => {
+    const onStarted = await failThenReopen()
+    routeCreate()
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(NEW_PROJECT))
+    expect(projectCreates()).toHaveLength(1)
+  })
+
+  it("makes a new project once the restored draft is emptied", async () => {
+    const onStarted = await failThenReopen()
+    routeCreate()
+    const box = screen.getByPlaceholderText(/ask/i)
+    await userEvent.clear(box)
+    await userEvent.type(box, "Another question")
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+
+    await waitFor(() => expect(onStarted).toHaveBeenCalled())
+    expect(projectCreates()).toHaveLength(2)
+  })
+
+  it("makes a new project when the one it made is gone", async () => {
+    http.route(SESSIONS_PATH, { detail: "No such project" }, 404)
+    const onStarted = vi.fn()
+    await renderComposer({ onStarted })
+    await userEvent.type(screen.getByPlaceholderText(/ask/i), "Kept text")
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() => expect(errorToasts()).toHaveLength(1))
+
+    routeCreate()
+    await userEvent.click(screen.getByRole("button", { name: "Send" }))
+    await waitFor(() => expect(onStarted).toHaveBeenCalled())
+    expect(projectCreates()).toHaveLength(2)
   })
 })
 

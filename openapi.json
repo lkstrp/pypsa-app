@@ -14987,7 +14987,7 @@
        {
         "enum": [
          "admin_page",
-         "settings_dialog"
+         "settings_page"
         ],
         "type": "string"
        },
@@ -15022,7 +15022,7 @@
        {
         "enum": [
          "admin_page",
-         "settings_dialog"
+         "settings_page"
         ],
         "type": "string"
        },

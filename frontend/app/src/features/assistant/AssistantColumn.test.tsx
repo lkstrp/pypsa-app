@@ -6,11 +6,11 @@
  */
 import { act, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { Route, Routes } from "react-router"
+import { Route, Routes, useLocation } from "react-router"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { AppDialogs } from "@/shell"
-import { openSettings, useDialogStore } from "@/lib/stores/dialogs"
+import { useDialogStore } from "@/lib/stores/dialogs"
 import {
   DEFAULT_FRAME,
   focusedRef,
@@ -132,7 +132,7 @@ afterEach(() => {
 
 interface SetupOptions {
   agent?: "unconfigured" | "ready"
-  modelManagement?: "admin_page" | "settings_dialog" | null
+  modelManagement?: "admin_page" | "settings_page" | null
   pixiAvailable?: boolean
   sessions?: ReturnType<typeof session>[]
 }
@@ -189,6 +189,10 @@ const routes = ({
   ]) {
     http.route(viewPath(s.id), view(s), 200)
   }
+}
+
+function PathProbe() {
+  return <div data-testid="path">{useLocation().pathname}</div>
 }
 
 const renderUi = (ui: React.ReactNode, path = "/") =>
@@ -268,25 +272,12 @@ const openRowMenu = async (name: string) =>
   userEvent.click(await screen.findByRole("button", { name: `Actions for ${name}` }))
 
 describe("AssistantColumn", () => {
-  it("has no stage-arranging toggle in the header or Settings", async () => {
+  it("has no stage-arranging toggle in the header", async () => {
     routes({ sessions: [session("s1", "Grid capacity", ALPHA)] })
-    http.route("/api/v1/settings/instance", { categories: [], fields: [] })
-    http.route("/api/v1/settings/agent-models", {
-      error: null,
-      bootstrap_refusal: null,
-      models: [],
-    })
     renderUi(<AssistantColumn projectId={ALPHA} />)
     await screen.findByTestId("assistant-header")
     expect(
       screen.queryByRole("button", {
-        name: "Let the assistant arrange the stage",
-      }),
-    ).not.toBeInTheDocument()
-    act(() => openSettings())
-    const dialog = await screen.findByRole("dialog", { name: "Settings" })
-    expect(
-      within(dialog).queryByRole("switch", {
         name: "Let the assistant arrange the stage",
       }),
     ).not.toBeInTheDocument()
@@ -902,28 +893,23 @@ describe("AssistantColumn", () => {
   })
 
   it("renders the unconfigured gate through Empty for a local-mode user with no sessions, opening Settings", async () => {
-    routes({ agent: "unconfigured", modelManagement: "settings_dialog" })
-    // Opening the dialog mounts its panel, which reads these.
-    http.route("/api/v1/settings/instance", { categories: [], fields: [] })
-    http.route("/api/v1/settings/agent-models", {
-      error: null,
-      bootstrap_refusal: null,
-      models: [],
-    })
-    renderUi(<AssistantColumn projectId={ALPHA} />)
+    routes({ agent: "unconfigured", modelManagement: "settings_page" })
+    renderUi(
+      <>
+        <AssistantColumn projectId={ALPHA} />
+        <PathProbe />
+      </>,
+    )
 
     expect(await screen.findByText("No model connected")).toBeInTheDocument()
     expect(screen.queryByText("Assistant not configured")).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole("button", { name: "Connect a model" }))
-    expect(useDialogStore.getState().open).toEqual({
-      kind: "settings",
-      section: "assistant-model",
-    })
+    expect(screen.getByTestId("path")).toHaveTextContent(/^\/settings\/assistant-model$/)
   })
 
   it("shows a disabled composer with no model picker and a disabled Send at the gate", async () => {
-    routes({ agent: "unconfigured", modelManagement: "settings_dialog" })
+    routes({ agent: "unconfigured", modelManagement: "settings_page" })
     renderUi(<AssistantColumn projectId={ALPHA} />)
 
     expect(await screen.findByText("No model connected")).toBeInTheDocument()
@@ -931,11 +917,11 @@ describe("AssistantColumn", () => {
     expect(box).toBeDisabled()
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled()
     expect(screen.queryByTitle(/model/i)).not.toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Manage models" })).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Manage models" })).toBeInTheDocument()
   })
 
   it("shows the loading skeleton and no history button while the gate is undecided", async () => {
-    routes({ agent: "unconfigured", modelManagement: "settings_dialog" })
+    routes({ agent: "unconfigured", modelManagement: "settings_page" })
     holdBack(SESSIONS_PATH, 300)
     renderUi(<AssistantColumn projectId={ALPHA} />)
 
@@ -964,7 +950,7 @@ describe("AssistantColumn", () => {
   })
 
   it("opens no dialog on its own for an unconfigured local user", async () => {
-    routes({ agent: "unconfigured", modelManagement: "settings_dialog" })
+    routes({ agent: "unconfigured", modelManagement: "settings_page" })
     renderUi(<AssistantColumn projectId={ALPHA} />)
 
     expect(await screen.findByText("No model connected")).toBeInTheDocument()
@@ -972,7 +958,7 @@ describe("AssistantColumn", () => {
   })
 
   it("shows the composer and no gate when a model is connected", async () => {
-    routes({ modelManagement: "settings_dialog" })
+    routes({ modelManagement: "settings_page" })
     renderUi(<AssistantColumn projectId={ALPHA} />)
 
     expect(await screen.findByText("What should we look at?")).toBeInTheDocument()
@@ -996,7 +982,7 @@ describe("AssistantColumn", () => {
   it("shows the pixi notice below the connect button when both are missing", async () => {
     routes({
       agent: "unconfigured",
-      modelManagement: "settings_dialog",
+      modelManagement: "settings_page",
       pixiAvailable: false,
     })
     renderUi(<AssistantColumn projectId={ALPHA} />)
@@ -1273,7 +1259,7 @@ describe("AssistantColumn header", () => {
   })
 
   it("says not set up when the assistant is gated", async () => {
-    routes({ agent: "unconfigured", modelManagement: "settings_dialog" })
+    routes({ agent: "unconfigured", modelManagement: "settings_page" })
     renderUi(<AssistantColumn projectId={ALPHA} />)
 
     await screen.findByText("No model connected")

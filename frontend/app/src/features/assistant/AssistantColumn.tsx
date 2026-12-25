@@ -27,7 +27,6 @@ import { layoutCallbacks, reveal, setTurnUndoer, useChatOnly, useLayoutStore } f
 import { undoTurn } from "./undo-turn"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { cn } from "@/lib/utils"
-import { useDocumentTitle } from "@/lib/document-title"
 import { ChatHistoryPopover, type ChatHistorySession } from "./ChatHistoryPopover"
 import { ChatPane } from "./ChatPane"
 import { ModelSettingsHint } from "./ModelSettingsHint"
@@ -43,7 +42,6 @@ import {
 } from "@/lib/api/queries"
 import { modelsTarget } from "@/lib/model-names"
 import { canEdit } from "@/lib/roles"
-import { openSettings } from "@/lib/stores/dialogs"
 import { useAuth } from "@/lib/stores/auth"
 import { useShortcut } from "@/lib/shortcuts/dispatch"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -79,8 +77,6 @@ export default function AssistantColumn({
 
 function NewProjectColumn({ footer }: { footer?: ReactNode }) {
   const navigate = useNavigate()
-  useDocumentTitle("New project")
-  // The starter lives here, so a retry after a failed session create reuses the project it made.
   const chat = useStartChat()
   return (
     <div className="flex h-full min-h-0 flex-col text-foreground">
@@ -328,14 +324,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
           )}
           {model?.action && modelManagement && (
             <EmptyContent>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  const target = modelsTarget(modelManagement)
-                  if (target.kind === "dialog") openSettings(target.section)
-                  else navigate(target.to)
-                }}
-              >
+              <Button variant="outline" onClick={() => navigate(modelsTarget(modelManagement))}>
                 {model.action}
               </Button>
             </EmptyContent>

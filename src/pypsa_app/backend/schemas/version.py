@@ -57,9 +57,9 @@ class VersionResponse(BaseModel):
     # Feedback is relayed to a configured sink.
     feedback_enabled: bool
     # Where the current user configures models, None when they may not.
-    model_management: Literal["admin_page", "settings_dialog"] | None
+    model_management: Literal["admin_page", "settings_page"] | None
     # Where the current user edits instance settings, None when they may not.
-    instance_settings: Literal["admin_page", "settings_dialog"] | None
+    instance_settings: Literal["admin_page", "settings_page"] | None
     # False when jobs run in-process and `PYPSA_APP_RUNS_PIXI_PATH` resolves to nothing.
     pixi_available: bool
     # Usage is gated on wallets, so wallet controls apply.

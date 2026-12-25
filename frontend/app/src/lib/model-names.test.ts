@@ -16,11 +16,11 @@ describe("splitModelId", () => {
 })
 
 describe("modelsTarget", () => {
-  it("opens the Settings dialog at Assistant model when the settings dialog manages models", () => {
-    expect(modelsTarget("settings_dialog")).toEqual({ kind: "dialog", section: "assistant-model" })
+  it("sends a user managing models in Settings to the Assistant model section", () => {
+    expect(modelsTarget("settings_page")).toBe("/settings/assistant-model")
   })
 
-  it("links a server admin to the Admin > Models tab", () => {
-    expect(modelsTarget("admin_page")).toEqual({ kind: "link", to: "/admin/models" })
+  it("sends a server admin to the Admin > Models tab", () => {
+    expect(modelsTarget("admin_page")).toBe("/admin/models")
   })
 })

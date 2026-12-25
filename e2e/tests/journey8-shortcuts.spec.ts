@@ -22,17 +22,15 @@ test("a rebound chat shortcut survives a reload and shows in the list", async ({
 
   await page.getByRole("button", { name: "Account" }).click()
   await page.getByRole("menuitem", { name: "Settings" }).click()
-  const settings = page.getByRole("dialog", { name: "Settings" })
-  await settings.getByRole("tab", { name: "Shortcuts", exact: true }).click()
-  const rebind = settings.getByRole("button", { name: "Rebind Toggle chat" })
+  await page.getByRole("tab", { name: "Shortcuts", exact: true }).click()
+  const rebind = page.getByRole("button", { name: "Rebind Toggle chat" })
   const before = await rebind.innerText()
   await rebind.click()
   await page.keyboard.press("ControlOrMeta+Shift+J")
   await expect(rebind).not.toHaveText(before)
   const rebound = (await rebind.innerText()).trim()
-  await page.keyboard.press("Escape")
-  await expect(settings).toBeHidden()
-
+  // Picking a section replaced the history entry, so one Back returns to the project.
+  await page.goBack()
   await page.reload()
   await expect(page.getByRole("separator", { name: "Resize chat" })).toBeVisible()
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())

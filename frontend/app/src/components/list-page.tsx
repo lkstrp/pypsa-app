@@ -166,7 +166,6 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
   filteredEmpty,
   toolbar,
   toolbarWhenEmpty,
-  hold = false,
 }: {
   storageKey: string
   query: (params: ListParams) => UseQueryOptions<R, Error, R, K>
@@ -189,8 +188,6 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
   toolbar?: ReactNode
   /** An empty list keeps its search and facets above the block (admin sections), at 80px padding. */
   toolbarWhenEmpty?: boolean
-  /** Keeps the list in its loading state while the page decides whether to show it at all. */
-  hold?: boolean
 }) {
   const { list, setList, params, visibleColumns, toggleSort, filtered, clearFilters } =
     useListState<N, ListColumn<T>>(storageKey, columns, {
@@ -199,12 +196,10 @@ export function ListPage<T, R extends ListResult<T>, N extends string, K extends
       pageSize: PAGE_SIZE,
       facets: (facets ?? []).map((f) => f.name),
     })
-  const result = useQuery({
+  const { data, isFetching, isPending } = useQuery({
     ...query(params),
     placeholderData: keepPreviousData,
   })
-  const { data, isFetching } = result
-  const isPending = hold || result.isPending
 
   const total = data?.meta.total ?? 0
   useOffsetGuard(list.offset, total, isPending, setList as (patch: { offset: number }) => void)

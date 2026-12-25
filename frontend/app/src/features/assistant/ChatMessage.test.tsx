@@ -4,11 +4,11 @@
  */
 import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { reportDoc } from "@/test/fixtures/documents"
 import type { MessagePart, ReportDocument } from "@/lib/api/types"
 import { useLayoutStore } from "@/workspace"
-import { useDialogStore } from "@/lib/stores/dialogs"
 import {
   LIST_META,
   RUN,
@@ -45,6 +45,10 @@ function assistantTurn(parts: MessagePart[]): TurnView {
 }
 
 let http: FetchStub
+
+function PathProbe() {
+  return <div data-testid="path">{useLocation().pathname}</div>
+}
 
 function renderTurn(view: TurnView, opts: RenderAppOptions = {}) {
   return renderApp(<ChatMessage view={view} />, {
@@ -502,14 +506,17 @@ describe("ChatMessage budget refusal", () => {
   }
 
   it("shows the message and View usage instead of Retry", async () => {
-    useDialogStore.setState({ open: null })
-    renderApp(<ChatMessage view={refused} isLast canRegenerate onRegenerate={vi.fn()} />, {
-      stub: http,
-    })
+    renderApp(
+      <>
+        <ChatMessage view={refused} isLast canRegenerate onRegenerate={vi.fn()} />
+        <PathProbe />
+      </>,
+      { stub: http },
+    )
     expect(await screen.findByText("Your credit is used up.")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
-    await userEvent.click(screen.getByRole("button", { name: "View usage" }))
-    expect(useDialogStore.getState().open).toEqual({ kind: "settings", section: "usage" })
+    await userEvent.click(screen.getByRole("link", { name: "View usage" }))
+    expect(screen.getByTestId("path")).toHaveTextContent(/^\/settings\/usage$/)
   })
 })
 

@@ -74,9 +74,6 @@ const ShortcutListDialog = lazy(() =>
     default: m.ShortcutListDialog,
   })),
 )
-const SettingsDialog = lazy(() =>
-  import("@/features/settings/SettingsDialog").then((m) => ({ default: m.SettingsDialog })),
-)
 
 /**
  * A dialog reads before it renders its own `Dialog`, so a failed read would
@@ -213,11 +210,6 @@ export function AppDialogs() {
       {open?.kind === "shortcuts" && (
         <DialogBoundary onOpenChange={onOpenChange}>
           <ShortcutListDialog request={open} onOpenChange={onOpenChange} />
-        </DialogBoundary>
-      )}
-      {open?.kind === "settings" && (
-        <DialogBoundary onOpenChange={onOpenChange}>
-          <SettingsDialog request={open} onOpenChange={onOpenChange} />
         </DialogBoundary>
       )}
     </Suspense>

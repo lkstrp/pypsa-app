@@ -3,11 +3,13 @@
  * Run completion notices and dialogs live here so pages stay pure content.
  */
 import { Suspense, useEffect } from "react"
-import { Outlet, useLocation } from "react-router"
+import { Outlet, useLocation, useNavigate } from "react-router"
+import { setViewUsageAction } from "@/lib/api/queries"
 import { useBaselineTitle } from "@/lib/document-title"
 import { useRunCompletionNotices } from "@/features/runs"
 import { useProjectId } from "@/workspace"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
+import { settingsPath } from "@/lib/settings-sections"
 import { useAuth } from "@/lib/stores/auth"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { ShortcutHost, useShortcut } from "@/lib/shortcuts/dispatch"
@@ -25,6 +27,7 @@ import { ViewSheet } from "./ViewHost"
 const SECTIONS: Record<string, string> = {
   projects: "Projects",
   admin: "Admin",
+  settings: "Settings",
 }
 
 /** The section a pathname belongs to, the key into SECTIONS. */
@@ -34,17 +37,23 @@ export function AppShell() {
   const { pathname } = useLocation()
   const { runsEnabled } = useAuth()
   const isMobile = useIsMobile()
+  const scope = usePageScope()
   // The baseline title for every routed page. A detail page below overrides it.
-  useBaselineTitle(SECTIONS[sectionOf(pathname)])
+  const isStart = scope.kind === "global" && scope.title === "Start"
+  useBaselineTitle(isStart ? "Start" : SECTIONS[sectionOf(pathname)])
   // A run outlives the user's attention, so finishing has to announce itself.
   useRunCompletionNotices(runsEnabled)
+  const navigate = useNavigate()
+  useEffect(() => {
+    setViewUsageAction(() => void navigate(settingsPath("usage")))
+    return () => setViewUsageAction(undefined)
+  }, [navigate])
   // The project on screen is the freshest recent.
   const projectId = useProjectId()
   useEffect(() => {
     if (projectId) useShellStore.getState().visitProject(projectId)
   }, [projectId])
   // Cleared on the way out, not in, so a sheet opened while its project activates stays.
-  const scope = usePageScope()
   const scopeProjectId = scope.kind === "project" ? scope.projectId : undefined
   useEffect(() => () => useShellStore.getState().setSheetView(null), [isMobile, scopeProjectId])
 
