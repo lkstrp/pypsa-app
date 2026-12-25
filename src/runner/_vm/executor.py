@@ -21,6 +21,7 @@ from uuid import uuid4
 
 from microsandbox import MicrosandboxError
 
+from runner._checkpoint import checkpoint
 from runner._control import APP_DIR
 from runner._errors import VmBusyError, VmStartError
 from runner._vm.handle import Vm, VmExec, remove_shadow_root
@@ -180,6 +181,7 @@ class MicroVMExecutor:
                 policy=policy,
                 views=views,
             )
+            checkpoint("runner.vm.mounts_built")
             if stdin is not None:
                 await asyncio.to_thread(_put_stdin, shadow_root, stdin)
         except BaseException:

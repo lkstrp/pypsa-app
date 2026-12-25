@@ -94,7 +94,7 @@ class WorkdirReadonlyError(ExecutorError):
 
 
 class PathOutsideRootError(ExecutorError):
-    """A caller-supplied path is relative or outside the projects root."""
+    """A caller-supplied path is relative or outside the directory it is confined to."""
 
 
 class NoLockfileError(ExecutorError):

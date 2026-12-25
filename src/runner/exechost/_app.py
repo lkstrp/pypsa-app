@@ -155,9 +155,12 @@ def _get_runtime(request: Request) -> ExecRuntime:
     return runtime
 
 
-def confine(raw: str, root: Path) -> Path:
-    """`raw` resolved, if absolute and strictly inside `root`."""
-    msg = "path must be absolute and inside the projects root"
+def confine(raw: str, root: Path, *, within: str = "the projects root") -> Path:
+    """`raw` resolved, if absolute and strictly inside `root`.
+
+    `within` names `root` in the refusal, which never shows a host path.
+    """
+    msg = f"path must be absolute and inside {within}"
     path = Path(raw)
     if not path.is_absolute():
         raise PathOutsideRootError(msg)
@@ -269,8 +272,13 @@ def _call_routes(secured: APIRouter, guard: params.Depends) -> None:
     ) -> StreamingResponse:
         _refuse_reserved(body)
         confined = confine(str(body.cwd), root)
+        records = tuple(
+            str(confine(path, confined, within="the project directory"))
+            for path in body.policy.readonly_paths
+        )
+        policy = body.policy.model_copy(update={"readonly_paths": records})
         items = active.surface().executor.stream(
-            body.model_copy(update={"cwd": confined})
+            body.model_copy(update={"cwd": confined, "policy": policy})
         )
 
         async def first() -> str | ExecResult:

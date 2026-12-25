@@ -20,7 +20,10 @@ by the `user.msb.override_stat` xattr. Host readers decode these pseudo-symlinks
 The VMs live in the `exec-host` service, a credential-free process:
 it holds no `PYPSA_APP_INFRA_DATABASE_URL`, `PYPSA_APP_INFRA_REDIS_URL` or backends file, and it alone
 carries `/dev/kvm`. The api and worker reach it over HTTP with a bearer
-`EXEC_HOST_SECRET`, and it confines every cwd to its projects root and enforces the mount policy. `make check-compose` enforces that split on the compose stacks.
+`EXEC_HOST_SECRET`, and it confines every cwd to its projects root and enforces the mount policy.
+A call's record paths, `.git` and `.snakemake` must resolve inside its workdir: the route
+confines the record paths, and the mount table checks all three on the finished bind.
+`make check-compose` enforces that split on the compose stacks.
 
 `unsafe-process` is the documented fallback: tool calls run as plain subprocesses
 with no boundary. It is for single-user local mode and trusted deployments, and it
