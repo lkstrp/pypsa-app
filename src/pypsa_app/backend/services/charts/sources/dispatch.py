@@ -20,7 +20,7 @@ from pypsa_app.backend.schemas.charts import (
     SeriesSpec,
     TableData,
 )
-from pypsa_app.backend.services.charts.aggregate import named
+from pypsa_app.backend.services.charts.aggregate import UNASSIGNED, named
 from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.carriers import carrier_styles
 from pypsa_app.backend.services.charts.encoding import OTHER, fold_series
@@ -428,11 +428,13 @@ def _generation_payload(
     sector passes around inside itself (grids, batteries and their losses)
     nets out and the carriers left above zero are the ones that bring energy
     in: generators, and the plants that make electricity from another sector.
+    Components without a carrier net per component type, since an unnamed load
+    would otherwise cancel an unnamed generator.
     """
     resampled = step[0] != "snapshot"
 
     def balance(groupby_time: Literal["sum", "mean", "none"]) -> pd.DataFrame:
-        return compute_statistics(
+        frame = compute_statistics(
             StatisticsQuery(
                 metric="energy_balance",
                 networks=["n"],
@@ -445,8 +447,22 @@ def _generation_payload(
             ),
             records,
         ).frame
+        carrier = frame["carrier"].astype(object).map(named)
+        nets_with = frame["component"].astype(object).where(carrier == UNASSIGNED, "")
+        return frame.assign(carrier=carrier, nets_with=nets_with)
+
+    # Weighted energy, so a storage that cycles over uneven snapshots nets out.
+    netting = ["carrier", "nets_with"]
+    totals = balance("sum").groupby(netting)["value"].sum()
+    gross = float(totals[totals > 0].sum())
+    feeding = totals[totals > NET_NOISE * gross] if gross > 0 else totals.iloc[:0]
+    if feeding.empty:
+        msg = "nothing feeds the power buses in the window"
+        raise UnprocessableError(msg)
+    suppliers = feeding.groupby("carrier").sum()
 
     series = balance("mean" if resampled else "none")
+    series = series[pd.MultiIndex.from_frame(series[netting]).isin(feeding.index)]
     time = "step" if "step" in series.columns else "snapshot"
     frame = (
         series.assign(snapshot=pd.to_datetime(series[time]))
@@ -454,16 +470,6 @@ def _generation_payload(
         .sum()
         .reset_index()
     )
-    frame["carrier"] = frame["carrier"].map(named)
-    # Weighted energy, so a storage that cycles over uneven snapshots nets out.
-    energy = balance("sum")
-    totals = energy.groupby(energy["carrier"].map(named))["value"].sum()
-    gross = float(totals[totals > 0].sum())
-    suppliers = totals[totals > NET_NOISE * gross] if gross > 0 else totals.iloc[:0]
-    if suppliers.empty:
-        msg = "nothing feeds the power buses in the window"
-        raise UnprocessableError(msg)
-    frame = frame[frame["carrier"].isin(suppliers.index)]
     frame, folded = fold_series(frame, "carrier", GENERATION_KEEP)
     # Steady output at the bottom, the variable on top: a band is read against
     # the ones under it.

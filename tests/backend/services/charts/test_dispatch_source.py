@@ -379,3 +379,21 @@ def test_a_generator_without_a_carrier_is_named_unassigned(tmp_path: Path) -> No
     assert isinstance(payload.data, TableData)
     at = payload.data.columns.index("carrier")
     assert {row[at] for row in payload.data.rows} == {"wind", "unassigned"}
+
+
+def test_a_load_without_a_carrier_hides_no_generator_without_one(
+    tmp_path: Path,
+) -> None:
+    n = pypsa.Network(E2E_FIXTURES / "network-solved.nc")
+    n.generators.loc["north wind", "carrier"] = ""
+    assert set(n.loads["carrier"]) == {""}
+    record = tmp_path / "net.record"
+    write_network_record(n, record)
+    payload = render_payload("dispatch", {}, [record], ["n"], "generator")
+    assert isinstance(payload.data, TableData)
+    carrier, value = (payload.data.columns.index(c) for c in ("carrier", "value"))
+    energy: dict[str, float] = {}
+    for row in payload.data.rows:
+        energy[row[carrier]] = energy.get(row[carrier], 0.0) + row[value]
+    assert energy == pytest.approx({"unassigned": 660.0, "gas": 165.0})
+    assert "unassigned 80%, gas 20% of the total" in payload.notes[0]
