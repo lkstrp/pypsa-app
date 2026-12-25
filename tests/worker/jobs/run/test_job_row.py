@@ -459,6 +459,7 @@ def test_a_workdir_that_cannot_be_restored_fails_the_run_at_entry(
 ) -> None:
     project = _project(db)
     run = _queued_run(db, project, _backend(db))
+    install_fake_backend(FakeComputeBackend())
     monkeypatch.setattr(_supervise, "ensure_current", lambda *_a, **_k: 1 / 0)
 
     assert run_job.entry(run.id) == 0

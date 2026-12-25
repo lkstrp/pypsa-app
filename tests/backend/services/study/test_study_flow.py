@@ -33,6 +33,7 @@ from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.jobs import drain_jobs
 from tests.support.knowledge import FIXTURE_TREE
 from tests.support.networks import stamp_record
+from tests.support.settings import EXEC_HOST_SETTINGS
 from tests.support.study import (
     ALPHA_URL,
     CORE_SPECS,
@@ -72,6 +73,7 @@ def settings_overrides() -> dict[str, object]:
     return {
         "mode": "server",
         "app": {"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"},
+        **EXEC_HOST_SETTINGS,
     }
 
 

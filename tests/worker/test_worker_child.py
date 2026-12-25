@@ -7,45 +7,63 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
 import uuid
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
+from sqlalchemy import select, text
 
 from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP, TASK_ATTEMPTS_CAP
 from pypsa_app.backend.models import (
     ComputeBackendRow,
+    LedgerEntry,
     Project,
     Run,
     RunStatus,
+    RuntimeSetting,
     StudyRun,
 )
+from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
+from pypsa_app.backend.services.runs.compute.resolve import (
+    compute_backend_for,
+    resolver,
+)
 from pypsa_app.backend.services.runs.status import REASON_WORKER_LOST
+from pypsa_app.backend.settings import settings
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.worker import child
-from pypsa_app.worker.jobs import _stopping
+from pypsa_app.worker.jobs import CHILD_KINDS, _stopping
 from pypsa_app.worker.jobs import run as run_job
 from pypsa_app.worker.jobs import settle as settle_job
-from runner._models import JobStatusResponse
+from runner._models import JobStatusResponse, UsageSample
+from runner.exechost.client import ExecHostClient
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
-from tests.support.git import mark_checkout
+from tests.support.git import git, mark_checkout
 from tests.support.jobs import drain_jobs
+from tests.support.settings import drop_from_base, settings_override
 from tests.support.study import study_of
+from tests.support.users import add_user
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from sqlalchemy.orm import Session
 
 WORKFLOW_URL = "https://example.invalid/workflow.git"
 
 
-def _run(db: Session, status: RunStatus, **fields: object) -> Run:
+def _run(
+    db: Session, status: RunStatus, *, kind: str = "slurm-ssh", **fields: object
+) -> Run:
     project = Project(name=f"p-{uuid.uuid4().hex[:8]}")
     backend = ComputeBackendRow(
-        name=f"b-{uuid.uuid4().hex[:6]}", type="slurm-ssh", is_active=True
+        name=f"b-{uuid.uuid4().hex[:6]}", type=kind, is_active=True
     )
     db.add_all([project, backend])
     db.flush()
@@ -459,3 +477,181 @@ def test_a_settle_job_past_the_attempts_cap_writes_the_give_up_row(
 )
 def test_bad_arguments_exit_two(argv: list[str]) -> None:
     assert child.main(argv) == 2
+
+
+@pytest.mark.parametrize("kind", sorted(CHILD_KINDS))
+def test_child_main_reaches_the_entry(
+    db: Session, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[uuid.UUID] = []
+
+    def spy(ref_id: uuid.UUID) -> int:
+        seen.append(ref_id)
+        return 0
+
+    monkeypatch.setattr(child, "child_entry", lambda k: spy if k == kind else None)
+    ref_id = uuid.uuid4()
+    assert child.main([kind, str(ref_id)]) == 0
+    assert seen == [ref_id]
+
+
+def _store(db: Session, **values: object) -> None:
+    """Store admin overrides, given as `<domain>={field: value}`."""
+    for domain, fields in values.items():
+        for field, value in fields.items():
+            db.add(RuntimeSetting(key=f"{domain}.{field}", value=json.dumps(value)))
+    db.commit()
+
+
+_EXEC_FIELDS = ("runs.exec_runtime", "runs.exec_host_url", "runs.exec_host_secret")
+
+
+def test_a_stored_exec_host_reaches_the_run_child(db: Session) -> None:
+    settings_override(mode="server")
+    drop_from_base(*_EXEC_FIELDS)
+    _store(
+        db,
+        runs={
+            "exec_runtime": "microvm",
+            "exec_host_url": "http://stored-host:8000",
+            "exec_host_secret": "s" * 16,
+        },
+    )
+    run = _run(db, RunStatus.RUNNING, kind="local")
+    built: list[object] = []
+
+    def recording(row: ComputeBackendRow) -> FakeComputeBackend:
+        built.append(compute_backend_for(row))
+        return _fake_exited()
+
+    resolver.install(recording)
+
+    assert child.main(["run", str(run.id)]) == 0
+
+    assert built
+    for backend in built:
+        assert isinstance(backend, ComputeAdapter)
+        assert isinstance(backend._shell, ExecHostClient)
+    assert settings.runs.exec_host_url == "http://stored-host:8000"
+
+
+@pytest.fixture
+def pixi_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A path that exists once anything ran the `pixi` on PATH."""
+    marker = tmp_path / "pixi-ran"
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    shim = bindir / "pixi"
+    shim.write_text(f'#!/bin/bash\ntouch "{marker}"\n')
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    return marker
+
+
+def _local_run_without_exec_host(db: Session, repo: Path, status: RunStatus) -> Run:
+    """A run on `local` in a real checkout, in server mode with no exec host."""
+    settings_override(mode="server")
+    drop_from_base(*_EXEC_FIELDS)
+    run = _run(db, status, kind="local")
+    repo.mkdir()
+    git("init", "-q", "-b", "main", cwd=repo)
+    (repo / "Snakefile").write_text("rule all:\n    shell: 'true'\n")
+    (repo / "pixi.lock").write_text("version: 6\n")
+    git("add", ".", cwd=repo)
+    git("commit", "-q", "-m", "init", cwd=repo)
+    run.project.path = str(repo)
+    db.commit()
+    return run
+
+
+def test_a_queued_run_without_an_exec_host_fails_and_starts_nothing(
+    db: Session, tmp_path: Path, pixi_marker: Path
+) -> None:
+    run = _local_run_without_exec_host(db, tmp_path / "repo", RunStatus.QUEUED)
+
+    assert child.main(["run", str(run.id)]) == 0
+
+    row = _settled(db, run)
+    assert row.status is RunStatus.FAILED
+    assert "PYPSA_APP_RUNS_EXEC_HOST_URL" in row.status_reason
+    assert queue.open_job(db, "run", run.id) is None
+    assert not pixi_marker.exists()
+
+
+def test_a_queued_run_with_a_broken_backends_file_is_left_for_a_retry(
+    db: Session, tmp_path: Path
+) -> None:
+    backends = tmp_path / "backends.yaml"
+    backends.write_text("backends: [")
+    settings_override(runs={"backends_file": str(backends)})
+    run = _run(db, RunStatus.QUEUED)
+
+    assert child.main(["run", str(run.id)]) == 1
+
+    row = _settled(db, run)
+    assert row.status is RunStatus.QUEUED
+    # The error's detail names the file's path, which the run API would show.
+    assert row.status_reason is None
+    assert queue.open_job(db, "run", run.id) is not None
+
+
+def test_a_running_run_without_an_exec_host_is_left_for_a_retry(
+    db: Session, tmp_path: Path, pixi_marker: Path
+) -> None:
+    run = _local_run_without_exec_host(db, tmp_path / "repo", RunStatus.RUNNING)
+
+    assert child.main(["run", str(run.id)]) == 1
+
+    assert _settled(db, run).status is RunStatus.RUNNING
+    assert queue.open_job(db, "run", run.id) is not None
+    assert not pixi_marker.exists()
+
+
+def _metered_fake() -> FakeComputeBackend:
+    return FakeComputeBackend(
+        [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
+        usage_samples=[
+            [UsageSample(job_id="j", unit="core_second", quantity=10, watermark=10)]
+        ],
+    )
+
+
+def test_a_stored_price_reaches_the_runs_ledger_row(db: Session) -> None:
+    run = _run(db, RunStatus.RUNNING, user_id=add_user(db).id)
+    _store(db, billing={"backend_core_hour_rates": {run.backend.name: 3.6}})
+    install_fake_backend(_metered_fake())
+
+    assert child.main(["run", str(run.id)]) == 0
+
+    (entry,) = db.scalars(select(LedgerEntry))
+    assert entry.unit_price == Decimal(1000)
+
+
+def test_an_environment_price_wins_over_the_stored_one_in_the_child(
+    db: Session,
+) -> None:
+    run = _run(db, RunStatus.RUNNING, user_id=add_user(db).id)
+    settings_override(billing={"backend_core_hour_rates": {run.backend.name: 7.2}})
+    _store(db, billing={"backend_core_hour_rates": {run.backend.name: 3.6}})
+    install_fake_backend(_metered_fake())
+
+    assert child.main(["run", str(run.id)]) == 0
+
+    (entry,) = db.scalars(select(LedgerEntry))
+    assert entry.unit_price == Decimal(2000)
+
+
+def test_an_unreadable_settings_table_fails_the_child_before_its_entry(
+    db: Session,
+) -> None:
+    run = _run(db, RunStatus.RUNNING)
+    fake = install_fake_backend(_fake_exited())
+    # A missing table reads as no overrides, one without its columns errors.
+    with db.get_bind().begin() as conn:
+        conn.execute(text("DROP TABLE runtime_settings"))
+        conn.execute(text("CREATE TABLE runtime_settings (broken INTEGER)"))
+
+    assert child.main(["run", str(run.id)]) == 1
+
+    assert fake.tail_calls == []
+    assert _settled(db, run).status is RunStatus.RUNNING

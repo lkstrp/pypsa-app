@@ -28,7 +28,8 @@ prepends the same sentinel whenever `PYPSA_APP_RUNS_EXEC_RUNTIME` is not `disabl
 service executes those runs, running the runtime `PYPSA_APP_RUNS_EXEC_RUNTIME` names (`microvm` needs the
 exec host's own `/dev/kvm`; `unsafe-process` needs none). Server mode therefore requires
 `PYPSA_APP_RUNS_EXEC_HOST_URL` and `PYPSA_APP_RUNS_EXEC_HOST_SECRET` (the same secret the exec host is started with) whenever
-`PYPSA_APP_RUNS_EXEC_RUNTIME` is not `disabled`. Turning `PYPSA_APP_RUNS_EXEC_RUNTIME` back to `disabled` retires the row the next
+`PYPSA_APP_RUNS_EXEC_RUNTIME` is not `disabled`. Server mode never executes a job in the worker itself:
+a `local` run without an exec host fails with a reason naming the missing setting. Turning `PYPSA_APP_RUNS_EXEC_RUNTIME` back to `disabled` retires the row the next
 time boot syncs, the same deactivation a removed file entry gets, and fails any run still
 queued or running on it the same way `PYPSA_APP_RUNS_LOCAL_ENABLED=false` does. A file entry is not
 allowed to name itself `local` (`RESERVED_LOCAL_NAME`), and a duplicate name within the file

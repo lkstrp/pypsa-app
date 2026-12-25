@@ -276,6 +276,11 @@ class Settings(BaseSettings):
         return self.mode == "server"
 
     @property
+    def in_process_exec_allowed(self) -> bool:
+        """Runs may execute in the app's own process, which holds server secrets."""
+        return self.mode == "local"
+
+    @property
     def serves_publicly(self) -> bool:
         """The CLI binds all interfaces, opens no browser and adopts no TARGET."""
         return self.mode == "server"

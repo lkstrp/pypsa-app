@@ -53,7 +53,7 @@ from tests.support.agent_monitors import add_run
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.hubstore import hub_bucket
 from tests.support.knowledge import FIXTURE_TREE
-from tests.support.settings import settings_override
+from tests.support.settings import EXEC_HOST_SETTINGS, settings_override
 from tests.support.study import (
     CORE_SPECS,
     FIXTURE_URL,
@@ -102,6 +102,7 @@ def settings_overrides() -> dict[str, object]:
     return {
         "mode": "server",
         "app": {"knowledge_dir": str(FIXTURE_TREE), "default_model": "alpha"},
+        **EXEC_HOST_SETTINGS,
     }
 
 

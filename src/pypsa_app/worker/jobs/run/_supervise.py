@@ -14,12 +14,12 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import RUN_ATTEMPTS_CAP
 from pypsa_app.backend.models import Run, RunStatus, StorePublishRequest
 from pypsa_app.backend.services.projects.publish import ensure_current, publish_project
 from pypsa_app.backend.services.runs import console
+from pypsa_app.backend.services.runs.compute import ExecHostMissingError
 from pypsa_app.backend.services.runs.control import settle_and_stop
 from pypsa_app.backend.services.runs.record import apply_events
 from pypsa_app.backend.services.runs.status import (
@@ -243,7 +243,8 @@ def _restore_workdir(run_id: uuid.UUID, *, eager: bool, store_mode: bool) -> boo
 def _shares_storage(run_id: uuid.UUID) -> bool:
     """Return whether the run's backend works in the hub's own workdir.
 
-    True when it cannot be resolved, which `execute_run` reports.
+    True when the run or its backend row is gone, which `execute_run` reports.
+    Raises `UnavailableError` when the backend cannot be built.
     """
     try:
         with new_session() as db:
@@ -252,8 +253,21 @@ def _shares_storage(run_id: uuid.UUID) -> bool:
         if backend_id is None:
             return True
         return _resolve_backend(backend_id).shares_storage
-    except (RunNotFoundError, UnavailableError):
+    except RunNotFoundError:
         return True
+
+
+def _fail_without_exec_host(run_id: uuid.UUID, exc: ExecHostMissingError) -> None:
+    """Settle a run without an exec host, which a retry would not change.
+
+    Only this error's detail becomes the reason, another unavailable detail may
+    carry paths.
+    """
+    logger.warning("Run failed: %s", exc.detail)
+    with stop_deferred(), new_session() as db:
+        transition(db, run_id, RunStatus.FAILED, reason=exc.detail)
+        queue.mark_done(db, "run", run_id)
+        db.commit()
 
 
 def entry(run_id: uuid.UUID) -> int:
@@ -275,7 +289,11 @@ def entry(run_id: uuid.UUID) -> int:
         return 0
     # An adopted run is already writing the workdir, which a rebuild would wipe.
     if status is not RunStatus.RUNNING:
-        shares_storage = _shares_storage(run_id)
+        try:
+            shares_storage = _shares_storage(run_id)
+        except ExecHostMissingError as exc:
+            _fail_without_exec_host(run_id, exc)
+            return 0
         if not _restore_workdir(
             run_id,
             eager=shares_storage,

@@ -34,7 +34,7 @@ from tests.backend.api.routes.runs.helpers import (
 from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
 from tests.support.git import mark_checkout
 from tests.support.jobs import drain_jobs
-from tests.support.settings import settings_override
+from tests.support.settings import EXEC_HOST_SETTINGS, settings_override
 from tests.support.users import (
     add_member,
     add_project,
@@ -543,7 +543,7 @@ def test_create_on_a_backend_it_cannot_build_is_503(
 
 
 def _gated_run(app: FastAPI, db: Session, tmp_path: Path, **settings: object):
-    settings_override(mode="server", **settings)
+    settings_override(mode="server", **EXEC_HOST_SETTINGS, **settings)
     add_local_backend(app, db)
     user = add_user(db)
     project = add_pinned_project(db, user, str(tmp_path / "no-such-origin"))
@@ -569,7 +569,7 @@ def test_a_hard_wallet_at_zero_is_refused_with_402(
 def test_a_soft_wallet_at_zero_dispatches(
     app: FastAPI, db: Session, tmp_path: Path
 ) -> None:
-    settings_override(mode="server", billing={"enabled": True})
+    settings_override(mode="server", **EXEC_HOST_SETTINGS, billing={"enabled": True})
     add_local_backend(app, db)
     user = add_user(db)
     update_wallet(db, user.id, {"hard_limit": False})

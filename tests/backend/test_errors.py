@@ -272,6 +272,7 @@ def test_the_error_code_has_exactly_the_nine_members() -> None:
         "BLOB_CORRUPT",
         "RUN_VERSION_GONE",
         "RUN_IN_PROGRESS",
+        "EXEC_HOST_MISSING",
         "TURN_RUNNING",
         "EMAIL_UNVERIFIED",
         "VERIFICATION_TOKEN_INVALID",
@@ -329,6 +330,7 @@ def test_the_error_class_tree_is_the_ten_kinds_plus_the_survivors() -> None:
     assert survivors == {
         "WorkflowNotReadyError",
         "RunInProgressError",
+        "ExecHostMissingError",
         "TurnRunningError",
         "DocumentConflictError",
         "AccountPendingError",

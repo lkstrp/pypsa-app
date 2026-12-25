@@ -19,7 +19,10 @@ from pypsa_app.backend.services.runs.compute import (
     PulledProposal,
     contained_path,
 )
-from pypsa_app.backend.services.runs.compute.adapter import ComputeAdapter
+from pypsa_app.backend.services.runs.compute.adapter import (
+    ComputeAdapter,
+    in_process_surface,
+)
 from pypsa_app.backend.services.runs.compute.mirror import HubMirror
 from pypsa_app.backend.services.runs.compute.resolve import resolver
 from runner._backend import ShellBackend
@@ -41,6 +44,7 @@ __all__ = [
     "LockProbeBackend",
     "delete_run",
     "install_fake_backend",
+    "install_in_process_backend",
 ]
 
 # The default `health()` answer, matching the fixed value every caller got
@@ -334,3 +338,11 @@ def install_fake_backend(fake: FakeComputeBackend) -> FakeComputeBackend:
     """
     resolver.install(lambda _row: fake)
     return fake
+
+
+def install_in_process_backend() -> None:
+    """Resolve every backend row to the in-process executor until the test ends.
+
+    For server-mode tests that execute a job, where the app itself refuses it.
+    """
+    resolver.install(lambda _row: ComputeAdapter(in_process_surface("unsafe-process")))

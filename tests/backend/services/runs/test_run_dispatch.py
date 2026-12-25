@@ -14,6 +14,7 @@ from pypsa_app.backend.services.runs.dispatch import (
     resolve_run_target,
 )
 from pypsa_app.backend.workdir.paths import project_dir
+from tests.support.settings import EXEC_HOST_SETTINGS, settings_override
 from tests.support.study import add_backend, local_git_repo, registered_project
 from tests.support.template import downloads_fail
 from tests.support.users import add_user, editor_access
@@ -41,6 +42,7 @@ async def test_a_dispatched_run_carries_the_acting_user(
 
 
 async def test_a_dispatch_fills_an_unfilled_project(unfilled_env) -> None:
+    settings_override(**EXEC_HOST_SETTINGS)
     db, user, project = unfilled_env
     backend = add_backend(db)
     access = editor_access(project, user)

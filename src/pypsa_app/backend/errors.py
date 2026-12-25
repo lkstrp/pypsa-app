@@ -60,6 +60,7 @@ class ErrorCode(StrEnum):
     BLOB_CORRUPT = "blob_corrupt"
     RUN_VERSION_GONE = "run_version_gone"
     RUN_IN_PROGRESS = "run_in_progress"
+    EXEC_HOST_MISSING = "exec_host_missing"
     TURN_RUNNING = "turn_running"
 
 

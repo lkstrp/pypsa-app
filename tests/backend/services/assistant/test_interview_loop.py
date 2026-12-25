@@ -47,6 +47,7 @@ from tests.support.agent import (
     evaluate_monitors,
     run_context,
 )
+from tests.support.fakes.compute import install_in_process_backend
 from tests.support.jobs import terminal_run
 from tests.support.knowledge import FIXTURE_TREE, fixture_knowledge, fixture_policy
 from tests.support.study import GOOD_SPECS, bundle_doc
@@ -168,6 +169,7 @@ async def test_interview_loop_walks_policy_to_post_oracle(
     repo = _local_git_repo(tmp_path)
     project, session = _registered_project(db, user, repo)
     _add_backend(db)
+    install_in_process_backend()
     create_session_dir(project, session.id)
 
     deps = deps_for(

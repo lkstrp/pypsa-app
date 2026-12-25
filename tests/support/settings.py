@@ -28,6 +28,14 @@ BUCKET_SETTINGS: dict[str, Any] = {
     },
 }
 
+# Kept out of `BUCKET_SETTINGS`, tests of the missing exec host rely on its absence.
+EXEC_HOST_SETTINGS: dict[str, Any] = {
+    "runs": {
+        "exec_host_url": "http://exec-host:8000",
+        "exec_host_secret": "s" * 16,
+    },
+}
+
 
 def merged(*layers: Mapping[str, Any]) -> dict[str, Any]:
     """The layers laid over each other, a domain's fields merged, later wins."""
@@ -66,8 +74,8 @@ BUCKET_ENV: dict[str, str] = {
 }
 
 
-def drop_knowledge_from_base() -> None:
-    """Let a stored `app.knowledge_dir` override apply over the test base.
+def drop_from_base(*names: str) -> None:
+    """Let stored overrides of the dotted fields apply over the test base.
 
     The autouse `_process_state` fixture reinstalls the test's settings after.
     """
@@ -78,8 +86,13 @@ def drop_knowledge_from_base() -> None:
                 {
                     name: value
                     for name, value in explicit(instance).items()
-                    if name not in {"app.knowledge_dir", "app.default_model"}
+                    if name not in names
                 }
             )
         )
     )
+
+
+def drop_knowledge_from_base() -> None:
+    """Let a stored `app.knowledge_dir` override apply over the test base."""
+    drop_from_base("app.knowledge_dir", "app.default_model")

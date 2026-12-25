@@ -34,7 +34,11 @@ from tests.backend.api.routes.runs.helpers import (
     add_run,
     captured_statements,
 )
-from tests.support.fakes.compute import FakeComputeBackend, install_fake_backend
+from tests.support.fakes.compute import (
+    FakeComputeBackend,
+    install_fake_backend,
+    install_in_process_backend,
+)
 from tests.support.log_polls import LogPolls
 from tests.support.users import (
     add_project,
@@ -372,6 +376,7 @@ def test_cancel_of_a_claimed_run_sets_the_flag_and_reports_cancelling(
 def test_local_run_delete_of_a_non_terminal_run_closes_its_job(
     app: FastAPI, db: Session
 ) -> None:
+    install_in_process_backend()
     project = add_project(db, admin_user(db))
     run = add_non_terminal_local_run(app, db, project)
     run_id = run.id
@@ -523,6 +528,7 @@ def test_delete_of_a_terminal_run_with_many_job_rows_leaves_none(
 def test_delete_of_an_active_run_with_job_rows_leaves_none(
     app: FastAPI, db: Session
 ) -> None:
+    install_in_process_backend()
     project = add_project(db, admin_user(db))
     run = add_non_terminal_local_run(app, db, project)
     run_id = run.id
