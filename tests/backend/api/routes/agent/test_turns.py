@@ -142,7 +142,10 @@ def test_session_summaries_read_no_relation_and_carry_no_monitors(
         event.remove(engine, "before_cursor_execute", _capture)
 
     assert len(summaries) == 10
-    assert not any("agent_monitors" in s or "agent_messages" in s for s in statements)
+    assert not any("agent_monitors" in s for s in statements)
+    # The one message read is the `running` lookup, which loads no message rows.
+    (running,) = (s for s in statements if "agent_messages" in s)
+    assert running.split("FROM")[0].split() == ["SELECT", "agent_messages.session_id"]
     assert "monitors" not in summaries[0].model_dump()
 
 
@@ -275,6 +278,7 @@ def test_the_session_lists_return_summaries_without_monitors(
         "parent_session_id",
         "parent_message_id",
         "updated_at",
+        "running",
     }
 
 
