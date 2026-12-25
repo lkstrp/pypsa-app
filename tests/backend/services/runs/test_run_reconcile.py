@@ -476,7 +476,7 @@ def test_lifespan_server_boot_with_local_off_fails_a_queued_local_run(
     engine_db.get(Run, run_id).backend_id = local.id
     engine_db.commit()
 
-    with TestClient(create_app(worker_factory=IdleWorker)):
+    with TestClient(create_app(worker_factory=IdleWorker, serve_file_host=False)):
         assert _active_backend_names() == {"cluster"}
 
     engine_db.expire_all()

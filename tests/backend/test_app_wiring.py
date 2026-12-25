@@ -436,7 +436,8 @@ def test_lifespan_seeds_the_catalogue_from_an_env_connection(
         infra={"ratelimit_enabled": False},
     )
 
-    with TestClient(create_app(worker_factory=IdleWorker)) as client:
+    app = create_app(worker_factory=IdleWorker, serve_file_host=False)
+    with TestClient(app) as client:
         body = client.get(VERSION_PATH).json()
 
     assert body["agent"] == "ready"
