@@ -69,6 +69,21 @@ describe("findContainer", () => {
     expect(found?.inner).toBe("```\n:::\n```")
   })
 
+  it("keeps a longer fence open across a shorter fence line", () => {
+    const found = findContainer(":::row\n````\n```\n:::\n````\n:::")
+    expect(found?.inner).toBe("````\n```\n:::\n````")
+  })
+
+  it("closes a fence on an indented closing line", () => {
+    const found = findContainer(":::row\n```\nx\n  ```\n:::\nafter")
+    expect(found?.inner).toBe("```\nx\n  ```")
+  })
+
+  it("closes after a list item that starts with a fence", () => {
+    const found = findContainer(":::row\n- ```js\n  x\n  ```\n:::\nafter")
+    expect(found?.inner).toBe("- ```js\n  x\n  ```")
+  })
+
   it("ignores a four-colon junk line", () => {
     expect(findContainer(":::row\n::::\n:::")?.inner).toBe("::::")
   })

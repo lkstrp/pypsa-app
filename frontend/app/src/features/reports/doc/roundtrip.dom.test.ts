@@ -1,3 +1,4 @@
+import type { JSONContent } from "@tiptap/core"
 import { describe, expect, it } from "vitest"
 import { editorMarkdown, newReportEditor } from "./editor"
 import { ENTITY_REF_NAME } from "./entity-ref-node"
@@ -74,6 +75,11 @@ describe("prose round trip", () => {
     expect(roundtrip(md)).toBe(md)
   })
 
+  it("a three-backtick fence stays when its body only has an opening-style fence line", () => {
+    const md = "```md\n```bash\n```"
+    expect(roundtrip(md)).toBe(md)
+  })
+
   it("a tilde fence keeps a run of blank lines in its body", () => {
     const md = "~~~python\nx = 1\n\n\n\ny = 2\n~~~"
     expect(roundtrip(md)).toBe(md)
@@ -104,6 +110,64 @@ describe("prose round trip", () => {
   it("a horizontal rule (divider)", () => {
     const md = "Above.\n\n---\n\nBelow."
     expect(roundtrip(md)).toBe(md)
+  })
+})
+
+describe("a code block whose text holds a fence line", () => {
+  const REPORTED = "Run it like this:\n```bash\nsnakemake -j1\n```"
+  const LONE = "before\n```\nafter"
+  const code = (text: string, attrs: Record<string, string> = {}): JSONContent => ({
+    type: "codeBlock",
+    attrs: { language: "md", ...attrs },
+    content: [{ type: "text", text }],
+  })
+
+  /** Node types and text only, the attrs a reload fills in or changes left out. */
+  const outline = ({ type, text, content }: JSONContent): JSONContent => ({
+    type,
+    ...(text !== undefined && { text }),
+    ...(content && { content: content.map(outline) }),
+  })
+
+  it.each<[string, JSONContent]>([
+    ["an inner fence with its closing line", code(REPORTED)],
+    ["a lone three-backtick line", code(LONE)],
+    ["an indented three-backtick line", code("before\n  ```\nafter")],
+    ["a four-backtick line", code("before\n````\nafter")],
+    ["a line of backticks then tildes", code("before\n```~~~\nafter")],
+    ["a tilde line in a tilde block", code("before\n~~~\nafter", { fence: "~~~" })],
+    ["a lone line before a run of blank lines", code("before\n```\n\n\n\nafter")],
+    ["a blockquote", { type: "blockquote", content: [code(REPORTED)] }],
+    [
+      "a list item",
+      {
+        type: "bulletList",
+        content: [
+          {
+            type: "listItem",
+            content: [
+              { type: "paragraph", content: [{ type: "text", text: "item" }] },
+              code(REPORTED),
+            ],
+          },
+        ],
+      },
+    ],
+    ["a callout", { type: "calloutNode", attrs: { kind: "note" }, content: [code(LONE)] }],
+    ["a row", { type: "rowContainer", content: [code(LONE)] }],
+  ])("%s survives save and reload", (_name, node) => {
+    const editor = newReportEditor({ content: "", editable: true })
+    editor.commands.setContent({ type: "doc", content: [node] }, { contentType: "json" })
+    const saved = editorMarkdown(editor)
+    editor.destroy()
+
+    const reloaded = newReportEditor({ content: saved, editable: true })
+    const blocks = reloaded.getJSON().content?.map(outline)
+    const savedAgain = editorMarkdown(reloaded)
+    reloaded.destroy()
+
+    expect(blocks).toEqual([outline(node)])
+    expect(savedAgain).toBe(saved)
   })
 })
 
