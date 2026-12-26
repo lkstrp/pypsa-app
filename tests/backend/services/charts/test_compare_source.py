@@ -21,7 +21,12 @@ from pypsa_app.backend.services.charts.registry import (
 )
 from pypsa_app.backend.services.charts.sectors import SECTORS
 from pypsa_app.backend.services.charts.sources.compare import waterfall_crosses_zero
-from tests.backend.services.charts.helpers import bound_over, stamped_copy
+from tests.backend.services.charts.helpers import (
+    WIND_SUPPLY,
+    bound_over,
+    part_time_wind_record,
+    stamped_copy,
+)
 from tests.recordstats.fixtures import group_of
 
 if TYPE_CHECKING:
@@ -425,6 +430,22 @@ def test_lines_duration_shape(stats_fixtures: FixtureStore) -> None:
     counts = out.groupby("network")["snapshot"].nunique()
     assert (counts == counts.iloc[0]).all()
     assert out.duplicated(["network", "snapshot"]).sum() == 0
+
+
+def test_duration_lines_keep_the_hours_at_zero(tmp_path: Path) -> None:
+    ids = ["a", "b"]
+    records = [part_time_wind_record(tmp_path / f"{i}.record") for i in ids]
+    out = frame(
+        render(
+            ids,
+            records,
+            form="lines",
+            query={"metric": "supply", "carrier": "wind", "curve": "duration"},
+        )
+    )
+    for member in ids:
+        values = out.loc[out["network"] == member, "value"]
+        assert sorted(values, reverse=True) == WIND_SUPPLY
 
 
 @group_of("scenarios")

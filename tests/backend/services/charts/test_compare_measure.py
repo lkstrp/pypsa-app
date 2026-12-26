@@ -7,10 +7,13 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING
 
+import pandas as pd
+import pypsa
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import CompareQuery
+from pypsa_app.backend.services.charts import limits
 from pypsa_app.backend.services.charts.sources.compare_measure import (
     Member,
     measure,
@@ -18,10 +21,14 @@ from pypsa_app.backend.services.charts.sources.compare_measure import (
     members_of,
     ordinal,
 )
+from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import StatisticsQuery
+from tests.backend.services.charts.helpers import WIND_SUPPLY, part_time_wind_record
 from tests.recordstats.fixtures import group_of
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from pypsa_app.backend.services.charts.sources.compare_measure import Time
     from tests.recordstats.fixtures import FixtureStore
 
@@ -154,3 +161,41 @@ def test_no_asked_bus_carrier_present_skips_the_engine(
     ]
     assert out.rows.empty
     assert list(out.rows.columns) == columns
+
+
+def test_kept_zeros_do_not_count_against_the_row_limit(tmp_path: Path) -> None:
+    supply = [100.0] * limits.MAX_ROWS + [0.0] * 6
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2030-01-01", periods=len(supply), freq="h"))
+    n.add("Bus", "grid", carrier="AC")
+    n.add("Generator", "wind", bus="grid", carrier="wind", p_nom=100)
+    n.generators_t.p = pd.DataFrame({"wind": supply}, index=n.snapshots)
+    record = tmp_path / "n.record"
+    write_network_record(n, record)
+    [member] = members_of([record], ["n"], None)
+    measured = measure(member, "supply", carrier="wind", time="snapshot")
+    assert list(measured.rows["value"]) == supply
+
+
+def test_a_bus_priced_at_zero_throughout_counts_in_the_mean(tmp_path: Path) -> None:
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2030-01-01", periods=2, freq="h"))
+    n.add("Bus", ["free", "dear"], carrier="AC")
+    n.buses_t.marginal_price = pd.DataFrame(
+        {"free": 0.0, "dear": 50.0}, index=n.snapshots
+    )
+    record = tmp_path / "n.record"
+    write_network_record(n, record)
+    [member] = members_of([record], ["n"], None)
+    measured = measure(member, "prices", bus_carrier="AC", time="snapshot")
+    assert list(measured.rows["value"]) == [25.0, 25.0]
+
+
+def test_an_idle_carrier_counts_in_the_mean_capacity_factor(tmp_path: Path) -> None:
+    record = part_time_wind_record(tmp_path / "n.record")
+    [member] = members_of([record], ["n"], None)
+    query = CompareQuery(metric="capacity_factor", carrier=["wind", "oil"])
+    rows = measure_query(member, query, "snapshot").rows
+    assert list(rows.groupby("snapshot")["value"].mean()) == [
+        w / 200 for w in WIND_SUPPLY
+    ]

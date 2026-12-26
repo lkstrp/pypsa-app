@@ -28,6 +28,7 @@ from pypsa_app.backend.services.charts.encoding import (
     assign_encoding,
     check_facet_column,
     table_data,
+    without_zero_series,
     zero_noise,
 )
 from pypsa_app.backend.services.charts.limits import require_within_row_limit
@@ -81,25 +82,33 @@ def compute_encoded(
     require_time: bool = False,
     facet: str | None = None,
     fold: int | None = None,
-    defined_prices_only: bool = False,
+    duration: bool = False,
 ) -> tuple[StatisticsFrame, pd.DataFrame, Encoding, list[str]]:
     """Run the statistics query `params` names and encode its frame.
 
     `require_time` refuses a frame with no time column before encoding; `facet`
     names the column to split into panels; `fold` folds the smallest
     series into `Other`. Float noise is snapped to 0 and,
-    under `drop_zero`, dropped with the exact zeros.
+    under `drop_zero`, dropped with the exact zeros. For a `duration` curve
+    `drop_zero` drops only the series that are 0 throughout, as every hour of
+    the others counts, and undefined prices are left out.
     """
     query = StatisticsQuery(
         networks=list(network_ids), **params.model_dump(exclude_unset=True)
     )
-    result = compute_statistics(query, records)
+    drop_zero_rows = query.drop_zero and not duration
+    drop_zero_series = query.drop_zero and duration
+    result = compute_statistics(
+        query.model_copy(update={"drop_zero": drop_zero_rows}), records
+    )
     data = result.frame
-    if defined_prices_only:
+    if duration and query.metric == "prices":
         data = data[np.isfinite(data[VALUE])]
     snapped = zero_noise(data)
-    if query.drop_zero:
+    if drop_zero_rows:
         snapped = snapped[snapped[VALUE] != 0].reset_index(drop=True)
+    elif drop_zero_series:
+        snapped = without_zero_series(snapped)
     if "carrier" in snapped.columns:
         snapped = snapped.assign(carrier=snapped["carrier"].map(named))
     result = dataclasses.replace(result, frame=snapped)
@@ -107,13 +116,21 @@ def compute_encoded(
         result = by_sector(
             result,
             query.metric,
-            drop_zero=query.drop_zero,
+            drop_zero=drop_zero_rows,
             filtered=query.filters.bus_carrier is not None,
         )
-    require_within_row_limit(len(result.frame))
+        if drop_zero_series:
+            result = dataclasses.replace(
+                result, frame=without_zero_series(result.frame)
+            )
+    rows = result.frame
+    # the zeros a duration curve keeps may be folded away before anything is drawn
+    counted = rows[rows[VALUE] != 0] if drop_zero_series else rows
+    require_within_row_limit(len(counted))
     if require_time and not set(TIME_COLUMNS) & set(result.frame.columns):
         raise UnprocessableError(NO_TIME_AXIS)
     frame, enc, notes = assign_encoding(result, query, facet=facet, fold=fold)
+    require_within_row_limit(len(frame))
     return result, frame, enc, notes
 
 
@@ -344,7 +361,7 @@ class StatisticsSource:
             require_time=needs_time,
             facet=facet,
             fold=fold,
-            defined_prices_only=form == "duration_curve" and params.metric == "prices",
+            duration=form == "duration_curve",
         )
         if form == "duration_curve":
             _require_sortable_series(frame, enc)

@@ -29,6 +29,7 @@ __all__ = [
     "check_facet_column",
     "fold_series",
     "table_data",
+    "without_zero_series",
     "zero_noise",
 ]
 
@@ -264,6 +265,23 @@ def zero_noise(frame: pd.DataFrame) -> pd.DataFrame:
     out = frame.copy()
     out[VALUE] = values.mask(values.abs() < floor, 0.0).where(values.notna())
     return out
+
+
+def without_zero_series(frame: pd.DataFrame) -> pd.DataFrame:
+    """`frame` without missing values and without the series that are 0 throughout.
+
+    A series is the rows that share every column but the time and the value. One
+    with any nonzero value keeps its zeros, so a duration curve spans every hour.
+    """
+    data = frame[frame[VALUE].notna()]
+    nonzero = data[VALUE] != 0
+    keys = [data[c] for c in data.columns if c != VALUE and c not in TIME_COLUMNS]
+    if keys:
+        kept = nonzero.groupby(keys, dropna=False, observed=True).transform("any")
+        data = data[kept.astype(bool)]
+    elif not nonzero.any():
+        data = data.iloc[:0]
+    return data.reset_index(drop=True)
 
 
 def table_data(frame: pd.DataFrame, enc: Encoding) -> TableData:

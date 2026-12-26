@@ -19,6 +19,7 @@ from pypsa_app.backend.schemas.charts import (
     StatisticsChart,
     TableChart,
 )
+from pypsa_app.backend.services.charts import limits
 from pypsa_app.backend.services.charts.encoding import (
     MAX_SERIES,
     assign_encoding,
@@ -27,7 +28,12 @@ from pypsa_app.backend.services.charts.registry import SOURCES
 from pypsa_app.backend.services.charts.sources import statistics as statistics_source
 from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import StatisticsFrame, StatisticsParams
-from tests.backend.services.charts.helpers import render_payload, synthetic
+from tests.backend.services.charts.helpers import (
+    WIND_SUPPLY,
+    part_time_wind_record,
+    render_payload,
+    synthetic,
+)
 from tests.recordstats.fixtures import group_of
 from tests.recordstats.networks import timed_network
 
@@ -362,6 +368,61 @@ def test_duration_multi_network_keeps_the_network_series(
     assert "bus_carrier: AC" in spec["notes"]
 
 
+def test_duration_curve_keeps_the_hours_at_zero(tmp_path: Path) -> None:
+    record = part_time_wind_record(tmp_path / "n.record")
+    query = {
+        "metric": "supply",
+        "filters": {"carrier": "wind"},
+        "groupby": ["carrier"],
+        "groupby_time": "none",
+    }
+    spec = render_payload(
+        "statistics", query, [record], ["n"], "duration_curve"
+    ).model_dump()
+    assert sorted(column(spec, "value"), reverse=True) == WIND_SUPPLY
+
+
+@pytest.mark.parametrize("facet", [None, "sector"])
+def test_duration_curve_leaves_out_a_carrier_that_is_always_zero(
+    tmp_path: Path, facet: str | None
+) -> None:
+    record = part_time_wind_record(tmp_path / "n.record")
+    groupby = ["carrier"] if facet is None else ["carrier", "bus_carrier"]
+    query = {"metric": "supply", "groupby": groupby, "groupby_time": "none"}
+    spec = render_payload(
+        "statistics", query, [record], ["n"], "duration_curve", facet
+    ).model_dump()
+    carriers = column(spec, "carrier")
+    assert {c: carriers.count(c) for c in carriers} == {"wind": 8, "gas": 8}
+
+
+def test_duration_curve_row_limit_counts_the_folded_rows(tmp_path: Path) -> None:
+    query = {"metric": "supply", "groupby": ["carrier"], "groupby_time": "none"}
+
+    def draw(hours: int) -> dict[str, Any]:
+        n = pypsa.Network()
+        n.set_snapshots(pd.date_range("2030-01-01", periods=hours, freq="h"))
+        n.add("Bus", "grid", carrier="AC")
+        for carrier in ("a", "b", "c"):
+            n.add("Generator", carrier, bus="grid", carrier=carrier, p_nom=100)
+        supply = [10.0] + [0.0] * (hours - 1)
+        n.generators_t.p = pd.DataFrame(
+            dict.fromkeys(("a", "b", "c"), supply), index=n.snapshots
+        )
+        record = tmp_path / f"{hours}.record"
+        write_network_record(n, record)
+        return render_payload(
+            "statistics", query, [record], ["n"], "duration_curve", fold=1
+        ).model_dump()
+
+    # 3 series before the fold, each with one nonzero hour; 2 series after it
+    most_hours = limits.MAX_ROWS // 2
+    assert len(column(draw(most_hours), "value")) == limits.MAX_ROWS
+    over = f"{limits.MAX_ROWS + 2} rows, above the {limits.MAX_ROWS} limit"
+    with pytest.raises(UnprocessableError, match=over):
+        draw(most_hours + 1)
+
+
 @group_of("ac_dc_meshed")
 def test_duration_curve_refuses_a_series_without_values(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
@@ -379,7 +440,12 @@ def test_duration_curve_refuses_a_series_without_values(
         lambda _q, _r: StatisticsFrame(frame, "MWh", ("snapshot", "carrier")),
     )
     with pytest.raises(UnprocessableError) as raised:
-        render_form(stats_fixtures, "ac_dc_meshed", "duration_curve", BALANCE)
+        render_form(
+            stats_fixtures,
+            "ac_dc_meshed",
+            "duration_curve",
+            {**BALANCE, "drop_zero": False},
+        )
     assert raised.value.detail == "series 'gas' has no values to sort"
 
 

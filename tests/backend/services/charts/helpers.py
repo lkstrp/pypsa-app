@@ -9,6 +9,7 @@ import shutil
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+import pypsa
 import pytest
 
 from pypsa_app.backend.services.charts.bound import Bound
@@ -113,5 +114,30 @@ def sankey_unit_record(
     if with_load:
         n.add("Load", "load", bus="a", carrier="wind")
         n.loads_t.p = pd.DataFrame({"load": [0.5, 0.5]}, index=n.snapshots)
+    write_network_record(n, path)
+    return path
+
+
+WIND_SUPPLY = [100.0, 100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+
+def part_time_wind_record(path: Path) -> Path:
+    """A 100 MW load over 8 hours, met by wind in the first 2 and by gas after.
+
+    An `oil` generator never runs.
+    """
+    n = pypsa.Network()
+    n.set_snapshots(pd.date_range("2030-01-01", periods=8, freq="h"))
+    n.add("Bus", "grid", carrier="AC")
+    n.add("Load", "demand", bus="grid", p_set=100)
+    for carrier in ("wind", "gas", "oil"):
+        n.add(
+            "Generator", carrier, bus="grid", carrier=carrier, p_nom=100, p_nom_opt=100
+        )
+    n.generators_t.p = pd.DataFrame(
+        {"wind": WIND_SUPPLY, "gas": [100 - w for w in WIND_SUPPLY], "oil": 0.0},
+        index=n.snapshots,
+    )
+    n.loads_t.p = pd.DataFrame({"demand": 100.0}, index=n.snapshots)
     write_network_record(n, path)
     return path

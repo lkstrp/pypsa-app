@@ -12,7 +12,11 @@ import pandas as pd
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.services.charts.aggregate import named
 from pypsa_app.backend.services.charts.currency import letter_currency
-from pypsa_app.backend.services.charts.encoding import VALUE, zero_noise
+from pypsa_app.backend.services.charts.encoding import (
+    VALUE,
+    without_zero_series,
+    zero_noise,
+)
 from pypsa_app.backend.services.charts.limits import require_within_row_limit
 from pypsa_app.backend.services.charts.profile import record_profile
 from pypsa_app.backend.services.charts.sectors import member_sector
@@ -269,12 +273,21 @@ def _call(
         window=window,
         storage=storage,
         direction=direction,
+        drop_zero=time != "snapshot",
         **options,
     )
     result = compute_statistics(query, [member.record])
     data = zero_noise(result.frame)
-    data = data[data[VALUE].notna() & (data[VALUE] != 0)].reset_index(drop=True)
-    require_within_row_limit(len(data))
+    nonzero = data[VALUE].notna() & (data[VALUE] != 0)
+    # the zeros a snapshot series keeps are summed away before anything is drawn
+    require_within_row_limit(int(nonzero.sum()))
+    if time == "snapshot" and not METRICS[metric].additive:
+        # averaged below, so a bus or carrier at 0 throughout counts too
+        data = data[data[VALUE].notna()].reset_index(drop=True)
+    elif time == "snapshot":
+        data = without_zero_series(data)
+    else:
+        data = data[nonzero].reset_index(drop=True)
     if member.period is not None and "period" in data.columns:
         data = data[data["period"] == member.period]
     bus = filters.bus_carrier if isinstance(filters.bus_carrier, str) else None
