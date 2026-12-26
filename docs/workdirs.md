@@ -84,7 +84,9 @@ run and `publish-all` are idempotent.
 assistant turn ended), `upload` (a file or network upload), `write` (a file write, a network
 record, a study review or a fill) and `backfill` (`publish-all`). One worker `publish` job per
 project consumes the requests under the project row lock, so a change between a walk and the job
-marking done is never lost. The hub drives the snapshot library in-process; the HTTP routes under `/api/v1/store/projects/<id>/snapshots`
+marking done is never lost. When the store answers a retried run publish from its earlier result and
+later requests are pending, a second publish without the run id follows. The hub drives the snapshot
+library in-process; the HTTP routes under `/api/v1/store/projects/<id>/snapshots`
 exist for phase 2 and #790.
 
 **Local mode.** With no bucket the hub runs the same code over the plain directory store under

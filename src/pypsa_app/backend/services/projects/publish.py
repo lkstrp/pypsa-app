@@ -337,32 +337,66 @@ def publish_project(
                 .order_by(StorePublishRequest.created_at, StorePublishRequest.id)
             )
         )
-        run_id = next((r.run_id for r in reversed(requests) if r.run_id), None)
-        message_id = next(
-            (r.message_id for r in reversed(requests) if r.message_id), None
-        )
+        last_run = max((i for i, r in enumerate(requests) if r.run_id), default=None)
+        run_id = None if last_run is None else requests[last_run].run_id
+        later = [] if last_run is None else requests[last_run + 1 :]
         if cause is None:
             cause = requests[-1].cause.value if requests else SnapshotCause.WRITE.value
 
     if workdir.is_dir():
         with workdir_lock(project_id):
-            result = _publish(
+            result = _publish_and_mark(
                 project_id,
                 workdir,
                 Producer(
                     cause=cause,
                     run_id=None if run_id is None else str(run_id),
-                    message_id=None if message_id is None else str(message_id),
+                    message_id=_newest_message_id(requests),
                 ),
                 held,
                 registered=registered,
             )
-            if result.version is not None and not result.merged:
-                _write_marker(workdir, result.version, _marker_held(workdir))
+            # The store answers a settled run without reading the files sent, so
+            # the later requests may still be uncovered.
+            if later and not result.written:
+                result = _publish_and_mark(
+                    project_id,
+                    workdir,
+                    Producer(
+                        cause=cause, run_id=None, message_id=_newest_message_id(later)
+                    ),
+                    held,
+                    registered=registered,
+                )
     else:
         result = PublishResult(None, written=False, uploaded=0)
 
     spend_requests(requests)
+    return result
+
+
+def _newest_message_id(requests: Sequence[StorePublishRequest]) -> str | None:
+    """Return the message id of the newest request that has one."""
+    return next((str(r.message_id) for r in reversed(requests) if r.message_id), None)
+
+
+def _publish_and_mark(
+    project_id: uuid.UUID,
+    workdir: Path,
+    producer: Producer,
+    held: Sequence[str],
+    *,
+    registered: bool,
+) -> PublishResult:
+    """Publish `workdir` and move its marker, unless the answer was a merge."""
+    result = _publish(project_id, workdir, producer, held, registered=registered)
+    # A replayed run can answer with a version older than the workdir holds.
+    if (
+        result.version is not None
+        and not result.merged
+        and (result.written or result.version >= (_marker_version(workdir) or 0))
+    ):
+        _write_marker(workdir, result.version, _marker_held(workdir))
     return result
 
 
