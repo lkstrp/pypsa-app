@@ -84,6 +84,14 @@ def test_a_present_file_is_hashed_once(store_env, memo: MemoCache) -> None:
     assert bind(db, project, _grid("a.csv")).version == _combined(("a.csv", "0" * 64))
 
 
+def test_a_project_file_named_like_a_digest_is_hashed(store_env) -> None:
+    db, _user, project = store_env
+    name = "0" * 64
+    put_file(project, name, b"abc")
+
+    assert bind(db, project, _grid(name)).version == _combined((name, _sha(b"abc")))
+
+
 def test_a_store_linked_file_is_keyed_by_its_digest_name_without_reading(
     store_env, tmp_path: Path, memo: MemoCache
 ) -> None:

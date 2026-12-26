@@ -152,6 +152,11 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/documents/DocumentHistory.tsx", // history is a side section; its load failure reads inline
   "features/map/history.tsx", // same: a failed history shows inline beside the map
   "features/boards/BoardView.tsx",
+  "features/files/FileFacts.tsx", // the kind label only, a failed network listing names no network
+  // The file tab's facts and content fail inline, each beside what still works.
+  "features/files/sections.tsx",
+  "features/files/FileContent.tsx",
+  "features/files/RunContext.tsx",
   "features/map/MapTab.tsx",
   "features/map/LayersView.tsx", // a map that fails to load shows its error in the layer list
   "features/reports/at-items.ts",

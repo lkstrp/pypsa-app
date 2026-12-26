@@ -19,7 +19,13 @@ from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.chart_inputs import GridCategory, GridData
 from pypsa_app.backend.schemas.charts import ChartLint, ChartPayload, GridChart
 from pypsa_app.backend.services.charts.bound import Bound
-from pypsa_app.backend.services.charts.inputs.kinds import RASTER
+from pypsa_app.backend.services.charts.inputs.kinds import (
+    MAX_LAT,
+    MAX_LON,
+    RASTER,
+    X_DIMS,
+    Y_DIMS,
+)
 from pypsa_app.backend.services.charts.inputs.readers import (
     local_path,
     open_dataset,
@@ -42,10 +48,6 @@ if TYPE_CHECKING:
 
 MAX_GRID_CELLS = 40_000
 _SPACING_TOLERANCE = 0.01
-_MAX_LON = 360.0
-_MAX_LAT = 90.0
-_X_NAMES = ("x", "lon", "longitude")
-_Y_NAMES = ("y", "lat", "latitude")
 
 
 def _dim(dims: Sequence[Any], given: str | None, names: tuple[str, ...]) -> str | None:
@@ -69,8 +71,8 @@ def _variable(ds: xr.Dataset, query: GridQuery) -> tuple[xr.DataArray, str, str,
             )
             raise UnprocessableError(msg)
         da = ds[name]
-        x = query.x or _dim(da.dims, None, _X_NAMES)
-        y = query.y or _dim(da.dims, None, _Y_NAMES)
+        x = query.x or _dim(da.dims, None, X_DIMS)
+        y = query.y or _dim(da.dims, None, Y_DIMS)
         if x is None or y is None:
             msg = (
                 f"cannot tell the x and y dimensions of {name!r}. "
@@ -81,8 +83,7 @@ def _variable(ds: xr.Dataset, query: GridQuery) -> tuple[xr.DataArray, str, str,
     matches = [
         (str(n), x, y)
         for n, v in ds.data_vars.items()
-        if (x := _dim(v.dims, query.x, _X_NAMES))
-        and (y := _dim(v.dims, query.y, _Y_NAMES))
+        if (x := _dim(v.dims, query.x, X_DIMS)) and (y := _dim(v.dims, query.y, Y_DIMS))
     ]
     if len(matches) != 1:
         shown = ", ".join(n for n, _, _ in matches) or ", ".join(map(str, ds.data_vars))
@@ -318,8 +319,8 @@ class GridSource:
             da, variable, x, y = _variable(ds, query)
             da, notes = _reduce(da, query, x, y)
             da = da.load()
-        xs = _axis(da, x, _MAX_LON, "x")
-        ys = _axis(da, y, _MAX_LAT, "y")
+        xs = _axis(da, x, MAX_LON, "x")
+        ys = _axis(da, y, MAX_LAT, "y")
         grid = np.asarray(da.transpose(y, x).to_numpy(), dtype=float)
         # Ascending axes, so rows run south to north.
         if len(xs) > 1 and xs[0] > xs[-1]:

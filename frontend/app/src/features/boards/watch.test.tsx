@@ -206,6 +206,27 @@ describe("board watchers", () => {
   })
 })
 
+describe("file board watcher", () => {
+  it("flags Figure on a new entry id of an open file tab", async () => {
+    const file: TabDescriptor = { kind: "file", path: "data/costs.csv", projectId: "p1" }
+    http.route("/api/v1/projects/p1/boards/figure", () => ({
+      ...board(ids),
+      scope_kind: "figure",
+      scope_id: "data/costs.csv",
+    }))
+    open(file)
+    const { client } = renderApp(<TabWatchers />, { stub: http })
+    await waitFor(() =>
+      expect(
+        client.getQueryData(boardKeys.board("p1", "figure", "data/costs.csv", null)),
+      ).toBeDefined(),
+    )
+    ids = ["e1", "e2"]
+    await refetch(client)
+    await waitFor(() => expect(useAttention.getState().unseen[tabKey(file)]).toEqual(["figure"]))
+  })
+})
+
 describe("run board watcher", () => {
   it("flags Compare on a new compare entry while the section is off screen", async () => {
     const run: TabDescriptor = { kind: "run", runId: "r1", projectId: "p1" }

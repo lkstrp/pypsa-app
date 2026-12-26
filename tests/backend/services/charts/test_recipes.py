@@ -74,12 +74,23 @@ def test_there_are_nineteen_multi_network_recipes() -> None:
 
 def test_slugs_are_unique_and_hyphenated() -> None:
     registry = Registry.open(default_root())
-    slugs = [r.slug for r in TABLE]
+    slugs = [r.slug for r in TABLE] + ["card-figure"]
     for model in registry.ids():
         files = registry.knowledge(model).input_files()
         slugs += [slot.slug for file in files for slot in file.board]
     assert len(slugs) == len(set(slugs))
     assert all(SLUG.match(s) for s in slugs), slugs
+
+
+def test_the_file_defaults_are_tried_in_order() -> None:
+    assert [r.slug for r in recipes("file")] == [
+        "file-grid",
+        "file-raster",
+        "file-polygons",
+        "file-points",
+        "file-lines",
+        "file-bars",
+    ]
 
 
 def test_every_cited_slug_resolves() -> None:

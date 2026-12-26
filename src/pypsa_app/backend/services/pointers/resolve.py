@@ -37,7 +37,8 @@ __all__ = ["resolve_chart"]
 _FORMS = (
     "chart:<id>[@<version>], network:<path>#results/<item>, "
     "inputs:<folder>#inputs/<item>, run:<id>#inputs/<item>, "
-    "run:<id>#compare/<item> or report:<id>#charts/<directive id>"
+    "run:<id>#compare/<item>, file:<path>#figure/<item> or "
+    "report:<id>#charts/<directive id>"
 )
 
 

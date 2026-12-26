@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pypsa_app.backend.services.charts.recipes import compare, results
+from pypsa_app.backend.services.charts.recipes.file import FILE
 from pypsa_app.backend.services.charts.recipes.networks import NETWORKS
 from pypsa_app.backend.services.charts.recipes.types import Recipe
 
@@ -142,4 +143,4 @@ COMPARE: tuple[Recipe, ...] = (
     ),
 )
 
-TABLE: tuple[Recipe, ...] = RESULTS + COMPARE + NETWORKS
+TABLE: tuple[Recipe, ...] = RESULTS + COMPARE + NETWORKS + FILE

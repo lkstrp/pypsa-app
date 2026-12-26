@@ -21,6 +21,7 @@ const file = (over: Partial<DataFile> = {}): DataFile => ({
   producer: 3,
   gist: "Table",
   current: false,
+  directory: false,
   ...over,
 })
 
@@ -80,9 +81,25 @@ describe("DataCard", () => {
     )
   })
 
-  it("leaves other kinds inert", () => {
+  it("links a ready card of any other kind to its file tab, carrying the run", () => {
     mount(file())
-    expect(screen.queryByRole("link", { name: "costs.csv" })).not.toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "costs.csv" })).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/files/results/costs.csv?run=run-1`,
+    )
+  })
+
+  it.each(["missing", "gone", "pending", "not_produced"] as const)(
+    "leaves a %s card without a file tab link",
+    (state) => {
+      mount(file({ state, size: null }))
+      expect(screen.queryByRole("link", { name: "costs.csv" })).not.toBeInTheDocument()
+    },
+  )
+
+  it("leaves a ready directory card without a file tab link", () => {
+    mount(file({ path: "results/plots", directory: true }))
+    expect(screen.queryByRole("link", { name: "plots" })).not.toBeInTheDocument()
   })
 
   it("holds Download only on a ready file, as a plain link to the run's version", () => {

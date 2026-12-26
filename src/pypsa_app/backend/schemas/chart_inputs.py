@@ -213,6 +213,11 @@ class GeometryQuery(InputChrome):
     """Features of a vector file, drawn as polygons, points or lines."""
 
     value: str | None = Field(default=None, description="The property to colour by.")
+    measure: Literal["area"] | None = Field(
+        default=None,
+        exclude_if=lambda v: v is None,
+        description="Colour polygons by their area in km² instead of a property.",
+    )
     category: str | None = Field(
         default=None, description="The property that splits points into series."
     )
@@ -260,6 +265,12 @@ class TableQuery(InputChrome):
         default=None,
         exclude_if=lambda v: v is None,
         description="Multiply every value, e.g. 0.001 to draw EUR/MW as EUR/kW.",
+    )
+    head: int | None = Field(
+        default=None,
+        ge=1,
+        exclude_if=lambda v: v is None,
+        description="Keep the first n rows left after filters.",
     )
 
 
@@ -352,6 +363,7 @@ class NetcdfVariable(BaseModel):
     name: str
     dims: list[str]
     shape: list[int]
+    dtype: str
     long_name: str | None = None
     units: str | None = None
 
@@ -380,6 +392,7 @@ class VectorDescription(BaseModel):
     geometry_types: list[str]
     features: int
     properties: list[str]
+    numeric: list[str]
     bbox: Bbox | None
     crs: str
 
@@ -404,15 +417,19 @@ class RasterDescription(BaseModel):
     bounds: Bbox  # in the file's CRS
     bbox: Bbox  # lon/lat
     nodata: float | None
-    values: list[RasterValue] | None  # most frequent first; null for a float raster
+    block_bytes: int  # one block decoded, the least any read holds
+    # Most frequent first; null for a float raster or a block too large to read.
+    values: list[RasterValue] | None
     values_truncated: bool
 
 
 class CsvColumn(BaseModel):
-    """A CSV column and its dtype."""
+    """A CSV column, its dtype and, for finite numbers, their extent."""
 
     name: str
     dtype: str
+    min: float | None = None
+    max: float | None = None
 
 
 class CsvDescription(BaseModel):

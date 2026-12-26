@@ -64,12 +64,13 @@ async def show_on_stage(
     slot: Literal["main", "side"] = "main",
     compare_with: str | None = None,
 ) -> dict[str, Any]:
-    """Show a report, run, network or other surface on the user's stage.
+    """Show a report, run, network, project file or other surface on the stage.
 
-    `surface` is `kind:id`, such as `report:<slug>` or `run:<uuid>`, an address
-    from the stage block or another tool. Add `#<section>` to open a section,
-    such as `network:<path>#map`, and `/<item>` to point at one figure, such as
-    `run:<uuid>#compare/<slug>`; only sections with a board take an item, and a
+    `surface` is `kind:id`, such as `report:<slug>`, `run:<uuid>` or
+    `file:<path>`, an address from the stage block or another tool. Add
+    `#<section>` to open a section, such as `network:<path>#map`, and `/<item>`
+    to point at one figure, such as `run:<uuid>#compare/<slug>` or
+    `file:<path>#figure/<slug>`; only sections with a board take an item, and a
     hidden figure must be placed first with `place_charts`. `open at` in the
     stage block is the section and figure the user has open, which "this
     chart" refers to. It opens as the

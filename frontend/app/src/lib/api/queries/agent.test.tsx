@@ -259,7 +259,11 @@ describe("effectKeys", () => {
       runs: [runKeys.lists(), adminKeys.runs()],
       session: [agentKeys.session("s1")],
       "project-contents": [projectKeys.contents("p1")],
-      workdir: [projectKeys.workdirRoot("p1"), ["boards", "p1", "inputs"]],
+      workdir: [
+        projectKeys.workdirRoot("p1"),
+        ["boards", "p1", "inputs"],
+        ["boards", "p1", "figure"],
+      ],
       networks: [networkKeys.list("p1")],
       documents: [documentKeys.lists(), documentKeys.details(), ["chart-address", "latest"]],
       boards: [boardKeys.all("p1"), ["chart-address", "latest"]],

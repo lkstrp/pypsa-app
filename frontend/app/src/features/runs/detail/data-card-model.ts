@@ -1,17 +1,17 @@
 /** The data card's model: what kind a workdir path is and what state its file is in. */
-import { useEffect, useMemo, useRef } from "react"
-import { useQueries, useQueryClient } from "@tanstack/react-query"
+import { useMemo } from "react"
+import { useQueries } from "@tanstack/react-query"
 import {
   gated,
   useProjectNetworks,
   projectFilesQuery,
-  projectKeys,
+  useRereadOnSettled,
   workdirPollInterval,
 } from "@/lib/api/queries"
 import { ApiError, isNotFound } from "@/lib/api/errors"
 import type { RunJob, WorkdirEntry } from "@/lib/api/types"
+import { dirName, fileKind, KIND_LABEL, type FileKind } from "@/lib/file-kind"
 
-export type FileKind = "network" | "grid" | "geometry" | "table" | "figure" | "log" | "other"
 /** `gone`: the server no longer keeps the run's version of the files, only the current ones. */
 type CardState = "ready" | "not_produced" | "pending" | "missing" | "gone"
 
@@ -26,39 +26,12 @@ export interface DataFile {
   /** No version of the settled run is kept, so the listing read the current files,
    * which a later run may have rewritten. */
   current: boolean
+  /** A directory output has no file tab to open. */
+  directory: boolean
 }
 
 const isVersionGone = (error: unknown) =>
   error instanceof ApiError && error.status === 404 && error.code === "run_version_gone"
-
-export const dirName = (path: string) => path.split("/").slice(0, -1).join("/")
-export const baseName = (path: string) => path.split("/").at(-1) ?? path
-
-const GEOMETRY_DIRS = new Set(["shapes", "geo"])
-
-export function fileKind(path: string, networkPaths: ReadonlySet<string>): FileKind {
-  if (networkPaths.has(path)) return "network"
-  const parts = path.toLowerCase().split("/")
-  const name = parts.at(-1) ?? ""
-  const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : ""
-  const underGeo = parts.slice(0, -1).some((p) => GEOMETRY_DIRS.has(p))
-  if (underGeo && ["geojson", "gpkg", "shp", "parquet"].includes(ext)) return "geometry"
-  if (["nc", "zarr", "tif"].includes(ext)) return "grid"
-  if (["csv", "parquet", "xlsx"].includes(ext)) return "table"
-  if (["png", "svg", "pdf", "html"].includes(ext)) return "figure"
-  if (ext === "log") return "log"
-  return "other"
-}
-
-const KIND_LABEL: Record<FileKind, string> = {
-  network: "Network",
-  grid: "Grid",
-  geometry: "Geometry",
-  table: "Table",
-  figure: "Figure",
-  log: "Log",
-  other: "File",
-}
 
 function stateOf(
   entry: WorkdirEntry | undefined,
@@ -91,20 +64,7 @@ export function useDataFiles(
     for (const j of jobs) for (const path of j.outputs ?? []) map.set(path, j)
     return map
   }, [jobs])
-  // Polling stops at terminal, but the settled listing may differ (source, files): reread it
-  // once, and again when a terminal run's pending publication lands.
-  const queryClient = useQueryClient()
-  const wasLive = useRef(live)
-  const wasUnpublished = useRef(published === false)
-  useEffect(() => {
-    const ended = wasLive.current && !live
-    const landed = wasUnpublished.current && published === true
-    if ((ended || landed) && projectId) {
-      void queryClient.invalidateQueries({ queryKey: projectKeys.workdirRoot(projectId) })
-    }
-    wasLive.current = live
-    wasUnpublished.current = published === false
-  }, [live, published, projectId, queryClient])
+  useRereadOnSettled(projectId, live, published === false)
   const { data: listing } = useProjectNetworks(projectId)
   const networkPaths = useMemo(
     () => new Set((listing?.data ?? []).filter((n) => n.state === "ready").map((n) => n.path)),
@@ -149,6 +109,7 @@ export function useDataFiles(
       producer: producerJob?.snakemake_job_id ?? null,
       gist: KIND_LABEL[kind],
       current: currentDirs.has(dirName(path)),
+      directory: entry?.kind === "dir",
     }
   })
 }

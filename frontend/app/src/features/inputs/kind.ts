@@ -1,7 +1,7 @@
 import { createElement, lazy, useMemo } from "react"
 import { FolderInput } from "lucide-react"
 import { useProjectNetworks } from "@/lib/api/queries"
-import { encodeUrlPath } from "@/lib/url-path"
+import { decodeUrlPath, encodeUrlPath } from "@/lib/url-path"
 import type { TabKind } from "@/workspace"
 import { INPUTS_FIELDS } from "./fields"
 
@@ -10,16 +10,6 @@ export type InputsDescriptor = { kind: "inputs"; run: string; projectId: string 
 
 /** One explorer row per run folder the project's solved networks sit in. */
 type InputsRow = { run: string }
-
-/** Percent-decoding that leaves a malformed escape as typed rather than throwing. */
-function safeDecode(value: string): string {
-  try {
-    return decodeURIComponent(value)
-  } catch (e) {
-    if (e instanceof URIError) return value
-    throw e
-  }
-}
 
 export const INPUTS_KIND = {
   id: "inputs",
@@ -34,7 +24,7 @@ export const INPUTS_KIND = {
   key: (desc) => `${desc.projectId}/${desc.run}`,
   encodeId: (desc) => encodeUrlPath(desc.run),
   decodeId: (raw, projectId) => {
-    const run = safeDecode(raw.endsWith("/") ? raw.slice(0, -1) : raw)
+    const run = decodeUrlPath(raw.endsWith("/") ? raw.slice(0, -1) : raw)
     return run ? { kind: "inputs", run, projectId } : null
   },
   fields: INPUTS_FIELDS,

@@ -45,6 +45,15 @@ files are drawn from the files in its workdir (see [runs.md](runs.md#input-chart
 
 - **Chat**: the assistant may point at one figure that carries a reply's point. The card and its copied link both open the tab on that figure, in its section, and ring it. Hovering the card marks the tab.
 - **Boards**: a run's Inputs board and a network's Results tab hold charts as figures.
+- **File tab**: a project file opens with the figure the model's knowledge defines for it,
+  otherwise with a default figure where its structure allows one:
+  - NetCDF: its first gridded variable on a map, averaged over time.
+  - GeoTIFF: its first band on a map.
+  - GeoJSON: polygons coloured by area, or points or lines.
+  - CSV: points on a map when it has coordinate columns, otherwise its first numeric column as
+    bars, over the first 50 rows.
+
+  Any other file shows its image, its text or why it has no chart.
 - **Reports**: a chart is a block of the report. The pill's Add to report menu appends a chat or
   board chart to one.
 

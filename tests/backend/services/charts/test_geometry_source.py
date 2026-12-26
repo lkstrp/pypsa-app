@@ -10,6 +10,7 @@ import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.chart_inputs import GeometryData
+from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.services.charts.inputs.geometry import (
     MAX_VERTICES,
     _cap_points,
@@ -80,6 +81,65 @@ def test_numeric_lists_the_number_properties_the_features_drop(tmp_path: Path) -
     data = _data(_geometry({}, {"r.geojson": path}))
     assert data.features[0]["properties"] == {"name": "A"}
     assert data.numeric == ["mw", "n"]
+
+
+def test_measure_area_colours_polygons_by_their_square_kilometres(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "r.geojson"
+    path.write_text(
+        '{"type":"FeatureCollection","features":['
+        '{"type":"Feature","properties":{"name":"A","area":1},'
+        '"geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}]}'
+    )
+    payload = _geometry({"measure": "area"}, {"r.geojson": path})
+    data = _data(payload)
+    assert data.value == "area"
+    # A 1 by 1 degree cell on the equator of the WGS84 ellipsoid.
+    assert data.features[0]["properties"]["area"] == pytest.approx(12308.5, rel=1e-3)
+    assert payload.unit == "km²"
+    assert payload.title == "Area"
+
+
+def test_measure_area_holds_across_longitude_180(tmp_path: Path) -> None:
+    path = write_geojson(
+        tmp_path / "r.geojson",
+        [("across", square(170, 0, 190, 10)), ("beside", square(150, 0, 170, 10))],
+    )
+    data = _data(_geometry({"measure": "area"}, {"r.geojson": path}))
+    across, beside = (f["properties"]["area"] for f in data.features)
+    assert across == pytest.approx(beside)
+
+
+@pytest.mark.parametrize(
+    ("extra", "form", "match"),
+    [
+        ({"value": "name"}, None, "measure cannot be combined with value"),
+        (
+            {"join": {"file": "t.csv", "on": "name", "value": "v"}},
+            None,
+            "measure cannot be combined with join",
+        ),
+        ({}, "points", "measure works on the 'choropleth' form"),
+        ({}, "lines", "measure works on the 'choropleth' form"),
+    ],
+    ids=["value", "join", "points", "lines"],
+)
+def test_measure_refusals(
+    extra: dict[str, Any], form: str | None, match: str, tmp_path: Path
+) -> None:
+    files = {"regions.geojson": _regions(tmp_path)}
+    if "join" in extra:
+        files["t.csv"] = tmp_path / "t.csv"
+    with pytest.raises(UnprocessableError, match=match):
+        _geometry({"measure": "area", **extra}, files, form, len(files))
+
+
+def test_a_definition_without_measure_dumps_without_the_key() -> None:
+    definition = parse_definition(
+        {"source": "geometry", "query": {}, "files": ["r.geojson"]}
+    )
+    assert "measure" not in definition.model_dump(mode="json")["query"]
 
 
 def test_outline_only_choropleth_has_null_value(tmp_path: Path) -> None:

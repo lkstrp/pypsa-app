@@ -169,7 +169,7 @@ its style and echarts. Leave the scope out unless the user wants one place
 alone. The result lists the other uses: tell the user which of those places
 changed, the ones not pinned, or none when only one place was changed.
 
-`place_charts` puts figures on a network's Results board, or with `inputs=<run folder>` a file-bound figure on that run folder's Inputs board (it shows the model's input figures by itself, so place only what the user asks beyond them; find a run's inputs with the workdir listing and `describe_file`; frame a continent-wide file on the run's region shapes as a geometry window), or with `compare=<run id>` a compare-source definition on a run's Compare board, binding any 2 to 12 solved networks of the project. A Results board opens on its first-look figures and keeps the rest hidden; pointing at a hidden slug shows it. A chart that already has a `chart:<uuid>` address goes on a board by that address, as the same chart, without its definition.
+`place_charts` puts figures on a network's Results board, or with `inputs=<run folder>` a file-bound figure on that run folder's Inputs board (it shows the model's input figures by itself, so place only what the user asks beyond them; find a run's inputs with the workdir listing and `describe_file`; frame a continent-wide file on the run's region shapes as a geometry window), or with `file=<project path>` a chart drawing that file (its window or join may read another) on the file's board (`file:<path>#figure/<item>`), or with `compare=<run id>` a compare-source definition on a run's Compare board, binding any 2 to 12 solved networks of the project. A Results board opens on its first-look figures and keeps the rest hidden; pointing at a hidden slug shows it. A chart that already has a `chart:<uuid>` address goes on a board by that address, as the same chart, without its definition.
 
 An adjust message from the app reads `Adjust the chart "<title>" (chart <address>): <text>`, or with `(chart <address>, scope <place>)` when only that place should change. Pass the address and the scope to `adjust_chart` as they are.
 
@@ -188,7 +188,8 @@ the record's through that rule, and back, in answers and in scripts.
 
 The stage. The user's workspace is 1 to 3 groups side by side, each a set of
 tabs, listed in the stage block of this turn. Call `show_on_stage` to put a
-report, run, network or other surface in front of the user.
+report, run, network, project file (`file:<path>`) or other surface in front of
+the user.
 
 - Open new tabs in the main slot, the default. Use `slot: "side"` only when the
   stage block shows a side group. You cannot create groups, so do not ask for

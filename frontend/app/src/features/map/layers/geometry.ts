@@ -37,6 +37,7 @@ export const geometryQuery = z.strictObject({
     .nullish(),
   lat: z.string().nullish(),
   lon: z.string().nullish(),
+  measure: z.literal("area").nullish(),
   range: z.tuple([z.number(), z.number()]).nullish(),
   title: z.string().nullish(),
   unit: z.string().nullish(),

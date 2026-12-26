@@ -34,6 +34,10 @@ SkipReason = Literal[
     "TOO_MANY_MEMBERS",
     "STOCHASTIC",
     "NO_FILE",
+    "NO_READER",
+    "UNREADABLE",
+    "TOO_LARGE",
+    "NOTHING_TO_DRAW",
 ]
 
 

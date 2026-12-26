@@ -39,3 +39,13 @@ class ProjectFilesListing(BaseModel):
     stale: bool = Field(description="A live run may still change the current files")
     run_id: str | None = Field(description="The live run behind `stale`")
     source: FileSource = Field(description=SOURCE_DESCRIPTION)
+
+
+class RunFileComparison(BaseModel):
+    """A run's kept version of one file against the current file."""
+
+    kept: bool = Field(description="The run's version of the file is still stored")
+    differs: bool = Field(
+        description="The current file is missing or holds other bytes than the kept "
+        "version, false when none is kept"
+    )

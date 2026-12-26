@@ -1,4 +1,7 @@
-"""A project's boards: read, add a figure, reorder, hide a figure, restore a slot."""
+"""A project's boards, read, add a figure, reorder, hide a figure, restore a slot.
+
+A board is scoped to a network, a run folder, a run or a project file.
+"""
 
 from typing import Annotated
 
@@ -22,7 +25,7 @@ def get_board(
     scope_kind: ScopeKind,
     scope_id: ScopeId,
 ) -> Board:
-    """Return the board of a network or a run.
+    """Return the board of a network, a run or a project file.
 
     It holds figures, hidden slots and skipped entries.
     """
