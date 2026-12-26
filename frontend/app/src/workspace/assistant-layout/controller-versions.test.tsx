@@ -70,6 +70,7 @@ beforeEach(() => {
         viewState: {},
         dirty: {},
         recent: [],
+        beforeFold: null,
       },
     },
   })

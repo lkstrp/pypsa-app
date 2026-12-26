@@ -1,7 +1,4 @@
 export const MAX_GROUPS = 3
-/** The cap below `WIDE_MIN_PX`. */
-export const NARROW_MAX_GROUPS = 2
-export const WIDE_MIN_PX = 1440
 /** How many recently opened surfaces a project remembers. */
 export const RECENT_CAP = 8
 

@@ -1,5 +1,5 @@
 /** The desktop rail, a slim card of icons on the left edge that widens to hold the open view. */
-import { useRef } from "react"
+import { useRef, type CSSProperties } from "react"
 import { FolderKanban, Search, Settings } from "lucide-react"
 import { Link, useLocation } from "react-router"
 import { IconButton } from "@/components/icon-button"
@@ -8,7 +8,9 @@ import { Separator } from "@/components/ui/separator"
 import { ShellCard } from "@/components/ui/shell-card"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useShortcutLabel } from "@/lib/shortcuts/store"
+import { SHELL } from "@/lib/shell-dimensions"
 import { isSettingsPath, settingsPath } from "@/lib/settings-sections"
+import { useClosedByWindow } from "@/workspace"
 import { AccountMenu } from "./AccountMenu"
 import { useAppVersion } from "./app-version"
 import { ProjectSwitcher } from "./ProjectSwitcher"
@@ -18,6 +20,7 @@ import { ViewHost } from "./ViewHost"
 import { VIEWS } from "./views"
 
 const VIEW_PANEL_ID = "rail-view"
+const CLOSED_HINT = "Closed to make room. Returns when the window is wider."
 
 export function Rail() {
   const scope = usePageScope()
@@ -30,7 +33,9 @@ export function Rail() {
   const onSettings = isSettingsPath(pathname)
   const projectId = scope.kind === "project" ? scope.projectId : undefined
   const open = useShellStore((s) => (projectId ? s.views[projectId] : undefined))
-  const view = VIEWS.find((v) => v.id === open)
+  const closedByWindow = useClosedByWindow("view")
+  const wanted = VIEWS.find((v) => v.id === open)
+  const view = closedByWindow ? undefined : wanted
   const viewButtons = useRef<Partial<Record<ViewId, HTMLElement | null>>>({})
   const { openView, closeView } = useShellStore.getState()
 
@@ -38,7 +43,8 @@ export function Rail() {
     <ShellCard className="shrink-0 flex-row print:hidden">
       <nav
         aria-label="Rail"
-        className="flex min-h-0 w-13 shrink-0 flex-col items-center gap-1 py-2"
+        className="flex min-h-0 w-(--rail-width) shrink-0 flex-col items-center gap-1 py-2"
+        style={{ "--rail-width": `${SHELL.rail}px` } as CSSProperties}
       >
         <Tooltip>
           <TooltipTrigger
@@ -94,23 +100,31 @@ export function Rail() {
         {projectId && (
           <>
             <Separator className="my-1 data-[orientation=horizontal]:w-5" />
-            {VIEWS.map(({ id, name, Icon }) => (
-              <IconButton
-                key={id}
-                ref={(node: HTMLElement | null) => {
-                  viewButtons.current[id] = node
-                }}
-                label={name}
-                side="right"
-                variant="rail"
-                size="default"
-                aria-expanded={view?.id === id}
-                aria-controls={view?.id === id ? VIEW_PANEL_ID : undefined}
-                onClick={() => (view?.id === id ? closeView(projectId) : openView(projectId, id))}
-              >
-                <Icon />
-              </IconButton>
-            ))}
+            {VIEWS.map(({ id, name, Icon }) => {
+              const shut = closedByWindow && wanted?.id === id
+              return (
+                <IconButton
+                  key={id}
+                  ref={(node: HTMLElement | null) => {
+                    viewButtons.current[id] = node
+                  }}
+                  label={name}
+                  side="right"
+                  variant="rail"
+                  size="default"
+                  aria-expanded={view?.id === id}
+                  aria-controls={view?.id === id ? VIEW_PANEL_ID : undefined}
+                  aria-description={shut ? CLOSED_HINT : undefined}
+                  hint={shut ? CLOSED_HINT : undefined}
+                  data-shut={shut ? "" : undefined}
+                  onClick={() =>
+                    wanted?.id === id ? closeView(projectId) : openView(projectId, id)
+                  }
+                >
+                  <Icon />
+                </IconButton>
+              )
+            })}
           </>
         )}
         <div className="flex-1" />
@@ -129,7 +143,11 @@ export function Rail() {
       {projectId && view && (
         <>
           <Separator orientation="vertical" />
-          <div id={VIEW_PANEL_ID} className="flex min-h-0 w-66 flex-col">
+          <div
+            id={VIEW_PANEL_ID}
+            className="flex min-h-0 w-(--view-width) flex-col"
+            style={{ "--view-width": `${SHELL.view}px` } as CSSProperties}
+          >
             <ViewHost
               projectId={projectId}
               view={view}

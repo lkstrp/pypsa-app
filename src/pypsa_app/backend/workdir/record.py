@@ -12,28 +12,24 @@ import json
 import logging
 import re
 import shutil
-import tempfile
 import threading
 import uuid
-from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Any, Literal
 
+import h5py
 import netCDF4
 import openpyxl
 import pandas as pd
 import pypsa
-import tables
 from datarecord import Workspace
 from datarecord.tools.base import UnsupportedRecordError
 from datarecord.tools.pypsa import PyPSA
 from pydantic import BaseModel, ValidationError
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
-from pypsa_app.backend.utils.hdf5 import HDF5_LOCK
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
+from pypsa_app.backend.utils.hdf5 import HDF5_LOCK, require_self_contained
+from pypsa_app.backend.workdir.verified import private_copy
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +37,8 @@ logger = logging.getLogger(__name__)
 # Ingest formats accepted anywhere in the app, in the rank order of sources sharing a
 # record path.
 SUPPORTED_SOURCE_SUFFIXES: tuple[str, ...] = (".nc", ".h5", ".xlsx")
+
+_HDF5_SUFFIXES = frozenset({".nc", ".h5"})
 
 # Listed in error messages, so the user is told what the app does accept.
 ACCEPTED_SOURCE_SUFFIXES = ", ".join(sorted(SUPPORTED_SOURCE_SUFFIXES))
@@ -62,30 +60,22 @@ _TRANSIENT_DETAIL = "the record could not be written"
 def load_source_network(
     path: Path, *, display_name: str | None = None
 ) -> pypsa.Network:
-    """Read an uploaded source file as a network."""
+    """Read an uploaded source file as a network.
+
+    An HDF5-based file that keeps data in another file is refused.
+    """
+    shown = display_name or path.name
     try:
-        with HDF5_LOCK, _dispatchable(path) as source:
+        with private_copy(path, shown) as source, HDF5_LOCK:
+            if source.suffix in _HDF5_SUFFIXES:
+                require_self_contained(source, shown)
             n = pypsa.Network(str(source))
+    except (UnavailableError, UnprocessableError):
+        raise
     except Exception as exc:
-        msg = f"{display_name or path.name} could not be read as a network"
+        msg = f"{shown} could not be read as a network"
         raise UnprocessableError(msg) from exc
     return n
-
-
-@contextmanager
-def _dispatchable(path: Path) -> Generator[Path]:
-    """Return `path`, behind a lowercased-suffix symlink when needed.
-
-    That is when its real suffix is uppercased, since pypsa reads by suffix.
-    """
-    suffix = path.suffix.lower()
-    if path.suffix == suffix:
-        yield path
-        return
-    with tempfile.TemporaryDirectory() as scratch:
-        link = Path(scratch) / f"source{suffix}"
-        link.symlink_to(path.resolve())
-        yield link
 
 
 def _require_timestamp_snapshots(n: pypsa.Network) -> None:
@@ -312,13 +302,18 @@ def convert_to_record(  # noqa: PLR0913
 
 
 def _has_network_attribute(path: Path) -> bool:
-    with HDF5_LOCK, netCDF4.Dataset(path) as ds:
-        return any(name.startswith("network_") for name in ds.ncattrs())
+    with HDF5_LOCK:
+        if h5py.is_hdf5(path):
+            with h5py.File(path, "r") as f:
+                return any(name.startswith("network_") for name in f.attrs)
+        with netCDF4.Dataset(path) as ds:
+            return any(name.startswith("network_") for name in ds.ncattrs())
 
 
-def _has_network_node(path: Path) -> bool:  # ty: ignore[invalid-implicit-return]
-    with HDF5_LOCK, tables.open_file(str(path), "r") as store:
-        return "/network" in store
+def _has_network_node(path: Path) -> bool:
+    with HDF5_LOCK, h5py.File(path, "r") as f:
+        # Unlike `in f`, this does not open what an external link names.
+        return f.id.links.exists(b"network")
 
 
 def _has_network_sheet(path: Path) -> bool:
@@ -339,7 +334,8 @@ _SNIFFERS = {
 def is_network_source(path: Path) -> bool:
     """Return whether `path` looks like a PyPSA network, from its header alone.
 
-    Never raises.
+    Never raises, and opens no other file that `path` names. A network that does name
+    one is still a source, as its conversion then says why it is refused.
     """
     sniff = _SNIFFERS.get(path.suffix.lower())
     if sniff is None:

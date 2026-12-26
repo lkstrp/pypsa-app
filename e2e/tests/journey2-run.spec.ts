@@ -25,9 +25,9 @@ const FAIL_CONFIGFILE = "config/fail.yaml"
 /**
  * How long the run gets to reach a terminal status.
  *
- * The fixture workflow ships no pixi.lock on purpose, so the first run on a cold
- * stack pays a full conda solve before snakemake even starts, minutes not
- * seconds. Same budget as `RUN_TIMEOUT` in `tests/integration/test_runs.py`.
+ * The first run on a cold stack downloads the packages of the fixture's pixi.lock
+ * and builds its pinned snakemake fork from source before snakemake even starts,
+ * minutes not seconds. Same budget as `RUN_TIMEOUT` in `tests/integration/test_runs.py`.
  */
 const RUN_TIMEOUT_MS = 10 * 60_000
 

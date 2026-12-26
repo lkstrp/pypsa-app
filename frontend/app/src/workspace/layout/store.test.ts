@@ -335,6 +335,123 @@ describe("maxGroups", () => {
   })
 })
 
+describe("a fold that comes back", () => {
+  const stage = () => groups().map((g) => g.tabs.map((t) => refKey(t.ref)))
+  const k = (d: TabDescriptor) => refKey(refOf(d))
+  const cap = (...caps: (1 | 2 | 3)[]) => caps.forEach((n) => s().setMaxGroups(n))
+  const three = [[k(A)], [k(B)], [k(C)]]
+
+  beforeEach(() => {
+    s().open(A)
+    s().newGroup(refOf(B), "right", null)
+    s().newGroup(refOf(C), "right", null)
+  })
+
+  it.each([[[2, 3]], [[1, 3]], [[2, 1, 3]]] as const)(
+    "returns three groups after the caps %j",
+    (caps) => {
+      const before = layout()
+      cap(...caps)
+      expect(layout()).toEqual(before)
+    },
+  )
+
+  it("comes back in part, then whole", () => {
+    cap(1, 2)
+    expect(stage()).toEqual([[k(A)], [k(B), k(C)]])
+    cap(3)
+    expect(stage()).toEqual(three)
+  })
+
+  it("adds no undo step and keeps the redo stack", () => {
+    s().pin(refOf(A), true)
+    s().undo()
+    const { past, future } = slice().history
+    cap(1, 3)
+    expect(slice().history.past).toEqual(past)
+    expect(slice().history.future).toEqual(future)
+    expect(future).toHaveLength(1)
+  })
+
+  it.each([2, 3] as const)("shows and focuses a tab activated while folded, at cap %i", (n) => {
+    cap(1)
+    s().activate(refOf(C))
+    cap(n)
+    const group = focusedGroup(s())!
+    expect(focusedRef(s())).toEqual(refOf(C))
+    expect(group.tabs[group.active].ref).toEqual(refOf(C))
+  })
+
+  it.each([A, B, C])("keeps the focused tab shown through a fold and back: %o", (d) => {
+    s().focusGroup(groupOf(d).id)
+    cap(1)
+    expect(focusedRef(s())).toEqual(refOf(d))
+    cap(3)
+    expect(focusedRef(s())).toEqual(refOf(d))
+    expect(stage()).toEqual(three)
+  })
+
+  it.each([
+    ["open", () => s().open(run("d"))],
+    ["close", () => s().close(refOf(C))],
+    ["move", () => s().move(refOf(C), groups()[0].id, 0)],
+    ["pin", () => s().pin(refOf(A), true)],
+    ["resize", () => s().resize([30, 70])],
+    ["undo", () => s().undo()],
+  ])("is forgotten after %s", (_, edit) => {
+    // A pin taken before the fold, so undo has a step that changes the folded layout.
+    s().pin(refOf(B), true)
+    cap(2)
+    edit()
+    const after = layout()
+    cap(3)
+    expect(layout()).toEqual(after)
+  })
+
+  it.each([
+    [
+      "a move",
+      () => {
+        s().move(refOf(B), groups()[0].id, 1)
+        s().move(refOf(C), groups()[0].id, 2)
+        s().newGroup(refOf(C), "right", null)
+      },
+    ],
+    ["a resize", () => s().resize([50, 30, 20])],
+  ])("is forgotten after undoing %s that folds to the same layout", (_, step) => {
+    step()
+    cap(1)
+    s().undo()
+    const after = layout()
+    cap(3)
+    expect(layout()).toEqual(after)
+  })
+
+  it("outlasts focusing a group", () => {
+    cap(2)
+    s().focusGroup(groups()[1].id)
+    cap(3)
+    expect(stage()).toEqual(three)
+  })
+
+  it("folds a parked project on entry and restores it on a wider one", () => {
+    s().setActiveProject("p2")
+    cap(2)
+    s().setActiveProject(P)
+    expect(groups()).toHaveLength(2)
+    s().setActiveProject("p2")
+    cap(3)
+    s().setActiveProject(P)
+    expect(stage()).toEqual(three)
+  })
+
+  it("is not persisted", () => {
+    cap(2)
+    const stored = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY)!).state
+    expect(Object.keys(stored.projects[P])).toEqual(["layout", "viewState", "recent"])
+  })
+})
+
 describe("no-op commits", () => {
   beforeEach(() => {
     s().open(A)
@@ -785,8 +902,8 @@ describe("frame", () => {
   })
 
   describe("chat hidden", () => {
-    it("toggles and sets", () => {
-      s().toggleChatHidden()
+    it("sets", () => {
+      s().setChatHidden(true)
       expect(frame().chatHidden).toBe(true)
       s().setChatHidden(false)
       expect(frame().chatHidden).toBe(false)

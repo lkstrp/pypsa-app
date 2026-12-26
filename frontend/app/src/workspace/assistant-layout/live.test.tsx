@@ -86,6 +86,7 @@ function seedStage(layout: Layout, focusedGroupId = "g1") {
         viewState: {},
         dirty: {},
         recent: [],
+        beforeFold: null,
       },
     },
   })

@@ -3,16 +3,21 @@
 A record's views are expensive to build and immutable once written, so one
 `RecordViews` is shared by every reader of a record. The key carries the
 manifest's mtime, so a record rewritten in place is a plain miss and the old
-entry ages out. An entry evicted while a reader still holds it is closed by
-the last release, never under it.
+entry ages out. A record that lacks store files is kept until one of them is filled
+in. An entry evicted while a reader still holds it is closed by the last release,
+never under it.
+
+A record is opened outside the cache's lock, as that can copy files. Only readers of
+the same record wait for it.
 """
 
 from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
+from weakref import WeakValueDictionary
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -28,6 +33,8 @@ class _Entry:
     views: RecordViews
     users: int = 0
     evicted: bool = False
+    # Links to store files the views lack, as they were not there yet.
+    missing: list[Path] = field(default_factory=list)
 
 
 def _stamp(path: Path) -> int | None:
@@ -44,6 +51,8 @@ class RecordCache:
         self._capacity = capacity
         self._entries: OrderedDict[_Key, _Entry] = OrderedDict()
         self._lock = threading.Lock()
+        # Held while a record is opened, and kept only as long as a reader uses it.
+        self._opening: WeakValueDictionary[_Key, threading.Lock] = WeakValueDictionary()
         self.misses = 0
 
     def open(self, path: Path) -> RecordReader:
@@ -53,21 +62,26 @@ class RecordCache:
         """
         # Deferred so sizing the cache at startup never loads the engine.
         from recordstats.reader import RecordReader  # noqa: PLC0415
-        from recordstats.record import open_datarecord  # noqa: PLC0415
+        from recordstats.record import missing_files, open_datarecord  # noqa: PLC0415
         from recordstats.views import RecordViews  # noqa: PLC0415
 
         key = (path.resolve(), _stamp(path))
         with self._lock:
-            entry = self._entries.get(key)
-            if entry is None:
-                entry = _Entry(RecordViews(open_datarecord(path)))
+            if (entry := self._hit(key)) is not None:
+                return self._reader(entry, RecordReader)
+            opening = self._opening.setdefault(key, threading.Lock())
+        with opening:
+            with self._lock:
+                # Another reader may have opened it meanwhile.
+                if (entry := self._hit(key)) is not None:
+                    return self._reader(entry, RecordReader)
+            record = open_datarecord(path)
+            entry = _Entry(RecordViews(record), users=1, missing=missing_files(record))
+            with self._lock:
                 self.misses += 1
                 self._entries[key] = entry
                 self._trim()
-            else:
-                self._entries.move_to_end(key)
-            entry.users += 1
-            return self._reader(entry, RecordReader)
+                return self._reader(entry, RecordReader)
 
     def set_capacity(self, capacity: int) -> None:
         """Resize the cache, evicting from the least recently used end."""
@@ -80,6 +94,18 @@ class RecordCache:
         with self._lock:
             while self._entries:
                 self._evict(self._entries.popitem(last=False)[1])
+
+    def _hit(self, key: _Key) -> _Entry | None:
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        if any(link.exists() for link in entry.missing):
+            # A missing file has been filled in, which only a new open reads.
+            self._evict(self._entries.pop(key))
+            return None
+        self._entries.move_to_end(key)
+        entry.users += 1
+        return entry
 
     def _reader(self, entry: _Entry, reader: type[RecordReader]) -> RecordReader:
         try:

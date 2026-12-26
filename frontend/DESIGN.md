@@ -99,7 +99,11 @@ ground with no card (`ShellCard surface="ground"`, the same element painting not
   the outer gap, one `--stage-gap` around and between the two (below `md`, left, right and bottom of the page), and pages
   and the workspace add no padding. In a workspace the chat card sits left of the group cards. It can be hidden (⌘J or
   dragging it shut) and a grip on the workspace card's left edge reopens it; hidden, the resize handle lies in the gap
-  beside the rail, so the rail and the first group stay one gap apart. In the chat card the
+  beside the rail, so the rail and the first group stay one gap apart. From `md` up, with a tab open, tab content keeps
+  480px (the focused group less an inspector beside it): the window closes the view, then the inspector, then the chat
+  (`workspace/window-rule.ts`), stores nothing, and gives each back once it fits. While the window closes the chat, a
+  "Show chat" grip in the same place, or ⌘J, opens it over the content (`ShellCard surface="floating"`, `shadow-pop`),
+  with a "Hide chat" grip on its right edge. In the chat card the
   thread text and the composer share one 14px side inset (`px-3.5`). There is no flyout and no layout
   mini-map.
   - Rail (`shell/Rail.tsx`): a 52px card of `Button variant="rail"` icons, each with a tooltip on its right, no labels
@@ -114,7 +118,9 @@ ground with no card (`ShellCard surface="ground"`, the same element painting not
     the view's actions and Close, over a scrolling list of `Item` `view` rows. A view opens from its rail button or the
     palette's "Open Chats" and "Open Explorer", and closes by Close or a second click on its button. One is open at a
     time, remembered per project and left out of the layout URL; a project opens with none until one was opened. Below
-    `md` a view shows in a left sheet (§3 Overlays, its list filling it), and a pick closes it.
+    `md` a view shows in a left sheet (§3 Overlays, its list filling it), and a pick closes it. A view the window closed
+    stays wanted: its rail icon has a dashed outline and a tooltip that says it returns when the window is wider, and a
+    click drops the wish. It never opens over the content.
   - Undo and redo (`workspace/stage/UndoRedo.tsx`): on `md` and up, in the header of the last group, shown once the stage
     has layout history, the one that cannot act dimmed.
   - Top bar (`shell/TitleBar.tsx`), below `md` only: 44px and borderless. Left: the logo, a `Button variant="dock"`
@@ -132,7 +138,7 @@ ground with no card (`ShellCard surface="ground"`, the same element painting not
     besides `UnseenDot`, and only ever on the avatar.
     Its open state is neutral (`--foreground` 8%, as for every rail and dock button), not a primary ring.
     In local mode there is no user: the trigger is a `CircleUser` icon, and the menu drops the user header and Sign out.
-  - Workspace card, a group (`workspace/stage/Group.tsx`): a `ShellCard`; the stage is a flat row of 1 to 3 groups (2 below 1440px), with the transparent gaps between cards as the resize handles, `--stage-gap` (8px) wide, lit with a primary line on hover and drag (`workspace/stage/Stage.tsx`). Its header row is the soft-pill tab strip (below) and three slots: the tab strip, then the "Add a tab to this group" plus and the more menu. Tabs that do not fit collapse into an "N more" pill that opens the tab list. A new group comes from dragging a tab to the workspace's left or right edge, the tab menu's "Move to new group" or ⌘\; at the cap, an edge drop is refused.
+  - Workspace card, a group (`workspace/stage/Group.tsx`): a `ShellCard`; the stage is a flat row of 1 to 3 groups, with the transparent gaps between cards as the resize handles, `--stage-gap` (8px) wide, lit with a primary line on hover and drag (`workspace/stage/Stage.tsx`). The row holds at most as many 480px groups as fit with the view, inspector and chat closed (1 below about 1044px, 2 below about 1532px), and none drags narrower than 480px. A lower cap folds groups; the layout from before comes back, with no undo step, when the cap allows it, unless tabs or groups changed since. Its header row is the soft-pill tab strip (below) and three slots: the tab strip, then the "Add a tab to this group" plus and the more menu. Tabs that do not fit collapse into an "N more" pill that opens the tab list. A new group comes from dragging a tab to the workspace's left or right edge, the tab menu's "Move to new group" or ⌘\; at the cap, an edge drop is refused.
   - Side by side inside one tab exists only as the Compare tab (`features/compare/`): two surfaces at a fixed 50/50, under a slim header that names each half with its kind icon. Each half keeps its own top bar, and the bars share the 32px height (`SectionBar` `h-8`, `Toolbar` `min-h-8` with `py-1`, so its 24px controls fill it exactly) so the rules meet the divider at one height.
   - Hovering or focusing a chart row in the chat marks its tab pill (or the overflow pill) with a neutral inset ring (`--ring`, `workspace/highlight.ts`), distinct from the active, pinned and placed-by-assistant marks and without changing the pill width.
   - A group is never empty: closing its last tab removes it. On `md` and up a project with no tab open shows no stage at all: the chat card alone, until a tab opens (`workspace/chat-only.ts`), with thread and composer in a centred 640px column (`max-w-160`). Below `md` only a fresh project, with no networks, runs or reports, does that; any other shows the empty stage (`data-empty-stage`, home) in a card with a header holding an active Home pill and the + button. A tab whose surface is gone shows the missing state ("This <noun> no longer exists", Close tab); a failed read shows the error state ("Could not load this <noun>", Retry, Details) (`workspace/stage/PaneState.tsx`). Both keep the layout.
@@ -170,7 +176,7 @@ ground with no card (`ShellCard surface="ground"`, the same element painting not
   the `section` URL field; anything that switches rendering inside a section is a toolbar control
   (`features/runs/detail/ConfigTab.tsx`), never a second bar; one item's detail is a sheet addressed in
   the URL (`features/runs/detail/JobSheet.tsx`); the tab strip names the entity, so no group repeats it.
-- Inspector (`workspace/stage/`): a right column inside the focused group's card, toggled by ⌘I and the Inspector `IconButton` at the right end of the tab row. It is hidden by default and its open state is remembered per tab. Its sections (labels in sentence case) come from the tab kind's `inspector` declaration, and a kind with none shows no button. A report has Outline, Properties, Linked and History; maps have a History section too. History shows the author, the origin chat and the versions with Restore. Anything not tied to one tab is a tab or a group, never a panel.
+- Inspector (`workspace/stage/`): a right column inside the focused group's card, beside the content from 784px of group width and over its right edge below that or when opened while the window closes it; toggled by ⌘I and the Inspector `IconButton` at the right end of the tab row. It is hidden by default and its open state is remembered per tab. Its sections (labels in sentence case) come from the tab kind's `inspector` declaration, and a kind with none shows no button. A report has Outline, Properties, Linked and History; maps have a History section too. History shows the author, the origin chat and the versions with Restore. Anything not tied to one tab is a tab or a group, never a panel.
 - Settings is a `GlobalPage` at `/settings/<section>` (`features/settings/SettingsPage.tsx`, panes in `panes.tsx`), its
   header row the path "Settings > section". The `aside` nav is a `Tabs variant="nav"` list grouped under the labels "You"
   and "This installation" (`features/settings/sections.ts`), each section with an icon, a column from `md` up and a
@@ -566,5 +572,5 @@ tabs T8). The old design canvas is retired as a reference. New screens must matc
 - settings page: `features/settings/SettingsPage.tsx` at `/settings/<section>`
 
 The repo-root `e2e/screenshots/design.spec.ts` captures these screens, plus the start screen, the workspace, the
-account menu (opened from the rail's Account button), each Settings section at its route, the shortcut list dialog, Admin and its sections, on the e2e test stack via `make screenshots`, at 1280 and 1920 wide, light and dark, into the gitignored
+account menu (opened from the rail's Account button), each Settings section at its route, the shortcut list dialog, Admin and its sections, on the e2e test stack via `make screenshots`, at 1280 and 1920 wide (the floating inspector and chat at 800), light and dark, into the gitignored
 `frontend/screenshots/`. It commits nothing.

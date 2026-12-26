@@ -35,6 +35,8 @@ export interface ProjectSlice {
   dirty: Record<string, true>
   /** Recently opened or activated surfaces, newest first, at most `RECENT_CAP`. */
   recent: M.SurfaceRef[]
+  /** The layout as it was before the cap folded it, until it fits again or is edited. Not persisted. */
+  beforeFold: M.Layout | null
 }
 
 interface LayoutStore {
@@ -111,8 +113,8 @@ interface LayoutStore {
   redo: () => void
   /** Make a group the default target. */
   focusGroup: (groupId: string) => void
-  /** Lower the cap and the layout folds to it, as a replace; raising it keeps the layout. */
-  setMaxGroups: (n: 2 | 3) => void
+  /** The layout folds to a lower cap and comes back under a higher one, both as a replace. */
+  setMaxGroups: (n: 1 | 2 | 3) => void
 
   /** Patch a surface's view fields; null, empty and default values clear the field. */
   setFields: (ref: M.SurfaceRef, patch: FieldPatch) => void
@@ -131,13 +133,21 @@ interface LayoutStore {
   showChat: () => void
   /** Collapse or restore the desktop chat column. */
   setChatHidden: (v: boolean) => void
-  toggleChatHidden: () => void
   /** Bring the editor back over the full-frame chat below md. */
   showEditor: () => void
   setSizes: (surface: string, layout: unknown) => void
   /** Whether the frame is in chat-only mode. Mirrored from the shell, never persisted. */
   chatOnly: boolean
   setChatOnly: (v: boolean) => void
+  /** Panels the user opened over the content while the window closes them. Not persisted. */
+  floating: Floating
+  setFloating: (patch: Partial<Floating>) => void
+}
+
+interface Floating {
+  chat: boolean
+  /** The surface key of the tab whose inspector floats. */
+  inspector: string | null
 }
 
 /** The surface a descriptor stands for: its kind and the renderer's encoded id. */
@@ -147,6 +157,7 @@ export const refOf = (desc: TabDescriptor): M.SurfaceRef => ({
 })
 
 const EMPTY_STATE: TabState = { fields: {}, scratch: {} }
+const NOT_FLOATING: Floating = { chat: false, inspector: null }
 
 const sameLayout = (a: M.Layout, b: M.Layout) => a === b || JSON.stringify(a) === JSON.stringify(b)
 
@@ -174,6 +185,7 @@ const emptySlice = (): ProjectSlice => ({
   viewState: {},
   dirty: {},
   recent: [],
+  beforeFold: null,
 })
 
 const sliceOf = (stored: StoredProject): ProjectSlice => {
@@ -234,12 +246,27 @@ function settle(
     : { ...slice, focusedGroupId, dirty }
 }
 
-/** The slice with its present layout folded to `max`, as a replace that leaves the undo stack alone. */
-function foldSlice(slice: ProjectSlice, projectId: string, max: number): ProjectSlice {
+/** The slice folded or restored to fit `max` groups, as a replace that leaves the undo stack alone. */
+function fitSlice(slice: ProjectSlice, projectId: string, max: number): ProjectSlice {
   const present = slice.history.present
-  const folded = M.fold(present, max)
-  if (folded === present) return slice
-  return settle({ ...slice, history: H.replace(slice.history, folded) }, projectId, {
+  let beforeFold = slice.beforeFold
+  let next = M.fold(present, max)
+  if (next !== present) {
+    beforeFold ??= present
+    // The focused tab stays shown, so the focus follows it through the fold and back.
+    const focused = M.findGroup(present, slice.focusedGroupId ?? "")
+    if (focused) next = M.activate(next, focused.tabs[focused.active].ref)
+  } else if (beforeFold && max > present.groups.length) {
+    // What was activated while folded stays shown.
+    const show = (layout: M.Layout) =>
+      present.groups.reduce((l, g) => M.activate(l, g.tabs[g.active].ref), layout)
+    const whole = show(beforeFold)
+    next = show(M.fold(whole, max))
+    beforeFold = whole.groups.length > max ? whole : null
+  } else {
+    return slice
+  }
+  return settle({ ...slice, beforeFold, history: H.replace(slice.history, next) }, projectId, {
     prev: present,
   })
 }
@@ -308,6 +335,16 @@ export function dropLegacyWorkspace(): void {
   removeString(LEGACY_STORAGE_KEY)
 }
 
+/** All of a layout but which tab each group shows. */
+const arrangement = (l: M.Layout) => JSON.stringify(l.groups.map((g) => [g.tabs, g.size]))
+
+/** A remembered fold is stale once the tabs or groups are edited. */
+function forgetFold(prev: ProjectSlice, next: ProjectSlice): ProjectSlice {
+  const [was, now] = [prev.history.present, next.history.present]
+  if (!next.beforeFold || was === now || arrangement(was) === arrangement(now)) return next
+  return { ...next, beforeFold: null }
+}
+
 /** `fn` over the project's slice. Returning the same slice is a no-op. */
 function withSlice(
   s: LayoutStore,
@@ -316,7 +353,7 @@ function withSlice(
 ): LayoutStore | Partial<LayoutStore> {
   const slice = s.projects[id] ?? emptySlice()
   const next = fn(slice, id)
-  return next === slice ? s : { projects: { ...s.projects, [id]: next } }
+  return next === slice ? s : { projects: { ...s.projects, [id]: forgetFold(slice, next) } }
 }
 
 export const useLayoutStore = create<LayoutStore>()(
@@ -384,11 +421,16 @@ export const useLayoutStore = create<LayoutStore>()(
       const folded = M.fold(history.present, max)
       const moved = {
         ...slice,
+        // Two steps can fold to the same layout, which `forgetFold` cannot tell apart.
+        beforeFold: history === slice.history ? slice.beforeFold : null,
         history: folded === history.present ? history : H.replace(history, folded),
       }
       const settled = settle(moved, projectId, { prev: slice.history.present })
       return switches.length
-        ? { ...settled, viewState: restoreSections(settled.viewState, switches) }
+        ? {
+            ...settled,
+            viewState: restoreSections(settled.viewState, switches),
+          }
         : settled
     }
 
@@ -396,17 +438,19 @@ export const useLayoutStore = create<LayoutStore>()(
       projects: {},
       activeProjectId: null,
       frame: DEFAULT_FRAME,
+      floating: NOT_FLOATING,
 
       setActiveProject: (projectId) =>
         set((s) => {
           if (s.activeProjectId === projectId) return s
-          if (!projectId) return { activeProjectId: null }
+          if (!projectId) return { activeProjectId: null, floating: NOT_FLOATING }
           const known = s.projects[projectId]
-          // A project that was parked while the cap was lower folds on entry.
-          const slice = known ? foldSlice(known, projectId, s.frame.maxGroups) : emptySlice()
+          // A project parked under another cap folds or comes back on entry.
+          const slice = known ? fitSlice(known, projectId, s.frame.maxGroups) : emptySlice()
           return {
             projects: { ...s.projects, [projectId]: slice },
             activeProjectId: projectId,
+            floating: NOT_FLOATING,
           }
         }),
       removeProject: (projectId) =>
@@ -546,7 +590,9 @@ export const useLayoutStore = create<LayoutStore>()(
           const { applied, dropped } = dropReverted(slice.history, messageId, next, maxGroups())
           const history = sameLayout(applied, present) ? dropped : H.replace(dropped, applied)
           const viewState = restoreSections(slice.viewState, switches)
-          return settle({ ...slice, history, viewState }, projectId, { prev: present })
+          return settle({ ...slice, history, viewState }, projectId, {
+            prev: present,
+          })
         }),
       dropAssistantTurn: (projectId, messageId, next) =>
         onProject(projectId, (slice) => {
@@ -572,10 +618,18 @@ export const useLayoutStore = create<LayoutStore>()(
             return slice
           return { ...slice, focusedGroupId: groupId }
         }),
-      setMaxGroups: (n) => {
-        set((s) => (s.frame.maxGroups === n ? s : { frame: { ...s.frame, maxGroups: n } }))
-        onActive((slice, id) => foldSlice(slice, id, n))
-      },
+      setMaxGroups: (n) =>
+        set((s) => {
+          const frame = s.frame.maxGroups === n ? s.frame : { ...s.frame, maxGroups: n }
+          const id = s.activeProjectId
+          const slice = activeSlice(s)
+          // Not through `withSlice`, which would forget what a fold just remembered.
+          const fitted = id && slice ? fitSlice(slice, id, n) : slice
+          if (frame === s.frame && fitted === slice) return s
+          return fitted === slice
+            ? { frame }
+            : { frame, projects: { ...s.projects, [id!]: fitted! } }
+        }),
 
       setFields: (ref, patch) =>
         onActive((slice, projectId) => {
@@ -645,10 +699,6 @@ export const useLayoutStore = create<LayoutStore>()(
         })),
       setChatHidden: (v) =>
         set((s) => (s.frame.chatHidden === v ? s : { frame: { ...s.frame, chatHidden: v } })),
-      toggleChatHidden: () =>
-        set((s) => ({
-          frame: { ...s.frame, chatHidden: !s.frame.chatHidden },
-        })),
       showEditor,
       setSizes: (surface, layout) =>
         set((s) => ({
@@ -656,6 +706,13 @@ export const useLayoutStore = create<LayoutStore>()(
         })),
       chatOnly: false,
       setChatOnly: (v) => set((s) => (s.chatOnly === v ? s : { chatOnly: v })),
+      setFloating: (patch) =>
+        set((s) => {
+          const floating = { ...s.floating, ...patch }
+          const same =
+            floating.chat === s.floating.chat && floating.inspector === s.floating.inspector
+          return same ? s : { floating }
+        }),
     }
   }, persistOptions),
 )

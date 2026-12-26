@@ -174,7 +174,8 @@ const TERMINAL_RUN_STATUSES = ["COMPLETED", "FAILED", "CANCELLED", "CRASHED"]
 
 /**
  * Poll a run until it reaches a terminal status and return that status. The default budget
- * covers the conda solve of a cold stack, since the fixture workflow ships no pixi.lock.
+ * covers a cold stack, which downloads the packages of the fixture's pixi.lock and builds its
+ * pinned snakemake fork from source.
  */
 export async function waitForRunSettled(
   request: APIRequestContext,

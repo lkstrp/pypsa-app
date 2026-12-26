@@ -56,6 +56,8 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
   const unreadableAt = useRef<unknown>(null)
   /** The project this sync last read a location for, so entering one counts as a first layout. */
   const enteredProject = useRef<string | undefined>(undefined)
+  /** The layout the project just entered was left with, before the current cap folds or restores it. */
+  const parked = useRef<Layout | undefined>(undefined)
   /** The project whose location just read named a retired panel. */
   const retiredFor = useRef<string | null>(null)
 
@@ -66,7 +68,9 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
 
   // Cleared on unmount so the actions stay inert outside a project workspace.
   useLayoutEffect(() => {
-    useLayoutStore.getState().setActiveProject(projectId ?? null)
+    const store = useLayoutStore.getState()
+    parked.current = projectId ? store.projects[projectId]?.history.present : undefined
+    store.setActiveProject(projectId ?? null)
     return () => useLayoutStore.getState().setActiveProject(null)
   }, [projectId])
 
@@ -94,6 +98,12 @@ export function UrlSync({ settled = 0 }: { settled?: number }) {
     const keepAddress = () => {
       unreadableAt.current = before
       if (entered) hold(false)
+    }
+
+    // The project's own address says nothing new, and applying it would undo a restored fold.
+    if (entered && parked.current && encodeLayout(parked.current) === hash) {
+      hold(false)
+      return
     }
 
     if (LAYOUT_HASH.test(hash)) {

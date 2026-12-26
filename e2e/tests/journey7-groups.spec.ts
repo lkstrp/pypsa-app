@@ -60,7 +60,7 @@ async function dragPillToRightEdge(page: Page, pill: string) {
   await page.mouse.move(stage.x + stage.width - 12, y, { steps: 10 })
 }
 
-test("edge drops open up to three groups, a narrow window folds to two, an old link opens as groups", async ({
+test("edge drops open up to three groups, a narrow window folds them until widened, an old link opens as groups", async ({
   page,
   request,
 }) => {
@@ -107,8 +107,30 @@ test("edge drops open up to three groups, a narrow window folds to two, an old l
   await page.mouse.up()
   await expect(page.locator("[data-group-id]")).toHaveCount(3)
 
-  // Below 1440 px the stage folds to two groups.
+  // Three 480 px groups need about 1532 px of window and two about 1044.
+  const unfolded = await groups(page)
   await page.setViewportSize({ width: 1300, height: 1000 })
+  await expect(page.locator("[data-group-id]")).toHaveCount(2)
+  await page.setViewportSize({ width: 1000, height: 1000 })
+  await expect(page.locator("[data-group-id]")).toHaveCount(1)
+  await page.setViewportSize({ width: 1920, height: 1000 })
+  await expect.poll(() => groups(page)).toEqual(unfolded)
+
+  // Closing a tab while folded makes the folded layout the one that stays.
+  await page.setViewportSize({ width: 1300, height: 1000 })
+  await expect(page.locator("[data-group-id]")).toHaveCount(2)
+  const tabs = (await groups(page)).flat().length
+  // The fold merges into the last group, so closing one of its tabs leaves two groups.
+  await page
+    .locator("[data-group-id]")
+    .last()
+    .getByRole("tab", { selected: true })
+    .click({ button: "right" })
+  await page.getByRole("menuitem", { name: "Close", exact: true }).click()
+  await expect.poll(async () => (await groups(page)).flat().length).toBe(tabs - 1)
+  await page.setViewportSize({ width: 1920, height: 1000 })
+  // The cap follows the resize through an effect, so a restore would not show at once.
+  await page.waitForTimeout(300)
   await expect(page.locator("[data-group-id]")).toHaveCount(2)
 
   // An old #v1 link h(a, v(b, c)) opens as two groups, [a] and [b, c].

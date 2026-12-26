@@ -71,6 +71,11 @@ The black-box integration suite (`tests/integration/`, HTTP only) and the Playwr
 (`e2e/`) run against the compose stack from `make test-stack-up`. In CI they share one stack
 boot: e2e runs first, then integration.
 
+**Pixi caches in CI.** Pushes to main seed the pixi package caches of the microvm and slurm
+stacks, keyed on the fixture's lockfile (`tests/integration/fixtures/workflow/pixi.lock`), and
+merge-queue runs restore them. A warm cache installs the fixture environment without building its
+snakemake fork from source. A PR that changes the lockfile installs cold in its own queue run.
+
 **Map scenes.** The `maps` Playwright project (`e2e/maps/`) screenshots the deck.gl and maplibre
 map against committed baselines (`*-maps-linux.png` beside each spec). It runs only through
 `make test-e2e-maps`, in the official Playwright image forced to `linux/amd64` (swiftshader
@@ -88,7 +93,7 @@ build a report with `tests/support/documents.py::add_report`; the service cases 
 Playwright project (`e2e/screenshots/design.spec.ts`). It seeds a fresh project with the fixture
 network, the fixture workflow and one settled run, a map and a report, then stubs an assistant reply
 that opens them on the stage. It writes the start screen, workspace, run, projects, settings and
-admin screens as `<stem>-<width>-<scheme>.png` (1280 and 1920 wide, light and dark) into
+admin screens as `<stem>-<width>-<scheme>.png` (1280 and 1920 wide, the floating inspector and chat at 800, light and dark) into
 `frontend/screenshots/`, which is gitignored. CI does not run it. The stack stays up for warm reruns,
 so `make test-stack-down` afterwards. A visual check runs this exact command.
 

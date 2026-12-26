@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import weakref
 from contextlib import contextmanager
 from functools import cache
 from typing import TYPE_CHECKING, Any
@@ -23,7 +24,9 @@ from datarecord import Record, Workspace
 from datarecord.tools.pypsa import PyPSA
 from pypsa.components.types import all_components
 
+from recordstats.confine import require_plain_file_names
 from recordstats.errors import CorruptRecordError
+from recordstats.pin import pin_record
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -31,6 +34,24 @@ if TYPE_CHECKING:
 
 # A column such as `p1` or `efficiency2`: a per-port stem and its port.
 _PORT_SUFFIX = re.compile(r"(.+?)(\d+)")
+
+# `enable_external_access` stays on, as datarecord builds its tables from Python
+# objects that DuckDB cannot scan without it. The record's pinned view keeps its files
+# from leading elsewhere.
+_LOCKDOWN = (
+    "SET disabled_filesystems='HTTPFileSystem,S3FileSystem,HuggingFaceFileSystem'",
+    "SET autoinstall_known_extensions=false",
+    "SET autoload_known_extensions=false",
+    "SET lock_configuration=true",
+)
+
+# Each open workspace's pinned view, removed on close or with the workspace.
+_unpin: weakref.WeakKeyDictionary[Workspace, weakref.finalize] = (
+    weakref.WeakKeyDictionary()
+)
+
+# The links to store files that were not there yet, by the open workspace lacking them.
+_missing: weakref.WeakKeyDictionary[Workspace, list[Path]] = weakref.WeakKeyDictionary()
 
 _ONE_PORT = frozenset({"controllable_one_port", "passive_one_port"})
 
@@ -58,25 +79,62 @@ def open_datarecord(path: Path) -> Record:
 
     Raises `CorruptRecordError` for a record without PyPSA's `schema.meta.attributes`.
     The raw manifest is read first, so that case is told apart from a schema error.
-    The record keeps its workspace alive, so the caller holds the record alone.
+    A record that points at files outside itself and the link roots is corrupt too.
+    The record is read through a pinned view, so a file swapped in later is not read.
+    The record keeps its workspace alive, so the caller holds the record alone and
+    ends it with `close_datarecord`.
     """
-    manifest = path / "manifest.json"
-    if manifest.is_file():
-        try:
-            doc = json.loads(manifest.read_text())
-        except (ValueError, OSError) as exc:
-            msg = "the stored record is malformed: its manifest could not be read"
-            raise CorruptRecordError(msg) from exc
-        meta = _as_dict(_as_dict(_as_dict(doc).get("schema")).get("meta"))
-        if "attributes" not in meta:
-            msg = "the stored record is malformed: its manifest has no attributes"
-            raise CorruptRecordError(msg)
-    workspace = Workspace()
+    pinned = pin_record(path)
+    view = pinned.path
     try:
-        return workspace.at(str(path))
+        _check_manifest(view / "manifest.json")
+        workspace = Workspace()
     except BaseException:
-        workspace.close()
+        pinned.remove()
         raise
+    _unpin[workspace] = weakref.finalize(workspace, pinned.remove)
+    _missing[workspace] = pinned.missing
+    try:
+        for statement in _LOCKDOWN:
+            workspace.con.execute(statement)
+        return workspace.at(str(view))
+    except BaseException:
+        _close(workspace)
+        raise
+
+
+def missing_files(record: Record) -> list[Path]:
+    """Return the links to store files that were not there when `record` was opened."""
+    return _missing[record.workspace]
+
+
+def _check_manifest(manifest: Path) -> None:
+    if not manifest.is_file():
+        return
+    try:
+        doc = json.loads(manifest.read_text())
+    except (ValueError, OSError) as exc:
+        msg = "the stored record is malformed: its manifest could not be read"
+        raise CorruptRecordError(msg) from exc
+    body = _as_dict(doc)
+    require_plain_file_names(_as_dict(body.get("files")))
+    meta = _as_dict(_as_dict(body.get("schema")).get("meta"))
+    if "attributes" not in meta:
+        msg = "the stored record is malformed: its manifest has no attributes"
+        raise CorruptRecordError(msg)
+
+
+def _close(workspace: Workspace) -> None:
+    try:
+        workspace.close()
+    finally:
+        if (unpin := _unpin.pop(workspace, None)) is not None:
+            unpin()
+
+
+def close_datarecord(record: Record) -> None:
+    """Close the record's workspace and remove its pinned view."""
+    _close(record.workspace)
 
 
 def load_network(path: Path) -> pypsa.Network:
@@ -88,7 +146,7 @@ def load_network(path: Path) -> pypsa.Network:
         msg = "the stored network could not be read"
         raise CorruptRecordError(msg) from exc
     finally:
-        record.workspace.close()
+        close_datarecord(record)
 
 
 # -- PyPSA's port naming, mirrored from datarecord's pypsa tool -------------------

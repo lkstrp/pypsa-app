@@ -23,7 +23,8 @@ import {
 import { QueryBoundary } from "@/components/QueryBoundary"
 import { IconButton } from "@/components/icon-button"
 import { RenameInput } from "@/components/rename-input"
-import { layoutCallbacks, reveal, setTurnUndoer, useChatOnly, useLayoutStore } from "@/workspace"
+import { layoutCallbacks, reveal, setTurnUndoer, useChatOnly } from "@/workspace"
+import { useChatShowing } from "@/workspace/use-chat-showing"
 import { undoTurn } from "./undo-turn"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { cn } from "@/lib/utils"
@@ -239,7 +240,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
   const { agent, mode, modelManagement, pixiAvailable } = useAuth()
   const navigate = useNavigate()
   const chatOnly = useChatOnly()
-  const chatHidden = useLayoutStore((s) => s.frame.chatHidden)
+  const chatShowing = useChatShowing()
   const isMobile = useIsMobile()
   const setActiveSession = useActiveSessions((s) => s.setActiveSession)
   const startNewChat = useActiveSessions((s) => s.startNewChat)
@@ -392,7 +393,7 @@ function ColumnBody({ projectId }: { projectId: string }) {
           />
         )}
       </QueryBoundary>
-      {!isMobile && chatHidden && !chatOnly && status.busy && (
+      {!isMobile && !chatShowing && status.busy && (
         <HiddenAgentStatus
           status={status}
           // Cancel only stops open turns, so a session that only watches a run has nothing to stop.

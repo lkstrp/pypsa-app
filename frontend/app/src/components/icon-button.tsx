@@ -33,7 +33,7 @@ export function IconButton({
       <TooltipContent side={side}>
         {label}
         {shortcut && <Kbd className="ml-1.5">{shortcut}</Kbd>}
-        {hint && <div className="text-muted-foreground">{hint}</div>}
+        {hint && <div className="text-background/75">{hint}</div>}
       </TooltipContent>
     </Tooltip>
   )

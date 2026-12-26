@@ -3,21 +3,27 @@
 The ruleset lists `REQUIRED` by check name, so renaming a job or letting one
 vanish from the merge queue breaks merging. The pytest suite is sharded behind
 a fan-in job so the required name `Pytest` survives a change of shard count.
-A push to main re-runs only the image build path.
+A push to main publishes the images and seeds the pixi caches the queue restores.
 """
 
 from __future__ import annotations
 
-from typing import Any
+import re
+import subprocess
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
 
 from tests.structure.walker import REPO_ROOT
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 CHECKS = WORKFLOWS / "checks.yaml"
 RELEASE = WORKFLOWS / "release-docker.yaml"
+COMPOSE = REPO_ROOT / "compose"
 FORGEJO_CHECKS = REPO_ROOT / ".forgejo" / "workflows" / "checks.yml"
 
 # Job id -> the check name the ruleset lists. `integration` renders its matrix
@@ -197,3 +203,128 @@ def test_lint_fails_on_stale_api_types(workflow: dict[Any, Any]) -> None:
         and "frontend/app/src/lib/api/schema.d.ts" in run
     ]
     assert drift
+
+
+def _named_step(job: dict[Any, Any], name: str) -> dict[Any, Any]:
+    return next(s for s in job["steps"] if s.get("name") == name)
+
+
+def _slurm_cache_bind() -> tuple[str, str]:
+    """Return the repo-relative source and the container target of the cache bind."""
+    volumes = _load(COMPOSE / "compose.slurm.yaml")["services"]["slurm"]["volumes"]
+    bind = next(v for v in volumes if "pixi-cache" in v)
+    source, target = bind.split(":")
+    return source.removeprefix("../"), target
+
+
+def test_the_slurm_backends_install_from_the_cache_ci_saves(
+    workflow: dict[Any, Any],
+) -> None:
+    source, target = _slurm_cache_bind()
+    backends = _load(COMPOSE / "backends.slurm.yaml")["backends"]
+    assert {b["name"]: b.get("pixi_cache_dir") for b in backends} == {
+        "slurm": target,
+        "slurm-noprofile": target,
+    }
+    step = _named_step(
+        workflow["jobs"]["integration"], "Cache slurm fixture pixi packages"
+    )
+    assert step["with"]["path"] == source
+
+
+def test_the_restored_slurm_cache_belongs_to_the_cluster_user(
+    workflow: dict[Any, Any],
+) -> None:
+    source, _ = _slurm_cache_bind()
+    step = _named_step(
+        workflow["jobs"]["integration"],
+        "Own the bind sources as the image's appuser",
+    )
+    assert f"sudo chown -R 1000:1000 {source}\n" in step["run"]
+
+
+def _cache_keys(steps: list[dict[Any, Any]]) -> set[tuple[str, str]]:
+    return {(s["with"]["path"], s["with"]["key"]) for s in steps}
+
+
+def test_only_a_push_to_main_seeds_the_pixi_caches(workflow: dict[Any, Any]) -> None:
+    job = workflow["jobs"]["seed-pixi-cache"]
+    assert job["if"] == "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    commands = " ".join(str(s.get("run", "")) for s in job["steps"])
+    assert "make test-integration" not in commands
+    assert "make test-stack-up" not in commands
+
+
+def test_the_seeded_caches_are_the_ones_integration_restores(
+    workflow: dict[Any, Any],
+) -> None:
+    integration = workflow["jobs"]["integration"]
+    restored = _cache_keys(
+        [
+            _named_step(integration, "Cache pixi packages"),
+            _named_step(integration, "Cache slurm fixture pixi packages"),
+        ]
+    )
+    job = workflow["jobs"]["seed-pixi-cache"]
+    for action in ("actions/cache/restore", "actions/cache/save"):
+        (step,) = _steps_using(job, action)
+        ((path, key),) = _cache_keys([step])
+        assert path == "${{ matrix.path }}"
+        assert {
+            (leg["path"], key.replace("${{ matrix.prefix }}", leg["prefix"]))
+            for leg in job["strategy"]["matrix"]["include"]
+        } == restored, action
+
+
+def test_a_seeded_lockfile_skips_the_install(workflow: dict[Any, Any]) -> None:
+    steps = workflow["jobs"]["seed-pixi-cache"]["steps"]
+    (lookup,) = _steps_using(
+        workflow["jobs"]["seed-pixi-cache"], "actions/cache/restore"
+    )
+    assert lookup["with"]["lookup-only"] is True
+    assert "restore-keys" not in lookup["with"]
+    after = steps[steps.index(lookup) + 1 :]
+    guard = f"steps.{lookup['id']}.outputs.cache-hit != 'true'"
+    assert len(after) == 3
+    assert [s.get("if") for s in after] == [guard] * 3
+
+
+def _playwright_output_dirs() -> set[str]:
+    config = (REPO_ROOT / "e2e" / "playwright.config.ts").read_text(encoding="utf-8")
+    found = re.findall(r'(?:outputDir|outputFolder): "([^"]+)"', config)
+    assert len(found) == 2
+    return {name.rstrip("/") for name in found}
+
+
+def test_a_failed_integration_job_uploads_the_playwright_output(
+    workflow: dict[Any, Any],
+) -> None:
+    step = _named_step(workflow["jobs"]["integration"], "Upload the Playwright output")
+    assert step["if"] == "failure()"
+    assert "${{ matrix.stack }}" in step["with"]["name"]
+    assert set(step["with"]["path"].split()) == {
+        "e2e/journeys-output",
+        *(f"e2e/{name}" for name in _playwright_output_dirs()),
+    }
+
+
+@pytest.mark.parametrize(
+    "present", [[], ["test-results"], ["playwright-report", "test-results"]], ids=len
+)
+def test_the_journeys_output_survives_the_map_scenes(
+    workflow: dict[Any, Any], tmp_path: Path, present: list[str]
+) -> None:
+    job = workflow["jobs"]["integration"]
+    names = [s.get("name") for s in job["steps"]]
+    at = names.index("Set the browser journeys output aside")
+    assert names[at - 1 : at + 2 : 2] == ["Run browser journeys", "Run map scenes"]
+    step = job["steps"][at]
+    assert step["if"] == "failure() && matrix.stack == 'fakellm'"
+    assert step["working-directory"] == "e2e"
+
+    assert set(present) <= _playwright_output_dirs()
+    for name in present:
+        (tmp_path / name).mkdir()
+    subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, check=True)
+    assert [p.name for p in tmp_path.iterdir()] == ["journeys-output"]
+    assert sorted(p.name for p in (tmp_path / "journeys-output").iterdir()) == present

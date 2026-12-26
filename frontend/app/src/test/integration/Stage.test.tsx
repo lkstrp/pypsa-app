@@ -410,7 +410,8 @@ describe("small screen", () => {
       configurable: true,
       writable: true,
     })
-  afterEach(() => setWidth(1024))
+  const width = window.innerWidth
+  afterEach(() => setWidth(width))
 
   it("shows only the target group and follows an activation in another group", async () => {
     setWidth(500)
@@ -751,6 +752,7 @@ describe("undo and redo", () => {
   })
 
   it("is left to the title bar below md", async () => {
+    const width = window.innerWidth
     Object.defineProperty(window, "innerWidth", { value: 500, configurable: true, writable: true })
     try {
       stage([group("g1", [tab(report("r1"))])])
@@ -758,7 +760,7 @@ describe("undo and redo", () => {
       await screen.findByRole("tab", { name: /Report r1/ })
       noButtons()
     } finally {
-      Object.defineProperty(window, "innerWidth", { value: 1024, configurable: true })
+      Object.defineProperty(window, "innerWidth", { value: width, configurable: true })
     }
   })
 
