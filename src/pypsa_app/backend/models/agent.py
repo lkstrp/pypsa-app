@@ -200,8 +200,6 @@ class AgentMessage(Base):
     status: Mapped[MessageStatus] = mapped_column(
         str_enum(MessageStatus), default=MessageStatus.COMPLETE
     )
-    # Tree SHA snapshotting the workflow checkout at the end of this turn.
-    tree_sha: Mapped[str | None] = mapped_column(String(40))
     input_tokens: Mapped[int | None] = mapped_column(Integer, default=None)
     output_tokens: Mapped[int | None] = mapped_column(Integer, default=None)
     # The PydanticAI messages this turn produced, stored opaque and replayed as history.

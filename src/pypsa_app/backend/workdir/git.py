@@ -1,31 +1,59 @@
-"""Read-only git access to a project's workflow checkout.
+"""Git access to a project's workflow checkout.
 
 The one module in pypsa-app that shells out to git. The project workdir is the
-checkout, so every command here runs in `project_dir(project)`. It reads that
-tree to build the diff story: what a run changed, how the effective config
-deviates from the pinned commit, per-turn snapshots.
+checkout, so commands here run in `project_dir(project)`.
 
-Read-only means it never mutates the working tree, the real index, or HEAD of a
-repo it was handed. The only writes are object-db writes (a throwaway-index
-tree) and gc-keeping refs under refs/pypsa-app/. The one exception is `restore_paths`,
-which rewrites the working-tree files one turn changed (never the real index or HEAD).
+Reading leaves the working tree, the real index, HEAD and every ref as they are,
+and writes only objects. `restore_paths` rewrites working-tree files, and the
+commit, ref, HEAD and index writers serve `workdir/history.py`, which decides
+what they may move.
 """
 
 from __future__ import annotations
 
-import shutil
+import contextlib
+import errno
+import hashlib
+import os
+import stat
 import tempfile
+import time
+import uuid
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, BinaryIO, Literal, NamedTuple
 
-from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.process.command import run_git
-from pypsa_app.backend.workdir.paths import has_workflow, project_dir
-from pypsa_app.backend.workdir.tree import top_level_symlinks
-from runner.plugin.pypsa_app_snapshot import GitError, head_commit
+from pypsa_app.backend.errors import (
+    BlobGoneError,
+    ErrorCode,
+    UnavailableError,
+    UnprocessableError,
+)
+from pypsa_app.backend.process.command import (
+    GIT_APP_EMAIL,
+    GIT_APP_NAME,
+    GIT_TIMEOUT,
+    run_git,
+)
+from pypsa_app.backend.utils.uploads import max_upload_bytes
+from pypsa_app.backend.workdir.nofollow import NOT_THERE, open_parent
+from pypsa_app.backend.workdir.paths import (
+    EXCLUDE_LINES,
+    UPLOADS_DIR,
+    has_workflow,
+    project_dir,
+)
+from pypsa_app.backend.workdir.tree import store_file
+from runner.plugin.pypsa_app_snapshot import (
+    MAX_TARGET_BYTES,
+    GitError,
+    climbs_after_name,
+    decode_symlink_target,
+    head_commit,
+    read_guest_stat,
+)
 
 if TYPE_CHECKING:
-    import uuid
+    from collections.abc import Generator
 
     from pypsa_app.backend.models import Project
     from pypsa_app.backend.process.command import CommandResult
@@ -33,7 +61,18 @@ if TYPE_CHECKING:
 
 _Status = Literal["added", "modified", "deleted", "renamed"]
 
+_CHUNK_BYTES = 1 << 20
+# Blobs up to this size are stored together, a larger one by a process of its own.
+_SMALL_BLOB_BYTES = 1 << 20
+_SPOOL_BYTES = 64 << 20
+
 _STATUS_MAP: dict[str, _Status] = {"A": "added", "M": "modified", "D": "deleted"}
+
+
+class ProjectFileError(UnprocessableError):
+    """A file the history cannot take, until the user changes the file."""
+
+    code = ErrorCode.PROJECT_FILE_REFUSED
 
 
 class ChangedFile(NamedTuple):
@@ -64,54 +103,318 @@ def current_branch(project: Project) -> str | None:
 
 def commit_tree_of(project: Project, committish: str) -> str:
     """Tree SHA of a commit or tree, so callers pass either interchangeably."""
-    return _git(project, "rev-parse", f"{committish}^{{tree}}").stdout.strip()
+    return _git(
+        project, "rev-parse", f"{committish}^{{tree}}", isolated=True
+    ).stdout.strip()
 
 
-def snapshot_tree(project: Project) -> str:
+def snapshot_tree(project: Project, seed: str = "HEAD") -> str:
     """Tree SHA of the current working tree, built through a throwaway index.
 
-    The repo's .gitignore and .git/info/exclude are honoured, so
-    results/resources/.snakemake and the app's own .pypsa-app/ never enter the
-    tree. Top-level symlinks (the shared-dir links) are dropped. Untracked
-    non-ignored files become tree entries and later show up as added-file
-    patches.
+    The files are read and hashed here, so no content filter, attribute or host
+    setting changes what is stored. The repo's .gitignore and .git/info/exclude
+    are honoured, so results/resources/.snakemake, the app's own files and the
+    uploaded networks never enter the tree. A link into the content store counts
+    as its file. A top-level host symlink leading out of the project (a shared-dir
+    link) is left out unless `seed` tracks a link there.
 
-    The index starts from HEAD rather than empty: `add -A` into an empty index
-    skips every path an ignore rule matches, and a workflow may track dozens
+    The index starts from `seed` rather than empty: a workflow may track dozens
     of files under ignored directories (data/*.csv, benchmarks/.gitkeep), which
-    would then diff as deleted on every turn. Seeded from HEAD, the ignore
-    rules apply only to untracked files, as they do in a real checkout.
+    would otherwise diff as deleted. Seeded, the ignore rules apply only to
+    untracked files, as they do in a real checkout. What the user's own commits
+    track in a registered folder counts as tracked too. A file that a sparse
+    checkout left out keeps its seed entry.
+
+    A file above the upload limit is refused, and so is a tree that takes longer to
+    read than a git command may run: code in the project's VM decides what is there.
 
     git never looks inside a nested repository, whose config can name commands
-    to run, so the only gitlinks in the tree are HEAD's own submodule pins.
+    to run, so the only gitlinks in the tree are the seed's own submodule pins.
     """
-    index_dir = tempfile.mkdtemp(prefix="pypsa-app-git-")
-    try:
-        env = {"GIT_INDEX_FILE": str(Path(index_dir) / "index")}
-        _git(project, "read-tree", "HEAD", env=env)
+    with (
+        _throwaway_index() as env,
+        tempfile.TemporaryDirectory(prefix="pypsa-app-blobs-") as spool,
+    ):
+        _git(project, "read-tree", seed, env=env, isolated=True)
+        seeded = _index_entries(project, env)
         pins = _drop_gitlinks(project, env)
-        _drop_replaced_files(project, env)
-        nested = _nested_repositories(project, env)
-        skip = [f":(exclude,literal){path}" for path in nested]
-        _git(project, "add", "-A", "--", *skip, env=env)
-        # A repository created since the listing is not in `nested`.
-        _drop_gitlinks(project, env)
-        drop = top_level_symlinks(project)
-        if drop:
+        algorithm = _git(
+            project, "rev-parse", "--show-object-format", isolated=True
+        ).stdout.strip()
+        known = {sha for _, sha in seeded.values()}
+        blobs = _BlobWriter(project, algorithm, known, Path(spool))
+        missing: list[str] = []
+        changed: list[str] = []
+        for path in _listed_paths(project, env):
+            old = seeded.get(path)
+            entry = _read_entry(project, path, old, blobs)
+            if entry is None:
+                if old is not None:
+                    missing.append(path)
+            elif entry != old:
+                changed.append(f"{entry.mode} {entry.sha}\t{path}\0")
+        blobs.flush()
+        skipped = _sparse_paths(project) if missing else set()
+        zero = "0" * blobs.sha_length
+        deleted = [f"0 {zero}\t{path}\0" for path in missing if path not in skipped]
+        if deleted or changed:
+            # Deletions first, so a folder can take the place of a file.
             _git(
                 project,
-                "rm",
-                "--cached",
-                "--ignore-unmatch",
-                "-q",
-                "--",
-                *drop,
+                "update-index",
+                "-z",
+                "--index-info",
                 env=env,
+                stdin=os.fsencode("".join(deleted + changed)),
+                isolated=True,
             )
         _restore_gitlinks(project, pins, env)
-        return _git(project, "write-tree", env=env).stdout.strip()
-    finally:
-        shutil.rmtree(index_dir, ignore_errors=True)
+        # A sparse partial clone lacks the blobs it left out.
+        args = ("write-tree", "--missing-ok")
+        return _git(project, *args, env=env, isolated=True).stdout.strip()
+
+
+@contextlib.contextmanager
+def _throwaway_index() -> Generator[dict[str, str]]:
+    """Yield the environment naming an index of its own, removed afterwards."""
+    with tempfile.TemporaryDirectory(prefix="pypsa-app-git-") as index_dir:
+        yield {"GIT_INDEX_FILE": str(Path(index_dir) / "index")}
+
+
+class _Entry(NamedTuple):
+    """Mode and object id of one tree entry."""
+
+    mode: str
+    sha: str
+
+
+def _index_entries(project: Project, env: dict[str, str]) -> dict[str, _Entry]:
+    """Return every entry of the index as {path: entry}."""
+    listed = _git(
+        project, "ls-files", "-s", "-z", env=env, exact=True, isolated=True
+    ).stdout
+    entries = {}
+    for line in filter(None, listed.split("\0")):
+        meta, path = line.split("\t", 1)
+        mode, sha, _stage = meta.split()
+        entries[path] = _Entry(mode, sha)
+    return entries
+
+
+def _sparse_paths(project: Project) -> set[str]:
+    """Return the tracked paths the user's sparse checkout keeps off the disk."""
+    listed = _git(project, "ls-files", "-t", "-z", exact=True, isolated=True).stdout
+    return {p[2:] for p in listed.split("\0") if p.startswith("S ")}
+
+
+def _listed_paths(project: Project, env: dict[str, str]) -> list[str]:
+    """Return the tracked paths and the untracked ones no rule excludes.
+
+    A nested repository is listed as `path/` and left out.
+    """
+    excludes = [f"--exclude={line}" for line in (*EXCLUDE_LINES, f"/{UPLOADS_DIR}/")]
+    paths: list[str] = []
+    for args in (("-z",), ("-z", "--others", "--exclude-standard", *excludes)):
+        listed = _git(
+            project, "ls-files", *args, env=env, exact=True, isolated=True
+        ).stdout
+        paths += [p for p in listed.split("\0") if p and not p.endswith("/")]
+    # The user commits to a HEAD of their own there, which may track ignored files.
+    if project.path is not None and (head := resolve_ref(project, "HEAD")):
+        paths += _tree_entries(project, head)
+    return list(dict.fromkeys(paths))
+
+
+class _BlobWriter:
+    """Name the blob of some content, storing it unless the repo is known to have it.
+
+    Small blobs wait in the `spool` folder until `flush` stores them all.
+    """
+
+    def __init__(
+        self, project: Project, algorithm: str, known: set[str], spool: Path
+    ) -> None:
+        self._project = project
+        self._algorithm = algorithm
+        self._known = known
+        self._spool = spool
+        self._waiting: list[Path] = []
+        self._waiting_bytes = 0
+        self._stored: dict[Path, str] = {}
+        self._max_bytes = max_upload_bytes()
+        self._deadline = time.monotonic() + GIT_TIMEOUT
+        self.sha_length = hashlib.new(algorithm).digest_size * 2
+
+    def data(self, data: bytes) -> str:
+        digest = hashlib.new(self._algorithm, b"blob %d\0" % len(data))
+        digest.update(data)
+        sha = digest.hexdigest()
+        if sha not in self._known:
+            waiting = self._spool / str(len(self._waiting))
+            waiting.write_bytes(data)
+            self._waiting.append(waiting)
+            self._waiting_bytes += len(data)
+            self._known.add(sha)
+            if self._waiting_bytes > _SPOOL_BYTES:
+                self.flush()
+        return sha
+
+    def flush(self) -> None:
+        """Store the waiting blobs with one git process."""
+        if not self._waiting:
+            return
+        _git(
+            self._project,
+            "hash-object",
+            "-w",
+            "--no-filters",
+            "--stdin-paths",
+            stdin=os.fsencode("".join(f"{path}\n" for path in self._waiting)),
+            isolated=True,
+        )
+        for path in self._waiting:
+            path.unlink()
+        self._waiting = []
+        self._waiting_bytes = 0
+
+    def stored(self, target: Path, path: str) -> str:
+        """Name the blob of the store file a link at `path` names, read only once."""
+        if target not in self._stored:
+            with target.open("rb", buffering=0) as file:
+                self._stored[target] = self.file(file, path)
+        return self._stored[target]
+
+    def file(self, file: BinaryIO, path: str) -> str:
+        """Name the blob of the unbuffered file at `path`, read from its start."""
+        size = os.fstat(file.fileno()).st_size
+        if size > self._max_bytes:
+            limit = self._max_bytes >> 20
+            msg = (
+                f"{path!r} is larger than the {limit} MB the project's history takes. "
+                "Move it out of the project or add it to .gitignore."
+            )
+            raise ProjectFileError(msg)
+        self._check_time()
+        data = b""
+        room = _SMALL_BLOB_BYTES + 1
+        while chunk := file.read(room - len(data)):
+            data += chunk
+        if len(data) < room:
+            return self.data(data)
+        file.seek(0)
+        digest = hashlib.new(self._algorithm, b"blob %d\0" % size)
+        while chunk := file.read(_CHUNK_BYTES):
+            digest.update(chunk)
+            self._check_time()
+        file.seek(0)
+        sha = digest.hexdigest()
+        if sha in self._known:
+            return sha
+        # git's own id, as a file may have changed since it was hashed.
+        sha = _git(
+            self._project,
+            "hash-object",
+            "-w",
+            "--no-filters",
+            "--stdin",
+            stdin=file,
+            isolated=True,
+        ).stdout.strip()
+        self._known.add(sha)
+        return sha
+
+    def _check_time(self) -> None:
+        if time.monotonic() > self._deadline:
+            msg = "The project's files took too long to read"
+            raise UnavailableError(msg)
+
+
+def _read_entry(
+    project: Project, path: str, old: _Entry | None, blobs: _BlobWriter
+) -> _Entry | None:
+    """Return the tree entry of what is on disk at `path`, None for nothing to store."""
+    root = project_dir(project)
+    try:
+        with open_parent(root, path) as (folder, name):
+            try:
+                fd = os.open(
+                    name,
+                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    dir_fd=folder,
+                )
+            except OSError as exc:
+                if exc.errno != errno.ELOOP:
+                    raise
+                target = os.readlink(name, dir_fd=folder)
+                return _link_entry(root, path, target, old, blobs, host=True)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            return None
+        with os.fdopen(fd, "rb", buffering=0) as file:
+            guest = read_guest_stat(root / path)
+            if guest is not None and stat.S_ISLNK(guest.mode):
+                text = None
+                if st.st_size <= MAX_TARGET_BYTES:
+                    text = decode_symlink_target(file.read(MAX_TARGET_BYTES))
+                    file.seek(0)
+                if text is not None:
+                    return _link_entry(root, path, text, old, blobs, host=False)
+            mode = st.st_mode if guest is None else guest.mode
+            executable = mode & stat.S_IXUSR
+            return _Entry("100755" if executable else "100644", blobs.file(file, path))
+    except OSError as exc:
+        # ENXIO is a socket, which git does not store either.
+        if exc.errno in NOT_THERE or exc.errno == errno.ENXIO:
+            return None
+        if exc.errno in {errno.EACCES, errno.EPERM}:
+            msg = (
+                f"The app has no permission to read {path!r}. "
+                "Make it readable or add it to .gitignore."
+            )
+            raise ProjectFileError(msg) from exc
+        msg = f"{path!r} could not be read"
+        raise UnprocessableError(msg) from exc
+
+
+def _link_entry(
+    root: Path,
+    path: str,
+    target: str,
+    old: _Entry | None,
+    blobs: _BlobWriter,
+    *,
+    host: bool,
+) -> _Entry | None:
+    """Return the entry of a link: its store file's content, else the link itself."""
+    try:
+        stored = store_file(root / path, target)
+    except BlobGoneError:
+        return None
+    if stored is not None:
+        # The store keeps no mode, so the seed's stands.
+        mode = "100755" if old is not None and old.mode == "100755" else "100644"
+        return _Entry(mode, blobs.stored(stored, path))
+    tracked = old is not None and old.mode == "120000"
+    if host and not tracked and "/" not in path and _leads_outside(root, path, target):
+        return None
+    return _Entry("120000", blobs.data(os.fsencode(target)))
+
+
+def _leads_outside(root: Path, path: str, target: str) -> bool:
+    """Whether a link to `target` at `path` would point out of the project."""
+    root = root.resolve()
+    resolved = os.path.realpath(root / PurePosixPath(path).parent / target)
+    return not Path(resolved).is_relative_to(root)
+
+
+def _may_lead_outside(root: Path, path: str, target: str) -> bool:
+    """Whether a link to `target` at `path` points out of the project, or ever could.
+
+    A `..` after a name climbs from wherever a link of that name leads, so each of two
+    links can stay inside alone and leave the project together.
+    """
+    return climbs_after_name(target) or _leads_outside(root, path, target)
 
 
 def _drop_gitlinks(project: Project, env: dict[str, str]) -> dict[str, str]:
@@ -119,7 +422,15 @@ def _drop_gitlinks(project: Project, env: dict[str, str]) -> dict[str, str]:
     gitlinks = _gitlinks(project, env)
     if gitlinks:
         literal = {**env, "GIT_LITERAL_PATHSPECS": "1"}
-        _git(project, "update-index", "--force-remove", "--", *gitlinks, env=literal)
+        _git(
+            project,
+            "update-index",
+            "--force-remove",
+            "--",
+            *gitlinks,
+            env=literal,
+            isolated=True,
+        )
         # `--force-remove` exits 0 for a path it does not find.
         if _gitlinks(project, env):
             msg = "A submodule could not be left out of the snapshot."
@@ -129,44 +440,11 @@ def _drop_gitlinks(project: Project, env: dict[str, str]) -> dict[str, str]:
 
 def _gitlinks(project: Project, env: dict[str, str]) -> dict[str, str]:
     """Return every gitlink in the index as {path: sha}."""
-    listed = _git(project, "ls-files", "-s", "-z", env=env, exact=True).stdout
-    gitlinks = {}
-    for line in listed.split("\0"):
-        if line.startswith("160000 "):
-            meta, path = line.split("\t", 1)
-            gitlinks[path] = meta.split()[1]
-    return gitlinks
-
-
-def _drop_replaced_files(project: Project, env: dict[str, str]) -> None:
-    """Remove each file from the index that is a folder on disk.
-
-    git lists a nested repository only when no index entry has its path.
-    """
-    root = project_dir(project)
-    listed = _git(project, "ls-files", "-z", env=env, exact=True).stdout
-    replaced = [
-        path
-        for path in listed.split("\0")
-        if path and (root / path).is_dir() and not (root / path).is_symlink()
-    ]
-    if replaced:
-        literal = {**env, "GIT_LITERAL_PATHSPECS": "1"}
-        _git(project, "update-index", "--force-remove", "--", *replaced, env=literal)
-
-
-def _nested_repositories(project: Project, env: dict[str, str]) -> list[str]:
-    """Return the nested repositories outside the index, which git lists as `path/`."""
-    listed = _git(
-        project,
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-        "-z",
-        env=env,
-        exact=True,
-    ).stdout
-    return [path[:-1] for path in listed.split("\0") if path.endswith("/")]
+    return {
+        path: entry.sha
+        for path, entry in _index_entries(project, env).items()
+        if entry.mode == "160000"
+    }
 
 
 def _restore_gitlinks(
@@ -175,7 +453,7 @@ def _restore_gitlinks(
     """Put gitlinks back, except where the folder is gone, a symlink or plain files."""
     if not gitlinks:
         return
-    listed = _git(project, "ls-files", "-z", env=env, exact=True).stdout
+    listed = _git(project, "ls-files", "-z", env=env, exact=True, isolated=True).stdout
     files = set(listed.split("\0"))
     folders = {str(parent) for f in files for parent in PurePosixPath(f).parents}
     root = project_dir(project).resolve()
@@ -188,15 +466,20 @@ def _restore_gitlinks(
             entries += ["--cacheinfo", f"160000,{sha},{path}"]
     if entries:
         literal = {**env, "GIT_LITERAL_PATHSPECS": "1"}
-        _git(project, "update-index", "--add", *entries, env=literal)
+        _git(project, "update-index", "--add", *entries, env=literal, isolated=True)
 
 
 def diff_summary(project: Project, from_tree: str, to_tree: str) -> list[ChangedFile]:
-    """Return changed files between two trees, rename-detected, sorted by path."""
+    """Return changed files between two trees, rename-detected, sorted by path.
+
+    The paths name the files exactly, so `printable_path` has to pass each one that
+    leaves the app.
+    """
+    diff = ("diff", "-M", "-z", from_tree, to_tree)
     name_status = _git(
-        project, "diff", "-M", "--name-status", "-z", from_tree, to_tree
+        project, *diff, "--name-status", exact=True, isolated=True
     ).stdout
-    numstat = _git(project, "diff", "-M", "--numstat", "-z", from_tree, to_tree).stdout
+    numstat = _git(project, *diff, "--numstat", exact=True, isolated=True).stdout
     counts = _parse_numstat(numstat)
     changes = []
     for status, old_path, path in _parse_name_status(name_status):
@@ -205,37 +488,219 @@ def diff_summary(project: Project, from_tree: str, to_tree: str) -> list[Changed
     return sorted(changes, key=lambda change: change.path)
 
 
+def printable_path(path: str) -> str:
+    """Return `path` as text JSON can hold, a byte that is not UTF-8 replaced."""
+    return os.fsencode(path).decode(errors="replace")
+
+
 def graft_paths(project: Project, base: str, source: str, paths: list[str]) -> str:
-    """Return ``base`` with ``paths`` taken from ``source``, absent where source is."""
+    """Return ``base`` with ``paths`` taken from ``source``, absent where source is.
+
+    Each path names one file. An entry of ``base`` that a taken file needs out of
+    its way, a file for a folder or the reverse, goes too.
+    """
     if not paths:
         return base
-    index_dir = tempfile.mkdtemp(prefix="pypsa-app-git-")
-    try:
-        env = {
-            "GIT_INDEX_FILE": str(Path(index_dir) / "index"),
-            "GIT_LITERAL_PATHSPECS": "1",
+    wanted = set(paths)
+    found = _tree_entries(project, source)
+    zero = "0" * len(commit_tree_of(project, base))
+    # Removals first, so a folder can take the place of a file.
+    lines = [f"0 {zero}\t{path}\0" for path in sorted(wanted - found.keys())]
+    lines += [
+        f"{found[path].mode} {found[path].sha}\t{path}\0"
+        for path in sorted(wanted & found.keys())
+    ]
+    with _throwaway_index() as env:
+        _git(project, "read-tree", base, env=env, isolated=True)
+        _git(
+            project,
+            "update-index",
+            "-z",
+            "--index-info",
+            env=env,
+            stdin=os.fsencode("".join(lines)),
+            isolated=True,
+        )
+        args = ("write-tree", "--missing-ok")
+        return _git(project, *args, env=env, isolated=True).stdout.strip()
+
+
+def changed_paths(project: Project, from_tree: str, to_tree: str) -> set[str]:
+    """Return the paths that differ between two trees, both sides of a rename."""
+    out = _git(
+        project,
+        "diff-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        from_tree,
+        to_tree,
+        exact=True,
+        isolated=True,
+    ).stdout
+    return {p for p in out.split("\0") if p}
+
+
+def resolve_ref(project: Project, ref: str) -> str | None:
+    """Return the object `ref` names, or None without that ref or a repository."""
+    result = _git(
+        project, "rev-parse", "--verify", "--quiet", ref, check=False, isolated=True
+    )
+    return result.stdout.strip() or None if result.ok else None
+
+
+def head_branch(project: Project) -> str | None:
+    """Return the full ref HEAD is on, born or not, None when detached."""
+    result = _git(
+        project, "symbolic-ref", "--quiet", "HEAD", check=False, isolated=True
+    )
+    return result.stdout.strip() or None if result.ok else None
+
+
+def commit_tree(
+    project: Project,
+    tree: str,
+    parent: str,
+    message: str,
+    author: tuple[str, str],
+) -> str:
+    """Return a new commit of `tree` on `parent`, moving no ref.
+
+    `author` is a name and an email. The committer is always the app.
+    """
+    name, email = author
+    env = {
+        "GIT_AUTHOR_NAME": name,
+        "GIT_AUTHOR_EMAIL": email,
+        "GIT_COMMITTER_NAME": GIT_APP_NAME,
+        "GIT_COMMITTER_EMAIL": GIT_APP_EMAIL,
+    }
+    return _git(
+        project,
+        "commit-tree",
+        tree,
+        "-p",
+        parent,
+        "-F",
+        "-",
+        env=env,
+        stdin=message.encode(errors="replace"),
+        isolated=True,
+    ).stdout.strip()
+
+
+def update_ref(project: Project, ref: str, new: str, old: str | None = None) -> None:
+    """Point `ref` at `new`, refused when `old` is given and no longer its value.
+
+    An empty `old` requires that the ref does not exist yet.
+    """
+    expected = [] if old is None else [old]
+    _git(project, "update-ref", "--no-deref", ref, new, *expected, isolated=True)
+
+
+def delete_ref(project: Project, ref: str) -> None:
+    """Remove a ref."""
+    _git(project, "update-ref", "--no-deref", "-d", ref, isolated=True)
+
+
+def contains(project: Project, commit: str, other: str) -> bool:
+    """Whether `commit` has every commit of `other`."""
+    missing = _git(
+        project, "rev-list", "--max-count=1", other, f"^{commit}", "--", isolated=True
+    )
+    return not missing.stdout.strip()
+
+
+def point_head(project: Project, branch: str) -> None:
+    """Put HEAD on a branch without touching the index or the files."""
+    _git(project, "symbolic-ref", "HEAD", branch, isolated=True)
+
+
+def load_index(project: Project, treeish: str) -> bool:
+    """Make the real index match `treeish`, False when git could not write it."""
+    # `--reset` keeps the skip-worktree bits of a sparse checkout.
+    args = ("read-tree", "--reset", treeish)
+    return _git(project, *args, check=False, isolated=True).ok
+
+
+class LoggedCommit(NamedTuple):
+    """One commit of a history walk with the values of the trailers asked for."""
+
+    sha: str
+    parent: str
+    trailers: dict[str, list[str]]
+
+
+def log_commits(
+    project: Project, tip: str, grep: list[str], keys: tuple[str, ...]
+) -> list[LoggedCommit]:
+    """Return the commits below `tip` with a message line matching a `grep`.
+
+    Oldest first. `keys` names the trailers to read from each.
+    """
+    fields = "".join(
+        f"%x00%(trailers:key={key},valueonly,unfold,separator=%x01)" for key in keys
+    )
+    out = _git(
+        project,
+        "log",
+        "--reverse",
+        "--topo-order",
+        "--basic-regexp",
+        "--no-show-signature",
+        "--no-notes",
+        "--encoding=UTF-8",
+        "-z",
+        f"--format=%H%x00%P{fields}",
+        *(f"--grep={pattern}" for pattern in grep),
+        tip,
+        "--",
+        isolated=True,
+    ).stdout
+    tokens = out.split("\0")
+    width = 2 + len(keys)
+    commits = []
+    for start in range(0, len(tokens) - width + 1, width):
+        sha, parents, *values = tokens[start : start + width]
+        trailers = {
+            key: [v.strip() for v in value.split("\x01") if v.strip()]
+            for key, value in zip(keys, values, strict=True)
         }
-        _git(project, "read-tree", base, env=env)
-        _git(project, "update-index", "--force-remove", "--", *paths, env=env)
-        listed = _git(
-            project, "ls-tree", "-r", "-z", source, "--", *paths, env=env
-        ).stdout
-        entries = []
-        for line in listed.split("\0"):
-            if not line:
-                continue
-            meta, path = line.split("\t", 1)
-            mode, _kind, sha = meta.split()
-            entries += ["--cacheinfo", f"{mode},{sha},{path}"]
-        if entries:
-            _git(project, "update-index", "--add", *entries, env=env)
-        return _git(project, "write-tree", env=env).stdout.strip()
-    finally:
-        shutil.rmtree(index_dir, ignore_errors=True)
+        commits.append(LoggedCommit(sha, parents.partition(" ")[0], trailers))
+    return commits
+
+
+def commit_subject(project: Project, commit: str) -> str:
+    """Return the subject line of a commit."""
+    return _git(
+        project,
+        "log",
+        "-1",
+        "--no-show-signature",
+        "--encoding=UTF-8",
+        "--format=%s",
+        commit,
+        "--",
+        isolated=True,
+    ).stdout.strip()
+
+
+def _tree_entries(project: Project, tree: str) -> dict[str, _Entry]:
+    """Return every entry of `tree` as {path: entry}."""
+    listed = _git(
+        project, "ls-tree", "-r", "-z", tree, exact=True, isolated=True
+    ).stdout
+    entries = {}
+    for line in filter(None, listed.split("\0")):
+        meta, path = line.split("\t", 1)
+        mode, _kind, sha = meta.split()
+        entries[path] = _Entry(mode, sha)
+    return entries
 
 
 class Restored(NamedTuple):
-    """What `restore_paths` did: how many paths it put back, and the ones it kept."""
+    """How many paths `restore_paths` put back, and the ones it kept."""
 
     restored: int
     kept: list[str]
@@ -245,11 +710,13 @@ def restore_paths(project: Project, from_tree: str, to_tree: str) -> Restored:
     """Put the paths that differ between two trees back to their ``from_tree`` state.
 
     Only the ``from_tree``-to-``to_tree`` diff is touched, both sides of a rename,
-    so edits to any other path stay. A path whose working tree no longer matches
-    ``to_tree`` was changed since, and is kept with the other side of its rename.
-    A throwaway index seeded from ``from_tree`` checks the files out, and a path
-    absent from ``from_tree`` is unlinked unless a parent no longer resolves
-    inside the workdir.
+    so edits to any other path stay. A path is kept, with the other side of its
+    rename, when its working tree matches neither tree, when writing it would
+    remove something outside the diff, or when it was a link that points out of the
+    project or could once another link is back. A path already in its ``from_tree``
+    state counts as put back, so a restore whose commit failed can run again. The
+    stored bytes are written as they are, and a path absent from ``from_tree`` is
+    unlinked unless a folder above it is no longer one.
     """
     groups: list[set[str]] = []
     for change in diff_summary(project, from_tree, to_tree):
@@ -259,65 +726,154 @@ def restore_paths(project: Project, from_tree: str, to_tree: str) -> Restored:
         groups.append(group)
     if not groups:
         return Restored(0, [])
-    since = _changed_since(project, to_tree, sorted(set().union(*groups)))
-    kept = {p for group in groups if group & since for p in group}
-    paths = {p for group in groups for p in group} - kept
-    if not paths:
-        return Restored(0, sorted(kept))
+    changed = set().union(*groups)
+    entries = {
+        path: entry
+        for path, entry in _tree_entries(project, from_tree).items()
+        if path in changed
+    }
+    refused = _changed_since(project, to_tree, changed)
+    if refused:
+        refused &= _changed_since(project, from_tree, refused)
+    refused |= {
+        path
+        for path, entry in entries.items()
+        if entry.mode == "120000"
+        and _may_lead_outside(
+            project_dir(project), path, os.fsdecode(_blob_bytes(project, entry.sha))
+        )
+    }
+
+    def keep() -> set[str]:
+        return {p for group in groups if group & refused for p in group}
+
     root = project_dir(project)
-    ordered = sorted(paths)
-    index_dir = tempfile.mkdtemp(prefix="pypsa-app-git-")
+    # A path kept here is no longer removed, which can put it in another's way.
+    while True:
+        removed = changed - keep() - entries.keys()
+        blocked = {
+            path
+            for path, entry in entries.items()
+            if _in_the_way(root, path, entry.mode, removed)
+        }
+        if blocked <= refused:
+            break
+        refused |= blocked
+    kept = keep()
+    paths = changed - kept
     try:
-        # Changed paths are file names, never globs: `data[1].csv` must not
-        # also select `data1.csv`.
-        env = {
-            "GIT_INDEX_FILE": str(Path(index_dir) / "index"),
-            "GIT_LITERAL_PATHSPECS": "1",
-        }
-        _git(project, "read-tree", from_tree, env=env)
-        present = {
-            p
-            for p in _git(
-                project, "ls-files", "-z", "--", *ordered, env=env
-            ).stdout.split("\0")
-            if p
-        }
-        if present:
-            _git(project, "checkout-index", "-f", "--", *sorted(present), env=env)
-    finally:
-        shutil.rmtree(index_dir, ignore_errors=True)
-    real_root = root.resolve()
-    for path in ordered:
-        if path in present:
-            continue
-        target = root / path
-        # The trees are from the turn, the working tree is from now: a parent
-        # that became a symlink would unlink outside the workdir.
-        if not target.parent.resolve().is_relative_to(real_root):
-            continue
-        # A turn that swapped a file and a directory left a directory here, or a
-        # file where this path's parent should be: the checkout already restored it.
-        if target.is_symlink() or target.is_file():
-            target.unlink()
+        # Removals first, as a turn may have swapped a file and a folder.
+        for path in sorted(paths - entries.keys()):
+            _remove_file(root, path)
+        for path in sorted(paths & entries.keys()):
+            _write_entry(project, path, entries[path])
+    except OSError as exc:
+        msg = "A file of the project could not be restored"
+        raise UnprocessableError(msg) from exc
     return Restored(len(paths), sorted(kept))
 
 
-def _changed_since(project: Project, tree: str, paths: list[str]) -> set[str]:
+def _in_the_way(root: Path, path: str, mode: str, removed: set[str]) -> bool:
+    """Whether writing `path` would lose something that `removed` does not name."""
+    for parent in PurePosixPath(path).parents:
+        folder = root / parent
+        if str(parent) in removed or str(parent) == ".":
+            continue
+        if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+            return True
+    target = root / path
+    if mode == "160000" or target.is_symlink() or not target.is_dir():
+        return False
+    for folder, subfolders, files in os.walk(target):
+        links = [name for name in subfolders if (Path(folder) / name).is_symlink()]
+        for name in files + links:
+            if (Path(folder) / name).relative_to(root).as_posix() not in removed:
+                return True
+    return False
+
+
+def _remove_file(root: Path, path: str) -> None:
+    """Unlink the file or link at `path`, leaving a folder there alone."""
+    try:
+        with open_parent(root, path) as (folder, name):
+            mode = os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode
+            if not stat.S_ISDIR(mode):
+                os.unlink(name, dir_fd=folder)
+    except OSError as exc:
+        if exc.errno not in NOT_THERE:
+            raise
+
+
+def _write_entry(project: Project, path: str, entry: _Entry) -> None:
+    """Put one tree entry on disk, replacing the file or link there in one step."""
+    root = project_dir(project)
+    target = root / path
+    if entry.mode == "160000":
+        _remove_file(root, path)
+        with (
+            open_parent(root, path, create=True) as (folder, name),
+            contextlib.suppress(FileExistsError),
+        ):
+            os.mkdir(name, dir_fd=folder)
+        return
+    # Only empty folders are left where a file was swapped for a folder.
+    if target.is_dir() and not target.is_symlink():
+        for folder_path, _, _ in os.walk(target, topdown=False):
+            Path(folder_path).rmdir()
+    with open_parent(root, path, create=True) as (folder, name):
+        temp = f".script-restore-{uuid.uuid4().hex}"
+        try:
+            if entry.mode == "120000":
+                link = os.fsdecode(_blob_bytes(project, entry.sha))
+                os.symlink(link, temp, dir_fd=folder)
+            else:
+                permissions = 0o777 if entry.mode == "100755" else 0o666
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                fd = os.open(temp, flags, permissions, dir_fd=folder)
+                # Straight from git, as a file may be larger than the memory.
+                with os.fdopen(fd, "wb") as file:
+                    _git(
+                        project,
+                        "cat-file",
+                        "blob",
+                        entry.sha,
+                        stdout=file,
+                        isolated=True,
+                    )
+            os.rename(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temp, dir_fd=folder)
+
+
+def _blob_bytes(project: Project, sha: str) -> bytes:
+    """Return the stored bytes of a blob, for a small one such as a link target."""
+    result = _git(project, "cat-file", "blob", sha, exact=True, isolated=True)
+    return os.fsencode(result.stdout)
+
+
+def _changed_since(project: Project, tree: str, paths: set[str]) -> set[str]:
     """Return the paths whose working tree no longer matches ``tree``."""
-    now = snapshot_tree(project)
-    out = _git(
-        project,
-        "diff",
-        "--no-renames",
-        "--name-only",
-        "-z",
-        tree,
-        now,
-        "--",
-        *paths,
-        env={"GIT_LITERAL_PATHSPECS": "1"},
-    ).stdout
-    return {p for p in out.split("\0") if p}
+    # Seeded from `tree`, its files count as tracked whatever HEAD says.
+    now = snapshot_tree(project, tree)
+    changed = changed_paths(project, tree, now) & paths
+    # An ignore rule hides a file written where `tree` has none.
+    present = _tree_entries(project, tree)
+    root = project_dir(project)
+    return changed | {p for p in paths if p not in present and _holds_file(root, p)}
+
+
+def _holds_file(root: Path, path: str) -> bool:
+    """Whether a file or link is at `path`, reached through real folders."""
+    try:
+        with open_parent(root, path) as (folder, name):
+            st = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    except OSError as exc:
+        if exc.errno not in NOT_THERE:
+            raise
+        return False
+    # An upload may be a link into the content store.
+    return stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)
 
 
 def show_file(project: Project, committish: str, path: str) -> str | None:
@@ -326,36 +882,6 @@ def show_file(project: Project, committish: str, path: str) -> str | None:
     if result.returncode != 0:
         return None
     return result.stdout
-
-
-def anchor_ref(project: Project, name: str, obj_sha: str) -> None:
-    """Point refs/pypsa-app/{name} at an object to keep it gc-alive.
-
-    The ref lives inside the checkout's .git, so dropping a provisioned workdir
-    (rmtree) cleans it up. A registered repo keeps its refs, which is what a
-    user-owned checkout wants anyway.
-    """
-    _git(project, "update-ref", f"refs/pypsa-app/{name}", obj_sha)
-
-
-def turn_base_ref(message_id: uuid.UUID) -> str:
-    """Return the anchor name of the tree a turn's changes are diffed from."""
-    return f"turn-bases/{message_id}"
-
-
-def anchored(project: Project, name: str) -> str | None:
-    """Return the object refs/pypsa-app/{name} points at, or None without that ref."""
-    result = _git(
-        project,
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        f"refs/pypsa-app/{name}",
-        check=False,
-    )
-    if result.returncode != 0:
-        return None
-    return result.stdout.strip() or None
 
 
 def head_sha_at(path: Path) -> str | None:
@@ -371,14 +897,14 @@ def head_sha_at(path: Path) -> str | None:
     return result.stdout.strip() or None
 
 
-def checkout_commit(path: Path) -> str | None:
+def checkout_commit(path: Path, ref: str | None = None) -> str | None:
     """HEAD commit SHA of the checkout at a path, None without a repository or commit.
 
-    A parent repository never counts. Raises `UnprocessableError` for a `.git` that
-    is there but cannot be read.
+    A `ref` that exists is read in HEAD's place. A parent repository never counts.
+    Raises `UnprocessableError` for a `.git` that is there but cannot be read.
     """
     try:
-        return head_commit(path)
+        return head_commit(path, ref)
     except GitError as exc:
         msg = "The project's git state could not be read"
         raise UnprocessableError(msg) from exc
@@ -398,9 +924,21 @@ def _git(
     env: dict[str, str] | None = None,
     check: bool = True,
     exact: bool = False,
+    stdin: bytes | BinaryIO | None = None,
+    stdout: BinaryIO | None = None,
+    isolated: bool = False,
 ) -> CommandResult:
     """Run a git command in the project's checkout, raising on failure."""
-    return run_git(args, cwd=project_dir(project), env=env, check=check, exact=exact)
+    return run_git(
+        args,
+        cwd=project_dir(project),
+        env=env,
+        check=check,
+        exact=exact,
+        stdin=stdin,
+        stdout=stdout,
+        isolated=isolated,
+    )
 
 
 def _parse_name_status(

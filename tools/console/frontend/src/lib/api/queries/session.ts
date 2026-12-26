@@ -45,8 +45,8 @@ export interface ChangeCardPart {
   type: "change-card"
   files: ChangedFileEntry[]
   /** Absent or null on a card that changed no workflow files. */
-  from_tree?: string | null
-  to_tree?: string | null
+  parent?: string | null
+  commit?: string | null
 }
 
 /** A chart a turn drew, which the console names and the app draws. */

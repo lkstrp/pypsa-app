@@ -18,7 +18,9 @@ from pypsa_app.backend.models import (
     NetworkSourceVerdict,
 )
 from pypsa_app.backend.services.projects.project import add_fork_project
+from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import (
+    is_checkout,
     project_dir,
     session_dir,
     sessions_dir,
@@ -26,7 +28,7 @@ from pypsa_app.backend.workdir.paths import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Callable, Collection, Mapping
 
     from sqlalchemy.orm import Session
 
@@ -186,6 +188,55 @@ def _as_uuid(value: str | None) -> uuid.UUID | None:
     return uuid.UUID(value) if value else None
 
 
+def _copy_checkout(
+    src: Path, dst: Path, ignore: Callable[[str, list[str]], list[str]]
+) -> None:
+    """Copy a working directory, the git objects after everything that names them.
+
+    A commit made meanwhile then leaves no ref without its object. A linked git
+    dir is copied as a real one, so no write to the copy reaches the source.
+    """
+    git_dir, objects = src / ".git", src / ".git" / "objects"
+
+    def ignore_git(directory: str, names: list[str]) -> list[str]:
+        # A lock belongs to a command in the source and would block the copy.
+        skipped = [n for n in names if n.endswith(".lock")]
+        if Path(directory) == git_dir:
+            skipped.append("objects")
+        return skipped
+
+    def ignore_tree(directory: str, names: list[str]) -> list[str]:
+        if Path(directory) == src and git_dir.is_dir():
+            return [".git"]
+        return ignore(directory, names)
+
+    dst.mkdir(parents=True)
+    if git_dir.is_dir():
+        shutil.copytree(
+            git_dir,
+            dst / ".git",
+            copy_function=shutil.copy2,
+            ignore=ignore_git,
+            ignore_dangling_symlinks=True,
+        )
+    shutil.copytree(
+        src,
+        dst,
+        symlinks=True,
+        copy_function=shutil.copy2,
+        ignore=ignore_tree,
+        dirs_exist_ok=True,
+    )
+    if objects.is_dir():
+        shutil.copytree(
+            objects,
+            dst / ".git" / "objects",
+            copy_function=shutil.copy2,
+            ignore=ignore_git,
+            dirs_exist_ok=True,
+        )
+
+
 def copy_project_files(
     source: Project, dest: Project, *, session_ids: dict[uuid.UUID, uuid.UUID]
 ) -> None:
@@ -204,14 +255,14 @@ def copy_project_files(
         return []
 
     try:
-        shutil.copytree(
-            src, dst, symlinks=True, copy_function=shutil.copy2, ignore=ignore
-        )
+        _copy_checkout(src, dst, ignore)
         for old, new in session_ids.items():
             kept = session_dir(dest, old)
             if kept.exists():
                 kept.rename(session_dir(dest, new))
         write_project_identity(dest)
+        if is_checkout(dst):
+            history.adopt_copy(dest)
     except BaseException:
         shutil.rmtree(dst, ignore_errors=True)
         raise

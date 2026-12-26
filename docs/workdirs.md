@@ -10,8 +10,8 @@ Provisioned projects live under `{projects_root}/{project_id}`. Registered proje
 `Project.path` set) use the user's own directory in place.
 
 The app is a guest in a registered directory. Runs execute the working tree as-is on any backend
-the user may use, with HEAD recorded per run, and git state is never mutated. The app's only writes
-are:
+the user may use. The app never touches the user's HEAD, branches, index or staging. The app's only
+writes are:
 
 - `.pypsa-app/` content;
 - the `*.record/` directory it converts next to a network file (and, for an upload, the record in
@@ -19,7 +19,8 @@ are:
   `networks/<stem><suffix>`: a hardlink of the app's staged file or a copy of a user's, deliberately
   not git-excluded since it is the project's input and its per-upload name would only accumulate
   exclude lines);
-- the idempotent `.pypsa-app/` and `*.record/` lines in `.git/info/exclude`;
+- the idempotent `.pypsa-app/`, `*.record/` and `.script-*` lines in `.git/info/exclude`;
+- the [history](#history) on `refs/pypsa-app/history`, with the git objects it needs;
 - after a run on a remote backend, the files that run produced, pulled newer-local-wins and never
   deleting anything local. This is the local-mode path: with a bucket configured, a cluster run
   proposes its tree to the hub instead (see [backends.md](backends.md#with-a-bucket-configured)).
@@ -54,6 +55,41 @@ read of a workflow file, a dry run and a run answer that the project has no sour
 reports a failed verdict instead of an error. In local mode, register a checkout of the workflow as a
 project to edit or run it. In server mode, create a project for a registered model. A model and its
 source are fixed once set.
+
+## History
+
+The app keeps the project's changes as git commits on top of the commit it started from. An
+app-owned project has them on its own branch, `pypsa-app/<project slug>` (numbered if that name is
+taken), with HEAD on it. A registered directory has them on `refs/pypsa-app/history`. Commits the
+user makes there are not part of the app's history beyond being its starting point.
+
+- **Turn commit.** The files an assistant turn changed or added, except ignored ones, are committed
+  when it ends. A turn that starts a run also commits before that run, so it can have more than one
+  commit. The author is a fixed assistant identity, with the session, the turn and the user
+  (`Requested-by`) as trailers. The end commit's subject is the first line of the reply's closing
+  text.
+- **Outside commit.** Changes made outside a turn, such as an upload, an API write or a run writing
+  into the project, are committed apart, at the latest before the next turn or run. The author
+  is the user who made them, or who ran the run. Where no one is known, it is the user whose action
+  committed them, else the app. The subject names the upload, edit or run where known, and a run
+  that is still going counts for what changed since it started. A file written through the app after
+  a running turn last changed it belongs here, not to the turn, also while a tool call runs.
+- **Runs.** A dispatch commits pending changes first, and so does each attempt to launch the run,
+  which may have waited for a free slot. The run records the commit it ran.
+- **Undo.** Undo of the last turn adds a commit that reverts the turn's and restores its files. A
+  file changed since is kept, and so is a link that leads out of the project or could together with
+  another link. History is never rewritten.
+
+A user without an email commits as `<username>@<instance host>`.
+
+A commit holds the tracked files and the new files the workflow's `.gitignore` and
+`.git/info/exclude` let through. In a registered directory, files the user's own HEAD tracks count as
+tracked, ignored or not. Left out are `.pypsa-app/`, `*.record/`, `.script-*`, untracked
+files under `networks/` and nested repositories. Beyond that, only an undo adds an ignored file, when it
+restores one the turn's commit deleted. Files are stored as they are on disk: no content filter, hook or
+global git setting applies. A file that is over the upload limit or that the app may not read
+refuses the commit, and a run dispatch with it, by name. A turn that edited files names it on its
+card.
 
 ## Snapshots
 
@@ -117,7 +153,8 @@ from its snapshot (`ensure_current`): `.git` is restored from the bundle, tracke
 recreated, git-tracked files, everything under `.snakemake/` and `.pypsa-app/` and
 `.snakemake_timestamp` files are copied, since Snakemake rewrites metadata in place and git must
 see regular files, and every other file is a link into the tier. A registered directory gets
-neither `.git` nor links from the snapshot. Downloaded
+neither `.git` nor links from the snapshot. A rebuild that was cut off is finished before anything
+is committed, and keeps the files edited since. Downloaded
 blobs are stamped 2000-01-01T00:00:00Z. A run on a rebuilt workdir finds its outputs and ends
 up to date with zero jobs computed (`RunResponse.work`).
 

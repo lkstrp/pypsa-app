@@ -12,9 +12,6 @@ from sqlalchemy import exists, select, update
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import (
-    AgentMessage,
-    AgentSession,
-    MessageStatus,
     Project,
     ProjectRole,
     SnapshotCause,
@@ -24,11 +21,13 @@ from pypsa_app.backend.models import (
     WorkflowTemplate,
 )
 from pypsa_app.backend.services.access.policy import require
+from pypsa_app.backend.services.projects.history import commit_pending_locked
 from pypsa_app.backend.services.projects.publish import (
     _marker_version,
     _materialise_locked,
     _publish,
     _write_marker,
+    history_lock,
     spend_requests,
     workdir_lock,
 )
@@ -40,7 +39,6 @@ from pypsa_app.backend.services.store.snapshots import adopt_template
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.settings import settings
 from pypsa_app.backend.utils.errors import sanitize_error
-from pypsa_app.backend.workdir.git import anchor_ref, snapshot_tree, turn_base_ref
 from pypsa_app.backend.workdir.paths import (
     APP_DIR,
     SNAPSHOT_STATE_DIR,
@@ -160,7 +158,7 @@ def _fill_locked(project_id: uuid.UUID) -> bool:
     if workdir.is_dir() and (has_snapshot or requests or _holds_work(workdir)):
         # Edits made before the fill become rows the fill keeps.
         result = _publish(
-            project_id, workdir, Producer(cause="write"), (), registered=False
+            project_id, workdir, Producer(cause="write"), (), history_ref=None
         )
         if result.version is not None and not result.merged:
             _write_marker(workdir, result.version)
@@ -182,9 +180,10 @@ def _fill_locked(project_id: uuid.UUID) -> bool:
     if _marker_version(workdir) != version:
         msg = "the workdir could not be brought to the template snapshot"
         raise RuntimeError(msg)
-    exclude_app_dir(workdir, best_effort=True)
-    # Before the commit below, as a waiting writer edits once the project is filled.
-    _anchor_turn_bases(project_id)
+    with history_lock(project_id):
+        exclude_app_dir(workdir, best_effort=True)
+        # Before the project counts as filled, so no turn takes the template's files.
+        commit_pending_locked(project_id, user_id=None, filling=True)
     with new_session() as db:
         db.execute(
             update(Project)
@@ -197,35 +196,6 @@ def _fill_locked(project_id: uuid.UUID) -> bool:
         extra={"project_id": str(project_id), "version": version},
     )
     return True
-
-
-def _anchor_turn_bases(project_id: uuid.UUID) -> None:
-    """Make the filled tree the base of every running turn, so Undo can restore it.
-
-    A turn that started unfilled took no base. Without one Undo leaves the files.
-    """
-    try:
-        with new_session() as db:
-            running = db.scalars(
-                select(AgentMessage.id)
-                .join(AgentSession, AgentMessage.session_id == AgentSession.id)
-                .where(
-                    AgentSession.project_id == project_id,
-                    AgentMessage.status == MessageStatus.STREAMING,
-                )
-            ).all()
-            if not running:
-                return
-            project = db.get_one(Project, project_id)
-            tree = snapshot_tree(project)
-            for message_id in running:
-                anchor_ref(project, turn_base_ref(message_id), tree)
-    except Exception:
-        logger.warning(
-            "Failed to anchor the running turns' base",
-            extra={"project_id": str(project_id)},
-            exc_info=True,
-        )
 
 
 def _open_requests(project_id: uuid.UUID) -> list[StorePublishRequest]:

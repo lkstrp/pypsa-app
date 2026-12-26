@@ -39,13 +39,14 @@ def commit_file(repo: Path, name: str, text: str) -> str:
     return git("rev-parse", "HEAD", cwd=repo)
 
 
-def anchor_tree(repo: Path, name: str, text: str) -> None:
-    """Anchor a tree with one changed file, as a turn does. HEAD and index stay."""
+def commit_on_app_ref(repo: Path, name: str, text: str) -> None:
+    """Commit one changed file on `refs/pypsa-app/<name>`. HEAD and index stay."""
     index = git("write-tree", cwd=repo)
     (repo / "f.txt").write_text(text)
     git("add", "f.txt", cwd=repo)
     tree = git("write-tree", cwd=repo)
-    git("update-ref", f"refs/pypsa-app/{name}", tree, cwd=repo)
+    commit = git("commit-tree", tree, "-p", "HEAD", "-m", name, cwd=repo)
+    git("update-ref", f"refs/pypsa-app/{name}", commit, cwd=repo)
     git("read-tree", index, cwd=repo)
 
 

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ValidationError
 
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.errors import DomainError, ErrorCode, recordstats_status
+from pypsa_app.backend.services.assistant.turn_changes import save_record
 from pypsa_app.backend.services.assistant.turn_scope import (
     load_turn_session,
     turn_scope,
@@ -137,6 +138,16 @@ async def acall[T](
         raise
     except Exception as e:
         raise _classify(e, action) from e
+
+
+async def save_changes(deps: TurnDeps) -> None:
+    """Store what the turn changed so far, for a commit made while it runs."""
+    record = deps.turn_changes.to_record()
+    await call(
+        deps,
+        lambda db, access: save_record(db, access, deps.message_id, record),
+        action="save_changes",
+    )
 
 
 def session_of(db: Session, deps: TurnDeps) -> TurnSession:

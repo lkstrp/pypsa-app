@@ -11,6 +11,7 @@ from pypsa_app.backend.models import RunStatus
 from pypsa_app.backend.services.runs.status import (
     REASON_ADOPTION_FAILED,
     REASON_BACKEND_UNREACHABLE,
+    REASON_COMMIT_FAILED,
     REASON_GIT_UNREADABLE,
     REASON_JOB_UNKNOWN,
     REASON_NONZERO_EXIT,
@@ -18,6 +19,7 @@ from pypsa_app.backend.services.runs.status import (
     REASON_PROCESS_DIED,
     REASON_SUBMIT_FAILED,
 )
+from pypsa_app.backend.workdir.git import ProjectFileError
 from pypsa_app.worker.jobs._stopping import WorkerStopping
 
 if TYPE_CHECKING:
@@ -34,6 +36,18 @@ class PreparationError(RuntimeError):
 
 class GitUnreadableError(PreparationError):
     """The project has a `.git` that cannot be read."""
+
+
+class CommitFailedError(PreparationError):
+    """The project's pending changes could not be committed ahead of a launch.
+
+    `reason` names the file the user has to change, when that is what failed it.
+    """
+
+    def __init__(self, cause: Exception) -> None:
+        refused = isinstance(cause, ProjectFileError)
+        self.reason = cause.detail if refused else REASON_COMMIT_FAILED
+        super().__init__(self.reason)
 
 
 class _BackendUnreachableError(RuntimeError):
@@ -184,6 +198,8 @@ def _ending_for(  # noqa: PLR0911 one flat mapping table, one return per ending
         return _Outcome(
             RunStatus.FAILED, reason=REASON_GIT_UNREADABLE, stop_job=stop_job
         )
+    if isinstance(exc, CommitFailedError):
+        return _Outcome(RunStatus.FAILED, reason=exc.reason, stop_job=stop_job)
     if isinstance(exc, PreparationError) or phase is _Phase.PREPARE:
         return _Outcome(RunStatus.FAILED, reason=REASON_PREPARATION_FAILED)
     if adoption:

@@ -42,7 +42,7 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     ToolResult,
     TurnSignal,
     paths_since,
-    turn_base,
+    tip_tree,
     workdir_tree,
 )
 
@@ -248,39 +248,58 @@ async def _recorded(deps: "TurnDeps") -> list[ChangesRecorded | NewPart]:
 class _Window:
     """Workflow snapshots around one node's workdir tool calls.
 
+    The record says the turn is writing while the window is open, so a commit made
+    meanwhile takes unrecorded changes as the turn's, except a user's upload.
+
     A node announces all its calls before any runs, so what changed between the
     first announce and the node's end is the turn's own, never an edit made
-    while the model thinks.
+    while the model thinks. What someone else wrote through the app meanwhile stays
+    theirs.
     """
 
     def __init__(self, deps: "TurnDeps") -> None:
         self._deps = deps
         self._opened = False
+        self._writing = False
         self._before: str | None = None
 
-    async def open(self) -> None:
+    async def open(self) -> list[ChangesRecorded | NewPart]:
         if self._opened:
-            return
+            return []
         self._opened = True
         project = self._deps.project
         if project.workflow_url is None and project.source_state is None:
-            return
+            return []
+        self._writing = True
+        self._deps.turn_changes.start_writing()
         self._before = await self._snapshot(workdir_tree, self._deps.project_id)
+        return await _recorded(self._deps)
 
     async def close(self) -> list[ChangesRecorded | NewPart]:
         if not self._opened:
             return []
         if self._before is None and self._deps.project.source_state == "unfilled":
-            # A fill inside the window anchored the filled tree as the turn's base.
-            self._before = await self._snapshot(
-                turn_base, self._deps.project_id, self._deps.message_id
-            )
+            # A fill inside the window committed the filled tree.
+            self._before = await self._snapshot(tip_tree, self._deps.project_id)
         if self._before is not None:
             paths = await self._snapshot(
-                paths_since, self._deps.project_id, self._before
+                paths_since,
+                self._deps.project_id,
+                self._before,
+                self._deps.message_id,
             )
             if paths is not None:
                 self._deps.turn_changes.note_paths(paths)
+        if self._writing:
+            self._deps.turn_changes.stop_writing()
+        return await _recorded(self._deps)
+
+    async def abort(self) -> list[ChangesRecorded | NewPart]:
+        """Stop writing for a failed node, whose edits may go unrecorded."""
+        if not self._writing:
+            return []
+        self._deps.turn_changes.note_untracked()
+        self._deps.turn_changes.stop_writing()
         return await _recorded(self._deps)
 
     async def _snapshot[**P, R](
@@ -305,22 +324,29 @@ async def _tool_events(
     """Yield one call-tools node's calls and results, and what they changed."""
     deps = run.ctx.deps.user_deps
     window = _Window(deps)
-    async with node.stream(run.ctx) as stream:
-        async for event in stream:
-            if isinstance(event, FunctionToolCallEvent):
-                call_effects = effects_of_tool(run, event.part.tool_name)
-                if call_effects and "workdir" in call_effects.touches:
-                    await window.open()
-                yield NewPart(tool_call_part(event.part, tag, call_effects))
-            elif isinstance(event, FunctionToolResultEvent):
-                result = event.part
-                tool_effects = effects_of_tool(run, result.tool_name)
-                yield tool_result(result, tool_effects)
-                for out in _report_parts(tool_effects, result):
-                    yield out
-                noted = await note_changes(deps, result, tool_effects)
-                for out in (*noted, *ref_parts(tool_effects, result.content)):
-                    yield out
+    try:
+        async with node.stream(run.ctx) as stream:
+            async for event in stream:
+                if isinstance(event, FunctionToolCallEvent):
+                    call_effects = effects_of_tool(run, event.part.tool_name)
+                    if call_effects and "workdir" in call_effects.touches:
+                        for out in await window.open():
+                            yield out
+                    yield NewPart(tool_call_part(event.part, tag, call_effects))
+                elif isinstance(event, FunctionToolResultEvent):
+                    result = event.part
+                    tool_effects = effects_of_tool(run, result.tool_name)
+                    yield tool_result(result, tool_effects)
+                    for out in _report_parts(tool_effects, result):
+                        yield out
+                    noted = await note_changes(deps, result, tool_effects)
+                    for out in (*noted, *ref_parts(tool_effects, result.content)):
+                        yield out
+    except Exception:
+        # A cancel passes by, so the turn keeps claiming the calls still in flight.
+        for out in await window.abort():
+            yield out
+        raise
     for out in await window.close():
         yield out
 

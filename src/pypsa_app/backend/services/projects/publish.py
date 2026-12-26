@@ -48,11 +48,13 @@ from pypsa_app.backend.services.runs.live import live_run
 from pypsa_app.backend.services.store import snapshots, uploads
 from pypsa_app.backend.services.store.tier import BlobTier, durable_tier
 from pypsa_app.backend.settings import settings
-from pypsa_app.backend.workdir import tree
+from pypsa_app.backend.workdir import history, tree
 from pypsa_app.backend.workdir.paths import (
     content_store,
+    is_half_rebuilt,
     local_store,
     project_dir,
+    rebuild_marker,
     snapshot_marker,
     store_dir,
     workdir_locks_dir,
@@ -73,6 +75,7 @@ from runner.plugin.pypsa_app_snapshot import (
     fetch_lazy,
     load_state,
     materialise,
+    prefetch,
     publish,
     tier_object,
 )
@@ -329,7 +332,7 @@ def publish_project(
             return PublishResult(None, written=False, uploaded=0)
         workdir = project_dir(project)
         held = retrieved_rows(project)
-        registered = project.path is not None
+        history_ref = history.history_ref(project)
         requests = list(
             db.scalars(
                 select(StorePublishRequest)
@@ -354,7 +357,7 @@ def publish_project(
                     message_id=_newest_message_id(requests),
                 ),
                 held,
-                registered=registered,
+                history_ref=history_ref,
             )
             # The store answers a settled run without reading the files sent, so
             # the later requests may still be uncovered.
@@ -366,7 +369,7 @@ def publish_project(
                         cause=cause, run_id=None, message_id=_newest_message_id(later)
                     ),
                     held,
-                    registered=registered,
+                    history_ref=history_ref,
                 )
     else:
         result = PublishResult(None, written=False, uploaded=0)
@@ -386,10 +389,10 @@ def _publish_and_mark(
     producer: Producer,
     held: Sequence[str],
     *,
-    registered: bool,
+    history_ref: str | None,
 ) -> PublishResult:
     """Publish `workdir` and move its marker, unless the answer was a merge."""
-    result = _publish(project_id, workdir, producer, held, registered=registered)
+    result = _publish(project_id, workdir, producer, held, history_ref=history_ref)
     # A replayed run can answer with a version older than the workdir holds.
     if (
         result.version is not None
@@ -418,9 +421,9 @@ def _publish(
     producer: Producer,
     held: Sequence[str],
     *,
-    registered: bool,
+    history_ref: str | None,
 ) -> PublishResult:
-    """Publish `workdir`.
+    """Publish `workdir`, a `history_ref` marking a registered folder.
 
     A registered folder keeps every absent retrieved row, a provisioned one those
     whose blob the tier lacks, as materialise left them absent: a retrieved row
@@ -433,7 +436,7 @@ def _publish(
     base = store.snapshot(_marker_version(workdir))
     keep_absent: Sequence[str] = held
     git_base = None
-    if not registered:
+    if history_ref is None:
         with new_session() as db:
             git_base = snapshots.template_git_base(db, project_id)
         keep_absent = [
@@ -452,20 +455,42 @@ def _publish(
         held=held,
         refused=_marker_held(workdir),
         git_base=git_base,
+        history_ref=history_ref,
+        reading=history_lock(project_id),
     )
 
 
-_LOCK_NAMESPACE = 0x70797073  # "pyps", the first key of the two-int advisory lock
+# The first key of the two-int advisory locks.
+_WORKDIR_NAMESPACE = 0x70797073  # "pyps"
+_HISTORY_NAMESPACE = 0x70796869  # "pyhi"
+
+
+def workdir_lock(project_id: uuid.UUID) -> AbstractContextManager[None]:
+    """Serialise the publishes, fills and rebuilds of one project across processes.
+
+    A publish holds it through its uploads and a rebuild through its downloads, so
+    what must not wait for the network takes `history_lock` alone.
+    """
+    return _project_lock(project_id, _WORKDIR_NAMESPACE, f"{project_id}.lock")
+
+
+def history_lock(project_id: uuid.UUID) -> AbstractContextManager[None]:
+    """Serialise the commits of one project with what reads or rewrites its workdir.
+
+    Taken inside `workdir_lock` by a caller that needs both.
+    """
+    return _project_lock(project_id, _HISTORY_NAMESPACE, f"{project_id}.history.lock")
 
 
 @contextlib.contextmanager
-def workdir_lock(project_id: uuid.UUID) -> Generator[None]:
-    """Serialise the walks and rewrites of one project's workdir across processes."""
+def _project_lock(
+    project_id: uuid.UUID, namespace: int, file_name: str
+) -> Generator[None]:
     engine = get_engine()
     if engine.dialect.name != "postgresql":
         lock_dir = workdir_locks_dir()
         lock_dir.mkdir(parents=True, exist_ok=True)
-        with (lock_dir / f"{project_id}.lock").open("a") as handle:
+        with (lock_dir / file_name).open("a") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
             try:
                 yield
@@ -473,7 +498,7 @@ def workdir_lock(project_id: uuid.UUID) -> Generator[None]:
                 fcntl.flock(handle, fcntl.LOCK_UN)
         return
     key = int.from_bytes(project_id.bytes[:4], "big", signed=True)
-    params = {"ns": _LOCK_NAMESPACE, "key": key}
+    params = {"ns": namespace, "key": key}
     with engine.connect() as conn:
         conn.execute(text("SELECT pg_advisory_lock(:ns, :key)"), params)
         try:
@@ -577,8 +602,11 @@ def sync_to_snapshot(
         workdir = project_dir(project)
         # Without a bucket the cluster delivers retrieved rows, so they may dangle.
         retrieved = () if settings.store_bucket_enabled else retrieved_rows(project)
-    if _marker_version(workdir) == version and not (
-        eager and _has_dangling(workdir, retrieved)
+        unfinished = is_half_rebuilt(project)
+    if (
+        _marker_version(workdir) == version
+        and not unfinished
+        and not (eager and _has_dangling(workdir, retrieved))
     ):
         return None, False
     with workdir_lock(project_id):
@@ -648,6 +676,58 @@ def plan_sync(  # noqa: PLR0913 keyword-only facts of one pure decision
     )
 
 
+@dataclass(frozen=True)
+class _Sync:
+    """A sync plan with the project facts it was made from."""
+
+    plan: SyncPlan
+    version: int
+    retrieved: Sequence[str]
+    # Unpublished files and those edited since the last walk stay.
+    keep_edits: bool
+
+
+def _sync_now(
+    project_id: uuid.UUID,
+    workdir: Path,
+    *,
+    own_run: uuid.UUID | None,
+    eager: bool,
+    started_only: bool,
+    filling: bool,
+) -> _Sync | None:
+    """Plan the sync as the project stands now, None for one without a snapshot."""
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        if project is None or project.snapshot_version is None:
+            return None
+        unfinished = is_half_rebuilt(project)
+        keep_edits = filling or unfinished
+        if started_only:
+            busy = _started_run(db, project_id, own_run) is not None
+        else:
+            live = live_run(db, project)
+            busy = live is not None and live.id != own_run
+        pending = db.scalar(
+            select(StorePublishRequest.id)
+            .where(StorePublishRequest.project_id == project_id)
+            .limit(1)
+        )
+        plan = plan_sync(
+            marker=None if unfinished else _marker_version(workdir),
+            version=project.snapshot_version,
+            eager=eager,
+            busy=busy,
+            pending=pending is not None and not keep_edits,
+            workdir_exists=workdir.is_dir(),
+            registered=project.path is not None,
+            bucket_enabled=settings.store_bucket_enabled,
+        )
+        return _Sync(
+            plan, project.snapshot_version, retrieved_rows(project), keep_edits
+        )
+
+
 def _materialise_locked(  # noqa: PLR0913 the options are keyword-only
     project_id: uuid.UUID,
     tier: BlobTier,
@@ -663,61 +743,79 @@ def _materialise_locked(  # noqa: PLR0913 the options are keyword-only
 
     The flag is whether a hold left the workdir below the snapshot. `filling` is the
     fill of a template source: no publish request holds it, and every path that is
-    unpublished or edited since the last walk stays for a later publish.
+    unpublished or edited since the last walk stays for a later publish. A rebuild
+    that stopped halfway is finished the same way, whatever version is recorded.
+
+    The history lock is taken here, and only once the blobs are in the tier, so no
+    commit waits for the download.
     """
-    with new_session() as db:
-        project = db.get(Project, project_id)
-        if project is None or project.snapshot_version is None:
-            return None, False
-        version = project.snapshot_version
-        registered = project.path is not None
-        retrieved = retrieved_rows(project)
-        marker = _marker_version(workdir)
-        if started_only:
-            busy = _started_run(db, project_id, own_run) is not None
-        else:
-            live = live_run(db, project)
-            busy = live is not None and live.id != own_run
-        pending = db.scalar(
-            select(StorePublishRequest.id)
-            .where(StorePublishRequest.project_id == project_id)
-            .limit(1)
+
+    def now() -> _Sync | None:
+        return _sync_now(
+            project_id,
+            workdir,
+            own_run=own_run,
+            eager=eager,
+            started_only=started_only,
+            filling=filling,
         )
-    plan = plan_sync(
-        marker=marker,
-        version=version,
-        eager=eager,
-        busy=busy,
-        pending=pending is not None and not filling,
-        workdir_exists=workdir.is_dir(),
-        registered=registered,
-        bucket_enabled=settings.store_bucket_enabled,
-    )
-    if plan.action == "skip":
-        return None, plan.held
+
     store = HubStore(new_session, tier, project_id)
-    if plan.action == "fill_tier":
+    sync = now()
+    fetched = 0
+    if sync is not None and sync.plan.action == "materialise":
+        found = _rows_to_place(store, sync, eager=eager)
+        if found is None:
+            return None, False
+        fetched = prefetch(
+            found[0],
+            workdir,
+            Path(tier_root(str(store_dir()))),
+            store,
+            progress=progress,
+            **found[1],
+        )
+        with history_lock(project_id):
+            # A commit made during the download holds the rebuild by its request.
+            sync = now()
+            if sync is not None and sync.plan.action == "materialise":
+                done = _rebuild(store, workdir, sync, eager=eager)
+                if done is None:
+                    return None, False
+                return replace(done, fetched=done.fetched + fetched), False
+    if sync is None:
+        return None, False
+    if sync.plan.action == "fill_tier":
         # The tree must not be relinked, so only the tier is filled: a current tree
         # may hold an unpublished edit, and its links resolve once their blobs land.
         # Without a bucket a retrieved row may stay dangling, any other miss raises.
-        fetched = fetch_lazy(
+        retrieved = sync.retrieved
+        fetched += fetch_lazy(
             workdir,
             Path(tier_root(str(store_dir()))),
             store,
             optional=(lambda path: _under(path, retrieved))
-            if plan.retrieved_optional
+            if sync.plan.retrieved_optional
             else None,
         )
-        return (Materialised(0, 0, fetched) if fetched else None), plan.held
-    snap = store.snapshot(version)
+        return (Materialised(0, 0, fetched) if fetched else None), sync.plan.held
+    return None, sync.plan.held
+
+
+def _rows_to_place(
+    store: HubStore, sync: _Sync, *, eager: bool
+) -> tuple[Snapshot, dict[str, Any]] | None:
+    """Return the snapshot to place and how, None when it is gone."""
+    snap = store.snapshot(sync.version)
     if snap is None:
-        return None, False
-    objects = Path(tier_root(str(store_dir())))
+        return None
+    plan, retrieved = sync.plan, sync.retrieved
     min_bytes = settings.store.lazy_min_bytes
     lazy: Callable[[FileRow], bool] | None
     copy_if: Callable[[FileRow], bool] | None
     optional: Callable[[FileRow], bool] | None
     if plan.copies_only:
+        objects = Path(tier_root(str(store_dir())))
         # A registered folder holds copies only and its git state is the user's.
         snap = Snapshot(
             replace(snap.header, bundle_hash=None, tracked_links={}),
@@ -737,23 +835,40 @@ def _materialise_locked(  # noqa: PLR0913 the options are keyword-only
         # A retrieved row the cluster never delivered stays absent, an executable one
         # included: it is copied, so its missing blob would otherwise fail the fetch.
         optional = _retrieved_rows(retrieved) if plan.retrieved_optional else None
+    return snap, {
+        "lazy": lazy,
+        "copy_if": copy_if,
+        "optional": optional,
+        "keep_local": plan.copies_only or sync.keep_edits,
+    }
+
+
+def _rebuild(
+    store: HubStore, workdir: Path, sync: _Sync, *, eager: bool
+) -> Materialised | None:
+    """Bring the tree to the snapshot under both locks, None when that is gone."""
+    found = _rows_to_place(store, sync, eager=eager)
+    if found is None:
+        return None
+    snap, rules = found
+    rebuilding = rebuild_marker(workdir)
+    rebuilding.parent.mkdir(parents=True, exist_ok=True)
+    rebuilding.touch()
+    prune: Literal["all", "known", "none"] = "known" if sync.keep_edits else "all"
     done = materialise(
         snap,
         workdir,
-        objects,
+        Path(tier_root(str(store_dir()))),
         store,
-        progress=progress,
-        lazy=lazy,
-        copy_if=copy_if,
-        optional=optional,
-        prune="none" if plan.copies_only else ("known" if filling else "all"),
-        keep_local=plan.copies_only or filling,
+        prune="none" if sync.plan.copies_only else prune,
+        **rules,
     )
     # The rest of the snapshot is in place, so the marker moves on, naming the refused
     # paths for the publish to hold instead of reading them as deleted.
     if done.refused:
-        _write_marker(workdir, version, done.refused)
-    return done, False
+        _write_marker(workdir, sync.version, done.refused)
+    rebuilding.unlink(missing_ok=True)
+    return done
 
 
 def publish_waits_for_run(db: Session, project: Project) -> bool:

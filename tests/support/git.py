@@ -80,3 +80,25 @@ def seed_workflow(project_id: uuid.UUID, origin: str | Path) -> str:
         project.workflow_sha = sha
         db.commit()
     return sha
+
+
+def block_app_ref(folder: Path) -> None:
+    """Make the next commit in a registered folder fail: its ref is locked."""
+    lock = folder / ".git" / "refs" / "pypsa-app" / "history.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.touch()
+
+
+def commits_on_top(wd: Path, fmt: str = "%an|%s") -> list[str]:
+    """The commits a ``clone_seeded`` workdir has on its origin's, oldest first."""
+    out = git("log", "--reverse", f"--format={fmt}", "origin/main..HEAD", cwd=wd)
+    return out.splitlines()
+
+
+def checkout_state(folder: Path) -> tuple[str, str, bytes]:
+    """HEAD, its branch and the index, which the app leaves alone in a user's folder."""
+    return (
+        git("rev-parse", "HEAD", cwd=folder),
+        git("symbolic-ref", "HEAD", cwd=folder),
+        (folder / ".git" / "index").read_bytes(),
+    )

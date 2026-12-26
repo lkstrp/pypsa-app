@@ -7,18 +7,19 @@ tree the module isn't allowed to mutate.
 
 from __future__ import annotations
 
+import os
 import shutil
 import uuid
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.process.command import run_git
+from pypsa_app.backend.services.projects.publish import fetch_into_tier
 from pypsa_app.backend.workdir.git import (
     ChangedFile,
-    anchor_ref,
     checkout_commit,
     commit_tree_of,
     current_branch,
@@ -28,19 +29,28 @@ from pypsa_app.backend.workdir.git import (
     show_file,
     snapshot_tree,
 )
-from pypsa_app.backend.workdir.paths import app_dir, has_workflow, project_dir
+from pypsa_app.backend.workdir.paths import (
+    app_dir,
+    has_workflow,
+    project_dir,
+    store_dir,
+)
+from pypsa_app.backend.workdir.tree import register_tier_fetcher
+from runner.sitetier import tier_root
 from tests.support.git import clone_seeded, git
 from tests.support.nested_repo import commit_gitlink, plant_filter
 from tests.support.settings import settings_override
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from tests.support.xattr import plant_guest_stat
 
 
 @pytest.fixture
 def project(tmp_path: Path) -> tuple[Project, Path]:
     """A project whose workdir is a clone of a small origin repo."""
-    settings_override(mode="server", app={"projects_root": str(tmp_path / "projects")})
+    settings_override(
+        mode="server",
+        app={"projects_root": str(tmp_path / "projects")},
+        store={"local_dir": str(tmp_path / "store")},
+    )
     proj = Project(id=uuid.uuid4(), name="p", workflow_sha="a" * 40)
     wd = clone_seeded(
         proj,
@@ -315,6 +325,19 @@ def test_app_dir_and_top_level_symlink_stay_out(
     assert diff_summary(proj, head_tree, snap) == []
 
 
+def test_snapshot_keeps_a_tracked_top_level_link_that_leads_outside(
+    project: tuple[Project, Path], tmp_path: Path
+) -> None:
+    proj, wd = project
+    (wd / "shared").symlink_to(tmp_path / "elsewhere")
+    git("add", "shared", cwd=wd)
+    git("commit", "-m", "link", cwd=wd)
+
+    snap = snapshot_tree(proj)
+
+    assert snap == commit_tree_of(proj, "HEAD")
+
+
 def test_show_file_at_pinned_sha_and_missing_path(
     project: tuple[Project, Path],
 ) -> None:
@@ -323,20 +346,6 @@ def test_show_file_at_pinned_sha_and_missing_path(
     content = show_file(proj, "HEAD", "config.yaml")
     assert content == "scenario: base\nyears:\n  - 2030\n"
     assert show_file(proj, "HEAD", "does/not/exist.txt") is None
-
-
-def test_anchor_ref_keeps_snapshot_tree_alive_across_gc(
-    project: tuple[Project, Path],
-) -> None:
-    proj, wd = project
-    (wd / "config.yaml").write_text("scenario: gc-test\n")
-    snap = snapshot_tree(proj)
-    assert git("cat-file", "-t", snap, cwd=wd) == "tree"
-
-    anchor_ref(proj, "snap-1", snap)
-    git("gc", "--prune=now", cwd=wd)
-
-    assert git("cat-file", "-t", snap, cwd=wd) == "tree"
 
 
 def test_git_failure_surfaces_as_git_error(
@@ -498,3 +507,207 @@ def test_host_git_hardening_keeps_caller_config_entries(
     assert header.stdout.strip() == "Authorization: Basic abc"
     assert fsmonitor.stdout.strip() == "false"
     assert hooks_path.stdout.strip() == "/dev/null"
+
+
+@pytest.mark.parametrize("scope", ["repo", "host"])
+def test_snapshot_applies_no_filter_to_the_bytes(
+    project: tuple[Project, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scope: str,
+) -> None:
+    proj, wd = project
+    host = tmp_path / "host.gitconfig"
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(host))
+    where = ["--file", str(host)] if scope == "host" else []
+    git("config", *where, "filter.x.clean", "tr a-z A-Z", cwd=wd)
+    (wd / ".git" / "info" / "attributes").write_text("* filter=x\n")
+    (wd / "config.yaml").write_text("scenario: raw\n")
+
+    snap = snapshot_tree(proj)
+
+    assert show_file(proj, snap, "config.yaml") == "scenario: raw\n"
+
+
+def _mode(proj: Project, tree: str, path: str) -> str:
+    listed = git("ls-tree", tree, "--", path, cwd=project_dir(proj))
+    return listed.split()[0] if listed else ""
+
+
+def test_snapshot_reads_no_ignore_file_of_the_host(
+    project: tuple[Project, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proj, wd = project
+    (tmp_path / "xdg" / "git").mkdir(parents=True)
+    (tmp_path / "xdg" / "git" / "ignore").write_text("*.txt\n")
+    (tmp_path / "xdg" / "git" / "attributes").write_text("* ident\n")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    (wd / "new.txt").write_text("$Id: raw $\n")
+
+    snap = snapshot_tree(proj)
+
+    assert show_file(proj, snap, "new.txt") == "$Id: raw $\n"
+
+
+def test_snapshot_leaves_out_uploaded_networks(
+    project: tuple[Project, Path],
+) -> None:
+    proj, wd = project
+    (wd / "networks").mkdir()
+    (wd / "networks" / "base.nc").write_text("uploaded")
+    (wd / "sub" / "networks").mkdir(parents=True)
+    (wd / "sub" / "networks" / "code.py").write_text("code\n")
+
+    snap = snapshot_tree(proj)
+
+    assert show_file(proj, snap, "networks/base.nc") is None
+    assert show_file(proj, snap, "sub/networks/code.py") == "code\n"
+
+
+def test_snapshot_keeps_a_name_with_a_newline(project: tuple[Project, Path]) -> None:
+    proj, wd = project
+    (wd / "a\nb.txt").write_text("odd\n")
+
+    snap = snapshot_tree(proj)
+
+    assert show_file(proj, snap, "a\nb.txt") == "odd\n"
+
+
+def test_snapshot_records_the_executable_bit_and_links(
+    project: tuple[Project, Path],
+) -> None:
+    proj, wd = project
+    (wd / "run.sh").write_text("#!/bin/sh\n")
+    (wd / "run.sh").chmod(0o755)
+    (wd / "conf").mkdir()
+    (wd / "conf" / "link").symlink_to("../config.yaml")
+
+    snap = snapshot_tree(proj)
+
+    assert _mode(proj, snap, "run.sh") == "100755"
+    assert _mode(proj, snap, "config.yaml") == "100644"
+    assert _mode(proj, snap, "conf/link") == "120000"
+    assert show_file(proj, snap, "conf/link") == "../config.yaml"
+
+
+def test_snapshot_takes_mode_and_links_from_the_guest_stat(
+    project: tuple[Project, Path],
+) -> None:
+    proj, wd = project
+    (wd / "run.sh").write_text("#!/bin/sh\n")
+    (wd / "link").write_text("config.yaml")
+    plant_guest_stat(wd / "run.sh", uid=0, gid=0, mode=0o100755)
+    plant_guest_stat(wd / "link", uid=0, gid=0, mode=0o120777)
+
+    snap = snapshot_tree(proj)
+
+    assert _mode(proj, snap, "run.sh") == "100755"
+    assert _mode(proj, snap, "link") == "120000"
+    assert show_file(proj, snap, "link") == "config.yaml"
+
+
+@pytest.mark.parametrize("swapped", ["conf/x", "conf"], ids=["file", "folder"])
+def test_snapshot_never_reads_through_a_link_swapped_in(
+    project: tuple[Project, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    swapped: str,
+) -> None:
+    proj, wd = project
+    (wd / "conf").mkdir()
+    (wd / "conf" / "x").write_text("mine\n")
+    secret = tmp_path / "secret"
+    secret.mkdir()
+    (secret / "x").write_text("host secret\n")
+    real_open = os.open
+    pending = [swapped.rpartition("/")[2]]
+
+    # The swap lands after git listed the path, as the builder opens it.
+    def swap_then_open(path, flags, mode=0o777, *, dir_fd=None) -> int:
+        if dir_fd is not None and path in pending:
+            pending.clear()
+            (wd / swapped).rename(tmp_path / "moved")
+            (wd / swapped).symlink_to(secret / "x" if swapped != "conf" else secret)
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", swap_then_open)
+
+    snap = snapshot_tree(proj)
+
+    stored = show_file(proj, snap, "conf/x")
+    assert stored == (None if swapped == "conf" else str(secret / "x"))
+
+
+def test_snapshot_refuses_a_file_above_the_upload_limit(
+    project: tuple[Project, Path],
+) -> None:
+    proj, wd = project
+    settings_override(networks={"max_upload_size_mb": 1})
+    with (wd / "big.bin").open("wb") as file:
+        file.truncate((1 << 20) + 1)
+
+    with pytest.raises(UnprocessableError, match=r"'big\.bin' is larger than the 1 MB"):
+        snapshot_tree(proj)
+
+
+def test_snapshot_reads_a_store_file_once_for_all_its_links(
+    project: tuple[Project, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proj, wd = project
+    stored = store_dir() / "objects" / "ab" / "abcd"
+    stored.parent.mkdir(parents=True)
+    stored.write_text("from the store\n")
+    for n in range(3):
+        (wd / f"link{n}").symlink_to(stored)
+    opened = []
+    real_open = Path.open
+
+    def counted(self: Path, *args, **kwargs):
+        opened.append(self)
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", counted)
+
+    snap = snapshot_tree(proj)
+
+    assert show_file(proj, snap, "link2") == "from the store\n"
+    assert opened.count(stored.resolve()) == 1
+
+
+@pytest.mark.parametrize("name", ["config.yaml", "data/big.csv"], ids=["top", "nested"])
+def test_snapshot_takes_the_content_of_a_link_into_the_store(
+    project: tuple[Project, Path], name: str
+) -> None:
+    proj, wd = project
+    stored = store_dir() / "objects" / "ab" / "abcd"
+    stored.parent.mkdir(parents=True)
+    stored.write_text("from the store\n")
+    (wd / name).parent.mkdir(exist_ok=True)
+    (wd / name).unlink(missing_ok=True)
+    (wd / name).symlink_to(stored)
+
+    snap = snapshot_tree(proj)
+
+    assert _mode(proj, snap, name) == "100644"
+    assert show_file(proj, snap, name) == "from the store\n"
+
+
+def test_snapshot_fetches_a_dangling_store_link_first(
+    project: tuple[Project, Path],
+) -> None:
+    proj, wd = project
+    stored = Path(tier_root(str(store_dir()))) / "objects" / "ab" / "abcd"
+    (wd / "big.csv").symlink_to(stored)
+
+    def fetch(_digest: str, _size: int | None) -> Path:
+        stored.parent.mkdir(parents=True)
+        stored.write_text("fetched\n")
+        return stored
+
+    register_tier_fetcher(fetch)
+    try:
+        snap = snapshot_tree(proj)
+    finally:
+        register_tier_fetcher(fetch_into_tier)
+
+    assert show_file(proj, snap, "big.csv") == "fetched\n"

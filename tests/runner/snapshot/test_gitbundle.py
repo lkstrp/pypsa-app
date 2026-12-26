@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shlex
 import shutil
 import subprocess
@@ -12,9 +13,10 @@ import pytest
 from runner.plugin.pypsa_app_snapshot import _gitbundle as gitbundle
 from tests.support.git import git
 from tests.support.gitstate import (
-    anchor_tree,
+    PIN_BYTES,
     assert_fsck_clean,
     commit_file,
+    commit_on_app_ref,
     git_state,
     pinned_clone,
 )
@@ -319,19 +321,19 @@ def test_bundling_a_shallow_checkout_runs_no_hook(
     assert not marker.exists()
 
 
-def _anchor_only(repo: Path) -> None:
-    anchor_tree(repo, "turn-1", "edited\n")
+def _app_ref_only(repo: Path) -> None:
+    commit_on_app_ref(repo, "history", "edited\n")
 
 
 def _new_branch_at_the_pin(repo: Path) -> None:
     git("switch", "-q", "-c", "work", cwd=repo)
 
 
-def _commits_branch_and_anchor(repo: Path) -> None:
+def _commits_branch_and_app_ref(repo: Path) -> None:
     git("switch", "-q", "-c", "work", cwd=repo)
     commit_file(repo, "a.txt", "a\n")
     commit_file(repo, "b.txt", "b\n")
-    anchor_tree(repo, "turn-1", "edited\n")
+    commit_on_app_ref(repo, "history", "edited\n")
 
 
 def _detached_commit(repo: Path) -> None:
@@ -342,9 +344,9 @@ def _detached_commit(repo: Path) -> None:
 @pytest.mark.parametrize(
     "add",
     [
-        _anchor_only,
+        _app_ref_only,
         _new_branch_at_the_pin,
-        _commits_branch_and_anchor,
+        _commits_branch_and_app_ref,
         _detached_commit,
     ],
 )
@@ -365,6 +367,40 @@ def test_a_thin_bundle_on_its_base_restores_the_same_repository(
     assert git_state(dest) == git_state(repo)
     assert_fsck_clean(dest)
     assert thin.stat().st_size < base.stat().st_size / 10
+
+
+def test_a_project_history_restores_with_its_log_without_the_pins_data(
+    tmp_path: Path,
+) -> None:
+    repo, pin = pinned_clone(tmp_path)
+    base, thin = tmp_path / "base.bundle", tmp_path / "thin.bundle"
+    gitbundle.create_bundle(repo, base)
+    git("switch", "-q", "-c", "pypsa-app/study", cwd=repo)
+    for name in ("a.txt", "b.txt", "c.txt"):
+        commit_file(repo, name, name)
+    gitbundle.create_thin_bundle(repo, thin, pin)
+    dest = tmp_path / "dest"
+    dest.mkdir()
+
+    gitbundle.restore(dest, base, None, None)
+    gitbundle.restore(dest, thin, None, None)
+
+    log = git("log", "--format=%H %s", cwd=repo)
+    assert git("log", "--format=%H %s", cwd=dest) == log
+    assert len(log.splitlines()) == 4
+    assert git("symbolic-ref", "HEAD", cwd=dest) == "refs/heads/pypsa-app/study"
+    assert thin.stat().st_size < PIN_BYTES / 10
+
+
+@pytest.mark.parametrize(
+    "damaged", ["0" * 39 + "1\n", "garbage\n"], ids=["missing-commit", "garbled"]
+)
+def test_a_damaged_app_ref_is_an_error(origin: Path, damaged: str) -> None:
+    git("update-ref", "refs/pypsa-app/history", "HEAD", cwd=origin)
+    (origin / ".git" / "refs" / "pypsa-app" / "history").write_text(damaged)
+
+    with pytest.raises(gitbundle.GitError):
+        gitbundle.head_state(origin, "refs/pypsa-app/history")
 
 
 def test_a_ref_only_the_base_has_is_gone_after_the_thin_restore(tmp_path: Path) -> None:
@@ -393,3 +429,20 @@ def test_a_failed_thin_bundle_leaves_no_file(tmp_path: Path) -> None:
         gitbundle.create_thin_bundle(repo, out / "thin.bundle", "0" * 39 + "1")
 
     assert not out.exists() or list(out.iterdir()) == []
+
+
+def test_a_missing_app_ref_reads_head_on_a_git_without_newer_options(
+    tmp_path: Path, origin: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = tmp_path / "bin" / "git"
+    old.parent.mkdir()
+    real = shlex.quote(str(shutil.which("git")))
+    old.write_text(
+        f'#!/bin/sh\ncase "$*" in *--exists*) exit 129;; esac\nexec {real} "$@"\n'
+    )
+    old.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{old.parent}{os.pathsep}{os.environ['PATH']}")
+
+    found = gitbundle.head_commit(origin, "refs/pypsa-app/history")
+
+    assert found == git("rev-parse", "HEAD", cwd=origin)

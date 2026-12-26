@@ -8,8 +8,7 @@ and refs.
 
 Files may live only on the cluster. `read_file` fetches one itself; for a directory call `fetch_files`. Fetch before a script reads the path. A registered run whose solved files are in the instance and not in the project is brought in with `attach_run` before anything reads it, never copied by a script.
 
-Check `git status` and `git diff` first, the tree may carry edits from
-earlier turns. Validate a workflow with `dry_run`, then dispatch it with `run_config`, never the shell, where it is rejected and would time out anyway. While any run on the project is queued
+The app commits the files you change or add, except ignored ones, at the end of your turn and before a run, so never commit yourself; `.git` is read-only. Check `git status` first, and use `git log` and `git diff` to see earlier work. In a project that is the user's own checkout, the app's commits are on `refs/pypsa-app/history`, not on HEAD. Validate a workflow with `dry_run`, then dispatch it with `run_config`, never the shell, where it is rejected and would time out anyway. While any run on the project is queued
 or running, edits and uploads are refused with
 a conflict naming the blocking run_id, and the refusal says whether you can cancel it.
 

@@ -3350,14 +3350,17 @@ export interface components {
          * ChangeCardPart
          * @description What a turn changed: workflow files, surfaces, runs, documents, study steps.
          *
-         *     Live while the turn runs, final once it settles. The tree SHAs are null for
-         *     a turn without workdir changes. ``restorable`` is true only when
-         *     ``from_tree`` is the snapshot taken as the turn started: any older base
-         *     also holds edits that are not the turn's, so Undo leaves the files.
+         *     Live while the turn runs, final once it settles. ``commit`` is the turn's
+         *     last commit and ``parent`` the one before its first, both null for a turn
+         *     without commits. ``restorable`` is false when the turn's
+         *     own paths are not all known, so Undo leaves the files.
          *     ``undoable`` is true on a settled turn's own card, never on a live one or
-         *     on the copy a fork carries, whose row has no record to undo.
+         *     on the copy a fork carries, whose row has no record to undo. ``uncommitted``
+         *     says which file kept the turn's last edits out of the project's history.
          */
         ChangeCardPart: {
+            /** Commit */
+            commit?: string | null;
             /**
              * Documents
              * @default []
@@ -3365,13 +3368,13 @@ export interface components {
             documents: components["schemas"]["CardDocument"][];
             /** Files */
             files: components["schemas"]["ChangedFileEntry"][];
-            /** From Tree */
-            from_tree?: string | null;
             /**
              * Live
              * @default false
              */
             live: boolean;
+            /** Parent */
+            parent?: string | null;
             /**
              * Restorable
              * @default false
@@ -3392,13 +3395,13 @@ export interface components {
              * @default []
              */
             tabs: components["schemas"]["CardTab"][];
-            /** To Tree */
-            to_tree?: string | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             type: "change-card";
+            /** Uncommitted */
+            uncommitted?: string | null;
             /**
              * Undoable
              * @default false

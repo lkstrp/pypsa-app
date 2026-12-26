@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import ComputeBackendRow, Run
 from pypsa_app.backend.services.runs.compute.resolve import resolve_backend
+from pypsa_app.backend.workdir.history import history_ref
 from pypsa_app.backend.workdir.paths import project_dir
 from pypsa_app.backend.workflows.profile import retrieved_rows
 
@@ -34,6 +35,8 @@ class RunSpec:
 
     run_id: uuid.UUID
     project_id: uuid.UUID
+    # Credited with a pending change nothing else explains.
+    user_id: uuid.UUID | None
     backend_id: uuid.UUID
     backend_name: str
     # The checkout the run executes in, and whether it is the user's own
@@ -51,6 +54,8 @@ class RunSpec:
     store_mode: bool = False
     # The project's retrieved roots, handed to an ssh-courier run.
     retrieved: list[str] = dataclasses.field(default_factory=list)
+    # The ref holding the project's history in a registered folder, else HEAD does.
+    history_ref: str | None = None
 
 
 def _spec_from(run: Run) -> RunSpec:
@@ -69,6 +74,7 @@ def _spec_from(run: Run) -> RunSpec:
     return RunSpec(
         run_id=run.id,
         project_id=project.id,
+        user_id=run.user_id,
         backend_id=run.backend_id,
         backend_name=backend.name,
         workdir=project_dir(project),
@@ -78,6 +84,7 @@ def _spec_from(run: Run) -> RunSpec:
         snakemake_args=run.snakemake_args,
         keep=run.keep or [],
         retrieved=list(retrieved_rows(project)),
+        history_ref=history_ref(project),
     )
 
 

@@ -52,6 +52,14 @@ def test_exact_output_round_trips_every_byte(tmp_path: Path) -> None:
     assert os.fsencode(result.stdout) == b"a\rb\xff"
 
 
+def test_output_goes_to_the_given_file(tmp_path: Path) -> None:
+    with (tmp_path / "out").open("wb") as file:
+        result = run_command(["printf", "out"], cwd=tmp_path, timeout=5, stdout=file)
+
+    assert (tmp_path / "out").read_bytes() == b"out"
+    assert result.stdout == ""
+
+
 def test_check_true_on_nonzero_raises_unprocessable_with_stripped_stderr(
     tmp_path: Path,
 ) -> None:

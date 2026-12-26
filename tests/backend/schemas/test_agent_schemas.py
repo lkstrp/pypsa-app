@@ -84,15 +84,15 @@ def test_change_card_part_roundtrip() -> None:
                         "deletions": None,
                     },
                 ],
-                "from_tree": "a" * 40,
-                "to_tree": "b" * 40,
+                "commit": "a" * 40,
+                "parent": "b" * 40,
             }
         ],
     }
     parsed = AgentMessageParts.model_validate(raw)
     card = parsed.parts[0]
     assert card.type == "change-card"
-    assert card.from_tree == "a" * 40
+    assert card.commit == "a" * 40
     assert card.files[0].path == "config.yaml"
     assert card.files[1].additions is None
 

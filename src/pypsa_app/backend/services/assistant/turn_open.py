@@ -298,7 +298,6 @@ def copy_thread_message(
         parts=_without_undo(remap(old.parts)),
         context=remap(old.context),
         status=old.status,
-        tree_sha=old.tree_sha,
         input_tokens=old.input_tokens,
         output_tokens=old.output_tokens,
         cache_read_tokens=old.cache_read_tokens,

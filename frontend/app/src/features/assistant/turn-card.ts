@@ -194,7 +194,8 @@ export function undoSentence(card: ChangeCardPart, activeRunIds: string[]): stri
   const keeps = present([
     counted(card.runs.length - active, "the finished run", "finished runs"),
     card.study_steps.length > 0 ? "the study steps" : null,
-    !card.restorable && card.files.length > 0 ? "the file edits" : null,
+    !card.restorable && (card.files.length > 0 || card.uncommitted) ? "the file edits" : null,
+    card.restorable && card.uncommitted ? "the uncommitted edits" : null,
   ])
 
   return [sentence(does), sentence(keeps.length > 0 ? [`keeps ${listed(keeps)}`] : [])]

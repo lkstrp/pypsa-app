@@ -362,6 +362,7 @@ async def test_launch_stamps_running_when_the_backend_creates_queued(
     spec = run_job.RunSpec(
         run_id=run.id,
         project_id=project.id,
+        user_id=None,
         backend_id=backend_row.id,
         backend_name="b",
         workdir=Path("/tmp/does-not-matter"),

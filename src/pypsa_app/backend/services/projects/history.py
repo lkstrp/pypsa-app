@@ -1,0 +1,376 @@
+"""Commit a project's pending changes, each by whoever made it."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+
+import sqlalchemy as sa
+from sqlalchemy import delete, select, update
+
+from pypsa_app.backend.database import new_session
+from pypsa_app.backend.errors import UnavailableError
+from pypsa_app.backend.models import (
+    OPEN_STATUSES,
+    AgentMessage,
+    AgentSession,
+    MessageStatus,
+    Project,
+    Run,
+    RunStatus,
+    User,
+    WorkdirWrite,
+    utcnow,
+)
+from pypsa_app.backend.process.command import GIT_APP_EMAIL, GIT_APP_NAME
+from pypsa_app.backend.services.projects.publish import history_lock, request_publish
+from pypsa_app.backend.services.projects.template import is_unfilled
+from pypsa_app.backend.services.runs.live import run_label
+from pypsa_app.backend.settings import settings
+from pypsa_app.backend.workdir import git, history
+from pypsa_app.backend.workdir.paths import has_workflow, is_half_rebuilt
+from pypsa_app.backend.workdir.tree import changed_after
+
+if TYPE_CHECKING:
+    import uuid
+
+    from sqlalchemy.orm import Session
+
+_APP = history.Identity(GIT_APP_NAME, GIT_APP_EMAIL)
+
+
+@dataclass
+class _Commit:
+    author: history.Identity
+    subject: str
+    paths: set[str]
+    trailers: list[tuple[str, str]] = field(default_factory=list)
+
+
+def user_identity(user: User) -> history.Identity:
+    """Return the identity a user's commits carry."""
+    email = user.email
+    if not email:
+        base_url = settings.app.base_url
+        host = urlsplit(base_url).hostname if base_url else None
+        email = f"{user.username}@{host or 'localhost'}"
+    return history.Identity(user.username, email)
+
+
+def commit_pending(
+    project_id: uuid.UUID,
+    *,
+    user_id: uuid.UUID | None,
+    turn_id: uuid.UUID | None = None,
+) -> str | None:
+    """Commit what is pending in the project's workdir and return the tip.
+
+    None without a checkout. `user_id` is credited with what nothing else
+    explains.
+    Raises `UnavailableError` for a workdir that is only half rebuilt. Takes the
+    history lock, so no transaction may be open around the call.
+    """
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        if project is None or is_unfilled(project) or not has_workflow(project):
+            return None
+        refuse_half_rebuilt(project)
+        written = db.scalar(
+            select(WorkdirWrite.id)
+            .where(WorkdirWrite.project_id == project_id)
+            .limit(1)
+        )
+    # Ahead of the files, so what completes from here on is left for the next pass.
+    mark = utcnow()
+    # Pending first: a tip read before it could be behind another caller's commit.
+    if written is None and not history.pending_paths(project):
+        with new_session() as db:
+            _move_mark(db, project_id, mark)
+            db.commit()
+        return history.tip(project)
+    with history_lock(project_id):
+        return commit_pending_locked(project_id, user_id=user_id, turn_id=turn_id)
+
+
+def commit_pending_locked(
+    project_id: uuid.UUID,
+    *,
+    user_id: uuid.UUID | None,
+    turn_id: uuid.UUID | None = None,
+    filling: bool = False,
+) -> str | None:
+    """`commit_pending` for a caller that holds the history lock.
+
+    A fill passes `filling`: what it brought is no turn's work.
+    """
+    with new_session() as db:
+        project = db.get(Project, project_id)
+        if project is None or not has_workflow(project):
+            return None
+        refuse_half_rebuilt(project)
+        # Taken ahead of the files, so what completes from here on is left for
+        # the next pass.
+        mark = utcnow()
+        # Ahead of the files, so every row read here has its file on disk and
+        # dropping it below never loses an uncommitted write.
+        writes = list(
+            db.scalars(
+                select(WorkdirWrite)
+                .where(WorkdirWrite.project_id == project_id)
+                .order_by(WorkdirWrite.created_at, WorkdirWrite.id)
+            )
+        )
+    head = history.tip(project)
+    if head is None:
+        return None
+    # One reading of the files for the whole pass, as a large project takes a while.
+    tree = git.snapshot_tree(project, head)
+    pending = git.changed_paths(project, head, tree)
+    if pending:
+        # A pending request keeps a materialise from resetting HEAD below a
+        # commit that no snapshot holds yet.
+        with new_session() as db:
+            request_publish(
+                db,
+                project_id,
+                cause="turn" if turn_id else "write",
+                message_id=turn_id,
+            )
+            db.commit()
+        commits = _plan(
+            project,
+            pending,
+            writes,
+            since=project.committed_at or project.created_at,
+            user_id=user_id,
+            turn_id=turn_id,
+            filling=filling,
+        )
+        for commit in commits:
+            history.commit_paths(
+                project,
+                commit.paths,
+                author=commit.author,
+                subject=commit.subject,
+                trailers=commit.trailers,
+                tree=tree,
+            )
+    # One transaction after the commits, so a pass that dies before it leaves the
+    # mark and the rows for the next, which finds only what is still pending.
+    with new_session() as db:
+        _move_mark(db, project_id, mark)
+        db.execute(
+            delete(WorkdirWrite).where(WorkdirWrite.id.in_([w.id for w in writes]))
+        )
+        db.commit()
+    return history.tip(project)
+
+
+def refuse_half_rebuilt(project: Project) -> None:
+    """Raise `UnavailableError` while files still missing would read as deleted."""
+    if is_half_rebuilt(project):
+        msg = "The project's files are not restored yet"
+        raise UnavailableError(msg)
+
+
+def _move_mark(db: Session, project_id: uuid.UUID, mark: datetime) -> None:
+    """Record that a pass left nothing pending at `mark`, never moving it back."""
+    db.execute(
+        update(Project)
+        .where(
+            Project.id == project_id,
+            sa.or_(Project.committed_at.is_(None), Project.committed_at < mark),
+        )
+        # Not a change anyone made to the project.
+        .values(committed_at=mark, updated_at=Project.updated_at)
+    )
+
+
+def _plan(
+    project: Project,
+    pending: set[str],
+    writes: list[WorkdirWrite],
+    *,
+    since: datetime,
+    user_id: uuid.UUID | None,
+    turn_id: uuid.UUID | None,
+    filling: bool,
+) -> list[_Commit]:
+    """Return the commits that hold `pending`, turns first, then writes, then the rest.
+
+    Each path goes to the first that applies of a streaming turn that recorded it,
+    a turn that recorded it and ended without its end commit, its last write through
+    the app, by a turn or a user, the turn writing now, a run that ended since the
+    last pass and after the path last changed, the running run that started before
+    that change, `user_id`. A write newer than a turn's record of the path goes
+    ahead of that turn.
+    """
+    with new_session() as db:
+        replies = (
+            select(AgentMessage)
+            .join(AgentSession, AgentMessage.session_id == AgentSession.id)
+            .where(
+                AgentSession.project_id == project.id,
+                AgentMessage.role == "assistant",
+                sa.false() if filling else sa.true(),
+            )
+        )
+        streaming = list(
+            db.scalars(
+                replies.where(AgentMessage.status == MessageStatus.STREAMING).order_by(
+                    AgentMessage.created_at.desc()
+                )
+            )
+        )
+        ended = db.scalars(
+            replies.where(
+                AgentMessage.status.not_in(OPEN_STATUSES),
+                AgentMessage.completed_at > since,
+            ).order_by(AgentMessage.completed_at.desc())
+        )
+        # A turn whose process died, or whose last commit failed.
+        uncommitted = [reply for reply in ended if not _record(reply).get("committed")]
+        current = db.get(AgentMessage, turn_id) if turn_id else None
+        writer = next((r for r in streaming if _record(r).get("writing")), None)
+        # The turn's record may miss paths, so what nobody else wrote is its own.
+        untracked = current if current and _record(current).get("untracked") else None
+        latest = {write.path: write for write in writes}
+        ended_run = db.scalars(
+            select(Run)
+            .where(Run.project_id == project.id, Run.completed_at > since)
+            .order_by(Run.completed_at.desc())
+            .limit(1)
+        ).first()
+        running = db.scalars(
+            select(Run)
+            .where(
+                Run.project_id == project.id,
+                Run.status == RunStatus.RUNNING,
+                Run.started_at.is_not(None),
+            )
+            .order_by(Run.started_at)
+            .limit(1)
+        ).first()
+
+        turns: dict[uuid.UUID, tuple[AgentMessage, set[str]]] = {}
+        written: dict[tuple[uuid.UUID | None, str], set[str]] = {}
+        by_run: dict[uuid.UUID, tuple[Run, set[str]]] = {}
+        rest: set[str] = set()
+        for path in sorted(pending):
+            write = latest.get(path)
+            reply = next(
+                (r for r in [*streaming, *uncommitted] if _claims(r, path, write)), None
+            )
+            if reply is None and write is not None:
+                if write.message_id is not None and not filling:
+                    reply = db.get(AgentMessage, write.message_id)
+                if reply is None:
+                    written.setdefault((write.user_id, write.cause), set()).add(path)
+                    continue
+            reply = reply or writer or untracked
+            if reply is not None:
+                turns.setdefault(reply.id, (reply, set()))[1].add(path)
+            elif run := _run_that_wrote(project, path, ended_run, running):
+                by_run.setdefault(run.id, (run, set()))[1].add(path)
+            else:
+                rest.add(path)
+
+        commits = [
+            _turn_commit(reply, paths)
+            for reply, paths in sorted(turns.values(), key=lambda t: t[0].created_at)
+        ]
+        for (author_id, cause), paths in written.items():
+            verb = "Upload" if cause == "upload" else "Edit"
+            what = next(iter(paths)) if len(paths) == 1 else f"{len(paths)} files"
+            commits.append(_Commit(_author(db, author_id), f"{verb} {what}", paths))
+        for run, paths in by_run.values():
+            subject = f"Files written by run {run_label(run)}"
+            commits.append(_Commit(_author(db, run.user_id), subject, paths))
+        if rest:
+            subject = "Changes made outside the app"
+            commits.append(_Commit(_author(db, user_id), subject, rest))
+        return commits
+
+
+def _run_that_wrote(
+    project: Project, path: str, ended: Run | None, running: Run | None
+) -> Run | None:
+    """Return the run that was going when `path` last changed."""
+    if (
+        ended is not None
+        and ended.completed_at is not None
+        and not changed_after(project, path, ended.completed_at)
+    ):
+        return ended
+    if (
+        running is not None
+        and running.started_at is not None
+        and changed_after(project, path, running.started_at)
+    ):
+        return running
+    return None
+
+
+def _record(reply: AgentMessage) -> dict[str, Any]:
+    return reply.turn_changes or {}
+
+
+def _claims(reply: AgentMessage, path: str, write: WorkdirWrite | None) -> bool:
+    """Whether the turn recorded `path` and nobody else wrote it after that."""
+    noted = _record(reply).get("paths", {}).get(path)
+    if noted is None:
+        return False
+    return (
+        write is None
+        or write.message_id == reply.id
+        or write.created_at <= datetime.fromisoformat(noted)
+    )
+
+
+def _author(db: Session, user_id: uuid.UUID | None) -> history.Identity:
+    user = db.get(User, user_id) if user_id else None
+    return user_identity(user) if user else _APP
+
+
+def _turn_commit(reply: AgentMessage, paths: set[str]) -> _Commit:
+    requester = user_identity(reply.session.owner)
+    return _Commit(
+        history.ASSISTANT,
+        _summary(reply.parts),
+        paths,
+        [
+            ("Session", str(reply.session_id)),
+            ("Turn", str(reply.id)),
+            ("Requested-by", f"{requester.name} <{requester.email}>"),
+        ],
+    )
+
+
+def _summary(parts: dict[str, Any] | None) -> str:
+    """Return the first line of the reply's last text, without markdown marks."""
+    texts = [
+        part["text"]
+        for part in (parts or {}).get("parts", [])
+        if part["type"] == "text" and part["text"].strip()
+    ]
+    lines = texts[-1].splitlines() if texts else []
+    plain = (_plain(line) for line in lines if not line.lstrip().startswith("```"))
+    return next((line for line in plain if line.strip("-*_=| ")), "Assistant turn")
+
+
+def _plain(line: str) -> str:
+    line = re.sub(r"^\s*(?:(?:#{1,6}|>|[-*+]|\d+\.)\s+)+", "", line)
+    line = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", line)
+    # Code is kept as written, since its marks are part of the names.
+    spans = re.split(r"`([^`]*)`", line)
+    spans[::2] = (_unmark(span) for span in spans[::2])
+    return "".join(spans).replace("`", "").strip()
+
+
+def _unmark(text: str) -> str:
+    # A `__` beside a slash or before an extension belongs to a file name.
+    text = re.sub(r"(?<![\w/.])__(?=\S)(.+?)(?<=\S)__(?![\w/]|\.\w)", r"\1", text)
+    return re.sub(r"\*\*|~~|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)", "", text)

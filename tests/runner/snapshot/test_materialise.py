@@ -43,8 +43,8 @@ from runner.plugin.pypsa_app_snapshot._walk import (
 )
 from tests.support.git import git as support_git
 from tests.support.gitstate import (
-    anchor_tree,
     commit_file,
+    commit_on_app_ref,
     git_state,
     pinned_clone,
 )
@@ -642,6 +642,38 @@ def test_a_registered_file_edited_after_the_walk_survives_settlement(
     assert result.skipped == 1
 
 
+@pytest.mark.parametrize("path", ["results/net.nc", "results/gone.nc", "alias"])
+def test_finishing_a_rebuild_keeps_an_upload_made_meanwhile(
+    tmp_path: Path, store: HttpStore, path: str
+) -> None:
+    """At a file of both versions, one the second dropped and a link."""
+    src, work, tier = tmp_path / "src", tmp_path / "dst", tmp_path / "dst-tier"
+    for rel in ("results/net.nc", "results/gone.nc"):
+        put(src, rel, rel.encode(), 1_600_000_001)
+    (src / "alias").symlink_to("results")
+    publish(src, tmp_path / "src-tier", store, base=None, producer=Producer("run"))
+    first = store.snapshot(None)
+    assert first is not None
+    materialise(first, work, tier, store)
+    (src / "results/gone.nc").unlink()
+    put(src, "results/net.nc", b"second", 1_600_000_002)
+    publish(src, tmp_path / "src-tier", store, base=first, producer=Producer("run"))
+    second = store.snapshot(None)
+    assert second is not None
+    # An upload is a link to its blob in the tier.
+    blob = tier_object(tier, sha(b"upload"))
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_bytes(b"upload")
+    (work / path).unlink()
+    (work / path).symlink_to(os.path.relpath(blob, (work / path).parent))
+
+    materialise(second, work, tier, store, prune="known", keep_local=True)
+
+    assert (work / path).read_bytes() == b"upload"
+    if path != "results/net.nc":
+        assert (work / "results/net.nc").read_bytes() == b"second"
+
+
 def test_a_registered_file_the_run_dropped_is_not_deleted_locally(
     tmp_path: Path, store: HttpStore
 ) -> None:
@@ -1132,7 +1164,7 @@ def thin(tmp_path: Path, api: FakeStoreApi) -> tuple[Path, Snapshot]:
     base, bundle = tmp_path / "base.bundle", tmp_path / "thin.bundle"
     gitbundle.create_bundle(repo, base)
     commit_file(repo, "a.txt", "a\n")
-    anchor_tree(repo, "turn-1", "edited\n")
+    commit_on_app_ref(repo, "history", "edited\n")
     gitbundle.create_thin_bundle(repo, bundle, pin)
     header = Header(
         version=1,

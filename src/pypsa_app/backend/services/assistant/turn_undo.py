@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from pypsa_app.backend.database import begin_write
 from pypsa_app.backend.errors import ConflictError, ErrorCode, NotFoundError
 from pypsa_app.backend.models import (
     OPEN_STATUSES,
     AgentMessage,
     AgentSession,
     Document,
+    Project,
     ProjectRole,
     Run,
     utcnow,
@@ -26,15 +29,27 @@ from pypsa_app.backend.schemas.agent import (
     TurnUndoResponse,
 )
 from pypsa_app.backend.services.access.policy import require
-from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
+from pypsa_app.backend.services.assistant.turn_changes import (
+    TurnChanges,
+    attempt_ids,
+)
 from pypsa_app.backend.services.assistant.versions import last_reply
 from pypsa_app.backend.services.documents.service import undo_message
-from pypsa_app.backend.services.projects.publish import request_publish
+from pypsa_app.backend.services.projects.history import (
+    refuse_half_rebuilt,
+    user_identity,
+)
+from pypsa_app.backend.services.projects.publish import history_lock, request_publish
 from pypsa_app.backend.services.runs.control import cancel_run
 from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.services.runs.status import TERMINAL_STATUSES
-from pypsa_app.backend.workdir.git import restore_paths
-from pypsa_app.backend.workdir.paths import has_workflow
+from pypsa_app.backend.workdir.git import (
+    commit_subject,
+    printable_path,
+    restore_paths,
+)
+from pypsa_app.backend.workdir.history import commit_paths, turn_commits, turn_diff
+from pypsa_app.backend.workdir.paths import has_workflow, is_half_rebuilt
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -53,10 +68,13 @@ def undo_turn(
 ) -> TurnUndoResponse:
     """Undo the session's last reply, once, and record it on the row and its card.
 
+    Files go back under a commit that reverts the reply's, so history only grows.
     Raises ``ConflictError`` for a reply that is not the last one, is still open,
     has no record, or was already undone, and when files must be restored while a
     run is live on the project (the turn's runs are cancelled first, so the user can
-    undo again once they stop). Nothing but that cancel is changed on a refusal.
+    undo again once they stop). Raises ``UnavailableError`` while the workdir is
+    only half rebuilt. Nothing but that cancel is changed on a refusal,
+    except that a run started after the publish request leaves that request queued.
     """
     require(access, ProjectRole.EDITOR)
     session = db.get(AgentSession, session_id)
@@ -64,10 +82,7 @@ def undo_turn(
     if session is None or row is None or row.session_id != session_id:
         msg = "Message not found"
         raise NotFoundError(msg)
-    reply = last_reply(session)
-    if reply is None or reply.id != row.id:
-        msg = "Only the last reply can be undone"
-        raise ConflictError(msg)
+    _require_last_reply(session, row)
     if row.status in OPEN_STATUSES:
         msg = "The turn is still running"
         raise TurnRunningError(msg)
@@ -86,48 +101,134 @@ def undo_turn(
     restores_files = (
         card is not None
         and card.restorable
-        and bool(card.from_tree)
-        and bool(card.to_tree)
+        and card.commit is not None
         and project is not None
-        and has_workflow(project)
+        and (has_workflow(project) or is_half_rebuilt(project))
     )
     # The cancel commits, so it stands when the guard refuses and a retry can pass.
     _undo_runs(db, access, row, changes, undone)
     if restores_files:
         require_workdir_writable(db, project)
-    # The cancel's commit dropped the row lock, so lock again and claim the undo first.
-    # Documents commit with the record, so a failed file restore undoes neither.
-    _lock_unless_undone(db, row)
-    undone.kept_documents = undo_message(
-        db, access, row.id, rows=changes.rows, shown=_drawn(envelope)
-    )
-    db.flush()
-    left = set(
-        db.scalars(select(Document.id).where(Document.id.in_(changes.documents)))
-    )
-    undone.deleted_documents = [d for d in changes.documents if d not in left]
-    # A document deleted meanwhile rolls the lock back and drops the row lock.
-    record = _lock_unless_undone(db, row)
-    if restores_files:
-        restored = restore_paths(project, card.from_tree, card.to_tree)
-        undone.restored_files = restored.restored
-        undone.kept_files = restored.kept
-        # The next turn diffs from the newest snapshot, which is the base again.
-        row.tree_sha = card.from_tree
-        request_publish(db, project.id, cause="write", message_id=row.id)
-    elif card is not None and card.to_tree is None:
-        # A card settled from a live one (a reaped turn) never diffed the
-        # files, so the paths the turn's tool calls changed stand for them.
-        undone.kept_files = sorted(changes.paths)
-    elif card is not None:
-        undone.kept_files = [f.path for f in card.files]
-    if card is not None:
-        card.undone = undone
-    row.parts = envelope.model_dump(mode="json")
-    row.turn_changes = {**record, "undone": undone.model_dump(mode="json")}
-    session.updated_at = utcnow()
+    lock = history_lock(project.id) if restores_files else nullcontext()
+    # The history lock comes ahead of any row lock, so end the transaction first.
     db.commit()
+    with lock:
+        if restores_files:
+            refuse_half_rebuilt(project)
+            _request_publish_if_current(db, session, project, row)
+        # Lock again and claim the undo first. Documents commit with the record, so
+        # a failed file restore undoes neither.
+        _lock_unless_undone(db, row)
+        undone.kept_documents = undo_message(
+            db, access, row.id, rows=changes.rows, shown=_drawn(envelope)
+        )
+        db.flush()
+        left = set(
+            db.scalars(select(Document.id).where(Document.id.in_(changes.documents)))
+        )
+        undone.deleted_documents = [d for d in changes.documents if d not in left]
+        # A document deleted meanwhile rolls the lock back and drops the row lock.
+        record = _lock_unless_undone(db, row)
+        if restores_files:
+            _hold_off_runs(db, project)
+            restored = _revert_files(db, access, row, card, undone)
+            # What was put back is no longer a change the turn has to claim.
+            paths = {p: at for p, at in record["paths"].items() if p not in restored}
+            record = {**record, "paths": paths}
+        elif card is not None:
+            undone.kept_files = _unrestored(card, changes)
+        if card is not None:
+            card.undone = undone
+        row.parts = envelope.model_dump(mode="json")
+        row.turn_changes = {**record, "undone": undone.model_dump(mode="json")}
+        session.updated_at = utcnow()
+        db.commit()
     return TurnUndoResponse(undone=undone)
+
+
+def _request_publish_if_current(
+    db: Session, session: AgentSession, project: Project, row: AgentMessage
+) -> None:
+    """Refuse what went stale during the lock wait, then commit a publish request.
+
+    The caller holds the history lock and goes on in the transaction this opens.
+    """
+    # A new turn or run does not take the history lock.
+    _require_last_reply(session, row)
+    _refuse_undone(row.turn_changes or {})
+    require_workdir_writable(db, project)
+    # Committed ahead of the revert, so no materialise resets HEAD below a commit
+    # that no snapshot holds yet.
+    request_publish(db, project.id, cause="write", message_id=row.id)
+    db.commit()
+    # SQLite has no row locks, its write lock is what holds off a new run.
+    begin_write(db)
+
+
+def _require_last_reply(session: AgentSession, row: AgentMessage) -> None:
+    reply = last_reply(session)
+    if reply is None or reply.id != row.id:
+        msg = "Only the last reply can be undone"
+        raise ConflictError(msg)
+
+
+def _hold_off_runs(db: Session, project: Project) -> None:
+    """Refuse a live run and keep a new one out until the transaction ends."""
+    # A run is inserted under this row lock.
+    db.scalar(select(Project.id).where(Project.id == project.id).with_for_update())
+    try:
+        require_workdir_writable(db, project)
+    except ConflictError:
+        db.rollback()
+        raise
+
+
+def _unrestored(card: ChangeCardPart, changes: TurnChanges) -> list[str]:
+    """Return the files an Undo that restores none lists as kept."""
+    # A card settled from a live one (a reaped turn) never diffed the files, so
+    # the paths the turn's tool calls changed stand for them.
+    if card.commit is None:
+        return sorted(map(printable_path, changes.paths))
+    return [f.path for f in card.files]
+
+
+def _revert_files(
+    db: Session,
+    access: Access,
+    row: AgentMessage,
+    card: ChangeCardPart,
+    undone: CardUndone,
+) -> set[str]:
+    """Put back what the turn's commits changed, commit that and return the paths.
+
+    The caller holds the history lock. Pending changes to other paths stay pending.
+    """
+    project = row.session.project
+    attempts = attempt_ids(db, row)
+    diff = turn_diff(project, attempts)
+    if diff is None:
+        undone.kept_files = [f.path for f in card.files]
+        return set()
+    commits = turn_commits(project, attempts)
+    restored = restore_paths(project, diff.from_tree, diff.to_tree)
+    undone.restored_files = restored.restored
+    undone.kept_files = [printable_path(path) for path in restored.kept]
+    changed = {p for f in diff.files for p in (f.path, f.old_path) if p}
+    # Cut inside the quotes, so a long subject still closes them.
+    subject = commit_subject(project, diff.commit)[:65].rstrip()
+    put_back = changed - set(restored.kept)
+    commit_paths(
+        project,
+        put_back,
+        author=user_identity(access.user),
+        subject=f'Undo "{subject}"',
+        body="".join(f"This reverts commit {sha}.\n" for sha in commits),
+        trailers=[("Undoes", str(turn)) for turn in attempts],
+        # Not read back from disk, where an ignore rule hides a restored file that
+        # the turn's commit removed.
+        tree=diff.from_tree,
+    )
+    return put_back
 
 
 def _drawn(envelope: AgentMessageParts) -> set[uuid.UUID]:

@@ -79,7 +79,7 @@ def _settled_run(run_id: uuid.UUID) -> Run:
 def test_registered_project_runs_its_directory_in_place(
     app: FastAPI, db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The flow records the user's HEAD and dirtiness, touches nothing, and
+    """The run records the app's commit of the folder, moves no HEAD, and
     leaves the registration pin alone. The fake pixi installs the env but
     fails every run, so it ends FAILED after preparation, which is exactly the
     point where in-place state is written."""
@@ -108,7 +108,8 @@ def test_registered_project_runs_its_directory_in_place(
     assert res.json()["workflow"] == str(repo)
     row = _settled_run(uuid.UUID(res.json()["id"]))
     assert row.status is RunStatus.FAILED
-    assert row.git_sha == head
+    assert row.git_sha == git("rev-parse", "refs/pypsa-app/history", cwd=repo)
+    assert git("rev-parse", "HEAD", cwd=repo) == head
     assert "edited" in (repo / "Snakefile").read_text()
     db.expire_all()
     assert db.get(Project, project.id).workflow_sha == "pinned"

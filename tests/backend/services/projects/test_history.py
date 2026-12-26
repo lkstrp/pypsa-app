@@ -1,0 +1,617 @@
+"""Pending changes of a project become commits by whoever made them."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import time
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from datetime import timedelta
+from typing import TYPE_CHECKING
+
+import pytest
+import sqlalchemy as sa
+
+from pypsa_app.backend.database import get_engine, new_session
+from pypsa_app.backend.errors import UnavailableError
+from pypsa_app.backend.models import (
+    MessageStatus,
+    Project,
+    RunStatus,
+    StorePublishRequest,
+    User,
+    WorkdirWrite,
+    utcnow,
+)
+from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
+from pypsa_app.backend.services.projects.history import (
+    commit_pending,
+    user_identity,
+)
+from pypsa_app.backend.services.projects.publish import (
+    _write_marker,
+    ensure_current,
+    publish_project,
+)
+from pypsa_app.backend.services.projects.workdir import (
+    upload_workdir_file,
+    write_workdir_file,
+)
+from pypsa_app.backend.workdir.paths import store_dir
+from runner.sitetier import tier_root
+from tests.support.agent_monitors import add_run, add_session
+from tests.support.git import clone_seeded, commits_on_top, git
+from tests.support.hubstore import hub_bucket
+from tests.support.settings import settings_override
+from tests.support.turns import add_prompt, add_reply, own_paths
+from tests.support.users import add_user, editor_access
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from datetime import datetime
+    from pathlib import Path
+
+    from sqlalchemy.orm import Session
+
+    from pypsa_app.backend.models import AgentMessage
+
+FILES = {
+    "Snakefile": "rule all:\n",
+    "config.yaml": "scenario: base\n",
+    "notes.md": "one\n",
+    ".gitignore": "results/\n",
+}
+
+
+@pytest.fixture
+def world(
+    engine_db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[Session, User, Project, Path]]:
+    for _ in hub_bucket(monkeypatch):
+        user = engine_db.scalars(sa.select(User)).one()
+        user.email = "ada@example.org"
+        project = Project(name="Study", workflow_sha="a" * 40)
+        engine_db.add(project)
+        engine_db.commit()
+        wd = clone_seeded(project, tmp_path, FILES)
+        yield engine_db, user, project, wd
+
+
+def _upload(world, path: str, data: bytes, user: User | None = None) -> None:
+    db, admin, project, _ = world
+    upload_workdir_file(db, editor_access(project, user or admin), path, [data])
+
+
+def test_an_upload_becomes_a_commit_by_its_uploader(world) -> None:
+    _db, user, project, wd = world
+    _upload(world, "config.yaml", b"scenario: high\n")
+
+    sha = commit_pending(project.id, user_id=None)
+
+    assert sha == git("rev-parse", "HEAD", cwd=wd)
+    assert commits_on_top(wd, "%an <%ae>|%s") == [
+        f"{user.username} <ada@example.org>|Upload config.yaml"
+    ]
+    assert git("show", "HEAD:config.yaml", cwd=wd) == "scenario: high"
+
+
+def test_two_users_writes_give_two_commits_and_drop_their_rows(world) -> None:
+    db, user, project, wd = world
+    bob = add_user(db, username="bob", email="bob@example.org")
+    _upload(world, "config.yaml", b"scenario: high\n")
+    write_workdir_file(db, editor_access(project, bob), "notes.md", "two\n")
+    write_workdir_file(db, editor_access(project, bob), "new.md", "new\n")
+
+    commit_pending(project.id, user_id=None)
+
+    assert commits_on_top(wd, "%an <%ae>|%s") == [
+        f"{user.username} <ada@example.org>|Upload config.yaml",
+        "bob <bob@example.org>|Edit 2 files",
+    ]
+    assert _written() == []
+    # A change of type only, the upload is a link to the same content.
+    assert git("diff", "--cached", "--name-only", cwd=wd) == ""
+    assert git("show", "HEAD:config.yaml", cwd=wd) == "scenario: high"
+
+
+def test_a_user_without_an_email_gets_the_host_address(world) -> None:
+    db, _user, project, wd = world
+    settings_override(app={"base_url": "https://hub.example.org:8443/app"})
+    bob = add_user(db, username="bob")
+    (wd / "config.yaml").write_text("scenario: high\n")
+
+    commit_pending(project.id, user_id=bob.id)
+
+    assert commits_on_top(wd, "%an <%ae>|%s") == [
+        "bob <bob@hub.example.org>|Changes made outside the app"
+    ]
+
+
+def test_without_a_base_url_the_address_is_at_localhost() -> None:
+    settings_override(mode="local", app={"base_url": None})
+
+    assert user_identity(User(username="bob")).email == "bob@localhost"
+
+
+def test_without_a_known_user_the_app_authors_the_commit(world) -> None:
+    _db, _user, project, wd = world
+    (wd / "config.yaml").write_text("scenario: high\n")
+
+    commit_pending(project.id, user_id=None)
+
+    assert commits_on_top(wd, "%an <%ae>|%s") == [
+        "pypsa-app <pypsa-app@localhost>|Changes made outside the app"
+    ]
+
+
+def test_an_ignored_file_gives_no_commit(world) -> None:
+    db, user, project, wd = world
+    pin = git("rev-parse", "HEAD", cwd=wd)
+    write_workdir_file(db, editor_access(project, user), "results/out.csv", "1\n")
+
+    assert commit_pending(project.id, user_id=user.id) == pin
+    assert commits_on_top(wd, "%an <%ae>|%s") == []
+    assert _written() == []
+
+
+def test_a_project_without_a_checkout_has_no_tip(world) -> None:
+    db, user, _project, _wd = world
+    empty = Project(name="empty")
+    db.add(empty)
+    db.commit()
+
+    assert commit_pending(empty.id, user_id=user.id) is None
+
+
+def _finished_run(
+    db: Session, project: Project, user: User, completed_at: datetime | None = None
+) -> None:
+    add_run(
+        db,
+        project=project,
+        configfile="config.yaml",
+        user_id=user.id,
+        completed_at=completed_at or utcnow() + timedelta(seconds=2),
+    )
+
+
+def _backdate(path: Path) -> None:
+    """Date a file a minute back, as a copy that keeps the time of its source does."""
+    earlier = time.time() - 60
+    os.utime(path, (earlier, earlier))
+
+
+def test_the_log_names_a_run_that_wrote_a_tracked_file(world) -> None:
+    db, _user, project, wd = world
+    bob = add_user(db, username="bob", email="bob@example.org")
+    _finished_run(db, project, bob)
+    (wd / "notes.md").write_text("from the run\n")
+
+    commit_pending(project.id, user_id=None)
+
+    assert commits_on_top(wd, "%an <%ae>|%s") == [
+        "bob <bob@example.org>|Files written by run config.yaml"
+    ]
+
+
+def test_an_edit_after_a_run_ended_is_not_credited_to_the_run(world) -> None:
+    db, user, project, wd = world
+    bob = add_user(db, username="bob", email="bob@example.org")
+    _finished_run(db, project, bob)
+    (wd / "notes.md").write_text("from the run\n")
+    (wd / "config.yaml").write_text("scenario: high\n")
+    later = time.time() + 60
+    os.utime(wd / "config.yaml", (later, later))
+
+    commit_pending(project.id, user_id=user.id)
+
+    assert commits_on_top(wd, "%an|%s") == [
+        "bob|Files written by run config.yaml",
+        f"{user.username}|Changes made outside the app",
+    ]
+    assert git("diff", "--name-only", "HEAD~1", "HEAD", cwd=wd) == "config.yaml"
+
+
+def test_a_running_run_takes_what_changed_since_it_started(world) -> None:
+    db, user, project, wd = world
+    bob = add_user(db, username="bob", email="bob@example.org")
+    (wd / "config.yaml").write_text("scenario: high\n")
+    _backdate(wd / "config.yaml")
+    add_run(
+        db,
+        project=project,
+        status=RunStatus.RUNNING,
+        exit_code=None,
+        configfile="config.yaml",
+        user_id=bob.id,
+        started_at=utcnow() - timedelta(seconds=30),
+    )
+    (wd / "notes.md").write_text("from the run\n")
+
+    commit_pending(project.id, user_id=user.id)
+
+    assert commits_on_top(wd, "%an|%s") == [
+        "bob|Files written by run config.yaml",
+        f"{user.username}|Changes made outside the app",
+    ]
+    assert git("diff", "--name-only", "HEAD~1", "HEAD", cwd=wd) == "config.yaml"
+
+
+def test_a_run_that_ended_before_the_project_is_not_credited(world) -> None:
+    db, user, project, wd = world
+    _finished_run(db, project, user, completed_at=utcnow() - timedelta(days=9000))
+    (wd / "notes.md").write_text("later\n")
+
+    commit_pending(project.id, user_id=user.id)
+
+    assert commits_on_top(wd, "%s") == ["Changes made outside the app"]
+
+
+def _reply(
+    db: Session,
+    project: Project,
+    user: User,
+    changes: TurnChanges,
+    *,
+    status: MessageStatus = MessageStatus.STREAMING,
+    text: str = "Done.",
+) -> AgentMessage:
+    settled = status != MessageStatus.STREAMING
+    return add_reply(
+        db,
+        add_prompt(db, add_session(db, user, project)),
+        changes,
+        status=status,
+        text=text,
+        completed_at=utcnow() + timedelta(seconds=2) if settled else None,
+    )
+
+
+def test_a_turns_commit_is_the_assistants_with_its_trailers(world) -> None:
+    db, user, project, wd = world
+    bob = add_user(db, username="bob", email="bob@example.org")
+    reply = _reply(
+        db,
+        project,
+        user,
+        own_paths("config.yaml"),
+        text="## **Raised** the `scenario` in [config](config.yaml)\n\nMore.",
+    )
+    (wd / "config.yaml").write_text("scenario: high\n")
+    write_workdir_file(db, editor_access(project, bob), "notes.md", "bob\n")
+
+    commit_pending(project.id, user_id=user.id, turn_id=reply.id)
+
+    assert commits_on_top(wd, "%an <%ae>|%s") == [
+        "PyPSA assistant <assistant@pypsa-app.invalid>|Raised the scenario in config",
+        "bob <bob@example.org>|Edit notes.md",
+    ]
+    trailers = git("log", "--format=%(trailers)", "HEAD~2..HEAD~1", cwd=wd)
+    assert trailers.strip().splitlines() == [
+        f"Session: {reply.session_id}",
+        f"Turn: {reply.id}",
+        f"Requested-by: {user.username} <ada@example.org>",
+    ]
+    assert git("diff", "--name-only", "HEAD~2", "HEAD~1", cwd=wd) == "config.yaml"
+    # One of bob's write, one of the commit pass.
+    assert _requests() == 2
+
+
+def test_an_interrupted_turns_edits_become_its_commit(world) -> None:
+    db, user, project, wd = world
+    reply = _reply(
+        db,
+        project,
+        user,
+        own_paths("config.yaml"),
+        status=MessageStatus.INTERRUPTED,
+    )
+    (wd / "config.yaml").write_text("scenario: high\n")
+
+    commit_pending(project.id, user_id=user.id)
+
+    assert commits_on_top(wd, "%(trailers:key=Turn,valueonly,separator=)") == [
+        str(reply.id)
+    ]
+
+
+@pytest.mark.parametrize("committed", [True, False], ids=["committed", "died"])
+def test_a_settled_turn_takes_more_only_without_its_end_commit(
+    world, *, committed: bool
+) -> None:
+    db, user, project, wd = world
+    reply = _reply(db, project, user, own_paths("config.yaml"))
+    (wd / "config.yaml").write_text("scenario: high\n")
+    commit_pending(project.id, user_id=user.id)
+    reply.status = MessageStatus.INTERRUPTED
+    reply.turn_changes = {**reply.turn_changes, "committed": committed}
+    reply.completed_at = utcnow() + timedelta(seconds=2)
+    db.commit()
+    (wd / "config.yaml").write_text("scenario: low\n")
+
+    commit_pending(project.id, user_id=user.id)
+
+    assert commits_on_top(wd, "%an")[-1] == (
+        user.username if committed else "PyPSA assistant"
+    )
+
+
+def test_the_writing_turn_takes_what_no_record_lists(world) -> None:
+    db, user, project, wd = world
+    reply = _reply(db, project, user, TurnChanges(writing=True))
+    bob = add_user(db, username="bob", email="bob@example.org")
+    _upload(world, "notes.md", b"bob's\n", bob)
+    access = editor_access(project, user)
+    write_workdir_file(db, access, "new.md", "new\n", turn_id=reply.id)
+    (wd / "config.yaml").write_text("scenario: high\n")
+
+    commit_pending(project.id, user_id=user.id)
+
+    # What a user wrote through the app meanwhile is not the turn's.
+    assert commits_on_top(wd, "%an|%s") == [
+        "PyPSA assistant|Done.",
+        "bob|Upload notes.md",
+    ]
+    assert git("diff", "--name-only", "HEAD", "HEAD~1", cwd=wd) == "notes.md"
+
+
+@pytest.mark.parametrize("turn_last", [True, False], ids=["turn", "user"])
+def test_the_last_to_change_a_file_during_a_turn_takes_it(
+    world, *, turn_last: bool
+) -> None:
+    db, user, project, wd = world
+    changes = own_paths("config.yaml")
+    reply = _reply(db, project, user, changes)
+    _upload(world, "config.yaml", b"scenario: user\n")
+    if turn_last:
+        # The upload is a read-only link into the store.
+        (wd / "config.yaml").unlink()
+        (wd / "config.yaml").write_text("scenario: agent\n")
+        changes.note_paths(["config.yaml"])
+        reply.turn_changes = changes.to_record()
+        db.commit()
+
+    commit_pending(project.id, user_id=None, turn_id=reply.id)
+
+    by_user = f"{user.username}|Upload config.yaml"
+    expected = "PyPSA assistant|Done." if turn_last else by_user
+    assert commits_on_top(wd, "%an|%s") == [expected]
+
+
+def test_an_untracked_turn_takes_the_unexplained_changes(world) -> None:
+    db, user, project, wd = world
+    bob = add_user(db, username="bob", email="bob@example.org")
+    reply = _reply(db, project, user, TurnChanges(untracked=True), text="```\n```")
+    _finished_run(db, project, user)
+    write_workdir_file(db, editor_access(project, bob), "new.md", "new\n")
+    (wd / "config.yaml").write_text("scenario: high\n")
+
+    commit_pending(project.id, user_id=user.id, turn_id=reply.id)
+
+    assert commits_on_top(wd, "%an|%s") == [
+        "PyPSA assistant|Assistant turn",
+        "bob|Edit new.md",
+    ]
+
+
+def test_two_parallel_calls_give_one_commit(world) -> None:
+    _db, user, project, wd = world
+    (wd / "config.yaml").write_text("scenario: high\n")
+
+    with ThreadPoolExecutor(2) as pool:
+        tips = list(
+            pool.map(lambda _: commit_pending(project.id, user_id=user.id), range(2))
+        )
+
+    assert len(commits_on_top(wd, "%an <%ae>|%s")) == 1
+    assert tips == [git("rev-parse", "HEAD", cwd=wd)] * 2
+
+
+@pytest.mark.parametrize(
+    ("step", "waits"), [("walk", True), ("upload_blob", False)], ids=["read", "upload"]
+)
+def test_a_commit_waits_for_a_publish_to_read_but_not_to_upload(
+    world, monkeypatch: pytest.MonkeyPatch, step: str, *, waits: bool
+) -> None:
+    _db, user, project, wd = world
+    (wd / "config.yaml").write_text("scenario: high\n")
+    publishing = sys.modules["runner.plugin.pypsa_app_snapshot._publish"]
+    real = getattr(publishing, step)
+    commits: list[Future[str | None]] = []
+
+    with ThreadPoolExecutor(1) as pool:
+
+        def commit_meanwhile(*args: object, **kwargs: object) -> object:
+            if not commits:
+                commits.append(pool.submit(commit_pending, project.id, user_id=user.id))
+                done, _ = wait(commits, timeout=1 if waits else 20)
+                assert bool(done) is not waits
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(publishing, step, commit_meanwhile)
+        publish_project(project.id)
+
+    assert commits[0].result() == git("rev-parse", "HEAD", cwd=wd)
+    assert len(commits_on_top(wd)) == 1
+
+
+def test_a_commit_does_not_wait_for_a_rebuild_to_download_and_holds_it(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _db, user, project, wd = world
+    (wd / "results").mkdir()
+    (wd / "results" / "out.csv").write_text("1\n")
+    version = publish_project(project.id).version
+    # Behind the snapshot, with a blob that only the bucket has.
+    _write_marker(wd, version - 1)
+    (wd / "results" / "out.csv").unlink()
+    shutil.rmtree(tier_root(str(store_dir())), ignore_errors=True)
+    (wd / "config.yaml").write_text("scenario: high\n")
+    materialising = sys.modules["runner.plugin.pypsa_app_snapshot._materialise"]
+    real = materialising.fetch_blob
+    commits: list[Future[str | None]] = []
+
+    with ThreadPoolExecutor(1) as pool:
+
+        def commit_meanwhile(*args: object) -> None:
+            if not commits:
+                commits.append(pool.submit(commit_pending, project.id, user_id=user.id))
+                done, _ = wait(commits, timeout=20)
+                assert done
+            real(*args)
+
+        monkeypatch.setattr(materialising, "fetch_blob", commit_meanwhile)
+        assert ensure_current(project.id) is None
+
+    assert commits[0].result() == git("rev-parse", "HEAD", cwd=wd)
+    assert (wd / "config.yaml").read_text() == "scenario: high\n"
+
+
+def test_an_interrupted_turn_committed_at_once_takes_no_later_upload(world) -> None:
+    db, user, project, wd = world
+    reply = _reply(db, project, user, own_paths("config.yaml"))
+    (wd / "config.yaml").write_text("scenario: high\n")
+    reply.status, reply.completed_at = MessageStatus.INTERRUPTED, utcnow()
+    db.commit()
+    commit_pending(project.id, user_id=user.id)
+
+    _upload(world, "config.yaml", b"scenario: low\n")
+    commit_pending(project.id, user_id=None)
+
+    assert commits_on_top(wd, "%an|%s")[-1] == f"{user.username}|Upload config.yaml"
+
+
+def test_a_run_committed_at_once_is_not_credited_again(world) -> None:
+    db, user, project, wd = world
+    _finished_run(db, project, user, completed_at=utcnow())
+    (wd / "notes.md").write_text("from the run\n")
+    commit_pending(project.id, user_id=user.id)
+
+    (wd / "notes.md").write_text("later\n")
+    # Older than the run's end, so only the last pass tells it from the run's files.
+    _backdate(wd / "notes.md")
+    commit_pending(project.id, user_id=user.id)
+
+    assert commits_on_top(wd, "%s")[-1] == "Changes made outside the app"
+
+
+def test_a_run_that_left_nothing_is_not_credited_with_a_later_edit(world) -> None:
+    db, user, project, wd = world
+    _finished_run(db, project, user, completed_at=utcnow())
+    commit_pending(project.id, user_id=user.id)
+
+    (wd / "notes.md").write_text("later\n")
+    # Older than the run's end, so only the last pass tells it from the run's files.
+    _backdate(wd / "notes.md")
+    commit_pending(project.id, user_id=user.id)
+
+    assert commits_on_top(wd, "%s") == ["Changes made outside the app"]
+
+
+def test_a_dead_turn_whose_edits_were_committed_takes_no_later_upload(world) -> None:
+    db, user, project, wd = world
+    reply = _reply(db, project, user, own_paths("config.yaml"))
+    (wd / "config.yaml").write_text("scenario: high\n")
+    # As a run dispatch does in the middle of the turn.
+    commit_pending(project.id, user_id=user.id, turn_id=reply.id)
+    reply.status, reply.completed_at = MessageStatus.INTERRUPTED, utcnow()
+    db.commit()
+    commit_pending(project.id, user_id=user.id)
+
+    _upload(world, "config.yaml", b"scenario: low\n")
+    commit_pending(project.id, user_id=None)
+
+    assert commits_on_top(wd, "%an|%s")[-1] == f"{user.username}|Upload config.yaml"
+
+
+def test_a_rebuild_that_stopped_halfway_is_finished_and_never_committed(
+    world, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, user, project, wd = world
+    publish_project(project.id)
+    shutil.rmtree(wd)
+
+    def fail(_src: Path, dst: Path) -> None:
+        dst.write_text("cut")
+        msg = "disk full"
+        raise OSError(msg)
+
+    with monkeypatch.context() as patch:
+        # The files come after git's HEAD.
+        patch.setattr(shutil, "copyfile", fail)
+        with pytest.raises(OSError, match="disk full"):
+            ensure_current(project.id)
+    head = git("rev-parse", "HEAD", cwd=wd)
+    assert not (wd / "config.yaml").exists()
+
+    with pytest.raises(UnavailableError, match="not restored yet"):
+        commit_pending(project.id, user_id=user.id)
+    # An edit meanwhile stays, and its publish request does not hold the rebuild.
+    write_workdir_file(db, editor_access(project, user), "notes.md", "two\n")
+    ensure_current(project.id)
+    commit_pending(project.id, user_id=user.id)
+
+    assert (wd / "config.yaml").read_text() == "scenario: base\n"
+    assert git("rev-parse", "HEAD~1", cwd=wd) == head
+    assert git("diff", "--name-status", "HEAD~1", "HEAD", cwd=wd) == "M\tnotes.md"
+
+
+def test_a_pass_that_died_after_its_commits_leaves_them_single(world) -> None:
+    db, user, project, wd = world
+    _upload(world, "config.yaml", b"scenario: high\n")
+
+    def die(_conn, _cursor, statement: str, *_: object) -> None:
+        if statement.startswith("DELETE FROM workdir_writes"):
+            msg = "died"
+            raise OSError(msg)
+
+    sa.event.listen(get_engine(), "before_cursor_execute", die)
+    try:
+        with pytest.raises(OSError, match="died"):
+            commit_pending(project.id, user_id=None)
+    finally:
+        sa.event.remove(get_engine(), "before_cursor_execute", die)
+    write_workdir_file(db, editor_access(project, user), "notes.md", "two\n")
+
+    commit_pending(project.id, user_id=None)
+
+    assert commits_on_top(wd, "%s") == ["Upload config.yaml", "Edit notes.md"]
+    assert _written() == []
+
+
+@pytest.mark.parametrize(
+    ("line", "subject"),
+    [
+        ("Fixed `scripts/__init__.py` imports", "Fixed scripts/__init__.py imports"),
+        (
+            "Fixed scripts/__init__.py and a__b__c",
+            "Fixed scripts/__init__.py and a__b__c",
+        ),
+        (
+            "__Raised__ the `**kwargs` __load limit__.",
+            "Raised the **kwargs load limit.",
+        ),
+    ],
+    ids=["code-span", "inside-words", "bold"],
+)
+def test_the_subject_drops_marks_and_keeps_names(
+    world, line: str, subject: str
+) -> None:
+    db, user, project, wd = world
+    reply = _reply(db, project, user, own_paths("config.yaml"), text=line)
+    (wd / "config.yaml").write_text("scenario: high\n")
+
+    commit_pending(project.id, user_id=user.id, turn_id=reply.id)
+
+    assert commits_on_top(wd, "%s") == [subject]
+
+
+def _requests() -> int:
+    with new_session() as other:
+        return len(other.scalars(sa.select(StorePublishRequest)).all())
+
+
+def _written() -> list[str]:
+    with new_session() as other:
+        return list(other.scalars(sa.select(WorkdirWrite.path)))

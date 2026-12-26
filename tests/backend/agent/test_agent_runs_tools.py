@@ -9,8 +9,12 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.agent import effects, runs_tools
 from pypsa_app.backend.agent.deps import TurnDeps
-from pypsa_app.backend.errors import ForbiddenError, NotFoundError
-from pypsa_app.backend.models import Project, Run
+from pypsa_app.backend.errors import (
+    ForbiddenError,
+    NotFoundError,
+    UnprocessableError,
+)
+from pypsa_app.backend.models import AgentMessage, MessageStatus, Project, Run
 from pypsa_app.backend.schemas.agent import MonitorResponse
 from pypsa_app.backend.schemas.turn import ArmedMonitor, MonitorContext
 from pypsa_app.backend.services.assistant import turn_actions
@@ -139,6 +143,30 @@ async def test_run_config_dispatches_and_returns_reference(
     }
     assert deps.halt == "run run-x"
     assert deps.turn_changes.to_record()["runs"] == [run_id]
+
+
+async def test_run_config_stores_the_turns_record_before_it_dispatches(
+    deps: TurnDeps, engine_db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine_db.add(
+        AgentMessage(
+            id=deps.message_id,
+            session_id=deps.session_id,
+            role="assistant",
+            parts={},
+            status=MessageStatus.STREAMING,
+        )
+    )
+    engine_db.commit()
+    deps.turn_changes.note_paths(["config.yaml"])
+    refused = UnprocessableError("stop")
+    stub_service(monkeypatch, turn_actions, "start_session_run", raises=refused)
+
+    await runs_tools.run_config(run_context(deps), configfile="config.yaml")
+
+    engine_db.expire_all()
+    row = engine_db.get(AgentMessage, deps.message_id)
+    assert list(row.turn_changes["paths"]) == ["config.yaml"]
 
 
 async def test_run_config_surfaces_an_unexpected_exception(

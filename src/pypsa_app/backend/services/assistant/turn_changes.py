@@ -3,11 +3,20 @@
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.models import Document, ProjectRole, Run
+from pypsa_app.backend.models import (
+    AgentMessage,
+    Document,
+    MessageStatus,
+    ProjectRole,
+    Run,
+    utcnow,
+)
 from pypsa_app.backend.schemas.agent import (
     CardDocument,
     CardRun,
@@ -19,9 +28,11 @@ from pypsa_app.backend.schemas.agent import (
 from pypsa_app.backend.schemas.boards import RowChange
 from pypsa_app.backend.services.access.policy import Access, require
 from pypsa_app.backend.services.runs.live import run_label
+from pypsa_app.backend.workdir.git import printable_path
 
 if TYPE_CHECKING:
     from pypsa_app.backend.schemas.documents import DocumentKind
+    from pypsa_app.backend.workdir.history import TurnDiff
 
 
 class OpenedSurface(TypedDict):
@@ -38,9 +49,13 @@ class TurnChanges:
     reads the document versions the turn wrote, not this map.
     ``rows`` are the board rows the turn made or repointed, oldest first.
     ``paths`` are the workflow paths that changed while the turn's own tool
-    calls ran, so Undo leaves what other writers changed between them.
+    calls ran, each with when that was last noted, so Undo leaves what other
+    writers changed between or after them.
     ``untracked`` is set once a snapshot around a tool call failed, after
     which ``paths`` may miss some of the turn's edits.
+    ``writing`` is set while a tool call that may write files is running.
+    ``committed`` is set once the commit at the turn's end went through, so a
+    settled turn without it may still have edits to claim.
     """
 
     opened: list[OpenedSurface] = field(default_factory=list)
@@ -51,8 +66,12 @@ class TurnChanges:
     )
     rows: list[RowChange] = field(default_factory=list)
     study_steps: list[str] = field(default_factory=list)
-    paths: set[str] = field(default_factory=set)
+    paths: dict[str, datetime] = field(default_factory=dict)
     untracked: bool = False
+    writing: bool = False
+    committed: bool = False
+    # Subagents run their own tool calls beside the parent's.
+    _writers: int = field(default=0, repr=False, compare=False)
     _dirty: bool = field(default=False, repr=False, compare=False)
 
     def note_opened(self, adds: Iterable[LayoutAdd]) -> None:
@@ -93,14 +112,28 @@ class TurnChanges:
         self._dirty = True
 
     def note_paths(self, paths: Iterable[str]) -> None:
-        new = set(paths) - self.paths
-        if new:
-            self.paths |= new
+        noted = dict.fromkeys(paths, utcnow())
+        if noted:
+            self.paths |= noted
             self._dirty = True
 
     def note_untracked(self) -> None:
         if not self.untracked:
             self.untracked = True
+            self._dirty = True
+
+    def start_writing(self) -> None:
+        self._writers += 1
+        self._set_writing()
+
+    def stop_writing(self) -> None:
+        self._writers -= 1
+        self._set_writing()
+
+    def _set_writing(self) -> None:
+        writing = self._writers > 0
+        if writing != self.writing:
+            self.writing = writing
             self._dirty = True
 
     def take_dirty(self) -> bool:
@@ -121,15 +154,29 @@ class TurnChanges:
     def card(
         self,
         db: Session,
-        files: list[ChangedFileEntry],
-        from_tree: str | None,
-        to_tree: str | None,
+        diff: "TurnDiff | None" = None,
         *,
         live: bool,
         restorable: bool = False,
+        refusal: str | None = None,
     ) -> ChangeCardPart | None:
-        """Return the turn's card, None when it has no changes and no files."""
-        if self.is_empty() and not files:
+        """Return the turn's card, None when it has nothing to show.
+
+        ``refusal`` is why the history took no commit. It counts only for a turn
+        that may have edited files.
+        """
+        files = [
+            ChangedFileEntry(
+                path=printable_path(f.path),
+                status=f.status,
+                additions=f.additions,
+                deletions=f.deletions,
+            )
+            for f in (diff.files if diff else [])
+        ]
+        uncommitted = refusal if self.paths or self.untracked else None
+        changed = not self.is_empty() or bool(files)
+        if not changed and uncommitted is None:
             return None
         tabs: dict[tuple[str, str], Literal["opened", "switched"]] = {
             (o["kind"], o["id"]): "opened" for o in self.opened
@@ -163,8 +210,8 @@ class TurnChanges:
         return ChangeCardPart(
             type="change-card",
             files=files,
-            from_tree=from_tree,
-            to_tree=to_tree,
+            commit=diff.commit if diff else None,
+            parent=diff.parent if diff else None,
             restorable=restorable,
             tabs=[
                 CardTab(kind=kind, id=surface_id, action=action)
@@ -174,7 +221,8 @@ class TurnChanges:
             documents=documents,
             study_steps=list(self.study_steps),
             live=live,
-            undoable=not live,
+            undoable=changed and not live,
+            uncommitted=uncommitted,
         )
 
     def to_record(self) -> dict[str, Any]:
@@ -185,8 +233,10 @@ class TurnChanges:
             "documents": {str(k): v for k, v in self.documents.items()},
             "rows": [r.model_dump(mode="json") for r in self.rows],
             "study_steps": list(self.study_steps),
-            "paths": sorted(self.paths),
+            "paths": {p: at.isoformat() for p, at in sorted(self.paths.items())},
             "untracked": self.untracked,
+            "writing": self.writing,
+            "committed": self.committed,
         }
 
     @classmethod
@@ -198,9 +248,22 @@ class TurnChanges:
             documents={uuid.UUID(k): v for k, v in record["documents"].items()},
             rows=[RowChange.model_validate(r) for r in record["rows"]],
             study_steps=list(record["study_steps"]),
-            paths=set(record["paths"]),
+            paths={p: datetime.fromisoformat(at) for p, at in record["paths"].items()},
             untracked=record["untracked"],
+            writing=record["writing"],
+            committed=record["committed"],
         )
+
+
+def save_record(
+    db: Session, access: Access, message_id: uuid.UUID, record: dict[str, Any]
+) -> None:
+    """Store the running turn's record ahead of the flush that would bring it."""
+    require(access, ProjectRole.EDITOR)
+    row = db.get(AgentMessage, message_id, with_for_update=True)
+    if row is not None and row.status == MessageStatus.STREAMING:
+        row.turn_changes = record
+        db.commit()
 
 
 def live_card(
@@ -208,4 +271,29 @@ def live_card(
 ) -> ChangeCardPart | None:
     """Return the card of the turn so far."""
     require(access, ProjectRole.VIEWER)
-    return changes.card(db, [], None, None, live=True)
+    return changes.card(db, live=True)
+
+
+def attempt_ids(db: Session, message: AgentMessage) -> list[uuid.UUID]:
+    """Return the reply's id after those of the replies it replaced.
+
+    An Undo answers for every attempt up to the reply it was of, also when it kept
+    every file and so left no commit to say it. Those are left out.
+    """
+    if message.prompt_id is None:
+        return [message.id]
+    earlier = db.execute(
+        select(AgentMessage.id, AgentMessage.turn_changes)
+        .where(
+            AgentMessage.prompt_id == message.prompt_id,
+            AgentMessage.created_at < message.created_at,
+        )
+        .order_by(AgentMessage.created_at)
+    )
+    ids: list[uuid.UUID] = []
+    for reply_id, record in earlier:
+        if record and record.get("undone") is not None:
+            ids.clear()
+        else:
+            ids.append(reply_id)
+    return [*ids, message.id]

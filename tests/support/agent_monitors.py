@@ -52,6 +52,9 @@ def add_run(
     study_id: uuid.UUID | None = None,
     configfile: str | None = None,
     workflow: str = "pypsa-eur",
+    user_id: uuid.UUID | None = None,
+    started_at: datetime | None = None,
+    completed_at: datetime | None = None,
 ) -> Run:
     run = Run(
         id=run_id or uuid.uuid4(),
@@ -61,6 +64,9 @@ def add_run(
         exit_code=exit_code,
         study_id=study_id,
         configfile=configfile,
+        user_id=user_id,
+        started_at=started_at,
+        completed_at=completed_at,
     )
     db.add(run)
     db.commit()

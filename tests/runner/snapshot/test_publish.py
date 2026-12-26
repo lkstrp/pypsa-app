@@ -16,8 +16,8 @@ from runner.plugin.pypsa_app_snapshot._publish import Producer, publish
 from tests.support.git import git
 from tests.support.gitstate import (
     PIN_BYTES,
-    anchor_tree,
     commit_file,
+    commit_on_app_ref,
     git_state,
     pinned_clone,
 )
@@ -509,7 +509,7 @@ def test_added_history_uploads_a_small_bundle_that_restores_on_the_base(
     repo, base = templated
     git("switch", "-q", "-c", "work", cwd=repo)
     commit_file(repo, "a.txt", "a\n")
-    anchor_tree(repo, "turn-1", "edited\n")
+    commit_on_app_ref(repo, "history", "edited\n")
 
     publish(repo, tier, store, base=None, producer=PRODUCER, git_base=base)
 

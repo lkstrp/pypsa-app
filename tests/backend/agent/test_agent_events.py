@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from pydantic_ai import Agent, RunContext
+from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.toolsets import FunctionToolset
@@ -21,6 +22,7 @@ from pypsa_app.backend.agent.events import (
     TreeBudgetExceeded,
     stream_nodes,
 )
+from pypsa_app.backend.database import new_session
 from pypsa_app.backend.models import AgentSession, MessageStatus, Project, User
 from pypsa_app.backend.schemas.agent import ChangeCardPart, ToolCallPart
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
@@ -30,8 +32,10 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     TextDelta,
     ToolResult,
     TurnSignal,
-    snapshot_turn,
 )
+from pypsa_app.backend.services.projects.history import commit_pending
+from pypsa_app.backend.services.projects.workdir import upload_workdir_file
+from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.git import restore_paths
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.support.agent import bare_deps, deps_for
@@ -40,7 +44,7 @@ from tests.support.agent_monitors import add_run
 from tests.support.git import clone_seeded
 from tests.support.settings import settings_override
 from tests.support.turns import add_prompt, add_reply
-from tests.support.users import add_project, admin_user
+from tests.support.users import add_project, admin_user, editor_access
 
 
 def _model(tool: str = "write_file") -> FunctionModel:
@@ -258,6 +262,10 @@ async def test_a_workdir_tool_records_the_paths_it_changed_and_no_others(
     @effects.tool(toolset, touches=frozenset({"workdir"}))
     def write_file(x: int) -> str:
         (wd / "config.yaml").write_text("scenario: agent\n")
+        # The user uploads while the call runs.
+        with new_session() as db:
+            access = editor_access(db.get(Project, project.id))
+            upload_workdir_file(db, access, "upload.md", [b"user\n"])
         return "pong"
 
     async def stream(
@@ -285,9 +293,58 @@ async def test_a_workdir_tool_records_the_paths_it_changed_and_no_others(
     async with agent.iter("hi", deps=deps) as run:
         events = [e async for e in stream_nodes(run, budget=TreeBudget(10))]
 
-    assert deps.turn_changes.paths == {"config.yaml"}
+    assert set(deps.turn_changes.paths) == {"config.yaml"}
     recorded = [e.record for e in events if isinstance(e, ChangesRecorded)]
-    assert [r["paths"] for r in recorded] == [["config.yaml"]]
+    # Writing while the calls run, so a commit made meanwhile can tell.
+    assert [(r["writing"], list(r["paths"])) for r in recorded] == [
+        (True, []),
+        (False, ["config.yaml"]),
+    ]
+
+
+async def test_a_node_that_fails_leaves_the_turn_untracked_and_not_writing(
+    engine_db: Session, tmp_path: Path
+) -> None:
+    settings_override(mode="server", app={"projects_root": str(tmp_path / "projects")})
+    user = admin_user(engine_db)
+    project = add_project(engine_db, user)
+    project.workflow_sha = "a" * 40
+    engine_db.commit()
+    clone_seeded(project, tmp_path, {"config.yaml": "scenario: base\n"})
+    toolset: FunctionToolset[TurnDeps] = FunctionToolset(id="t")
+
+    @effects.tool(toolset, touches=frozenset({"workdir"}))
+    def write_file(x: int) -> str:
+        return "pong"
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
+        yield {0: DeltaToolCall(name="write_file", json_args='{"x": "no"}')}
+
+    agent: Agent[TurnDeps, str] = Agent(
+        FunctionModel(stream_function=stream), toolsets=[toolset], deps_type=TurnDeps
+    )
+    deps = deps_for(
+        engine_db,
+        user=user,
+        project_row=project,
+        project=ProjectDirInfo(
+            project_id=str(project.id), workdir="", workflow_url="https://x/wf"
+        ),
+    )
+    events: list[TurnSignal] = []
+
+    async def drain() -> None:
+        async with agent.iter("hi", deps=deps) as run:
+            async for event in stream_nodes(run, budget=TreeBudget(10)):
+                events.append(event)  # noqa: PERF401 kept up to the raise
+
+    with pytest.raises(UnexpectedModelBehavior):
+        await drain()
+
+    record = [e.record for e in events if isinstance(e, ChangesRecorded)][-1]
+    assert (record["writing"], record["untracked"]) == (False, True)
 
 
 async def test_undo_reverts_the_edits_of_the_turn_that_filled_the_project(
@@ -321,16 +378,19 @@ async def test_undo_reverts_the_edits_of_the_turn_that_filled_the_project(
     )
     async with agent.iter("hi", deps=unfilled_deps) as run:
         _ = [e async for e in stream_nodes(run, budget=TreeBudget(10))]
-    row.turn_changes = unfilled_deps.turn_changes.to_record()
+    changes = unfilled_deps.turn_changes
+    assert not changes.untracked
+    assert set(changes.paths) == {"Snakefile", "config/config.yaml"}
+    row.turn_changes = changes.to_record()
     db.commit()
+    commit_pending(project.id, user_id=None, turn_id=row.id)
     db.refresh(project)
 
-    card = snapshot_turn(db, session.id, row.id)
+    diff = history.turn_diff(project, [row.id])
 
-    assert card is not None
-    assert card.restorable
-    assert [f.path for f in card.files] == ["Snakefile", "config/config.yaml"]
-    restore_paths(project, card.from_tree, card.to_tree)
+    assert diff is not None
+    assert [f.path for f in diff.files] == ["Snakefile", "config/config.yaml"]
+    restore_paths(project, diff.from_tree, diff.to_tree)
     assert (wd / "Snakefile").read_text() == "rule all:\n    input: []\n"
     assert (wd / "config" / "config.yaml").read_text() == "run: {}\n"
     assert (wd / "notes.md").read_text() == "mine\n"

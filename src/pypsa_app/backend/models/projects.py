@@ -22,6 +22,7 @@ from sqlalchemy.orm import (
 from sqlalchemy.sql import false, func
 
 from pypsa_app.backend.models.base import Base, str_enum, utcnow
+from pypsa_app.backend.models.store import SnapshotCause
 
 if TYPE_CHECKING:
     from pypsa_app.backend.models.accounts import User
@@ -122,6 +123,9 @@ class Project(Base):
     # Latest published snapshot version, null until the first publish.
     snapshot_version: Mapped[int | None] = mapped_column(Integer)
 
+    # What had completed by then is in the history, see `services/projects/history`.
+    committed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, default=None)
+
     # When true, active users without a membership row get implicit VIEWER access.
     instance_visible: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false(), nullable=False, index=True
@@ -168,3 +172,26 @@ class ProjectMember(Base):
     )
 
     user: Mapped["User"] = relationship(foreign_keys=[user_id])
+
+
+class WorkdirWrite(Base):
+    """Who wrote a workdir file through the app, until a commit holds it."""
+
+    __tablename__ = "workdir_writes"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    path: Mapped[str] = mapped_column(Text)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # The reply whose tool call wrote the file, NULL for a write of the user's own.
+    # No FK as messages come and go.
+    message_id: Mapped[uuid.UUID | None] = mapped_column()
+    # `upload` or `write`.
+    cause: Mapped[SnapshotCause] = mapped_column(str_enum(SnapshotCause))
+    created_at: Mapped[datetime] = mapped_column(
+        TIMESTAMP, default=utcnow, server_default=func.now(), nullable=False
+    )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import uuid
@@ -27,6 +28,7 @@ from pypsa_app.backend.models import (
 from pypsa_app.backend.services.projects import fork
 from pypsa_app.backend.services.projects.fork import IdMap
 from pypsa_app.backend.services.projects.project import create_project
+from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import (
     app_dir,
     project_dir,
@@ -343,6 +345,130 @@ def test_copy_project_files_and_isolation(db: Session, tmp_path: Path) -> None:
     assert (
         db.scalar(select(BoardEntry).where(BoardEntry.project_id == source.id)) is None
     )
+
+
+def _checkout_bytes(root: Path) -> dict[str, bytes]:
+    return {
+        str(p.relative_to(root)): p.read_bytes()
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and not p.is_symlink()
+    }
+
+
+@pytest.mark.parametrize("registered", [True, False], ids=["registered", "app-owned"])
+def test_a_fork_has_the_sources_log_on_a_branch_of_its_own(
+    db: Session, tmp_path: Path, *, registered: bool
+) -> None:
+    owner, source = _source(db, tmp_path)
+    if registered:
+        source.path = str(tmp_path / "mine")
+        db.commit()
+    src_dir = project_dir(source)
+    src_dir.mkdir(exist_ok=True)
+    _git(src_dir, "init", "-q", "-b", "main")
+    (src_dir / "a.txt").write_text("pin")
+    _git(src_dir, "add", "a.txt")
+    _git(src_dir, "commit", "-qm", "pin")
+    for text in ("one", "two"):
+        (src_dir / "a.txt").write_text(text)
+        history.commit_paths(
+            source, None, author=history.ASSISTANT, subject=text, trailers=[]
+        )
+    (src_dir / "a.txt").write_text("pending")
+    before = _checkout_bytes(src_dir)
+    log = _git(src_dir, "log", "--format=%H %s", history.tip(source))
+    copy, _ = fork.copy_project(db, source, owner)
+
+    fork.copy_project_files(source, copy, session_ids={})
+
+    dest = project_dir(copy)
+    assert _git(dest, "log", "--format=%H %s") == log
+    assert _git(dest, "symbolic-ref", "HEAD") == "refs/heads/pypsa-app/src-fork"
+    assert history.tip(copy) == history.tip(source)
+    assert _git(dest, "for-each-ref", "refs/pypsa-app/") == ""
+    branches = _git(dest, "for-each-ref", "--format=%(refname)", "refs/heads/")
+    # The source's own branch of the app's is gone, the user's `main` stays.
+    assert branches.splitlines() == ["refs/heads/main", "refs/heads/pypsa-app/src-fork"]
+    assert _git(dest, "diff", "--cached", "--name-only") == ""
+    assert _git(dest, "status", "--porcelain", "-uno") == "M a.txt"
+    assert _checkout_bytes(src_dir) == before
+
+
+def test_a_fork_of_a_sparse_checkout_reads_no_file_as_deleted(
+    db: Session, tmp_path: Path
+) -> None:
+    owner, source = _source(db, tmp_path)
+    src_dir = project_dir(source)
+    _git(src_dir, "init", "-q")
+    for name in ("a", "b"):
+        (src_dir / name).mkdir()
+        (src_dir / name / "x.txt").write_text(name)
+    _git(src_dir, "add", "a", "b")
+    _git(src_dir, "commit", "-qm", "folders")
+    _git(src_dir, "sparse-checkout", "set", "a")
+    assert "b/x.txt" not in history.pending_paths(source)
+    copy, _ = fork.copy_project(db, source, owner)
+
+    fork.copy_project_files(source, copy, session_ids={})
+
+    assert "b/x.txt" not in history.pending_paths(copy)
+
+
+def test_a_commit_made_during_a_copy_leaves_no_ref_without_its_object(
+    db: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner, source = _source(db, tmp_path)
+    src_dir = project_dir(source)
+    _git(src_dir, "init", "-q")
+    (src_dir / "a.txt").write_text("one")
+    _git(src_dir, "add", "a.txt")
+    _git(src_dir, "commit", "-qm", "one")
+    copy, _ = fork.copy_project(db, source, owner)
+    real_copy2 = shutil.copy2
+    committed: list[str] = []
+
+    def commit_before_the_first_ref(src: str, dst: str, **kwargs: bool) -> object:
+        if "/.git/refs/" in os.fspath(src) and not committed:
+            (src_dir / "a.txt").write_text("two")
+            _git(src_dir, "commit", "-qam", "two")
+            committed.append(src)
+        return real_copy2(src, dst, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", commit_before_the_first_ref)
+    fork.copy_project_files(source, copy, session_ids={})
+
+    assert committed
+    _git(project_dir(copy), "fsck", "--full")
+
+
+def test_a_fork_of_a_linked_git_dir_leaves_the_source_alone(
+    db: Session, tmp_path: Path
+) -> None:
+    owner, source = _source(db, tmp_path)
+    source.path = str(tmp_path / "mine")
+    db.commit()
+    src_dir = project_dir(source)
+    src_dir.mkdir()
+    store = tmp_path / "elsewhere.git"
+    _git(src_dir, "init", "-q", "-b", "main")
+    (src_dir / "a.txt").write_text("pin")
+    _git(src_dir, "add", "a.txt")
+    _git(src_dir, "commit", "-qm", "pin")
+    (src_dir / ".git").rename(store)
+    (src_dir / ".git").symlink_to(store)
+    before = _checkout_bytes(store)
+    # A lock a git command of the source holds while the copy runs.
+    (store / "index.lock").write_text("")
+    copy, _ = fork.copy_project(db, source, owner)
+
+    fork.copy_project_files(source, copy, session_ids={})
+
+    (store / "index.lock").unlink()
+    assert _checkout_bytes(store) == before
+    assert _git(src_dir, "symbolic-ref", "HEAD") == "refs/heads/main"
+    dest = project_dir(copy)
+    assert not (dest / ".git").is_symlink()
+    assert _git(dest, "symbolic-ref", "HEAD") == "refs/heads/pypsa-app/src-fork"
 
 
 def test_copy_project_files_removes_partial_dest_on_failure(

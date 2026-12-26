@@ -442,7 +442,7 @@ async def test_a_turns_report_save_through_the_tool_is_undone(
         str(before.id): "edited",
         made_id: "created",
     }
-    card = changes.card(engine_db, [], None, None, live=False)
+    card = changes.card(engine_db, live=False)
     assert card is not None
     assert {(d.title, d.action) for d in card.documents} == {
         ("Before", "edited"),

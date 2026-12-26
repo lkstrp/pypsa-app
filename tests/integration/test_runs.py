@@ -96,6 +96,31 @@ def test_successful_run_produces_logs_and_outputs(
     assert write_output_jobs[0]["status"] == "COMPLETED", write_output_jobs[0]
 
 
+def test_a_run_after_a_change_records_a_commit_of_its_own(
+    api: httpx.Client, project: dict[str, Any], local_backend_id: str
+) -> None:
+    ensure_workflow(api, project)
+    config = read_project_file(api, project, "config/config.yaml")
+    assert config.status_code == 200, config.text
+    written = api.post(
+        f"/api/v1/projects/{project['id']}/workdir/files",
+        data={"path": "config/config.yaml"},
+        files={"file": ("config.yaml", config.content + b"\n# changed\n")},
+    )
+    assert written.status_code == 201, written.text
+
+    run = submit_run(api, project, local_backend_id, "config/config.yaml")
+
+    status = poll_run(api, run["id"], until=TERMINAL, timeout=RUN_TIMEOUT)
+    assert status == "COMPLETED"
+    finished = api.get(f"/api/v1/runs/{run['id']}")
+    assert finished.status_code == 200, finished.text
+    pinned = api.get(f"/api/v1/projects/{project['id']}")
+    assert pinned.status_code == 200, pinned.text
+    assert finished.json()["git_sha"]
+    assert finished.json()["git_sha"] != pinned.json()["workflow_sha"]
+
+
 def test_run_output_network_is_converted_and_stamped_with_the_run(
     api: httpx.Client, project: dict[str, Any], local_backend_id: str
 ) -> None:

@@ -83,7 +83,7 @@ def content_store() -> Store:
 
 
 def workdir_locks_dir() -> Path:
-    """Return the dir of the per-project workdir lock files on sqlite.
+    """Return the dir of the per-project lock files on sqlite.
 
     It is not created here.
     """
@@ -154,7 +154,7 @@ UPLOADS_DIR = "networks"
 
 # `.pypsa-app/` and `*.record/` are directory-anchored, and `.script-*` hides the script
 # runner's temp files.
-_EXCLUDE_LINES = (f"{APP_DIR}/", f"*{RECORD_SUFFIX}/", ".script-*")
+EXCLUDE_LINES = (f"{APP_DIR}/", f"*{RECORD_SUFFIX}/", ".script-*")
 
 
 def exclude_app_dir(path: Path, *, best_effort: bool = False) -> None:
@@ -170,7 +170,7 @@ def exclude_app_dir(path: Path, *, best_effort: bool = False) -> None:
     try:
         current = exclude.read_text() if exclude.exists() else ""
         existing = {line.strip() for line in current.splitlines()}
-        missing = [line for line in _EXCLUDE_LINES if line not in existing]
+        missing = [line for line in EXCLUDE_LINES if line not in existing]
         if not missing:
             return
         info.mkdir(parents=True, exist_ok=True)
@@ -193,6 +193,23 @@ def snapshot_marker(workdir: Path) -> Path:
     It is the version `workdir` was last materialised at.
     """
     return workdir / SNAPSHOT_STATE_DIR / "snapshot.json"
+
+
+def rebuild_marker(workdir: Path) -> Path:
+    """Return the file that is there while a rebuild from a snapshot is unfinished.
+
+    git's HEAD is then ahead of the files, so what differs from it is no change.
+    """
+    return workdir / SNAPSHOT_STATE_DIR / "rebuilding"
+
+
+def is_half_rebuilt(project: Project) -> bool:
+    """Whether a rebuild of the workdir stopped before its files were in place."""
+    # A fork copies the marker along but has no snapshot of its own to finish.
+    return (
+        project.snapshot_version is not None
+        and rebuild_marker(project_dir(project)).exists()
+    )
 
 
 def app_dir(project: Project) -> Path:

@@ -18,12 +18,12 @@ from pypsa_app.backend.models import (
     AgentSession,
     MessageStatus,
     Project,
+    WorkdirWrite,
 )
 from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
     ChangeCardPart,
-    ChangedFileEntry,
     ChartPart,
     CompactionPart,
     DocumentRefPart,
@@ -50,20 +50,23 @@ from pypsa_app.backend.services.assistant.session_view import (
 )
 from pypsa_app.backend.services.assistant.status import settle_message
 from pypsa_app.backend.services.assistant.titles import apply_title
-from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
+from pypsa_app.backend.services.assistant.turn_changes import (
+    TurnChanges,
+    attempt_ids,
+)
 from pypsa_app.backend.services.assistant.turn_open import queue_handover
+from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.publish import request_publish
 from pypsa_app.backend.services.projects.template import is_unfilled
+from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.git import (
-    anchor_ref,
-    anchored,
+    ProjectFileError,
+    changed_paths,
     commit_tree_of,
-    diff_summary,
-    graft_paths,
     snapshot_tree,
-    turn_base_ref,
 )
 from pypsa_app.backend.workdir.paths import has_workflow
+from pypsa_app.backend.workdir.tree import changed_after
 
 if TYPE_CHECKING:
     import uuid
@@ -191,19 +194,6 @@ def place(parts: Sequence[MessagePart], part: MessagePart) -> int:
     return len(parts)
 
 
-def snapshot_turn_base(project_id: uuid.UUID, message_id: uuid.UUID) -> None:
-    """Snapshot the workflow tree as the turn starts, the base its card diffs from.
-
-    Without it the base is the session's previous snapshot, which also holds the
-    user's edits since then and other sessions' turns, and Undo would revert them.
-    """
-    with new_session() as db:
-        project = db.get(Project, project_id)
-        if project is None or not has_workflow(project):
-            return
-        anchor_ref(project, turn_base_ref(message_id), snapshot_tree(project))
-
-
 def workdir_tree(project_id: uuid.UUID) -> str | None:
     """Snapshot the workflow tree, None for a project without one.
 
@@ -213,176 +203,62 @@ def workdir_tree(project_id: uuid.UUID) -> str | None:
         project = db.get(Project, project_id)
         if project is None or is_unfilled(project) or not has_workflow(project):
             return None
-        return snapshot_tree(project)
+        return snapshot_tree(project, history.tip(project) or "HEAD")
 
 
-def turn_base(project_id: uuid.UUID, message_id: uuid.UUID) -> str | None:
-    """Return the tree the turn is diffed from, None while it has none."""
+def tip_tree(project_id: uuid.UUID) -> str | None:
+    """Return the tree of the last commit, None for a project without one."""
     with new_session() as db:
         project = db.get(Project, project_id)
         if project is None or is_unfilled(project) or not has_workflow(project):
             return None
-        return anchored(project, turn_base_ref(message_id))
+        head = history.tip(project)
+        return commit_tree_of(project, head) if head else None
 
 
-def paths_since(project_id: uuid.UUID, before: str) -> set[str]:
-    """Return the workflow paths that changed since the ``before`` snapshot."""
+def paths_since(project_id: uuid.UUID, before: str, message_id: uuid.UUID) -> set[str]:
+    """Return the workflow paths the reply changed since the ``before`` snapshot.
+
+    A path someone else wrote through the app is theirs, unless it changed after.
+    """
     with new_session() as db:
         project = db.get(Project, project_id)
         if project is None or not has_workflow(project):
             return set()
-        return _diff_paths(project, before, snapshot_tree(project))
+        tree = snapshot_tree(project, history.tip(project) or "HEAD")
+        changed = changed_paths(project, before, tree)
+        writes = db.scalars(
+            select(WorkdirWrite)
+            .where(WorkdirWrite.project_id == project_id)
+            .order_by(WorkdirWrite.created_at, WorkdirWrite.id)
+        )
+        latest = {write.path: write for write in writes if write.path in changed}
+        return changed - {
+            path
+            for path, write in latest.items()
+            if write.message_id != message_id
+            and not changed_after(project, path, write.created_at)
+        }
 
 
-def _diff_paths(project: Project, from_tree: str, to_tree: str) -> set[str]:
-    return {
-        p
-        for change in diff_summary(project, from_tree, to_tree)
-        for p in (change.path, change.old_path)
-        if p is not None
-    }
-
-
-def snapshot_turn(
-    db: Session, session_id: uuid.UUID, message_id: uuid.UUID
-) -> ChangeCardPart | None:
-    """Snapshot the workflow tree without committing, returning a change card."""
-    session = db.get(AgentSession, session_id)
-    project = session.project if session is not None else None
+def _turn_diff(db: Session, row: AgentMessage) -> history.TurnDiff | None:
+    """Return what the commits of the reply and those it replaced changed."""
+    project = row.session.project
     if project is None or not has_workflow(project):
         return None
+    return history.turn_diff(project, attempt_ids(db, row))
 
-    to_tree = snapshot_tree(project)
-    anchor_ref(project, f"turns/{message_id}", to_tree)
-    message = db.get(AgentMessage, message_id)
-    if message is not None:
-        message.tree_sha = to_tree
 
-    start = _start_tree(db, project, message_id, message)
-    from_tree = start.tree if start is not None else None
-    changes = (
-        TurnChanges.from_record(message.turn_changes)
-        if message is not None and message.turn_changes
-        else TurnChanges()
+def _replaced_an_untracked_attempt(db: Session, row: AgentMessage) -> bool:
+    """Whether the diff holds commits of a reply that may have taken others' edits."""
+    earlier = db.scalars(
+        select(AgentMessage).where(AgentMessage.id.in_(attempt_ids(db, row)[:-1]))
     )
-    restorable = start is not None and not changes.untracked
-    if from_tree is None:
-        from_tree = _previous_tree(db, session_id, message_id, message)
-    if from_tree is None and project.workflow_sha:
-        from_tree = commit_tree_of(project, project.workflow_sha)
-
-    if from_tree is None or from_tree == to_tree:
-        return None
-    if restorable and start is not None:
-        # Only the turn's own paths, so Undo leaves other writers' edits.
-        own = sorted(
-            (changes.paths | start.earlier) & _diff_paths(project, from_tree, to_tree)
-        )
-        to_tree = graft_paths(project, from_tree, to_tree, own)
-        if to_tree == from_tree:
-            return None
-        # A graft has no other ref, and Undo diffs the card's trees.
-        anchor_ref(project, f"turn-cards/{message_id}/to", to_tree)
-    files = diff_summary(project, from_tree, to_tree)
-
-    return ChangeCardPart(
-        type="change-card",
-        files=[
-            ChangedFileEntry(
-                path=f.path,
-                status=f.status,
-                additions=f.additions,
-                deletions=f.deletions,
-            )
-            for f in files
-        ],
-        from_tree=from_tree,
-        to_tree=to_tree,
-        restorable=restorable,
+    return any(
+        (reply.turn_changes or {}).get("untracked")
+        and history.turn_commits(row.session.project, [reply.id])
+        for reply in earlier
     )
-
-
-@dataclass(frozen=True)
-class _Start:
-    """The tree a turn started from, and the paths it took from earlier attempts."""
-
-    tree: str
-    earlier: set[str]
-
-
-def _start_tree(
-    db: Session, project: Project, message_id: uuid.UUID, message: AgentMessage | None
-) -> _Start | None:
-    """Return the tree the turn started from, or None if its start went untaken.
-
-    A regenerated reply also takes back the superseded attempts' edits, which
-    stay on disk: each path an earlier attempt changed comes from that
-    attempt's start. Every other path is this attempt's own start, so edits
-    made between the attempts are not the reply's.
-    """
-    tree = anchored(project, turn_base_ref(message_id))
-    if tree is None:
-        return None
-    if message is None or message.prompt_id is None:
-        return _Start(tree, set())
-    earlier = db.execute(
-        select(AgentMessage.id, AgentMessage.tree_sha, AgentMessage.turn_changes)
-        .where(
-            AgentMessage.prompt_id == message.prompt_id,
-            AgentMessage.id != message_id,
-            AgentMessage.created_at < message.created_at,
-            AgentMessage.tree_sha.isnot(None),
-        )
-        .order_by(AgentMessage.created_at.desc())
-    ).all()
-    taken: set[str] = set()
-    # Newest first, so where attempts share a path the first one's start wins.
-    for attempt_id, end, record in earlier:
-        start = anchored(project, turn_base_ref(attempt_id))
-        if start is None or start == end:
-            continue
-        paths = _diff_paths(project, start, end)
-        attempt = TurnChanges.from_record(record) if record else TurnChanges()
-        if not attempt.untracked:
-            paths &= attempt.paths
-        tree = graft_paths(project, tree, start, sorted(paths))
-        taken |= paths
-    if taken:
-        anchor_ref(project, f"turn-cards/{message_id}/from", tree)
-    return _Start(tree, taken)
-
-
-def _previous_tree(
-    db: Session,
-    session_id: uuid.UUID,
-    message_id: uuid.UUID,
-    message: AgentMessage | None,
-) -> str | None:
-    """Return the newest snapshot from before the turn's prompt.
-
-    The fallback for a turn with no start snapshot. Superseded attempts count:
-    their edits are real disk state, so a regenerated reply diffs from the base
-    the replaced one used.
-    """
-    base_filter = [
-        AgentMessage.session_id == session_id,
-        AgentMessage.id != message_id,
-        AgentMessage.tree_sha.isnot(None),
-    ]
-    prompt = (
-        db.get(AgentMessage, message.prompt_id)
-        if message is not None and message.prompt_id is not None
-        else None
-    )
-    if prompt is not None:
-        base_filter.append(AgentMessage.created_at < prompt.created_at)
-    base = (
-        db.query(AgentMessage)
-        .filter(*base_filter)
-        .order_by(AgentMessage.created_at.desc())
-        .first()
-    )
-    return base.tree_sha if base is not None else None
 
 
 def _dump(parts: Sequence[MessagePart]) -> dict[str, Any]:
@@ -411,17 +287,22 @@ def finalize_row(
     status: MessageStatus,
     parts: list[MessagePart],
     failure: MessageFailure | None,
+    refusal: str | None = None,
 ) -> bool:
     """Settle the locked row with ``parts`` plus the snapshot's change card.
 
+    ``refusal`` is the project history's reason for not taking the turn's files.
     True when this call won the row.
     """
-    card: ChangeCardPart | None = None
+    diff: history.TurnDiff | None = None
+    # Until checked, so a failure offers no Undo.
+    absorbed = True
     try:
-        card = snapshot_turn(db, row.session_id, row.id)
+        diff = _turn_diff(db, row)
+        absorbed = diff is not None and _replaced_an_untracked_attempt(db, row)
     except Exception:
         logger.warning(
-            "Failed to snapshot agent turn",
+            "Failed to diff the agent turn's commits",
             extra={"message_id": str(row.id)},
             exc_info=True,
         )
@@ -429,14 +310,8 @@ def finalize_row(
     changes = (
         TurnChanges.from_record(row.turn_changes) if row.turn_changes else TurnChanges()
     )
-    final = changes.card(
-        db,
-        card.files if card is not None else [],
-        card.from_tree if card is not None else None,
-        card.to_tree if card is not None else None,
-        live=False,
-        restorable=card is not None and card.restorable,
-    )
+    restorable = diff is not None and not changes.untracked and not absorbed
+    final = changes.card(db, diff, live=False, restorable=restorable, refusal=refusal)
     if final is not None:
         parts = [*parts, final]
         # A turn that only edited files noted nothing, but its card offers Undo.
@@ -512,6 +387,8 @@ class TurnSink:
         # Set before a flush awaits, so text merges only into entries no flush took.
         self._taken = 0
         self._failure: MessageFailure | None = None
+        self._committed = False
+        self._refusal: str | None = None
         self._lock = asyncio.Lock()
         self._stop = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -617,13 +494,45 @@ class TurnSink:
                 await self._task
 
     async def finish(self, outcome: Outcome) -> bool:
-        """Flush the rest, snapshot, settle the row and its job in one commit.
+        """Flush the rest, commit the turn's files, then settle the row and its job.
 
         True once the row settled. False when it was gone or already settled.
         """
         await self._halt()
         async with self._lock:
+            # The commit reads the record and the summary off the streaming row,
+            # and takes the history lock, so no transaction may be open.
+            if not await self._flush(None):
+                return False
+            self._committed = await asyncio.to_thread(self._commit_files)
             return await self._flush(outcome)
+
+    def _commit_files(self) -> bool:
+        """Commit what is pending as the turn ends, False when that failed."""
+        try:
+            with new_session() as db:
+                session = db.get(AgentSession, self._session_id)
+                if session is None:
+                    return True
+                project_id, user_id = session.project_id, session.user_id
+            commit_pending(project_id, user_id=user_id, turn_id=self._message_id)
+        except ProjectFileError as exc:
+            # The user has to move or ignore the file, so the card names it.
+            logger.warning(
+                "The project's history refused the agent turn's files",
+                extra={"message_id": str(self._message_id)},
+                exc_info=True,
+            )
+            self._refusal = exc.detail
+            return False
+        except Exception:
+            logger.warning(
+                "Failed to commit the agent turn's files",
+                extra={"message_id": str(self._message_id)},
+                exc_info=True,
+            )
+            return False
+        return True
 
     async def aclose(self) -> None:
         """Stop the flush task without a terminal write."""
@@ -683,7 +592,12 @@ class TurnSink:
                 row.parts = _dump(parts)
             if outcome is not None:
                 status = FINALS[outcome]
-                if not finalize_row(db, row, status, parts, self._failure):
+                # A turn without a record names no path, so it has nothing to claim.
+                if self._committed and row.turn_changes:
+                    row.turn_changes = {**row.turn_changes, "committed": True}
+                if not finalize_row(
+                    db, row, status, parts, self._failure, self._refusal
+                ):
                     db.rollback()
                     queue.mark_done(db, "turn", self._message_id)
                     db.commit()

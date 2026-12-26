@@ -168,6 +168,7 @@ def test_the_insert_refuses_an_unpublished_run_under_the_project_lock(world) -> 
             params=RunCreateParams(workflow="w"),
             config_snapshot=None,
             keep=[],
+            git_sha=None,
         )
 
     assert err.value.extras() == {"run_id": str(earlier.id)}

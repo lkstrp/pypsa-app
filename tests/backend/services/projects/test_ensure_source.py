@@ -13,11 +13,13 @@ from sqlalchemy.orm import Session as OrmSession
 from pypsa_app.backend.database import new_session
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import (
+    MessageStatus,
     Project,
     StorePublishRequest,
     StoreSnapshot,
     WorkflowTemplate,
 )
+from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.projects.fork import copy_project, copy_project_files
 from pypsa_app.backend.services.projects.publish import (
     ensure_current,
@@ -36,14 +38,16 @@ from pypsa_app.backend.services.store.snapshots import (
 )
 from pypsa_app.backend.services.store.tier import durable_tier
 from pypsa_app.backend.workdir.paths import local_store, project_dir
+from tests.support.agent_monitors import add_session
 from tests.support.git import git
 from tests.support.gitstate import (
-    anchor_tree,
     assert_fsck_clean,
     commit_file,
+    commit_on_app_ref,
     git_state,
 )
 from tests.support.template import evict_bundles, failed_fill
+from tests.support.turns import add_prompt, add_reply
 from tests.support.users import admin_user
 
 if TYPE_CHECKING:
@@ -268,12 +272,29 @@ def test_a_pending_publish_request_does_not_fail_the_fill(world) -> None:
     assert (project_dir(project) / "Snakefile").exists()
     db.refresh(project)
     assert project.source_state == "filled"
-    left = db.scalar(
-        sa.select(sa.func.count(StorePublishRequest.id)).where(
+    # The fill spent the open request and asked for one for its own commit.
+    left = db.scalars(
+        sa.select(StorePublishRequest.cause).where(
             StorePublishRequest.project_id == project.id
         )
-    )
-    assert left == 0
+    ).all()
+    assert left == ["write"]
+
+
+def test_a_fill_commits_what_is_pending_as_no_turns_work(world) -> None:
+    db, project, commit = world
+    session = add_session(db, admin_user(db), project)
+    changes = TurnChanges()
+    changes.start_writing()
+    add_reply(db, add_prompt(db, session), changes, status=MessageStatus.STREAMING)
+    root = project_dir(project)
+    (root / "notes.txt").write_text("keep\n")
+
+    ensure_source(project.id)
+
+    assert git("rev-parse", "HEAD^", cwd=root) == commit
+    log = git("log", "-1", "--format=%s|%(trailers:only)", cwd=root)
+    assert log.strip() == "Changes made outside the app|"
 
 
 def test_a_request_on_an_empty_project_does_not_fail_the_fill(world) -> None:
@@ -417,7 +438,7 @@ def _add_history(root: Path) -> dict[str, object]:
     git("switch", "-q", "-c", "work", cwd=root)
     commit_file(root, "added.txt", "mine\n")
     (root / "f.txt").write_text("plain\n")
-    anchor_tree(root, "turn-1", "edited\n")
+    commit_on_app_ref(root, "history", "edited\n")
     return git_state(root)
 
 

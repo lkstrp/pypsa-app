@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from pypsa_app.backend.bucket import bucket
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.models import ProjectRole
+from pypsa_app.backend.models import ProjectRole, SnapshotCause, WorkdirWrite
 from pypsa_app.backend.schemas.project import (
     WorkdirEntryResponse,
 )
@@ -28,6 +28,7 @@ from pypsa_app.backend.workdir.tree import (
 from pypsa_app.backend.workdir.verified import FileChangedError
 
 if TYPE_CHECKING:
+    import uuid
     from collections.abc import Iterable
     from pathlib import Path
 
@@ -78,7 +79,13 @@ def read_workdir_file(project: Project, path: str, limit: int) -> bytes:
 
 
 def _write(
-    db: Session, access: Access, path: str, chunks: Iterable[bytes], *, cause: str
+    db: Session,
+    access: Access,
+    path: str,
+    chunks: Iterable[bytes],
+    *,
+    cause: str,
+    turn_id: uuid.UUID | None = None,
 ) -> WorkdirEntryResponse:
     require(access, ProjectRole.EDITOR)
     project = access.project
@@ -95,6 +102,15 @@ def _write(
         tiered=cause == "upload" and bucket() is not None,
     )
     request_publish(db, project.id, cause=cause)
+    db.add(
+        WorkdirWrite(
+            project_id=project.id,
+            path=entry.path,
+            user_id=access.user.id,
+            message_id=turn_id,
+            cause=SnapshotCause(cause),
+        )
+    )
     db.commit()
     return _entry_response(entry)
 
@@ -107,7 +123,15 @@ def upload_workdir_file(
 
 
 def write_workdir_file(
-    db: Session, access: Access, path: str, content: str
+    db: Session,
+    access: Access,
+    path: str,
+    content: str,
+    *,
+    turn_id: uuid.UUID | None = None,
 ) -> WorkdirEntryResponse:
-    """Write `content` to the workdir-relative `path` under the upload size limit."""
-    return _write(db, access, path, [content.encode()], cause="write")
+    """Write `content` to the workdir-relative `path` under the upload size limit.
+
+    `turn_id` is the reply that writes it, None for the user.
+    """
+    return _write(db, access, path, [content.encode()], cause="write", turn_id=turn_id)

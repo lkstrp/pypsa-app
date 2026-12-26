@@ -33,14 +33,15 @@ from pypsa_app.backend.services.assistant.session_log import SessionLog
 from pypsa_app.backend.services.assistant.turn_begin import TurnRefused, begin_turn
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from pypsa_app.backend.services.assistant.turn_sink import (
+    ChangesRecorded,
     Compacted,
     Failed,
     History,
     TextDelta,
     TurnSink,
-    snapshot_turn_base,
 )
 from pypsa_app.backend.services.metering.llm import UsageContext, usage_context
+from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.projects.publish import ensure_current
 from pypsa_app.backend.services.runs.status import REASON_WORKDIR_UNAVAILABLE
 from runner.calls import CallSurface
@@ -86,16 +87,21 @@ async def _restore_workdir(turn: TurnInput, sink: TurnSink, state: TurnState) ->
     return True
 
 
-async def _snapshot_base(turn: TurnInput) -> None:
-    """Snapshot the tree the turn starts from, without it Undo leaves the files."""
+async def _commit_earlier_changes(turn: TurnInput) -> bool:
+    """Commit what changed before the turn, so its own commit holds only its work.
+
+    False when that failed.
+    """
     try:
-        await asyncio.to_thread(snapshot_turn_base, turn.project_id, turn.message_id)
+        await asyncio.to_thread(commit_pending, turn.project_id, user_id=turn.user_id)
     except Exception:
         logger.warning(
-            "Failed to snapshot the turn's base",
+            "Failed to commit the changes from before the turn",
             extra={"message_id": str(turn.message_id)},
             exc_info=True,
         )
+        return False
+    return True
 
 
 async def _forward(
@@ -103,9 +109,15 @@ async def _forward(
     surface: CallSurface | None,
     sink: TurnSink,
     run: TurnState,
+    *,
+    untracked: bool,
 ) -> None:
     """Put the run's events on the sink, under the turn timeout."""
     deps = turn_deps(turn, surface)
+    if untracked:
+        # The turn's commit may hold earlier edits, so Undo leaves the files.
+        deps.turn_changes.note_untracked()
+        sink.put(ChangesRecorded(deps.turn_changes.to_record()))
     try:
         async with asyncio.timeout(turn.timeout):
             async with contextlib.aclosing(turn_events(turn, deps)) as events:
@@ -234,8 +246,8 @@ async def run(
     with usage_context(UsageContext(turn.user_id, turn.project_id, turn.message_id)):
         try:
             if await _restore_workdir(turn, sink, state):
-                await _snapshot_base(turn)
-                await _forward(turn, surface, sink, state)
+                committed = await _commit_earlier_changes(turn)
+                await _forward(turn, surface, sink, state, untracked=not committed)
         except Exception:
             logger.exception(
                 "Turn job failed", extra={"message_id": str(turn.message_id)}

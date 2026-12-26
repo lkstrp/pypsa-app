@@ -253,7 +253,8 @@ pulls every object it names, apart from retrieved inputs, into its tier with one
 runs, and writes `delivered.json` into the control directory. The hub's tier is the durable copy,
 and the cluster's tier is a cache that can be cleared. In an app-owned workdir the files come back
 as links into the tier above the lazy threshold and as copies below it. A registered directory
-gets copies only, never links, and the app never touches its git state.
+gets copies only, never links, and the app touches no git state of the user's there (see
+[History](workdirs.md#history)).
 
 **Retrieved inputs stay on the cluster.** The app's built-in workflow profile declares the
 directories it retrieves into rather than versions (`data/` and `cutouts/` for pypsa-eur). Files
@@ -530,7 +531,8 @@ Host hpc
 
 A registered directory (`pypsa-app ~/my-study`) may run on the entry. Its working tree goes to
 the cluster as a version, and what the cluster produced comes back as copies, never links. The
-app never touches the directory's git state. See
+app never touches the user's HEAD, branches or index, and keeps its [history](workdirs.md#history)
+on its own ref. See
 [Without a bucket: the SSH courier](#without-a-bucket-the-ssh-courier).
 
 ### Pinning the key and host explicitly

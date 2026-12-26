@@ -1299,7 +1299,7 @@ def test_fork_at_a_complete_reply_copies_the_thread_up_to_it(
     )
     changes = TurnChanges()
     changes.note_study("lock_scope")
-    card = changes.card(db, [], None, None, live=False)
+    card = changes.card(db, live=False)
     assert card is not None
     assert card.undoable
     reply.parts = {

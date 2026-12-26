@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
+import threading
+import time
 import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -12,11 +15,17 @@ from sqlalchemy import delete, event, select
 
 from pypsa_app.backend.agent import charts_tools
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import ConflictError, ErrorCode, UnprocessableError
+from pypsa_app.backend.errors import (
+    ConflictError,
+    ErrorCode,
+    UnavailableError,
+    UnprocessableError,
+)
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.jobs.queue import claim_job
 from pypsa_app.backend.models import (
     AgentMessage,
+    AgentSession,
     BoardEntry,
     Document,
     DocumentVersion,
@@ -30,7 +39,6 @@ from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
     CardUndone,
     ChangeCardPart,
-    ChangedFileEntry,
     ChartPart,
 )
 from pypsa_app.backend.schemas.boards import (
@@ -47,29 +55,28 @@ from pypsa_app.backend.schemas.documents import ChartBody, ReportBody
 from pypsa_app.backend.services import boards
 from pypsa_app.backend.services.assistant.turn_changes import TurnChanges
 from pypsa_app.backend.services.assistant.turn_sink import (
-    snapshot_turn,
-    snapshot_turn_base,
+    finalize_row,
+    paths_since,
+    tip_tree,
 )
 from pypsa_app.backend.services.assistant.turn_undo import undo_turn
 from pypsa_app.backend.services.boards.service import resolve_figure
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.documents import store
 from pypsa_app.backend.services.pointers import resolve_chart
-from pypsa_app.backend.workdir.git import (
-    diff_summary,
-    head_sha_at,
-    restore_paths,
-    snapshot_tree,
-)
+from pypsa_app.backend.services.projects.history import commit_pending
+from pypsa_app.backend.services.projects.workdir import upload_workdir_file
+from pypsa_app.backend.workdir.paths import rebuild_marker
 from tests.support.agent import deps_for, run_context
 from tests.support.agent_monitors import add_run, add_session
-from tests.support.git import clone_seeded
+from tests.support.git import clone_seeded, git
 from tests.support.networks import add_example_project
 from tests.support.settings import settings_override
-from tests.support.turns import add_prompt, add_reply
+from tests.support.turns import add_prompt, add_reply, own_paths
 from tests.support.users import add_project, admin_user, editor_access
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from sqlalchemy.orm import ORMExecuteState, Session
@@ -93,20 +100,9 @@ class _Chat:
         self,
         changes: TurnChanges | None,
         *,
-        trees: tuple[str, str] | None = None,
-        files: list[ChangedFileEntry] | None = None,
         status: MessageStatus = MessageStatus.COMPLETE,
-        restorable: bool = True,
     ) -> AgentMessage:
-        return add_reply(
-            self.db,
-            self.prompt,
-            changes,
-            trees=trees,
-            files=files,
-            status=status,
-            restorable=restorable,
-        )
+        return add_reply(self.db, self.prompt, changes, status=status)
 
     def report(
         self, markdown: str = "", *, turn: AgentMessage | None = None
@@ -147,13 +143,6 @@ class _Chat:
 @pytest.fixture
 def chat(engine_db: Session) -> _Chat:
     return _Chat(engine_db)
-
-
-def _own(*paths: str) -> TurnChanges:
-    """A record whose tool calls changed ``paths``."""
-    changes = TurnChanges()
-    changes.note_paths(paths)
-    return changes
 
 
 def _card(row: AgentMessage) -> ChangeCardPart:
@@ -903,43 +892,26 @@ def test_undo_cancels_an_active_run_keeps_its_row_and_leaves_finished_work(
 
 
 def _edited_workdir(
-    chat: _Chat,
-    tmp_path: Path,
-    changes: TurnChanges | None = None,
-    *,
-    restorable: bool = True,
+    chat: _Chat, tmp_path: Path, changes: TurnChanges | None = None
 ) -> tuple[Path, AgentMessage]:
-    """A cloned workdir the agent edited, and the settled reply whose card holds it."""
+    """A cloned workdir the agent edited, and its settled, committed reply."""
     settings_override(mode="server", app={"projects_root": str(tmp_path / "projects")})
-    project: Project = chat.project
-    project.workflow_sha = "a" * 40
-    chat.db.commit()
-    wd = clone_seeded(
-        project, tmp_path, {"config.yaml": "scenario: base\n", "notes.md": "mine\n"}
-    )
-    from_tree = snapshot_tree(project)
+    wd = _cloned(chat, tmp_path)
+    changes = changes or TurnChanges()
+    changes.note_paths(["config.yaml", "added.txt"])
+    row = _streaming(chat, changes)
     (wd / "config.yaml").write_text("scenario: agent\n")
     (wd / "added.txt").write_text("new\n")
-    to_tree = snapshot_tree(project)
-    files = [
-        ChangedFileEntry(
-            path=f.path, status=f.status, additions=f.additions, deletions=f.deletions
-        )
-        for f in diff_summary(project, from_tree, to_tree)
-    ]
-    row = chat.reply(
-        changes or TurnChanges(),
-        trees=(from_tree, to_tree),
-        files=files,
-        restorable=restorable,
-    )
+    _finish(chat, row)
     return wd, row
 
 
 def test_undo_keeps_the_files_of_a_card_not_based_on_the_turns_start(
     chat: _Chat, tmp_path: Path
 ) -> None:
-    wd, row = _edited_workdir(chat, tmp_path, restorable=False)
+    changes = TurnChanges()
+    changes.note_untracked()
+    wd, row = _edited_workdir(chat, tmp_path, changes)
 
     undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
 
@@ -952,28 +924,6 @@ def test_undo_keeps_the_files_of_a_card_not_based_on_the_turns_start(
     assert (wd / "added.txt").exists()
 
 
-def test_only_a_card_diffed_from_the_turns_start_restores_files(
-    chat: _Chat, tmp_path: Path
-) -> None:
-    project: Project = chat.project
-    project.workflow_sha = "a" * 40
-    chat.db.commit()
-    wd = clone_seeded(project, tmp_path, {"config.yaml": "scenario: base\n"})
-    project.workflow_sha = head_sha_at(wd)
-    chat.db.commit()
-    based = chat.reply(_own("config.yaml"))
-    snapshot_turn_base(project.id, based.id)
-    (wd / "config.yaml").write_text("scenario: agent\n")
-    assert snapshot_turn(chat.db, chat.session.id, based.id).restorable
-    based.active = False
-    chat.db.commit()
-    # A regenerated reply whose own start snapshot failed.
-    unbased = chat.reply(_own("config.yaml"))
-    (wd / "config.yaml").write_text("scenario: again\n")
-
-    assert not snapshot_turn(chat.db, chat.session.id, unbased.id).restorable
-
-
 def test_undo_keeps_a_file_the_user_edited_after_the_turn(
     chat: _Chat, tmp_path: Path
 ) -> None:
@@ -984,6 +934,9 @@ def test_undo_keeps_a_file_the_user_edited_after_the_turn(
 
     assert (undone.restored_files, undone.kept_files) == (1, ["config.yaml"])
     assert (wd / "config.yaml").read_text() == "scenario: user\n"
+    # The revert holds the restored path alone, the user's edit stays pending.
+    assert _git(wd, "diff", "--name-only", "HEAD^", "HEAD") == "added.txt"
+    assert _git(wd, "status", "--porcelain").split() == ["M", "config.yaml"]
     assert not (wd / "added.txt").exists()
 
 
@@ -992,6 +945,8 @@ def test_undo_restores_the_changed_files_requests_a_publish_and_leaves_a_user_ed
 ) -> None:
     wd, row = _edited_workdir(chat, tmp_path)
     (wd / "notes.md").write_text("user edit\n")
+    chat.db.execute(delete(StorePublishRequest))
+    chat.db.commit()
 
     undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
 
@@ -1006,6 +961,27 @@ def test_undo_restores_the_changed_files_requests_a_publish_and_leaves_a_user_ed
         "write",
         row.id,
     )
+
+
+@pytest.mark.parametrize("missing", ["config.yaml", ".git"])
+def test_undo_on_a_half_rebuilt_workdir_is_refused_untouched(
+    chat: _Chat, tmp_path: Path, missing: str
+) -> None:
+    wd, row = _edited_workdir(chat, tmp_path)
+    chat.project.snapshot_version = 1
+    chat.db.commit()
+    rebuild_marker(wd).parent.mkdir(parents=True, exist_ok=True)
+    rebuild_marker(wd).touch()
+    (wd / missing).rename(tmp_path / "missing")
+
+    with pytest.raises(UnavailableError, match="not restored yet"):
+        undo_turn(chat.db, chat.access, chat.session.id, row.id)
+
+    chat.db.rollback()
+    (tmp_path / "missing").rename(wd / missing)
+    rebuild_marker(wd).unlink()
+    undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
+    assert (undone.restored_files, undone.kept_files) == (2, [])
 
 
 def test_undo_with_a_held_run_and_changed_files_is_refused_untouched(
@@ -1024,9 +1000,11 @@ def test_undo_with_a_held_run_and_changed_files_is_refused_untouched(
     made_id = chat.report("fresh", turn=row)
     chat.write(edited_id, "agent text", turn=row)
 
+    head = _git(wd, "rev-parse", "HEAD")
     with pytest.raises(ConflictError) as refused:
         undo_turn(chat.db, chat.access, chat.session.id, row_id)
 
+    assert _git(wd, "rev-parse", "HEAD") == head
     # The client keeps the turn's undo for a retry on this code.
     assert refused.value.code == ErrorCode.RUN_IN_PROGRESS
     chat.db.expire_all()
@@ -1053,8 +1031,112 @@ def test_undo_with_a_held_run_and_changed_files_is_refused_untouched(
     assert (wd / "config.yaml").read_text() == "scenario: base\n"
 
 
+def _start_run(project_id: uuid.UUID) -> None:
+    """Insert a queued run as another request does, without the workdir lock."""
+    with new_session() as other:
+        project = other.get(Project, project_id)
+        add_run(other, project=project, status=RunStatus.QUEUED, exit_code=None)
+
+
+def _start_turn(session_id: uuid.UUID) -> None:
+    with new_session() as other:
+        prompt = add_prompt(other, other.get(AgentSession, session_id))
+        add_reply(other, prompt, TurnChanges(), status=MessageStatus.STREAMING)
+
+
+def _at_commit(
+    db: Session, number: int, then: Callable[[], None], *, before: bool = False
+) -> None:
+    """Call ``then`` around the ``number``th commit ``db`` makes from here on."""
+    seen: list[None] = []
+
+    def on_commit(_db: Session) -> None:
+        seen.append(None)
+        if len(seen) == number:
+            then()
+
+    event.listen(db, "before_commit" if before else "after_commit", on_commit)
+
+
+# An undo that restores files commits ahead of the workdir lock, then its publish
+# request, then itself.
+_AHEAD_OF_THE_LOCK, _PUBLISH_REQUEST, _UNDO = 1, 2, 3
+
+
+@pytest.mark.parametrize(
+    ("meanwhile", "refusal"),
+    [("run", "workdir edits are refused"), ("turn", "Only the last reply")],
+)
+def test_undo_is_refused_for_what_started_while_it_waited_for_the_workdir(
+    chat: _Chat, tmp_path: Path, meanwhile: str, refusal: str
+) -> None:
+    wd, row = _edited_workdir(chat, tmp_path)
+    row_id = row.id
+    made_id = chat.report("fresh", turn=row)
+    project_id, session_id = chat.project.id, chat.session.id
+    chat.db.execute(delete(StorePublishRequest))
+    chat.db.commit()
+    head = _git(wd, "rev-parse", "HEAD")
+    start = {
+        "run": lambda: _start_run(project_id),
+        "turn": lambda: _start_turn(session_id),
+    }[meanwhile]
+    _at_commit(chat.db, _AHEAD_OF_THE_LOCK, start)
+
+    with pytest.raises(ConflictError, match=refusal):
+        undo_turn(chat.db, chat.access, session_id, row_id)
+
+    chat.db.rollback()
+    assert _git(wd, "rev-parse", "HEAD") == head
+    assert (wd / "config.yaml").read_text() == "scenario: agent\n"
+    assert (wd / "added.txt").exists()
+    assert chat.db.get(Document, made_id) is not None
+    assert chat.db.scalars(select(StorePublishRequest)).all() == []
+    assert chat.db.get(AgentMessage, row_id).turn_changes.get("undone") is None
+
+
+def test_undo_is_refused_for_a_run_that_starts_after_its_publish_request(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    wd, row = _edited_workdir(chat, tmp_path)
+    row_id = row.id
+    made_id = chat.report("fresh", turn=row)
+    project_id = chat.project.id
+    head = _git(wd, "rev-parse", "HEAD")
+    _at_commit(chat.db, _PUBLISH_REQUEST, lambda: _start_run(project_id))
+
+    with pytest.raises(ConflictError, match="workdir edits are refused"):
+        undo_turn(chat.db, chat.access, chat.session.id, row_id)
+
+    assert _git(wd, "rev-parse", "HEAD") == head
+    assert (wd / "config.yaml").read_text() == "scenario: agent\n"
+    assert (wd / "added.txt").exists()
+    assert chat.db.get(Document, made_id) is not None
+    assert chat.db.get(AgentMessage, row_id).turn_changes.get("undone") is None
+
+
+def test_a_run_dispatched_while_undo_restores_waits_for_it(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    _wd, row = _edited_workdir(chat, tmp_path)
+    dispatch = threading.Thread(target=_start_run, args=(chat.project.id,))
+    waited: list[bool] = []
+
+    def start() -> None:
+        dispatch.start()
+        dispatch.join(timeout=0.3)
+        waited.append(dispatch.is_alive())
+
+    _at_commit(chat.db, _UNDO, start, before=True)
+
+    undo_turn(chat.db, chat.access, chat.session.id, row.id)
+    dispatch.join()
+
+    assert waited == [True]
+
+
 def test_undo_of_a_reaped_turn_lists_its_edited_files_as_kept(chat: _Chat) -> None:
-    changes = _own("config.yaml", "added.txt")
+    changes = own_paths("config.yaml", "added.txt")
     changes.note_study("lock_scope")
     # A reaped turn settles its live card, which never diffed the files.
     row = chat.reply(changes, status=MessageStatus.INTERRUPTED)
@@ -1110,89 +1192,140 @@ def test_an_open_turn_and_a_turn_without_a_record_are_refused(chat: _Chat) -> No
         undo_turn(chat.db, chat.access, chat.session.id, open_row.id)
 
 
-def test_undo_moves_the_turn_snapshot_back_to_its_base(
-    chat: _Chat, tmp_path: Path
-) -> None:
-    _, row = _edited_workdir(chat, tmp_path)
-    card = _card(row)
-    row.tree_sha = card.to_tree
+def _finish(chat: _Chat, row: AgentMessage) -> ChangeCardPart:
+    """Commit and settle the streaming reply as a turn's end does, return its card."""
+    commit_pending(chat.project.id, user_id=None, turn_id=row.id)
+    chat.db.refresh(row)
+    row.turn_changes = {**row.turn_changes, "committed": True}
+    parts = AgentMessageParts.model_validate(row.parts).parts
+    finalize_row(chat.db, row, MessageStatus.COMPLETE, parts, None)
     chat.db.commit()
-
-    undo_turn(chat.db, chat.access, chat.session.id, row.id)
-
-    chat.db.expire_all()
-    # The next turn bases its diff on this, so it must not hold the undone edits.
-    assert chat.db.get(AgentMessage, row.id).tree_sha == card.from_tree
+    chat.db.refresh(row)
+    return _card(row)
 
 
-def test_a_turn_diffs_from_its_start_so_undo_keeps_earlier_edits(
-    chat: _Chat, tmp_path: Path
-) -> None:
+def _cloned(chat: _Chat, tmp_path: Path) -> Path:
     project: Project = chat.project
     project.workflow_sha = "a" * 40
     chat.db.commit()
-    wd = clone_seeded(
+    return clone_seeded(
         project, tmp_path, {"config.yaml": "scenario: base\n", "notes.md": "mine\n"}
     )
-    # An edit from before the turn: the user's own, or an earlier session's.
+
+
+def _streaming(chat: _Chat, changes: TurnChanges) -> AgentMessage:
+    """A reply whose turn starts now, what is pending committed first."""
+    commit_pending(chat.project.id, user_id=None)
+    return chat.reply(changes, status=MessageStatus.STREAMING)
+
+
+def test_a_turns_card_leaves_out_edits_from_before_it(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    wd = _cloned(chat, tmp_path)
+    # The user's own, or an earlier session's.
     (wd / "notes.md").write_text("user edit\n")
-    row = chat.reply(_own("config.yaml"))
-    snapshot_turn_base(project.id, row.id)
+    row = _streaming(chat, own_paths("config.yaml"))
     (wd / "config.yaml").write_text("scenario: agent\n")
 
-    card = snapshot_turn(chat.db, chat.session.id, row.id)
+    card = _finish(chat, row)
 
-    assert card is not None
     assert [f.path for f in card.files] == ["config.yaml"]
-    assert restore_paths(project, card.from_tree, card.to_tree).restored == 1
+    undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
+    assert undone.restored_files == 1
     assert (wd / "notes.md").read_text() == "user edit\n"
     assert (wd / "config.yaml").read_text() == "scenario: base\n"
 
 
-def _started(
-    chat: _Chat, changes: TurnChanges, tmp_path: Path
-) -> tuple[Path, AgentMessage]:
-    """A cloned workdir and a reply whose start snapshot is taken."""
-    project: Project = chat.project
-    project.workflow_sha = "a" * 40
-    chat.db.commit()
-    wd = clone_seeded(
-        project, tmp_path, {"config.yaml": "scenario: base\n", "notes.md": "mine\n"}
-    )
-    row = chat.reply(changes)
-    snapshot_turn_base(project.id, row.id)
-    return wd, row
+def test_undo_commits_a_restored_file_that_an_ignore_rule_covers(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    wd = _cloned(chat, tmp_path)
+    (wd / ".gitignore").write_text("*.md\n")
+    row = _streaming(chat, own_paths("notes.md"))
+    (wd / "notes.md").unlink()
+    _finish(chat, row)
+    assert "notes.md" not in git("ls-tree", "--name-only", "HEAD", cwd=wd).split()
+
+    undo_turn(chat.db, chat.access, chat.session.id, row.id)
+
+    assert git("show", "HEAD:notes.md", cwd=wd) == "mine"
+    assert (wd / "notes.md").read_text() == "mine\n"
 
 
 def test_a_file_another_writer_changed_during_the_turn_is_not_the_turns(
     chat: _Chat, tmp_path: Path
 ) -> None:
-    wd, row = _started(chat, _own("config.yaml"), tmp_path)
+    wd = _cloned(chat, tmp_path)
+    row = _streaming(chat, own_paths("config.yaml"))
     (wd / "config.yaml").write_text("scenario: agent\n")
     # The user saves a file while the agent is thinking.
     (wd / "notes.md").write_text("user edit\n")
 
-    card = snapshot_turn(chat.db, chat.session.id, row.id)
+    card = _finish(chat, row)
 
-    assert card is not None
     assert [f.path for f in card.files] == ["config.yaml"]
-    assert restore_paths(chat.project, card.from_tree, card.to_tree).restored == 1
+    undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
+    assert undone.restored_files == 1
     assert (wd / "notes.md").read_text() == "user edit\n"
+
+
+def test_undo_keeps_an_upload_over_a_file_the_turn_had_already_changed(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    wd = _cloned(chat, tmp_path)
+    row = _streaming(chat, own_paths("config.yaml"))
+    (wd / "config.yaml").write_text("scenario: agent\n")
+    # As a run dispatch does in the middle of the turn.
+    commit_pending(chat.project.id, user_id=None, turn_id=row.id)
+    upload_workdir_file(chat.db, chat.access, "config.yaml", [b"scenario: user\n"])
+
+    _finish(chat, row)
+
+    undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
+    assert undone.kept_files == ["config.yaml"]
+    assert (wd / "config.yaml").read_text() == "scenario: user\n"
+
+
+def test_undo_keeps_an_upload_made_during_a_tool_call(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    wd = _cloned(chat, tmp_path)
+    changes = TurnChanges()
+    row = _streaming(chat, changes)
+    before = tip_tree(chat.project.id)
+    (wd / "config.yaml").write_text("scenario: agent\n")
+    for name in ("notes.md", "both.md"):
+        upload_workdir_file(chat.db, chat.access, name, [b"user\n"])
+    # The call edits one of the uploads after the user made it.
+    (wd / "both.md").unlink()
+    (wd / "both.md").write_text("agent\n")
+    later = time.time() + 60
+    os.utime(wd / "both.md", (later, later))
+
+    changes.note_paths(paths_since(chat.project.id, before, row.id))
+
+    assert set(changes.paths) == {"config.yaml", "both.md"}
+    row.turn_changes = changes.to_record()
+    chat.db.commit()
+    _finish(chat, row)
+    undo_turn(chat.db, chat.access, chat.session.id, row.id)
+    assert (wd / "notes.md").read_text() == "user\n"
     assert (wd / "config.yaml").read_text() == "scenario: base\n"
 
 
 def test_a_turn_whose_tool_calls_went_untracked_lists_its_files_but_keeps_them(
     chat: _Chat, tmp_path: Path
 ) -> None:
-    changes = _own("config.yaml")
+    wd = _cloned(chat, tmp_path)
+    changes = own_paths("config.yaml")
     changes.note_untracked()
-    wd, row = _started(chat, changes, tmp_path)
+    row = _streaming(chat, changes)
     (wd / "config.yaml").write_text("scenario: agent\n")
-    (wd / "notes.md").write_text("user edit\n")
+    (wd / "notes.md").write_text("unseen\n")
 
-    card = snapshot_turn(chat.db, chat.session.id, row.id)
+    card = _finish(chat, row)
 
-    assert card is not None
     assert [f.path for f in card.files] == ["config.yaml", "notes.md"]
     assert not card.restorable
 
@@ -1200,29 +1333,23 @@ def test_a_turn_whose_tool_calls_went_untracked_lists_its_files_but_keeps_them(
 def test_a_regenerated_reply_keeps_an_edit_made_between_the_attempts(
     chat: _Chat, tmp_path: Path
 ) -> None:
-    project: Project = chat.project
-    project.workflow_sha = "a" * 40
-    chat.db.commit()
-    wd = clone_seeded(
-        project, tmp_path, {"config.yaml": "scenario: base\n", "notes.md": "mine\n"}
-    )
-    first = chat.reply(_own("config.yaml"))
-    snapshot_turn_base(project.id, first.id)
+    wd = _cloned(chat, tmp_path)
+    first = _streaming(chat, own_paths("config.yaml"))
     (wd / "config.yaml").write_text("scenario: first\n")
-    snapshot_turn(chat.db, chat.session.id, first.id)
+    _finish(chat, first)
     first.active = False
     chat.db.commit()
     # The user's edit between the attempts is not the regenerated reply's.
     (wd / "notes.md").write_text("user edit\n")
-    second = chat.reply(_own("added.txt"))
-    snapshot_turn_base(project.id, second.id)
+    second = _streaming(chat, own_paths("added.txt"))
     (wd / "added.txt").write_text("new\n")
 
-    card = snapshot_turn(chat.db, chat.session.id, second.id)
+    card = _finish(chat, second)
 
-    assert card is not None
+    # The replaced attempt's edit stays on disk, so the new card holds it too.
     assert [f.path for f in card.files] == ["added.txt", "config.yaml"]
-    assert restore_paths(project, card.from_tree, card.to_tree).restored == 2
+    undone = undo_turn(chat.db, chat.access, chat.session.id, second.id).undone
+    assert undone.restored_files == 2
     assert (wd / "notes.md").read_text() == "user edit\n"
     assert (wd / "config.yaml").read_text() == "scenario: base\n"
     assert not (wd / "added.txt").exists()
@@ -1264,21 +1391,18 @@ def test_an_undo_that_another_undo_won_meanwhile_is_refused_untouched(
     assert (wd / "added.txt").exists()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
 def test_a_failed_file_restore_leaves_the_documents_and_the_turn_undoable(
-    chat: _Chat, tmp_path: Path
+    chat: _Chat, tmp_path: Path, request: pytest.FixtureRequest
 ) -> None:
     edited_id = chat.report("pre-turn text")
-    _, row = _edited_workdir(chat, tmp_path)
+    wd, row = _edited_workdir(chat, tmp_path)
     row_id = row.id
     made_id = chat.report("fresh", turn=row)
     chat.write(edited_id, "agent text", turn=row)
-    # The base tree is gone from the object store, so the restore fails.
-    envelope = AgentMessageParts.model_validate(row.parts)
-    for part in envelope.parts:
-        if isinstance(part, ChangeCardPart):
-            part.from_tree = "0" * 40
-    row.parts = envelope.model_dump(mode="json")
-    chat.db.commit()
+    # The folder takes no new file, so the restore cannot write.
+    wd.chmod(0o555)
+    request.addfinalizer(lambda: wd.chmod(0o755))
 
     with pytest.raises(UnprocessableError):
         undo_turn(chat.db, chat.access, chat.session.id, row_id)
@@ -1290,34 +1414,180 @@ def test_a_failed_file_restore_leaves_the_documents_and_the_turn_undoable(
     assert chat.db.get(AgentMessage, row_id).turn_changes.get("undone") is None
 
 
-def test_the_card_trees_of_a_regenerated_reply_outlive_a_gc(
+def test_undo_restores_a_regenerated_reply_after_a_gc(
     chat: _Chat, tmp_path: Path
 ) -> None:
-    project: Project = chat.project
-    project.workflow_sha = "a" * 40
-    chat.db.commit()
-    wd = clone_seeded(
-        project, tmp_path, {"config.yaml": "scenario: base\n", "notes.md": "mine\n"}
-    )
-    first = chat.reply(_own("config.yaml"))
-    snapshot_turn_base(project.id, first.id)
+    wd = _cloned(chat, tmp_path)
+    first = _streaming(chat, own_paths("config.yaml"))
     (wd / "config.yaml").write_text("scenario: first\n")
-    snapshot_turn(chat.db, chat.session.id, first.id)
+    _finish(chat, first)
     first.active = False
     chat.db.commit()
     (wd / "notes.md").write_text("user edit\n")
-    second = chat.reply(_own("added.txt"))
-    snapshot_turn_base(project.id, second.id)
+    second = _streaming(chat, own_paths("added.txt"))
     (wd / "added.txt").write_text("new\n")
-    card = snapshot_turn(chat.db, chat.session.id, second.id)
-    assert card is not None
+    _finish(chat, second)
 
-    # Both trees are grafts no snapshot wrote, so only their anchors keep them.
+    # No ref holds a restore's trees, so they have to come from the commits.
     subprocess.run(
         ["git", "-c", "gc.reflogExpireUnreachable=now", "gc", "--prune=now", "-q"],
         cwd=wd,
         check=True,
     )
+    undone = undo_turn(chat.db, chat.access, chat.session.id, second.id).undone
 
-    assert restore_paths(project, card.from_tree, card.to_tree).restored == 2
+    assert undone.restored_files == 2
     assert (wd / "config.yaml").read_text() == "scenario: base\n"
+    assert (wd / "notes.md").read_text() == "user edit\n"
+
+
+def _git(wd: Path, *args: str) -> str:
+    return git("-c", "core.quotePath=false", *args, cwd=wd)
+
+
+def test_undo_adds_one_commit_reverting_the_turns_paths(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    wd, row = _edited_workdir(chat, tmp_path)
+    turn = _git(wd, "rev-parse", "HEAD")
+    # Someone else's later change to another path stays pending.
+    (wd / "notes.md").write_text("user edit\n")
+
+    undo_turn(chat.db, chat.access, chat.session.id, row.id)
+
+    assert _git(wd, "rev-parse", "HEAD^") == turn
+    assert _git(wd, "diff", "--name-only", "HEAD", f"{turn}^") == ""
+    assert _git(wd, "status", "--porcelain").split() == ["M", "notes.md"]
+    by = chat.access.user.username
+    assert _git(wd, "log", "-1", "--format=%an|%s") == f'{by}|Undo "done"'
+    assert _git(wd, "log", "-1", "--format=%b").strip() == (
+        f"This reverts commit {turn}.\n\nUndoes: {row.id}"
+    )
+
+
+def test_an_undo_whose_commit_failed_reverts_the_turn_on_a_retry(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    wd, row = _edited_workdir(chat, tmp_path)
+    row_id = row.id
+    turn = _git(wd, "rev-parse", "HEAD")
+    lock = wd / ".git" / "HEAD.lock"
+    lock.touch(exist_ok=False)
+    with pytest.raises(UnprocessableError, match="lock"):
+        undo_turn(chat.db, chat.access, chat.session.id, row_id)
+    chat.db.rollback()
+    lock.unlink()
+    assert (wd / "config.yaml").read_text() == "scenario: base\n"
+
+    undone = undo_turn(chat.db, chat.access, chat.session.id, row_id).undone
+
+    assert (undone.restored_files, undone.kept_files) == (2, [])
+    assert _git(wd, "rev-parse", "HEAD^") == turn
+    assert _git(wd, "diff", "--name-only", "HEAD", f"{turn}^") == ""
+
+
+def _regenerate(chat: _Chat, wd: Path, replaced: AgentMessage) -> AgentMessage:
+    """A committed reply to the same prompt that edits notes.md alone."""
+    replaced.active = False
+    chat.db.commit()
+    row = _streaming(chat, own_paths("notes.md"))
+    (wd / "notes.md").write_text("again\n")
+    _finish(chat, row)
+    return row
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["reverted", "no-commit"])
+def test_a_reply_regenerated_after_an_undo_lists_its_own_files_alone(
+    chat: _Chat, tmp_path: Path, *, kept: bool
+) -> None:
+    wd, first = _edited_workdir(chat, tmp_path)
+    if kept:
+        # Changed since the turn, so the undo keeps both and makes no commit.
+        (wd / "config.yaml").write_text("scenario: user\n")
+        (wd / "added.txt").write_text("user\n")
+    undone = undo_turn(chat.db, chat.access, chat.session.id, first.id).undone
+    assert len(undone.kept_files) == (2 if kept else 0)
+
+    second = _regenerate(chat, wd, first)
+
+    assert [f.path for f in _card(second).files] == ["notes.md"]
+
+
+def test_an_undo_without_a_commit_still_covers_every_attempt(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    wd, first = _edited_workdir(chat, tmp_path)
+    second = _regenerate(chat, wd, first)
+    for name in ("config.yaml", "added.txt", "notes.md"):
+        (wd / name).write_text("user\n")
+    undo_turn(chat.db, chat.access, chat.session.id, second.id)
+
+    second.active = False
+    chat.db.commit()
+    third = _streaming(chat, own_paths("late.txt"))
+    (wd / "late.txt").write_text("late\n")
+
+    assert [f.path for f in _finish(chat, third).files] == ["late.txt"]
+
+
+def test_a_change_to_a_restored_file_is_not_the_undone_turns(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    wd, row = _edited_workdir(chat, tmp_path)
+    # Its end commit failed, after one from before a run.
+    row.turn_changes = {**row.turn_changes, "committed": False}
+    chat.db.commit()
+    undo_turn(chat.db, chat.access, chat.session.id, row.id)
+
+    (wd / "config.yaml").write_text("scenario: upload\n")
+    commit_pending(chat.project.id, user_id=chat.session.user_id)
+
+    assert _git(wd, "log", "-1", "--format=%an") == chat.session.owner.username
+
+
+def test_undo_reverts_a_turns_commit_from_before_a_run_and_the_one_at_its_end(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    wd = _cloned(chat, tmp_path)
+    row = _streaming(chat, own_paths("config.yaml", "added.txt"))
+    pin = _git(wd, "rev-parse", "HEAD")
+    (wd / "config.yaml").write_text("scenario: agent\n")
+    # What a dispatch inside the turn does.
+    commit_pending(chat.project.id, user_id=None, turn_id=row.id)
+    mid = _git(wd, "rev-parse", "HEAD")
+    run = chat.run(RunStatus.COMPLETED)
+    run.git_sha = mid
+    chat.db.commit()
+    (wd / "added.txt").write_text("new\n")
+    _finish(chat, row)
+    end = _git(wd, "rev-parse", "HEAD")
+
+    undone = undo_turn(chat.db, chat.access, chat.session.id, row.id).undone
+
+    assert undone.restored_files == 2
+    assert _git(wd, "diff", "--name-only", pin, "HEAD") == ""
+    assert _git(wd, "log", "-1", "--format=%b").strip().splitlines() == [
+        f"This reverts commit {mid}.",
+        f"This reverts commit {end}.",
+        "",
+        f"Undoes: {row.id}",
+    ]
+    chat.db.expire_all()
+    assert chat.db.get(Run, run.id).git_sha == mid
+    refs = _git(wd, "for-each-ref", "--format=%(refname)")
+    assert "refs/pypsa-app/turn" not in refs
+
+
+def test_undo_of_a_regenerated_reply_reverts_both_attempts(
+    chat: _Chat, tmp_path: Path
+) -> None:
+    wd, first = _edited_workdir(chat, tmp_path)
+    second = _regenerate(chat, wd, first)
+
+    undo_turn(chat.db, chat.access, chat.session.id, second.id)
+
+    assert _git(wd, "diff", "--name-only", "origin/main", "HEAD") == ""
+    assert _git(wd, "log", "-1", "--format=%(trailers:only)").strip().splitlines() == [
+        f"Undoes: {first.id}",
+        f"Undoes: {second.id}",
+    ]

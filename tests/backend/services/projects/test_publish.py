@@ -24,6 +24,7 @@ from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.projects.workdir import upload_workdir_file
 from pypsa_app.backend.services.store import snapshots
 from pypsa_app.backend.services.store.snapshots import current_files
+from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.paths import local_store, project_dir
 from tests.support.git import git
 from tests.support.hubstore import hub_bucket
@@ -451,6 +452,35 @@ def test_a_registered_publish_keeps_an_absent_retrieved_row(
     assert _local_publish(db, project) == 2
 
     assert "cutouts/c.nc" in current_files(db, project.id)
+
+
+@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
+def test_a_registered_publish_records_the_commit_of_the_app_ref(
+    registered_env,
+) -> None:
+    db, _user, project = registered_env
+    wd = project_dir(project)
+    git("init", "-q", "-b", "main", cwd=wd)
+    put_file(project, "a.txt", b"mine")
+    git("add", "a.txt", cwd=wd)
+    git("commit", "-qm", "init", cwd=wd)
+    pin = git("rev-parse", "HEAD", cwd=wd)
+    put_file(project, "b.txt", b"added by a turn")
+    commit = history.commit_paths(
+        project, {"b.txt"}, author=history.ASSISTANT, subject="add b", trailers=[]
+    )
+
+    _local_publish(db, project)
+
+    snap = db.scalar(
+        sa.select(StoreSnapshot).where(StoreSnapshot.project_id == project.id)
+    )
+    assert snap.git_sha == commit != pin
+    files = current_files(db, project.id)
+    assert {path: f.tracked for path, f in files.items()} == {
+        "a.txt": True,
+        "b.txt": True,
+    }
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])

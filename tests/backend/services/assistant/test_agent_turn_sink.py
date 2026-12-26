@@ -4,19 +4,23 @@ frames after it, and the terminal writes."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 import uuid
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
-from pydantic_ai.messages import RetryPromptPart, ToolReturnPart
+from pydantic_ai.messages import ModelMessage, RetryPromptPart, ToolReturnPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import event, select
 
+from pypsa_app.backend.agent import turn_job
 from pypsa_app.backend.agent.effects import Effects
 from pypsa_app.backend.agent.events import note_changes
-from pypsa_app.backend.database import get_engine
+from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.jobs import queue
+from pypsa_app.backend.jobs.inloop import JobSignals
 from pypsa_app.backend.models import (
     AgentMessage,
     AgentSession,
@@ -25,6 +29,7 @@ from pypsa_app.backend.models import (
     Project,
     StorePublishRequest,
     TitleSource,
+    WorkdirWrite,
 )
 from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
@@ -52,7 +57,6 @@ from pypsa_app.backend.schemas.session_events import (
     ToolResultFrame,
     WireFrame,
 )
-from pypsa_app.backend.services.assistant import turn_sink
 from pypsa_app.backend.services.assistant.announce import (
     announce_messages,
     announce_turn_opened,
@@ -75,21 +79,28 @@ from pypsa_app.backend.services.assistant.turn_sink import (
     TurnSink,
     interrupt_turn,
     place,
-    snapshot_turn_base,
 )
 from pypsa_app.backend.services.metering.llm import (
     MeteringTransport,
     UsageContext,
     usage_context,
 )
+from pypsa_app.backend.services.projects.history import commit_pending
+from pypsa_app.backend.services.projects.publish import (
+    history_lock,
+    request_publish,
+)
 from tests.support.agent import deps_for, handover_line, session_frames
+from tests.support.agent_llm import patch_build_model
 from tests.support.agent_monitors import add_run, add_session, arm_run, make_ready
-from tests.support.git import clone_seeded
+from tests.support.git import clone_seeded, commits_on_top, git
 from tests.support.settings import settings_override
+from tests.support.turns import add_reply
 from tests.support.users import add_project, add_user
 from tests.support.waiting import async_wait_for
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Iterator
     from pathlib import Path
 
     from sqlalchemy.orm import Session
@@ -208,6 +219,26 @@ def _sink(log: MemorySessionLog, turn: _Turn) -> TurnSink:
 @pytest.fixture
 def sink(turn: _Turn, log: MemorySessionLog) -> TurnSink:
     return _sink(log, turn)
+
+
+@pytest.fixture
+def repo(turn: _Turn, engine_db: Session, tmp_path: Path) -> Path:
+    """The turn's project with a cloned workdir."""
+    turn.project.workflow_sha = "a" * 40
+    turn.user.email = "ada@example.org"
+    engine_db.commit()
+    files = {"a.py": "x\n", "notes.md": "one\n", ".gitignore": "results/\n"}
+    return clone_seeded(turn.project, tmp_path, files)
+
+
+def _cards(row: AgentMessage) -> list[ChangeCardPart]:
+    return [p for p in _stored(row) if isinstance(p, ChangeCardPart)]
+
+
+def _record(*paths: str) -> ChangesRecorded:
+    changes = TurnChanges()
+    changes.note_paths(paths)
+    return ChangesRecorded(changes.to_record())
 
 
 async def _wire(log: MemorySessionLog, turn: _Turn) -> list[WireFrame]:
@@ -498,18 +529,17 @@ async def test_the_settled_frame_is_last_and_carries_the_change_card(
     sink: TurnSink,
     log: MemorySessionLog,
     engine_db: Session,
-    monkeypatch: pytest.MonkeyPatch,
+    repo: Path,
 ) -> None:
-    files = [ChangedFileEntry(path="a.py", status="M", additions=1, deletions=0)]
-    card = ChangeCardPart(type="change-card", files=files, from_tree="a", to_tree="b")
-    monkeypatch.setattr(turn_sink, "snapshot_turn", lambda *_a: card)
+    (repo / "a.py").write_text("y\n")
+    sink.put(_record("a.py"))
     sink.put(TextDelta("x"))
 
     await sink.finish("complete")
 
+    (card,) = _cards(turn.row(engine_db))
     # The turn's own settled card offers Undo.
-    card = card.model_copy(update={"undoable": True})
-    assert _stored(turn.row(engine_db))[-1] == card
+    assert card.undoable
     wire = await _wire(log, turn)
     assert [f.event for f in wire] == ["text-delta", "message"]
     last = wire[-1]
@@ -944,7 +974,8 @@ async def test_a_recorded_change_lands_on_the_row_and_each_record_replaces_the_l
 
     await sink.finish("error")
 
-    assert turn.row(engine_db).turn_changes == last.to_record()
+    # The end of the turn also notes that its files are committed.
+    assert turn.row(engine_db).turn_changes == {**last.to_record(), "committed": True}
 
 
 async def test_an_interrupted_turn_keeps_its_record(
@@ -963,7 +994,7 @@ async def test_an_interrupted_turn_keeps_its_record(
 
 
 def test_place_keeps_one_change_card_per_message() -> None:
-    live = ChangeCardPart(type="change-card", files=[], from_tree=None, to_tree=None)
+    live = ChangeCardPart(type="change-card", files=[])
     parts = [TextPart(type="text", text="x"), live]
 
     assert place(parts, live.model_copy(update={"live": True})) == 1
@@ -1005,15 +1036,9 @@ async def test_only_a_study_call_that_went_through_notes_a_step(
     assert changes.study_steps == noted
 
 
-def _edit_workdir(
-    turn: _Turn, engine_db: Session, root: Path, changes: TurnChanges
-) -> None:
-    """Give the turn a real workdir whose ``a.py`` its tool calls edit."""
-    turn.project.workflow_sha = "a" * 40
-    engine_db.commit()
-    wd = clone_seeded(turn.project, root, {"a.py": "x\n"})
-    snapshot_turn_base(turn.project.id, turn.id)
-    (wd / "a.py").write_text("y\n")
+def _edit_workdir(repo: Path, changes: TurnChanges) -> None:
+    """Edit ``a.py`` as a tool call of the turn does."""
+    (repo / "a.py").write_text("y\n")
     changes.note_paths(["a.py"])
 
 
@@ -1021,7 +1046,7 @@ async def test_the_settled_card_merges_the_files_and_is_not_live(
     turn: _Turn,
     sink: TurnSink,
     engine_db: Session,
-    tmp_path: Path,
+    repo: Path,
 ) -> None:
     run = add_run(engine_db, project=turn.project, configfile="cfg.yaml")
     changes = TurnChanges()
@@ -1035,8 +1060,8 @@ async def test_the_settled_card_merges_the_files_and_is_not_live(
             )
         ]
     )
-    _edit_workdir(turn, engine_db, tmp_path, changes)
-    live = changes.card(engine_db, [], None, None, live=True)
+    _edit_workdir(repo, changes)
+    live = changes.card(engine_db, live=True)
     assert live is not None
     sink.put(NewPart(live))
     sink.put(ChangesRecorded(changes.to_record()))
@@ -1048,9 +1073,9 @@ async def test_the_settled_card_merges_the_files_and_is_not_live(
     assert card.files == [
         ChangedFileEntry(path="a.py", status="modified", additions=1, deletions=1)
     ]
-    assert card.from_tree
-    assert card.to_tree
-    assert card.from_tree != card.to_tree
+    assert card.commit
+    assert card.parent
+    assert card.commit != card.parent
     assert [t.action for t in card.tabs] == ["opened"]
     assert [r.run_id for r in card.runs] == [run.id]
 
@@ -1058,9 +1083,7 @@ async def test_the_settled_card_merges_the_files_and_is_not_live(
 async def test_an_empty_turn_settles_with_no_card(
     turn: _Turn, sink: TurnSink, engine_db: Session
 ) -> None:
-    stale = ChangeCardPart(
-        type="change-card", files=[], from_tree=None, to_tree=None, live=True
-    )
+    stale = ChangeCardPart(type="change-card", files=[], live=True)
     sink.put(NewPart(stale))
 
     await sink.finish("complete")
@@ -1071,10 +1094,10 @@ async def test_an_empty_turn_settles_with_no_card(
 
 
 async def test_a_workdir_only_turn_gives_a_files_only_card(
-    turn: _Turn, sink: TurnSink, engine_db: Session, tmp_path: Path
+    turn: _Turn, sink: TurnSink, engine_db: Session, repo: Path
 ) -> None:
     changes = TurnChanges()
-    _edit_workdir(turn, engine_db, tmp_path, changes)
+    _edit_workdir(repo, changes)
     sink.put(ChangesRecorded(changes.to_record()))
 
     await sink.finish("complete")
@@ -1108,3 +1131,327 @@ async def test_a_live_card_is_read_off_the_event_loop(
 
     assert read_on
     assert loop_thread not in read_on
+
+
+async def test_a_turn_that_edits_a_tracked_file_ends_in_one_commit(
+    turn: _Turn, sink: TurnSink, engine_db: Session, repo: Path
+) -> None:
+    (repo / "a.py").write_text("y\n")
+    sink.put(_record("a.py"))
+    sink.put(TextDelta("## Raised the **cap**\n\nDetails."))
+
+    await sink.finish("complete")
+
+    email = "assistant@pypsa-app.invalid"
+    assert commits_on_top(repo, "%an <%ae>|%s") == [
+        f"PyPSA assistant <{email}>|Raised the cap"
+    ]
+    trailers = git("log", "-1", "--format=%(trailers:only)", cwd=repo)
+    assert trailers.splitlines() == [
+        f"Session: {turn.session.id}",
+        f"Turn: {turn.id}",
+        f"Requested-by: {turn.user.username} <ada@example.org>",
+    ]
+    (card,) = _cards(turn.row(engine_db))
+    assert card.commit == git("rev-parse", "HEAD", cwd=repo)
+    assert card.parent == git("rev-parse", "HEAD^", cwd=repo)
+    assert [(f.path, f.status) for f in card.files] == [("a.py", "modified")]
+    assert card.restorable
+
+
+async def test_a_turn_with_ignored_edits_alone_adds_no_commit(
+    turn: _Turn, sink: TurnSink, engine_db: Session, repo: Path
+) -> None:
+    (repo / "results").mkdir()
+    (repo / "results" / "out.csv").write_text("1\n")
+    sink.put(TextDelta("Ran it"))
+
+    await sink.finish("complete")
+
+    assert commits_on_top(repo) == []
+    assert _cards(turn.row(engine_db)) == []
+
+
+async def test_a_write_by_another_user_between_tool_calls_is_not_in_the_turn(
+    turn: _Turn, sink: TurnSink, engine_db: Session, repo: Path
+) -> None:
+    bob = add_user(engine_db, username="bob")
+    (repo / "a.py").write_text("y\n")
+    (repo / "notes.md").write_text("bob\n")
+    engine_db.add(
+        WorkdirWrite(
+            project_id=turn.project.id, path="notes.md", user_id=bob.id, cause="write"
+        )
+    )
+    engine_db.commit()
+    sink.put(_record("a.py"))
+    sink.put(TextDelta("Done"))
+
+    await sink.finish("complete")
+
+    assert commits_on_top(repo) == ["PyPSA assistant|Done", "bob|Edit notes.md"]
+    (card,) = _cards(turn.row(engine_db))
+    assert [f.path for f in card.files] == ["a.py"]
+
+
+async def test_a_cancelled_turn_commits(
+    turn: _Turn, sink: TurnSink, engine_db: Session, repo: Path
+) -> None:
+    (repo / "a.py").write_text("y\n")
+    sink.put(_record("a.py"))
+
+    await sink.finish("cancelled")
+
+    assert commits_on_top(repo) == ["PyPSA assistant|Assistant turn"]
+    assert _cards(turn.row(engine_db))[0].commit
+
+
+async def test_a_regenerated_replys_card_covers_the_replaced_reply(
+    turn: _Turn, sink: TurnSink, engine_db: Session, repo: Path, log: MemorySessionLog
+) -> None:
+    (repo / "a.py").write_text("first\n")
+    sink.put(_record("a.py"))
+    await sink.finish("complete")
+    turn.row(engine_db).active = False
+    engine_db.commit()
+    prompt = engine_db.get(AgentMessage, turn.prompt_id)
+    second = add_reply(engine_db, prompt, None, status=MessageStatus.STREAMING)
+    (repo / "notes.md").write_text("second\n")
+    again = TurnSink(
+        log,
+        turn.session.id,
+        second.id,
+        parts=[],
+        handover_line=handover_line,
+        window=WINDOW,
+    )
+    again.put(_record("notes.md"))
+
+    await again.finish("complete")
+
+    engine_db.refresh(second)
+    (card,) = _cards(second)
+    assert [f.path for f in card.files] == ["a.py", "notes.md"]
+    assert card.parent == git("rev-parse", "HEAD~2", cwd=repo)
+    assert card.commit == git("rev-parse", "HEAD", cwd=repo)
+
+
+@pytest.mark.parametrize(
+    ("absorbed", "restorable"),
+    [(True, False), (False, True)],
+    ids=["committed", "no-commit"],
+)
+async def test_a_card_over_an_untracked_attempts_commits_offers_no_undo(
+    turn: _Turn,
+    sink: TurnSink,
+    engine_db: Session,
+    repo: Path,
+    log: MemorySessionLog,
+    absorbed: bool,  # noqa: FBT001
+    restorable: bool,  # noqa: FBT001
+) -> None:
+    if absorbed:
+        # An edit of the user's that the commit at the turn's start missed.
+        (repo / "notes.md").write_text("the user's\n")
+    sink.put(ChangesRecorded(TurnChanges(untracked=True).to_record()))
+    await sink.finish("complete")
+    turn.row(engine_db).active = False
+    engine_db.commit()
+    prompt = engine_db.get(AgentMessage, turn.prompt_id)
+    second = add_reply(engine_db, prompt, None, status=MessageStatus.STREAMING)
+    (repo / "a.py").write_text("second\n")
+    again = TurnSink(
+        log,
+        turn.session.id,
+        second.id,
+        parts=[],
+        handover_line=handover_line,
+        window=WINDOW,
+    )
+    again.put(_record("a.py"))
+
+    await again.finish("complete")
+
+    engine_db.refresh(second)
+    (card,) = _cards(second)
+    assert card.restorable is restorable
+
+
+@contextlib.contextmanager
+def _refusing_commits(wd: Path) -> Iterator[None]:
+    """Make git fail to move HEAD or its branch, as another git process would."""
+    lock = wd / ".git" / "HEAD.lock"
+    lock.touch(exist_ok=False)
+    try:
+        yield
+    finally:
+        lock.unlink()
+
+
+@pytest.mark.parametrize("committed_before", [False, True])
+async def test_a_failed_commit_settles_the_turn_and_the_next_commit_is_the_turns(
+    turn: _Turn,
+    sink: TurnSink,
+    engine_db: Session,
+    repo: Path,
+    committed_before: bool,  # noqa: FBT001
+) -> None:
+    if committed_before:
+        # As a run dispatch does in the middle of a turn.
+        (repo / "a.py").write_text("before the run\n")
+        turn.row(engine_db).turn_changes = _record("a.py").record
+        engine_db.commit()
+        commit_pending(turn.project.id, user_id=None, turn_id=turn.id)
+    (repo / "a.py").write_text("y\n")
+    sink.put(_record("a.py"))
+    sink.put(TextDelta("Done"))
+
+    with _refusing_commits(repo):
+        assert await sink.finish("complete") is True
+
+    row = turn.row(engine_db)
+    assert row.status == MessageStatus.COMPLETE
+    assert turn.job_done(engine_db)
+    before = commits_on_top(repo)
+
+    commit_pending(turn.project.id, user_id=turn.user.id)
+
+    assert commits_on_top(repo) == [*before, "PyPSA assistant|Done"]
+    assert git("show", "HEAD:a.py", cwd=repo) == "y"
+
+
+@pytest.mark.parametrize("edited", [True, False])
+async def test_a_file_the_history_refuses_is_named_on_the_card_of_a_turn_with_edits(
+    turn: _Turn,
+    sink: TurnSink,
+    engine_db: Session,
+    repo: Path,
+    edited: bool,  # noqa: FBT001
+) -> None:
+    settings_override(mode="server", networks={"max_upload_size_mb": 1})
+    (repo / "big.bin").write_bytes(b"x" * ((1 << 20) + 1))
+    if edited:
+        (repo / "a.py").write_text("y\n")
+        sink.put(_record("a.py"))
+    sink.put(TextDelta("Done"))
+
+    await sink.finish("complete")
+
+    row = turn.row(engine_db)
+    assert row.status == MessageStatus.COMPLETE
+    assert commits_on_top(repo) == []
+    cards = _cards(row)
+    assert len(cards) == edited
+    for card in cards:
+        assert card.uncommitted is not None
+        assert card.uncommitted.startswith("'big.bin' is larger than the 1 MB")
+        assert not card.undoable
+
+
+async def test_a_turn_end_waits_for_a_publish_without_holding_it_up(
+    turn: _Turn,
+    sink: TurnSink,
+    engine_db: Session,
+    repo: Path,
+    request: pytest.FixtureRequest,
+) -> None:
+    (repo / "a.py").write_text("y\n")
+    sink.put(_record("a.py"))
+    await _settle_window(sink)
+    held = threading.Event()
+    committing = threading.Event()
+    proceed = threading.Event()
+
+    def on_execute(*args: Any) -> None:
+        # The commit's first read, just ahead of the history lock.
+        if "workdir_writes" in args[2]:
+            committing.set()
+
+    def publisher() -> None:
+        with history_lock(turn.project.id):
+            held.set()
+            assert proceed.wait(10)
+            # A publish writes rows that point at the message, under the lock.
+            with new_session() as db:
+                request_publish(db, turn.project.id, cause="turn", message_id=turn.id)
+                db.commit()
+
+    publishing = asyncio.create_task(asyncio.to_thread(publisher))
+    await asyncio.to_thread(held.wait, 10)
+    event.listen(get_engine(), "before_cursor_execute", on_execute)
+    request.addfinalizer(
+        lambda: event.remove(get_engine(), "before_cursor_execute", on_execute)
+    )
+    finishing = asyncio.create_task(sink.finish("complete"))
+    await async_wait_for(
+        lambda: committing.is_set() or None,
+        timeout=10,
+        message="the turn never got to its commit",
+    )
+    assert not finishing.done()
+    proceed.set()
+
+    async with asyncio.timeout(20):
+        await publishing
+        assert await finishing is True
+    assert commits_on_top(repo) == ["PyPSA assistant|Assistant turn"]
+
+
+@pytest.mark.parametrize("commit_fails", [False, True])
+async def test_a_turn_starts_by_committing_what_changed_before_it(
+    turn: _Turn,
+    sink: TurnSink,
+    engine_db: Session,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    commit_fails: bool,  # noqa: FBT001
+) -> None:
+    (repo / "notes.md").write_text("outside\n")
+
+    async def stream(
+        messages: list[ModelMessage], info: AgentInfo
+    ) -> AsyncIterator[str]:
+        (repo / "a.py").write_text("y\n")
+        yield "Done"
+
+    patch_build_model(monkeypatch, FunctionModel(stream_function=stream))
+    make_ready(engine_db)
+    turn_input = build_turn_input(engine_db, turn.row(engine_db), [])
+    engine_db.commit()
+    signals = JobSignals(cancel=asyncio.Event(), stop=asyncio.Event())
+    signals.stop.set()
+
+    refusal = _refusing_commits(repo) if commit_fails else contextlib.nullcontext()
+    with refusal:
+        outcome = await turn_job.run(
+            turn_input, sink, signals, surface=None, state=turn_job.TurnState()
+        )
+    if not commit_fails:
+        sink.put(_record("a.py"))
+    await sink.finish(outcome)
+
+    row = turn.row(engine_db)
+    assert row.status == MessageStatus.COMPLETE, row.parts
+    if commit_fails:
+        # The turn's commit may hold the earlier edit, so Undo leaves the files.
+        assert row.turn_changes["untracked"]
+        assert not _cards(row)[0].restorable
+    else:
+        assert commits_on_top(repo) == [
+            f"{turn.user.username}|Changes made outside the app",
+            "PyPSA assistant|Done",
+        ]
+
+
+@pytest.mark.asyncio
+async def test_an_upload_after_an_interrupted_turn_is_its_uploaders(
+    turn: _Turn, sink: TurnSink, repo: Path, engine_db: Session
+) -> None:
+    sink.put(_record("a.py"))
+    (repo / "a.py").write_text("agent\n")
+    await sink.finish("interrupted")
+
+    (repo / "a.py").write_text("uploaded\n")
+    commit_pending(turn.project.id, user_id=turn.user.id)
+
+    assert commits_on_top(repo)[-1].startswith(f"{turn.user.username}|")

@@ -34,7 +34,7 @@ async def read_file(ctx: RunContext[TurnDeps], path: str) -> str:
 
 @effects.tool(toolset, touches=frozenset({"workdir", "networks"}))
 async def run_shell(ctx: RunContext[TurnDeps], command: str) -> dict[str, Any]:
-    """Run a shell command in the project dir (git status, git diff, grep)."""
+    """Run a shell command in the project dir (git log, git show, grep)."""
     return await exec_tools.run_shell_impl(ctx.deps, command)
 
 

@@ -81,6 +81,7 @@ def test_the_view_reads_the_row(engine_db: Session) -> None:
         "status": "RUNNING",
         "cancelling": False,
         "configfile": "config/a.yaml",
+        "git_sha": run.git_sha,
         "exit_code": None,
         "jobs_finished": 3,
         "total_job_count": 10,

@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: 0121
+Revision ID: 0125
 Revises:
-Create Date: 2026-12-26 02:37:40.048766
+Create Date: 2026-12-26 12:33:33.303245
 
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = "0121"
+revision: str = "0125"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -184,6 +184,7 @@ def upgrade() -> None:
             nullable=True,
         ),
         sa.Column("snapshot_version", sa.Integer(), nullable=True),
+        sa.Column("committed_at", sa.TIMESTAMP(), nullable=True),
         sa.Column(
             "instance_visible", sa.Boolean(), server_default=sa.false(), nullable=False
         ),
@@ -546,6 +547,43 @@ def upgrade() -> None:
         sa.UniqueConstraint("user_id"),
     )
     op.create_table(
+        "workdir_writes",
+        sa.Column("id", sa.Uuid(), nullable=False),
+        sa.Column("project_id", sa.Uuid(), nullable=False),
+        sa.Column("path", sa.Text(), nullable=False),
+        sa.Column("user_id", sa.Uuid(), nullable=True),
+        sa.Column("message_id", sa.Uuid(), nullable=True),
+        sa.Column(
+            "cause",
+            sa.Enum(
+                "run",
+                "turn",
+                "upload",
+                "write",
+                "backfill",
+                "template",
+                name="snapshotcause",
+                native_enum=False,
+                length=32,
+            ),
+            nullable=False,
+        ),
+        sa.Column(
+            "created_at",
+            sa.TIMESTAMP(),
+            server_default=sa.text("(CURRENT_TIMESTAMP)"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(["project_id"], ["projects.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="SET NULL"),
+        sa.PrimaryKeyConstraint("id"),
+    )
+    with op.batch_alter_table("workdir_writes", schema=None) as batch_op:
+        batch_op.create_index(
+            batch_op.f("ix_workdir_writes_project_id"), ["project_id"], unique=False
+        )
+
+    op.create_table(
         "workflow_templates",
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("model_id", sa.String(length=255), nullable=False),
@@ -591,7 +629,6 @@ def upgrade() -> None:
             ),
             nullable=False,
         ),
-        sa.Column("tree_sha", sa.String(length=40), nullable=True),
         sa.Column("input_tokens", sa.Integer(), nullable=True),
         sa.Column("output_tokens", sa.Integer(), nullable=True),
         sa.Column("model_messages", sa.JSON(), nullable=True),

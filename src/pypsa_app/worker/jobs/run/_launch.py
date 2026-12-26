@@ -15,6 +15,7 @@ from pypsa_app.backend.errors import (
 )
 from pypsa_app.backend.jobs import queue
 from pypsa_app.backend.models import Run, RunStatus
+from pypsa_app.backend.services.projects.history import commit_pending
 from pypsa_app.backend.services.runs import console
 from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.status import (
@@ -31,6 +32,7 @@ from pypsa_app.backend.workdir.record import RECORD_SUFFIX
 from pypsa_app.worker.jobs._runspec import RunNotFoundError, RunSpec, _spec_from
 from pypsa_app.worker.jobs._stopping import _read_stop_request, _StopRequest
 from pypsa_app.worker.jobs.run._outcome import (
+    CommitFailedError,
     GitUnreadableError,
     PreparationError,
     _CancelledBeforeCreateError,
@@ -67,18 +69,28 @@ def _load_spec(run_id: uuid.UUID) -> RunSpec:
 
 
 def _checkout_commit(spec: RunSpec) -> str | None:
-    """Return the workdir's commit, None before its first one."""
+    """Return the workdir's latest commit, None before its first one."""
     try:
-        return checkout_commit(spec.workdir)
+        return checkout_commit(spec.workdir, spec.history_ref)
     except UnprocessableError as exc:
         raise GitUnreadableError(exc.detail) from exc
 
 
 def _read_commit(spec: RunSpec) -> str | None:
-    """Return the commit of the tree the run executes."""
+    """Return the commit of the tree the run executes.
+
+    In a shared workdir what changed until now is committed first, so the run is of
+    that commit.
+    """
     if spec.store_mode:
         with new_session() as db:
             return current_commit(db, spec.project_id)
+    # Ahead of the commit, so an unreadable `.git` is named as the reason.
+    _checkout_commit(spec)
+    try:
+        commit_pending(spec.project_id, user_id=spec.user_id)
+    except Exception as exc:
+        raise CommitFailedError(exc) from exc
     return _checkout_commit(spec)
 
 
@@ -215,7 +227,7 @@ async def launch(
                 str(spec.run_id), _job_create(spec, commit)
             )
         except BackendBusyError as exc:
-            # Nothing was launched, so the next attempt reads the commit again too.
+            # Nothing was launched, so the next attempt commits and reads again too.
             launched_at = None
             _raise_if_stopped(spec.run_id, exc)
             await timing.sleep(timing.busy_poll_seconds)

@@ -24,6 +24,7 @@ from ._rules import (
 )
 from ._uses import touch_use
 from ._walk import (
+    STATE_DIR,
     fs_now_ns,
     hash_file,
     link_text,
@@ -204,10 +205,14 @@ def _place(row: FileRow, workdir: Path, tier: Path, *, copy: bool) -> None:
     if blob.exists():
         touch_use(tier, row.hash)
     if copy:
-        shutil.copyfile(blob, dest)
-        dest.chmod(row.mode if row.mode is not None else _DEFAULT_MODE)
+        # Renamed into place, so a copy cut off halfway never reads as an edit.
+        tmp = workdir / STATE_DIR / "copy.tmp"
+        tmp.unlink(missing_ok=True)
+        shutil.copyfile(blob, tmp)
+        tmp.chmod(row.mode if row.mode is not None else _DEFAULT_MODE)
         if row.mtime_ns is not None:
-            os.utime(dest, ns=(row.mtime_ns, row.mtime_ns))
+            os.utime(tmp, ns=(row.mtime_ns, row.mtime_ns))
+        tmp.replace(dest)
         return
     dest.symlink_to(blob.absolute())
     if row.mtime_ns is not None:
@@ -262,7 +267,8 @@ def _edited_since_walk(
 
     A path the walk never saw counts as changed when it holds anything but the row's
     bytes, and a walked path counts as changed when its type is no longer the walked
-    one, so neither is overwritten nor removed.
+    one or its link names another blob than the walked one or the row's, as an upload
+    into the tier does. None of these is overwritten or removed.
     """
     path = workdir / row.path
     try:
@@ -273,7 +279,34 @@ def _edited_since_walk(
         return not _holds_row(path, st, row, tier)
     if stat.S_ISREG(st.st_mode):
         return entry[:3] != [st.st_ino, st.st_size, st.st_mtime_ns]
-    return not (len(entry) == _LINK_ENTRY and stat.S_ISLNK(st.st_mode))
+    if len(entry) != _LINK_ENTRY or not stat.S_ISLNK(st.st_mode):
+        return True
+    return path.readlink().name not in (entry[3], row.hash)
+
+
+def _written_since_walk(
+    path: str, workdir: Path, tier: Path, known: dict[str, list[Any]]
+) -> bool:
+    """Whether `path`, no file of the snapshot, holds a file newer than the walk.
+
+    A link into the tier is a file, any other link is not.
+    """
+    leaf = workdir / path
+    try:
+        st = leaf.lstat()
+    except OSError:
+        return False
+    entry = known.get(path)
+    if stat.S_ISREG(st.st_mode):
+        return entry is None or entry[:3] != [st.st_ino, st.st_size, st.st_mtime_ns]
+    if not stat.S_ISLNK(st.st_mode):
+        return False
+    digest = leaf.readlink().name
+    if Path(os.path.normpath(leaf.absolute().parent / leaf.readlink())) != (
+        tier_object(tier, digest).absolute()
+    ):
+        return False
+    return entry is None or entry[3] != digest
 
 
 def _holds_row(path: Path, st: os.stat_result, row: FileRow, tier: Path) -> bool:
@@ -580,6 +613,110 @@ def _place_plan(
     return linked, copied, nkept, entries
 
 
+@dataclass(frozen=True)
+class _RowPlan:
+    """How to place each row, and the blobs the tier lacks for that."""
+
+    rows: list[tuple[FileRow, bool, bool]]  # (row, copy, kept)
+    blobs: dict[str, int | None]
+    # A path of each blob that must not be missing from the store.
+    required: dict[str, str]
+    adopted: int
+
+    def fetch(
+        self,
+        store: SnapshotStore,
+        tier: Path,
+        progress: Callable[[int, int], None] | None,
+        jobs: int,
+    ) -> int:
+        optional = self.blobs.keys() - self.required.keys()
+        return _fetch_missing(
+            store, tier, self.blobs, progress, jobs, optional, self.required
+        )
+
+
+def _plan_rows(
+    snapshot: Snapshot,
+    workdir: Path,
+    tier: Path,
+    edited: set[str],
+    *,
+    lazy: Callable[[FileRow], bool] | None,
+    copy_if: Callable[[FileRow], bool] | None,
+    optional: Callable[[FileRow], bool] | None,
+) -> _RowPlan:
+    """Plan every row outside `edited`, adopting files on disk into the tier."""
+    written_ns, known = load_state(workdir)
+    tracked = {r.path for r in snapshot.files if r.tracked}
+    rows: list[tuple[FileRow, bool, bool]] = []
+    blobs: dict[str, int | None] = {}
+    required: dict[str, str] = {}
+    adopted = 0
+    for row in snapshot.files:
+        if row.path in edited:
+            continue
+        copy = (
+            is_copied(row.path, tracked)
+            or bool((row.mode or 0) & 0o111)
+            or (copy_if is not None and copy_if(row))
+        )
+        kept = _is_kept(row, known.get(row.path), workdir, tier, written_ns, copy=copy)
+        rows.append((row, copy, kept))
+        if kept and copy:
+            continue
+        if tier_object(tier, row.hash).exists():
+            continue
+        if not kept and _adopt(row, workdir, tier):
+            adopted += 1
+        elif not (not copy and lazy is not None and lazy(row)):
+            blobs[row.hash] = row.size
+            if optional is None or not optional(row):
+                required.setdefault(row.hash, row.path)
+    return _RowPlan(rows, blobs, required, adopted)
+
+
+def prefetch(  # noqa: PLR0913 the options of `materialise`
+    snapshot: Snapshot,
+    workdir: Path,
+    tier: Path,
+    store: SnapshotStore,
+    *,
+    progress: Callable[[int, int], None] | None = None,
+    jobs: int = 8,
+    lazy: Callable[[FileRow], bool] | None = None,
+    copy_if: Callable[[FileRow], bool] | None = None,
+    optional: Callable[[FileRow], bool] | None = None,
+    keep_local: bool = False,
+) -> int:
+    """Fetch what `materialise` with the same options needs, and count it.
+
+    Only the tier is written, so a caller can do this ahead of the lock under which
+    it changes `workdir`.
+    """
+    fetched = 0
+    header = snapshot.header
+    if header.bundle_hash:
+        fetched += ensure_bundle(store, tier, header.bundle_hash)
+        bundle = tier_object(tier, header.bundle_hash)
+        if header.base_bundle_hash and (
+            not workdir.is_dir() or gitbundle.lacks_prerequisites(workdir, bundle)
+        ):
+            fetched += ensure_bundle(store, tier, header.base_bundle_hash)
+    _written, known = load_state(workdir)
+    edited = _edited_paths(snapshot, workdir, tier, known) if keep_local else set()
+    plan = _plan_rows(
+        snapshot,
+        workdir,
+        tier,
+        edited,
+        lazy=lazy,
+        copy_if=copy_if,
+        optional=optional,
+    )
+    return fetched + plan.fetch(store, tier, progress, jobs)
+
+
 def materialise(  # noqa: PLR0913
     snapshot: Snapshot,
     workdir: Path,
@@ -604,60 +741,56 @@ def materialise(  # noqa: PLR0913
     knows, `none` for no path. Unless `none`, a link above a snapshot path goes too, so
     nothing is placed through it. `keep_local` leaves a path edited since the last walk,
     or one the walk never saw that holds other bytes, in place and counts it as skipped.
+    A file written since at the path of a link or folder of the snapshot, or at one it
+    no longer has, stays too.
     """
     workdir.mkdir(parents=True, exist_ok=True)
     started = fs_now_ns(workdir)
-    written_ns, known = load_state(workdir)
+    _written_ns, known = load_state(workdir)
     header = snapshot.header
-    tracked = {r.path for r in snapshot.files if r.tracked}
     links = header.tracked_links
+    snapshot_entries = snapshot.entries
     fetched = _restore_git(header, workdir, tier, store)
     if prune != "none":
         # The walk skips a link that leaves the project, so the prune may not know it.
         _unlink_parents(workdir, {r.path for r in (*snapshot.files, *snapshot.entries)})
 
-    plan: list[tuple[FileRow, bool, bool]] = []  # row, copy, kept
-    blobs: dict[str, int | None] = {}
-    paths: dict[str, str] = {}
-    required: set[str] = set()
-    adopted = 0
-    edited = _edited_paths(snapshot, workdir, tier, known) if keep_local else set()
-    for row in snapshot.files:
-        if row.path in edited:
-            continue
-        copy = (
-            is_copied(row.path, tracked)
-            or bool((row.mode or 0) & 0o111)
-            or (copy_if is not None and copy_if(row))
-        )
-        kept = _is_kept(row, known.get(row.path), workdir, tier, written_ns, copy=copy)
-        plan.append((row, copy, kept))
-        if kept and copy:
-            continue
-        if tier_object(tier, row.hash).exists():
-            continue
-        if not kept and _adopt(row, workdir, tier):
-            adopted += 1
-        elif not (not copy and lazy is not None and lazy(row)):
-            blobs[row.hash] = row.size
-            if optional is None or not optional(row):
-                required.add(row.hash)
-                paths.setdefault(row.hash, row.path)
-    fetched += _fetch_missing(
-        store, tier, blobs, progress, jobs, set(blobs) - required, paths
+    edited: set[str] = set()
+    stale = set(known) | set(load_other(workdir))
+    if keep_local:
+        edited = _edited_paths(snapshot, workdir, tier, known)
+        rows = {f.path for f in snapshot.files}
+        candidates = stale | set(links) | {e.path for e in snapshot.entries}
+        written = {
+            path
+            for path in candidates - rows
+            if _written_since_walk(path, workdir, tier, known)
+        }
+        stale -= written
+        links = {path: target for path, target in links.items() if path not in written}
+        snapshot_entries = [e for e in snapshot.entries if e.path not in written]
+    row_plan = _plan_rows(
+        snapshot,
+        workdir,
+        tier,
+        edited,
+        lazy=lazy,
+        copy_if=copy_if,
+        optional=optional,
     )
+    fetched += row_plan.fetch(store, tier, progress, jobs)
 
-    absent = _absent(plan, blobs, tier, lazy)
-    plan = [p for p in plan if p[0].path not in absent]
-    entry_paths = {e.path for e in snapshot.entries}
+    absent = _absent(row_plan.rows, row_plan.blobs, tier, lazy)
+    plan = [p for p in row_plan.rows if p[0].path not in absent]
+    entry_paths = {e.path for e in snapshot_entries}
     if prune != "none":
         _remove_stale(
             workdir,
             ({f.path for f in snapshot.files} - absent) | entry_paths | set(links),
-            None if prune == "all" else set(known) | set(load_other(workdir)),
+            None if prune == "all" else stale,
         )
     linked, copied, nkept, entries = _place_plan(plan, known, edited, workdir, tier)
-    other, refused = _place_entries(snapshot.entries, workdir, tier)
+    other, refused = _place_entries(snapshot_entries, workdir, tier)
     _place_links(workdir, links, {f.path for f in snapshot.files} | entry_paths)
     save_state(workdir, started, entries, other)
     if not refused:
@@ -667,7 +800,7 @@ def materialise(  # noqa: PLR0913
         copied,
         fetched,
         nkept,
-        adopted,
+        row_plan.adopted,
         skipped=len(edited),
         refused=tuple(refused),
     )
