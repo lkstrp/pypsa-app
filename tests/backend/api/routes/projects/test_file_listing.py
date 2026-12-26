@@ -372,12 +372,21 @@ def test_a_comparison_with_the_bucket_down_is_retryable(
 
 
 @pytest.mark.parametrize(
-    "case",
-    ["live", "unpublished", "dropped", "other-path", "blob-gone", "local"],
+    ("case", "settings_overrides"),
+    [
+        ("live", {}),
+        ("unpublished", {}),
+        ("dropped", {}),
+        ("other-path", {}),
+        ("blob-gone", {}),
+        ("local", {"mode": "local"}),
+    ],
+    ids=["live", "unpublished", "dropped", "other-path", "blob-gone", "local"],
 )
 def test_a_run_without_a_kept_version_does_not_differ(local, case: str) -> None:
     db, project, app = local
-    settings_override(mode="local" if case == "local" else "server")
+    if case != "local":
+        settings_override(mode="server")
     put_file(project, "out.csv", b"now")
     status = RunStatus.RUNNING if case == "live" else RunStatus.COMPLETED
     published = False if case == "unpublished" else None
