@@ -66,8 +66,8 @@ user makes there are not part of the app's history beyond being its starting poi
 - **Turn commit.** The files an assistant turn changed or added, except ignored ones, are committed
   when it ends. A turn that starts a run also commits before that run, so it can have more than one
   commit. The author is a fixed assistant identity, with the session, the turn and the user
-  (`Requested-by`) as trailers. The end commit's subject is the first line of the reply's closing
-  text.
+  (`Requested-by`) as trailers. The subject names the changed file or counts them, never the reply's
+  text, as the chat is private to its user.
 - **Outside commit.** Changes made outside a turn, such as an upload, an API write or a run writing
   into the project, are committed apart, at the latest before the next turn or run. The author
   is the user who made them, or who ran the run. Where no one is known, it is the user whose action
@@ -80,7 +80,8 @@ user makes there are not part of the app's history beyond being its starting poi
   file changed since is kept, and so is a link that leads out of the project or could together with
   another link. History is never rewritten.
 
-A user without an email commits as `<username>@<instance host>`.
+A user commits as `<username>@<instance host>`, never with the account's email, as everyone who can
+read the project can download its commits.
 
 A commit holds the tracked files and the new files the workflow's `.gitignore` and
 `.git/info/exclude` let through. In a registered directory, files the user's own HEAD tracks count as
@@ -90,6 +91,28 @@ restores one the turn's commit deleted. Files are stored as they are on disk: no
 global git setting applies. A file that is over the upload limit or that the app may not read
 refuses the commit, and a run dispatch with it, by name. A turn that edited files names it on its
 card.
+
+### Download the history
+
+"Download history" in a project's menu gives its commits as one git bundle, for anyone who can read
+the project. Run these two commands in a full clone of the model repository:
+
+```
+git fetch ~/Downloads/pypsa-app-my-study.bundle pypsa-app/my-study:pypsa-app/my-study
+git checkout pypsa-app/my-study
+```
+
+The branch then holds every turn and run commit on top of the model's pinned commit, and you can push
+it wherever you like. The dialog shows the fetch command with your project's name.
+
+- A later bundle fast-forwards the branch with the same fetch, while you have another branch checked
+  out.
+- A shallow clone may lack the pinned commit, and the fetch then fails. `git fetch --unshallow` gets
+  it.
+- The bundle leaves out changes not committed yet, uploaded data and results that git ignores.
+- A project without a model gives a full bundle, which can be fetched into an empty repository. So
+  does a registered directory whose history does not contain the pinned commit.
+- A directory registered from a shallow clone gives a bundle that needs the oldest commits it has.
 
 ## Snapshots
 

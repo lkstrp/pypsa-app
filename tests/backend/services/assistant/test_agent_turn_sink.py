@@ -1144,13 +1144,13 @@ async def test_a_turn_that_edits_a_tracked_file_ends_in_one_commit(
 
     email = "assistant@pypsa-app.invalid"
     assert commits_on_top(repo, "%an <%ae>|%s") == [
-        f"PyPSA assistant <{email}>|Raised the cap"
+        f"PyPSA assistant <{email}>|Edit a.py"
     ]
     trailers = git("log", "-1", "--format=%(trailers:only)", cwd=repo)
     assert trailers.splitlines() == [
         f"Session: {turn.session.id}",
         f"Turn: {turn.id}",
-        f"Requested-by: {turn.user.username} <ada@example.org>",
+        f"Requested-by: {turn.user.username} <{turn.user.username}@localhost>",
     ]
     (card,) = _cards(turn.row(engine_db))
     assert card.commit == git("rev-parse", "HEAD", cwd=repo)
@@ -1189,7 +1189,7 @@ async def test_a_write_by_another_user_between_tool_calls_is_not_in_the_turn(
 
     await sink.finish("complete")
 
-    assert commits_on_top(repo) == ["PyPSA assistant|Done", "bob|Edit notes.md"]
+    assert commits_on_top(repo) == ["PyPSA assistant|Edit a.py", "bob|Edit notes.md"]
     (card,) = _cards(turn.row(engine_db))
     assert [f.path for f in card.files] == ["a.py"]
 
@@ -1202,7 +1202,7 @@ async def test_a_cancelled_turn_commits(
 
     await sink.finish("cancelled")
 
-    assert commits_on_top(repo) == ["PyPSA assistant|Assistant turn"]
+    assert commits_on_top(repo) == ["PyPSA assistant|Edit a.py"]
     assert _cards(turn.row(engine_db))[0].commit
 
 
@@ -1316,7 +1316,7 @@ async def test_a_failed_commit_settles_the_turn_and_the_next_commit_is_the_turns
 
     commit_pending(turn.project.id, user_id=turn.user.id)
 
-    assert commits_on_top(repo) == [*before, "PyPSA assistant|Done"]
+    assert commits_on_top(repo) == [*before, "PyPSA assistant|Edit a.py"]
     assert git("show", "HEAD:a.py", cwd=repo) == "y"
 
 
@@ -1394,7 +1394,7 @@ async def test_a_turn_end_waits_for_a_publish_without_holding_it_up(
     async with asyncio.timeout(20):
         await publishing
         assert await finishing is True
-    assert commits_on_top(repo) == ["PyPSA assistant|Assistant turn"]
+    assert commits_on_top(repo) == ["PyPSA assistant|Edit a.py"]
 
 
 @pytest.mark.parametrize("commit_fails", [False, True])
@@ -1439,7 +1439,7 @@ async def test_a_turn_starts_by_committing_what_changed_before_it(
     else:
         assert commits_on_top(repo) == [
             f"{turn.user.username}|Changes made outside the app",
-            "PyPSA assistant|Done",
+            "PyPSA assistant|Edit a.py",
         ]
 
 

@@ -1459,7 +1459,7 @@ def test_undo_adds_one_commit_reverting_the_turns_paths(
     assert _git(wd, "diff", "--name-only", "HEAD", f"{turn}^") == ""
     assert _git(wd, "status", "--porcelain").split() == ["M", "notes.md"]
     by = chat.access.user.username
-    assert _git(wd, "log", "-1", "--format=%an|%s") == f'{by}|Undo "done"'
+    assert _git(wd, "log", "-1", "--format=%an|%s") == f'{by}|Undo "Edit 2 files"'
     assert _git(wd, "log", "-1", "--format=%b").strip() == (
         f"This reverts commit {turn}.\n\nUndoes: {row.id}"
     )

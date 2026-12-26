@@ -49,7 +49,7 @@ A project role is one of three, ranked `viewer < editor < owner`:
 
 | Role | Grants |
 |------|--------|
-| `viewer` | read the project and its networks, reports, runs |
+| `viewer` | read the project and its networks, reports, runs; download its git history |
 | `editor` | viewer, plus upload/register/rename/delete a network; create/save/restore/delete a report, map or chart; create/cancel/delete a run; start or continue an assistant session |
 | `owner` | editor, plus rename the project, toggle `instance_visible`, delete the project |
 

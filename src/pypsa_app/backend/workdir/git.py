@@ -15,6 +15,7 @@ import contextlib
 import errno
 import hashlib
 import os
+import re
 import stat
 import tempfile
 import time
@@ -610,6 +611,43 @@ def contains(project: Project, commit: str, other: str) -> bool:
         project, "rev-list", "--max-count=1", other, f"^{commit}", "--", isolated=True
     )
     return not missing.stdout.strip()
+
+
+def shallow_commits(project: Project) -> list[str]:
+    """Return the commits whose parents a shallow checkout lacks, sorted."""
+    try:
+        with open_parent(project_dir(project), ".git/shallow") as (folder, name):
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            with os.fdopen(os.open(name, flags, dir_fd=folder), "rb") as file:
+                text = file.read().decode(errors="replace")
+    except OSError as exc:
+        if exc.errno in NOT_THERE:
+            return []
+        msg = "The project's git state could not be read"
+        raise UnprocessableError(msg) from exc
+    return sorted(
+        line for line in text.split() if re.fullmatch(r"[0-9a-f]{40,64}", line)
+    )
+
+
+def pack_commits(project: Project, tip: str, without: list[str], out: BinaryIO) -> None:
+    """Append a pack of what `tip` has and the `without` commits lack to `out`.
+
+    Its deltas may build on objects of the `without` commits.
+    """
+    revs = "".join(f"{rev}\n" for rev in (tip, *(f"^{sha}" for sha in without)))
+    _git(
+        project,
+        "pack-objects",
+        "--revs",
+        "--thin",
+        "--stdout",
+        "--delta-base-offset",
+        "-q",
+        stdin=revs.encode(),
+        stdout=out,
+        isolated=True,
+    )
 
 
 def point_head(project: Project, branch: str) -> None:

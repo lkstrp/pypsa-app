@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import uuid
 from typing import TYPE_CHECKING
 
 import pytest
 
+from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.models import Project
 from pypsa_app.backend.workdir import history
 from pypsa_app.backend.workdir.git import restore_paths
-from tests.support.git import clone_seeded, git
+from tests.support.git import checkout_state, clone_seeded, git
 from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
@@ -524,3 +526,238 @@ def test_turn_commits_ignore_the_repos_grep_settings(
     sha = _commit(project, None, "change", ("Turn", str(turn)))
 
     assert history.turn_commits(project, [turn]) == [sha]
+
+
+BRANCH = "pypsa-app/my-study-2030"
+
+
+def _write_bundle(project: Project, pin: str | None, tmp_path: Path) -> Path:
+    path = tmp_path / "out.bundle"
+    with path.open("wb") as out:
+        assert history.write_bundle(project, pin, out)
+    return path
+
+
+def _prerequisites(bundle: Path) -> list[str]:
+    header = bundle.read_bytes().partition(b"\n\n")[0].decode().splitlines()
+    assert header[0] == "# v2 git bundle"
+    assert [line.split(" ")[1] for line in header if line[0] not in "#-"] == [
+        f"refs/heads/{BRANCH}"
+    ]
+    return [line[1:] for line in header if line.startswith("-")]
+
+
+def _fetched(bundle: Path, tmp_path: Path, *, upstream: bool = True) -> list[str]:
+    """The branch's commits, newest first, fetched into a clone or an empty repo."""
+    target = tmp_path / "target"
+    if upstream:
+        git("clone", str(tmp_path / "origin"), str(target), cwd=tmp_path)
+    else:
+        git("init", str(target), cwd=tmp_path)
+    git("fetch", str(bundle), f"{BRANCH}:{BRANCH}", cwd=target)
+    git("fsck", "--strict", cwd=target)
+    return git("log", "--format=%H", BRANCH, cwd=target).split()
+
+
+def _two_commits(project: Project, wd: Path) -> list[str | None]:
+    """Commit twice, return the commits newest first."""
+    (wd / "config.yaml").write_text("scenario: high\n")
+    first = _commit(project)
+    (wd / "config.yaml").write_text("scenario: low\n")
+    return [_commit(project), first]
+
+
+def _two_upstream_commits(tmp_path: Path) -> str:
+    """Put a second commit on the origin, return it."""
+    origin = tmp_path / "origin"
+    (origin / "notes.md").write_text("upstream\n")
+    git("commit", "-am", "second", cwd=origin)
+    return git("rev-parse", "HEAD", cwd=origin)
+
+
+def _make_shallow(wd: Path, tmp_path: Path) -> str:
+    """Replace the checkout with a depth-1 one of a two-commit origin."""
+    pin = _two_upstream_commits(tmp_path)
+    shutil.rmtree(wd)
+    origin = f"file://{tmp_path / 'origin'}"
+    git("clone", "--depth", "1", origin, str(wd), cwd=tmp_path)
+    return pin
+
+
+def test_a_bundle_puts_the_commits_on_the_pin(
+    owned: tuple[Project, Path], tmp_path: Path
+) -> None:
+    project, wd = owned
+    pin = git("rev-parse", "HEAD", cwd=wd)
+    commits = _two_commits(project, wd)
+
+    bundle = _write_bundle(project, pin, tmp_path)
+
+    assert _prerequisites(bundle) == [pin]
+    assert _fetched(bundle, tmp_path) == [*commits, pin]
+
+
+@pytest.mark.parametrize("pinned", [True, False], ids=["pin", "no-pin"])
+def test_a_shallow_checkout_needs_its_boundary_commit(
+    owned: tuple[Project, Path], tmp_path: Path, *, pinned: bool
+) -> None:
+    project, wd = owned
+    pin = _make_shallow(wd, tmp_path)
+    commits = _two_commits(project, wd)
+
+    bundle = _write_bundle(project, pin if pinned else None, tmp_path)
+
+    assert _prerequisites(bundle) == [pin]
+    assert _fetched(bundle, tmp_path)[:3] == [*commits, pin]
+
+
+def test_a_shallow_boundary_beside_the_pin_is_a_prerequisite_too(
+    owned: tuple[Project, Path], tmp_path: Path
+) -> None:
+    project, wd = owned
+    pin = _make_shallow(wd, tmp_path)
+    origin = tmp_path / "origin"
+    git("checkout", "-b", "side", "HEAD^", cwd=origin)
+    (origin / "side-1.txt").write_text("1\n")
+    git("add", ".", cwd=origin)
+    git("commit", "-m", "side 1", cwd=origin)
+    (origin / "side-2.txt").write_text("2\n")
+    git("add", ".", cwd=origin)
+    git("commit", "-m", "side 2", cwd=origin)
+    side = git("rev-parse", "HEAD", cwd=origin)
+    git("checkout", "main", cwd=origin)
+    git("fetch", "--depth", "1", "origin", "side", cwd=wd)
+    git(
+        "merge",
+        "--allow-unrelated-histories",
+        "-Xours",
+        "-m",
+        "x",
+        "FETCH_HEAD",
+        cwd=wd,
+    )
+    merge = git("rev-parse", "HEAD", cwd=wd)
+
+    bundle = _write_bundle(project, pin, tmp_path)
+
+    assert sorted(_prerequisites(bundle)) == sorted([pin, side])
+    assert _fetched(bundle, tmp_path)[0] == merge
+
+
+def test_a_history_without_changes_still_has_the_branch(
+    owned: tuple[Project, Path], tmp_path: Path
+) -> None:
+    project, wd = owned
+    pin = git("rev-parse", "HEAD", cwd=wd)
+
+    bundle = _write_bundle(project, pin, tmp_path)
+
+    assert _fetched(bundle, tmp_path) == [pin]
+
+
+def test_a_registered_folder_bundles_the_app_ref_and_stays_as_it_is(
+    registered: tuple[Project, Path], tmp_path: Path
+) -> None:
+    project, wd = registered
+    pin = git("rev-parse", "HEAD", cwd=wd)
+    commits = _two_commits(project, wd)
+    before = checkout_state(wd), git("for-each-ref", cwd=wd)
+
+    bundle = _write_bundle(project, pin, tmp_path)
+
+    assert _fetched(bundle, tmp_path) == [*commits, pin]
+    assert (checkout_state(wd), git("for-each-ref", cwd=wd)) == before
+
+
+@pytest.mark.parametrize("pin", [None, "b" * 40], ids=["none", "unknown"])
+def test_without_a_pin_the_bundle_is_complete(
+    owned: tuple[Project, Path], tmp_path: Path, pin: str | None
+) -> None:
+    project, wd = owned
+    base = git("rev-parse", "HEAD", cwd=wd)
+    commits = _two_commits(project, wd)
+
+    bundle = _write_bundle(project, pin, tmp_path)
+
+    assert _prerequisites(bundle) == []
+    assert _fetched(bundle, tmp_path, upstream=False) == [*commits, base]
+
+
+def test_a_sha256_repository_gives_a_bundle_git_can_fetch(
+    registered: tuple[Project, Path], tmp_path: Path
+) -> None:
+    project, wd = registered
+    shutil.rmtree(wd / ".git")
+    git("init", "--object-format=sha256", cwd=wd)
+    git("add", ".", cwd=wd)
+    git("commit", "-m", "init", cwd=wd)
+    pin = git("rev-parse", "HEAD", cwd=wd)
+    target = tmp_path / "target"
+    git("clone", "--no-local", str(wd), str(target), cwd=tmp_path)
+    commits = _two_commits(project, wd)
+
+    bundle = _write_bundle(project, pin, tmp_path)
+
+    git("fetch", str(bundle), f"{BRANCH}:{BRANCH}", cwd=target)
+    assert git("log", "--format=%H", BRANCH, cwd=target).split() == [*commits, pin]
+
+
+def test_a_pin_outside_the_history_gives_a_complete_bundle(
+    owned: tuple[Project, Path], tmp_path: Path
+) -> None:
+    project, wd = owned
+    commits = _two_commits(project, wd)
+    pin = _two_upstream_commits(tmp_path)
+    git("fetch", "origin", cwd=wd)
+
+    bundle = _write_bundle(project, pin, tmp_path)
+
+    assert _prerequisites(bundle) == []
+    assert _fetched(bundle, tmp_path, upstream=False)[:2] == commits
+
+
+def test_a_numbered_branch_is_bundled_under_the_plain_name(
+    owned: tuple[Project, Path], tmp_path: Path
+) -> None:
+    project, wd = owned
+    pin = git("rev-parse", "HEAD", cwd=wd)
+    _two_commits(project, wd)
+    git("checkout", "main", cwd=wd)
+    (wd / "config.yaml").write_text("scenario: mid\n")
+    commit = _commit(project)
+    assert git("symbolic-ref", "--short", "HEAD", cwd=wd) == f"{BRANCH}-2"
+
+    bundle = _write_bundle(project, pin, tmp_path)
+
+    assert history.branch_name(project) == BRANCH
+    assert _fetched(bundle, tmp_path) == [commit, pin]
+
+
+def test_a_repository_without_a_commit_has_no_bundle(
+    owned: tuple[Project, Path], tmp_path: Path
+) -> None:
+    project, wd = owned
+    shutil.rmtree(wd)
+    git("init", str(wd), cwd=tmp_path)
+
+    with (tmp_path / "out.bundle").open("wb") as out:
+        assert history.write_bundle(project, None, out) is False
+
+
+def test_a_pack_that_lacks_objects_is_refused_without_gits_words(
+    owned: tuple[Project, Path], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    project, wd = owned
+    (wd / "config.yaml").write_text("scenario: high\n")
+    _commit(project)
+    blob = git("rev-parse", "HEAD:config.yaml", cwd=wd)
+    (wd / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+
+    with (
+        (tmp_path / "out.bundle").open("wb") as out,
+        pytest.raises(UnprocessableError) as refused,
+    ):
+        history.write_bundle(project, None, out)
+
+    assert refused.value.detail == "The project's history could not be packed"
+    assert blob in caplog.text

@@ -91,7 +91,7 @@ def test_an_upload_becomes_a_commit_by_its_uploader(world) -> None:
 
     assert sha == git("rev-parse", "HEAD", cwd=wd)
     assert commits_on_top(wd, "%an <%ae>|%s") == [
-        f"{user.username} <ada@example.org>|Upload config.yaml"
+        f"{user.username} <{user.username}@localhost>|Upload config.yaml"
     ]
     assert git("show", "HEAD:config.yaml", cwd=wd) == "scenario: high"
 
@@ -106,8 +106,8 @@ def test_two_users_writes_give_two_commits_and_drop_their_rows(world) -> None:
     commit_pending(project.id, user_id=None)
 
     assert commits_on_top(wd, "%an <%ae>|%s") == [
-        f"{user.username} <ada@example.org>|Upload config.yaml",
-        "bob <bob@example.org>|Edit 2 files",
+        f"{user.username} <{user.username}@localhost>|Upload config.yaml",
+        "bob <bob@localhost>|Edit 2 files",
     ]
     assert _written() == []
     # A change of type only, the upload is a link to the same content.
@@ -115,10 +115,10 @@ def test_two_users_writes_give_two_commits_and_drop_their_rows(world) -> None:
     assert git("show", "HEAD:config.yaml", cwd=wd) == "scenario: high"
 
 
-def test_a_user_without_an_email_gets_the_host_address(world) -> None:
+def test_a_commit_carries_the_host_address_not_the_users_email(world) -> None:
     db, _user, project, wd = world
     settings_override(app={"base_url": "https://hub.example.org:8443/app"})
-    bob = add_user(db, username="bob")
+    bob = add_user(db, username="bob", email="bob@example.org")
     (wd / "config.yaml").write_text("scenario: high\n")
 
     commit_pending(project.id, user_id=bob.id)
@@ -191,7 +191,7 @@ def test_the_log_names_a_run_that_wrote_a_tracked_file(world) -> None:
     commit_pending(project.id, user_id=None)
 
     assert commits_on_top(wd, "%an <%ae>|%s") == [
-        "bob <bob@example.org>|Files written by run config.yaml"
+        "bob <bob@localhost>|Files written by run config.yaml"
     ]
 
 
@@ -276,7 +276,7 @@ def test_a_turns_commit_is_the_assistants_with_its_trailers(world) -> None:
         project,
         user,
         own_paths("config.yaml"),
-        text="## **Raised** the `scenario` in [config](config.yaml)\n\nMore.",
+        text="Raised the CO2 price to the confidential value of 180",
     )
     (wd / "config.yaml").write_text("scenario: high\n")
     write_workdir_file(db, editor_access(project, bob), "notes.md", "bob\n")
@@ -284,14 +284,14 @@ def test_a_turns_commit_is_the_assistants_with_its_trailers(world) -> None:
     commit_pending(project.id, user_id=user.id, turn_id=reply.id)
 
     assert commits_on_top(wd, "%an <%ae>|%s") == [
-        "PyPSA assistant <assistant@pypsa-app.invalid>|Raised the scenario in config",
-        "bob <bob@example.org>|Edit notes.md",
+        "PyPSA assistant <assistant@pypsa-app.invalid>|Edit config.yaml",
+        "bob <bob@localhost>|Edit notes.md",
     ]
     trailers = git("log", "--format=%(trailers)", "HEAD~2..HEAD~1", cwd=wd)
     assert trailers.strip().splitlines() == [
         f"Session: {reply.session_id}",
         f"Turn: {reply.id}",
-        f"Requested-by: {user.username} <ada@example.org>",
+        f"Requested-by: {user.username} <{user.username}@localhost>",
     ]
     assert git("diff", "--name-only", "HEAD~2", "HEAD~1", cwd=wd) == "config.yaml"
     # One of bob's write, one of the commit pass.
@@ -350,7 +350,7 @@ def test_the_writing_turn_takes_what_no_record_lists(world) -> None:
 
     # What a user wrote through the app meanwhile is not the turn's.
     assert commits_on_top(wd, "%an|%s") == [
-        "PyPSA assistant|Done.",
+        "PyPSA assistant|Edit 2 files",
         "bob|Upload notes.md",
     ]
     assert git("diff", "--name-only", "HEAD", "HEAD~1", cwd=wd) == "notes.md"
@@ -375,14 +375,14 @@ def test_the_last_to_change_a_file_during_a_turn_takes_it(
     commit_pending(project.id, user_id=None, turn_id=reply.id)
 
     by_user = f"{user.username}|Upload config.yaml"
-    expected = "PyPSA assistant|Done." if turn_last else by_user
+    expected = "PyPSA assistant|Edit config.yaml" if turn_last else by_user
     assert commits_on_top(wd, "%an|%s") == [expected]
 
 
 def test_an_untracked_turn_takes_the_unexplained_changes(world) -> None:
     db, user, project, wd = world
     bob = add_user(db, username="bob", email="bob@example.org")
-    reply = _reply(db, project, user, TurnChanges(untracked=True), text="```\n```")
+    reply = _reply(db, project, user, TurnChanges(untracked=True))
     _finished_run(db, project, user)
     write_workdir_file(db, editor_access(project, bob), "new.md", "new\n")
     (wd / "config.yaml").write_text("scenario: high\n")
@@ -390,7 +390,7 @@ def test_an_untracked_turn_takes_the_unexplained_changes(world) -> None:
     commit_pending(project.id, user_id=user.id, turn_id=reply.id)
 
     assert commits_on_top(wd, "%an|%s") == [
-        "PyPSA assistant|Assistant turn",
+        "PyPSA assistant|Edit config.yaml",
         "bob|Edit new.md",
     ]
 
@@ -578,33 +578,6 @@ def test_a_pass_that_died_after_its_commits_leaves_them_single(world) -> None:
 
     assert commits_on_top(wd, "%s") == ["Upload config.yaml", "Edit notes.md"]
     assert _written() == []
-
-
-@pytest.mark.parametrize(
-    ("line", "subject"),
-    [
-        ("Fixed `scripts/__init__.py` imports", "Fixed scripts/__init__.py imports"),
-        (
-            "Fixed scripts/__init__.py and a__b__c",
-            "Fixed scripts/__init__.py and a__b__c",
-        ),
-        (
-            "__Raised__ the `**kwargs` __load limit__.",
-            "Raised the **kwargs load limit.",
-        ),
-    ],
-    ids=["code-span", "inside-words", "bold"],
-)
-def test_the_subject_drops_marks_and_keeps_names(
-    world, line: str, subject: str
-) -> None:
-    db, user, project, wd = world
-    reply = _reply(db, project, user, own_paths("config.yaml"), text=line)
-    (wd / "config.yaml").write_text("scenario: high\n")
-
-    commit_pending(project.id, user_id=user.id, turn_id=reply.id)
-
-    assert commits_on_top(wd, "%s") == [subject]
 
 
 def _requests() -> int:

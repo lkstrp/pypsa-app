@@ -1,4 +1,13 @@
-import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Trash2, Users } from "lucide-react"
+import {
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  History,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+  Users,
+} from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -52,6 +61,10 @@ const projectRowMenu = (p: ProjectResponse) => (
       >
         <Users className="size-4" />
         Members
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={() => showDialog({ kind: "download-history", projectId: p.id })}>
+        <History className="size-4" />
+        Download history
       </DropdownMenuItem>
       {canOwn(p.effective_role) && (
         <>

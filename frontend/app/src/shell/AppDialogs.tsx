@@ -46,6 +46,11 @@ const EditProjectDialog = lazy(() =>
 const DeleteProjectDialog = lazy(() =>
   import("@/features/projects/dialogs").then((m) => ({ default: m.DeleteProjectDialog })),
 )
+const DownloadHistoryDialog = lazy(() =>
+  import("@/features/projects/DownloadHistoryDialog").then((m) => ({
+    default: m.DownloadHistoryDialog,
+  })),
+)
 const DeleteUserConfirm = lazy(() =>
   import("@/features/admin/confirms").then((m) => ({ default: m.DeleteUserConfirm })),
 )
@@ -200,6 +205,11 @@ export function AppDialogs() {
       {open?.kind === "delete-project" && (
         <DialogBoundary onOpenChange={onOpenChange}>
           <DeleteProjectDialog request={open} onOpenChange={onOpenChange} />
+        </DialogBoundary>
+      )}
+      {open?.kind === "download-history" && (
+        <DialogBoundary onOpenChange={onOpenChange}>
+          <DownloadHistoryDialog request={open} onOpenChange={onOpenChange} />
         </DialogBoundary>
       )}
       {open?.kind === "feedback" && (

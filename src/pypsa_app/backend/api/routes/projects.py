@@ -8,15 +8,19 @@ one. Server mode never mounts it.
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, Query, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from pypsa_app.backend.api.deps import (
     Authorized,
+    ScratchDir,
     get_active_user,
     get_db,
+    release_db,
     require_project,
 )
+from pypsa_app.backend.api.ratelimit import rate_limit_expensive
 from pypsa_app.backend.api.streaming import (
     iter_upload_file,
 )
@@ -36,6 +40,12 @@ from pypsa_app.backend.schemas.project import (
 )
 from pypsa_app.backend.services.assistant.session_view import session_summaries
 from pypsa_app.backend.services.projects import delete
+from pypsa_app.backend.services.projects.history_bundle import (
+    MEDIA_TYPE as BUNDLE_MEDIA_TYPE,
+)
+from pypsa_app.backend.services.projects.history_bundle import (
+    bundle_response,
+)
 from pypsa_app.backend.services.projects.listing import list_projects_page
 from pypsa_app.backend.services.projects.local import (
     browse_directory,
@@ -178,6 +188,35 @@ async def get_project_workflow(
 ) -> WorkflowStatusResponse:
     """Report the project's workflow status."""
     return await workflow_status(auth.model)
+
+
+@router.get(
+    "/{project_id}/history/bundle",
+    dependencies=[Depends(rate_limit_expensive)],
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": "The project's branch as a git bundle",
+            "content": {
+                BUNDLE_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}
+            },
+        }
+    },
+)
+def download_project_history(
+    auth: Annotated[Authorized[Project], Depends(require_project)],
+    db: Annotated[Session, Depends(get_db)],
+    scratch_dir: ScratchDir,
+) -> StreamingResponse:
+    """Download the project's git history as one bundle.
+
+    It holds the project's branch, `pypsa-app/<project slug>`, and needs the
+    model's pinned commit in the repository it is fetched into. A project without
+    a model gets its full history. 404 for a project that has no history yet.
+    """
+    project_id = auth.model.id
+    release_db(db)
+    return bundle_response(project_id, scratch_dir=scratch_dir)
 
 
 @router.post("/{project_id}/workdir/files", status_code=201)

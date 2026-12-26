@@ -636,5 +636,26 @@ async def test_an_upload_a_turn_with_a_run_and_its_undo_make_one_history(
     assert db.get(Run, run_id).git_sha == first_turn_commit
     assert (wd / "notes.md").read_text() == "uploaded\n"
     assert (wd / "config.yaml").read_text() == "clusters: 5\n"
+
+    upstream = wd if registered else tmp_path / "origin"
+    clone = tmp_path / "clone"
+    # A plain local clone would copy the app's commits too, reachable or not.
+    git(
+        "clone",
+        "--no-local",
+        "--branch",
+        "main",
+        str(upstream),
+        str(clone),
+        cwd=tmp_path,
+    )
+    res = TestClient(app).get(f"/projects/{project.id}/history/bundle")
+    assert res.status_code == 200, res.text
+    (tmp_path / "h.bundle").write_bytes(res.content)
+    branch = "pypsa-app/proj"
+    git("fetch", str(tmp_path / "h.bundle"), f"{branch}:{branch}", cwd=clone)
+    fetched = git("log", "--reverse", "--format=%an", f"{pin}..{branch}", cwd=clone)
+    assert fetched == authors
+    assert git("rev-parse", branch, cwd=clone) == tip
     if registered:
         assert checkout_state(wd) == before

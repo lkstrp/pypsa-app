@@ -217,13 +217,20 @@ describe("ProjectsListPage", () => {
     )
   })
 
-  it("offers only Members to a viewer, no Settings or Delete", async () => {
+  it("offers Members and the history to a viewer, no Settings or Delete", async () => {
+    http.route(`/api/v1/projects/${PROJECT_ID}/workflow`, {
+      status: "ready",
+      history_branch: "pypsa-app/nordics-2040",
+    })
     setup({ projects: [{ ...project, effective_role: "viewer" }] })
     await screen.findByText("Nordics 2040")
     await userEvent.click(screen.getByRole("button", { name: /project actions/i }))
     expect(await screen.findByRole("menuitem", { name: /members/i })).toBeInTheDocument()
     expect(screen.queryByRole("menuitem", { name: /settings/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("menuitem", { name: /delete/i })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("menuitem", { name: "Download history" }))
+    expect(await screen.findByText(/^git fetch pypsa-app-nordics-2040\.bundle/)).toBeInTheDocument()
   })
 })
 

@@ -1412,6 +1412,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/history/bundle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Project History
+         * @description Download the project's git history as one bundle.
+         *
+         *     It holds the project's branch, `pypsa-app/<project slug>`, and needs the
+         *     model's pinned commit in the repository it is fetched into. A project without
+         *     a model gets its full history. 404 for a project that has no history yet.
+         */
+        get: operations["download_project_history_api_v1_projects__project_id__history_bundle_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/map-layers/render": {
         parameters: {
             query?: never;
@@ -8254,13 +8278,18 @@ export interface components {
          * WorkflowStatusResponse
          * @description A project's workflow status.
          *
-         *     `failed` carries the last fill's error, `branch` is null before `ready`.
+         *     `failed` carries the last fill's error, `ready` one only while the checkout is
+         *     not on disk or only half rebuilt. `branch` is null before `ready`.
+         *     `history_branch` is the branch a history download carries, null without a commit
+         *     and while `ready` has an error.
          */
         WorkflowStatusResponse: {
             /** Branch */
             branch?: string | null;
             /** Error */
             error?: string | null;
+            /** History Branch */
+            history_branch?: string | null;
             /**
              * Status
              * @enum {string}
@@ -10803,6 +10832,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_project_history_api_v1_projects__project_id__history_bundle_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project's branch as a git bundle */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-git-bundle": string;
                 };
             };
             /** @description Validation Error */

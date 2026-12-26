@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -51,13 +50,13 @@ class _Commit:
 
 
 def user_identity(user: User) -> history.Identity:
-    """Return the identity a user's commits carry."""
-    email = user.email
-    if not email:
-        base_url = settings.app.base_url
-        host = urlsplit(base_url).hostname if base_url else None
-        email = f"{user.username}@{host or 'localhost'}"
-    return history.Identity(user.username, email)
+    """Return the identity a user's commits carry, without the account's email.
+
+    Every reader of the project can download its commits.
+    """
+    base_url = settings.app.base_url
+    host = urlsplit(base_url).hostname if base_url else None
+    return history.Identity(user.username, f"{user.username}@{host or 'localhost'}")
 
 
 def commit_pending(
@@ -284,8 +283,8 @@ def _plan(
         ]
         for (author_id, cause), paths in written.items():
             verb = "Upload" if cause == "upload" else "Edit"
-            what = next(iter(paths)) if len(paths) == 1 else f"{len(paths)} files"
-            commits.append(_Commit(_author(db, author_id), f"{verb} {what}", paths))
+            subject = _naming(verb, paths)
+            commits.append(_Commit(_author(db, author_id), subject, paths))
         for run, paths in by_run.values():
             subject = f"Files written by run {run_label(run)}"
             commits.append(_Commit(_author(db, run.user_id), subject, paths))
@@ -335,11 +334,17 @@ def _author(db: Session, user_id: uuid.UUID | None) -> history.Identity:
     return user_identity(user) if user else _APP
 
 
+def _naming(verb: str, paths: set[str]) -> str:
+    what = next(iter(paths)) if len(paths) == 1 else f"{len(paths)} files"
+    return f"{verb} {what}"
+
+
 def _turn_commit(reply: AgentMessage, paths: set[str]) -> _Commit:
     requester = user_identity(reply.session.owner)
     return _Commit(
         history.ASSISTANT,
-        _summary(reply.parts),
+        # Not the reply's text: every reader gets the commits, the chat is private.
+        _naming("Edit", paths),
         paths,
         [
             ("Session", str(reply.session_id)),
@@ -347,30 +352,3 @@ def _turn_commit(reply: AgentMessage, paths: set[str]) -> _Commit:
             ("Requested-by", f"{requester.name} <{requester.email}>"),
         ],
     )
-
-
-def _summary(parts: dict[str, Any] | None) -> str:
-    """Return the first line of the reply's last text, without markdown marks."""
-    texts = [
-        part["text"]
-        for part in (parts or {}).get("parts", [])
-        if part["type"] == "text" and part["text"].strip()
-    ]
-    lines = texts[-1].splitlines() if texts else []
-    plain = (_plain(line) for line in lines if not line.lstrip().startswith("```"))
-    return next((line for line in plain if line.strip("-*_=| ")), "Assistant turn")
-
-
-def _plain(line: str) -> str:
-    line = re.sub(r"^\s*(?:(?:#{1,6}|>|[-*+]|\d+\.)\s+)+", "", line)
-    line = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", line)
-    # Code is kept as written, since its marks are part of the names.
-    spans = re.split(r"`([^`]*)`", line)
-    spans[::2] = (_unmark(span) for span in spans[::2])
-    return "".join(spans).replace("`", "").strip()
-
-
-def _unmark(text: str) -> str:
-    # A `__` beside a slash or before an extension belongs to a file name.
-    text = re.sub(r"(?<![\w/.])__(?=\S)(.+?)(?<=\S)__(?![\w/]|\.\w)", r"\1", text)
-    return re.sub(r"\*\*|~~|(?<!\w)\*(?=\S)|(?<=\S)\*(?!\w)", "", text)
