@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { clampChatShare, groupCap, measure, resolve, type OpenPanels } from "./window-rule"
+import {
+  clampChatShare,
+  groupCap,
+  measure,
+  resolve,
+  roomForGroup,
+  type OpenPanels,
+} from "./window-rule"
 
 const ALL: OpenPanels = { view: true, inspector: true, chat: true }
 
@@ -77,5 +84,18 @@ describe("clampChatShare", () => {
 
   it("returns null when even the narrowest chat does not fit", () => {
     expect(clampChatShare(0.28, 800, 1)).toBeNull()
+  })
+})
+
+describe("roomForGroup", () => {
+  it.each([
+    [1440, true],
+    [1200, false],
+  ])("has room for a second group at the default chat share: %ipx %s", (width, expected) => {
+    expect(roomForGroup({ width, chatShare: 0.28, groups: 1, chat: true })).toBe(expected)
+  })
+
+  it("counts a hidden chat as taking no width", () => {
+    expect(roomForGroup({ width: 1200, chatShare: 0.28, groups: 1, chat: false })).toBe(true)
   })
 })

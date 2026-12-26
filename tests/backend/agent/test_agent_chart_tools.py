@@ -24,7 +24,7 @@ from pypsa_app.backend.models import (
     Project,
 )
 from pypsa_app.backend.schemas.address import Address
-from pypsa_app.backend.schemas.agent import ChartPart
+from pypsa_app.backend.schemas.agent import ChartPart, TablePart
 from pypsa_app.backend.schemas.boards import (
     PlaceAddress,
     PlaceDefinition,
@@ -47,7 +47,13 @@ from pypsa_app.backend.schemas.charts import (
     TableData,
 )
 from pypsa_app.backend.schemas.directive import cite_directive, definition_payload
-from pypsa_app.backend.schemas.documents import ChartBody
+from pypsa_app.backend.schemas.documents import ChartBody, TableBody
+from pypsa_app.backend.schemas.tables import (
+    FileTable,
+    StatisticsTable,
+    TableColumn,
+    TableRenderResponse,
+)
 from pypsa_app.backend.schemas.turn import ProjectDirInfo
 from pypsa_app.backend.services import pointers
 from pypsa_app.backend.services.charts.definition import parse_definition, source_of
@@ -325,14 +331,18 @@ def test_the_chart_tools_take_a_definition_as_a_plain_object() -> None:
 
 
 def test_the_chart_tools_stay_small_in_the_prompt() -> None:
-    """The definition schema is in no tool: a kind's fields come on request."""
-    sent = sum(
-        len(tool.tool_def.description or "")
-        + len(json.dumps(tool.tool_def.parameters_json_schema))
-        for tool in charts_tools.toolset.tools.values()
-    )
+    """No chart definition schema is in a tool, a kind's fields come on request.
 
-    assert sent < 8_000
+    A table's definition is typed, so `create_table` has its own bound.
+    """
+    sent = {
+        name: len(tool.tool_def.description or "")
+        + len(json.dumps(tool.tool_def.parameters_json_schema))
+        for name, tool in charts_tools.toolset.tools.items()
+    }
+
+    assert sent.pop("create_table") < 7_000
+    assert sum(sent.values()) < 8_000
 
 
 def test_instructions_render_the_kinds_and_figures_into_the_family_text() -> None:
@@ -1176,3 +1186,104 @@ async def test_place_charts_takes_exactly_one_target(deps: TurnDeps) -> None:
     )
 
     assert "exactly one of network, compare, inputs and file" in result["error"]
+
+
+def _table() -> StatisticsTable:
+    return StatisticsTable(
+        source="statistics",
+        query={"metric": "optimal_capacity"},
+        networks=[NETWORK_ID],
+    )
+
+
+def _table_rendered(rows: int = 25) -> TableRenderResponse:
+    return TableRenderResponse(
+        title="Optimal capacity",
+        columns=[
+            TableColumn(name="carrier", numeric=False),
+            TableColumn(name="optimal_capacity", numeric=True),
+        ],
+        rows=[[f"c{i}", float(i)] for i in range(rows)],
+        total_rows=rows,
+        unit="GW",
+        notes=["a note"],
+        networks=[],
+    )
+
+
+def _tables(db) -> list[Document]:
+    db.expire_all()
+    return list(db.scalars(select(Document).where(Document.kind == "table")))
+
+
+async def test_create_table_stores_one_unlisted_table_pinned_by_its_part(
+    engine_db, deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub_service(
+        monkeypatch, charts_tools, "render_table_request", returns=_table_rendered()
+    )
+
+    result = await charts_tools.create_table(
+        run_context(deps), _table(), caption="By carrier"
+    )
+
+    [document] = _tables(engine_db)
+    assert document.listed is False
+    [version] = engine_db.scalars(select(DocumentVersion))
+    assert version.message_id == deps.message_id
+    assert TableBody.model_validate(version.body) == TableBody(
+        definition=_table(), caption="By carrier"
+    )
+    assert result == {
+        "address": f"table:{document.id}@1",
+        "title": "Optimal capacity",
+        "definition": {
+            "source": "statistics",
+            "query": {"metric": "optimal_capacity"},
+            "networks": [NETWORK_ID],
+        },
+        "project_id": str(deps.project_id),
+        "columns": [
+            {"name": "carrier", "numeric": False},
+            {"name": "optimal_capacity", "numeric": True},
+        ],
+        "total_rows": 25,
+        "unit": "GW",
+        "notes": ["a note"],
+        "sample": [[f"c{i}", float(i)] for i in range(20)],
+    }
+    declared = effects.of(charts_tools.toolset.tools["create_table"].tool_def)
+    assert declared.touches == ("documents",)
+    (ref,) = ref_parts(declared, result)
+    assert ref.part == TablePart(
+        type="table",
+        project_id=deps.project_id,
+        address=f"table:{document.id}@1",
+        title="Optimal capacity",
+    )
+
+
+async def test_create_table_refusal_is_an_error_result_that_stores_nothing(
+    engine_db, deps: TurnDeps
+) -> None:
+    query = {"variable": "cf"}
+    invalid = FileTable(source="table", query=query, files=["inputs/a.csv"])
+
+    result = await charts_tools.create_table(run_context(deps), invalid)
+
+    assert "are for a NetCDF file" in result["error"]
+    assert _tables(engine_db) == []
+
+
+async def test_create_table_on_an_unservable_file_returns_state_and_hint(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cls, detail = files.STATE_ERRORS["live"]
+    error = cls(f"{detail}: inputs/a.csv")
+    error.file_state = FileState("inputs/a.csv", "live", size=5)
+    stub_service(monkeypatch, charts_tools, "render_table_request", raises=error)
+
+    result = await charts_tools.create_table(run_context(deps), _table())
+
+    assert (result["state"], result["path"]) == ("live", "inputs/a.csv")
+    assert "wait for the run" in result["hint"]

@@ -18,6 +18,7 @@ from pypsa_app.backend.errors import (
 )
 from pypsa_app.backend.models import (
     AgentMessage,
+    Document,
     DocumentVersion,
     ProjectRole,
     UserRole,
@@ -34,7 +35,7 @@ from pypsa_app.backend.schemas.documents import (
 from pypsa_app.backend.services.documents import service, store
 from pypsa_app.backend.services.projects.fork import copy_project
 from tests.support.agent_monitors import add_session
-from tests.support.documents import compare_body
+from tests.support.documents import compare_body, table_body
 from tests.support.maps import map_layer
 from tests.support.users import add_member, add_project, add_user, editor_access
 
@@ -133,6 +134,111 @@ def test_a_chart_without_a_name_takes_the_derived_one(world: World) -> None:
     )
 
     assert (created.name, saved.name) == ("Capex", "Opex")
+
+
+def test_a_table_is_created_saved_and_restored(world: World) -> None:
+    created = service.create(world.db, world.access, "table", None, table_body())
+
+    saved = service.save(
+        world.db, world.access, created.id, version=1, body=table_body("opex")
+    )
+    restored = service.restore(world.db, world.access, created.id, 1)
+
+    assert created.address == f"table:{created.id}"
+    assert (created.name, saved.name, restored.name) == ("Capex", "Opex", "Capex")
+    assert restored.body == table_body()
+    assert restored.version.number == 3
+    at = service.resolve(world.db, world.access, Address.parse(f"{created.address}@2"))
+    assert at.body == table_body("opex")
+
+
+def test_an_unlisted_table_is_listed_once_kept(world: World) -> None:
+    doc = service.create(
+        world.db, world.access, "table", None, table_body(), listed=False
+    )
+
+    assert service.list_documents(world.db, world.access, "table") == []
+    service.keep(world.db, world.access, doc.id)
+    [item] = service.list_documents(world.db, world.access, "table")
+
+    assert item.id == doc.id
+
+
+@pytest.mark.parametrize("kept", [False, True])
+def test_undo_removes_a_table_of_the_turn_unless_kept(
+    world: World,
+    kept: bool,  # noqa: FBT001
+) -> None:
+    session = add_session(world.db, world.access.user, world.access.project)
+    message = reply(world, session)
+    doc = service.create(
+        world.db,
+        world.access,
+        "table",
+        None,
+        table_body(),
+        listed=False,
+        message_id=message.id,
+    )
+    if kept:
+        service.keep(world.db, world.access, doc.id)
+
+    left = service.undo_message(world.db, world.access, message.id)
+    world.db.commit()
+
+    assert left == ([doc.id] if kept else [])
+    assert (world.db.get(Document, doc.id) is not None) == kept
+
+
+def test_undo_leaves_a_shown_table_of_the_turn_unlisted(world: World) -> None:
+    session = add_session(world.db, world.access.user, world.access.project)
+    message = reply(world, session)
+    doc = service.create(
+        world.db,
+        world.access,
+        "table",
+        None,
+        table_body(),
+        listed=False,
+        message_id=message.id,
+    )
+
+    service.undo_message(world.db, world.access, message.id, shown={doc.id})
+    world.db.commit()
+
+    assert not service.read(world.db, world.access, doc.id).listed
+
+
+def test_undo_of_a_save_keeps_an_unlisted_table_marked_as_the_chats(
+    world: World,
+) -> None:
+    session = add_session(world.db, world.access.user, world.access.project)
+    first, second = reply(world, session), reply(world, session)
+    doc = service.create(
+        world.db,
+        world.access,
+        "table",
+        None,
+        table_body(),
+        listed=False,
+        message_id=first.id,
+    )
+    service.save(
+        world.db,
+        world.access,
+        doc.id,
+        version=1,
+        body=table_body("opex"),
+        message_id=second.id,
+    )
+
+    service.undo_message(world.db, world.access, second.id)
+    world.db.commit()
+    assert service.read(world.db, world.access, doc.id).body == table_body()
+    service.delete_unlisted_of_session(world.db, session.id)
+    world.db.commit()
+
+    assert world.db.get(Document, doc.id) is None
 
 
 def test_a_map_needs_a_name(world: World) -> None:

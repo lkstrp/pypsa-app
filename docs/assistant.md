@@ -13,7 +13,7 @@ condition holds, so the list a session sees depends on the mode and the project.
 | `exec` | run Python and shell, read, write and edit files, copy a knowledge card's analysis code into the project, fetch cluster files, dry-run a workflow, bring a registered run's files into the project | execution is active |
 | `runs` | start a run from a config, cancel a run, read a run's status, monitor a run | always |
 | `documents` | list and read the project's reports, maps and charts, save a document, create and edit a report | always |
-| `charts` | create and adjust a chart, read what a chart kind accepts, place figures on a board, read a chart back | always |
+| `charts` | create and adjust a chart, create a table, read what a chart kind accepts, place figures on a board, read a chart back | always |
 | `networks` | list the project's networks | always |
 | `knowledge` | list topics, read a topic card or how the model answers it, find the model's solved runs, read a quantity, data quality, a method or a carrier, list carriers, list the registry's models | the knowledge base is present |
 | `policy` | policy coverage and policy queries | the knowledge base is present |
@@ -81,6 +81,20 @@ with its caption. The same line in a chat reply displays the image the same way.
 Files that live only on a compute cluster are visible to the assistant. It reads one
 without asking, fetching it to the hub on the way. Whole directories it fetches on purpose
 with `fetch_files`.
+
+### Tables and item tabs
+
+A table draws a statistic, or the rows of a CSV or NetCDF file, for exact values. It shows in
+the chat at the version the turn made, with up to 1,000 rows and a footer with the full count.
+Its card can open it as a tab, adjust it, download the CSV, add it to a report and keep it. A
+report cites it as a `::table` line, so the report holds no copy of the data.
+
+"Open as tab" on a chart or table card, a changed chart or table on the turn card, the
+assistant showing one and a tab link all open the item as a tab of its own, which always draws
+the current version. A tab that is already open is focused. A tab link opens the new tab in the
+focused group. The others open it beside that group: with two or more groups it goes into the
+group to the right of the focused one, else the one to its left. With one group it gets a new
+group on the right if the window has room for it beside the chat, else it joins that group.
 
 ### Showing a section or a figure
 

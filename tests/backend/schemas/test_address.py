@@ -11,6 +11,8 @@ from pypsa_app.backend.schemas.address import Address
     [
         ("chart:abc", "chart:abc", None),
         ("chart:abc@3", "chart:abc", 3),
+        ("table:abc", "table:abc", None),
+        ("table:abc@3", "table:abc", 3),
         ("report:q3-results@12", "report:q3-results", 12),
         ("map:abc@1", "map:abc", 1),
     ],
@@ -35,6 +37,7 @@ def test_a_document_address_parses_and_prints(
         "chart:abc@1.5",
         "chart:abc#results",
         "chart:abc#results/x",
+        "table:abc#results",
         "chart:",
         "chart:@3",
     ],

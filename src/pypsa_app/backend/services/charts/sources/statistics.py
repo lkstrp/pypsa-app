@@ -74,24 +74,19 @@ EMISSIONS_POOL: Final = 0.01
 _EMISSIONS_NOISE: Final = 1e-9
 
 
-def compute_encoded(
+def query_statistics(
     params: StatisticsParams,
     records: Sequence[Path],
     network_ids: Sequence[str],
     *,
-    require_time: bool = False,
-    facet: str | None = None,
-    fold: int | None = None,
     duration: bool = False,
-) -> tuple[StatisticsFrame, pd.DataFrame, Encoding, list[str]]:
-    """Run the statistics query `params` names and encode its frame.
+) -> tuple[StatisticsQuery, StatisticsFrame]:
+    """Run the statistics query `params` names over `records`.
 
-    `require_time` refuses a frame with no time column before encoding; `facet`
-    names the column to split into panels; `fold` folds the smallest
-    series into `Other`. Float noise is snapped to 0 and,
-    under `drop_zero`, dropped with the exact zeros. For a `duration` curve
-    `drop_zero` drops only the series that are 0 throughout, as every hour of
-    the others counts, and undefined prices are left out.
+    Returns the query and its frame. Float noise is snapped to 0 and,
+    under `drop_zero`, dropped with the exact zeros; carriers are named. For a
+    `duration` curve `drop_zero` drops only the series that are 0 throughout, as
+    every hour of the others counts, and undefined prices are left out.
     """
     query = StatisticsQuery(
         networks=list(network_ids), **params.model_dump(exclude_unset=True)
@@ -111,12 +106,33 @@ def compute_encoded(
         snapped = without_zero_series(snapped)
     if "carrier" in snapped.columns:
         snapped = snapped.assign(carrier=snapped["carrier"].map(named))
-    result = dataclasses.replace(result, frame=snapped)
+    return query, dataclasses.replace(result, frame=snapped)
+
+
+def compute_encoded(
+    params: StatisticsParams,
+    records: Sequence[Path],
+    network_ids: Sequence[str],
+    *,
+    require_time: bool = False,
+    facet: str | None = None,
+    fold: int | None = None,
+    duration: bool = False,
+) -> tuple[StatisticsFrame, pd.DataFrame, Encoding, list[str]]:
+    """Run the statistics query `params` names and encode its frame.
+
+    `require_time` refuses a frame with no time column before encoding. `facet`
+    names the column to split into panels. `fold` folds the smallest
+    series into `Other`. `duration` reads the rows as `query_statistics` does
+    for a duration curve.
+    """
+    query, result = query_statistics(params, records, network_ids, duration=duration)
+    drop_zero_series = query.drop_zero and duration
     if facet == SECTOR:
         result = by_sector(
             result,
             query.metric,
-            drop_zero=drop_zero_rows,
+            drop_zero=query.drop_zero and not duration,
             filtered=query.filters.bus_carrier is not None,
         )
         if drop_zero_series:

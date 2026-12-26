@@ -13,10 +13,11 @@ from pypsa_app.backend.schemas.agent import (
     ChartRefPart,
     DocumentRefPart,
     LayoutPart,
+    TablePart,
 )
 from pypsa_app.backend.schemas.session_events import Resource
 
-type Part = type[ChartPart | ChartRefPart | LayoutPart | DocumentRefPart]
+type Part = type[ChartPart | ChartRefPart | LayoutPart | DocumentRefPart | TablePart]
 
 
 def _kind(model: Part) -> str:
@@ -25,7 +26,8 @@ def _kind(model: Part) -> str:
 
 
 _PARTS: dict[str, Part] = {
-    _kind(m): m for m in (ChartPart, ChartRefPart, LayoutPart, DocumentRefPart)
+    _kind(m): m
+    for m in (ChartPart, ChartRefPart, LayoutPart, DocumentRefPart, TablePart)
 }
 
 

@@ -53,6 +53,18 @@ const SAMPLES: Record<keyof typeof KINDS, Sample> = {
     entities: [{ kind: "inputs", run: "eu-sector-myopic", projectId: "p1" }],
     idKind: false,
   },
+  chart: {
+    desc: { kind: "chart", projectId: "p1", id: "c1" },
+    id: "c1",
+    entities: [],
+    idKind: true,
+  },
+  table: {
+    desc: { kind: "table", projectId: "p1", id: "t1" },
+    id: "t1",
+    entities: [],
+    idKind: true,
+  },
   file: {
     desc: { kind: "file", path: "data/costs.csv", projectId: "p1" },
     id: "data/costs.csv",

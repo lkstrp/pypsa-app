@@ -61,9 +61,9 @@ or its proposal is still pending (`published` false); a token of any other run i
 
 ## Document
 
-A report, a map or a chart of a project, stored as a name, a kind and a list of versions. Its id and
-its address `<kind>:<id>` never change. Reports, maps and charts share one service, one set of
-routes under `/projects/{id}/documents` and one set of assistant tools.
+A report, a map, a chart or a table of a project, stored as a name, a kind and a list of versions.
+Its id and its address `<kind>:<id>` never change. All kinds share one service, one set of routes
+under `/projects/{id}/documents` and one set of assistant tools.
 
 ## Document version
 
@@ -81,10 +81,20 @@ The one name of a chart wherever it is shown: `chart:<id>` for its newest versio
 for one version, or a board place for a built-in figure nobody adjusted. Chats, boards and reports
 hold the address and no definition. See [one chart, one address](charts.md#one-chart-one-address).
 
+## Table
+
+A document that holds a query over networks or one input file and never data. It is drawn live as
+columns and rows, at most 1,000 of them. See [tables](charts.md#tables).
+
+## Item tab
+
+The stage tab of one chart or table, named by its address. It shows the current version. See
+[item tab](charts.md#item-tab).
+
 ## Listed chart
 
-A chart that the project's lists show and that outlives the chat that drew it. A chart drawn in
-chat becomes listed when a board or a report shows it or when someone keeps it. Undo of the turn
+A chart, or likewise a table, that the project's lists show and that outlives the chat that drew
+it. A chart drawn in chat becomes listed when a board or a report shows it or when someone keeps it. Undo of the turn
 that drew or listed it takes it off the lists again, unless a board or a report still uses it or
 someone kept it.
 

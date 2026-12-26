@@ -2,10 +2,12 @@
 import type { ResolvedChart } from "@/lib/api/types"
 
 export interface AdjustTarget {
-  /** The address the chart is changed by. */
+  /** Chart if unset. */
+  kind?: "chart" | "table"
+  /** The address the item is changed by. */
   address: string
-  /** The address of the place asking. */
-  place: string
+  /** The address of the place asking, absent where there is none to change alone. */
+  place?: string
   title: string
   /** Set by `isOlderPin`: the server refuses to change this one everywhere. */
   older?: boolean
@@ -19,5 +21,6 @@ export type AdjustScope = "everywhere" | "here"
 
 export function adjustMessage(target: AdjustTarget, text: string, scope: AdjustScope): string {
   const only = scope === "here" ? `, scope ${target.place}` : ""
-  return `Adjust the chart "${target.title}" (chart ${target.address}${only}): ${text}`
+  const kind = target.kind ?? "chart"
+  return `Adjust the ${kind} "${target.title}" (${kind} ${target.address}${only}): ${text}`
 }

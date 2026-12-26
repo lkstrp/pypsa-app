@@ -20,6 +20,7 @@ import { meKeys } from "./me"
 import { networkKeys, type MapValuesKey } from "./networks"
 import { projectKeys } from "./projects"
 import { documentKeys } from "./documents"
+import { tableKeys } from "./tables"
 import { runKeys } from "./runs"
 
 describe("keys", () => {
@@ -41,6 +42,20 @@ describe("keys", () => {
     expect(settingsKeys.instance()).toEqual(["settings", "instance"])
     expect(settingsKeys.agentModels()).toEqual(["settings", "agent-models"])
     expect(authKeys.version()).toEqual(["auth", "version"])
+  })
+
+  it("keys a table render under its project and definition", () => {
+    const definition = {
+      source: "statistics" as const,
+      networks: ["a.record"],
+      query: {
+        metric: "capex" as const,
+        drop_zero: true,
+        storage: false,
+        weighting: "load" as const,
+      },
+    }
+    expect(tableKeys.render("p1", definition)).toEqual(["table-render", "p1", definition])
   })
 
   it("keys a board under its project, scope kind and scope id", () => {
@@ -402,6 +417,7 @@ describe("key structure over lib/api/queries sources", () => {
       "projectKeys",
       "runKeys",
       "settingsKeys",
+      "tableKeys",
     ])
   })
 

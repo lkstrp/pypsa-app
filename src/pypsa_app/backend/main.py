@@ -40,6 +40,7 @@ from pypsa_app.backend.api.routes import (
     projects,
     runs,
     store,
+    tables,
     version,
 )
 from pypsa_app.backend.api.routes import settings as settings_routes
@@ -139,6 +140,7 @@ def _include_routers(app: FastAPI, settings: Settings) -> None:
         tags=["projects"],
     )
     api.include_router(charts.router, prefix=API_V1_PREFIX, tags=["charts"])
+    api.include_router(tables.router, prefix=API_V1_PREFIX, tags=["tables"])
     api.include_router(models.router, prefix=f"{API_V1_PREFIX}/models", tags=["models"])
     api.include_router(me.router, prefix=f"{API_V1_PREFIX}/me", tags=["me"])
     api.include_router(

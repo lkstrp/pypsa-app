@@ -1,6 +1,12 @@
 import { COMPARE_KIND, type CompareDescriptor } from "@/features/compare/kind"
 import { FILE_KIND, type FileDescriptor } from "@/features/files/kind"
 import { HOME_KIND, type HomeDescriptor } from "@/features/home/kind"
+import {
+  CHART_KIND,
+  TABLE_KIND,
+  type ChartItemDescriptor,
+  type TableItemDescriptor,
+} from "@/features/items/kind"
 import { INPUTS_KIND, type InputsDescriptor } from "@/features/inputs/kind"
 import { MAP_KIND, type MapDescriptor } from "@/features/map/kind"
 import { NETWORK_KIND, type NetworkDescriptor } from "@/features/networks/kind"
@@ -10,8 +16,9 @@ import { registerRenderer, rendererOf, type Renderer } from "./registry"
 import type { FieldCodec } from "./field-codecs"
 import type { FieldDef, TabKind } from "./types"
 
-/** The eight built-ins with their precise types, for static access (`KINDS.run.Icon`). Runtime lookups go through the registry. */
+/** The built-ins with their precise types, for static access (`KINDS.run.Icon`). Runtime lookups go through the registry. */
 export const KINDS = {
+  chart: { ...CHART_KIND, token: "chart" },
   compare: { ...COMPARE_KIND, token: "cmp" },
   file: { ...FILE_KIND, token: "file" },
   home: { ...HOME_KIND, token: "home" },
@@ -20,6 +27,7 @@ export const KINDS = {
   network: { ...NETWORK_KIND, token: "net" },
   report: { ...REPORT_KIND, token: "report" },
   run: { ...RUN_KIND, token: "run" },
+  table: { ...TABLE_KIND, token: "table" },
 } as const
 
 for (const renderer of Object.values(KINDS)) registerRenderer(renderer as unknown as Renderer)
@@ -27,6 +35,7 @@ for (const renderer of Object.values(KINDS)) registerRenderer(renderer as unknow
 /** Named from the descriptor types, not derived from `KINDS`, which would be circular. */
 /** Every kind but compare, which holds two of these (so a compare cannot nest). */
 export type SingleDescriptor =
+  | ChartItemDescriptor
   | FileDescriptor
   | HomeDescriptor
   | InputsDescriptor
@@ -34,6 +43,7 @@ export type SingleDescriptor =
   | NetworkDescriptor
   | ReportDescriptor
   | RunDescriptor
+  | TableItemDescriptor
 
 export type TabDescriptor = SingleDescriptor | CompareDescriptor
 

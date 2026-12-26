@@ -11,6 +11,7 @@ from pypsa_app.backend.schemas.auth import UserPublicResponse
 from pypsa_app.backend.schemas.charts import ChartDefinition
 from pypsa_app.backend.schemas.common import name_not_blank
 from pypsa_app.backend.schemas.maps import MapSpec
+from pypsa_app.backend.schemas.tables import TableDefinition
 
 __all__ = [
     "REPORT_TEXT_MAX",
@@ -27,12 +28,14 @@ __all__ = [
     "MapSpec",
     "ReportBody",
     "ReportDocumentResponse",
+    "TableBody",
+    "TableDocumentResponse",
     "VersionInfo",
 ]
 
 REPORT_TEXT_MAX = 200_000
 
-type DocumentKind = Literal["report", "map", "chart"]
+type DocumentKind = Literal["report", "map", "chart", "table"]
 
 
 class ReportBody(BaseModel):
@@ -45,6 +48,13 @@ class ChartBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     definition: ChartDefinition
+    caption: str | None = None
+
+
+class TableBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    definition: TableDefinition
     caption: str | None = None
 
 
@@ -96,8 +106,16 @@ class ChartDocumentResponse(_DocumentFields):
     body: ChartBody
 
 
+class TableDocumentResponse(_DocumentFields):
+    kind: Literal["table"]
+    body: TableBody
+
+
 type DocumentResponse = Annotated[
-    ReportDocumentResponse | MapDocumentResponse | ChartDocumentResponse,
+    ReportDocumentResponse
+    | MapDocumentResponse
+    | ChartDocumentResponse
+    | TableDocumentResponse,
     Field(discriminator="kind"),
 ]
 
@@ -146,8 +164,21 @@ class ChartDocumentCreate(_Request):
     _name_not_blank = field_validator("name")(name_not_blank)
 
 
+class TableDocumentCreate(_Request):
+    """A table without a name takes the one its definition implies."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    kind: Literal["table"]
+    body: TableBody
+
+    _name_not_blank = field_validator("name")(name_not_blank)
+
+
 type DocumentCreate = Annotated[
-    ReportDocumentCreate | MapDocumentCreate | ChartDocumentCreate,
+    ReportDocumentCreate
+    | MapDocumentCreate
+    | ChartDocumentCreate
+    | TableDocumentCreate,
     Field(discriminator="kind"),
 ]
 
@@ -177,7 +208,12 @@ class ChartDocumentSave(_Save):
     body: ChartBody | None = None
 
 
+class TableDocumentSave(_Save):
+    kind: Literal["table"]
+    body: TableBody | None = None
+
+
 type DocumentSave = Annotated[
-    ReportDocumentSave | MapDocumentSave | ChartDocumentSave,
+    ReportDocumentSave | MapDocumentSave | ChartDocumentSave | TableDocumentSave,
     Field(discriminator="kind"),
 ]

@@ -313,5 +313,12 @@ def test_a_payload_the_cache_may_not_keep_is_computed_again() -> None:
         return _pies()
 
     for _ in range(2):
-        cache.cached_payload({"x": "offline"}, "v", compute, keep=lambda _: False)
+        cache.cached_payload(
+            {"x": "offline"},
+            "v",
+            compute,
+            keep=lambda _: False,
+            model=ChartPayload,
+            prefix="chart",
+        )
     assert len(computed) == 2

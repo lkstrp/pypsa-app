@@ -2,6 +2,8 @@
 import { describe, expect, it } from "vitest"
 import { citeDirective } from "@/features/charts/attrs"
 import { chartLine, chartLineAttrs, chartNodeAttrs } from "@/features/reports/doc/chart-node"
+import { editorMarkdown, newReportEditor } from "@/features/reports/doc/editor"
+import { TABLE_NAME } from "@/features/reports/doc/table-directive-node"
 import directives from "@fixtures/directives.json"
 
 import {
@@ -79,5 +81,16 @@ describe("citation lines", () => {
     const node = chartNodeAttrs(parseLeafLine(citeDirective(c.address, c.frame))!.attrs)
     expect(chartLine(chartLineAttrs({ ...node, id: c.id }))).toBe(c.line)
     if (c.id === null) expect(citeDirective(c.address, c.frame)).toBe(c.line)
+  })
+})
+
+describe("table lines", () => {
+  const tables = fixtures.leaves.filter((leaf) => leaf.name === "table")
+
+  it.each(tables)("the editor draws and keeps the backend's line: $line", ({ line }) => {
+    const editor = newReportEditor({ content: line, editable: true })
+    expect(editor.getJSON().content?.[0]?.type).toBe(TABLE_NAME)
+    expect(editorMarkdown(editor)).toBe(line)
+    editor.destroy()
   })
 })

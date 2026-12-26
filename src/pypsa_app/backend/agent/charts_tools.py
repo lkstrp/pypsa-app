@@ -6,7 +6,7 @@ kind when a definition of that kind is written or changed, so the tools take a
 definition as a plain object and check it here. The provider no longer holds
 the model to the definition's schema, and a definition this check refuses is a
 `ModelRetry` that counts against the toolset's `max_retries`, as a schema
-refusal did.
+refusal did. `create_table` types its definition: a table has two small shapes.
 """
 
 import json
@@ -22,7 +22,7 @@ from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.address import Address
-from pypsa_app.backend.schemas.agent import ChartPart, ChartRefPart
+from pypsa_app.backend.schemas.agent import ChartPart, ChartRefPart, TablePart
 from pypsa_app.backend.schemas.boards import (
     PlaceAddress,
     PlaceDefinition,
@@ -39,7 +39,8 @@ from pypsa_app.backend.schemas.charts import (
     ChartRenderResponse,
 )
 from pypsa_app.backend.schemas.directive import cite_directive, definition_payload
-from pypsa_app.backend.schemas.documents import ChartBody
+from pypsa_app.backend.schemas.documents import ChartBody, TableBody
+from pypsa_app.backend.schemas.tables import TableDefinition
 from pypsa_app.backend.services import boards, pointers
 from pypsa_app.backend.services.assistant import chart_readback
 from pypsa_app.backend.services.charts import reference
@@ -52,6 +53,7 @@ from pypsa_app.backend.services.charts.render import render_chart_written
 from pypsa_app.backend.services.charts.sample import row_sample
 from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.documents.kinds import NAME_MAX
+from pypsa_app.backend.services.tables.render import render_table_request
 from recordstats import METRICS
 
 if TYPE_CHECKING:
@@ -311,6 +313,83 @@ async def create_chart(
         "title": drawn.name,
         "lint": _lint(rendered),
         "project_id": ctx.deps.project.project_id,
+    }
+
+
+_SAMPLE_ROWS = 20
+
+
+async def draw_table(
+    deps: TurnDeps, definition: TableDefinition, *, action: str
+) -> dict[str, Any]:
+    """Run a table's query: its columns, counts and first rows, or an `error` result."""
+    try:
+        rendered = await calls.acall(
+            deps,
+            lambda db, access: render_table_request(db, access.project, definition),
+            action=action,
+            write=False,
+        )
+    except CallRefusal as e:
+        if "state" in e.body:
+            return _file_state_result(e)
+        return await calls.error_result(deps, e)
+    except CallError as e:
+        return await calls.error_result(deps, e)
+    drawn = rendered.model_dump(mode="json")
+    return {
+        "columns": drawn["columns"],
+        "total_rows": rendered.total_rows,
+        "unit": rendered.unit,
+        "notes": rendered.notes,
+        "sample": drawn["rows"][:_SAMPLE_ROWS],
+    }
+
+
+@effects.tool(toolset, touches=frozenset({"documents"}), part=TablePart)
+async def create_table(
+    ctx: RunContext[TurnDeps],
+    definition: TableDefinition,
+    title: str | None = None,
+    caption: str | None = None,
+) -> dict[str, Any]:
+    """Run a table's query, show the rows in the chat and store the table.
+
+    `definition` is `{"source": "statistics", "query": {...}, "networks": [...]}`
+    for a statistic in long form, `networks` as for create_chart, or
+    `{"source": "table", "files": [path], "query": {...}}` for the rows of one
+    CSV or NetCDF file. A refusal names what to change and stores nothing.
+    `title` names the table, else its statistic, variable or file does.
+
+    The result has the table's pinned `address`, `table:<uuid>@<n>`, its
+    `title`, `definition`, `columns`, `total_rows`, `unit`, `notes` and
+    `sample`, the first rows. Read them before you quote a number.
+    """
+    drawn = await draw_table(ctx.deps, definition, action="create_table")
+    if "error" in drawn:
+        return drawn
+    try:
+        made = await calls.call(
+            ctx.deps,
+            lambda db, access: documents.create(
+                db,
+                access,
+                "table",
+                (title or "").strip()[:NAME_MAX] or None,
+                TableBody(definition=definition, caption=caption),
+                message_id=ctx.deps.message_id,
+                listed=False,
+            ),
+            action="create_table",
+        )
+    except CallError as e:
+        return await calls.error_result(ctx.deps, e)
+    return {
+        "address": str(Address(surface=made.address, version=made.version.number)),
+        "title": made.name,
+        "definition": definition.model_dump(mode="json", exclude_unset=True),
+        "project_id": ctx.deps.project.project_id,
+        **drawn,
     }
 
 

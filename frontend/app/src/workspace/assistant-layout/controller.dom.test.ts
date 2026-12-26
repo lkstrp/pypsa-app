@@ -9,10 +9,12 @@ import type {
 } from "@/lib/api/types"
 import { requestFocus } from "../focus"
 import type { TabDescriptor } from "../kinds"
+import { revertTurn } from "../layout/assistant"
 import { createHistory } from "../layout/history"
 import { refKey, type Layout, type SurfaceRef } from "../layout/model"
 import { refOf, useLayoutStore } from "../layout/store"
-import { resetLayoutStore } from "../layout/test-support"
+import { itemDesc, resetLayoutStore } from "../layout/test-support"
+import { openItemTab } from "../actions"
 import { TURNS_KEY, layoutCallbacks, resetController, turnLedger, watchSession } from "./controller"
 
 vi.mock("../focus", async (orig) => {
@@ -388,5 +390,37 @@ describe("a step's section and item", () => {
     store().setActiveProject(PROJECT)
     expect(fields()).toEqual({ item: "f1" })
     expect(requestFocus).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("an item the assistant shows", () => {
+  const width = window.innerWidth
+  beforeEach(() => Object.assign(window, { innerWidth: 1440 }))
+  afterEach(() => Object.assign(window, { innerWidth: width }))
+
+  const item = (id: string): Add => ({
+    surface: refOf(itemDesc(id, PROJECT)),
+    slot: "side",
+    anchor: null,
+  })
+  const layout = () => slice().history.present
+
+  it("lands where a click would put it", () => {
+    openItemTab(itemDesc("c1", PROJECT))
+    const clicked = layout().groups.map((g) => [g.tabs.map((t) => t.ref), g.active, g.size])
+    seedStage(one())
+    send("m1", item("c1"))
+    expect(layout().groups.map((g) => [g.tabs.map((t) => t.ref), g.active, g.size])).toEqual(
+      clicked,
+    )
+    expect(tabs()).toEqual(["a", "c1"])
+  })
+
+  it("shares the new group with the items of later steps, and undo restores the single group", () => {
+    send("m1", item("c1"))
+    send("m1", item("c1"), item("t1"))
+    expect(tabs()).toEqual(["a", "c1,t1"])
+    const next = revertTurn(layout(), turnLedger(SESSION, "m1")!)
+    expect(next).toEqual({ groups: one() })
   })
 })

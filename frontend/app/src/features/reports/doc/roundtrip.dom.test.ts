@@ -5,6 +5,7 @@ import { ENTITY_REF_NAME } from "./entity-ref-node"
 import { CHART_NAME } from "./chart-node"
 import { MAX_ROW_DEPTH, ROW_NAME } from "./row-node"
 import { OPAQUE_NAME } from "./opaque-block"
+import { TABLE_NAME } from "./table-directive-node"
 
 /** The seam every test in this file exercises, markdown in, markdown out. */
 function roundtrip(md: string): string {
@@ -82,6 +83,18 @@ describe("prose round trip", () => {
 
   it("a tilde fence keeps a run of blank lines in its body", () => {
     const md = "~~~python\nx = 1\n\n\n\ny = 2\n~~~"
+    expect(roundtrip(md)).toBe(md)
+  })
+
+  it.each([
+    '::table{address="table:t1@2" caption="Capacity by carrier"}',
+    '::table{caption="Unordered"  address="table:t1"}  ',
+  ])("a ::table line, byte for byte: %s", (line) => {
+    const md = `Before\n\n${line}\n\nAfter`
+    const editor = newReportEditor({ content: md, editable: true })
+    const block = editor.getJSON().content?.[1]
+    editor.destroy()
+    expect(block?.type).toBe(TABLE_NAME)
     expect(roundtrip(md)).toBe(md)
   })
 

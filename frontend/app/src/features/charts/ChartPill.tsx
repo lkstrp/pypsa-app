@@ -7,8 +7,8 @@
  *
  * `actions.edit` is the report-only bundle: Delete only renders when it's present, so a
  * read-only mount (a bare view-only action bar) gets Download and Fullscreen only.
- * `actions.extra` is the surface-specific trailing slot, rendered between Fullscreen and
- * Delete.
+ * `actions.lead` and `actions.extra` are the surface-specific slots, ahead of the downloads and
+ * between Fullscreen and Delete.
  *
  * PNG export reads whatever live instance is currently mounted (a no-op before the chart has
  * rendered, never a disabled button waiting on it). CSV exports a table payload's rows; a
@@ -37,7 +37,7 @@ const ROW_WIDTHS: readonly WidthClass[] = ["1/3", "1/2", "2/3"]
 
 /** The pill's root classes, shared with mounts that hold their own buttons
  * instead of this component (the code cell's run pill). */
-const CHART_PILL_ROOT_CLASSES =
+export const CHART_PILL_ROOT_CLASSES =
   "absolute -top-9 right-0 z-raised flex items-center gap-0.5 rounded-full border border-border bg-popover p-1 text-popover-foreground shadow-sm ring-1 ring-foreground/10"
 
 /** Hides a view-only pill until hover, focus or a coarse pointer reveals it, and pins it to
@@ -64,6 +64,8 @@ export interface ChartPillActions {
     /** Applies an edited directive; returns the problem when it is refused, null once applied. */
     onEditDirective?: (directive: string) => string | null
   }
+  /** Surface-specific buttons ahead of the downloads (chat). */
+  lead?: ReactNode
   /** Trailing surface-specific buttons, rendered between Fullscreen and Delete (chat). */
   extra?: ReactNode
 }
@@ -219,6 +221,8 @@ export function ChartPill({
           <div className="h-4 w-px bg-border" />
         </>
       )}
+
+      {actions.lead}
 
       <IconButton
         label="Download PNG"

@@ -11,7 +11,9 @@ import { useIsDark } from "@/lib/theme"
 import { ensureBasemap } from "@/components/map"
 import { ChartNotes } from "./ChartNotes"
 import { compileChart, type Compiled } from "./compilers"
-import { useSlotWidth } from "./slot-size"
+import { drawnUnit } from "./compilers/axes"
+import { useBoxSize, useSlotWidth } from "./slot-size"
+import { MIN_HEIGHT } from "./compilers/axes"
 import { fileStateText } from "@/lib/chart-style"
 import { chartPalette } from "@/lib/chart-style"
 
@@ -74,8 +76,8 @@ function useMaps(maps: Compiled["maps"]): {
   return { ready: signature === null || registered === signature, error }
 }
 
-/** What a file's door state says in the frame. */
-function FileState({ state, height }: { state: DoorErrorBody; height: number }) {
+/** What a file's door state says in the frame, no taller than the drawing it stands for. */
+export function FileState({ state, height }: { state: DoorErrorBody; height: number }) {
   return (
     <div
       role="status"
@@ -87,24 +89,44 @@ function FileState({ state, height }: { state: DoorErrorBody; height: number }) 
   )
 }
 
+export function RenderError({ message, height }: { message: string; height: number }) {
+  return (
+    <div
+      role="alert"
+      className="flex items-center justify-center rounded-md border border-destructive/30 bg-destructive/5 p-4 text-center text-sm text-destructive"
+      style={{ height: Math.min(height, 240) }}
+    >
+      {message}
+    </div>
+  )
+}
+
 export function ChartView({
   projectId,
   definition,
   className,
   onChart,
   version,
+  fill,
 }: {
   projectId: string | undefined
   definition: ChartDefinition | null
   className?: string
   /**
-   * The live instance and this definition's payload, as they change, both null while the previous definition's chart
-   * is held, a payload that fails to draw without an instance.
+   * Both null while the previous definition's chart is held, the instance alone for a payload that fails to draw.
    */
-  onChart?: (chart: ECharts | null, payload: ChartRenderResponse | null) => void
+  onChart?: (
+    chart: ECharts | null,
+    payload: ChartRenderResponse | null,
+    axisUnit?: string | null,
+  ) => void
   /** Keys the render on the record's version, so the figure redraws when the record is rewritten. */
   version?: string
+  /** Draws at the height its parent leaves, instead of the chart's own. */
+  fill?: boolean
 }) {
+  const [boxRef, box] = useBoxSize()
+  const boxHeight = fill ? box?.height : undefined
   const {
     data: fetched,
     error,
@@ -132,13 +154,14 @@ export function ChartView({
         compiled: compileChart(data, {
           width,
           palette,
+          ...(boxHeight && { height: Math.max(MIN_HEIGHT, boxHeight) }),
         }),
         compileError: null,
       }
     } catch (err) {
       return { compiled: null, compileError: errorText(err) }
     }
-  }, [data, palette, width])
+  }, [data, palette, width, boxHeight])
   const { ready: basemapReady, error: basemapError } = useBasemap(compiled?.basemap ?? null)
   const { ready: mapsReady, error: mapsError } = useMaps(compiled?.maps)
   const ready = basemapReady && mapsReady
@@ -168,40 +191,36 @@ export function ChartView({
   const held = !!shown && (isPlaceholderData || shown.data !== data)
   const payload = held || isPlaceholderData ? null : (data ?? null)
 
+  const axisUnit = shown && !held ? drawnUnit(shown.compiled.option) : undefined
+
   useEffect(() => {
-    onChartRef.current?.(held ? null : chart, payload)
-  }, [chart, payload, held])
+    onChartRef.current?.(held ? null : chart, payload, axisUnit)
+  }, [chart, payload, held, axisUnit])
 
   const height = (shown?.compiled ?? compiled)?.height ?? PENDING_HEIGHT
   const loading = !failure && !state && !shown && (isPending || isPlaceholderData || !ready)
 
   return (
-    <div ref={ref} className={cn("w-full", className)}>
-      {loading && <div className="animate-pulse rounded-md bg-muted" style={{ height }} />}
-      {state && <FileState state={state} height={height} />}
-      {failure && (
-        <div
-          role="alert"
-          className="flex items-center justify-center rounded-md border border-destructive/30 bg-destructive/5 p-4 text-center text-sm text-destructive"
-          style={{ height: Math.min(height, 240) }}
-        >
-          {failure}
-        </div>
-      )}
-      {shown && (
-        <div
-          aria-busy={held || undefined}
-          className={cn("transition-opacity motion-reduce:transition-none", held && "opacity-50")}
-          style={{ height }}
-        >
-          <EChart
-            dataKey={shown.data}
-            option={shown.compiled.option}
-            afterRender={shown.compiled.afterRender}
-            onInit={setChart}
-          />
-        </div>
-      )}
+    <div ref={ref} className={cn("w-full", fill && "flex h-full min-h-0 flex-col", className)}>
+      <div ref={boxRef} className={fill ? "min-h-0 flex-1 overflow-y-auto" : "contents"}>
+        {loading && <div className="animate-pulse rounded-md bg-muted" style={{ height }} />}
+        {state && <FileState state={state} height={height} />}
+        {failure && <RenderError message={failure} height={height} />}
+        {shown && (
+          <div
+            aria-busy={held || undefined}
+            className={cn("transition-opacity motion-reduce:transition-none", held && "opacity-50")}
+            style={{ height }}
+          >
+            <EChart
+              dataKey={shown.data}
+              option={shown.compiled.option}
+              afterRender={shown.compiled.afterRender}
+              onInit={setChart}
+            />
+          </div>
+        )}
+      </div>
       {drawnIsCurrent && <ChartNotes notes={shown?.data.notes} label={palette?.nameFor} />}
     </div>
   )

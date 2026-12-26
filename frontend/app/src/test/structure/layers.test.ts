@@ -138,6 +138,7 @@ const ALLOWED_THROW_OPT_OUT = [
   // Name and status lookups for tabs, chips and glyphs: a failed lookup falls back to the path or id.
   "features/networks/kind.ts",
   "features/runs/kind.ts",
+  "features/items/kind.ts",
   "features/map/kind.ts",
   "features/map/doc.ts",
   "features/reports/kind.ts",
@@ -148,6 +149,7 @@ const ALLOWED_THROW_OPT_OUT = [
   // Overlays and partial-failure surfaces that render their own inline state beside the working part.
   "features/networks/map/NetworkPreview.tsx",
   "features/charts/ChartView.tsx",
+  "features/tables/TableView.tsx",
   "features/map/MapStage.tsx",
   "features/documents/DocumentHistory.tsx", // history is a side section; its load failure reads inline
   "features/map/history.tsx", // same: a failed history shows inline beside the map
@@ -158,6 +160,7 @@ const ALLOWED_THROW_OPT_OUT = [
   "features/files/FileContent.tsx",
   "features/files/RunContext.tsx",
   "features/map/MapTab.tsx",
+  "features/items/ItemTab.tsx",
   "features/map/LayersView.tsx", // a map that fails to load shows its error in the layer list
   "features/reports/at-items.ts",
   // The session bootstrap decides the app's mode, so it reads the error itself.

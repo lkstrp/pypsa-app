@@ -44,9 +44,9 @@ def test_the_same_version_hits_the_cache_and_a_changed_version_misses() -> None:
         return run
 
     dump = {"source": "table"}
-    cached_payload(dump, "v1", compute("first"))
-    cached_payload(dump, "v1", compute("again"))
-    cached_payload(dump, "v2", compute("changed"))
+    cached_payload(dump, "v1", compute("first"), model=ChartPayload, prefix="chart")
+    cached_payload(dump, "v1", compute("again"), model=ChartPayload, prefix="chart")
+    cached_payload(dump, "v2", compute("changed"), model=ChartPayload, prefix="chart")
 
     assert calls == ["first", "changed"]
 

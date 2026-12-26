@@ -3,6 +3,9 @@ import type { SingleDescriptor } from "./kinds"
 /** The id a surface goes by outside the URL: the descriptor's own, not the URL-encoded one. */
 export function surfaceId(desc: SingleDescriptor): string {
   switch (desc.kind) {
+    case "chart":
+    case "table":
+      return desc.id
     case "report":
       return desc.reportId
     case "network":
@@ -27,6 +30,9 @@ export function singleDescriptor(
   projectId: string,
 ): SingleDescriptor | null {
   switch (kind) {
+    case "chart":
+    case "table":
+      return { kind, id, projectId }
     case "report":
       return { kind, reportId: id, projectId }
     case "network":

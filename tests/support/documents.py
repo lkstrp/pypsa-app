@@ -9,8 +9,11 @@ from pypsa_app.backend.schemas.documents import (
     ChartBody,
     ReportBody,
     ReportDocumentResponse,
+    TableBody,
 )
+from pypsa_app.backend.schemas.tables import StatisticsTable
 from pypsa_app.backend.services.documents import service
+from recordstats import StatisticsParams
 from tests.support.users import editor_access
 
 if TYPE_CHECKING:
@@ -30,6 +33,22 @@ def compare_body(facet: str | None = None) -> ChartBody:
     if facet is not None:
         definition = definition.model_copy(update={"facet": facet})
     return ChartBody(definition=definition)
+
+
+def table_body(metric: str = "capex", caption: str | None = None) -> TableBody:
+    """A statistics table over one network."""
+    definition = StatisticsTable(
+        source="statistics",
+        query=StatisticsParams(metric=metric),
+        networks=["a.nc"],
+    )
+    return TableBody(definition=definition, caption=caption)
+
+
+def add_item(db: Session, project: Project, kind: str, name: str = "item"):
+    """A chart or table document made through the service."""
+    body = compare_body() if kind == "chart" else table_body()
+    return service.create(db, editor_access(project), kind, name, body)
 
 
 def add_report(

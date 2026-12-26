@@ -38,6 +38,7 @@ from pypsa_app.backend.schemas.agent import (
     LayoutPart,
     MessageFailure,
     StageSurface,
+    TablePart,
     TextPart,
     ToolCallPart,
 )
@@ -112,6 +113,12 @@ def _chart(title: str = "Capacity", document: str = CHART_ID, v: int = 1) -> Cha
         project_id=CHART_ID,
         address=f"chart:{document}@{v}",
         title=title,
+    )
+
+
+def _table(document: str = OTHER_ID, v: int = 1) -> TablePart:
+    return TablePart(
+        type="table", project_id=CHART_ID, address=f"table:{document}@{v}", title="T"
     )
 
 
@@ -244,6 +251,8 @@ def test_place_is_the_identity_rule() -> None:
     assert place(parts, _ref("Renamed")) == 1
     assert place(parts, _chart(document=OTHER_ID)) == 3
     assert place(parts, TextPart(type="text", text="y")) == 3
+    assert place([*parts, _table()], _table(v=2)) == 3
+    assert place([*parts, _table()], _table(document=CHART_ID)) == 4
     parts.append(_layout("one"))
     assert place(parts, _layout("one", "two")) == 3
 

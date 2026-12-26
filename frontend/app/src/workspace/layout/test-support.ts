@@ -62,3 +62,10 @@ export function tabStateOf(desc: TabDescriptor): TabState {
     }
   )
 }
+
+/** A chart tab, of a kind that opens beside. */
+export const itemDesc = (id: string, projectId: string): TabDescriptor => ({
+  kind: "chart",
+  id,
+  projectId,
+})

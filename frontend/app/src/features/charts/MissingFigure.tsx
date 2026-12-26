@@ -1,4 +1,4 @@
-/** The placeholder for a chart whose target is gone. */
+/** The placeholder for a chart or table whose target is gone. */
 import { ImageOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -13,7 +13,9 @@ import {
 export function MissingFigure({
   reason,
   onRemove,
+  noun = "figure",
 }: {
+  noun?: "figure" | "table"
   reason: string
   /** Deletes the pointer, absent where it cannot be edited. */
   onRemove: (() => void) | undefined
@@ -24,13 +26,13 @@ export function MissingFigure({
         <EmptyMedia variant="icon">
           <ImageOff />
         </EmptyMedia>
-        <EmptyTitle>Missing figure</EmptyTitle>
+        <EmptyTitle>Missing {noun}</EmptyTitle>
         <EmptyDescription>{reason}</EmptyDescription>
       </EmptyHeader>
       {onRemove && (
         <EmptyContent>
           <Button type="button" variant="outline" size="sm" onClick={onRemove}>
-            Remove figure
+            Remove {noun}
           </Button>
         </EmptyContent>
       )}

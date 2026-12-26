@@ -11,7 +11,7 @@ from pypsa_app.backend.agent import effects
 from pypsa_app.backend.agent.effects import Effects
 from pypsa_app.backend.agent.next_tools import next_tools
 from pypsa_app.backend.agent.runner import ModelRunner, runners
-from pypsa_app.backend.schemas.agent import CallTarget, ChartPart, GraphNode
+from pypsa_app.backend.schemas.agent import CallTarget, ChartPart, GraphNode, TablePart
 from pypsa_app.backend.services.assistant.graph import chat_graph
 
 
@@ -81,6 +81,10 @@ def test_chart_ref_part_is_a_registered_part_kind() -> None:
     from pypsa_app.backend.schemas.agent import ChartRefPart
 
     assert effects._PARTS["chart-ref"] is ChartRefPart
+
+
+def test_table_part_is_a_registered_part_kind() -> None:
+    assert effects._PARTS["table"] is TablePart
 
 
 def test_the_document_listing_and_report_creating_tools_declare_their_effects() -> None:

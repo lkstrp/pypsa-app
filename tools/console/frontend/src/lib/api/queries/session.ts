@@ -57,6 +57,14 @@ export interface ChartPart {
   title: string
 }
 
+/** A table a turn made, which the console names and the app draws. */
+export interface TablePart {
+  type: "table"
+  project_id: string
+  address: string
+  title: string
+}
+
 /** A board figure a turn placed, resolved through the project's board. */
 export interface ChartRefPart {
   type: "chart-ref"
@@ -70,7 +78,7 @@ export interface ChartRefPart {
 export interface DocumentRefPart {
   type: "document-ref"
   document_id: string
-  kind: "report" | "map" | "chart"
+  kind: "report" | "map" | "chart" | "table"
   name: string
 }
 
@@ -97,6 +105,7 @@ export type MessagePart =
   | ChangeCardPart
   | ChartPart
   | ChartRefPart
+  | TablePart
   | DocumentRefPart
   | AskPart
   | AnswerPart

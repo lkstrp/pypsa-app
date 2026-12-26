@@ -51,6 +51,7 @@ export {
   closeFocusedTab,
   newGroupFromFocused,
   openInNewGroup,
+  openItemTab,
   openTab,
   showChat,
   switchTab,

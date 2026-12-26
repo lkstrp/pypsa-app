@@ -17,6 +17,7 @@ from pypsa_app.backend.schemas.agent import (
     DocumentRefPart,
     LayoutPane,
     LayoutPart,
+    TablePart,
     TextPart,
 )
 from pypsa_app.backend.schemas.directive import parse_chart_directives
@@ -62,7 +63,7 @@ def _addresses(part: MessagePart) -> Iterator[tuple[_Holder, str]]:
             yield "layout", f"{tab.kind}:{tab.id}"
     elif isinstance(part, DocumentRefPart):
         yield "chat", f"{part.kind}:{part.document_id}"
-    elif isinstance(part, ChartPart | ChartRefPart):
+    elif isinstance(part, ChartPart | ChartRefPart | TablePart):
         yield "chat", str(part.address)
 
 

@@ -11,7 +11,7 @@ import {
   testQueryClient,
   toasts,
 } from "@/test/query-harness"
-import { mapDoc, reportDoc, versionInfo } from "@/test/fixtures/documents"
+import { mapDoc, reportDoc, tableDoc, versionInfo } from "@/test/fixtures/documents"
 import { boardKeys } from "./boards"
 import { projectKeys } from "./projects"
 import {
@@ -24,6 +24,7 @@ import {
   putDocument,
   useDeleteDocument,
   useDocument,
+  useDocumentAt,
   useDocumentVersions,
   useDocuments,
   useRestoreDocument,
@@ -102,6 +103,19 @@ describe("useDocument and useDocumentVersions", () => {
     await waitFor(() => expect(result.current.versions.isSuccess).toBe(true))
     expect(result.current.doc.data?.version.number).toBe(2)
     expect(result.current.versions.data?.map((v) => v.number)).toEqual([2, 1])
+  })
+})
+
+describe("useDocumentAt", () => {
+  it.each([
+    ["report:r1@2", "2"],
+    ["report:r1", null],
+  ])("reads %s at its pinned version, else the current one", async (address, version) => {
+    const http = stubFetch()
+    http.route(`${DOCS}/r1`, reportDoc({ version: 2 }))
+    const { result } = renderAppHook(() => useDocumentAt("p1", address), { stub: http })
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(new URL(apiRequests(http)[0].url).searchParams.get("version")).toBe(version)
   })
 })
 
@@ -192,6 +206,18 @@ describe("putDocument", () => {
     await read
 
     expect(qc.getQueryData<{ name: string }>(documentKeys.detail("m1"))?.name).toBe("New")
+  })
+
+  it("marks a pinned read stale, which carries the document's name", async () => {
+    const http = stubFetch()
+    http.route(`${DOCS}/m1`, mapDoc({ name: "New" }))
+    const qc = testQueryClient()
+    qc.setQueryDefaults(documentKeys.pinned("m1", 1), { gcTime: Infinity })
+    qc.setQueryData(documentKeys.pinned("m1", 1), mapDoc({ name: "Old" }))
+
+    await putDocument(qc, "p1", "m1", { kind: "map", version: 1, name: "New", autosave: true })
+
+    expect(qc.getQueryState(documentKeys.pinned("m1", 1))?.isInvalidated).toBe(true)
   })
 
   it("keeps a newer cached copy when a late 409 carries an older one", async () => {
@@ -354,6 +380,26 @@ describe("appendToReport", () => {
       DocumentConflictError,
     )
     expect(http.requests.filter((r) => r.method === "PUT")).toHaveLength(3)
+  })
+})
+
+describe("a saved report that cites a table", () => {
+  it("rereads the unlisted tables it cites, which the save lists", async () => {
+    const http = stubFetch()
+    http.route(`${DOCS}/r1`, reportDoc({ markdown: '::table{address="table:t1"}' }))
+    const client = testQueryClient()
+    client.setQueryData(documentKeys.detail("t1"), { ...tableDoc(), listed: false })
+    client.setQueryData(documentKeys.detail("t2"), { ...tableDoc(), id: "t2", listed: false })
+    const { result } = renderAppHook(() => useSaveDocument(), { stub: http, client })
+
+    await result.current.mutateAsync({
+      projectId: "p1",
+      id: "r1",
+      body: { kind: "report", version: 1, body: { markdown: "" }, autosave: false },
+    })
+
+    const stale = (id: string) => client.getQueryState(documentKeys.detail(id))?.isInvalidated
+    expect([stale("t1"), stale("t2")]).toEqual([true, false])
   })
 })
 

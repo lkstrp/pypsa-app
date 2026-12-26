@@ -191,7 +191,7 @@ describe("ChartView", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "every bus has zero capacity; nothing to draw",
     )
-    expect(onChart).toHaveBeenLastCalledWith(null, UNDRAWABLE)
+    expect(onChart).toHaveBeenLastCalledWith(null, UNDRAWABLE, undefined)
     expect(setOption).not.toHaveBeenCalled()
   })
 
@@ -332,7 +332,7 @@ describe("ChartView", () => {
       expect(document.querySelector("[aria-busy]")).toBeNull()
 
       swap({ projectId: PROJECT, definition: OTHER.definition })
-      await waitFor(() => expect(onChart).toHaveBeenLastCalledWith(null, null))
+      await waitFor(() => expect(onChart).toHaveBeenLastCalledWith(null, null, undefined))
       expect(document.querySelector("[aria-busy=true]")).not.toBeNull()
       expect(dispose).not.toHaveBeenCalled()
       release()

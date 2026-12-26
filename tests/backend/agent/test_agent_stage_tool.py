@@ -24,7 +24,7 @@ from pypsa_app.backend.services import boards
 from tests.support.agent import deps_for, run_context
 from tests.support.agent_monitors import add_run
 from tests.support.compare_runs import run_with_members
-from tests.support.documents import add_report
+from tests.support.documents import add_item, add_report
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
@@ -455,3 +455,82 @@ async def test_a_successful_section_and_item_address_yields_an_add_with_both(
 
     (part,) = _parts("show_on_stage", result)
     assert (part.adds[0].section, part.adds[0].item) == ("compare", entry_id)
+
+
+def test_the_description_names_both_item_kinds() -> None:
+    description = toolset.tools["show_on_stage"].tool_def.description
+    assert "`chart:<uuid>`" in description
+    assert "`table:<uuid>`" in description
+
+
+@pytest.mark.parametrize("kind", ["chart", "table"])
+@pytest.mark.parametrize("slot", ["main", "side"])
+async def test_an_item_leaves_its_place_to_the_browser(
+    engine_db: Session,
+    owned_project: tuple[User, Project],
+    kind: str,
+    slot: str,
+) -> None:
+    user, proj = owned_project
+    item = add_item(engine_db, proj, kind, "Capex")
+    ctx = _ctx(engine_db, user, proj)
+
+    result = await show_on_stage(ctx, surface=f"{kind}:{item.id}@1", slot=slot)
+
+    (part,) = _parts("show_on_stage", result)
+    shown = StageSurface(kind=kind, id=str(item.id))
+    assert part.adds == [LayoutAdd(surface=shown, slot="side", anchor=None)]
+    _, right = _groups(part)
+    assert right.tabs[-1] == shown
+    assert right.active == 0
+    assert result["lines"] == [
+        (
+            f"Requested {kind} Capex, applies as the call ends. It opens beside the "
+            "focused tab when the window has room, and otherwise as a tab in the "
+            "same group."
+        ),
+        "The tab shows the current version.",
+    ]
+
+
+async def test_an_item_on_an_empty_stage_and_again_stays_one_tab(
+    engine_db: Session, owned_project: tuple[User, Project]
+) -> None:
+    user, proj = owned_project
+    item = add_item(engine_db, proj, "chart")
+    ctx = _ctx(engine_db, user, proj, stage=None, view_line="empty")
+
+    await show_on_stage(ctx, surface=f"chart:{item.id}")
+    result = await show_on_stage(ctx, surface=f"chart:{item.id}")
+
+    (part,) = _parts("show_on_stage", result)
+    assert [len(g.tabs) for g in _groups(part)] == [1]
+    assert [(a.slot, a.anchor) for a in part.adds] == [("side", None)] * 2
+
+
+@pytest.mark.parametrize(
+    ("surface", "compare_with", "words"),
+    [
+        ("chart:{id}#results", None, "no sections"),
+        ("chart:{id}", "home:home", "one figure"),
+        ("home:home", "chart:{id}@1", "one figure"),
+    ],
+)
+async def test_an_item_takes_no_section_or_compare(
+    engine_db: Session,
+    owned_project: tuple[User, Project],
+    surface: str,
+    compare_with: str | None,
+    words: str,
+) -> None:
+    user, proj = owned_project
+    item = add_item(engine_db, proj, "chart")
+
+    result = await show_on_stage(
+        _ctx(engine_db, user, proj),
+        surface=surface.format(id=item.id),
+        compare_with=compare_with and compare_with.format(id=item.id),
+    )
+
+    assert words in result["error"]
+    assert _parts("show_on_stage", result) == []

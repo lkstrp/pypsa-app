@@ -57,6 +57,30 @@ files are drawn from the files in its workdir (see [runs.md](runs.md#input-chart
 - **Reports**: a chart is a block of the report. The pill's Add to report menu appends a chat or
   board chart to one.
 
+## Item tab
+
+A chart or a table opens as a tab of its own, for example from a link
+(`/projects/<id>/charts/<chart id>`, `/projects/<id>/tables/<table id>`). The tab always shows the
+current version and redraws when a new one is saved. It has no Explorer entry.
+
+One row sits above the drawing. On the left is the caption, else a summary of what is drawn, such
+as "Network A, by carrier, MW". On the right are **Adjust in chat**, **Download PNG** (charts),
+**Download CSV** (when there is a data table), **About** and **Add to report**. Adjust and Add to
+report need the editor role. About shows the author, the chat it came from and the versions, and
+an editor can restore one. A deleted chart or table leaves a missing placeholder in its tab.
+
+## Tables
+
+A table is for exact values read or compared row by row. It draws a statistic over one or more
+networks, or the rows of a CSV or NetCDF file, and is queried live like a chart. It shows every
+column with the first one pinned and the header fixed, scrolls inside, and counts rows and columns
+underneath. Past 1,000 rows it shows the first 1,000 and says so. A file with more than 100
+columns is refused until the table names the ones to show.
+
+A report cites a table with `::table{address="table:<id>"}`, which **Add to report** writes.
+Adjusting a table changes it wherever its newest version is shown. A chat card and a citation with
+`@<n>` after the id keep their version.
+
 ## One chart, one address
 
 A chart is one thing with one address. A chat card, a board figure and a report that show it all

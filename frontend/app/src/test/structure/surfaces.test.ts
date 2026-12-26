@@ -77,6 +77,7 @@ const SURFACE_DEBT: string[] = [
   "features/reports/OpaqueInlineView.tsx",
   "features/reports/ReportEditor.tsx",
   "features/reports/SlashMenu.tsx",
+  "features/reports/TableNodeView.tsx",
 ]
 
 const sourceTexts = Object.fromEntries(

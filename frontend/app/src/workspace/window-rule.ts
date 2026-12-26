@@ -15,6 +15,22 @@ export function measure(width: number, chatShare: number, groups: number, open: 
   return { chat, group, content: group - (open.inspector ? inspector : 0) }
 }
 
+/** Whether one more group fits beside `groups`, with the view and inspector closed and the chat as it is. */
+export function roomForGroup({
+  width,
+  chatShare,
+  groups,
+  chat,
+}: {
+  width: number
+  chatShare: number
+  groups: number
+  chat: boolean
+}): boolean {
+  const open = { view: false, inspector: false, chat }
+  return measure(width, chatShare, groups + 1, open).content >= MIN_CONTENT_PX
+}
+
 export function resolve({
   width,
   chatShare,

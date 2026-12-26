@@ -32,6 +32,7 @@ from pypsa_app.backend.schemas.agent import (
     ChangeCardPart,
     ChangedFileEntry,
     ChartPart,
+    TablePart,
 )
 from pypsa_app.backend.schemas.boards import (
     PlaceAddress,
@@ -63,6 +64,7 @@ from pypsa_app.backend.workdir.git import (
 )
 from tests.support.agent import deps_for, run_context
 from tests.support.agent_monitors import add_run, add_session
+from tests.support.documents import table_body
 from tests.support.git import clone_seeded
 from tests.support.networks import add_example_project
 from tests.support.settings import settings_override
@@ -456,6 +458,41 @@ def test_undo_leaves_a_drawn_and_placed_chart_in_its_message_unlisted(
     assert turn.db.get(Document, chart).listed is False
     drawn = resolve_chart(turn.db, turn.access, shown.address)
     assert drawn.definition.model_dump()["fold"] == 7
+
+
+def _table_in(turn: _BoardTurn, row: AgentMessage) -> tuple[uuid.UUID, TablePart]:
+    """A table the reply made, as `create_table` leaves it."""
+    made = documents.create(
+        turn.db,
+        turn.access,
+        "table",
+        None,
+        table_body(),
+        message_id=row.id,
+        listed=False,
+    )
+    part = TablePart(
+        type="table",
+        project_id=turn.project.id,
+        address=f"table:{made.id}@1",
+        title=made.name,
+    )
+    row.parts = AgentMessageParts(parts=[part]).model_dump(mode="json")
+    turn.db.commit()
+    return made.id, part
+
+
+def test_undo_leaves_a_shown_table_off_the_list_for_its_card(
+    turn: _BoardTurn,
+) -> None:
+    table, _ = _table_in(turn, turn.row)
+
+    undone = turn.undo()
+
+    turn.db.expire_all()
+    assert turn.db.get(Document, table).listed is False
+    assert undone.kept_documents == []
+    assert undone.deleted_documents == []
 
 
 def _earlier_reply(turn: _BoardTurn) -> AgentMessage:

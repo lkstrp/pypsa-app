@@ -38,6 +38,7 @@ import {
   highlightTab,
   KINDS,
   kindOf,
+  openItemTab,
   openTab,
   rendererOf,
   reveal,
@@ -71,7 +72,8 @@ const onPlainClick = (open: () => boolean) => (e: MouseEvent) => {
 const tabLink = (desc: TabDescriptor): LinkProps => ({
   to: tabHref(desc),
   onClick: onPlainClick(() => {
-    openTab(desc)
+    if (rendererOf(desc.kind)?.opensBeside) openItemTab(desc)
+    else openTab(desc)
     return true
   }),
 })
@@ -185,7 +187,6 @@ function DocumentRow({
     throwOnError: false,
   })
   const unavailable = isNotFound(document.error)
-  // A chart has no tab of its own.
   const desc = projectId ? descriptorOf(row.kind, row.documentId, projectId) : null
   return (
     <Row

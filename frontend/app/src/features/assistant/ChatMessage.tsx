@@ -31,6 +31,7 @@ import { useMoney } from "@/lib/stores/auth"
 import { settingsPath } from "@/lib/settings-sections"
 import { RunChip } from "@/features/runs"
 import { ChatChart } from "./ChatChart"
+import { ChatTable } from "./ChatTable"
 import { CompactionMarker } from "./CompactionMarker"
 import { partsText, type TurnView } from "./turn"
 import { AnswerCards } from "./AnswerCards"
@@ -405,6 +406,8 @@ function PartView({
       return <Response>{hideTrailing ? hideTrailingRef(part.text) : part.text}</Response>
     case "chart":
       return <ChatChart part={part} />
+    case "table":
+      return <ChatTable part={part} />
     case "change-card":
     case "chart-ref":
     case "document-ref":

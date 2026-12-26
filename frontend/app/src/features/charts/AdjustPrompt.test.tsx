@@ -225,4 +225,24 @@ describe("AdjustPrompt", () => {
     expect(button).toBeDisabled()
     expect(onSend).not.toHaveBeenCalled()
   })
+
+  it("sends the table form with no choice and reads no uses", async () => {
+    const http = stubFetch()
+    const onSend = vi.fn()
+    renderApp(
+      <AdjustPrompt
+        projectId="p1"
+        target={{ kind: "table", address: "table:t1", title: "Costs" }}
+        onSend={onSend}
+        onOpenSession={vi.fn()}
+      />,
+      { stub: http },
+    )
+    await open()
+    expect(screen.getByRole("textbox").getAttribute("placeholder")).toBe("add a row per country")
+    await type("add losses")
+    await send()
+    expect(onSend).toHaveBeenCalledWith('Adjust the table "Costs" (table table:t1): add losses')
+    expect(http.requests.filter((r) => r.path === USES_PATH)).toHaveLength(0)
+  })
 })

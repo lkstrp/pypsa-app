@@ -56,6 +56,15 @@ def test_the_scan_finds_the_study_and_node_toolsets() -> None:
     assert len(ids) > len({"study_specs", "exec", "diagnosis", "bundle_review"})
 
 
+def test_the_create_table_schema_types_both_sources() -> None:
+    [charts] = [t for t in _toolsets() if t.id == "charts"]
+    schema = charts.tools["create_table"].tool_def.parameters_json_schema
+
+    assert schema["required"] == ["definition"]
+    assert set(schema["properties"]) == {"definition", "title", "caption"}
+    assert {"StatisticsTable", "FileTable"} <= set(schema["$defs"])
+
+
 @pytest.mark.parametrize("toolset", _toolsets(), ids=lambda t: str(t.id))
 def test_every_tool_parameter_names_its_type(toolset: FunctionToolset) -> None:
     untyped = [

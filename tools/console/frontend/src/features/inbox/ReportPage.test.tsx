@@ -184,6 +184,16 @@ describe("Report page", () => {
     expect(await screen.findByText("0 files")).toBeInTheDocument()
   })
 
+  it("names a table a turn made", async () => {
+    const table = { type: "table", project_id: "p1", address: "table:t1@1", title: "Costs" }
+    http.route("/api/inbox/f1", {
+      ...DETAIL,
+      diagnostics: { snapshot: { messages: [{ ...SNAPSHOT_MESSAGE, parts: [table] }] } },
+    })
+    renderAt("/inbox/f1")
+    expect(await screen.findByText("table: Costs")).toBeInTheDocument()
+  })
+
   it("falls back to JSON when the snapshot is not a message list", async () => {
     http.route("/api/inbox/f1", { ...DETAIL, diagnostics: { snapshot: { messages: "nope", other: 1 } } })
     renderAt("/inbox/f1")
@@ -196,6 +206,7 @@ describe("Report page", () => {
     ["an ask without questions", [{ type: "ask" }], "complete"],
     ["an answer with string values", [{ type: "answer", key: "k", values: "x" }], "complete"],
     ["an object as text", [{ type: "text", text: {} }], "complete"],
+    ["a table without a title", [{ type: "table" }], "complete"],
     ["an object as tool name", [{ type: "tool-call", name: {} }], "complete"],
     ["an object status", [{ type: "text", text: "hi" }], {}],
   ]

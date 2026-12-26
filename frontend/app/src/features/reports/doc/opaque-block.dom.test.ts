@@ -137,4 +137,30 @@ describe("opaque block", () => {
       editor.destroy()
     }
   })
+
+  it.each([
+    "::table",
+    '::table{caption="no address"}',
+    '::table{address="chart:c1"}',
+    '::table{address="table:t1@0"}',
+    '::table{address="table:t1#rows"}',
+    ':::row\n\n::table{address="table:t1"}\n\n:::',
+  ])("keeps a ::table line it cannot draw: %s", (md) => {
+    const editor = newReportEditor({ content: md, editable: true })
+    const top = editor.getJSON().content?.[0]
+    const node = top?.type === "rowContainer" ? top.content?.[0] : top
+    expect(node?.type).toBe(OPAQUE_NAME)
+    expect(editorMarkdown(editor)).toBe(md)
+    editor.destroy()
+  })
+
+  it("keeps a table out of a row", () => {
+    const md = ':::row\n\nBeside\n\n:::\n\n::table{address="table:t1"}'
+    const editor = newReportEditor({ content: md, editable: true })
+    const table = editor.state.doc.child(1)
+    // Position 1 is inside the row, before its paragraph.
+    editor.commands.insertContentAt(1, table.toJSON())
+    expect(editorMarkdown(editor)).toBe(md)
+    editor.destroy()
+  })
 })

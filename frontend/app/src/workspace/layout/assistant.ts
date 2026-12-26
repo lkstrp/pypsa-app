@@ -1,8 +1,10 @@
 /**
  * Pure rules for an assistant-made layout: replay a turn's adds onto the present
  * stage under the pinned, dirty and tab-cap guardrails. No store access.
- * The agent only fills the main and side groups; it makes a group only on an empty stage.
+ * The agent fills the main and side groups and makes a group on an empty stage. Only a kind that
+ * opens beside also makes one next to the focused group, see `openBeside`.
  */
+import { rendererOf } from "../registry"
 import * as M from "./model"
 
 /** Past this many tabs in a group the oldest assistant tabs are closed. */
@@ -18,6 +20,31 @@ export type Guard = {
   isDirty: (ref: M.SurfaceRef) => boolean
 }
 
+/** Where `openBeside` opens from, the focused group and whether one more group fits. */
+export type Beside = { focused: string | null; room: boolean; max: number }
+
+/**
+ * Opens a surface next to what the user is reading, activating an open one in place. The
+ * assistant uses a group whose tabs are all pinned only when every group is.
+ */
+export function openBeside(
+  layout: M.Layout,
+  ref: M.SurfaceRef,
+  { focused, room, max, byAssistant }: Beside & { byAssistant: boolean },
+): M.Layout {
+  if (M.findTabGroup(layout, ref)) return M.activate(layout, ref)
+  const at = Math.max(
+    layout.groups.findIndex((g) => g.id === focused),
+    0,
+  )
+  const here = layout.groups[at]
+  const near = [layout.groups[at + 1], layout.groups[at - 1], here].filter(Boolean)
+  if (near.length === 1 && room && layout.groups.length < max)
+    return M.newGroup(layout, ref, { side: "right", of: here.id, max, flags: { byAssistant } })
+  const free = byAssistant ? [...near, ...layout.groups].find((g) => !M.isPinned(g)) : undefined
+  return M.open(layout, ref, (free ?? near[0])?.id, { byAssistant })
+}
+
 /**
  * Replays the turn's adds. `focusGroupId` is the group of the last add in the
  * returned layout, read from that layout because ids are positional.
@@ -26,11 +53,16 @@ export function applyAdds(
   present: M.Layout,
   adds: Adds,
   guard: Guard,
+  beside: Beside,
 ): { layout: M.Layout; focusGroupId: string | null } {
   let out = present
   let last: M.SurfaceRef | null = null
   for (const add of adds) {
     last = add.surface
+    if (rendererOf(add.surface.kind)?.opensBeside) {
+      out = openBeside(out, add.surface, { ...beside, byAssistant: true })
+      continue
+    }
     // A surface on the stage is activated in place, pinned or not.
     if (M.findTabGroup(out, add.surface)) {
       out = M.activate(out, add.surface)

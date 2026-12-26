@@ -34,6 +34,7 @@ from pypsa_app.backend.schemas.agent import (
 )
 from pypsa_app.backend.services.boards.address import resolve_address
 from pypsa_app.backend.services.documents import reports as report_documents
+from pypsa_app.backend.services.documents import service as documents
 from pypsa_app.backend.services.documents import store
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.workdir.tree import resolve_visible
@@ -104,11 +105,21 @@ def compare_halves(surface: StageSurface) -> tuple[StageSurface, StageSurface] |
     return halves[0], halves[1]
 
 
+# Documents that open as their own tab: no sections, never half of a compare.
+ITEM_KINDS: frozenset = frozenset({"chart", "table"})
+
+_NO_ITEM_COMPARE = (
+    "A chart or table tab shows one figure or table, so it cannot be half of a compare."
+)
+
+
 def compare_of(a: StageSurface, b: StageSurface) -> StageSurface:
     """Return the compare surface of two surfaces, ids encoded as the browser does."""
     if "compare" in (a.kind, b.kind):
         msg = "A compare surface cannot hold another compare."
         raise StageError(msg)
+    if {a.kind, b.kind} & ITEM_KINDS:
+        raise StageError(_NO_ITEM_COMPARE)
     if _key(a) == _key(b):
         # The browser drops a compare whose halves are equal.
         msg = "A compare needs two different surfaces."
@@ -124,13 +135,16 @@ def compare_of(a: StageSurface, b: StageSurface) -> StageSurface:
 SAFE = "-_.!~*'()"
 
 
-def _name(tab: StageTab, reports: dict[str, Document]) -> tuple[str, str] | None:
-    """Return the tab's readable name and address id, None for a report to hide."""
+_Documents = dict[tuple[str, str], Document]
+
+
+def _name(tab: StageTab, found: _Documents) -> tuple[str, str] | None:
+    """Return the tab's readable name and address id, None for a document to hide."""
     if tab.kind == "compare":
         halves = compare_halves(tab)
         if halves is None:
             return "Compare", tab.id
-        names = [_name(StageTab(kind=h.kind, id=h.id), reports) for h in halves]
+        names = [_name(StageTab(kind=h.kind, id=h.id), found) for h in halves]
         if any(n is None for n in names):
             return None
         label = ", ".join(n[0] for n in names if n)
@@ -140,10 +154,12 @@ def _name(tab: StageTab, reports: dict[str, Document]) -> tuple[str, str] | None
             if n
         )
         return f"Compare \N{MIDDLE DOT} {label}", address
-    if tab.kind != "report":
+    if tab.kind != "report" and tab.kind not in ITEM_KINDS:
         return tab.id.rsplit("/", 1)[-1] or tab.id or tab.kind, tab.id
-    report = reports.get(tab.id)
-    return (report.name, str(report.slug)) if report is not None else None
+    document = found.get((tab.kind, tab.id))
+    if document is None:
+        return None
+    return document.name, str(document.slug) if tab.kind == "report" else tab.id
 
 
 def _where(section: str, item: str | None) -> str:
@@ -163,11 +179,11 @@ def _marks(tab: StageTab, *, shown: bool) -> list[str]:
     return marks
 
 
-def _report_ids(tab: StageSurface) -> list[uuid.UUID]:
+def _document_ids(tab: StageSurface) -> list[uuid.UUID]:
     halves = compare_halves(tab) or (tab,)
     ids = []
     for h in halves:
-        if h.kind == "report":
+        if h.kind == "report" or h.kind in ITEM_KINDS:
             with contextlib.suppress(ValueError):
                 ids.append(uuid.UUID(h.id))
     return ids
@@ -178,20 +194,19 @@ def describe_stage(
 ) -> TurnView:
     """Return the stage block for the instructions, and the focused group's report.
 
-    A report that is not in ``project_id`` is left out.
+    A document that is not in ``project_id`` is left out.
     """
     if context.stage is None:
         return TurnView(line="The user's stage is empty.")
     stage = context.stage
     groups = flat_groups(stage)
-    wanted = {i for g, _ in groups for t in g.tabs for i in _report_ids(t)}
-    reports = (
+    wanted = {i for g, _ in groups for t in g.tabs for i in _document_ids(t)}
+    found = (
         {
-            str(r.id): r
-            for r in db.scalars(
+            (d.kind, str(d.id)): d
+            for d in db.scalars(
                 select(Document).where(
                     Document.project_id == project_id,
-                    Document.kind == "report",
                     Document.id.in_(wanted),
                 )
             )
@@ -222,14 +237,14 @@ def describe_stage(
         where = f" ({', '.join(notes)})" if notes else ""
         lines.append(f"group {n}{where}:")
         for i, tab in enumerate(group.tabs):
-            named = _name(tab, reports)
+            named = _name(tab, found)
             if named is None:
                 continue
             name, address = named
             shown = i == group.active
             marks = _marks(tab, shown=shown)
             if shown and n == focused and tab.kind == "report":
-                focused_report = reports[tab.id].id
+                focused_report = found[_key(tab)].id
             suffix = f" ({', '.join(marks)})" if marks else ""
             lines.append(f'- {tab.kind} "{name}", address {tab.kind}:{address}{suffix}')
     return TurnView(
@@ -261,6 +276,7 @@ STAGE_SURFACE_KINDS = frozenset(
         "map",
         "home",
         "compare",
+        *ITEM_KINDS,
     }
 )
 
@@ -279,6 +295,8 @@ def _resolve_compare(
             "and cannot hold another compare."
         )
         raise UnprocessableError(msg)
+    if {h.partition(":")[0] for h in halves} & ITEM_KINDS:
+        raise UnprocessableError(_NO_ITEM_COMPARE)
     (a, a_name), (b, b_name) = (resolve_surface(db, access, unquote(h)) for h in halves)
     if _key(a) == _key(b):
         msg = "A compare needs two different surfaces."
@@ -308,12 +326,23 @@ def _file_path(db: Session, project: Project, ident: str) -> str:
     return path
 
 
+def _run_id(db: Session, project: Project, ident: str) -> str:
+    try:
+        run = db.get(Run, uuid.UUID(ident))
+    except ValueError:
+        run = None
+    if run is None or run.project_id != project.id:
+        msg = f"No run {ident!r} in this project."
+        raise UnprocessableError(msg)
+    return str(run.id)
+
+
 def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurface, str]:
     """Parse a ``kind:id`` string as a surface with the id the browser uses, and a name.
 
     A report may be named by slug or UUID, comes back as its UUID, and must be the
-    project's; a run must exist in the project, and a file comes back with its
-    normalized path. Any other kind in
+    project's; a chart or table is a document of the project; a run must exist in
+    the project, and a file comes back with its normalized path. Any other kind in
     ``STAGE_SURFACE_KINDS`` passes through, one without an id such as ``home:``
     too; unknown kinds are refused.
     """
@@ -341,15 +370,11 @@ def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurfac
                 ident, report_documents.candidates(db, access)
             ) from e
         ident, name = str(report.id), report.slug
+    elif kind in ITEM_KINDS:
+        document = documents.resolve(db, access, Address(surface=text))
+        ident, name = str(document.id), document.name
     elif kind == "run":
-        try:
-            run = db.get(Run, uuid.UUID(ident))
-        except ValueError:
-            run = None
-        if run is None or run.project_id != access.project.id:
-            msg = f"No run {ident!r} in this project."
-            raise UnprocessableError(msg)
-        ident = str(run.id)
+        ident = _run_id(db, access.project, ident)
     elif kind == "file":
         ident = _file_path(db, access.project, ident)
     try:
@@ -461,7 +486,8 @@ class StagePlan:
     ) -> None:
         """Open ``surface`` as the front tab of the main or side group.
 
-        ``section`` and ``item`` say where the tab opens.
+        ``section`` and ``item`` say where the tab opens. The browser places an
+        item kind itself, so ``slot`` is ignored for one.
         """
         name = label or _short(surface)
         if section:
@@ -469,6 +495,12 @@ class StagePlan:
         home = next((g for g in self.groups if surface in g.tabs), None)
         if home is not None:
             self._record(surface, slot, home, section, item)
+            # An item opened this turn leaves the guessed group's shown tab alone.
+            if surface.kind in ITEM_KINDS and any(
+                a.surface == surface for a in self.opened
+            ):
+                self.lines.append(f"Requested {name} again, {_WHEN}.")
+                return
             key = _key(surface)
             if section and key in self._reported and self._reported[key] != section:
                 self.switched.add(f"{surface.kind}:{surface.id}")
@@ -485,7 +517,7 @@ class StagePlan:
             self.adds.append(
                 LayoutAdd(
                     surface=surface,
-                    slot="main",
+                    slot="side" if surface.kind in ITEM_KINDS else "main",
                     anchor=None,
                     section=section,
                     item=item,
@@ -493,6 +525,9 @@ class StagePlan:
             )
             self.opened.append(self.adds[-1])
             self.lines.append(f"Requested {name} on the empty stage, {_WHEN}.")
+            return
+        if surface.kind in ITEM_KINDS:
+            self._open_item(surface, name)
             return
         target, note = self.main(), ""
         if slot == "side":
@@ -510,6 +545,18 @@ class StagePlan:
             f"({slot}), {_WHEN}."
         )
 
+    def _open_item(self, surface: StageSurface, name: str) -> None:
+        group = self.side() or self.main()
+        assert group is not None  # noqa: S101 - the stage has a group
+        self._record(surface, "side", group, None, None)
+        self.opened.append(self.adds[-1])
+        # Where it lands is the browser's call, so no group's shown tab changes.
+        group.tabs.append(surface)
+        self.lines.append(
+            f"Requested {name}, {_WHEN}. It opens beside the focused tab when the "
+            "window has room, and otherwise as a tab in the same group."
+        )
+
     def _record(
         self,
         surface: StageSurface,
@@ -518,10 +565,12 @@ class StagePlan:
         section: str | None,
         item: str | None,
     ) -> None:
-        shown = group.tabs[group.active]
+        anchor: StageSurface | None = group.tabs[group.active]
+        if surface.kind in ITEM_KINDS:
+            slot, anchor = "side", None
         self.adds.append(
             LayoutAdd(
-                surface=surface, slot=slot, anchor=shown, section=section, item=item
+                surface=surface, slot=slot, anchor=anchor, section=section, item=item
             )
         )
 
@@ -549,6 +598,7 @@ class StagePlan:
 
 
 __all__ = [
+    "ITEM_KINDS",
     "STAGE_SURFACE_KINDS",
     "SURFACE_SECTIONS",
     "Shown",

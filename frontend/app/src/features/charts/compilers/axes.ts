@@ -1,5 +1,10 @@
 /** Axes, grid margins, tick formatting and nice bounds shared by the cartesian compilers. */
-import type { GridComponentOption, XAXisComponentOption, YAXisComponentOption } from "echarts"
+import type {
+  EChartsOption,
+  GridComponentOption,
+  XAXisComponentOption,
+  YAXisComponentOption,
+} from "echarts"
 import type { AxisScale, ChartStyle } from "@/lib/chart-style"
 import { house, nameLabel, scaleLabel } from "./labels"
 import { categoryAxisChrome, valueAxisChrome } from "./theme"
@@ -83,6 +88,16 @@ export function breakAtHyphens(name: string, width: number | undefined, fontSize
     return lines.join("\n")
   }
   return name.split(" ").map(breakWord).join(" ")
+}
+
+/** The unit the value axes draw: undefined when they name none, null when they disagree. */
+export function drawnUnit(option: EChartsOption): string | null | undefined {
+  // y before x: a duration curve's x is a value axis of shares.
+  const sides = [option.yAxis, option.xAxis].map((axes) =>
+    [axes ?? []].flat().filter((axis) => axis.type === "value" || axis.type === "log"),
+  )
+  const units = new Set(sides.find((axes) => axes.length > 0)?.flatMap((axis) => axis.name || []))
+  return units.size > 1 ? null : [...units][0]
 }
 
 /** A value axis; the unit sits below a horizontal one and above a vertical one, left-aligned at the axis line. */

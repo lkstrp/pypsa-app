@@ -208,7 +208,7 @@ describe("turn card rows", () => {
     )
   })
 
-  it("lists a saved map as a link in place of its tab, and a chart on no figure without one", () => {
+  it("lists a saved map as a link in place of its tab, and a chart on no figure by its item tab", () => {
     http.route("/api/v1/projects/p1/documents/m1", mapDoc({ name: "Grid" }), 200)
     renderTurn([
       card({
@@ -225,8 +225,32 @@ describe("turn card rows", () => {
       tabHref({ kind: "map", projectId: "p1", mapId: "m1" }),
     )
     expect(row("Capacity")).toHaveTextContent(/^Chart.*edited$/)
-    expect(row("Capacity")).not.toHaveAttribute("href")
+    expect(row("Capacity")).toHaveAttribute(
+      "href",
+      tabHref({ kind: "chart", projectId: "p1", id: "c1" }),
+    )
   })
+
+  it.each(["chart", "table"] as const)(
+    "opens a changed %s's item tab beside what is read",
+    async (kind) => {
+      const width = window.innerWidth
+      Object.assign(window, { innerWidth: 1440 })
+      openTab(NET)
+      renderTurn([
+        card({ documents: [{ document_id: "c1", kind, title: "Capacity", action: "edited" }] }),
+      ])
+
+      await userEvent.click(row("Capacity"))
+
+      const { groups } = activeSlice(useLayoutStore.getState())!.history.present
+      expect(groups.map((g) => g.tabs.map((t) => t.ref))).toEqual([
+        [refOf(NET)],
+        [refOf({ kind, projectId: "p1", id: "c1" })],
+      ])
+      Object.assign(window, { innerWidth: width })
+    },
+  )
 
   it("keeps an inline chart out of the rows", () => {
     http.route("/api/v1/projects/p1/contents", { detail: "no" }, 404)

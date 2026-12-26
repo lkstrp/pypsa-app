@@ -3,6 +3,7 @@ import {
   breakAtHyphens,
   categoryAxis,
   clampHeight,
+  drawnUnit,
   goesHorizontal,
   GRID_LEFT,
   grid,
@@ -165,5 +166,28 @@ describe("axis chrome by type", () => {
       expect(axis.axisLabel).toMatchObject({ color: theme.muted, fontSize: 11 })
       expect(axis.nameTextStyle).toMatchObject({ color: theme.muted, fontSize: 11 })
     }
+  })
+})
+
+describe("drawnUnit", () => {
+  const value = (name: string) => ({ type: "value" as const, name })
+  const category = { type: "category" as const }
+
+  it("reads the value side, x on horizontal bars", () => {
+    expect(drawnUnit({ xAxis: value("GW"), yAxis: category })).toBe("GW")
+    expect(drawnUnit({ xAxis: [value("GW"), value("")], yAxis: [category, category] })).toBe("GW")
+  })
+
+  it("never takes a duration curve's share axis for its unit", () => {
+    expect(drawnUnit({ xAxis: value("Share of snapshots (%)"), yAxis: value("") })).toBeUndefined()
+  })
+
+  it("reads a log axis as a value axis", () => {
+    const log = { type: "log" as const, name: "GW" }
+    expect(drawnUnit({ xAxis: value("Share of snapshots (%)"), yAxis: log })).toBe("GW")
+  })
+
+  it("has no unit at all when the panels disagree", () => {
+    expect(drawnUnit({ xAxis: [category, category], yAxis: [value("MW"), value("GW")] })).toBeNull()
   })
 })

@@ -8,8 +8,10 @@ from pydantic_ai.toolsets import FunctionToolset
 from pypsa_app.backend.agent import calls, effects, family
 from pypsa_app.backend.agent.calls import CallError
 from pypsa_app.backend.agent.deps import TurnDeps
+from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.agent import LayoutPart
 from pypsa_app.backend.services.assistant.stage import (
+    ITEM_KINDS,
     Shown,
     StageError,
     StagePlan,
@@ -48,10 +50,19 @@ def _result(plan: StagePlan) -> dict[str, Any]:
     return {**part.model_dump(mode="json", exclude={"type"}), "lines": [*plan.lines]}
 
 
+def _unversioned(text: str) -> str:
+    """Drop the version of a chart or table address, as the create tools pin one."""
+    if text.partition(":")[0] not in ITEM_KINDS or "@" not in text:
+        return text
+    return Address.parse(text).surface
+
+
 async def _resolve(deps: TurnDeps, texts: list[str]) -> dict[str, Shown]:
     return await calls.call(
         deps,
-        lambda db, access: {t: resolve_shown(db, access, t) for t in texts},
+        lambda db, access: {
+            t: resolve_shown(db, access, _unversioned(t)) for t in texts
+        },
         action="resolve_surface",
         write=False,
     )
@@ -64,7 +75,7 @@ async def show_on_stage(
     slot: Literal["main", "side"] = "main",
     compare_with: str | None = None,
 ) -> dict[str, Any]:
-    """Show a report, run, network, project file or other surface on the stage.
+    """Show a report, chart, table, run, network, file or other surface on the stage.
 
     `surface` is `kind:id`, such as `report:<slug>`, `run:<uuid>` or
     `file:<path>`, an address from the stage block or another tool. Add
@@ -79,6 +90,11 @@ async def show_on_stage(
     already on the stage comes to the front where it is. To show two surfaces
     side by side, pass the second as `compare_with`; they open as one compare
     tab, which takes no section or item.
+
+    `chart:<uuid>` and `table:<uuid>` open a stored chart or table as its own tab,
+    showing the current version. `slot` is ignored for them: the tab opens beside
+    the focused one when the window has room, and otherwise in the same group.
+    They take no section and cannot be compared.
     """
     deps = ctx.deps
     plan = _plan(deps)
@@ -93,6 +109,8 @@ async def show_on_stage(
             target = compare_of(target, other)
             label = f"a compare of {label} and {other_label}"
         plan.place(target, slot, label, section, item)
+        if any(_unversioned(t) != t for t in texts):
+            plan.lines.append("The tab shows the current version.")
         deps.turn_changes.note_switched(plan.switched)
         deps.turn_changes.note_opened(plan.opened)
     except CallError as e:

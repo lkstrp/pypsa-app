@@ -56,6 +56,7 @@ import {
   switchTab,
   toggleChatHidden,
   useLayoutStore,
+  type SingleDescriptor,
   type TabActionCtx,
   type TabDescriptor,
   type TabKind,
@@ -424,6 +425,10 @@ export function activateOnStage(ref: SurfaceRef) {
 /** Group of the surfaces the focused tab can be compared with, shown under that name. */
 const COMPARE_WITH = "Compare with…"
 
+/** Whether a surface can be half of a compare, which neither a compare nor an item can. */
+const comparable = (desc: TabDescriptor | null): desc is SingleDescriptor =>
+  !!desc && desc.kind !== "compare" && !kindOf(desc).opensBeside
+
 /** One "Compare with" command per other open surface, opening a compare with the focused tab in its group. */
 export function compareCommands(): Command[] {
   const state = useLayoutStore.getState()
@@ -431,11 +436,11 @@ export function compareCommands(): Command[] {
   const present = projectId ? state.projects[projectId]?.history.present : undefined
   const ref = focusedRef(state)
   const focused = projectId && ref ? descOf(ref, projectId) : null
-  if (!projectId || !present || !focused || focused.kind === "compare") return []
+  if (!projectId || !present || !comparable(focused)) return []
   return present.groups.flatMap((group) =>
     group.tabs.flatMap((t): Command[] => {
       const other = descOf(t.ref, projectId)
-      if (!other || other.kind === "compare" || refKey(t.ref) === refKey(ref!)) return []
+      if (!comparable(other) || refKey(t.ref) === refKey(ref!)) return []
       const surface = resolveSurface(t.ref as SurfaceRef, projectId)
       return [
         {

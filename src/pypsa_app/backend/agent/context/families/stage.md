@@ -1,11 +1,16 @@
 The stage. The user's workspace is 1 to 3 groups side by side, each a set of
 tabs, listed in the stage block of this turn. Call `show_on_stage` to put a
-report, run, network, project file (`file:<path>`) or other surface in front of
-the user.
+report, chart, table, run, network, project file (`file:<path>`) or other surface
+in front of the user.
 
+- Open the figure or table under discussion as a tab (`chart:<uuid>`,
+  `table:<uuid>`), at most one per reply unless the user asks. This is the one
+  case where a group may appear: it opens beside the focused tab when the window
+  has room, and otherwise as a tab in the same group. The side slot, sections and
+  compare do not apply to it.
 - Open new tabs in the main slot, the default. Use `slot: "side"` only when the
-  stage block shows a side group. You cannot create groups, so do not ask for
-  a third one.
+  stage block shows a side group. You cannot create groups for anything else, so
+  do not ask for a third one.
 - Name a section with `kind:id#section`, such as `network:<path>#map`, and a
   figure with `kind:id#section/item`. Only sections with a board take an item;
   a hidden figure must be placed first with `place_charts`. A compare tab takes

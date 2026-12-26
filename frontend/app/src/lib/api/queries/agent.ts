@@ -284,10 +284,12 @@ export function useSessionView(
               projectId: projectIdRef.current,
             }))
               void qc.invalidateQueries({ queryKey: key })
-            // A report or board write can list a chart the chat has drawn, drawing one lists none.
+            // Drawing or tabling a chart lists none, but a report or board write can list one already drawn.
             if (
               (frame.touched.includes("documents") || frame.touched.includes("boards")) &&
-              calledTool(qc.getQueryData(queryKey), frame) !== "create_chart"
+              !["create_chart", "create_table"].includes(
+                calledTool(qc.getQueryData(queryKey), frame) ?? "",
+              )
             )
               rereadPinned(qc, (chart) => !chart.listed)
             break
