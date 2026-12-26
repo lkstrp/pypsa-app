@@ -33,6 +33,7 @@ class BoardKindName(enum.StrEnum):
     RESULTS = "results"
     INPUTS = "inputs"
     COMPARE = "compare"
+    FIGURE = "figure"
 
 
 class BoardEntry(Base):

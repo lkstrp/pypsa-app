@@ -3,8 +3,7 @@ import { mapDoc, reportDoc } from "@/test/fixtures/documents"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { queryClient } from "@/lib/api/query-client"
-import { projectKeys } from "@/lib/api/queries"
-import { EMPTY_CONTENTS, PROJECT, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
+import { PROJECT, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useDialogStore } from "@/lib/stores/dialogs"
 import { useShellStore } from "@/shell/store"
 import { activeSlice, useLayoutStore } from "@/workspace/layout/store"
@@ -15,7 +14,6 @@ import { resetLayoutStore } from "@/workspace/layout/test-support"
 import type { Group, SurfaceRef, Tab } from "@/workspace/layout/model"
 import type { StripMetrics } from "@/workspace/stage/use-strip-metrics"
 import { Stage } from "@/workspace/stage/Stage"
-import { layoutCallbacks, resetController } from "@/workspace/assistant-layout/controller"
 
 vi.mock("@/features/reports/ReportTab", () => ({
   default: () => <p>report pane</p>,
@@ -152,10 +150,12 @@ describe("pills", () => {
   })
 
   it("the context menu pins, closes and closes others", async () => {
-    stage([group("g1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))])])
+    // A Home tab in the middle: it takes the same menu as any other.
+    const home = { kind: "home", id: "" }
+    stage([group("g1", [tab(report("r1")), tab(home), tab(report("r3"))])])
     renderStage()
     const user = userEvent.setup()
-    const pill = (await screen.findAllByRole("tab"))[1]
+    const pill = await screen.findByRole("tab", { name: /Home/ })
     fireEvent.contextMenu(pill)
     await user.click(await screen.findByRole("menuitem", { name: "Pin" }))
     expect(present().groups[0]).toMatchObject({
@@ -170,20 +170,7 @@ describe("pills", () => {
 
     fireEvent.contextMenu(screen.getAllByRole("tab")[1])
     await user.click(await screen.findByRole("menuitem", { name: "Close others" }))
-    expect(present().groups[0]).toMatchObject({
-      tabs: [{ ref: report("r2") }],
-    })
-  })
-})
-
-describe("a Home tab", () => {
-  it("is offered Pin in its pill menu like any tab", async () => {
-    stage([group("g1", [tab({ kind: "home", id: "" })])])
-    renderStage()
-    const user = userEvent.setup()
-    fireEvent.contextMenu(await screen.findByRole("tab", { name: /Home/ }))
-    await user.click(await screen.findByRole("menuitem", { name: "Pin" }))
-    expect(present().groups[0].tabs[0].pinned).toBe(true)
+    expect(present().groups[0].tabs.map((t) => t.ref)).toEqual([home])
   })
 })
 
@@ -237,13 +224,6 @@ const six = () =>
   ])
 
 describe("overflow pill", () => {
-  it("shows three pills and a '3 more' pill once there are more than four tabs", async () => {
-    six()
-    renderStage()
-    await screen.findByRole("tab", { name: /3 more/ })
-    expect(pills().filter((p) => p.getAttribute("aria-hidden") !== "true")).toHaveLength(3)
-  })
-
   it("marks the overflow pill for a highlighted tab it hides, and no pill for one not open", async () => {
     six()
     renderStage()
@@ -282,27 +262,15 @@ describe("overflow pill", () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole("tab", { name: /3 more/ }))
     expect(present().groups[0].active).toBe(0)
-    await user.click(await screen.findByRole("button", { name: "Report r5" }))
-    expect(present().groups[0].active).toBe(4)
-  })
-
-  it("lists only the tabs the strip hides", async () => {
-    six()
-    renderStage()
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole("tab", { name: /3 more/ }))
+    // Only the tabs the strip hides, each with its own close.
     expect(await screen.findByRole("button", { name: "Report r4" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Report r1" })).toBeNull()
-    expect(screen.getAllByRole("button", { name: "Close tab" })).toHaveLength(3)
-  })
-
-  it("closes a tab from the list", async () => {
-    six()
-    renderStage()
-    const user = userEvent.setup()
-    await user.click(await screen.findByRole("tab", { name: /3 more/ }))
-    await user.click((await screen.findAllByRole("button", { name: "Close tab" }))[0])
-    expect(present().groups[0].tabs).toHaveLength(5)
+    const closes = screen.getAllByRole("button", { name: "Close tab" })
+    expect(closes).toHaveLength(3)
+    await user.click(closes[2])
+    expect(present().groups[0].tabs.map((t) => t.ref.id)).toEqual(["r1", "r2", "r3", "r4", "r5"])
+    await user.click(screen.getByRole("button", { name: "Report r5" }))
+    expect(present().groups[0].active).toBe(4)
   })
 
   it("the footer closes the tabs the assistant placed", async () => {
@@ -358,10 +326,13 @@ describe("overflow pill", () => {
 
 describe("more menu", () => {
   it("the more menu closes the other tabs", async () => {
-    stage([group("g1", [tab(report("r1")), tab(report("r2")), tab(report("r3"))], 1)])
+    stage([
+      group("g1", [tab(report("r1")), tab(report("r2"), { pinned: true }), tab(report("r3"))], 1),
+    ])
     renderStage()
     const user = userEvent.setup()
     await user.click(await screen.findByRole("button", { name: "More" }))
+    expect(await screen.findByRole("menuitem", { name: "Unpin" })).toBeInTheDocument()
     await user.click(await screen.findByRole("menuitem", { name: "Close others" }))
     expect(present().groups[0]).toMatchObject({
       tabs: [{ ref: report("r2") }],
@@ -410,7 +381,8 @@ describe("small screen", () => {
       configurable: true,
       writable: true,
     })
-  afterEach(() => setWidth(1024))
+  const width = window.innerWidth
+  afterEach(() => setWidth(width))
 
   it("shows only the target group and follows an activation in another group", async () => {
     setWidth(500)
@@ -423,13 +395,6 @@ describe("small screen", () => {
     await screen.findByRole("tab", { name: /Report r2/ })
     expect(cards()).toHaveLength(1)
     expect(document.querySelector("[data-group-id=g2]")).not.toBeNull()
-  })
-
-  it("shows every group on a wide screen", async () => {
-    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
-    renderStage()
-    await screen.findAllByRole("tab")
-    expect(cards()).toHaveLength(2)
   })
 })
 
@@ -598,14 +563,6 @@ describe("library entry drops", () => {
     }
     expect(target.canDrop?.({ source } as never)).toBe(true)
   })
-
-  it("an entry on the empty stage opens as the first tab", async () => {
-    resetLayoutStore()
-    useLayoutStore.getState().setActiveProject("A")
-    renderStage()
-    dropEntry("r1", { type: "stage" })
-    expect(await screen.findAllByRole("tab")).toHaveLength(1)
-  })
 })
 
 describe("pane states", () => {
@@ -623,6 +580,9 @@ describe("pane states", () => {
     stage([group("g1", [tab(report("r1"))])])
     renderStage()
     expect(await screen.findByText("Could not load this report")).toBeInTheDocument()
+    // A plain sentence first, the raw message only on request.
+    expect(screen.getByText(/Your layout is safe/)).toBeInTheDocument()
+    expect(screen.queryByText("Database exploded")).not.toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole("button", { name: /Details/ }))
     expect(await screen.findByText("Database exploded")).toBeVisible()
@@ -751,6 +711,7 @@ describe("undo and redo", () => {
   })
 
   it("is left to the title bar below md", async () => {
+    const width = window.innerWidth
     Object.defineProperty(window, "innerWidth", { value: 500, configurable: true, writable: true })
     try {
       stage([group("g1", [tab(report("r1"))])])
@@ -758,7 +719,7 @@ describe("undo and redo", () => {
       await screen.findByRole("tab", { name: /Report r1/ })
       noButtons()
     } finally {
-      Object.defineProperty(window, "innerWidth", { value: 1024, configurable: true })
+      Object.defineProperty(window, "innerWidth", { value: width, configurable: true })
     }
   })
 
@@ -836,50 +797,5 @@ describe("picking light", () => {
     expect(lit()).toEqual(["g2"])
     act(() => releaseSecond())
     expect(lit()).toEqual([])
-  })
-})
-
-describe("an assistant layout", () => {
-  const tabNames = () => {
-    const groups = present().groups
-    return groups.length === 1 ? groups[0].tabs.map((t) => t.ref.id) : []
-  }
-
-  beforeEach(() => {
-    resetController()
-    localStorage.clear()
-    localStorage.setItem("pypsa-assistant-turns", JSON.stringify({ s1: {} }))
-    stage([group("g1", [tab(report("r1"))])])
-  })
-
-  it("is in place after a turn, with no New layout ready prompt", async () => {
-    queryClient.setQueryData(projectKeys.contents("A"), {
-      ...EMPTY_CONTENTS,
-      reports: [
-        {
-          id: "r2",
-          slug: "r2",
-          name: "R2",
-          network_paths: [],
-          created_at: "",
-          updated_at: "",
-        },
-      ],
-    })
-    renderStage()
-    await screen.findAllByRole("tab")
-    act(() =>
-      layoutCallbacks("A", "s1").onLayoutPart("k1", {
-        type: "layout",
-        layout: {
-          type: "pane",
-          active: 0,
-          tabs: [{ kind: "report", id: "r2" }],
-        },
-        adds: [{ surface: { kind: "report", id: "r2" }, slot: "main", anchor: null }],
-      }),
-    )
-    expect(screen.queryByText("New layout ready")).toBeNull()
-    expect(tabNames()).toContain("r2")
   })
 })

@@ -31,6 +31,10 @@ def smtp_config() -> None:
     )
 
 
+# The footer links to the app as well, so a test names the button's own tag.
+SIGN_IN_BUTTON = '<a href="http://app.test" target="_blank"'
+
+
 def _sent_message(smtp_cls: MagicMock) -> EmailMessage:
     """The EmailMessage passed to send_message on the mocked server."""
     server = smtp_cls.return_value
@@ -56,7 +60,7 @@ def test_send_builds_and_sends_message(
     html = msg.get_body(preferencelist=("html",)).get_content()
     assert "alice" in html
     assert "Sign in" in html
-    assert "http://app.test" in html
+    assert SIGN_IN_BUTTON in html
 
 
 def test_ssl_port_uses_smtp_ssl(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -151,6 +155,7 @@ def test_render_new_user_pending_links_to_admin_users(smtp_config: None) -> None
 
     assert mail.subject == "New user pending approval"
     assert "bob" in mail.html
+    assert "bob" in mail.text
     assert "http://app.test/admin/users" in mail.html
     assert "http://app.test/admin/users" in mail.text
 
@@ -159,8 +164,8 @@ def test_render_account_approved_links_to_app(smtp_config: None) -> None:
     mail = email_module.render_account_approved("alice")
 
     assert mail.subject == "Your account has been approved"
-    assert "http://app.test" in mail.html
-    assert "http://app.test" in mail.text
+    assert SIGN_IN_BUTTON in mail.html
+    assert "Sign in at: http://app.test\n" in mail.text
 
 
 # --- error contract -------------------------------------------------------

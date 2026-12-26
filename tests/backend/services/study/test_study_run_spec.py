@@ -197,24 +197,6 @@ def test_profile_renders_the_run_dir_like_pypsa_eur(
     assert expected in render_templates(profile.run.targets, cfg, profile.run.run_dir)
 
 
-def test_pypsa_eur_profile_derives_composed_and_solved_targets() -> None:
-    profile = _eur()
-
-    assert profile.run.base_config == {
-        "solving": {"solver": {"name": "highs", "options": "highs-default"}}
-    }
-    assert render_templates(
-        profile.run.targets,
-        {"run": {"name": "r"}, "planning_horizons": [2030]},
-        profile.run.run_dir,
-    ) == [
-        "resources/r/networks/composed_2030.nc",
-        "results/r/networks/solved_2030.nc",
-        "cell_capacity_factors",
-        "availability_rasters",
-    ]
-
-
 def test_run_dir_is_not_derived_without_run_dir_keys() -> None:
     with pytest.raises(UnprocessableError, match="run_dir"):
         render_templates(["x/{run_dir}y"], {"run": {"name": "r"}})

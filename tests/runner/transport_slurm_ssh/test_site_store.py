@@ -132,18 +132,11 @@ async def test_the_run_materialises_before_snakemake_and_delivers_after_it(
     assert (ctl / control.SNAPSHOT_DIR / "pypsa_app_snapshot" / "_site.py").is_file()
     assert not (mirror / "Snakefile").exists()
 
-
-async def test_the_hub_receives_one_proposal_based_on_the_materialised_version(
-    shell: ShellBackend, workdir: Path, api: RefusableApi, seeded: Path
-) -> None:
-    await _run(shell, workdir, api)
-
     hub = load(seeded)
     # The first post is the seed's, the run's is the only one after it.
-    proposals = hub.snapshot_posts[1:]
-    assert len(proposals) == 1
-    assert proposals[0]["base_version"] == 1
-    assert {f["path"] for f in proposals[0]["files"]} >= {"a.txt", "results/out.txt"}
+    (proposal,) = hub.snapshot_posts[1:]
+    assert proposal["base_version"] == 1
+    assert {f["path"] for f in proposal["files"]} >= {"a.txt", "results/out.txt"}
     assert len(hub.snapshots[PROJECT]) == 2
 
 

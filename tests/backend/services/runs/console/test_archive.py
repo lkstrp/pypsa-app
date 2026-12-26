@@ -62,6 +62,83 @@ async def test_a_drained_log_is_archived(
     assert console.tail(run.id, 20) == "line 18\nline 19\n"
 
 
+async def test_a_run_with_nothing_left_to_archive_is_done(
+    db: Session, make_run: Callable[..., Run]
+) -> None:
+    digest = "0" * 64
+    for state in (RunLogState.ARCHIVED, RunLogState.PARTIAL):
+        run = make_run(state=state, log_hash=digest)
+        # An attempt that died after its claim left the local file behind.
+        _files.append(run.id, "left behind\n")
+
+        assert await console.archive(run.id, FakeTail("other\n"), window=WINDOW), state
+
+        assert not console.local_path(run.id).parent.exists(), state
+        run = _reload(db, run)
+        assert (run.log_state, run.log_hash) == (state, digest)
+
+    assert await console.archive(uuid.uuid4(), None, window=WINDOW) is True
+
+
+async def test_an_unfinished_log_is_retried_inside_the_window_and_partial_past_it(
+    db: Session, bucket: Bucket, make_run: Callable[..., Run]
+) -> None:
+    for name, local, tail in [
+        ("unavailable", "some\n", FakeTail(raises=UnavailableError("down"))),
+        ("still running", "", FakeTail("some\n", exited=False)),
+    ]:
+        run = make_run()
+        console.append(run.id, local)
+        assert await console.archive(run.id, tail, window=WINDOW) is False, name
+        assert _reload(db, run).log_state is RunLogState.ARCHIVING, name
+        assert console.local_path(run.id).read_bytes() == b"some\n", name
+
+        old = make_run(age=timedelta(days=2))
+        console.append(old.id, local)
+        assert await console.archive(old.id, tail, window=WINDOW) is True, name
+        old = _reload(db, old)
+        assert old.log_state is RunLogState.PARTIAL, name
+        assert old.log_hash == hashlib.sha256(b"some\n").hexdigest(), name
+        assert console.tail(old.id, 100) == "some\n", name
+
+
+async def test_a_run_without_output_is_lost_when_it_started_and_none_otherwise(
+    db: Session, bucket: Bucket, make_run: Callable[..., Run]
+) -> None:
+    old = timedelta(days=2)
+    gone = FakeTail(raises=NotFoundError("gone"))
+    down = FakeTail(raises=UnavailableError("down"))
+    for name, started, age, tail, state in [
+        ("read to the end", True, timedelta(0), FakeTail(""), RunLogState.NONE),
+        ("job gone", True, timedelta(0), gone, RunLogState.LOST),
+        ("backend gone", True, timedelta(0), None, RunLogState.LOST),
+        ("down past the window", True, old, down, RunLogState.LOST),
+        ("never started, gone", False, timedelta(0), None, RunLogState.NONE),
+        ("never started, down", False, old, down, RunLogState.NONE),
+    ]:
+        run = make_run(started=started, age=age)
+        await console.archive(run.id, tail, window=WINDOW)
+        run = _reload(db, run)
+        assert (run.log_state, run.log_hash) == (state, None), name
+
+
+async def test_chunks_read_before_a_failure_are_kept(
+    db: Session, bucket: Bucket, make_run: Callable[..., Run]
+) -> None:
+    for error, age in [
+        (UnavailableError("down"), timedelta(days=2)),
+        (NotFoundError("gone"), timedelta(0)),
+    ]:
+        run = make_run(age=age)
+        _, first = _full_then(error)
+
+        await console.archive(run.id, first, window=WINDOW)
+
+        kept = console.read(run.id, 0, 2 * console.TAIL_LIMIT)
+        assert kept == b"x" * console.TAIL_LIMIT, error
+        assert _reload(db, run).log_state is RunLogState.PARTIAL, error
+
+
 async def test_the_drain_continues_from_the_local_file(
     db: Session, bucket: Bucket, make_run: Callable[..., Run]
 ) -> None:
@@ -102,23 +179,6 @@ async def test_a_log_the_monitor_drained_to_the_end_is_archived_without_a_tail(
     assert _reload(db, run).log_state is RunLogState.ARCHIVED
 
 
-async def test_unavailable_past_the_window_archives_a_partial_log(
-    db: Session, bucket: Bucket, make_run: Callable[..., Run]
-) -> None:
-    run = make_run(age=timedelta(days=2))
-    console.append(run.id, "some\n")
-
-    done = await console.archive(
-        run.id, FakeTail(raises=UnavailableError("down")), window=WINDOW
-    )
-
-    assert done is True
-    run = _reload(db, run)
-    assert run.log_state is RunLogState.PARTIAL
-    assert run.log_hash is not None
-    assert console.tail(run.id, 100) == "some\n"
-
-
 def _full_then(error: Exception) -> tuple[FakeTail, Callable[[int, int], Any]]:
     """A tail that serves one full chunk of more pending output, then raises."""
     tail = FakeTail("x" * console.TAIL_LIMIT + "rest\n")
@@ -129,97 +189,6 @@ def _full_then(error: Exception) -> tuple[FakeTail, Callable[[int, int], Any]]:
         return await tail(offset, limit)
 
     return tail, call
-
-
-@pytest.mark.parametrize(
-    ("error", "age"),
-    [
-        (UnavailableError("down"), timedelta(days=2)),
-        (NotFoundError("gone"), timedelta(0)),
-    ],
-)
-async def test_chunks_read_before_the_backend_fails_are_kept(
-    db: Session,
-    bucket: Bucket,
-    make_run: Callable[..., Run],
-    error: Exception,
-    age: timedelta,
-) -> None:
-    run = make_run(age=age)
-    _, first = _full_then(error)
-
-    await console.archive(run.id, first, window=WINDOW)
-
-    run = _reload(db, run)
-    assert run.log_state is RunLogState.PARTIAL
-    assert console.read(run.id, 0, 2 * console.TAIL_LIMIT) == b"x" * console.TAIL_LIMIT
-
-
-async def test_unavailable_past_the_window_with_nothing_is_lost(
-    db: Session, bucket: Bucket, make_run: Callable[..., Run]
-) -> None:
-    run = make_run(age=timedelta(days=2))
-
-    await console.archive(
-        run.id, FakeTail(raises=UnavailableError("down")), window=WINDOW
-    )
-
-    run = _reload(db, run)
-    assert (run.log_state, run.log_hash) == (RunLogState.LOST, None)
-
-
-async def test_unavailable_inside_the_window_retries_later(
-    db: Session, bucket: Bucket, make_run: Callable[..., Run]
-) -> None:
-    run = make_run()
-    console.append(run.id, "some\n")
-
-    done = await console.archive(
-        run.id, FakeTail(raises=UnavailableError("down")), window=WINDOW
-    )
-
-    assert done is False
-    assert _reload(db, run).log_state is RunLogState.ARCHIVING
-    assert console.local_path(run.id).read_bytes() == b"some\n"
-
-
-async def test_a_started_run_whose_backend_is_gone_with_nothing_is_lost(
-    db: Session, bucket: Bucket, make_run: Callable[..., Run]
-) -> None:
-    run = make_run()
-    await console.archive(run.id, FakeTail(raises=NotFoundError("gone")), window=WINDOW)
-    assert _reload(db, run).log_state is RunLogState.LOST
-
-    other = make_run()
-    await console.archive(other.id, None, window=WINDOW)
-    assert _reload(db, other).log_state is RunLogState.LOST
-
-    never = make_run(started=False)
-    await console.archive(never.id, None, window=WINDOW)
-    assert _reload(db, never).log_state is RunLogState.NONE
-
-
-async def test_a_run_that_never_started_and_has_no_output_is_none(
-    db: Session, bucket: Bucket, make_run: Callable[..., Run]
-) -> None:
-    run = make_run(started=False, age=timedelta(days=2))
-
-    await console.archive(
-        run.id, FakeTail(raises=UnavailableError("down")), window=WINDOW
-    )
-
-    assert _reload(db, run).log_state is RunLogState.NONE
-
-
-async def test_no_output_is_none(
-    db: Session, bucket: Bucket, make_run: Callable[..., Run]
-) -> None:
-    run = make_run()
-
-    await console.archive(run.id, FakeTail(""), window=WINDOW)
-
-    run = _reload(db, run)
-    assert (run.log_state, run.log_hash) == (RunLogState.NONE, None)
 
 
 async def test_without_a_bucket_the_log_stays_local(
@@ -234,25 +203,6 @@ async def test_without_a_bucket_the_log_stays_local(
     run = _reload(db, run)
     assert (run.log_state, run.log_hash) == (RunLogState.LOCAL, None)
     assert console.local_path(run.id).read_text() == TEXT
-
-
-async def test_a_second_call_is_a_no_op(
-    db: Session, bucket: Bucket, make_run: Callable[..., Run]
-) -> None:
-    run = make_run()
-    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
-    digest = _reload(db, run).log_hash
-
-    done = await console.archive(run.id, FakeTail("other\n"), window=WINDOW)
-
-    run = _reload(db, run)
-    assert done is True
-    assert (run.log_state, run.log_hash) == (RunLogState.ARCHIVED, digest)
-    assert not console.local_path(run.id).parent.exists()
-
-
-async def test_a_missing_run_is_done(db: Session, make_run: Callable[..., Run]) -> None:
-    assert await console.archive(uuid.uuid4(), None, window=WINDOW) is True
 
 
 async def test_a_log_the_collector_deleted_before_the_claim_is_uploaded_again(
@@ -279,7 +229,7 @@ async def test_segments_and_a_deleted_local_file_compact_to_the_backend_console(
     segmented: Callable[..., list[str]],
 ) -> None:
     run = make_run(state=RunLogState.LIVE)
-    segmented(run, TEXT[:40], TEXT[40:100])
+    digests = segmented(run, TEXT[:40], TEXT[40:100])
 
     await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
 
@@ -288,6 +238,12 @@ async def test_segments_and_a_deleted_local_file_compact_to_the_backend_console(
     assert run.log_hash == hashlib.sha256(TEXT.encode()).hexdigest()
     assert console.read(run.id, 0, 10_000) == TEXT.encode()
     assert segment_rows(db, run.id) == []
+
+    # The segment blobs are garbage now, the archive is not.
+    collect(db, bucket, utcnow())
+    collect(db, bucket, utcnow() + timedelta(days=2))
+    assert all(not _exists(bucket, d) for d in digests)
+    assert _exists(bucket, run.log_hash)
 
 
 async def test_a_local_file_covering_the_segments_is_drained_from_its_end(
@@ -371,41 +327,6 @@ async def test_a_gap_ends_the_trusted_prefix_and_the_backend_fills_in(
     assert segment_rows(db, run.id) == []
 
 
-async def test_unavailable_inside_the_window_keeps_the_segments(
-    db: Session,
-    bucket: Bucket,
-    make_run: Callable[..., Run],
-    segmented: Callable[..., list[str]],
-) -> None:
-    run = make_run(state=RunLogState.LIVE)
-    segmented(run, TEXT[:40])
-
-    done = await console.archive(
-        run.id, FakeTail(raises=UnavailableError("down")), window=WINDOW
-    )
-
-    assert done is False
-    assert len(segment_rows(db, run.id)) == 1
-
-
-async def test_segment_blobs_are_collected_after_compaction_but_the_archive_stays(
-    db: Session,
-    bucket: Bucket,
-    make_run: Callable[..., Run],
-    segmented: Callable[..., list[str]],
-) -> None:
-    run = make_run(state=RunLogState.LIVE)
-    digests = segmented(run, TEXT[:40], TEXT[40:100])
-
-    await console.archive(run.id, FakeTail(TEXT), window=WINDOW)
-
-    archived = _reload(db, run).log_hash
-    collect(db, bucket, utcnow())
-    collect(db, bucket, utcnow() + timedelta(days=2))
-    assert all(not _exists(bucket, d) for d in digests)
-    assert _exists(bucket, archived)
-
-
 async def test_a_retry_after_a_rebuild_still_gives_partial_when_the_backend_is_gone(
     db: Session,
     bucket: Bucket,
@@ -420,6 +341,7 @@ async def test_a_retry_after_a_rebuild_still_gives_partial_when_the_backend_is_g
     )
     assert done is False
     assert len(console.read(run.id, 0, 10_000)) == 100
+    assert len(segment_rows(db, run.id)) == 2
 
     done = await console.archive(
         run.id, FakeTail(raises=NotFoundError("gone")), window=WINDOW
@@ -529,60 +451,6 @@ async def test_a_local_log_rebuilt_from_offset_0_keeps_being_cut(
     # No drain read the end, so the log may be a prefix.
     assert run.log_state is RunLogState.PARTIAL
     assert run.log_hash == hashlib.sha256(TEXT[:100].encode()).hexdigest()
-
-
-@pytest.mark.parametrize("state", [RunLogState.ARCHIVED, RunLogState.PARTIAL])
-async def test_a_retry_after_the_claim_drops_the_leftover_local_file(
-    db: Session, state: RunLogState, make_run: Callable[..., Run]
-) -> None:
-    run = make_run(state=state)
-    console.append(run.id, "left behind\n")
-
-    assert await console.archive(run.id, None, window=WINDOW) is True
-
-    assert not console.local_path(run.id).parent.exists()
-    assert _reload(db, run).log_state is state
-
-
-async def test_a_short_chunk_from_a_live_job_retries_inside_the_window(
-    db: Session, bucket: Bucket, make_run: Callable[..., Run]
-) -> None:
-    run = make_run()
-
-    done = await console.archive(
-        run.id, FakeTail("still going\n", exited=False), window=WINDOW
-    )
-
-    assert done is False
-    assert _reload(db, run).log_state is RunLogState.ARCHIVING
-    assert console.local_path(run.id).read_bytes() == b"still going\n"
-
-
-async def test_a_job_still_live_past_the_window_archives_a_partial_log(
-    db: Session, bucket: Bucket, make_run: Callable[..., Run]
-) -> None:
-    run = make_run(age=timedelta(days=2))
-
-    done = await console.archive(
-        run.id, FakeTail("still going\n", exited=False), window=WINDOW
-    )
-
-    assert done is True
-    run = _reload(db, run)
-    assert run.log_state is RunLogState.PARTIAL
-    assert console.tail(run.id, 100) == "still going\n"
-
-
-async def test_a_retry_after_a_degraded_drain_archives_a_partial_log(
-    db: Session, bucket: Bucket, make_run: Callable[..., Run]
-) -> None:
-    run = make_run()
-    _, first = _full_then(UnavailableError("down"))
-    assert await console.archive(run.id, first, window=WINDOW) is False
-
-    await console.archive(run.id, FakeTail(raises=NotFoundError("gone")), window=WINDOW)
-
-    assert _reload(db, run).log_state is RunLogState.PARTIAL
 
 
 async def test_a_degraded_drain_stays_partial_across_a_failed_upload(

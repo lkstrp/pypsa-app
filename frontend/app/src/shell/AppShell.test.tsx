@@ -75,50 +75,31 @@ describe("AppShell chat toggle", () => {
     )
   }
 
-  it("shows no chat toggle on a project route whose workspace never mounted (404)", () => {
+  it("has a rail, but no chat toggle or sidebar where no workspace mounted", () => {
     useLayoutStore.setState({ activeProjectId: null })
     renderShell()
     expect(screen.queryByRole("button", { name: /(show|hide) chat/i })).not.toBeInTheDocument()
-  })
-
-  it("mounts the command palette inside the shell", async () => {
-    renderShell()
-    await userEvent.keyboard("{Control>}k{/Control}")
-    expect(await screen.findByPlaceholderText(/search commands/i)).toBeInTheDocument()
-  })
-
-  it("has a rail and no sidebar", () => {
-    renderShell()
     expect(screen.getByRole("navigation", { name: "Rail" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Toggle sidebar" })).not.toBeInTheDocument()
     expect(document.querySelector('[data-slot="sidebar"]')).toBeNull()
   })
 
-  it("shows the project switcher on a desktop workspace, and no chat toggle", async () => {
+  it("shows the project switcher on a desktop workspace, and no chat or stage toggle", async () => {
     useLayoutStore.setState({ activeProjectId: "p1" })
     renderShell()
     expect(await screen.findByRole("button", { name: "Switch project" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /(show|hide) chat/i })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /show (assistant|stage)/i }),
+    ).not.toBeInTheDocument()
   })
 
-  it("renders no dev banner", () => {
-    renderGlobal()
-    expect(screen.queryByText(/early development/i)).not.toBeInTheDocument()
-  })
-
-  it("renders a global page inside one card, its own", () => {
+  it("renders a global page inside one card, its own, with no banner", () => {
     renderGlobal()
     const card = screen.getByText("Admin body").closest('[data-slot="shell-card"]')
     expect(card).not.toBeNull()
     expect(card?.parentElement?.closest('[data-slot="shell-card"]')).toBeNull()
-  })
-
-  it("renders no stage/assistant toggle on a desktop workspace", () => {
-    useLayoutStore.setState({ activeProjectId: "p1" })
-    renderShell()
-    expect(
-      screen.queryByRole("button", { name: /show (assistant|stage)/i }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByText(/early development/i)).not.toBeInTheDocument()
   })
 
   describe("on mobile", () => {
@@ -130,25 +111,17 @@ describe("AppShell chat toggle", () => {
       window.innerWidth = width
     })
 
-    it("keeps the assistant toggle in the title bar on a workspace", () => {
+    it("keeps the assistant toggle, reaches Project settings and has no rail or menu button", async () => {
       useLayoutStore.setState({ activeProjectId: "p1" })
+      useDialogStore.setState({ open: null })
       renderShell()
       expect(screen.getByRole("button", { name: "Show assistant" })).toBeInTheDocument()
-    })
-
-    it("reaches the project switcher and Project settings", async () => {
-      useLayoutStore.setState({ activeProjectId: "p1" })
-      renderShell()
+      expect(screen.queryByRole("navigation", { name: "Rail" })).not.toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Menu" })).not.toBeInTheDocument()
 
       await userEvent.click(await screen.findByRole("button", { name: "Switch project" }))
       await userEvent.click(await screen.findByRole("button", { name: "Project settings" }))
       expect(useDialogStore.getState().open).toEqual({ kind: "edit-project", projectId: "p1" })
-    })
-
-    it("has no rail and no menu button", () => {
-      renderShell()
-      expect(screen.queryByRole("navigation", { name: "Rail" })).not.toBeInTheDocument()
-      expect(screen.queryByRole("button", { name: "Menu" })).not.toBeInTheDocument()
     })
   })
 })

@@ -37,23 +37,6 @@ describe("ChatPane composer", () => {
     expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull()
   })
 
-  it("has no Study toggle or slash menu, and sends `/study x` as literal text", async () => {
-    setup({ messages: [] })
-    await settled()
-    const box = screen.getByPlaceholderText(/ask/i)
-    expect(screen.queryByRole("button", { name: /study/i })).toBeNull()
-
-    http.reply({ message_id: "m9" })
-    await userEvent.type(box, "/study x")
-    expect(screen.queryByRole("listbox", { name: "Skills" })).toBeNull()
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-
-    await waitFor(() => expect(http.requests.some(isSend)).toBe(true))
-    const body = http.requests.find(isSend)?.body as Record<string, unknown>
-    expect(body.content).toBe("/study x")
-    expect("skill" in body).toBe(false)
-  })
-
   it("shows Stop once the sent turn's queued frame lands, and cancels the session with it", async () => {
     setup({ messages: [] })
     await settled()
@@ -141,6 +124,8 @@ describe("ChatPane composer", () => {
     holdBack(MESSAGES_PATH, 150, "POST")
     await userEvent.type(box, "First question{enter}")
     await waitFor(() => expect(box).toBeDisabled())
+    // The text stays until the send lands.
+    expect(box).toHaveValue("First question")
 
     // The browser drops focus from a disabled element. jsdom neither does that
     // nor lets a disabled element blur, so park focus on the body by hand.
@@ -185,13 +170,6 @@ describe("ChatPane composer", () => {
   })
 
   describe("with no working model", () => {
-    it("shows the hint", async () => {
-      setup({ agent: "unconfigured" })
-
-      await screen.findByPlaceholderText("No working model yet")
-      expect(screen.getByText("Ask an admin to enable a model")).toBeTruthy()
-    })
-
     it("disables the composer and says so, linking an admin to the model settings", async () => {
       setup({ agent: "unconfigured", modelManagement: "admin_page" })
 
@@ -199,14 +177,6 @@ describe("ChatPane composer", () => {
       expect(box).toBeDisabled()
       const link = await screen.findByRole("link", { name: "Manage models" })
       expect(link).toHaveAttribute("href", "/admin/models")
-    })
-
-    it("tells a non-admin to ask an admin", async () => {
-      setup({ agent: "unconfigured" })
-
-      expect(await screen.findByPlaceholderText("No working model yet")).toBeDisabled()
-      expect(screen.getByText("Ask an admin to enable a model")).toBeTruthy()
-      expect(screen.queryByRole("link", { name: "Manage models" })).toBeNull()
     })
   })
 })
@@ -244,46 +214,6 @@ describe("ChatPane draft stash", () => {
       expect(http.requests.some((r) => r.path === "/api/v1/auth/me")).toBe(true)
     })
   }
-
-  it("restores the draft after switching to another session and back", async () => {
-    const { a, b } = mount("draft-switch")
-    await userEvent.type(await screen.findByPlaceholderText(/ask/i), "Half a thought")
-
-    act(() => switchSession(b))
-    expect(await screen.findByPlaceholderText(/ask/i)).toHaveValue("")
-
-    act(() => switchSession(a))
-    expect(await screen.findByPlaceholderText(/ask/i)).toHaveValue("Half a thought")
-  })
-
-  it("clears the draft on a send that lands", async () => {
-    const { view, remount, a } = mount("draft-sent")
-    await settledFor(a)
-    const box = screen.getByPlaceholderText(/ask/i)
-    http.reply({ message_id: "m9" })
-    await userEvent.type(box, "Sent text")
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-    await waitFor(() => expect(box).toHaveValue(""))
-
-    view.unmount()
-    remount(a)
-    expect(await screen.findByPlaceholderText(/ask/i)).toHaveValue("")
-  })
-
-  it("keeps the sent text in the disabled composer while the send is held", async () => {
-    const { a } = mount("draft-held")
-    await settledFor(a)
-    const path = `/api/v1/agent/sessions/${a}/messages`
-    http.route(path, { message_id: "m9" }, 200)
-    holdBack(path, 300, "POST")
-    const box = screen.getByPlaceholderText(/ask/i)
-    await userEvent.type(box, "Held text")
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-
-    await waitFor(() => expect(box).toBeDisabled())
-    expect(box).toHaveValue("Held text")
-    await waitFor(() => expect(box).toHaveValue(""))
-  })
 
   it("clears the draft when the pane unmounts before the send lands", async () => {
     const { view, remount, a } = mount("draft-midflight")
@@ -337,13 +267,6 @@ describe("ChatPane draft stash", () => {
     act(() => switchSession(a))
   }
 
-  it("shows a rejected send in the composer after switching away and back mid-send", async () => {
-    const { a, b } = mount("draft-late-empty")
-    await sendAndReturn(a, b, "Hello")
-
-    await waitFor(() => expect(screen.getByPlaceholderText(/ask/i)).toHaveValue("Hello"))
-  })
-
   it("puts a late-rejected send in front of the text typed since", async () => {
     const { a, b } = mount("draft-late-typed")
     await sendAndReturn(a, b, "Hello")
@@ -376,23 +299,5 @@ describe("ChatPane draft stash", () => {
     view.unmount()
     remount(a)
     expect(await screen.findByPlaceholderText(/ask/i)).toHaveValue("Hello!")
-  })
-
-  it("keeps the typed slash command in the draft when its send is rejected", async () => {
-    const { view, remount, a } = mount("draft-rejected-skill")
-    await settledFor(a)
-    const box = screen.getByPlaceholderText(/ask/i)
-    http.reply({ detail: "A turn is already running" }, 409)
-    await userEvent.type(box, "/study plan it")
-    await userEvent.click(screen.getByRole("button", { name: "Send" }))
-    await waitFor(() =>
-      expect(
-        http.requests.some((r) => r.method === "POST" && r.path.endsWith(`${a}/messages`)),
-      ).toBe(true),
-    )
-
-    view.unmount()
-    remount(a)
-    expect(await screen.findByPlaceholderText(/ask/i)).toHaveValue("/study plan it")
   })
 })

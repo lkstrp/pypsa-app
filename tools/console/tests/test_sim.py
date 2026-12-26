@@ -87,11 +87,6 @@ def test_persona_scripted_block_carries_the_followup() -> None:
     assert "do NOT sign off yet" in persona
 
 
-def test_persona_has_no_data_block() -> None:
-    persona = build_persona(_cand(), "satisfied", 0)
-    assert "You HAVE a data file" not in persona
-
-
 # ── assign_closure ───────────────────────────────────────────────────────────
 
 

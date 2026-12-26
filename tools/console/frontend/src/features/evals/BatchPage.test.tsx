@@ -125,13 +125,6 @@ function routes(batch: BatchDetail = BATCH, trials: TrialView[] = TRIALS) {
 }
 
 describe("BatchPage", () => {
-  it("shows a loading state", async () => {
-    routes();
-    renderPage();
-    expect(screen.getByRole("status")).toBeInTheDocument();
-    await screen.findByRole("heading", { name: /b1/ });
-  });
-
   it("shows the error state", async () => {
     http.route("/api/batches/b1", { detail: "boom" }, 500);
     http.route("/api/batches/b1/trials", []);
@@ -160,22 +153,16 @@ describe("BatchPage", () => {
     expect(screen.getAllByRole("banner")).toHaveLength(1);
   });
 
-  it("renders one NotFound without a request for a bad batch id", async () => {
-    renderPage("/evals/batches/a%2Fb");
-    expect(await screen.findByText("Page not found")).toBeInTheDocument();
-    expect(screen.getAllByRole("banner")).toHaveLength(1);
-    expect(http.requests).toHaveLength(0);
-  });
-
   it("shows the empty grid message", async () => {
     routes(BATCH, []);
     renderPage();
     expect(await screen.findByText(/no trials/i)).toBeInTheDocument();
   });
 
-  it("shows the header pins and the gate verdict", async () => {
+  it("shows a loading state, then the header pins and the gate verdict", async () => {
     routes();
     renderPage();
+    expect(screen.getByRole("status")).toBeInTheDocument();
     const head = await screen.findByTestId("batch-header");
     expect(
       within(head).getByText("Finished", { selector: "[data-slot=badge]" }),
@@ -241,23 +228,12 @@ describe("BatchPage", () => {
     expect(screen.getByRole("img", { name: /case-a trial 2/ })).toBeInTheDocument();
   });
 
-  it("gives a single trial at index 0 one header column with its square under it", async () => {
-    routes(BATCH, [TRIAL({})]);
+  it.each([0, 1])("gives a lone trial at index %i one header column with its square under it", async (index) => {
+    routes(BATCH, [TRIAL({ trial_index: index })]);
     renderPage();
-    const square = await screen.findByRole("link", { name: /case-a trial 1/ });
-    const head = screen.getByText("Case").parentElement!;
-    expect(head).toHaveTextContent(/^Case1$/);
-    const cells = square.parentElement!.children;
-    expect(cells).toHaveLength(1);
-    expect(cells[0]).toBe(square);
-  });
-
-  it("makes one column per trial index present, whatever the index", async () => {
-    routes(BATCH, [TRIAL({ trial_index: 1 })]);
-    renderPage();
-    const square = await screen.findByRole("link", { name: /case-a trial 2/ });
-    expect(screen.getByText("Case").parentElement!).toHaveTextContent(/^Case2$/);
-    expect(square.parentElement!.children).toHaveLength(1);
+    const square = await screen.findByRole("link", { name: `case-a trial ${index + 1}` });
+    expect(screen.getByText("Case").parentElement!.textContent).toBe(`Case${index + 1}`);
+    expect([...square.parentElement!.children]).toEqual([square]);
   });
 
   it("shows an ungraded recorded trial as not counted, and an unrecorded one as pending, while the batch runs", async () => {

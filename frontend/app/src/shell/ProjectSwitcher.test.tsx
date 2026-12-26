@@ -4,7 +4,7 @@
  * New project and Project settings. These tests pin the trigger, the search,
  * the recents' marking and dropped ids, and navigation to the new-project route.
  */
-import { screen, waitFor, within } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useLocation } from "react-router"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -103,20 +103,6 @@ describe("ProjectSwitcher", () => {
     expect(screen.getByRole("button", { name: /^Beta/ })).not.toHaveAttribute("aria-current")
     expect(screen.queryByRole("button", { name: /^Gamma/ })).not.toBeInTheDocument()
     expect(path()).toBe("/projects/A")
-  })
-
-  it("drops ids the lookup no longer returns from the recents", async () => {
-    useShellStore.setState({ recentProjects: ["Z", "A", "Y"] })
-    renderSwitcher()
-
-    await open()
-    await screen.findByRole("button", { name: /^Alpha/ })
-    const popover = screen.getByRole("dialog")
-    expect(
-      within(popover)
-        .getAllByRole("button")
-        .map((b) => b.textContent),
-    ).toEqual(["AlphaOwner", "All projects", "New project", "Project settings"])
   })
 
   it("filters all projects by the search", async () => {

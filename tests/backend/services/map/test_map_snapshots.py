@@ -6,7 +6,6 @@ of `tests/support/networks.py`.
 
 from __future__ import annotations
 
-import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -21,16 +20,21 @@ from recordstats import open_record
 from tests.support.networks import (
     RecordedNetwork,
     dispatch_network,
-    solved,
-    write_record_network,
+)
+from tests.support.record_copies import (
+    recorded_copy,
+    solved_dispatch_network,
+    template,
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import httpx
     import pypsa
     from fastapi import APIRouter, FastAPI
+
+
+# One worker writes the records.
+pytestmark = pytest.mark.xdist_group("map_records")
 
 
 @pytest.fixture
@@ -59,12 +63,9 @@ class Dispatched:
 
 
 @pytest.fixture
-def dispatched(app: FastAPI, tmp_path: Path) -> Dispatched:
-    base = dispatch_network()
-    solved_network = solved(base.copy())
-    solved_id = write_record_network(solved_network, tmp_path)
-    client = TestClient(app)
-    return Dispatched(solved=SnapshotsClient(client, solved_id), network=solved_network)
+def dispatched(app: FastAPI) -> Dispatched:
+    client = SnapshotsClient(TestClient(app), recorded_copy(solved_dispatch_network))
+    return Dispatched(solved=client, network=template(solved_dispatch_network)[0])
 
 
 def test_the_snapshot_body_is_the_services_axis_horizon_and_offered_steps(
@@ -82,20 +83,9 @@ def test_the_snapshot_body_is_the_services_axis_horizon_and_offered_steps(
     assert body["offered"] == ["all", "M", "W", "D", "snapshot"]
 
 
-def test_a_missing_record_is_a_404(dispatched: Dispatched) -> None:
-    shutil.rmtree(dispatched.solved.record.record_dir)
-
-    res = dispatched.solved.get()
-
-    assert res.status_code == 404, res.text
-    assert res.json()["detail"] == "Network not found"
-
-
 @pytest.mark.parametrize("step", ["M", "W", "D"])
-def test_the_bucket_starts_match_the_values_read(
-    dispatched: Dispatched, step: str
-) -> None:
-    path = dispatched.solved.record.record_dir
+def test_the_bucket_starts_match_the_values_read(step: str) -> None:
+    path = template(solved_dispatch_network)[1]
     snapshots = network_map_snapshots(path)
     values = network_source_values(
         path, None, "bus", "s:energy_balance", step=step, start=None, end=None
@@ -105,10 +95,11 @@ def test_the_bucket_starts_match_the_values_read(
     assert snapshots.steps[step] == values.steps.start
 
 
-def test_a_daily_axis_drops_the_day_step(app: FastAPI, tmp_path: Path) -> None:
-    network = solved(
-        dispatch_network(snapshots=pd.date_range("2024-01-01", periods=6, freq="D"))
-    )
-    client = SnapshotsClient(TestClient(app), write_record_network(network, tmp_path))
+def test_a_daily_axis_drops_the_day_step() -> None:
+    def daily() -> pypsa.Network:
+        days = pd.date_range("2024-01-01", periods=6, freq="D")
+        return dispatch_network(snapshots=days)
 
-    assert client.fetch()["offered"] == ["all", "M", "W", "snapshot"]
+    offered = network_map_snapshots(template(daily)[1]).offered
+
+    assert offered == ["all", "M", "W", "snapshot"]

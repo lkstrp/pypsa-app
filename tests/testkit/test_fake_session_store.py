@@ -84,13 +84,16 @@ def test_delete_session_reports_whether_it_was_there(leg: Leg) -> None:
 def test_delete_user_sessions_keeps_the_excepted_one(leg: Leg) -> None:
     user_id = leg.user()
     keep = leg.store.create_session(user_id)
-    drop = leg.store.create_session(user_id)
+    drop = [leg.store.create_session(user_id) for _ in range(2)]
     other = leg.store.create_session(leg.user())
 
-    assert leg.store.delete_user_sessions(user_id, except_session_id=keep) == 1
+    assert leg.store.delete_user_sessions(user_id, except_session_id=keep) == 2
     assert leg.store.get_user_id(keep) == user_id
-    assert leg.store.get_user_id(drop) is None
+    assert [leg.store.get_user_id(sid) for sid in drop] == [None, None]
     assert leg.store.get_user_id(other) is not None
+    assert leg.store.delete_user_sessions(user_id) == 1
+    assert leg.store.get_user_id(keep) is None
+    assert leg.store.delete_user_sessions(user_id) == 0
 
 
 def test_touch_slides_a_session_past_its_half_life(leg: Leg) -> None:

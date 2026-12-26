@@ -123,6 +123,8 @@ saved first.
   `App`/`main`. Deep feature paths (`@/features/<domain>/...`) appear in four files only: `App.tsx`,
   `shell/AppDialogs.tsx`, `workspace/kinds.ts` and `features/networks/sections.tsx`. `workspace/kinds.ts` is the one upward
   edge, to `features/<kind>/kind.ts`.
+- A `*.test.ts` runs in Node without a document. Name it `*.dom.test.ts` when it needs one, a
+  `*.test.tsx` always gets jsdom.
 - Run state is worded and coloured in one place: `components/run-status` with `lib/run-status`.
 - Fast Refresh: component files export only components; constants, hooks and helpers live in sibling
   `.ts` files (`ui/*-variants.ts`, `reports/use-report-doc.ts`, `workspace/section-context.ts`).

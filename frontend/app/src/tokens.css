@@ -133,6 +133,8 @@
 @theme inline {
   /* Where the 1920 values of the design take over. */
   --breakpoint-wide: 100rem;
+  /* A tab container this wide holds the 480px minimum content beside the inspector. */
+  --container-beside: 784px;
   --color-background: var(--background);
   --color-canvas: var(--canvas);
   --color-foreground: var(--foreground);

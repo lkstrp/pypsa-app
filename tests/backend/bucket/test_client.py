@@ -51,7 +51,13 @@ def _server_settings(settings_cls: type[Settings] = Settings) -> Settings:
 
 
 def test_from_settings_builds_bucket() -> None:
-    assert isinstance(Bucket.from_settings(_server_settings()), Bucket)
+    built = Bucket.from_settings(_server_settings())
+    assert built is not None
+    url = urlsplit(built.presign_get(DIGEST))
+    assert f"{url.scheme}://{url.netloc}{url.path}" == (
+        f"http://garage:3900/{NAME}/objects/{DIGEST}"
+    )
+    assert parse_qs(url.query)["X-Amz-Credential"][0].startswith("k/")
 
 
 def test_from_settings_raises_on_a_none_setting() -> None:

@@ -66,13 +66,6 @@ def test_logging_internals_are_not_mistaken_for_context() -> None:
         assert internal not in rendered
 
 
-def test_configure_logging_can_be_called_twice() -> None:
-    configure_logging()
-    configure_logging()
-
-    assert len(logging.getLogger().handlers) == 1
-
-
 def test_bootstrap_twice_leaves_one_root_handler(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

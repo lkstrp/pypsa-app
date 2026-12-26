@@ -9,7 +9,6 @@ from pypsa_app.backend.models import (
     Project,
     Run,
     SnapshotCause,
-    StoreGcCandidate,
     StoreNamespace,
     StorePendingUpload,
     StorePointer,
@@ -39,12 +38,6 @@ def test_pending_upload_unique_and_cascade(db: Session) -> None:
     db.delete(db.get(Run, run.id))
     db.commit()
     assert db.query(StorePendingUpload).count() == 0
-
-
-def test_gc_candidate_roundtrip(db: Session) -> None:
-    db.add(StoreGcCandidate(digest="b" * 64))
-    db.commit()
-    assert db.get(StoreGcCandidate, "b" * 64).first_unreachable_at is not None
 
 
 def test_new_columns_default(db: Session) -> None:

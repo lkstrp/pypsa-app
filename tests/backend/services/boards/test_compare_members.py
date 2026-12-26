@@ -38,14 +38,22 @@ def _labels(db: Session, project: Project, run: Run) -> list[str]:
     return [m.label for m in run_members(db, project, run)]
 
 
-def test_pathway_labels_by_horizon_ascending(db: Session) -> None:
+def test_a_pathway_is_the_runs_own_results_by_horizon(db: Session) -> None:
+    """An unsolved result is a member, an intermediate or another run's file is not."""
     project, run = _setup(db)
-    for h in ("2050", "2030", "2040"):
-        stamp_run_record(project, run, _solved_path("base", h))
+    other = add_run(db, project=project, workflow=EUR)
+    stamp_run_record(project, run, _solved_path("base", "2050"), done=False)
+    stamp_run_record(project, run, _solved_path("base", "2030"))
+    stamp_run_record(project, run, _solved_path("base", "2040"))
+    stamp_run_record(project, run, "resources/base/networks/composed_2030.nc")
+    stamp_run_record(project, other, _solved_path("base", "2060"))
+
     members = run_members(db, project, run)
+
     assert [m.label for m in members] == ["2030", "2040", "2050"]
     assert {m.scenario for m in members} == {"base"}
     assert [m.horizon for m in members] == ["2030", "2040", "2050"]
+    assert [m.profile.solved for m in members] == [True, True, False]
 
 
 def test_sensitivity_follows_study_order_reference_first(db: Session) -> None:
@@ -76,31 +84,16 @@ def test_sensitivity_follows_study_order_reference_first(db: Session) -> None:
     assert _labels(db, project, run) == ["reference", "zeta", "alpha"]
 
 
-@pytest.mark.parametrize(
-    ("stamped", "labels"),
-    [
-        ([("zeta", "2030"), ("alpha", "2030")], ["alpha", "zeta"]),
-        (
-            [("b", "2040"), ("b", "2030"), ("a", "2040"), ("a", "2030")],
-            ["a 2030", "a 2040", "b 2030", "b 2040"],
-        ),
-    ],
-    ids=["sensitivity-without-study-by-name", "mixed-scenario-and-horizon"],
-)
-def test_labels_sort_by_scenario_then_horizon(
-    db: Session, stamped: list[tuple[str, str]], labels: list[str]
-) -> None:
+def test_labels_sort_by_scenario_then_horizon(db: Session) -> None:
     project, run = _setup(db)
-    for scenario, horizon in stamped:
+    for scenario, horizon in (
+        ("b", "2040"),
+        ("b", "2030"),
+        ("a", "2040"),
+        ("a", "2030"),
+    ):
         stamp_run_record(project, run, _solved_path(scenario, horizon))
-    assert _labels(db, project, run) == labels
-
-
-def test_intermediate_excluded(db: Session) -> None:
-    project, run = _setup(db)
-    stamp_run_record(project, run, _solved_path("base", "2030"))
-    stamp_run_record(project, run, "resources/base/networks/composed_2030.nc")
-    assert len(run_members(db, project, run)) == 1
+    assert _labels(db, project, run) == ["a 2030", "a 2040", "b 2030", "b 2040"]
 
 
 def test_no_profile_falls_back_to_stems(db: Session) -> None:
@@ -111,23 +104,6 @@ def test_no_profile_falls_back_to_stems(db: Session) -> None:
     members = run_members(db, project, run)
     assert [m.label for m in members] == ["abc", "zed"]
     assert all(m.scenario is None and m.horizon is None for m in members)
-
-
-def test_unsolved_match_stays_a_member(db: Session) -> None:
-    project, run = _setup(db)
-    stamp_run_record(project, run, _solved_path("base", "2030"))
-    stamp_run_record(project, run, _solved_path("base", "2040"), done=False)
-    members = run_members(db, project, run)
-    assert [m.profile.solved for m in members] == [True, False]
-
-
-def test_other_runs_records_excluded(db: Session) -> None:
-    project, run = _setup(db)
-    other = add_run(db, project=project, workflow=EUR)
-    stamp_run_record(project, run, _solved_path("base", "2030"))
-    stamp_run_record(project, run, _solved_path("base", "2040"))
-    stamp_run_record(project, other, _solved_path("base", "2050"))
-    assert _labels(db, project, run) == ["2030", "2040"]
 
 
 def test_unknown_run_is_404(db: Session) -> None:

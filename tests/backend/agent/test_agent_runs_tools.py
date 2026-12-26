@@ -7,12 +7,9 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
-from pypsa_app.backend.agent import runs_tools
+from pypsa_app.backend.agent import effects, runs_tools
 from pypsa_app.backend.agent.deps import TurnDeps
-from pypsa_app.backend.errors import (
-    ForbiddenError,
-    NotFoundError,
-)
+from pypsa_app.backend.errors import ForbiddenError, NotFoundError
 from pypsa_app.backend.models import Project, Run
 from pypsa_app.backend.schemas.agent import MonitorResponse
 from pypsa_app.backend.schemas.turn import ArmedMonitor, MonitorContext
@@ -22,11 +19,7 @@ from pypsa_app.backend.services.assistant.results import (
     AgentRunCreatedResponse,
     AgentRunStatusResponse,
 )
-from tests.support.agent import (
-    EXEC_TOOLS,
-    run_context,
-    tool_names,
-)
+from tests.support.agent import EXEC_TOOLS, bare_deps, run_context, tool_names
 from tests.support.agent_monitors import add_run
 from tests.support.agent_services import (
     STARTED,
@@ -118,14 +111,17 @@ async def test_run_config_dispatches_and_returns_reference(
             monitor_id=MONITOR_ID,
         ),
     )
+    backend = {}
     if not exec_on:
         deps.exec = None
+        backend = {"backend": "zecm"}
 
     result = await runs_tools.run_config(
         run_context(deps),
         configfile="config.yaml",
         targets=["all"],
         extra_args=["-p"],
+        **backend,
     )
 
     assert dispatch.called
@@ -133,7 +129,7 @@ async def test_run_config_dispatches_and_returns_reference(
         "configfile": "config.yaml",
         "targets": ["all"],
         "snakemake_args": ["-p"],
-        "backend": None,
+        "backend": None if exec_on else "zecm",
     }
     assert {k: v for k, v in result.items() if k != "ref"} == {
         "run_id": run_id,
@@ -154,26 +150,6 @@ async def test_run_config_surfaces_an_unexpected_exception(
 
     assert result == {"error": "run failed: boom"}
     assert deps.halt is None
-
-
-@pytest.mark.parametrize(
-    ("extra_args", "flag"),
-    [(["--unlock"], "--unlock"), (["--profile", "p"], "--profile")],
-)
-async def test_run_config_refuses_listed_flag_before_dispatch(
-    deps: TurnDeps,
-    monkeypatch: pytest.MonkeyPatch,
-    extra_args: list[str],
-    flag: str,
-) -> None:
-    dispatch = stub_service(monkeypatch, turn_actions, "start_session_run")
-
-    result = await runs_tools.run_config(
-        run_context(deps), configfile="config.yaml", extra_args=extra_args
-    )
-
-    assert flag in result["error"]
-    assert not dispatch.called
 
 
 async def test_get_run_status_passes_through_fields(
@@ -305,22 +281,14 @@ async def test_get_run_status_of_a_live_run_has_no_compare_section(
     assert "compare" not in result
 
 
-@pytest.mark.parametrize(
-    "read_as",
-    [
-        pytest.param(RUN_ID, id="canonical"),
-        pytest.param(RUN_ID.upper(), id="uppercase"),
-    ],
-)
-async def test_get_run_status_monitored_and_running_halts(
-    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch, read_as: str
+async def test_a_watched_run_read_by_an_uppercase_id_halts(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A monitored running run halts instead of reporting, so the model won't poll."""
     _arm(deps, RUN_ID)
     _view(monkeypatch, status="RUNNING")
 
-    await runs_tools.get_run_status(run_context(deps), read_as)
-    await runs_tools.get_run_status(run_context(deps), read_as)
+    await runs_tools.get_run_status(run_context(deps), RUN_ID.upper())
+    await runs_tools.get_run_status(run_context(deps), RUN_ID.upper())
 
     assert deps.halt == "run config.yaml"
 
@@ -498,7 +466,9 @@ async def test_monitor_surfaces_error(
     assert deps.halt is None
 
 
-async def test_monitor_with_a_bad_subject_id_is_an_error(deps: TurnDeps) -> None:
+async def test_monitor_with_a_bad_subject_id_is_an_error() -> None:
+    deps = bare_deps()
+
     result = await runs_tools.monitor(run_context(deps), "unknown-1")
 
     assert "subject_id" in result["error"]
@@ -535,6 +505,9 @@ async def test_cancel_run_returns_the_body_and_never_halts(
 
     assert cancel.args[3] == uuid.UUID(run_id)
     assert result["cancelled"] is True
+    assert effects.of(runs_tools.toolset.tools["cancel_run"].tool_def).touches == (
+        "runs",
+    )
     assert deps.halt is None
     assert "write_file" in await tool_names(deps)
     assert "cancel_run" in await tool_names(deps)

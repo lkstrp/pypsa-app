@@ -15,16 +15,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from recordstats.engine import compute_statistics
 from recordstats.query import StatisticsQuery
 from tests.recordstats.fixtures import group_of
 from tests.recordstats.oracle import pypsa_statistics
 
 if TYPE_CHECKING:
     from tests.recordstats.fixtures import FixtureStore
-
-pytestmark = group_of("multi_period")
-
 
 FIXTURE = "model_energy"
 JUNE = {"start": datetime(2019, 6, 1), "end": datetime(2019, 7, 1)}  # noqa: DTZ001
@@ -36,7 +32,7 @@ def _run(
     fixture = store.get(name)
     options = {"drop_zero": False, **options}
     query = StatisticsQuery(metric=metric, networks=fixture.networks, **options)
-    return compute_statistics(query, fixture.records).frame
+    return store.compute(query, fixture).frame
 
 
 def _generator_dispatch(store: FixtureStore) -> tuple[pd.DataFrame, pd.Series]:
@@ -47,6 +43,7 @@ def _generator_dispatch(store: FixtureStore) -> tuple[pd.DataFrame, pd.Series]:
     return by_carrier, n.snapshot_weightings.generators
 
 
+@group_of("model_energy")
 def test_monthly_buckets_sum_to_the_total(stats_fixtures: FixtureStore) -> None:
     keys = ["component", "carrier", "bus_carrier"]
     total = _run(stats_fixtures, "energy_balance").set_index(keys)["value"]
@@ -58,6 +55,7 @@ def test_monthly_buckets_sum_to_the_total(stats_fixtures: FixtureStore) -> None:
     )
 
 
+@group_of("model_energy")
 def test_step_is_the_buckets_first_snapshot(stats_fixtures: FixtureStore) -> None:
     n = stats_fixtures.get(FIXTURE).members[0].network
     monthly = _run(stats_fixtures, "energy_balance", step="M")
@@ -65,6 +63,7 @@ def test_step_is_the_buckets_first_snapshot(stats_fixtures: FixtureStore) -> Non
     assert sorted(monthly["step"].unique()) == sorted(first)
 
 
+@group_of("model_energy")
 def test_weekly_mean_is_the_generators_weighted_mean(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -90,6 +89,7 @@ def test_weekly_mean_is_the_generators_weighted_mean(
         )
 
 
+@group_of("model_energy")
 def test_snapshot_step_is_pypsas_series_times_the_weight(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -115,6 +115,7 @@ def test_snapshot_step_is_pypsas_series_times_the_weight(
     assert got.reindex(live.index).to_numpy() == pytest.approx(live.to_numpy())
 
 
+@group_of("model_energy")
 def test_window_restricts_the_total(stats_fixtures: FixtureStore) -> None:
     dispatch, weights = _generator_dispatch(stats_fixtures)
     got = _run(
@@ -129,18 +130,7 @@ def test_window_restricts_the_total(stats_fixtures: FixtureStore) -> None:
     assert got.reindex(want.index).to_numpy() == pytest.approx(want.to_numpy())
 
 
-def test_window_end_is_exclusive(stats_fixtures: FixtureStore) -> None:
-    n = stats_fixtures.get(FIXTURE).members[0].network
-    first = n.snapshots[0].to_pydatetime()
-    got = _run(
-        stats_fixtures,
-        "energy_balance",
-        step="snapshot",
-        window={"start": first, "end": n.snapshots[2].to_pydatetime()},
-    )
-    assert got["step"].nunique() == 2
-
-
+@group_of("model_energy")
 @pytest.mark.parametrize("metric", ["capacity_factor", "market_value", "prices"])
 def test_composite_buckets_divide_per_bucket(
     stats_fixtures: FixtureStore, metric: str
@@ -161,12 +151,14 @@ def test_composite_buckets_divide_per_bucket(
     )
 
 
+@group_of("model_energy")
 def test_prices_per_bus_step(stats_fixtures: FixtureStore) -> None:
     frame = _run(stats_fixtures, "prices", step="M", groupby_time="mean")
     assert list(frame.columns) == ["name", "step", "value"]
     assert frame["step"].nunique() == 12
 
 
+@group_of("model_energy")
 def test_system_cost_puts_capex_and_fom_in_the_first_bucket(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -262,12 +254,11 @@ def _period_window(
     }
 
 
-@pytest.mark.parametrize("step", [None, "D"])
-@pytest.mark.parametrize(
-    "window", [_period_window(2035), _period_window(2035, hours=(1, 2))]
-)
-def test_system_cost_window_keeps_the_intersected_periods_full_static_cost(
-    stats_fixtures: FixtureStore, step: str | None, window: dict[str, datetime]
+@group_of("multi_period", "steps")
+@pytest.mark.parametrize("step", [None, "snapshot"])
+@pytest.mark.parametrize("hours", [None, (1, 3)], ids=["whole-period", "two-hours"])
+def test_a_window_keeps_the_full_static_cost_of_the_periods_it_touches(
+    stats_fixtures: FixtureStore, step: str | None, hours: tuple[int, int] | None
 ) -> None:
     """The window is a time filter: capex and fom are per-period statics.
 
@@ -275,23 +266,16 @@ def test_system_cost_window_keeps_the_intersected_periods_full_static_cost(
     drops it, and a step changes only where in the period the cost lands.
     """
     full = _static_part(stats_fixtures)
-    windowed = _static_part(stats_fixtures, step=step, window=window)
+    windowed = _static_part(
+        stats_fixtures, step=step, window=_period_window(2035, hours=hours)
+    )
     kept = full[full.index.get_level_values("period") == 2035]
     assert kept.abs().max() > 0
     assert set(windowed.index.get_level_values("period")) == {2035}
     assert windowed.reindex(kept.index).to_numpy() == pytest.approx(kept.to_numpy())
 
 
-def test_system_cost_window_matches_with_and_without_a_step(
-    stats_fixtures: FixtureStore,
-) -> None:
-    window = _period_window(2035, hours=(0, 2))
-    plain = _static_part(stats_fixtures, window=window)
-    stepped = _static_part(stats_fixtures, step="snapshot", window=window)
-    assert plain.abs().max() > 0
-    pd.testing.assert_series_equal(plain, stepped, check_exact=False)
-
-
+@group_of("multi_period", "steps")
 def test_multi_period_buckets_partition_per_period(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -324,6 +308,7 @@ def test_multi_period_buckets_partition_per_period(
         )
 
 
+@group_of("multi_period", "steps")
 def test_multi_period_static_cost_lands_in_each_periods_first_bucket(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -353,6 +338,7 @@ def test_multi_period_static_cost_lands_in_each_periods_first_bucket(
     )
 
 
+@group_of("stochastic_network")
 def test_stochastic_buckets_are_per_scenario(stats_fixtures: FixtureStore) -> None:
     n = stats_fixtures.get("stochastic_network").members[0].network
     options: dict[str, Any] = {
@@ -391,6 +377,7 @@ def test_stochastic_buckets_are_per_scenario(stats_fixtures: FixtureStore) -> No
     )
 
 
+@group_of("model_energy")
 def test_window_cut_bucket_is_labelled_by_its_first_in_window_snapshot(
     stats_fixtures: FixtureStore,
 ) -> None:

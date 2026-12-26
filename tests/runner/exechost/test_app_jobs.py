@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from runner import _control as control
-from runner._errors import RunnerBusyError, TransportError, VmBusyError, VmStartError
+from runner._errors import RunnerBusyError, TransportError, VmStartError
 from runner.exechost._wire import ERROR_STATUS, ErrorBody, error_body, exception_for
 from tests.runner.exechost.helpers import (
     backend,
@@ -135,18 +135,6 @@ async def test_health_reports_a_degraded_transport(tmp_path: Path) -> None:
     assert body["status"] == "degraded"
     assert body["transport"] is False
     assert body["detail"] == "KVM is not available on this host"
-
-
-def test_error_body_maps_both_busy_errors_to_503() -> None:
-    runner_busy = error_body(RunnerBusyError())
-    vm_busy = error_body(VmBusyError("x"))
-
-    assert runner_busy is not None
-    assert runner_busy[0] == 503
-    assert runner_busy[1].error == "RunnerBusyError"
-    assert vm_busy is not None
-    assert vm_busy[0] == 503
-    assert vm_busy[1].error == "VmBusyError"
 
 
 def test_exception_for_rebuilds_every_table_class() -> None:

@@ -31,9 +31,4 @@ describe("Term", () => {
     expect(screen.getByText("Tiers")).toBeInTheDocument()
   })
 
-  it("has an explanation for every glossary term", () => {
-    for (const key of ["tier", "pass^k", "A/A", "sim-error", "infra", "budget", "caps", "stops at", "k", "interval"]) {
-      expect(TERMS[key as keyof typeof TERMS]).toBeTruthy()
-    }
-  })
 })

@@ -121,6 +121,11 @@ def test_agent_session_schemas_carry_no_instructions() -> None:
     assert "instructions" not in AgentSessionView.model_fields
 
 
+def test_a_session_update_rejects_extras() -> None:
+    with pytest.raises(ValidationError):
+        AgentSessionUpdate.model_validate({"model": "model-a"})
+
+
 def test_chart_part_roundtrip() -> None:
     raw = {
         "version": 1,

@@ -61,22 +61,13 @@ beforeEach(() => {
 const keys = (invalidated: unknown[][]) => invalidated.map((k) => JSON.stringify(k))
 
 describe("createAgentSession", () => {
-  it("posts the project id alone", async () => {
-    await createAgentSession(testQueryClient(), PROJECT)
-    expect(lastCreate()?.body).toEqual({ project_id: PROJECT })
-  })
-
-  it("resolves the parsed session", async () => {
-    await expect(createAgentSession(testQueryClient(), PROJECT)).resolves.toEqual(session)
-  })
-
   it("files the session under its project: refreshes the session list and the project's contents", async () => {
     const client = testQueryClient()
     const invalidated = recordInvalidations(client)
     const created = await createAgentSession(client, "p1")
 
-    expect(lastCreate()).toMatchObject({ method: "POST", body: { project_id: "p1" } })
-    expect(created.id).toBe("s1")
+    expect(lastCreate()?.body).toEqual({ project_id: "p1" })
+    expect(created).toEqual(session)
     // Filed under a project, so the sidebar's Chats category (and any other
     // per-project view) must refetch, not just the session list.
     expect(keys(invalidated)).toEqual([`["agent-sessions"]`, `["project","p1","contents"]`])
@@ -155,15 +146,6 @@ describe("useUpdateAgentSession", () => {
       body: { name: "Renamed" },
     })
     expect(keys(invalidated)).toEqual([`["agent-sessions"]`, `["project"]`])
-  })
-
-  it("patches a rename", async () => {
-    route()
-    const { result } = renderAppHook(() => useUpdateAgentSession("s1"), { stub: http })
-    result.current.mutate({ name: "Levelised cost" })
-
-    await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(apiRequests(http).at(-1)?.body).toEqual({ name: "Levelised cost" })
   })
 })
 
@@ -259,7 +241,11 @@ describe("effectKeys", () => {
       runs: [runKeys.lists(), adminKeys.runs()],
       session: [agentKeys.session("s1")],
       "project-contents": [projectKeys.contents("p1")],
-      workdir: [projectKeys.workdirRoot("p1"), ["boards", "p1", "inputs"]],
+      workdir: [
+        projectKeys.workdirRoot("p1"),
+        ["boards", "p1", "inputs"],
+        ["boards", "p1", "figure"],
+      ],
       networks: [networkKeys.list("p1")],
       documents: [documentKeys.lists(), documentKeys.details(), ["chart-address", "latest"]],
       boards: [boardKeys.all("p1"), ["chart-address", "latest"]],

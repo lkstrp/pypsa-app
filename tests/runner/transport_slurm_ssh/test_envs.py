@@ -101,20 +101,8 @@ async def test_ensure_env_ships_a_path_dependency_tree(
 
     env_dir = rig.remote_root / "envs" / ref.hash
     assert (env_dir / "vendor" / "x" / "src" / "m.py").read_text() == "x = 1\n"
+    assert (env_dir / "pixi.toml").is_file()
     assert (env_dir / "pixi.lock").read_text() == "version: 6\n"
-
-
-async def test_ensure_env_second_call_makes_no_srun(
-    make_envs: Callable[..., RemoteEnvStore], rig: EnvRig
-) -> None:
-    rig.place_pixi()
-    envs = make_envs()
-
-    first = await envs.ensure_env(str(rig.workdir))
-    second = await envs.ensure_env(str(rig.workdir))
-
-    assert first == second
-    assert len(rig.sruns) == 1
 
 
 async def test_ensure_env_on_a_ready_env_costs_one_ssh_command(
@@ -122,11 +110,12 @@ async def test_ensure_env_on_a_ready_env_costs_one_ssh_command(
 ) -> None:
     rig.place_pixi()
     envs = make_envs()
-    await envs.ensure_env(str(rig.workdir))
+    first = await envs.ensure_env(str(rig.workdir))
     before = len(_ssh_calls(rig))
 
-    await envs.ensure_env(str(rig.workdir))
+    assert await envs.ensure_env(str(rig.workdir)) == first
 
+    assert len(rig.sruns) == 1
     (added,) = _ssh_calls(rig)[before:]
     assert "snakemake/" not in added
     assert not added.startswith("ssh PIXI=")
@@ -202,6 +191,7 @@ async def test_ensure_env_resolves_a_profile_that_appears_after_a_miss(
     with pytest.raises(ProfileError):
         await envs.ensure_env(str(rig.workdir))
     assert rig.sruns == []
+    assert not rig.env_dir.exists()
 
     write_slurm_profile(rig.tmp / "xdg", name="late")
     await envs.ensure_env(str(rig.workdir))
@@ -299,6 +289,10 @@ async def test_ensure_env_reclaims_a_lock_older_than_the_deadline(
     assert len(rig.sruns) == 1
     assert (rig.env_dir / "ready").exists()
     assert not lock.exists()
+    # The age check and the takeover are one remote command.
+    (reclaim,) = [c for c in _ssh_calls(rig) if ".stale." in c]
+    assert "stat -c %Y" in reclaim
+    assert " mv " in reclaim
 
 
 async def test_ensure_env_a_held_lock_past_the_deadline_raises(
@@ -448,18 +442,6 @@ async def test_ensure_env_a_configured_site_tier_wins(
     assert cache.is_dir()
 
 
-async def test_ensure_env_a_missing_profile_raises_before_any_srun(
-    make_envs: Callable[..., RemoteEnvStore], rig: EnvRig
-) -> None:
-    rig.place_pixi()
-
-    with pytest.raises(ProfileError):
-        await make_envs(profile="absent").ensure_env(str(rig.workdir))
-
-    assert rig.sruns == []
-    assert not rig.env_dir.exists()
-
-
 async def test_ensure_env_bounds_the_remote_install_with_timeout(
     make_envs: Callable[..., RemoteEnvStore], rig: EnvRig
 ) -> None:
@@ -509,25 +491,6 @@ async def test_ensure_env_an_ssh_failure_mid_install_is_not_a_timeout(
 
     assert not rig.env_dir.exists()
     assert not (rig.remote_root / "envs" / f"{rig.hash}.lock").exists()
-
-
-async def test_ensure_env_stale_reclaim_is_one_atomic_command(
-    make_envs: Callable[..., RemoteEnvStore],
-    rig: EnvRig,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    rig.place_pixi()
-    monkeypatch.setattr("runner._transports.slurm_envs.POLL_INTERVAL", 0.1)
-    monkeypatch.setattr("runner._transports.slurm_envs.DEADLINE_GRACE", 0)
-    lock = rig.remote_root / "envs" / f"{rig.hash}.lock"
-    lock.mkdir(parents=True)
-    os.utime(lock, (1, 1))
-
-    await make_envs(install_timeout=5).ensure_env(str(rig.workdir))
-
-    (reclaim,) = [c for c in _ssh_calls(rig) if ".stale." in c]
-    assert "stat -c %Y" in reclaim
-    assert " mv " in reclaim
 
 
 async def test_reclaim_leaves_a_fresh_lock_and_takes_a_stale_one(
@@ -626,24 +589,6 @@ def test_env_tar_lists_lock_files_then_sorted_dependencies(rig: EnvRig) -> None:
             assert extracted.read() == (rig.workdir / member.name).read_bytes()
 
 
-async def test_ensure_env_extracts_the_path_dependency_tree(
-    make_envs: Callable[..., RemoteEnvStore], rig: EnvRig
-) -> None:
-    rig.place_pixi()
-    (rig.workdir / "pixi.toml").write_text(
-        '[pypi-dependencies]\nx = { path = "vendor/x" }\n'
-    )
-    (rig.workdir / "vendor" / "x" / "src").mkdir(parents=True)
-    (rig.workdir / "vendor" / "x" / "src" / "x.py").write_text("a = 1\n")
-    rig.hash = lock_hash(rig.workdir)
-    rig.env_dir = rig.remote_root / "envs" / str(rig.hash)
-
-    await make_envs().ensure_env(str(rig.workdir))
-
-    assert (rig.env_dir / "vendor" / "x" / "src" / "x.py").read_text() == "a = 1\n"
-    assert (rig.env_dir / "pixi.toml").is_file()
-
-
 async def test_ensure_env_an_unmakeable_envs_dir_fails_fast(
     make_envs: Callable[..., RemoteEnvStore], rig: EnvRig
 ) -> None:
@@ -656,27 +601,6 @@ async def test_ensure_env_an_unmakeable_envs_dir_fails_fast(
 
     assert time.monotonic() - started < 5
     assert rig.sruns == []
-
-
-async def test_ensure_env_a_bootstrap_transport_failure_propagates_as_transport_error(
-    make_transport: Callable[..., SlurmSshTransport],
-    rig: EnvRig,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    transport = make_transport()
-    envs = RemoteEnvStore(transport)
-    real = transport._session.run
-
-    async def run(command: str, **kwargs: object) -> object:
-        if "WANT_VERSION" in command:
-            msg = "ssh timed out after 600s"
-            raise TransportError(msg)
-        return await real(command, **kwargs)
-
-    monkeypatch.setattr(transport._session, "run", run)
-
-    with pytest.raises(TransportError, match="ssh timed out"):
-        await envs.ensure_env(str(rig.workdir))
 
 
 def test_install_srun_args_carry_the_profiles_partition_and_account() -> None:

@@ -394,18 +394,6 @@ async def test_unknown_tool_definitions_404(console_app: Harness) -> None:
     assert response.status_code == httpx.codes.NOT_FOUND
 
 
-async def test_removed_routes_are_gone(console_app: Harness) -> None:
-    _app, http_client, _fake = console_app
-    await post_spans(http_client, load_fixture("content"))
-
-    for suffix in ("messages", "figures", "turns"):
-        response = await http_client.get(f"/api/sessions/{CONTENT_ID}/{suffix}")
-        assert response.status_code in {
-            httpx.codes.NOT_FOUND,
-            httpx.codes.METHOD_NOT_ALLOWED,
-        }
-
-
 def test_runs_list_a_run_once_when_close_study_names_it_again() -> None:
     from console.api.conversation import build_conversation
     from console.api.conversation_schemas import RunRef

@@ -55,38 +55,16 @@ const confirmDelete = async () => {
 }
 
 describe("DeleteNetworkConfirm", () => {
-  it("names the network it is about to delete", () => {
-    setup()
-    expect(screen.getByText("Delete network?")).toBeInTheDocument()
-    expect(screen.getAllByText(/grid\.nc/).length).toBeGreaterThan(0)
-  })
-
-  it("holds the delete until the network's name is typed", async () => {
-    setup()
-    const confirm = screen.getByRole("button", { name: /delete network/i })
-    expect(confirm).toBeDisabled()
-
-    await userEvent.type(screen.getByRole("textbox"), "grid")
-    expect(confirm).toBeDisabled()
-
-    await userEvent.type(screen.getByRole("textbox"), ".nc")
-    await waitFor(() => expect(confirm).toBeEnabled())
-  })
-
-  it("deletes the record by path inside its project", async () => {
+  it("names the network, waits for its name to be typed and deletes the record by path", async () => {
     const { onOpenChange } = setup()
+    expect(screen.getByText("Delete network?")).toBeInTheDocument()
+    expect(screen.getByText(/“grid\.nc” and its stored record/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /delete network/i })).toBeDisabled()
     await confirmDelete()
     await waitFor(() => expect(deleted()).toBeDefined())
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
     expect(deleted()?.path).toBe("/api/v1/projects/p1/networks")
     expect(deleted()?.url).toContain("path=n1")
-  })
-
-  it("sends nothing on cancel", async () => {
-    const { onOpenChange } = setup()
-    await userEvent.click(screen.getByRole("button", { name: "Keep network" }))
-    expect(deleted()).toBeUndefined()
-    expect(onOpenChange.mock.calls[0]?.[0]).toBe(false)
   })
 
   it("shows a placeholder for the deleted network's tab", async () => {

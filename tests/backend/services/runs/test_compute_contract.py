@@ -312,6 +312,7 @@ async def test_delete_removes_the_control_directory(
     await backend.delete(JOB_ID, str(workdir))
 
     assert not (workdir / ".pypsa-app" / "runs" / JOB_ID).exists()
+    assert (workdir / "Snakefile").exists()
 
 
 async def test_health_reports_the_backends_own_runtime(
@@ -362,30 +363,6 @@ async def test_create_while_a_sibling_run_is_still_running_reports_workdir_busy(
         await backend.create("job-2", job)
 
     assert "Another run is still active in this project" in str(exc.value)
-    await backend.cancel(JOB_ID, str(workdir))
-
-
-async def test_local_create_while_a_sibling_run_is_still_running_raises_409(
-    tmp_path: Path, workdir: Path
-) -> None:
-    """Local mode specifically, the mapping must be a client-facing 409, not
-    an unmapped `RuntimeError` that a caller renders as "An unexpected error
-    occurred"."""
-    pixi_dir = tmp_path / "pixi_home"
-    pixi_dir.mkdir()
-    pixi = write_fake_pixi(pixi_dir, sleep=30.0)
-    config = RunnerConfig(
-        local_runtime="unsafe-process",
-        pixi_path=str(pixi),
-        launch_timeout=5.0,
-    )
-    backend = ComputeAdapter(ShellBackend(ProcessTransport(10.0), config))
-    await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
-
-    with pytest.raises(ConflictError) as exc:
-        await backend.create("job-2", JobCreate(workdir_path=str(workdir)))
-
-    assert exc.value.detail == "Another run is still active in this project"
     await backend.cancel(JOB_ID, str(workdir))
 
 

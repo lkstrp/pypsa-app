@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import time
-import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Literal
 
@@ -22,7 +21,6 @@ from pypsa_app.backend.models import (
     MessageStatus,
     Meter,
     Project,
-    Run,
     RunStatus,
     SnapshotCause,
     StoreGcState,
@@ -51,7 +49,7 @@ from pypsa_app.backend.workdir.tree import open_workdir_file
 from pypsa_app.worker import site_sweep
 from runner._errors import TransportError
 from runner._models import UsageSample
-from runner._sitesweep import DAY_S
+from runner._sitesweep import DAY_S, HUB_OWNED_MARKER
 from runner._transports.site_sweep import SweepReport
 from runner.contentstore import DirectoryStore
 from runner.pixi import ENV_READY_FILE, PixiLayout, lock_hash
@@ -60,7 +58,7 @@ from runner.sitetier import tier_root
 from tests.support.fakes.compute import FakeComputeBackend
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
-from tests.support.workdir import add_live_run, link_cached_output
+from tests.support.workdir import add_live_run, link_cached_output, materialize
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -123,6 +121,9 @@ def test_an_idle_object_is_demoted_and_its_link_fetches_again(hub_world) -> None
     result = _hub_sweep()
 
     assert result.ran is True
+    # An exec host sharing the volumes leaves them to this sweep.
+    assert (projects_dir() / HUB_OWNED_MARKER).exists()
+    assert (store_dir() / HUB_OWNED_MARKER).exists()
     assert not _object(digest).exists()
     link = project_dir(project) / "results/net.nc"
     assert link.is_symlink()
@@ -133,30 +134,29 @@ def test_an_idle_object_is_demoted_and_its_link_fetches_again(hub_world) -> None
     assert _object(digest).exists()
 
 
-def test_the_hub_marks_its_shared_dirs(hub_world) -> None:
-    from runner._sitesweep import HUB_OWNED_MARKER
-
-    _hub_sweep()
-
-    assert (projects_dir() / HUB_OWNED_MARKER).exists()
-    assert (store_dir() / HUB_OWNED_MARKER).exists()
-
-
-def test_a_live_runs_links_survive(hub_world) -> None:
-    db, project = hub_world
-    digest = _linked(project, "results/net.nc", b"live")
-    add_live_run(db, project, RunStatus.RUNNING)
-
-    _hub_sweep()
-
-    assert _object(digest).exists()
-
-
-def test_a_live_agent_turn_keeps_its_links(hub_world) -> None:
-    db, project = hub_world
-    digest = _linked(project, "a.nc", b"turn")
+def test_only_objects_no_live_work_needs_are_demoted(hub_world) -> None:
+    db, _project = hub_world
     user = db.scalars(select(User)).one()
-    session = AgentSession(project_id=project.id, user_id=user.id)
+
+    def project_with_object(name: str) -> tuple[Project, str]:
+        project = Project(name=name, workflow_sha="b" * 40)
+        db.add(project)
+        db.commit()
+        db.refresh(project)
+        materialize(project)
+        return project, _linked(project, "results/net.nc", name.encode())
+
+    objects: dict[str, str] = {}
+
+    def add(name: str) -> Project:
+        project, objects[name] = project_with_object(name)
+        return project
+
+    add("idle")
+    add_live_run(db, add("settled run"), RunStatus.COMPLETED)
+    add_live_run(db, add("running run"), RunStatus.RUNNING)
+    add_live_run(db, add("unpublished run"), RunStatus.COMPLETED, published=False)
+    session = AgentSession(project_id=add("open turn").id, user_id=user.id)
     db.add(session)
     db.flush()
     db.add(
@@ -167,66 +167,25 @@ def test_a_live_agent_turn_keeps_its_links(hub_world) -> None:
             status=MessageStatus.STREAMING,
         )
     )
-    db.commit()
-
-    _hub_sweep()
-
-    assert _object(digest).exists()
-
-
-def test_a_settled_run_does_not_protect(hub_world) -> None:
-    db, project = hub_world
-    digest = _linked(project, "a.nc", b"done")
-    add_live_run(db, project, RunStatus.COMPLETED)
-
-    _hub_sweep()
-
-    assert not _object(digest).exists()
-
-
-def test_a_settled_but_unpublished_runs_links_survive(hub_world) -> None:
-    db, project = hub_world
-    digest = _linked(project, "results/out.nc", b"only local copy")
     db.add(
-        Run(
-            id=uuid.uuid4(),
-            project_id=project.id,
-            workflow="wf",
-            status=RunStatus.COMPLETED,
-            published=False,
+        StorePublishRequest(
+            project_id=add("pending publish").id, cause=SnapshotCause.WRITE
         )
     )
     db.commit()
-
-    _hub_sweep()
-
-    assert _object(digest).exists()
-
-
-def test_a_pending_publish_request_keeps_its_projects_links(hub_world) -> None:
-    db, project = hub_world
-    digest = _linked(project, "results/out.nc", b"not yet snapshotted")
-    db.add(StorePublishRequest(project_id=project.id, cause=SnapshotCause.WRITE))
-    db.commit()
-
-    _hub_sweep()
-
-    assert _object(digest).exists()
-
-
-def test_an_undelivered_proposal_blob_is_kept(hub_world) -> None:
-    _db, project = hub_world
-    named = hashlib.sha256(b"proposed").hexdigest()
-    src = project_dir(project) / ".stage"
-    src.write_bytes(b"proposed")
-    DirectoryStore(_tier()).put(src, move=True)
-    ctl = project_dir(project) / ".pypsa-app/runs/r1"
+    proposer = add("undelivered proposal")
+    (project_dir(proposer) / "results/net.nc").unlink()
+    ctl = project_dir(proposer) / ".pypsa-app/runs/r1"
     ctl.mkdir(parents=True)
-    (ctl / "proposal.json").write_text(json.dumps({"files": [{"hash": named}]}))
+    (ctl / "proposal.json").write_text(
+        json.dumps({"files": [{"hash": objects["undelivered proposal"]}]})
+    )
 
-    _hub_sweep()
+    result = _hub_sweep()
 
-    assert _object(named).exists()
+    demoted = {name for name, digest in objects.items() if not _object(digest).exists()}
+    assert demoted == {"idle", "settled run"}
+    assert result.objects_deleted == 2
 
 
 def test_an_unreadable_proposal_skips_the_object_sweep(hub_world) -> None:
@@ -334,7 +293,6 @@ def test_the_phase_is_paced_and_stamps_after_a_failure(
     with pytest.raises(RuntimeError):
         _hub_sweep()
     assert _hub_sweep().ran is False
-    assert os is not None
 
 
 class _FakeTransport:

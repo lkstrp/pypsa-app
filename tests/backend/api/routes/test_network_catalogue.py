@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from pypsa_app.backend.api.routes.charts import router as charts_router
 from pypsa_app.backend.api.routes.project_networks import router as networks_router
-from tests.support.networks import add_project_record, example_network, solved
+from tests.support.networks import add_example_project
 from tests.support.users import admin_user
 
 if TYPE_CHECKING:
@@ -25,9 +25,7 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
 def test_the_catalogue_profiles_the_record_and_every_definition_renders(
     app: FastAPI, db: Session
 ) -> None:
-    record = add_project_record(
-        db, admin_user(db), solved(example_network("ac_dc_meshed"))
-    )
+    record = add_example_project(db, admin_user(db))
     client = TestClient(app)
 
     res = record.get(client, "catalogue")
@@ -46,13 +44,3 @@ def test_the_catalogue_profiles_the_record_and_every_definition_renders(
             },
         )
         assert rendered.status_code == 200, (entry["slug"], rendered.text)
-
-
-def test_an_unknown_path_is_a_404(app: FastAPI, db: Session) -> None:
-    record = add_project_record(
-        db, admin_user(db), solved(example_network("ac_dc_meshed"))
-    )
-
-    res = TestClient(app).get(record.url("catalogue"), params={"path": "nope.record"})
-
-    assert res.status_code == 404

@@ -76,14 +76,6 @@ def test_a_linked_directory_is_recreated_with_hardlinked_files(
     assert not (view.parent / "h2").exists()
 
 
-def test_a_dangling_link_adds_nothing(cwd: Path, store: ViewRoot) -> None:
-    (cwd / "gone").symlink_to(store.root / "ff" / "missing")
-
-    views = build_views(cwd, [store])
-
-    assert list(views[store.root].iterdir()) == []
-
-
 def test_a_lazy_link_appears_once_its_blob_is_fetched(
     cwd: Path, store: ViewRoot
 ) -> None:

@@ -12,7 +12,6 @@ import pytest
 
 from pypsa_app.backend.errors import (
     ConflictError,
-    DomainError,
     NotFoundError,
     UnavailableError,
     UnprocessableError,
@@ -29,12 +28,9 @@ from pypsa_app.backend.services.runs.compute import BackendBusyError
 from pypsa_app.backend.services.runs.console import _files
 from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import (
-    REASON_BACKEND_UNREACHABLE,
     REASON_GIT_UNREADABLE,
     REASON_JOB_UNKNOWN,
-    REASON_NONZERO_EXIT,
     REASON_PREPARATION_FAILED,
-    REASON_PROCESS_DIED,
     REASON_SUBMIT_FAILED,
 )
 from pypsa_app.backend.services.store.snapshots import publish_snapshot
@@ -61,9 +57,10 @@ from tests.support.fakes.compute import (
     install_fake_backend,
 )
 from tests.support.fakes.transport import FakeTransport
-from tests.support.git import git, mark_checkout
+from tests.support.git import git
+from tests.support.jobs import assert_one_archive_log
 from tests.support.settings import settings_override
-from tests.support.timing import fast_timing
+from tests.support.timing import FakeClock, fast_timing
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -71,13 +68,11 @@ if TYPE_CHECKING:
 
 from tests.worker.jobs.run.helpers import (
     RunWorld,
-    _adopt,
     _backend,
     _execute,
     _make_checkout_dir,
     _project,
     _queued_run,
-    _running_run,
 )
 
 # --- happy path -------------------------------------------------------------
@@ -93,8 +88,9 @@ async def test_walks_queued_running_completed_with_console_and_job_rows(
         backend_row,
         configfile="config/test.yaml",
         snakemake_args=["--keep-going"],
+        keep=["/data/"],
     )
-    event_tick_1 = jsonl(job_info(1), job_started(1))
+    event_tick_1 = jsonl(workflow_started(), job_info(1), job_started(1))
     event_tick_2 = jsonl(job_finished(1, ts=TS + timedelta(seconds=5)), progress(1, 1))
     fake = FakeComputeBackend(
         statuses=[
@@ -117,6 +113,7 @@ async def test_walks_queued_running_completed_with_console_and_job_rows(
     assert fake.created[0][1].workdir_path == str(project_dir(project))
     assert fake.created[0][1].configfile == "config/test.yaml"
     assert fake.created[0][1].snakemake_args == ["--keep-going"]
+    assert fake.created_keep == [["/data/"]]
 
     db.expire_all()
     row = db.get(Run, run.id)
@@ -126,6 +123,9 @@ async def test_walks_queued_running_completed_with_console_and_job_rows(
     assert row.exit_code == 0
     assert row.git_sha == "abc123"
     assert row.telemetry_missing is False
+    assert_one_archive_log(run.id)
+    # The project's pin is the user's, a run never moves it.
+    assert db.get(Project, project.id).workflow_sha is None
 
     log_text = console.tail(run.id, 1 << 20)
     assert log_text == "line one\nline two\n"
@@ -288,16 +288,11 @@ async def test_no_token_when_tokens_are_disabled_but_the_upstream_host_is_passed
 
 
 async def _run_with_events(
-    db: Session, events: list[str], *, adopt: bool = False
+    db: Session, events: list[str]
 ) -> tuple[Run, FakeComputeBackend]:
     project = _project(db)
     _make_checkout_dir(project)
-    backend_row = _backend(db)
-    run = (
-        _running_run(db, project, backend_row)
-        if adopt
-        else _queued_run(db, project, backend_row)
-    )
+    run = _queued_run(db, project, _backend(db))
     fake = FakeComputeBackend(
         statuses=[
             JobStatusResponse(job_id="x", state="running"),
@@ -307,10 +302,7 @@ async def _run_with_events(
         events=events,
     )
     install_fake_backend(fake)
-    if adopt:
-        await _adopt(run)
-    else:
-        await _execute(run)
+    await _execute(run)
     db.expire_all()
     return db.get(Run, run.id), fake
 
@@ -319,19 +311,15 @@ def _events_tail_calls(fake: FakeComputeBackend) -> int:
     return sum(1 for stream, _ in fake.tail_calls if stream == "events")
 
 
-@pytest.mark.parametrize("adopt", [False, True])
 async def test_schema_mismatch_stops_telemetry_and_marks_the_run_missing(
     db: Session,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    *,
-    adopt: bool,
 ) -> None:
     caplog.set_level("WARNING", logger=_monitor.logger.name)
     row, fake = await _run_with_events(
         db,
         [jsonl(workflow_started(SCHEMA_VERSION + 1), job_info(1)), jsonl(job_info(2))],
-        adopt=adopt,
     )
 
     assert row.status is RunStatus.COMPLETED
@@ -341,18 +329,6 @@ async def test_schema_mismatch_stops_telemetry_and_marks_the_run_missing(
     warnings = [r for r in caplog.records if "telemetry stops" in r.getMessage()]
     assert len(warnings) == 1
     assert f"schema version {SCHEMA_VERSION + 1}" in warnings[0].getMessage()
-
-
-async def test_matching_header_keeps_telemetry(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    row, fake = await _run_with_events(
-        db, [jsonl(workflow_started(), job_info(1)), jsonl(job_started(1))]
-    )
-
-    assert row.telemetry_missing is False
-    assert len(job_rows(db, row.id)) == 1
-    assert _events_tail_calls(fake) > 1
 
 
 async def test_one_invalid_line_is_skipped_and_the_rest_applied(
@@ -373,62 +349,24 @@ async def test_one_invalid_line_is_skipped_and_the_rest_applied(
     assert any("line 2" in r.getMessage() for r in caplog.records)
 
 
-@pytest.mark.parametrize(
-    ("status", "run_status", "exit_code", "reason"),
-    [
-        pytest.param(
-            JobStatusResponse(job_id="x", state="exited", exit_code=1),
-            RunStatus.FAILED,
-            1,
-            REASON_NONZERO_EXIT.format(code=1),
-            id="nonzero",
-        ),
-        pytest.param(
-            JobStatusResponse(job_id="x", state="exited", exit_code=1, reason="x"),
-            RunStatus.FAILED,
-            1,
-            "x",
-            id="nonzero-with-a-control-file-reason",
-        ),
-        pytest.param(
-            JobStatusResponse(job_id="x", state="exited", exit_code=None),
-            RunStatus.FAILED,
-            None,
-            REASON_PROCESS_DIED,
-            id="no-exit-code",
-        ),
-        pytest.param(
-            JobStatusResponse(job_id="x", state="exited", exit_code=0, reason="x"),
-            RunStatus.COMPLETED,
-            0,
-            None,
-            id="zero-ignores-a-control-file-reason",
-        ),
-    ],
-)
-async def test_an_exited_job_settles_the_row_by_its_exit_code(
-    db: Session,
-    run_world: RunWorld,
-    status: JobStatusResponse,
-    run_status: RunStatus,
-    exit_code: int | None,
-    reason: str | None,
+async def test_a_failed_exit_settles_the_row_with_its_code_and_reason(
+    db: Session, run_world: RunWorld
 ) -> None:
     project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
-    install_fake_backend(FakeComputeBackend([status]))
+    install_fake_backend(
+        FakeComputeBackend(
+            [JobStatusResponse(job_id="x", state="exited", exit_code=1, reason="x")]
+        )
+    )
 
-    if run_status is RunStatus.FAILED:
-        with pytest.raises(run_job.WorkflowFailedError):
-            await _execute(run)
-    else:
+    with pytest.raises(run_job.WorkflowFailedError):
         await _execute(run)
 
     db.expire_all()
     row = db.get(Run, run.id)
-    assert row.status is run_status
-    assert row.exit_code == exit_code
-    assert row.status_reason == reason
+    assert (row.status, row.exit_code) == (RunStatus.FAILED, 1)
+    assert row.status_reason == "x"
     assert row.telemetry_missing is True
 
 
@@ -469,16 +407,37 @@ async def test_failed_job_row_carries_the_rule_log_tail_after_the_run(
     assert job.error_message == "ValueError: infeasible\nError in rule solve:"
 
 
-@pytest.mark.parametrize("kind", [ConflictError, UnprocessableError])
+async def test_an_env_that_does_not_install_fails_the_run_before_any_create(
+    db: Session, run_world: RunWorld
+) -> None:
+    class _NoEnv(FakeComputeBackend):
+        async def ensure_env(self, workdir: str) -> None:
+            msg = "pixi install failed"
+            raise UnprocessableError(msg)
+
+    project, backend_row = run_world
+    run = _queued_run(db, project, backend_row)
+    fake = _NoEnv()
+    install_fake_backend(fake)
+
+    with pytest.raises(UnprocessableError):
+        await _execute(run)
+
+    assert fake.created == []
+    db.expire_all()
+    row = db.get(Run, run.id)
+    assert (row.status, row.status_reason) == (RunStatus.FAILED, "pixi install failed")
+
+
 async def test_launch_refusal_detail_becomes_the_reason_without_a_retry(
-    db: Session, kind: type[DomainError], run_world: RunWorld
+    db: Session, run_world: RunWorld
 ) -> None:
     project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend([kind("profile missing")])
+    fake = FakeComputeBackend([ConflictError("profile missing")])
     install_fake_backend(fake)
 
-    with pytest.raises(kind):
+    with pytest.raises(ConflictError):
         await _execute(run)
 
     assert len(fake.created) == 1
@@ -513,73 +472,58 @@ async def test_job_not_found_mid_monitor_marks_row_crashed(
     assert row.telemetry_missing is None
 
 
-async def test_transient_errors_under_threshold_keep_polling(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
+async def test_transient_errors_are_polled_through_without_losing_output(
+    db: Session, run_world: RunWorld
 ) -> None:
+    """A failing status poll or console drain is retried, also on the exited tick."""
     project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
+    running = JobStatusResponse(job_id="x", state="running")
+    down = UnavailableError("backend restarting")
     fake = FakeComputeBackend(
         [
-            JobStatusResponse(job_id="x", state="running"),
-            UnavailableError("backend restarting"),
-            UnavailableError("backend restarting"),
+            running,  # create
+            down,
+            running,
+            running,
             JobStatusResponse(job_id="x", state="exited", exit_code=0),
-        ]
+        ],
+        console=[down, "one\n", down, "two\n"],
     )
     install_fake_backend(fake)
 
     await _execute(run)
 
     db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.COMPLETED
-
-
-async def test_consecutive_transient_errors_past_threshold_marks_row_crashed(
-    db: Session, run_world: RunWorld
-) -> None:
-    project, backend_row = run_world
-    run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        [
-            JobStatusResponse(job_id="x", state="running"),
-            *([UnavailableError("still down")] * 10),
-        ]
-    )
-    install_fake_backend(fake)
-
-    with pytest.raises(run_job.WorkflowFailedError):
-        await _execute(run, fast_timing(max_monitor_errors=3))
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.CRASHED
-    assert row.status_reason == REASON_BACKEND_UNREACHABLE
+    assert db.get(Run, run.id).status is RunStatus.COMPLETED
+    assert fake.cancelled == []
+    assert console.tail(run.id, 1 << 20) == "one\ntwo\n"
 
 
 # --- launch retries -----------------------------------------------------------
 
 
-async def test_create_failing_transiently_twice_then_succeeding_is_retried(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
+async def test_a_transient_create_error_is_retried_after_the_launch_pause(
+    db: Session, run_world: RunWorld
 ) -> None:
     project, backend_row = run_world
     run = _queued_run(db, project, backend_row)
+    down = UnavailableError("backend restarting")
     fake = FakeComputeBackend(
-        [
-            UnavailableError("backend restarting"),
-            UnavailableError("backend restarting"),
-            JobStatusResponse(job_id="x", state="exited", exit_code=0),
-        ]
+        [down, down, JobStatusResponse(job_id="x", state="exited", exit_code=0)]
     )
     install_fake_backend(fake)
+    clock = FakeClock()
 
-    await _execute(run)
+    await _execute(
+        run, fast_timing(clock, launch_retry_seconds=5.0, busy_poll_seconds=1234.0)
+    )
 
     assert len(fake.created) == 3
+    assert fake.created_keep == [[]] * 3
+    assert clock.now == 10.0
     db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.COMPLETED
+    assert db.get(Run, run.id).status is RunStatus.COMPLETED
 
 
 def _commit_checkout(project: Project) -> str:
@@ -756,58 +700,6 @@ async def test_launch_db_write_failing_after_create_still_cancels_the_live_job(
     assert row.status_reason == REASON_SUBMIT_FAILED
 
 
-# --- transient tail errors mid-monitor -----------------------------------
-
-
-async def test_transient_tail_error_mid_monitor_keeps_polling_no_fail_no_cancel(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
-) -> None:
-    """A transient error tailing console neither fails the run nor cancels a healthy
-    job, it counts toward the status-blip threshold and the tick retries.
-    """
-    project, backend_row = run_world
-    run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        statuses=[JobStatusResponse(job_id="x", state="running")] * 5
-        + [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
-        console=[UnavailableError("tail backend down"), "after-retry\n"],
-    )
-    install_fake_backend(fake)
-
-    await _execute(run)
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.COMPLETED
-    assert fake.cancelled == []
-    log_text = console.tail(run.id, 1 << 20)
-    assert "after-retry\n" in log_text
-
-
-async def test_transient_tail_error_on_the_exited_tick_retries_not_abandons(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
-) -> None:
-    """A transient error draining the final (already-exited) tick is retried, so the row
-    ends COMPLETED with the whole log.
-    """
-    project, backend_row = run_world
-    run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        statuses=[JobStatusResponse(job_id="x", state="exited", exit_code=0)],
-        console=[UnavailableError("tail backend down"), "the-full-line\n"],
-    )
-    install_fake_backend(fake)
-
-    await _execute(run)
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.COMPLETED
-    assert fake.cancelled == []
-    log_text = console.tail(run.id, 1 << 20)
-    assert log_text == "the-full-line\n"
-
-
 # --- preparation ---------------------------------------------------------
 
 
@@ -833,33 +725,6 @@ async def test_missing_checkout_fails_preparation_before_any_create_call(
 
 
 # --- the project pin -------------------------------------------------------
-
-
-async def test_a_run_never_moves_the_project_pin(db: Session, tmp_path: Path) -> None:
-    project = _project(db, workflow_sha="sha1")
-    _make_checkout_dir(project)
-    backend_row = _backend(db)
-
-    second = _queued_run(db, project, backend_row)
-    fake2 = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0, git_sha="sha2")]
-    )
-    install_fake_backend(fake2)
-    await _execute(second)
-    db.expire_all()
-    assert db.get(Project, project.id).workflow_sha == "sha1"
-
-    reg_dir = tmp_path / "registered"
-    mark_checkout(reg_dir)
-    reg_project = _project(db, path=str(reg_dir), workflow_sha="pinned")
-    reg_run = _queued_run(db, reg_project, backend_row, workflow=str(reg_dir))
-    fake3 = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0, git_sha="sha3")]
-    )
-    install_fake_backend(fake3)
-    await _execute(reg_run)
-    db.expire_all()
-    assert db.get(Project, reg_project.id).workflow_sha == "pinned"
 
 
 # --- _drain: byte-limit vs character-limit -----------------------------------

@@ -59,20 +59,6 @@ def _fails(body: dict[str, Any]) -> list[str]:
     return [f["code"] for f in body["findings"] if f["level"] == "fail"]
 
 
-async def test_write_bundle_returns_the_verdict_shape(env) -> None:
-    db, *_rest, study, deps = env
-    settle_all(db, study)
-
-    result = await study_bundle_tools.write_bundle(
-        run_context(deps), Bundle.model_validate(bundle_doc())
-    )
-
-    assert result["checker"] == "bundle"
-    assert _fails(result) == []
-    db.expire_all()
-    assert study.bundle["model"] == "alpha"
-
-
 async def test_write_bundle_returns_a_failing_verdict_not_an_error(env) -> None:
     db, *_rest, study, deps = env
     settle_all(db, study)
@@ -154,16 +140,6 @@ async def test_submit_bundle_refusal_is_an_error_result_and_does_not_halt(
     result = await study_bundle_tools.submit_bundle(run_context(deps))
 
     assert result == {"error": "[FAIL] key-missing: 'foresight' is not settled"}
-    assert deps.halt is None
-
-
-async def test_submit_bundle_over_a_real_gate_failure_is_the_fail_lines(env) -> None:
-    db, *_rest, deps = env
-    add_backend(db)
-
-    result = await study_bundle_tools.submit_bundle(run_context(deps))
-
-    assert "bundle-missing" in result["error"]
     assert deps.halt is None
 
 

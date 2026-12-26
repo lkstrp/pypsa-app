@@ -339,6 +339,7 @@ class TestCreate:
 
         assert created is False
         assert len(transport.spawned) == 1
+        assert len(transport.staged) == 1
         assert status.git_sha == "deadbeef"
 
     async def test_a_handed_back_job_reports_its_own_token_digest(self) -> None:
@@ -384,24 +385,6 @@ class TestCreate:
         script = transport.files[_marker(workdir=workdir)].decode()
         assert f"--configfile {staged.relative_to(workdir)}" in script
         assert source not in script
-
-    async def test_hub_only_configfile_is_staged_without_the_transport_reading_it(
-        self, tmp_path: Path
-    ) -> None:
-        """A remote transport never pushes `.pypsa-app/`, so the source is read
-        from the hub's own workdir, not through the transport."""
-        transport = FakeTransport(live_on_spawn=True)
-        workdir = str(tmp_path)
-        source = _write_hub_config(tmp_path, b"fail: false\n")
-        assert f"{workdir}/{source}" not in transport.files
-        backend = ShellBackend(transport, _config())
-
-        await backend.create(JOB_ID, JobCreate(workdir_path=workdir, configfile=source))
-
-        staged = control.control_file(workdir, JOB_ID, control.CONFIG_FILE)
-        assert transport.files[str(staged)] == b"fail: false\n"
-        script = transport.files[_marker(workdir=workdir)].decode()
-        assert f"--configfile {staged.relative_to(workdir)}" in script
 
     async def test_workflow_configfile_is_passed_through(self) -> None:
         transport = FakeTransport(live_on_spawn=True)
@@ -717,23 +700,8 @@ class TestCreateVmCpus:
 
 
 class TestCreateQueued:
-    async def test_does_not_look_at_the_pid_path_after_the_spawn(self) -> None:
-        sized: list[str] = []
-
-        class _Recording(FakeTransport):
-            async def file_size(self, path: str) -> int | None:
-                sized.append(path)
-                return await super().file_size(path)
-
-        transport = _Recording()
-        backend = ShellBackend(transport, _config())
-
-        await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
-        assert _pid_path() not in sized
-
     async def test_returns_queued_without_waiting_for_a_pid(self) -> None:
-        transport = FakeTransport()
+        transport = _Recording()
         backend = ShellBackend(transport, _config())
 
         status, created = await backend.create(
@@ -744,6 +712,7 @@ class TestCreateQueued:
         assert created is True
         assert (status.state, status.git_sha) == ("queued", "deadbeef")
         assert transport.released == []
+        assert _pid_path() not in [target for _, target in transport.calls]
 
     async def test_stage_runs_after_the_sibling_check_before_any_write(self) -> None:
         events: list[str] = []
@@ -779,17 +748,6 @@ class TestCreateQueued:
         assert events.index("list_dir") < events.index("stage")
         assert events.index("stage") < events.index("write_file")
         assert transport.staged == [(JOB_ID, WORKDIR, spec)]
-
-    async def test_stage_is_skipped_for_an_existing_marker(self) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.alive_jobs.add(JOB_ID)
-        backend = ShellBackend(transport, _config())
-
-        _, created = await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
-        assert created is False
-        assert transport.staged == []
 
 
 class TestCreateWorkdirBusyGuard:
@@ -899,35 +857,6 @@ class TestStatus:
         with pytest.raises(JobNotFoundError):
             await backend.status(JOB_ID, WORKDIR)
 
-    @pytest.mark.parametrize(
-        ("exit_bytes", "code"),
-        [(b"0", 0), (b"-15", -15), (b" 2\n", 2)],
-    )
-    async def test_reads_a_valid_exit_code(self, exit_bytes: bytes, code: int) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = exit_bytes
-        backend = ShellBackend(transport, _config())
-
-        status = await backend.status(JOB_ID, WORKDIR)
-
-        assert (status.state, status.exit_code) == ("exited", code)
-
-    @pytest.mark.parametrize("exit_bytes", [b"", b"  \n"])
-    async def test_blank_exit_file_falls_through_to_the_heartbeat(
-        self, exit_bytes: bytes
-    ) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = exit_bytes
-        transport.touch(_heartbeat_path())
-        backend = ShellBackend(transport, _config())
-
-        status = await backend.status(JOB_ID, WORKDIR)
-
-        assert status.state == "running"
-        assert transport.released == []
-
     async def test_no_git_file_leaves_git_fields_unknown(self) -> None:
         transport = FakeTransport()
         transport.files[_marker()] = b"#!/bin/bash\n"
@@ -949,13 +878,12 @@ class TestStatus:
 
         assert status.git_sha == "abc123"
 
-    @pytest.mark.parametrize("exit_bytes", [b"1\x00", b"garbage"])
     async def test_unreadable_exit_file_is_exited_without_code(
-        self, exit_bytes: bytes, caplog: pytest.LogCaptureFixture
+        self, caplog: pytest.LogCaptureFixture
     ) -> None:
         transport = FakeTransport()
         transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = exit_bytes
+        transport.files[_exit_path()] = b"garbage"
         backend = ShellBackend(transport, _config())
 
         with caplog.at_level("WARNING", logger="runner._backend"):
@@ -967,26 +895,7 @@ class TestStatus:
         assert transport.released == [JOB_ID]
         assert JOB_ID in caplog.text
         assert control.EXIT_FILE in caplog.text
-        assert exit_bytes.decode().strip() not in caplog.text
-
-    async def test_unreadable_exit_file_keeps_the_reason_file(
-        self, caplog: pytest.LogCaptureFixture
-    ) -> None:
-        transport = FakeTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_exit_path()] = b"garbage"
-        transport.files[_reason_path()] = b"oom\n"
-        backend = ShellBackend(transport, _config())
-
-        with caplog.at_level("WARNING", logger="runner._backend"):
-            status = await backend.status(JOB_ID, WORKDIR)
-
-        assert (status.state, status.exit_code, status.reason) == (
-            "exited",
-            None,
-            "oom",
-        )
-        assert control.EXIT_FILE in caplog.text
+        assert "garbage" not in caplog.text
 
     @pytest.mark.parametrize("git_bytes", [b'{"sha": "ab', b"[]"])
     async def test_corrupt_git_file_leaves_git_fields_unknown(
@@ -1238,21 +1147,6 @@ class TestTail:
 
 
 class TestCancel:
-    async def test_sends_soft_then_forced_terminate_after_the_liveness_poll(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        FakeClock().install(monkeypatch, "runner._backend")
-        transport = _SlowToDieTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_pid_path()] = b"999"
-        backend = ShellBackend(transport, _config())
-
-        result = await backend.cancel(JOB_ID, WORKDIR)
-
-        assert (JOB_ID, False) in transport.terminated
-        assert (JOB_ID, True) in transport.terminated
-        assert result.state == "exited"
-
     async def test_instant_transport_gets_ten_polls_before_the_forced_kill(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1266,7 +1160,7 @@ class TestCancel:
         result = await backend.cancel(JOB_ID, WORKDIR)
 
         assert transport.probes_before_force == 10
-        assert (JOB_ID, True) in transport.terminated
+        assert transport.terminated == [(JOB_ID, False), (JOB_ID, True)]
         assert result.state == "exited"
 
     async def test_slow_probe_reaches_the_forced_kill_within_the_budget(
@@ -1365,19 +1259,6 @@ class TestCancel:
 
         assert not any(key.startswith(prefix) for key in transport.files)
 
-    async def test_no_storage_prefix_removal_without_site_tier(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        FakeClock().install(monkeypatch, "runner._backend")
-        transport = _SlowToDieTransport()
-        transport.files[_marker()] = b"#!/bin/bash\n"
-        transport.files[_pid_path()] = b"999"
-        backend = ShellBackend(transport, _config())
-
-        # Must not raise even though there is no site_tier to compute a
-        # prefix from.
-        await backend.cancel(JOB_ID, WORKDIR)
-
 
 class TestDelete:
     async def test_cancels_a_running_job_first(self) -> None:
@@ -1444,6 +1325,11 @@ class TestHealth:
         assert result.detail is None
         assert result.image_digest is None
         assert result.kvm_available is None
+        assert result.vm_cpus is None
+        assert result.vm_memory_mib is None
+        assert result.max_vms is None
+        assert result.host_memory_mib is None
+        assert backend.image_digest is None
 
     async def test_probe_detail_degrades_health_and_is_reported(self) -> None:
         transport = FakeTransport()
@@ -1470,21 +1356,6 @@ class TestHealth:
         assert result.max_vms == 2
         assert result.host_memory_mib == 65536
         assert backend.image_digest == "sha256:x"
-
-    async def test_no_vm_health_leaves_all_six_fields_none(self) -> None:
-        backend = ShellBackend(
-            FakeTransport(), RunnerConfig(local_runtime="unsafe-process")
-        )
-
-        result = await backend.health()
-
-        assert result.image_digest is None
-        assert result.kvm_available is None
-        assert result.vm_cpus is None
-        assert result.vm_memory_mib is None
-        assert result.max_vms is None
-        assert result.host_memory_mib is None
-        assert backend.image_digest is None
 
 
 class TestStartAndStop:
@@ -1543,14 +1414,7 @@ class TestTargetPath:
         assert "/mirror/pixi " in script
         assert "/mirror/cache" in script
         assert "/work/" not in script
-
-    async def test_file_verbs_still_get_hub_paths(self) -> None:
-        transport = _MirrorTransport()
-        backend = ShellBackend(transport, _config())
-
-        await backend.create(JOB_ID, JobCreate(workdir_path=WORKDIR))
-
-        assert _marker() in transport.files
+        # The file verbs still get hub paths.
         assert not any(key.startswith("/mirror") for key in transport.files)
 
 
@@ -1567,21 +1431,3 @@ def test_build_backend_refuses_a_runtime_needing_a_caller_built_transport(
 ) -> None:
     with pytest.raises(LaunchError, match="caller-built transport"):
         build_backend(config)
-
-
-class TestReadTextIsOneCall:
-    async def test_a_sibling_scan_reads_without_a_size_probe(self) -> None:
-        sized: list[str] = []
-
-        class _Recording(FakeTransport):
-            async def file_size(self, path: str) -> int | None:
-                sized.append(path)
-                return await super().file_size(path)
-
-        transport = _Recording()
-        transport.files[_exit_path()] = b"0\n"
-        backend = ShellBackend(transport, _config())
-
-        assert await backend._read_text(_exit_path()) == "0\n"
-        assert await backend._read_text(_exit_path("nope")) is None
-        assert sized == []

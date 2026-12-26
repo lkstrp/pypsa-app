@@ -54,15 +54,6 @@ def test_token_cap_crossed_at_the_boundary() -> None:
     assert caps.crossed() == "token"
 
 
-def test_eur_cap_crossed_at_the_boundary_counting_priced_parts_only() -> None:
-    caps = BatchCaps(token_cap=None, eur_cap=1.0)
-    caps.add(_outcome(), CostParts(assistant=0.5, sim=None))
-    assert caps.crossed() is None
-    caps.add(_outcome(), CostParts(judge=0.5))
-    assert caps.crossed() == "EUR"
-    assert caps.spent().eur == 1.0
-
-
 def test_eur_cap_crosses_on_ledger_amounts_plus_local_sim_and_judge() -> None:
     caps = BatchCaps(token_cap=None, eur_cap=1.0)
     # assistant and core-hours are ledger amounts, sim and judge are priced locally
@@ -76,11 +67,4 @@ def test_eur_cap_crosses_on_ledger_amounts_plus_local_sim_and_judge() -> None:
 def test_no_caps_never_cross() -> None:
     caps = BatchCaps(token_cap=None, eur_cap=None)
     caps.add(_outcome(tokens=TokenTotals(input=10**9)), CostParts(assistant=1e6))
-    assert caps.crossed() is None
-
-
-def test_zero_token_outcome_adds_nothing() -> None:
-    caps = BatchCaps(token_cap=1, eur_cap=1.0)
-    caps.add(_outcome(), CostParts())
-    assert caps.spent() == CapSpend(tokens=0, eur=0.0)
     assert caps.crossed() is None

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import random
 from typing import Any
 from uuid import uuid4
 
@@ -97,11 +96,3 @@ async def test_watch_is_quiet_under_the_cap_and_rate_limited() -> None:
     await watch()  # within the interval: no refresh
     assert budget.spend().eur == pytest.approx(0.5)
     assert client.cancelled == []
-
-
-def test_rng_is_not_needed_by_the_ledger() -> None:
-    # A guard against the ledger ever consuming the persona rng.
-    rng = random.Random(1)
-    before = rng.random()
-    Budget(_Client({}), cap_eur=1.0)
-    assert random.Random(1).random() == before

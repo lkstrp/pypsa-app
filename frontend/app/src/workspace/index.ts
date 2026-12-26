@@ -58,6 +58,7 @@ export {
   toggleInspector,
 } from "./actions"
 export { DEFAULT_FRAME } from "./layout/persistence"
+export { useClosedByWindow } from "./window-fit"
 export type { TabEntry, TabState } from "./types"
 export {
   setFocusedFields,

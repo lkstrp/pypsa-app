@@ -37,10 +37,15 @@ const panel = (over: Partial<Parameters<typeof LogPanel>[0]> = {}) => (
 )
 
 describe("LogPanel", () => {
-  it("shows the title and the shown-of-total count", () => {
-    render(panel())
+  it("shows the title and the count, no mark and no log notice once archived", () => {
+    render(panel({ logState: "archived" }))
     expect(screen.getByText("solve · year=2030")).toBeInTheDocument()
     expect(screen.getByText("2 of 120 lines")).toBeInTheDocument()
+    expect(screen.getByText("rule solve:").closest("[data-line]")).not.toHaveAttribute(
+      "data-picked",
+    )
+    expect(screen.queryByText(/Saving log/)).toBeNull()
+    expect(screen.queryByText(/truncated/)).toBeNull()
   })
 
   it("shows the stream state before the count and the dropped-lines notice", () => {
@@ -66,13 +71,6 @@ describe("LogPanel", () => {
     const scroller = screen.getByText("rule solve:").closest("[data-line]")!.parentElement!
     expect(scroller.scrollTop).toBe(292)
     offset.mockRestore()
-  })
-
-  it("marks nothing without a picked job", () => {
-    render(panel())
-    expect(screen.getByText("rule solve:").closest("[data-line]")).not.toHaveAttribute(
-      "data-picked",
-    )
   })
 
   it("downloads the full log through the text format", () => {
@@ -135,12 +133,6 @@ describe("LogPanel", () => {
       expect(screen.getByText(/Saving log…/)).toBeInTheDocument()
       expect(screen.getByText(/2 of 120 lines/)).toBeInTheDocument()
       expect(screen.getByText("rule solve:")).toBeInTheDocument()
-    })
-
-    it("shows nothing extra once archived", () => {
-      render(panel({ logState: "archived" }))
-      expect(screen.queryByText(/Saving log/)).toBeNull()
-      expect(screen.queryByText(/truncated/)).toBeNull()
     })
 
     it("keeps the empty live copy for a run that is not terminal", () => {

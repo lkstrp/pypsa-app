@@ -24,16 +24,11 @@ describe("PasswordInput", () => {
 
     expect(input).toHaveAttribute("type", "password")
 
-    await user.click(screen.getByRole("button"))
+    await user.click(screen.getByRole("button", { name: "Show password" }))
     expect(input).toHaveAttribute("type", "text")
 
-    await user.click(screen.getByRole("button"))
+    await user.click(screen.getByRole("button", { name: "Hide password" }))
     expect(input).toHaveAttribute("type", "password")
-  })
-
-  it("toggle button carries an aria-label", () => {
-    setup()
-    expect(screen.getByRole("button")).toHaveAccessibleName(/show password/i)
   })
 
   it("reports edits through onChange", async () => {

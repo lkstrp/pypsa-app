@@ -9,7 +9,10 @@ import { LIST_META, PROJECT, renderApp, routeProject, stubFetch } from "@/test/q
 import { useShellStore } from "./store"
 import { TitleBar } from "./TitleBar"
 
-vi.mock("@/lib/hooks/use-mobile", () => ({ useIsMobile: () => true }))
+vi.mock("@/lib/hooks/use-mobile", () => ({
+  useIsMobile: () => true,
+  isMobileViewport: () => true,
+}))
 
 const P = PROJECT.id
 const home = { kind: "home", projectId: P } as const

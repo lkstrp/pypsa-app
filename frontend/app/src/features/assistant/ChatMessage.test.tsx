@@ -7,7 +7,8 @@ import userEvent from "@testing-library/user-event"
 import { useLocation } from "react-router"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { reportDoc } from "@/test/fixtures/documents"
-import type { MessagePart, ReportDocument } from "@/lib/api/types"
+import type { ComponentProps } from "react"
+import type { ChangeCardPart, MessagePart, ReportDocument } from "@/lib/api/types"
 import { useLayoutStore } from "@/workspace"
 import {
   LIST_META,
@@ -39,6 +40,22 @@ vi.mock("echarts", () => ({
 }))
 
 const RUN_ID = "33333333-3333-3333-3333-333333333333"
+const CHANGE: ChangeCardPart = {
+  type: "change-card",
+  files: [
+    { path: "config/config.yaml", status: "modified", additions: 3, deletions: 1 },
+    { path: "scripts/build.py", status: "added", additions: 12, deletions: 0 },
+  ],
+  from_tree: "aaa",
+  to_tree: "bbb",
+  restorable: true,
+  undoable: true,
+  tabs: [],
+  runs: [],
+  documents: [],
+  study_steps: [],
+  live: false,
+}
 
 function assistantTurn(parts: MessagePart[]): TurnView {
   return { id: "m1", sessionId: "s1", role: "assistant", parts, status: "complete" }
@@ -52,6 +69,18 @@ function PathProbe() {
 
 function renderTurn(view: TurnView, opts: RenderAppOptions = {}) {
   return renderApp(<ChatMessage view={view} />, {
+    stub: http,
+    ...opts,
+  })
+}
+
+/** The turn as the session's last reply, with the actions the pane offers it. */
+function renderLast(
+  view: Partial<TurnView>,
+  props: Partial<ComponentProps<typeof ChatMessage>> = {},
+  opts: RenderAppOptions = {},
+) {
+  return renderApp(<ChatMessage view={{ ...assistantTurn([]), ...view }} isLast {...props} />, {
     stub: http,
     ...opts,
   })
@@ -131,7 +160,6 @@ describe("ChatMessage parts", () => {
     await userEvent.click(screen.getByRole("button", { name: "Copy" }))
     expect(clip.writeText).toHaveBeenCalledWith("Show me DE-gas")
   })
-
   it("renders no bubble for a user row with no text", () => {
     const { container } = renderTurn({
       id: "u1",
@@ -190,13 +218,6 @@ describe("ChatMessage parts", () => {
 describe("reply logo", () => {
   const streamingTurn: TurnView = { ...assistantTurn([]), status: "streaming" }
 
-  it("mounts a completed turn at rest with no pulse", () => {
-    renderTurn(assistantTurn([{ type: "text", text: "Done." }]))
-
-    expect(screen.queryByRole("status")).toBeNull()
-    expect(document.querySelector('[data-slot="thinking-pulse"]')).toBeNull()
-  })
-
   it("leaves the logo off a streaming reply whose calls already show, and once it completes", () => {
     const calls: MessagePart[] = [
       { type: "tool-call", id: "t1", name: "read_network", args: {}, summary: "" },
@@ -206,28 +227,9 @@ describe("reply logo", () => {
     unmount()
 
     renderTurn(assistantTurn([...calls, { type: "text", text: "Done." }]))
+    expect(screen.queryByRole("status")).toBeNull()
     expect(document.querySelector('[data-slot="thinking-logo"]')).toBeNull()
     expect(document.querySelector('[data-slot="logo-bars"]')).toBeNull()
-  })
-
-  it("pulses the dots while thinking", () => {
-    renderTurn(streamingTurn)
-
-    expect(screen.getByRole("status", { name: "Thinking" })).toBeInTheDocument()
-    expect(document.querySelector('[data-slot="thinking-pulse"]')).not.toBeNull()
-  })
-
-  it("shows a static Thinking label instead of the pulse under reduced motion", () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(prefers-reduced-motion: reduce)",
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }))
-    renderTurn(streamingTurn)
-
-    expect(screen.getByRole("status", { name: "Thinking" })).toHaveTextContent("Thinking…")
-    expect(document.querySelector('[data-slot="thinking-pulse"]')).toBeNull()
   })
 })
 
@@ -373,6 +375,8 @@ describe("inline reference chips in text", () => {
 
     expect(screen.getByText(/Starting the run/)).toBeInTheDocument()
     expect(screen.queryByText(/:run/)).not.toBeInTheDocument()
+    // Text on screen ends the thinking logo.
+    expect(screen.queryByRole("status", { name: "Thinking" })).toBeNull()
   })
 
   it("shows the same trailing fragment literally once the turn is complete", () => {
@@ -430,15 +434,25 @@ describe("inline reference chips in text", () => {
   })
 })
 
-describe("turn actions", () => {
-  it("renders no thumbs on a complete assistant turn", async () => {
-    renderTurn(assistantTurn([{ type: "text", text: "The answer" }]))
+describe("markdown in text", () => {
+  it("renders a table, and a fence with its language and copy but no download", async () => {
+    const text =
+      "| Carrier | GW |\n| --- | --- |\n| solar | 12 |\n\n```python\nn.statistics()\n```\n"
+    renderTurn(assistantTurn([{ type: "text", text }]))
 
-    await screen.findByText("The answer")
-    expect(screen.queryByRole("button", { name: "Good answer" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Bad answer" })).not.toBeInTheDocument()
+    expect(await screen.findByRole("table")).toHaveTextContent("solar")
+    const code = await screen.findByText(/n\.statistics\(\)/)
+    expect(code.closest("pre")).not.toBeNull()
+    const header = screen.getByText("python")
+    expect(header.closest('[data-streamdown="code-block-header"]')).not.toBeNull()
+    await waitFor(() =>
+      expect(document.querySelector('[data-streamdown="code-block-copy-button"]')).not.toBeNull(),
+    )
+    expect(document.querySelector('[data-streamdown="code-block-download-button"]')).toBeNull()
   })
+})
 
+describe("turn actions", () => {
   it("renders no footer at all for an otherwise-empty complete turn", async () => {
     renderTurn(assistantTurn([]))
 
@@ -465,32 +479,39 @@ describe("ChatMessage cost", () => {
   }
   const totals = { tokens: 48_000, cost: { amount: 1_840_000, currency: "EUR", unpriced: [] } }
 
-  function renderLast(extra: Partial<TurnView>, sessionTotals = totals) {
-    renderApp(
-      <ChatMessage
-        view={{ ...assistantTurn([{ type: "text", text: "Hi" }]), usage, ...extra }}
-        isLast
-        sessionTotals={sessionTotals}
-      />,
-      { stub: http },
-    )
-  }
+  const renderCost = (extra: Partial<TurnView>, sessionTotals = totals) =>
+    renderLast({ parts: [{ type: "text", text: "Hi" }], usage, ...extra }, { sessionTotals })
 
-  it("adds the turn's cost and a session line to the token tooltip", async () => {
-    renderLast({ cost: 120_000 })
+  it("adds the cached tokens, the turn's cost and a session line to the token tooltip", async () => {
+    renderCost({ usage: { ...usage, cache_read_tokens: 900 }, cost: 120_000 })
     await userEvent.hover(await screen.findByLabelText("Token usage"))
-    expect(await screen.findByText("1k tokens (1k in / 340 out) · 0.12 EUR")).toBeInTheDocument()
+    expect(
+      await screen.findByText("1k tokens (1k in / 340 out / 900 cached) · 0.12 EUR"),
+    ).toBeInTheDocument()
     expect(screen.getByText("Session: 48k tokens · 1.84 EUR")).toBeInTheDocument()
   })
 
   it("drops the cost parts that are null or zero", async () => {
-    renderLast(
+    renderCost(
       { cost: null },
       { tokens: 48_000, cost: { amount: 0, currency: "EUR", unpriced: [] } },
     )
     await userEvent.hover(await screen.findByLabelText("Token usage"))
     expect(await screen.findByText("1k tokens (1k in / 340 out)")).toBeInTheDocument()
     expect(screen.getByText("Session: 48k tokens")).toBeInTheDocument()
+  })
+
+  it("leaves the session line out while the session has counted nothing", async () => {
+    renderCost({}, { tokens: 0, cost: { amount: 0, currency: "EUR", unpriced: [] } })
+    await userEvent.hover(await screen.findByLabelText("Token usage"))
+    expect(await screen.findByText("1k tokens (1k in / 340 out)")).toBeInTheDocument()
+    expect(screen.queryByText(/^Session:/)).toBeNull()
+  })
+
+  it("has no token tooltip on a turn without recorded usage", () => {
+    renderCost({ usage: null })
+    expect(screen.getByText("Hi")).toBeInTheDocument()
+    expect(screen.queryByLabelText("Token usage")).toBeNull()
   })
 })
 
@@ -518,6 +539,94 @@ describe("ChatMessage budget refusal", () => {
     await userEvent.click(screen.getByRole("link", { name: "View usage" }))
     expect(screen.getByTestId("path")).toHaveTextContent(/^\/settings\/usage$/)
   })
+})
+
+describe("ChatMessage on a turn that ended without an answer", () => {
+  it.each([
+    ["error", "Something went wrong"],
+    ["interrupted", "Interrupted by a server restart"],
+    ["cancelled", "Stopped"],
+  ] as const)(
+    "says a reply ended %s, and retries it where the pane allows",
+    async (status, line) => {
+      const onRegenerate = vi.fn()
+      const view = { parts: [{ type: "text" as const, text: "Half an answer" }], status }
+      const frozen = renderLast(view, { onRegenerate })
+      expect(screen.getByText("Half an answer")).toBeInTheDocument()
+      expect(screen.getByText(line)).toBeInTheDocument()
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull()
+      frozen.unmount()
+
+      renderLast(view, { onRegenerate, canRegenerate: true })
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }))
+      expect(onRegenerate).toHaveBeenCalledExactlyOnceWith("m1")
+    },
+  )
+
+  const REFUSAL = "status_code: 404, model_name: gpt-x"
+  const refused = { status: "error", error: REFUSAL, configError: true } as const
+
+  it("links an admin from a refused model to its settings, as a button", async () => {
+    renderLast(refused, {}, { auth: { version: { model_management: "admin_page" } } })
+    const link = await screen.findByRole("link", { name: "Check model settings" })
+    expect(link).toHaveAttribute("href", "/admin/models")
+    expect(link).toHaveClass("border")
+    expect(link).not.toHaveClass("underline")
+    expect(screen.getByText(REFUSAL)).toBeInTheDocument()
+  })
+
+  it("tells anyone else to ask an admin about a refused model", () => {
+    renderLast(refused)
+    expect(screen.getByText(REFUSAL)).toBeInTheDocument()
+    expect(
+      screen.getByText("Ask an admin to check the assistant's model settings"),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "Check model settings" })).toBeNull()
+  })
+})
+
+describe("ChatMessage copy", () => {
+  it.each(["complete", "cancelled"] as const)("copies the text of a %s turn", async (status) => {
+    const { writeText, restore } = stubClipboard()
+    restoreClipboard = restore
+    renderLast({ parts: [{ type: "text", text: "Two networks." }], status })
+    await userEvent.click(screen.getByRole("button", { name: "Copy" }))
+    expect(writeText).toHaveBeenCalledWith("Two networks.")
+  })
+
+  it("offers no copy on a stopped turn that only ran tools, but says when it landed", () => {
+    renderLast({
+      parts: [{ type: "tool-call", id: "t1", name: "write_report", args: {}, summary: "" }],
+      status: "cancelled",
+      createdAt: "2026-08-17T09:30:00Z",
+    })
+    expect(screen.getByText(/17 Aug/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /copy/i })).toBeNull()
+  })
+})
+
+describe("ChatMessage undo", () => {
+  const undo = () => screen.queryByRole("button", { name: "Undo turn" })
+
+  it.each(["complete", "cancelled", "error", "interrupted"] as const)(
+    "offers Undo turn on a last reply that ended %s",
+    (status) => {
+      renderLast({ parts: [CHANGE], status })
+      expect(undo()).toBeInTheDocument()
+    },
+  )
+
+  it("offers no undo on an older reply or one still streaming", () => {
+    const older = renderTurn(assistantTurn([CHANGE]))
+    expect(undo()).toBeNull()
+    older.unmount()
+    renderLast({ parts: [CHANGE], status: "streaming" })
+    expect(undo()).toBeNull()
+  })
+})
+
+it("is memoized, which ChatPane's render cost rests on", () => {
+  expect(ChatMessage.$$typeof).toBe(Symbol.for("react.memo"))
 })
 
 describe("ChatMessage timestamp", () => {

@@ -77,6 +77,9 @@ describe("hover cards", () => {
     expect(screen.getByText("L_AB")).toBeInTheDocument()
     expect(screen.getByText("Bus A → Bus B")).toBeInTheDocument()
     expect(screen.getByText("42 MW")).toBeInTheDocument()
+    // No flow line without flow values.
+    expect(screen.getAllByText(/MW$/)).toHaveLength(1)
+    expect(screen.queryByText("–")).not.toBeInTheDocument()
   })
 
   it("renders a dash for an edge with no matching branch value, without recomputing the join", () => {
@@ -107,23 +110,6 @@ describe("hover cards", () => {
     expect(screen.getByText("Bus A → Bus B")).toBeInTheDocument()
     expect(screen.queryByText("–")).not.toBeInTheDocument()
     expect(screen.queryByText(/MW$/)).not.toBeInTheDocument()
-  })
-
-  it("shows the width value without a flow line when flowVals is null", () => {
-    render(
-      <EdgeCard
-        index={0}
-        geo={geo}
-        branchVals={[42]}
-        branchUnit="MW"
-        flowVals={null}
-        flowUnit="MW"
-      />,
-    )
-    expect(screen.getByText("Bus A → Bus B")).toBeInTheDocument()
-    expect(screen.getByText("42 MW")).toBeInTheDocument()
-    // Only the width value renders - no separate flow line.
-    expect(screen.getAllByText(/MW$/)).toHaveLength(1)
   })
 
   it("shows loc0 -> loc1 and a flow line for a positive flow", () => {

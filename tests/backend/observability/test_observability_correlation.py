@@ -10,7 +10,6 @@ import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
-from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.observability.correlation import (
     REQUEST_ID_HEADER,
     bound,
@@ -18,6 +17,7 @@ from pypsa_app.backend.observability.correlation import (
 )
 from pypsa_app.backend.observability.logging import ContextFilter
 from tests.support.app import LOCAL_BASE_URL, VERSION_PATH, build
+from tests.support.schema import install_schema
 from tests.support.settings import settings_override
 
 _ACCESS_LOGGER = "pypsa_app.backend.observability.correlation"
@@ -28,7 +28,7 @@ def _isolated_database(tmp_path: Path) -> None:
     """The version route reads the DB. A private, migrated sqlite file, so
     the test doesn't depend on whatever the real data directory holds."""
     settings_override(app={"data_dir": str(tmp_path)})
-    run_migrations()
+    install_schema()
 
 
 def _access_records(
@@ -55,31 +55,27 @@ def _client_with_boom() -> TestClient:
     return TestClient(app, base_url=LOCAL_BASE_URL, raise_server_exceptions=False)
 
 
-def test_a_response_carries_a_minted_32_char_hex_request_id_by_default() -> None:
-    response = TestClient(build()).get("/health")
+def test_every_response_carries_a_request_id(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A printable one of up to 128 characters is echoed, any other is minted."""
+    caplog.set_level(logging.INFO)
+    client = TestClient(build(), base_url=LOCAL_BASE_URL)
 
-    request_id = response.headers[REQUEST_ID_HEADER]
-    assert len(request_id) == 32
-    assert uuid.UUID(hex=request_id)
+    def request_id(**headers: str) -> str:
+        return client.get("/health", headers=headers).headers[REQUEST_ID_HEADER]
 
-
-def test_a_valid_incoming_request_id_is_echoed_back_unchanged() -> None:
-    response = TestClient(build()).get(
-        "/health", headers={REQUEST_ID_HEADER: "my-trace-id-123"}
-    )
-
-    assert response.headers[REQUEST_ID_HEADER] == "my-trace-id-123"
-
-
-@pytest.mark.parametrize(
-    "bad", ["x" * 129, "\x01bad"], ids=["oversized", "non-printable"]
-)
-def test_an_invalid_incoming_request_id_is_replaced(bad: str) -> None:
-    response = TestClient(build()).get("/health", headers={REQUEST_ID_HEADER: bad})
-
-    request_id = response.headers[REQUEST_ID_HEADER]
-    assert request_id != bad
-    assert len(request_id) == 32
+    assert request_id(**{REQUEST_ID_HEADER: "my-trace-id-123"}) == "my-trace-id-123"
+    minted = [
+        request_id(),
+        request_id(**{REQUEST_ID_HEADER: "x" * 129}),
+        request_id(**{REQUEST_ID_HEADER: "\x01bad"}),
+    ]
+    assert len(set(minted)) == 3
+    for value in minted:
+        assert uuid.UUID(hex=value).hex == value
+    # `/health` is polled, so it leaves no access line.
+    assert _access_records(caplog) == []
 
 
 def test_bound_sets_run_id_and_clears_it_after() -> None:
@@ -91,13 +87,19 @@ def test_bound_sets_run_id_and_clears_it_after() -> None:
     assert "run_id" not in current_context()
 
 
-def test_the_catchall_500_body_includes_the_request_id() -> None:
+def test_the_catchall_500_body_includes_the_request_id(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The handler logs with the request id, so no access line follows."""
+    caplog.set_level(logging.INFO)
+
     response = _client_with_boom().get("/__boom")
 
     assert response.status_code == 500
     body = response.json()
     assert body["detail"] == "An internal server error occurred"
     assert body["request_id"] == response.headers[REQUEST_ID_HEADER]
+    assert _access_records(caplog) == []
 
 
 def test_a_request_emits_one_access_log_line_carrying_the_request_id(
@@ -118,24 +120,3 @@ def test_a_request_emits_one_access_log_line_carrying_the_request_id(
     assert record.path == VERSION_PATH
     assert record.status == 200
     assert record.request_id == "acceptance-1"
-
-
-def test_health_produces_no_access_record(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    caplog.set_level(logging.INFO)
-
-    TestClient(build()).get("/health")
-
-    assert _access_records(caplog) == []
-
-
-def test_the_500_path_emits_no_access_line(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """The catch-all handler already logs with the request id."""
-    caplog.set_level(logging.INFO)
-
-    _client_with_boom().get("/__boom")
-
-    assert _access_records(caplog) == []

@@ -24,6 +24,7 @@ describe("ThinkingLogo", () => {
     }))
     const { rerender } = render(<ThinkingLogo />)
     expect(screen.getByText("Thinking…")).toBeInTheDocument()
+    expect(pulse()).toBeNull()
 
     rerender(<ThinkingLogo captioned={false} />)
     expect(screen.queryByText("Thinking…")).toBeNull()

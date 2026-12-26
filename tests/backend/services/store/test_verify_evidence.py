@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import tracemalloc
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 
@@ -33,12 +33,11 @@ from tests.support.study import (
 from tests.support.users import add_user
 
 if TYPE_CHECKING:
-    import uuid
     from pathlib import Path
 
     from sqlalchemy.orm import Session
 
-    from pypsa_app.backend.models import Project, Run, Study
+    from pypsa_app.backend.models import Project, Study
 
 
 SOLVED = "results/networks/solved.nc"
@@ -85,6 +84,7 @@ def test_proposal_evidence_holds_only_the_proposals_own_files() -> None:
         ),
         ([SnapshotEntry(path="results", kind="link", target="out")], False),
         ([SnapshotEntry(path=SOLVED, kind="link", target="gone.nc")], False),
+        ([SnapshotEntry(path=SOLVED, kind="link", target="../../.out/s.nc")], False),
         (
             [
                 SnapshotEntry(path=SOLVED, kind="link", target="loop.nc"),
@@ -99,7 +99,10 @@ def test_proposal_evidence_holds_only_the_proposals_own_files() -> None:
 def test_proposal_evidence_follows_the_proposals_own_links(
     *, entries: list[SnapshotEntry], present: bool
 ) -> None:
-    files = [SnapshotFile(path="results/networks/actual.nc", hash="a" * 64, size=1)]
+    files = [
+        SnapshotFile(path="results/networks/actual.nc", hash="a" * 64, size=1),
+        SnapshotFile(path=".out/s.nc", hash="b" * 64, size=1),
+    ]
 
     [entry] = proposal_evidence([{"stage": "solved", "path": SOLVED}], files, entries)
 
@@ -125,12 +128,17 @@ def test_proposal_evidence_follows_a_link_above_the_path() -> None:
         (f"/{SOLVED}", False),
         (f"../{SOLVED}", False),
         ("", False),
+        (".out/networks/solved.nc", False),
+        ("results/.tmp/solved.nc", False),
     ],
 )
 def test_proposal_evidence_normalises_the_declared_path(
     *, declared: str, present: bool
 ) -> None:
-    files = [SnapshotFile(path=SOLVED, hash="a" * 64, size=1)]
+    files = [
+        SnapshotFile(path=path, hash="a" * 64, size=1)
+        for path in (SOLVED, ".out/networks/solved.nc", "results/.tmp/solved.nc")
+    ]
 
     [entry] = proposal_evidence([{"stage": "solved", "path": declared}], files)
 
@@ -145,23 +153,6 @@ def test_proposal_evidence_refuses_a_parent_segment_even_through_a_link() -> Non
     [entry] = proposal_evidence([{"stage": "solved", "path": declared}], files, entries)
 
     assert entry["present"] is False
-
-
-def test_store_and_workdir_evidence_agree_on_a_parent_segment(
-    db: Session, tmp_path: Path
-) -> None:
-    declared = [{"stage": "solved", "path": "results/x/../networks/solved.nc"}]
-    project, _study_row = _study(db, tmp_path)
-    network = project_dir(project) / SOLVED
-    network.parent.mkdir(parents=True)
-    network.write_bytes(b"n")
-    (project_dir(project) / "results" / "x").mkdir()
-    files = [SnapshotFile(path=SOLVED, hash="a" * 64, size=1)]
-
-    [store] = proposal_evidence(declared, files)
-    [workdir] = workdir_evidence(project, declared)
-
-    assert store["present"] == workdir["present"]
 
 
 @pytest.mark.parametrize(
@@ -217,16 +208,32 @@ def test_workdir_evidence_marks_a_file_present_without_reading_it(
     ]
 
 
-@pytest.mark.parametrize("path", ["results/networks", "../outside.nc", "/etc/passwd"])
-def test_workdir_evidence_counts_a_directory_or_refused_path_as_missing(
-    db: Session, tmp_path: Path, path: str
+def test_workdir_evidence_counts_only_plain_visible_files(
+    db: Session, tmp_path: Path
 ) -> None:
     project, _study_row = _study(db, tmp_path)
-    (project_dir(project) / "results" / "networks").mkdir(parents=True)
+    root = project_dir(project)
+    hidden = [".out/networks/solved.nc", "results/.tmp/solved.nc"]
+    for path in (SOLVED, *hidden):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_bytes(b"n")
+    (root / "results/x").mkdir()
+    (root / "results/hidden.nc").symlink_to("../.out/networks/solved.nc")
+    refused = [
+        "results/networks",
+        "../outside.nc",
+        "/etc/passwd",
+        "results/x/../networks/solved.nc",
+        "results/hidden.nc",
+        *hidden,
+    ]
 
-    [entry] = workdir_evidence(project, [{"stage": "solved", "path": path}])
+    entries = workdir_evidence(project, [{"path": p} for p in [SOLVED, *refused]])
 
-    assert (entry["present"], entry["hash"]) == (False, None)
+    assert {e["path"]: (e["present"], e["hash"]) for e in entries} == {
+        SOLVED: (True, None),
+        **dict.fromkeys(refused, (False, None)),
+    }
 
 
 def _put(store: DirectoryStore, data: bytes) -> str:
@@ -237,348 +244,151 @@ def _put(store: DirectoryStore, data: bytes) -> str:
     return digest
 
 
-def _propose(
-    db: Session,
-    tmp_path: Path,
-    run: Run,
-    files: dict[str, bytes],
-    *,
-    caller: bool = True,
-    cause: str = "run",
-) -> None:
-    store = DirectoryStore(tmp_path / "tier")
-    body = SnapshotPublish(
-        base_version=0,
-        refs_digest="a" * 64,
-        run_id=run.id,
-        cause=cause,
-        files=[
-            SnapshotFile(path=path, hash=_put(store, data), size=len(data))
-            for path, data in files.items()
-        ],
-    )
-    commit_proposal(
-        db,
-        DiskTier(store),
-        run.project_id,
-        body,
-        caller_run_id=run.id if caller else None,
-        acknowledge=caller,
-    )
-    db.commit()
+class Proposals:
+    """A running study run that declares `solved`, and proposals to its project."""
+
+    def __init__(self, db: Session, tmp_path: Path) -> None:
+        self.db, self.store = db, DirectoryStore(tmp_path / "tier")
+        self.project, study = _study(db, tmp_path)
+        self.run = study_run(
+            db,
+            study=study,
+            status=RunStatus.RUNNING,
+            verify=[("solved", SOLVED), ("linked", "l.nc"), ("collected", COLLECTED)],
+        )
+
+    def propose(
+        self,
+        files: dict[str, bytes],
+        *,
+        by: Literal["run", "hub", "session"] = "run",
+        cause: str = "run",
+        **body: Any,
+    ) -> SnapshotPublished:
+        """Commit a proposal by the run's token, by the hub for it, or by a session."""
+        published = commit_proposal(
+            self.db,
+            DiskTier(self.store),
+            self.run.project_id,
+            SnapshotPublish(
+                **{"base_version": 0, "refs_digest": "a" * 64, **body},
+                run_id=None if by == "session" else self.run.id,
+                cause=cause,
+                files=[
+                    SnapshotFile(path=path, hash=_put(self.store, data), size=len(data))
+                    for path, data in files.items()
+                ],
+            ),
+            caller_run_id=self.run.id if by == "run" else None,
+            acknowledge=by == "run",
+        )
+        self.db.commit()
+        return published
+
+    @property
+    def evidence(self) -> list[dict[str, object]] | None:
+        self.db.expire_all()
+        return self.db.get(StudyRun, self.run.id).verify_evidence
+
+    @property
+    def solved(self) -> bool:
+        """Whether the evidence counts the solved network as present."""
+        return self.evidence[0]["present"]
 
 
-def _evidence(db: Session, run: Run) -> list[dict[str, object]] | None:
-    db.expire_all()
-    return db.get(StudyRun, run.id).verify_evidence
+@pytest.fixture
+def world(db: Session, tmp_path: Path) -> Proposals:
+    return Proposals(db, tmp_path)
 
 
-def test_a_run_tokens_proposal_records_its_evidence(
-    db: Session, tmp_path: Path
-) -> None:
-    _project, study = _study(db, tmp_path)
-    run = study_run(
-        db,
-        study=study,
-        status=RunStatus.RUNNING,
-        verify=[("solved", SOLVED), ("collected", COLLECTED)],
-    )
+NETWORK = {SOLVED: b"network"}
+OTHER = {"other.nc": b"else"}
 
-    _propose(db, tmp_path, run, {SOLVED: b"network"})
 
-    assert _evidence(db, run) == [
-        {
-            "stage": "solved",
-            "path": SOLVED,
-            "present": True,
-            "hash": hashlib.sha256(b"network").hexdigest(),
-        },
+def test_a_run_tokens_proposal_records_its_evidence(world: Proposals) -> None:
+    link = SnapshotEntry(path="l.nc", kind="link", target=SOLVED)
+
+    world.propose(NETWORK, entries=[link])
+
+    found = {"present": True, "hash": hashlib.sha256(b"network").hexdigest()}
+    assert world.evidence == [
+        {"stage": "solved", "path": SOLVED, **found},
+        {"stage": "linked", "path": "l.nc", **found},
         {"stage": "collected", "path": COLLECTED, "present": False, "hash": None},
     ]
 
 
-@pytest.mark.parametrize("replayed", [{SOLVED: b"network"}, {SOLVED: b"other"}])
-def test_a_replay_leaves_missing_evidence_missing(
-    db: Session, tmp_path: Path, replayed: dict[str, bytes]
-) -> None:
-    _project, study = _study(db, tmp_path)
-    run = study_run(
-        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
-    )
-    _propose(db, tmp_path, run, {"other.nc": b"else"})
-    row = db.get(StudyRun, run.id)
-    row.verify_evidence = None
+def test_a_replay_records_no_evidence(db: Session, world: Proposals) -> None:
+    world.propose(NETWORK)
+
+    world.propose(OTHER)
+
+    assert world.solved is True
+    db.get(StudyRun, world.run.id).verify_evidence = None
     db.commit()
 
-    _propose(db, tmp_path, run, replayed)
+    world.propose(NETWORK)
 
-    assert _evidence(db, run) is None
-
-
-def test_a_replay_with_another_file_list_keeps_the_acknowledged_evidence(
-    db: Session, tmp_path: Path
-) -> None:
-    _project, study = _study(db, tmp_path)
-    run = study_run(
-        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
-    )
-    _propose(db, tmp_path, run, {SOLVED: b"network"})
-
-    _propose(db, tmp_path, run, {"other.nc": b"else"})
-
-    assert [e["present"] for e in _evidence(db, run)] == [True]
+    assert world.evidence is None
 
 
-def test_a_hub_publish_of_the_workdir_records_no_evidence(
-    db: Session, tmp_path: Path
-) -> None:
-    _project, study = _study(db, tmp_path)
-    run = study_run(db, study=study, verify=[("solved", SOLVED)])
+def test_a_hub_publish_of_the_workdir_records_no_evidence(world: Proposals) -> None:
+    world.propose({SOLVED: b"shared tree"}, by="hub")
 
-    _propose(db, tmp_path, run, {SOLVED: b"shared tree"}, caller=False)
-
-    assert _evidence(db, run) is None
+    assert world.evidence is None
 
 
-def test_a_refused_proposal_records_no_evidence(db: Session, tmp_path: Path) -> None:
-    _project, study = _study(db, tmp_path)
-    run = study_run(
-        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
-    )
-
+def test_a_refused_proposal_records_no_evidence(db: Session, world: Proposals) -> None:
     with pytest.raises(ForbiddenError):
-        _propose(db, tmp_path, run, {SOLVED: b"network"}, cause="upload")
+        world.propose(NETWORK, cause="upload")
     db.rollback()
 
-    assert _evidence(db, run) is None
+    assert world.evidence is None
 
 
 def test_a_row_under_a_held_path_does_not_count_as_present(
-    db: Session, tmp_path: Path
+    db: Session, world: Proposals
 ) -> None:
-    project, study = _study(db, tmp_path)
-    run = study_run(
-        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
-    )
-    store = DirectoryStore(tmp_path / "tier")
-    body = SnapshotPublish(
-        base_version=0,
-        refs_digest="a" * 64,
-        run_id=run.id,
-        cause="run",
-        held=["results/networks"],
-        files=[
-            SnapshotFile(path=SOLVED, hash=_put(store, b"network"), size=7),
-            SnapshotFile(path="keep.txt", hash=_put(store, b"k"), size=1),
-        ],
-    )
-    commit_proposal(
-        db,
-        DiskTier(store),
-        run.project_id,
-        body,
-        caller_run_id=run.id,
-        acknowledge=True,
-    )
-    db.commit()
+    world.propose({**NETWORK, "keep.txt": b"k"}, held=["results/networks"])
 
-    assert SOLVED not in current_files(db, project.id)
-    assert [e["present"] for e in _evidence(db, run)] == [False]
+    assert set(current_files(db, world.project.id)) == {"keep.txt"}
+    assert world.solved is False
 
 
-def test_a_declared_link_to_a_delivered_network_counts_as_present(
-    db: Session, tmp_path: Path
-) -> None:
-    _project, study = _study(db, tmp_path)
-    run = study_run(
-        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
-    )
-    store = DirectoryStore(tmp_path / "tier")
-    body = SnapshotPublish(
-        base_version=0,
-        refs_digest="a" * 64,
-        run_id=run.id,
-        cause="run",
-        files=[
-            SnapshotFile(
-                path="results/networks/actual.nc",
-                hash=_put(store, b"network"),
-                size=len(b"network"),
-            )
-        ],
-        entries=[SnapshotEntry(path=SOLVED, kind="link", target="actual.nc")],
-    )
-    commit_proposal(
-        db,
-        DiskTier(store),
-        run.project_id,
-        body,
-        caller_run_id=run.id,
-        acknowledge=True,
-    )
-    db.commit()
+def test_a_no_change_retry_keeps_the_first_evidence(world: Proposals) -> None:
+    world.propose(NETWORK, by="session", cause="write")
+    assert world.propose(NETWORK).written is False
+    assert world.solved is True
 
-    assert [e["present"] for e in _evidence(db, run)] == [True]
+    world.propose(NETWORK, held=[SOLVED])
 
-
-def test_a_no_change_retry_keeps_the_first_evidence(
-    db: Session, tmp_path: Path
-) -> None:
-    _project, study = _study(db, tmp_path)
-    run = study_run(
-        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
-    )
-    store = DirectoryStore(tmp_path / "tier")
-    files = [SnapshotFile(path=SOLVED, hash=_put(store, b"network"), size=7)]
-
-    def propose(run_id: uuid.UUID | None, cause: str, held: list[str]) -> bool:
-        body = SnapshotPublish(
-            base_version=0,
-            refs_digest="a" * 64,
-            run_id=run_id,
-            cause=cause,
-            files=files,
-            held=held,
-        )
-        published = commit_proposal(
-            db,
-            DiskTier(store),
-            run.project_id,
-            body,
-            caller_run_id=run_id,
-            acknowledge=run_id is not None,
-        )
-        db.commit()
-        return published.written
-
-    propose(None, "write", [])
-    assert propose(run.id, "run", []) is False
-    assert [e["present"] for e in _evidence(db, run)] == [True]
-
-    propose(run.id, "run", [SOLVED])
-
-    assert [e["present"] for e in _evidence(db, run)] == [True]
+    assert world.solved is True
 
 
 def test_a_live_run_snapshot_after_a_no_change_ack_replaces_the_evidence(
-    db: Session, tmp_path: Path
+    db: Session, world: Proposals
 ) -> None:
-    project, study = _study(db, tmp_path)
-    run = study_run(
-        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
-    )
-    store = DirectoryStore(tmp_path / "tier")
-    network = SnapshotFile(path=SOLVED, hash=_put(store, b"network"), size=7)
-    other = SnapshotFile(path="other.nc", hash=_put(store, b"else"), size=4)
+    assert world.propose(NETWORK, by="session", cause="write").written is True
+    assert world.propose(NETWORK, base_version=1).written is False
+    assert world.solved is True
 
-    def propose(run_id: uuid.UUID | None, cause: str, base: int, files: list) -> bool:
-        body = SnapshotPublish(
-            base_version=base,
-            refs_digest="a" * 64,
-            run_id=run_id,
-            cause=cause,
-            files=files,
-        )
-        published = commit_proposal(
-            db,
-            DiskTier(store),
-            run.project_id,
-            body,
-            caller_run_id=run_id,
-            acknowledge=run_id is not None,
-        )
-        db.commit()
-        return published.written
+    assert world.propose(OTHER, base_version=1).written is True
 
-    assert propose(None, "write", 0, [network]) is True
-    assert propose(run.id, "run", 1, [network]) is False
-    assert [e["present"] for e in _evidence(db, run)] == [True]
-
-    assert propose(run.id, "run", 1, [other]) is True
-
-    assert SOLVED not in current_files(db, project.id)
-    assert [e["present"] for e in _evidence(db, run)] == [False]
-
-
-@pytest.mark.parametrize(
-    "hidden", [".out/networks/solved.nc", "results/.tmp/solved.nc"]
-)
-def test_store_and_workdir_agree_on_a_hidden_declared_path(
-    db: Session, tmp_path: Path, hidden: str
-) -> None:
-    declared = [{"stage": "solved", "path": hidden}]
-    project, _study_row = _study(db, tmp_path)
-    network = project_dir(project) / hidden
-    network.parent.mkdir(parents=True)
-    network.write_bytes(b"n")
-    files = [SnapshotFile(path=hidden, hash="a" * 64, size=1)]
-
-    [store] = proposal_evidence(declared, files)
-    [workdir] = workdir_evidence(project, declared)
-
-    assert store["present"] is workdir["present"] is False
-
-
-def test_store_and_workdir_agree_on_a_link_into_a_hidden_directory(
-    db: Session, tmp_path: Path
-) -> None:
-    target = ".out/solved.nc"
-    declared = [{"stage": "solved", "path": SOLVED}]
-    project, _study_row = _study(db, tmp_path)
-    root = project_dir(project)
-    (root / target).parent.mkdir(parents=True)
-    (root / target).write_bytes(b"n")
-    (root / SOLVED).parent.mkdir(parents=True)
-    (root / SOLVED).symlink_to("../../.out/solved.nc")
-    files = [SnapshotFile(path=target, hash="a" * 64, size=1)]
-    entries = [SnapshotEntry(path=SOLVED, kind="link", target="../../.out/solved.nc")]
-
-    [store] = proposal_evidence(declared, files, entries)
-    [workdir] = workdir_evidence(project, declared)
-
-    assert store["present"] is workdir["present"] is False
+    assert SOLVED not in current_files(db, world.project.id)
+    assert world.solved is False
 
 
 def test_a_new_no_change_ack_against_a_newer_version_rebinds_the_evidence(
-    db: Session, tmp_path: Path
+    db: Session, world: Proposals
 ) -> None:
-    project, study = _study(db, tmp_path)
-    run = study_run(
-        db, study=study, status=RunStatus.RUNNING, verify=[("solved", SOLVED)]
-    )
-    store = DirectoryStore(tmp_path / "tier")
-    network = SnapshotFile(path=SOLVED, hash=_put(store, b"network"), size=7)
-    other = SnapshotFile(path="other.nc", hash=_put(store, b"else"), size=4)
+    assert world.propose(NETWORK, by="session", cause="write").written is True
+    assert world.propose(NETWORK, base_version=1).written is False
+    assert world.solved is True
 
-    def propose(
-        run_id: uuid.UUID | None, cause: str, base: int, files: list[SnapshotFile]
-    ) -> SnapshotPublished:
-        body = SnapshotPublish(
-            base_version=base,
-            refs_digest="a" * 64,
-            run_id=run_id,
-            cause=cause,
-            files=files,
-        )
-        published = commit_proposal(
-            db,
-            DiskTier(store),
-            run.project_id,
-            body,
-            caller_run_id=run_id,
-            acknowledge=run_id is not None,
-        )
-        db.commit()
-        return published
+    write = world.propose(OTHER, by="session", cause="write", base_version=1)
+    assert write.written is True
+    ack = world.propose(OTHER, base_version=2)
+    assert (ack.written, ack.version) == (False, 2)
 
-    assert propose(None, "write", 0, [network]).written is True
-    assert propose(run.id, "run", 1, [network]).written is False
-    assert [e["present"] for e in _evidence(db, run)] == [True]
-
-    assert propose(None, "write", 1, [other]).written is True
-    ack = propose(run.id, "run", 2, [other])
-    assert ack.written is False
-    assert ack.version == 2
-
-    assert SOLVED not in current_files(db, project.id)
-    assert [e["present"] for e in _evidence(db, run)] == [False]
+    assert SOLVED not in current_files(db, world.project.id)
+    assert world.solved is False

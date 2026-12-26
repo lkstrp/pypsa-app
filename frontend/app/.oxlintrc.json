@@ -293,6 +293,7 @@
         "src/workspace/kinds.ts",
         "src/features/networks/sections.tsx",
         "src/features/networks/kind.ts",
+        "src/features/files/kind.ts",
         "src/features/inputs/kind.ts",
         "src/features/runs/kind.ts"
       ],

@@ -86,11 +86,16 @@ export function jobDepths(jobs: RunJob[]): Map<number, number> {
   return depths
 }
 
-/** Outputs no job of the run takes as input, grouped by depth, deepest stage first. */
+/**
+ * Outputs no job of the run turns into another file, grouped by depth, deepest stage first.
+ * A job without outputs, such as `rule all`, only collects its inputs.
+ */
 export function producedFiles(
   jobs: RunJob[],
 ): { depth: number; paths: { path: string; producer: number }[] }[] {
-  const consumed = new Set(jobs.flatMap((job) => job.inputs ?? []))
+  const consumed = new Set(
+    jobs.filter((job) => job.outputs?.length).flatMap((job) => job.inputs ?? []),
+  )
   const depths = jobDepths(jobs)
   const byDepth = new Map<number, { path: string; producer: number }[]>()
   for (const job of jobs) {

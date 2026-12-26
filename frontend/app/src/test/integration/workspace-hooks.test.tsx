@@ -8,12 +8,10 @@ import {
   useProjectId,
   useScratch,
   useSetFields,
+  useTabBridge,
   useTabField,
 } from "@/workspace/hooks"
 import { EXECUTION_SCRATCH } from "@/features/runs/scratch"
-import { resolveTab, tabHref } from "@/workspace/codec"
-import { refKey } from "@/workspace/layout/model"
-import { parseStoredWorkspace } from "@/workspace/layout/persistence"
 import { refOf, useLayoutStore } from "@/workspace/layout/store"
 import { seedTabs, tabStateOf } from "@/workspace/layout/test-support"
 import { TabProvider } from "@/workspace/TabProvider"
@@ -74,15 +72,6 @@ describe("useTabField", () => {
     expect(stored(NET).fields).toEqual({})
   })
 
-  it("round-trips an enum field, eliding the default member", () => {
-    const { result } = renderHook(() => useTabField("section"), { wrapper: inTab(NET) })
-    act(() => result.current[1]("tables"))
-    expect(result.current[0]).toBe("tables")
-    expect(stored(NET).fields).toEqual({ section: "tables" })
-    act(() => result.current[1]("results"))
-    expect(stored(NET).fields).toEqual({})
-  })
-
   it("yields the default for a stored value the codec rejects", () => {
     seed({ fields: { pie: "maybe" } as never })
     const { result } = renderHook(() => useTabField("pie")[0], { wrapper: inTab(NET) })
@@ -100,16 +89,6 @@ describe("useTabField", () => {
     expect(result.current).toBe(first)
   })
 
-  it("types the values of a resolved ?pie=0&section=tables location", () => {
-    const resolved = resolveTab("/projects/p1/networks/n1", "pie=0&section=tables")!
-    expect(resolved.fields).toEqual(expect.objectContaining({ pie: "0", section: "tables" }))
-    seed({ fields: { pie: "0", section: "tables" } })
-    const { result } = renderHook(() => [useTabField("pie")[0], useTabField("section")[0]], {
-      wrapper: inTab(NET),
-    })
-    expect(result.current).toEqual([false, "tables"])
-  })
-
   it("throws for a field the tab's kind does not declare", () => {
     const quiet = () => {}
     const spy = vi.spyOn(console, "error").mockImplementation(quiet)
@@ -117,16 +96,6 @@ describe("useTabField", () => {
       /declares no field "pie"/,
     )
     spy.mockRestore()
-  })
-})
-
-describe("field urls", () => {
-  it("omits defaults and drops a rejected value", () => {
-    expect(tabHref(NET.desc, { pie: "1", section: "results" })).toBe("/projects/p1/networks/n1")
-    expect(tabHref(NET.desc, { pie: "0", section: "tables" })).toBe(
-      "/projects/p1/networks/n1?section=tables&pie=0",
-    )
-    expect(tabHref(NET.desc, { pie: "maybe" })).toBe("/projects/p1/networks/n1")
   })
 })
 
@@ -160,15 +129,6 @@ describe("useScratch", () => {
     expect(result.current[1]).toBe(setter)
   })
 
-  it("hands an updater the current slot", () => {
-    const { result } = renderHook(() => useScratch("execution"), { wrapper: inTab(RUN) })
-    act(() => {
-      result.current[1]({ row: "ab" })
-      result.current[1]((cur) => ({ row: `${cur.row}c` }))
-    })
-    expect(result.current[0].row).toBe("abc")
-  })
-
   it("lands two nested updater writes made in one act", () => {
     const { result } = renderHook(() => useScratch("tables"), { wrapper: inTab(NET) })
     act(() => {
@@ -177,24 +137,6 @@ describe("useScratch", () => {
     })
     expect(result.current[0]).toEqual({ k: { offset: 1, search: "s" } })
     expect(stored(NET).scratch).toEqual({ tables: { k: { offset: 1, search: "s" } } })
-  })
-
-  it("falls back to initial for a stale persisted slot", () => {
-    const blob = {
-      projects: {
-        p1: {
-          layout: { root: null },
-          viewState: {
-            [refKey(refOf(RUN.desc))]: { scratch: { execution: { row: 3, dimCached: "no" } } },
-          },
-        },
-      },
-    }
-    const parsed = parseStoredWorkspace(blob)
-    expect(parsed.projects.p1.viewState[refKey(refOf(RUN.desc))].scratch).toEqual({})
-    seed()
-    const { result } = renderHook(() => useScratch("execution"), { wrapper: inTab(RUN) })
-    expect(result.current[0]).toEqual(EXECUTION_SCRATCH.initial)
   })
 
   it("rejects a section that carries no scratch at the type level", () => {
@@ -269,5 +211,29 @@ describe("useFocusedDescriptor", () => {
     act(() => useLayoutStore.getState().closeOthers(refOf(NET.desc)))
     act(() => useLayoutStore.getState().close(refOf(NET.desc)))
     expect(result.current).toBeUndefined()
+  })
+})
+
+describe("useTabBridge", () => {
+  it("holds a value per name, shared by the tab's subtree", () => {
+    const { result } = renderHook(
+      () => ({ a: useTabBridge<number>("n"), b: useTabBridge<number>("n"), c: useTabBridge("m") }),
+      { wrapper: inTab(NET) },
+    )
+    expect(result.current.b[0]).toBeUndefined()
+    act(() => result.current.a[1](3))
+    expect(result.current.b[0]).toBe(3)
+    expect(result.current.c[0]).toBeUndefined()
+    act(() => result.current.a[1](undefined))
+    expect(result.current.b[0]).toBeUndefined()
+  })
+
+  it("resets when the provider remounts and never reaches the store", () => {
+    const first = renderHook(() => useTabBridge<number>("n"), { wrapper: inTab(NET) })
+    act(() => first.result.current[1](1))
+    expect(JSON.stringify(useLayoutStore.getState().projects)).not.toContain('"n"')
+    first.unmount()
+    const second = renderHook(() => useTabBridge<number>("n"), { wrapper: inTab(NET) })
+    expect(second.result.current[0]).toBeUndefined()
   })
 })

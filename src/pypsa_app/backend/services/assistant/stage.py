@@ -11,7 +11,11 @@ from urllib.parse import quote, unquote
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from pypsa_app.backend.errors import NotFoundError, UnprocessableError
+from pypsa_app.backend.errors import (
+    ForbiddenError,
+    NotFoundError,
+    UnprocessableError,
+)
 from pypsa_app.backend.models import Document, Run
 from pypsa_app.backend.schemas.address import DOCUMENT_KINDS, Address
 from pypsa_app.backend.schemas.agent import (
@@ -31,10 +35,13 @@ from pypsa_app.backend.schemas.agent import (
 from pypsa_app.backend.services.boards.address import resolve_address
 from pypsa_app.backend.services.documents import reports as report_documents
 from pypsa_app.backend.services.documents import store
+from pypsa_app.backend.services.projects import files
+from pypsa_app.backend.workdir.tree import resolve_visible
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+    from pypsa_app.backend.models import Project
     from pypsa_app.backend.services.access.policy import Access
 
 
@@ -250,6 +257,7 @@ STAGE_SURFACE_KINDS = frozenset(
         "run",
         "network",
         "inputs",
+        "file",
         "map",
         "home",
         "compare",
@@ -278,11 +286,34 @@ def _resolve_compare(
     return compare_of(a, b), f"compare {a_name} and {b_name}"
 
 
+def _file_path(db: Session, project: Project, ident: str) -> str:
+    """Return the normalized path of a current file of the project.
+
+    A path a live run holds back passes, since nothing tells whether it exists.
+    """
+    path = files.normalize(ident)
+    try:
+        # Refused first, since under a live run `peek` calls any path it lacks `live`.
+        target = resolve_visible(project, path, must_exist=False, fetch=False)
+        found = (
+            path != ""
+            and not target.is_dir()
+            and files.peek(db, project, [path])[0].state != "missing"
+        )
+    except (ForbiddenError, NotFoundError):
+        found = False
+    if not found:
+        msg = f"No file {ident!r} in this project."
+        raise UnprocessableError(msg)
+    return path
+
+
 def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurface, str]:
     """Parse a ``kind:id`` string as a surface with the id the browser uses, and a name.
 
     A report may be named by slug or UUID, comes back as its UUID, and must be the
-    project's; a run must exist in the project. Any other kind in
+    project's; a run must exist in the project, and a file comes back with its
+    normalized path. Any other kind in
     ``STAGE_SURFACE_KINDS`` passes through, one without an id such as ``home:``
     too; unknown kinds are refused.
     """
@@ -319,6 +350,8 @@ def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurfac
             msg = f"No run {ident!r} in this project."
             raise UnprocessableError(msg)
         ident = str(run.id)
+    elif kind == "file":
+        ident = _file_path(db, access.project, ident)
     try:
         surface = StageSurface(kind=kind, id=ident)
     except ValidationError as e:
@@ -331,6 +364,7 @@ def resolve_surface(db: Session, access: Access, text: str) -> tuple[StageSurfac
 SURFACE_SECTIONS: dict[str, tuple[str, ...]] = {
     "network": ("results", "map", "tables"),
     "inputs": ("inputs",),
+    "file": ("figure",),
     "run": ("overview", "inputs", "compare", "execution", "outputs", "config"),
 }
 

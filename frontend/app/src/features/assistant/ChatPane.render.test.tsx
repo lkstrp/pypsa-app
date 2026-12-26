@@ -195,12 +195,4 @@ describe("ChatPane render cost", () => {
     expect(lastProps.get("a1")?.onRegenerate).toBe(onRegenerate)
     expect(lastProps.get("a1")?.onSetVersion).toBe(onSetVersion)
   })
-
-  it("keeps the real ChatMessage export memoized", async () => {
-    // The suite above mocks ChatMessage away entirely, mirroring its memo()
-    // wrapping only in the mock - which would keep passing if the real
-    // export ever lost that wrapping. Check the actual module instead.
-    const actual = await vi.importActual<typeof import("./ChatMessage")>("./ChatMessage")
-    expect(actual.ChatMessage.$$typeof).toBe(Symbol.for("react.memo"))
-  })
 })

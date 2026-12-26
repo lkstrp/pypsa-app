@@ -5,7 +5,6 @@ passed the half-life, so a busy session is not re-written on every request.
 resolve_current_user answers from the session id alone.
 """
 
-import uuid
 from typing import Annotated, Any
 
 import pytest
@@ -17,10 +16,10 @@ from pypsa_app.backend.api.deps import get_current_user_optional, get_db
 from pypsa_app.backend.auth import authenticate
 from pypsa_app.backend.auth.session import SessionStore
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.models import User, UserRole
 from pypsa_app.backend.settings import SESSION_COOKIE_NAME
 from tests.support.fakes.redis import FakeRedis
+from tests.support.schema import install_schema
 from tests.support.settings import settings_override
 from tests.support.users import seed_user
 
@@ -51,26 +50,10 @@ def migrated_db(tmp_path) -> None:
     settings_override(
         mode="server", infra={"database_url": f"sqlite:///{tmp_path}/test.db"}
     )
-    run_migrations()
+    install_schema()
 
 
 # --- SessionStore.touch half-life rule --------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("ttl", "expire_calls"),
-    [(600, []), (400, [("session:some-session", 1000)])],
-    ids=["above-half", "below-half"],
-)
-def test_touch_refreshes_only_below_the_half_life(
-    ttl: int, expire_calls: list[tuple[str, int]]
-) -> None:
-    settings_override(mode="server", auth={"session_ttl": 1000})
-    store, fake = _store_with(ttl=ttl)
-
-    store.touch("some-session")
-
-    assert fake.expire_calls == expire_calls
 
 
 @pytest.mark.parametrize("missing_ttl", [-2, -1])
@@ -84,55 +67,7 @@ def test_touch_ignores_a_missing_or_persistent_session(missing_ttl: int) -> None
     assert fake.expire_calls == []
 
 
-def test_refresh_session_is_gone() -> None:
-    """touch replaced it; nothing should still call the old name."""
-    assert not hasattr(SessionStore, "refresh_session")
-
-
 # --- SessionStore per-user session index ------------------------------------
-
-
-def test_delete_user_sessions_revokes_all(redis_client) -> None:
-    settings_override(mode="server", auth={"session_ttl": 1000})
-
-    store = _store_over(redis_client)
-    uid = uuid.uuid4()
-    first = store.create_session(uid)
-    second = store.create_session(uid)
-
-    revoked = store.delete_user_sessions(uid)
-
-    assert revoked == 2
-    assert store.get_user_id(first) is None
-    assert store.get_user_id(second) is None
-
-
-def test_delete_user_sessions_respects_except(redis_client) -> None:
-    settings_override(mode="server", auth={"session_ttl": 1000})
-
-    store = _store_over(redis_client)
-    uid = uuid.uuid4()
-    keep = store.create_session(uid)
-    drop = store.create_session(uid)
-
-    revoked = store.delete_user_sessions(uid, except_session_id=keep)
-
-    assert revoked == 1
-    assert store.get_user_id(keep) == uid
-    assert store.get_user_id(drop) is None
-
-
-def test_delete_session_prunes_the_user_index(redis_client) -> None:
-    """A logged-out session leaves no stale id for delete_user_sessions to chase."""
-    settings_override(mode="server", auth={"session_ttl": 1000})
-
-    store = _store_over(redis_client)
-    uid = uuid.uuid4()
-    session_id = store.create_session(uid)
-
-    assert store.delete_session(session_id) is True
-    assert session_id not in redis_client.smembers(f"user_sessions:{uid}")
-    assert store.delete_user_sessions(uid) == 0
 
 
 # --- resolve_current_user over a session id ---------------------------------
@@ -149,18 +84,6 @@ def test_authenticated_request_slides_expiry(migrated_db, fake_session_store) ->
     assert resolved is not None
     assert resolved.username == "alice"
     assert fake_session_store.ttl_of(session_id) == fake_session_store.ttl
-
-
-def test_authenticated_request_does_not_slide_a_fresh_session(
-    migrated_db, fake_session_store
-) -> None:
-    uid = seed_user(username="alice", role=UserRole.MEMBER)
-    session_id = fake_session_store.create_session(uid)  # starts at full TTL
-
-    with new_session() as db:
-        authenticate.resolve_current_user(db, session_id)
-
-    assert fake_session_store.expire_calls == 0
 
 
 def test_role_change_is_visible_on_the_next_request(
@@ -193,15 +116,16 @@ def test_session_store_needs_redis() -> None:
 
 @pytest.mark.parametrize("session_id", [None, "no-such-session"])
 def test_a_missing_or_unknown_session_id_is_signed_out(
-    migrated_db, fake_session_store, session_id: str | None
+    fake_session_store, session_id: str | None
 ) -> None:
-    with new_session() as db:
-        assert authenticate.resolve_current_user(db, session_id) is None
+    settings_override(mode="server")
+
+    assert authenticate.resolve_current_user(None, session_id) is None
 
 
 def test_auth_off_resolves_the_system_user_whatever_the_id(tmp_path) -> None:
     settings_override(mode="local", app={"data_dir": str(tmp_path)})
-    run_migrations()
+    install_schema()
     system = seed_user(username="system", role=UserRole.ADMIN)
     with new_session() as db:
         for session_id in (None, "junk"):

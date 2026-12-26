@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from pypsa_app.backend.schemas.boards import BoardFigure, HiddenFigure
 from pypsa_app.backend.services.charts import render
+from pypsa_app.backend.services.charts.recipes import file_title
 from pypsa_app.backend.services.charts.registry import title_of
 
 if TYPE_CHECKING:
@@ -87,7 +88,7 @@ def merge(
                     entry_id=entry.slug,
                     slug=entry.slug,
                     definition=row.definition,
-                    title=entry.title,
+                    title=file_title(entry.slug, row.definition, entry.title),
                     gist=row.caption or entry.role,
                     origin="adjusted",
                     document=None,

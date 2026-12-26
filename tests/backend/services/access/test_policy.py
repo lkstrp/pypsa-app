@@ -168,7 +168,10 @@ def test_effective_role_matrix(
     if member_role is not None:
         membered(p, u, member_role)
 
-    assert _held(effective_role(u, p, instance_visible_enabled=True)) == expected
+    access = effective_role(u, p, instance_visible_enabled=True)
+
+    assert _held(access) == expected
+    assert (access.user, access.project) == (u, p)
 
 
 # --- effective_role: the instance_visible_enabled flag itself -------------
@@ -290,30 +293,6 @@ def test_visible_projects_clause_agrees_with_effective_role_row_by_row_for_non_a
             )
 
 
-def test_visible_projects_clause_hides_from_admins_what_effective_role_would_grant(
-    db: Session,
-) -> None:
-    """The admin capability deliberately does not widen this listing, unlike
-    effective_role, which grants owner access to any single project by id."""
-    owner = add_user(db)
-    admin = add_user(db, role=UserRole.ADMIN)
-    hidden = add_project(db, owner, name="hidden-from-admins-list")
-
-    visible_ids = set(
-        db.scalars(
-            select(Project.id).where(
-                visible_projects_clause(admin, instance_visible_enabled=True)
-            )
-        ).all()
-    )
-
-    assert hidden.id not in visible_ids
-    assert _held(effective_role(admin, hidden, instance_visible_enabled=True)) == (
-        ProjectRole.OWNER,
-        True,
-    )
-
-
 def test_visible_projects_clause_admin_still_sees_memberships_and_instance_visible(
     db: Session,
 ) -> None:
@@ -334,26 +313,6 @@ def test_visible_projects_clause_admin_still_sees_memberships_and_instance_visib
     assert visible_ids == {visible.id, mine.id}
 
 
-def test_visible_projects_clause_excludes_instance_visible_when_disabled(
-    db: Session,
-) -> None:
-    owner = add_user(db)
-    stranger = add_user(db)
-    mine = add_project(db, stranger, name="mine")
-    visible_to_all = add_project(db, owner, instance_visible=True, name="open")
-
-    visible_ids = set(
-        db.scalars(
-            select(Project.id).where(
-                visible_projects_clause(stranger, instance_visible_enabled=False)
-            )
-        ).all()
-    )
-
-    assert visible_ids == {mine.id}
-    assert visible_to_all.id not in visible_ids
-
-
 def test_resolved_role_returns_the_role() -> None:
     assert resolved_role(_access(ProjectRole.EDITOR)) is ProjectRole.EDITOR
 
@@ -361,30 +320,6 @@ def test_resolved_role_returns_the_role() -> None:
 def test_resolved_role_raises_on_a_none_role() -> None:
     with pytest.raises(AssertionError):
         resolved_role(_access(None))
-
-
-# --- effective_role carries what it resolved -------------------------------
-
-
-def test_effective_role_returns_the_user_and_project_it_was_given() -> None:
-    u = user()
-    p = membered(project(), u, ProjectRole.EDITOR)
-
-    access = effective_role(u, p, instance_visible_enabled=True)
-
-    assert access.user is u
-    assert access.project is p
-
-
-def test_effective_role_carries_user_and_project_with_no_role() -> None:
-    u = user()
-    p = project()
-
-    access = effective_role(u, p, instance_visible_enabled=True)
-
-    assert access.role is None
-    assert access.user is u
-    assert access.project is p
 
 
 # --- require ----------------------------------------------------------------

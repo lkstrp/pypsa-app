@@ -21,11 +21,11 @@ from pypsa_app.backend.services.runs.live import require_workdir_writable
 from pypsa_app.backend.utils.uploads import max_upload_bytes
 from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.tree import (
-    FileChangedError,
     open_workdir_file,
     resolve_visible,
     resolve_workdir_file,
 )
+from pypsa_app.backend.workdir.verified import FileChangedError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

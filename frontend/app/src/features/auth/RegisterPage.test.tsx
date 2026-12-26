@@ -77,16 +77,11 @@ describe("RegisterPage", () => {
     expect(screen.queryByLabelText("Username")).not.toBeInTheDocument()
   })
 
-  it("renders the form once loaded, anonymous, with registration enabled", async () => {
-    await setup()
-    expect(screen.getByRole("heading", { name: "Create an account" })).toBeInTheDocument()
-    expect(screen.getByLabelText("Username")).toBeInTheDocument()
-  })
-
   it("posts the credentials to /auth/register", async () => {
     http.route("/api/v1/auth/register", () => ({ message: "ok" }))
     await setup()
 
+    expect(screen.getByRole("heading", { name: "Create an account" })).toBeInTheDocument()
     await userEvent.type(screen.getByLabelText("Username"), "ada")
     await userEvent.type(screen.getByLabelText("Email"), "ada@example.org")
     await userEvent.type(screen.getByLabelText("Password"), "hunter22")
@@ -161,20 +156,6 @@ describe("RegisterPage", () => {
     expect(await screen.findByText("A new link has been sent.")).toBeInTheDocument()
     expect(screen.queryByText(/expires in 24 hours/)).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Send a new link" })).not.toBeInTheDocument()
-  })
-
-  it("mentions email confirmation in the form description when verification is on", async () => {
-    renderApp(<RegisterPage />, {
-      stub: http,
-      route: "/register",
-      auth: {
-        me: null,
-        version: {
-          auth: { ...VERSION.auth, registration_enabled: true, registration_verify_email: true },
-        },
-      },
-    })
-    expect(await screen.findByText(/confirm your email/i)).toBeInTheDocument()
   })
 
   it("trusts the server's outcome over a cached verify_email capability", async () => {

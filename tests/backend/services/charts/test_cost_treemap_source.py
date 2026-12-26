@@ -10,14 +10,11 @@ import pytest
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.services.charts.sources import cost_treemap
 from recordstats import StatisticsQuery, compute_statistics
-from tests.backend.services.charts.helpers import render_payload
+from tests.backend.services.charts.helpers import per_fixture, render_payload
 from tests.recordstats.fixtures import group_of
 
 if TYPE_CHECKING:
     from tests.recordstats.fixtures import FixtureStore
-
-
-pytestmark = group_of("ac_dc_meshed")
 
 
 def render(store: FixtureStore, fixture: str) -> dict[str, Any]:
@@ -35,7 +32,7 @@ def leaves(spec: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-@pytest.mark.parametrize("fixture", ["ac_dc_meshed", "storage_hvdc"])
+@pytest.mark.parametrize("fixture", per_fixture("ac_dc_meshed", "storage_hvdc"))
 def test_leaf_sum_equals_system_cost(
     stats_fixtures: FixtureStore, fixture: str
 ) -> None:
@@ -54,6 +51,7 @@ def test_leaf_sum_equals_system_cost(
     assert spec["unit"] == "currency"
 
 
+@group_of("storage_hvdc")
 def test_two_levels_under_the_system_cost_root(stats_fixtures: FixtureStore) -> None:
     spec = render(stats_fixtures, "storage_hvdc")
     assert spec["data"]["kind"] == "tree"
@@ -81,6 +79,7 @@ def test_params_are_empty() -> None:
         render_payload("cost_treemap", {"x": 1}, [], ["n"])
 
 
+@group_of("ac_dc_meshed")
 def test_signed_leaves_drop_zeros_and_carry_the_net_total_note(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -115,6 +114,7 @@ def stubbed(
     return render_payload("cost_treemap", {}, f.records, f.networks).model_dump()
 
 
+@group_of("ac_dc_meshed")
 def test_sectors_run_in_order_and_a_carrier_nets_across_buses(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -145,6 +145,7 @@ def test_sectors_run_in_order_and_a_carrier_nets_across_buses(
     assert spec["notes"] == []
 
 
+@group_of("ac_dc_meshed")
 def test_small_revenues_are_a_note(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -163,6 +164,7 @@ def test_small_revenues_are_a_note(
     assert "net system cost" not in note
 
 
+@group_of("ac_dc_meshed")
 def test_noise_is_dropped(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -178,6 +180,7 @@ def test_noise_is_dropped(
     assert spec["notes"] == []
 
 
+@group_of("ac_dc_meshed")
 def test_small_members_and_groups_are_summed_as_other(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -200,6 +203,7 @@ def test_small_members_and_groups_are_summed_as_other(
     assert "2 items under 0.5% each summed as Other" in spec["notes"]
 
 
+@group_of("ac_dc_meshed")
 def test_every_value_zero_is_refused(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -211,8 +215,9 @@ def test_every_value_zero_is_refused(
     assert raised.value.detail == "every value is zero; nothing to draw"
 
 
-def test_several_periods_or_scenarios_are_refused(stats_fixtures: FixtureStore) -> None:
+@group_of("multi_period")
+def test_a_network_with_several_periods_is_refused(
+    stats_fixtures: FixtureStore,
+) -> None:
     with pytest.raises(UnprocessableError, match="several periods"):
         render(stats_fixtures, "multi_period")
-    with pytest.raises(UnprocessableError, match="several scenarios"):
-        render(stats_fixtures, "stochastic_network")

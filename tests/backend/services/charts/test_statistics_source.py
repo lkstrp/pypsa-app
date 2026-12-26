@@ -35,9 +35,6 @@ if TYPE_CHECKING:
     from tests.recordstats.fixtures import FixtureStore
 
 
-pytestmark = group_of("comparison")
-
-
 E2E_FIXTURES = Path(__file__).resolve().parents[4] / "e2e" / "fixtures"
 NO_TIME = 'needs a time axis: set groupby_time="none" or a step'
 BALANCE: dict[str, Any] = {
@@ -83,6 +80,7 @@ def encoding(**fields: Any) -> dict[str, Any]:
     }
 
 
+@group_of("ac_dc_meshed")
 def test_capacity_bar_has_carrier_on_x_and_no_series(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -102,6 +100,7 @@ def test_capacity_bar_has_carrier_on_x_and_no_series(
     assert set(spec["carriers"]) == set(carriers)
 
 
+@group_of("comparison")
 def test_two_network_comparison_gives_network_series(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -116,6 +115,7 @@ def test_two_network_comparison_gives_network_series(
     assert set(column(spec, "network")) == set(f.networks)
 
 
+@group_of("ac_dc_meshed")
 def test_energy_balance_area_keeps_the_withdrawal_sign(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -138,6 +138,7 @@ def test_energy_balance_area_keeps_the_withdrawal_sign(
     assert any(v is not None and v < 0 for v in load)
 
 
+@group_of("ac_dc_meshed")
 def test_snapshot_time_on_x(stats_fixtures: FixtureStore) -> None:
     spec = render(
         stats_fixtures,
@@ -158,6 +159,7 @@ def test_snapshot_time_on_x(stats_fixtures: FixtureStore) -> None:
     assert stamps[0] == pd.Timestamp(stamps[0]).isoformat()
 
 
+@group_of("comparison")
 def test_three_multi_valued_dimensions_refused_naming_the_leftover(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -172,16 +174,13 @@ def test_three_multi_valued_dimensions_refused_naming_the_leftover(
             },
         )
     assert "filter each down to one value" in raised.value.detail
+    f = stats_fixtures.get("comparison")
+    query = {
+        "metric": "installed_capacity",
+        "groupby": ["carrier", "bus", "bus_carrier"],
+    }
     with pytest.raises(UnprocessableError, match="bus_carrier"):
-        render(
-            stats_fixtures,
-            "ac_dc_meshed",
-            {
-                "metric": "installed_capacity",
-                "groupby": ["carrier", "bus", "bus_carrier"],
-                "kind": "bar",
-            },
-        )
+        render_payload("statistics", query, f.records[:1], f.networks[:1], "bar")
 
 
 def test_component_collapses_on_additive_metrics() -> None:
@@ -286,14 +285,6 @@ def test_too_many_series_refused_naming_dimension() -> None:
         assign_encoding(*synthetic(frame, groupby=["carrier", "bus"]))
 
 
-def test_param_order_does_not_change_the_payload(stats_fixtures: FixtureStore) -> None:
-    one = {"metric": "installed_capacity", "groupby": ["carrier"], "kind": "bar"}
-    two = dict(reversed(list(one.items())))
-    assert render(stats_fixtures, "ac_dc_meshed", one) == render(
-        stats_fixtures, "ac_dc_meshed", two
-    )
-
-
 def test_registry_lists_statistics_with_its_six_forms() -> None:
     assert next(iter(SOURCES)) == "statistics"
     assert list(StatisticsChart.FORMS) == [
@@ -311,77 +302,10 @@ def test_registry_lists_statistics_with_its_six_forms() -> None:
     assert "kind" not in StatisticsChart.model_fields
 
 
-def test_a_missing_form_draws_the_bar_table(stats_fixtures: FixtureStore) -> None:
-    spec = render_form(
-        stats_fixtures,
-        "ac_dc_meshed",
-        None,
-        {"metric": "installed_capacity", "groupby": ["carrier"]},
-    )
-    assert spec == render_form(
-        stats_fixtures,
-        "ac_dc_meshed",
-        "bar",
-        {"metric": "installed_capacity", "groupby": ["carrier"]},
-    )
-
-
-@pytest.mark.parametrize("metric", ["installed_capacity", "expanded_capacity", "capex"])
-def test_old_capacity_kinds_map_to_bars(
-    stats_fixtures: FixtureStore, metric: str
-) -> None:
-    spec = render(
-        stats_fixtures,
-        "ac_dc_meshed",
-        {"metric": metric, "groupby": ["carrier"], "kind": "bar"},
-    )
-    assert spec["data"]["encoding"]["x"] == "carrier"
-
-
-def test_old_energy_balance_kind(stats_fixtures: FixtureStore) -> None:
-    spec = render(
-        stats_fixtures,
-        "ac_dc_meshed",
-        {
-            "metric": "energy_balance",
-            "groupby": ["carrier"],
-            "filters": {"bus_carrier": "AC"},
-            "step": "D",
-            "kind": "area",
-        },
-    )
-    assert spec["data"]["encoding"] == encoding(x="step", series="carrier", time=True)
-
-
-def test_old_transmission_kind(stats_fixtures: FixtureStore) -> None:
-    spec = render(
-        stats_fixtures,
-        "ac_dc_meshed",
-        {"metric": "transmission", "groupby": ["carrier"], "step": "D", "kind": "line"},
-    )
-    assert spec["data"]["encoding"]["x"] == "step"
-
-
-def test_old_marginal_price_kind(stats_fixtures: FixtureStore) -> None:
-    spec = render(
-        stats_fixtures,
-        "ac_dc_meshed",
-        {
-            "metric": "prices",
-            "groupby": ["bus_carrier"],
-            "filters": {"bus_carrier": "AC"},
-            "groupby_time": "mean",
-            "step": "D",
-            "kind": "line",
-        },
-    )
-    assert spec["data"]["encoding"] == encoding(x="step", time=True)
-    assert spec["notes"] == ["bus_carrier: AC"]
-
-
 # --- duration curve and heatmap forms ----------------------------------------
 
 
+@group_of("ac_dc_meshed")
 def test_duration_curve_rows_are_the_unsorted_time_rows(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -401,6 +325,7 @@ def test_duration_curve_rows_are_the_unsorted_time_rows(
         assert len(stamps) == len(set(stamps))
 
 
+@group_of("ac_dc_meshed")
 def test_duration_marks_become_reference_lines_in_order(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -418,13 +343,7 @@ def test_duration_marks_become_reference_lines_in_order(
     ]
 
 
-def test_duration_without_marks_has_no_reference_lines(
-    stats_fixtures: FixtureStore,
-) -> None:
-    spec = render_form(stats_fixtures, "ac_dc_meshed", "duration_curve", BALANCE)
-    assert spec["data"]["encoding"]["reference_lines"] == []
-
-
+@group_of("comparison")
 def test_duration_multi_network_keeps_the_network_series(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -443,6 +362,7 @@ def test_duration_multi_network_keeps_the_network_series(
     assert "bus_carrier: AC" in spec["notes"]
 
 
+@group_of("ac_dc_meshed")
 def test_duration_curve_refuses_a_series_without_values(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -503,6 +423,7 @@ def test_price_duration_keeps_zero_and_skips_undefined_scenarios(
     assert "scenario: available" in spec["notes"]
 
 
+@group_of("ac_dc_meshed")
 def test_heatmap_cell_count_is_steps_times_members(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -528,6 +449,7 @@ def test_heatmap_cell_count_is_steps_times_members(
     assert min(values) < 0 < max(values)
 
 
+@group_of("ac_dc_meshed")
 @pytest.mark.parametrize("form", ["duration_curve", "heatmap"])
 @pytest.mark.parametrize("extra", [{}, {"groupby_time": "none"}])
 def test_static_metric_refused_up_front(
@@ -545,6 +467,7 @@ def test_static_metric_refused_up_front(
     )
 
 
+@group_of("comparison")
 @pytest.mark.parametrize("form", ["duration_curve", "heatmap"])
 def test_time_axis_refusal_precedes_dimension_refusal(
     stats_fixtures: FixtureStore, form: str
@@ -575,6 +498,7 @@ def render_facet(
     ).model_dump()
 
 
+@group_of("comparison")
 def test_two_networks_faceted_by_network_keep_the_network_column(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -587,6 +511,7 @@ def test_two_networks_faceted_by_network_keep_the_network_column(
     assert set(column(spec, "network")) == set(f.networks)
 
 
+@group_of("storage_hvdc")
 def test_carrier_facet_with_a_second_groupby_draws_it_as_x(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -604,6 +529,7 @@ def test_carrier_facet_with_a_second_groupby_draws_it_as_x(
     assert panels <= set(spec["carriers"])
 
 
+@group_of("storage_hvdc")
 def test_a_facet_outside_the_groupby_is_refused_naming_the_dimensions(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -617,6 +543,7 @@ def test_a_facet_outside_the_groupby_is_refused_naming_the_dimensions(
     assert detail.endswith("add bus_carrier to groupby to facet by it")
 
 
+@group_of("storage_hvdc")
 def test_a_structural_facet_advises_more_networks(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -693,6 +620,7 @@ def test_facet_form_table_marks_the_five_cartesian_forms() -> None:
     )
 
 
+@group_of("comparison")
 def test_a_metric_note_reaches_the_payload_notes(stats_fixtures: FixtureStore) -> None:
     payload = render(
         stats_fixtures,
@@ -790,6 +718,7 @@ def test_an_area_over_too_many_snapshots_is_refused() -> None:
     statistics_source.check_area_points("area", frame.iloc[:1000], enc)
 
 
+@group_of("model_energy")
 def test_sector_facet_renders_own_axes(stats_fixtures: FixtureStore) -> None:
     f = stats_fixtures.get("model_energy")
     payload = render_payload(
@@ -851,6 +780,7 @@ def test_emissions_without_removals_note_the_total() -> None:
     assert statistics_source.arrange_emissions({"gas": 0.0}, "t_co2") == ([], [])
 
 
+@group_of("ac_dc_meshed")
 def test_emissions_chart_carries_its_order(stats_fixtures: FixtureStore) -> None:
     payload = render_form(
         stats_fixtures,

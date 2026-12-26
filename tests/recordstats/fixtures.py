@@ -1,18 +1,22 @@
 """The networks the statistics parity suite runs on.
 
-Each fixture is built and solved once per session with HiGHS, then written
-through `write_record_dir`. A `Fixture` holds one or more members, the
-pypsa network (the oracle's input) and the record the engine reads, each under
-a fresh id.
+The first worker that needs a fixture builds it, solves it with HiGHS and writes
+it through `write_record_dir`. Every worker of the session copies the result. A
+`Fixture` holds one or more members, the pypsa network (the oracle's input) and
+the record the engine reads, each under a fresh id.
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import pickle
+import shutil
 import uuid
 import warnings
 from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -36,6 +40,7 @@ from tests.recordstats.sector_networks import (
     sector_network,
 )
 from tests.support.remote_networks import remote_network
+from tests.support.shared import built_once
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -70,9 +75,13 @@ COMPARE_FIXTURES = ("scenarios", "pathway")
 ALL_FIXTURES = SMALL_FIXTURES + LARGE_FIXTURES + FOCUSED_FIXTURES
 
 
-def group_of(fixture: str) -> pytest.MarkDecorator:
-    """The xdist group that keeps `fixture` to one worker, so it is built once."""
-    return pytest.mark.xdist_group(f"stats-{fixture}")
+def group_of(fixture: str, part: str = "") -> pytest.MarkDecorator:
+    """The xdist group whose tests share one worker's open records and answers.
+
+    `part` names a group of its own for costly tests, so that no single worker
+    carries every test of a fixture at the end of a run.
+    """
+    return pytest.mark.xdist_group("-".join(filter(None, ("stats", fixture, part))))
 
 
 @dataclass(frozen=True)
@@ -578,8 +587,35 @@ BUILDERS: dict[str, Callable[[], pypsa.Network]] = {
 }
 
 
+_MEMBERS = "members.pickle"
+
+
+def _networks(name: str) -> list[pypsa.Network]:
+    """The solved networks of the fixture `name`, one per member."""
+    if name == "comparison":
+        return [_scaled_ac_dc_meshed(1.0), _scaled_ac_dc_meshed(1.25)]
+    if name == "scenarios":
+        return [solved(sector_network(price)) for price in CO2_PRICES]
+    if name == "pathway":
+        return [
+            solved(sector_network(price, horizon))
+            for horizon, price in zip(HORIZONS, PATHWAY_PRICES, strict=True)
+        ]
+    return [BUILDERS[name]()]
+
+
+def _build(name: str, folder: Path) -> None:
+    """Write the record of every member of `name` and their pickled networks."""
+    _quiet()
+    # Record and oracle must see the same, exportable network.
+    members = [(str(uuid.uuid4()), exportable(n)) for n in _networks(name)]
+    for member_id, network in members:
+        write_record_dir(network, folder / member_id)
+    (folder / _MEMBERS).write_bytes(pickle.dumps(members))
+
+
 class FixtureStore:
-    """Builds fixtures on demand into `root`, each once, and memoizes their answers."""
+    """Copies fixtures into `root` on demand and memoizes their answers."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -590,9 +626,14 @@ class FixtureStore:
         self._oracled: dict[tuple[str, str], pd.DataFrame] = {}
 
     def get(self, name: str) -> Fixture:
-        """The fixture `name`, solved and written on first use."""
+        """The fixture `name`, solved and written by the first worker that needs it."""
         if name not in self._built:
-            self._built[name] = self._build(name)
+            folder = built_once(f"stats-{name}", partial(_build, name))
+            members = []
+            for member_id, network in pickle.loads((folder / _MEMBERS).read_bytes()):
+                record = shutil.copytree(folder / member_id, self.root / member_id)
+                members.append(Member(member_id, network, record))
+            self._built[name] = Fixture(name, tuple(members))
         return self._built[name]
 
     def reader(self, member: Member) -> RecordReader:
@@ -627,35 +668,6 @@ class FixtureStore:
         self._open.close()
         self._readers.clear()
 
-    def _build(self, name: str) -> Fixture:
-        _quiet()
-        members: tuple[Member, ...]
-        if name == "comparison":
-            members = (
-                self._member(_scaled_ac_dc_meshed(1.0)),
-                self._member(_scaled_ac_dc_meshed(1.25)),
-            )
-        elif name == "scenarios":
-            members = tuple(
-                self._member(solved(sector_network(price))) for price in CO2_PRICES
-            )
-        elif name == "pathway":
-            members = tuple(
-                self._member(solved(sector_network(price, horizon)))
-                for horizon, price in zip(HORIZONS, PATHWAY_PRICES, strict=True)
-            )
-        else:
-            members = (self._member(BUILDERS[name]()),)
-        return Fixture(name, members)
-
-    def _member(self, network: pypsa.Network) -> Member:
-        # Record and oracle must see the same, exportable network.
-        network = exportable(network)
-        member_id = str(uuid.uuid4())
-        record = self.root / member_id
-        write_record_dir(network, record)
-        return Member(member_id, network, record)
-
 
 @pytest.fixture(scope="session")
 def stats_fixtures(tmp_path_factory: pytest.TempPathFactory) -> Iterator[FixtureStore]:
@@ -688,4 +700,6 @@ def require_stats_group(items: Sequence[pytest.Item]) -> None:
 
 def items_under(directory: Path, items: Sequence[pytest.Item]) -> list[pytest.Item]:
     """The items under `directory`, since a conftest hook sees the whole session."""
-    return [item for item in items if item.path.is_relative_to(directory)]
+    # `is_relative_to` builds every parent path, which took seconds per worker.
+    prefix = f"{directory}{os.sep}"
+    return [item for item in items if str(item.path).startswith(prefix)]

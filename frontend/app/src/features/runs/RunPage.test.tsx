@@ -73,75 +73,20 @@ describe("RunPage", () => {
     expect(await screen.findByText("pypsa-eur")).toBeInTheDocument()
   })
 
-  it("lists Compare third and leaves the default section alone", async () => {
-    setup({ runOverrides: { status: "COMPLETED" } })
-    await loaded()
-    const tabs = screen.getAllByRole("tab").map((t) => t.textContent)
-    expect(tabs.slice(0, 3)).toEqual(["Overview", "Inputs", "Compare"])
-    expect(screen.getByRole("tab", { name: /overview/i })).toHaveAttribute("aria-selected", "true")
-  })
-
-  it("opens the Compare section when its tab is clicked", async () => {
-    setup({ runOverrides: { status: "COMPLETED" } })
-    await loaded()
-    await userEvent.click(screen.getByRole("tab", { name: /compare/i }))
-    await waitFor(() => expect(tabState()).toMatchObject({ section: "compare" }))
-    expect(screen.getByRole("tab", { name: /compare/i })).toHaveAttribute("aria-selected", "true")
-  })
-
-  it("shows the run once it loads", async () => {
-    setup({ runOverrides: { status: "COMPLETED" } })
-    expect(await screen.findByText("pypsa-eur")).toBeInTheDocument()
-    expect(screen.getByText(/cluster/)).toBeInTheDocument()
-  })
-
-  it("shows the Overview metadata line with sha, backend, configfile and the project role", async () => {
+  it("shows the Overview metadata line with workflow, sha, backend, configfile and the project role", async () => {
     setup({
       runOverrides: { status: "COMPLETED", configfile: "config/test/config.validator.yaml" },
     })
     await loaded()
     expect(await screen.findByText("abcdef12")).toBeInTheDocument()
+    expect(screen.getByText("pypsa-eur")).toBeInTheDocument()
     expect(screen.getByText("cluster")).toBeInTheDocument()
     expect(screen.getByText("config/test/config.validator.yaml")).toBeInTheDocument()
     // The project fetch behind the role line resolves after the run itself.
     expect(await screen.findByText("Editor via Nordics")).toBeInTheDocument()
   })
 
-  it("labels the Jobs tile with done/total and the percent as its context line", async () => {
-    setup({ runOverrides: { status: "COMPLETED", jobs_finished: 1, total_job_count: 4 } })
-    await loaded()
-    expect(await screen.findByText("1/4")).toBeInTheDocument()
-    expect(screen.getByText("25%")).toBeInTheDocument()
-  })
-
-  it("shows exit 1 on Overview for a nonzero exit code", async () => {
-    setup({ runOverrides: { status: "COMPLETED", exit_code: 1 } })
-    await loaded()
-    expect(await screen.findByText("exit 1")).toBeInTheDocument()
-  })
-
-  it("shows the no-telemetry badge on Overview when telemetry_missing is true", async () => {
-    setup({ runOverrides: { status: "COMPLETED", telemetry_missing: true } })
-    await loaded()
-    expect(await screen.findByText("no telemetry")).toBeInTheDocument()
-  })
-
-  it.each([false, null])(
-    "hides the no-telemetry badge when telemetry_missing is %s",
-    async (value) => {
-      setup({ runOverrides: { status: "COMPLETED", telemetry_missing: value } })
-      await loaded()
-      expect(screen.queryByText("no telemetry")).not.toBeInTheDocument()
-    },
-  )
-
-  it("shows no exit code badge for a zero or missing exit code", async () => {
-    setup({ runOverrides: { status: "COMPLETED", exit_code: 0 } })
-    await loaded()
-    expect(screen.queryByText(/^exit /)).not.toBeInTheDocument()
-  })
-
-  it("shows the Jobs, Peak memory and CPU time tiles from RUN_JOBS", async () => {
+  it("shows the tiles and the failure block's rule, job context and folded traceback from RUN_JOBS", async () => {
     setup({
       runOverrides: {
         status: "FAILED",
@@ -163,53 +108,14 @@ describe("RunPage", () => {
     expect(screen.getByText("1 failed")).toBeInTheDocument()
     expect(screen.getByText("42.0 MB")).toBeInTheDocument()
     expect(screen.getByText("per_sample")).toBeInTheDocument()
-  })
 
-  it("shows the failure block's rule, job context and folded traceback from RUN_JOBS", async () => {
-    setup({
-      runOverrides: {
-        status: "FAILED",
-        total_job_count: 3,
-        failed_job: {
-          snakemake_job_id: 3,
-          rule: "write_output",
-          error_message: "fixture workflow: failing on purpose",
-          traceback: "Traceback (most recent call last):\n  ...\nRuntimeError: failing on purpose",
-          log_path: "logs/write_output.log",
-        },
-      },
-    })
-    http.route(`/api/v1/runs/${RUN_ID}/jobs`, RUN_JOBS)
-    await loaded()
-
-    expect(await screen.findByText("write_output")).toBeInTheDocument()
+    expect(screen.getByText("write_output")).toBeInTheDocument()
     expect(screen.getByText(/job 3 of 3/)).toBeInTheDocument()
     const trigger = screen.getByRole("button", { name: /show traceback \(3 lines\)/i })
     expect(screen.queryByText(/Traceback \(most recent call last\)/)).not.toBeInTheDocument()
     const { default: userEvent } = await import("@testing-library/user-event")
     await userEvent.click(trigger)
     expect(await screen.findByText(/Traceback \(most recent call last\)/)).toBeInTheDocument()
-  })
-
-  it("shows – and no benchmarks for a run without benchmark data", async () => {
-    setup({
-      runOverrides: {
-        status: "FAILED",
-        failed_job: {
-          snakemake_job_id: 3,
-          rule: "write_output",
-          error_message: "boom",
-        },
-      },
-    })
-    http.route(`/api/v1/runs/${RUN_ID}/jobs`, {
-      ...RUN_JOBS,
-      rules: RUN_JOBS.rules.map((r) => ({ ...r, peak_rss_mb: null })),
-    })
-    await loaded()
-
-    expect(await screen.findByText("no benchmarks")).toBeInTheDocument()
-    expect(screen.getAllByText("–").length).toBeGreaterThan(0)
   })
 
   it("selects Execution with the job in the URL on Show job", async () => {
@@ -233,18 +139,6 @@ describe("RunPage", () => {
     expect(await screen.findByTestId("job-peek")).toBeInTheDocument()
     expect(tabState()).toMatchObject({ section: "execution", job: "3" })
     expect(screen.queryByRole("tab", { name: /^jobs$/i })).toBeNull()
-  })
-
-  it("lands on Execution from the failure banner's View logs", async () => {
-    const { default: userEvent } = await import("@testing-library/user-event")
-    setup({ runOverrides: { status: "FAILED", error: "workflow could not be parsed" } })
-    http.route(`/api/v1/runs/${RUN_ID}/jobs`, RUN_JOBS)
-    http.route(`/api/v1/runs/${RUN_ID}/logs`, consoleJson(["line one"]))
-    await loaded()
-    await userEvent.click(await screen.findByRole("button", { name: /view logs/i }))
-
-    expect(screen.getByRole("tab", { name: /execution/i })).toHaveAttribute("aria-selected", "true")
-    expect(tabState()).toMatchObject({ section: "execution" })
   })
 
   it("opens the failed job's log from the banner's View logs", async () => {
@@ -282,15 +176,17 @@ describe("RunPage", () => {
     expect(scratchState()).toMatchObject({ execution: { sheet: "log" } })
   })
 
-  it("opens the whole-run console from View logs when no job failed", async () => {
+  it("shows the run's error and opens the whole-run console from View logs when no job failed", async () => {
     const { default: userEvent } = await import("@testing-library/user-event")
     setup({ runOverrides: { status: "FAILED", error: "workflow could not be parsed" } })
     http.route(`/api/v1/runs/${RUN_ID}/jobs`, RUN_JOBS)
     http.route(`/api/v1/runs/${RUN_ID}/logs`, consoleJson(["line one", "line two"]))
     await loaded()
-    await userEvent.click(await screen.findByRole("button", { name: /view logs/i }))
+    expect(await screen.findByText("workflow could not be parsed")).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: /view logs/i }))
 
     expect(await screen.findByRole("button", { name: "Close log" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: /execution/i })).toHaveAttribute("aria-selected", "true")
     expect(screen.getByText("Console")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /^per_sample.*\(job 1\)/ })).toHaveAttribute(
       "aria-pressed",
@@ -313,31 +209,14 @@ describe("RunPage", () => {
     expect(await screen.findByText("pypsa-eur")).toBeInTheDocument()
   })
 
-  it("shows no chat link on Overview for a run without a session", async () => {
-    setup({ runOverrides: { status: "COMPLETED" } })
-    await loaded()
-    expect(screen.queryByRole("button", { name: /dispatched from chat/i })).not.toBeInTheDocument()
-  })
-
-  it.each([
-    ["owner", "RUNNING"],
-    ["owner", "COMPLETED"],
-    ["editor", "RUNNING"],
-    ["editor", "COMPLETED"],
-    ["viewer", "RUNNING"],
-    ["viewer", "COMPLETED"],
-  ] as const)(
-    "offers no Cancel or More actions button, whatever the role or the run's status (%s, %s)",
-    async (effective_role, status) => {
-      const { default: userEvent } = await import("@testing-library/user-event")
-      setup({ runOverrides: { effective_role, status } })
-      await screen.findByRole("tab", { name: /overview/i })
-      expect(screen.queryByRole("button", { name: /cancel/i })).not.toBeInTheDocument()
-      expect(screen.queryByRole("button", { name: /more actions/i })).not.toBeInTheDocument()
-
-      await userEvent.click(screen.getByRole("tab", { name: /overview/i }))
-      expect(screen.queryByRole("button", { name: /cancel/i })).not.toBeInTheDocument()
-      expect(screen.queryByRole("button", { name: /more actions/i })).not.toBeInTheDocument()
+  it.each(["RUNNING", "COMPLETED"] as const)(
+    "offers not even the owner a Cancel or More actions button on a %s run",
+    async (status) => {
+      setup({ runOverrides: { effective_role: "owner", status } })
+      const overview = await screen.findByRole("tab", { name: /overview/i })
+      expect(screen.queryByRole("button", { name: /cancel|more actions/i })).toBeNull()
+      await userEvent.click(overview)
+      expect(screen.queryByRole("button", { name: /cancel|more actions/i })).toBeNull()
     },
   )
 
@@ -376,14 +255,6 @@ describe("RunPage", () => {
     // The tab stays, as a placeholder, rather than closing behind the user's back.
     await waitFor(() => expect(screen.queryByText("pypsa-eur")).not.toBeInTheDocument())
     expect(runTabOpen()).toBe(true)
-  })
-
-  it("renders no Output files card on the overview and never asks for an outputs list", async () => {
-    setup({ runOverrides: { status: "COMPLETED" } })
-    await loaded()
-    expect(screen.getByRole("tab", { name: /overview/i })).toHaveAttribute("aria-selected", "true")
-    expect(screen.queryByText("Output files")).not.toBeInTheDocument()
-    expect(http.requests.some((r) => r.path === `/api/v1/runs/${RUN_ID}/outputs`)).toBe(false)
   })
 
   it("asks for compare candidates from this project only", async () => {

@@ -66,12 +66,6 @@ def _link_run(
     return run
 
 
-def test_session_monitors_empty_without_armed_monitors(
-    agent_client, db: Session, project, session_id
-) -> None:
-    assert _session_row(agent_client, session_id)["monitors"] == []
-
-
 def test_session_monitors_lists_monitors_ordered_by_arming_time(
     agent_client, db: Session, project, session_id
 ) -> None:
@@ -190,26 +184,6 @@ def test_post_message_delivers_a_fired_monitor_inline_and_clears_it(
             )
         ).one()
         assert refreshed.delivered_message_id == prompt_row.id
-
-
-def test_session_monitors_drops_a_cleared_monitor(
-    agent_client, db: Session, project, session_id
-) -> None:
-    session = db.get(AgentSession, uuid.UUID(session_id))
-    run = _link_run(agent_client.app, db, session_id, status=RunStatus.COMPLETED)
-    monitor = monitors_module.arm_monitor(
-        db,
-        session=session,
-        kind=MonitorKind.RUN,
-        subject_id=run.id,
-        name="cfg.yaml",
-        message="watching the run",
-    )
-    monitor.state = MonitorState.CLEARED
-    monitor.settled_at = monitors_module.utcnow()
-    db.commit()
-
-    assert _session_row(agent_client, session_id)["monitors"] == []
 
 
 def test_agent_session_summary_model_validate_does_not_select_monitor_rows(

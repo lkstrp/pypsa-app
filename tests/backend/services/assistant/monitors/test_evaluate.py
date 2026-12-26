@@ -50,35 +50,6 @@ from tests.support.study import study_for
 from tests.support.users import add_project, add_user, editor_access
 from tests.support.workdir import put_file
 
-# --- arm_monitor -------------------------------------------------------------
-
-
-def test_arm_monitor_is_idempotent_per_session_and_subject(
-    db: Session, monitor_world: MonitorWorld
-) -> None:
-    subject_id = uuid.uuid4()
-
-    first = monitors_module.arm_monitor(
-        db,
-        session=monitor_world.session,
-        kind=MonitorKind.RUN,
-        subject_id=subject_id,
-        name="baseline",
-        message="watching the run",
-    )
-    second = monitors_module.arm_monitor(
-        db,
-        session=monitor_world.session,
-        kind=MonitorKind.RUN,
-        subject_id=subject_id,
-        name="baseline",
-        message="watching the run again",
-    )
-
-    assert first.id == second.id
-    with monitors_module.new_session() as fresh:
-        assert fresh.query(AgentMonitor).count() == 1
-
 
 def test_arm_monitor_deadline_is_capped_at_the_ceiling(
     db: Session, monitor_world: MonitorWorld
@@ -100,108 +71,6 @@ def test_arm_monitor_deadline_is_capped_at_the_ceiling(
     assert delta > ceiling - timedelta(minutes=1)
 
 
-def test_arm_monitor_run_without_timeout_has_no_deadline(
-    db: Session, monitor_world: MonitorWorld
-) -> None:
-    monitor = monitors_module.arm_monitor(
-        db,
-        session=monitor_world.session,
-        kind=MonitorKind.RUN,
-        subject_id=uuid.uuid4(),
-        name="baseline",
-        message="watching",
-    )
-
-    assert monitor.deadline is None
-
-
-# --- evaluate_monitors: run kind ---------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "status", [RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CRASHED]
-)
-async def test_evaluate_monitors_run_fires_on_terminal_status(
-    db: Session, status: RunStatus, monitor_world: MonitorWorld
-) -> None:
-    run = add_run(db, project=monitor_world.project, status=status, exit_code=3)
-    monitor = monitors_module.arm_monitor(
-        db,
-        session=monitor_world.session,
-        kind=MonitorKind.RUN,
-        subject_id=run.id,
-        name=run.workflow,
-        message="watching",
-    )
-
-    await evaluate_monitors(MemorySessionLog())
-
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.FIRED
-    assert monitor.outcome["status"] == status.value
-    assert monitor.outcome["exit_code"] == 3
-    assert monitor.settled_at is not None
-
-
-async def test_evaluate_monitors_run_clears_on_cancelled(
-    db: Session, monitor_world: MonitorWorld
-) -> None:
-    run = add_run(db, project=monitor_world.project, status=RunStatus.CANCELLED)
-    monitor = monitors_module.arm_monitor(
-        db,
-        session=monitor_world.session,
-        kind=MonitorKind.RUN,
-        subject_id=run.id,
-        name=run.workflow,
-        message="watching",
-    )
-
-    await evaluate_monitors(MemorySessionLog())
-
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.CLEARED
-    assert monitor.outcome == {"status": "CANCELLED"}
-
-
-async def test_evaluate_monitors_run_clears_on_deleted_run(
-    db: Session, monitor_world: MonitorWorld
-) -> None:
-    monitor = monitors_module.arm_monitor(
-        db,
-        session=monitor_world.session,
-        kind=MonitorKind.RUN,
-        subject_id=uuid.uuid4(),
-        name="gone",
-        message="watching",
-    )
-
-    await evaluate_monitors(MemorySessionLog())
-
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.CLEARED
-    assert monitor.outcome == {"status": "deleted"}
-
-
-async def test_evaluate_monitors_run_without_deadline_never_expires(
-    db: Session,
-    monitor_world: MonitorWorld,
-) -> None:
-    run = add_run(db, project=monitor_world.project, status=RunStatus.RUNNING)
-    monitor = monitors_module.arm_monitor(
-        db,
-        session=monitor_world.session,
-        kind=MonitorKind.RUN,
-        subject_id=run.id,
-        name=run.workflow,
-        message="watching",
-    )
-
-    await evaluate_monitors(MemorySessionLog())
-
-    db.refresh(monitor)
-    assert monitor.state == MonitorState.ARMED
-
-
 def test_arm_by_subject_refuses_the_projects_own_id(db: Session) -> None:
     user = add_user(db)
     project = add_project(db, user)
@@ -217,6 +86,89 @@ def test_arm_by_subject_refuses_the_projects_own_id(db: Session) -> None:
                 subject_id=subject_id,
                 timeout=None,
             )
+
+
+# --- arm_monitor -------------------------------------------------------------
+
+
+def _armed(
+    db: Session,
+    world: MonitorWorld,
+    subject_id: uuid.UUID,
+    kind: MonitorKind = MonitorKind.RUN,
+    timeout: timedelta | None = None,
+) -> AgentMonitor:
+    return monitors_module.arm_monitor(
+        db,
+        session=world.session,
+        kind=kind,
+        subject_id=subject_id,
+        name="a.yaml",
+        message="watching",
+        timeout=timeout,
+    )
+
+
+def test_a_run_has_only_the_deadline_it_was_given_capped_at_the_ceiling(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    def deadline(timeout: timedelta | None) -> datetime | None:
+        run_id = uuid.uuid4()
+        return _armed(db, monitor_world, run_id, MonitorKind.RUN, timeout).deadline
+
+    assert deadline(None) is None
+    capped = deadline(timedelta(hours=5))
+    assert capped is not None
+    delta = capped - monitors_module.utcnow()
+    ceiling = monitors_module.MONITOR_MAX_TIMEOUT
+    assert ceiling - timedelta(minutes=1) < delta <= ceiling
+
+
+async def test_a_tick_settles_a_run_monitor_by_its_run(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    def watch(status: RunStatus) -> AgentMonitor:
+        run = add_run(db, project=monitor_world.project, status=status, exit_code=3)
+        return _armed(db, monitor_world, run.id)
+
+    fired = {
+        status: watch(status)
+        for status in (RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CRASHED)
+    }
+    cancelled, running = watch(RunStatus.CANCELLED), watch(RunStatus.RUNNING)
+    gone = _armed(db, monitor_world, uuid.uuid4())
+
+    await evaluate_monitors(MemorySessionLog())
+
+    db.expire_all()
+    for status, monitor in fired.items():
+        assert monitor.state == MonitorState.FIRED, status
+        assert monitor.outcome["status"] == status.value
+        assert monitor.outcome["exit_code"] == 3
+        assert monitor.settled_at is not None
+    assert cancelled.state == MonitorState.CLEARED
+    assert cancelled.outcome == {"status": "CANCELLED"}
+    assert gone.state == MonitorState.CLEARED
+    assert gone.outcome == {"status": "deleted"}
+    assert running.state == MonitorState.ARMED
+
+
+def test_active_monitors_leave_out_the_delivered_and_the_cleared(
+    db: Session, monitor_world: MonitorWorld
+) -> None:
+    session_id = monitor_world.session.id
+    _settled_monitor(db, monitor_world, MonitorState.FIRED, delivered=True)
+    _settled_monitor(db, monitor_world, MonitorState.CLEARED)
+    assert monitors_module.active_monitors(db, [session_id]) == {}
+
+    fired = _settled_monitor(db, monitor_world, MonitorState.FIRED)
+    expired = _settled_monitor(db, monitor_world, MonitorState.EXPIRED)
+
+    active = monitors_module.active_monitors(db, [session_id])[session_id]
+    assert [(m.id, m.state, m.settled_at) for m in active] == [
+        (fired.id, "fired", fired.settled_at),
+        (expired.id, "expired", expired.settled_at),
+    ]
 
 
 # --- active_monitors: pending (settled, undelivered) monitors ---------------
@@ -244,37 +196,6 @@ def _settled_monitor(
         monitor.delivered_message_id = uuid.uuid4()
     db.commit()
     return monitor
-
-
-@pytest.mark.parametrize("state", [MonitorState.FIRED, MonitorState.EXPIRED])
-def test_active_monitors_includes_a_settled_undelivered_monitor_as_pending(
-    db: Session, state: MonitorState, monitor_world: MonitorWorld
-) -> None:
-    monitor = _settled_monitor(db, monitor_world, state)
-
-    by_session = monitors_module.active_monitors(db, [monitor_world.session.id])
-
-    assert len(by_session[monitor_world.session.id]) == 1
-    response = by_session[monitor_world.session.id][0]
-    assert response.id == monitor.id
-    assert response.state == state.value
-    assert response.settled_at == monitor.settled_at
-
-
-@pytest.mark.parametrize(
-    ("state", "delivered"),
-    [(MonitorState.FIRED, True), (MonitorState.CLEARED, False)],
-    ids=["delivered-fired", "cleared"],
-)
-def test_active_monitors_excludes_a_delivered_or_cleared_monitor(
-    db: Session, state: MonitorState, monitor_world: MonitorWorld, *, delivered: bool
-) -> None:
-    _settled_monitor(db, monitor_world, state, delivered=delivered)
-
-    assert monitors_module.active_monitors(db, [monitor_world.session.id]) == {}
-
-
-# --- _ref_part ---------------------------------------------------------
 
 
 def test_ref_part_run_monitor_yields_unchanged_run_ref_shape_in_every_state() -> None:

@@ -61,31 +61,70 @@ function routeAll() {
   })
 }
 
-async function openOutputs() {
+async function openOutputs(override = () => {}) {
   const { default: userEvent } = await import("@testing-library/user-event")
   setup({ runOverrides: { status: "COMPLETED" } })
   routeAll()
+  override()
   await loaded()
   await userEvent.click(screen.getByRole("tab", { name: /outputs/i }))
   return userEvent
 }
 
 describe("RunPage outputs tab", () => {
-  it("omits files a later job consumed and shows the last stage first", async () => {
+  it("omits files a later job consumed, shows the last stage first and leads it with its networks", async () => {
     await openOutputs()
     const headings = await screen.findAllByRole("heading", { level: 3 })
     expect(headings.map((h) => h.textContent)).toEqual(["solve", "prepare"])
     expect(screen.queryByText("mid.nc")).not.toBeInTheDocument()
     expect(screen.getByText("prep.csv")).toBeInTheDocument()
-  })
-
-  it("leads a stage with its networks", async () => {
-    await openOutputs()
-    const stage = (await screen.findByRole("heading", { name: "solve" })).closest("section")!
-    const names = within(stage)
+    const names = within(headings[0].closest("section")!)
       .getAllByText(/^(base\.record|solved\.csv)$/)
       .map((n) => n.textContent)
     expect(names).toEqual(["base.record", "solved.csv"])
+  })
+
+  it("lists results that a final rule all collects", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event")
+    setup({ runOverrides: { status: "COMPLETED" } })
+    http.route(`/api/v1/runs/${RUN_ID}/jobs`, () => ({
+      jobs: [
+        job(0, "all", [1], ["results/output.txt"], []),
+        job(1, "write_output", [], [], ["results/output.txt"]),
+      ],
+      rules: [],
+      rulegraph: null,
+    }))
+    http.route(`/api/v1/projects/${PROJECT_ID}/networks`, { data: [] })
+    http.route(`/api/v1/projects/${PROJECT_ID}/files`, {
+      path: "",
+      at: "",
+      entries: [],
+      stale: false,
+      source: "current",
+      run_id: null,
+    })
+    await loaded()
+    await userEvent.click(screen.getByRole("tab", { name: /outputs/i }))
+    expect(await screen.findByText("output.txt")).toBeInTheDocument()
+    expect(screen.queryByText("No output files")).not.toBeInTheDocument()
+  })
+
+  it("links a ready card to its file tab with this run", async () => {
+    await openOutputs(() =>
+      http.route(`/api/v1/projects/${PROJECT_ID}/files`, () => ({
+        path: "results",
+        at: `run:${RUN_ID}`,
+        entries: [{ name: "prep.csv", path: "results/prep.csv", kind: "file", size: 1 }],
+        stale: false,
+        source: "snapshot",
+        run_id: RUN_ID,
+      })),
+    )
+    expect(await screen.findByRole("link", { name: "prep.csv" })).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/files/results/prep.csv?run=${RUN_ID}`,
+    )
   })
 
   it("opens the producer's sheet from the job chip", async () => {

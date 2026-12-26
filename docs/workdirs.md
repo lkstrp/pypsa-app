@@ -84,7 +84,9 @@ run and `publish-all` are idempotent.
 assistant turn ended), `upload` (a file or network upload), `write` (a file write, a network
 record, a study review or a fill) and `backfill` (`publish-all`). One worker `publish` job per
 project consumes the requests under the project row lock, so a change between a walk and the job
-marking done is never lost. The hub drives the snapshot library in-process; the HTTP routes under `/api/v1/store/projects/<id>/snapshots`
+marking done is never lost. When the store answers a retried run publish from its earlier result and
+later requests are pending, a second publish without the run id follows. The hub drives the snapshot
+library in-process; the HTTP routes under `/api/v1/store/projects/<id>/snapshots`
 exist for phase 2 and #790.
 
 **Local mode.** With no bucket the hub runs the same code over the plain directory store under
@@ -198,6 +200,14 @@ says which answered in `source`: `version` or `current`. A redirect reports it i
   max-age=<seconds to the end of the current link window>`; a current workdir file is
   `private, no-store`, and so are errors. Errors: 404 missing or `run_version_gone`, 403, 409 for
   a path that is not on the hub during a live run, 503 when the cluster is unreachable.
+
+- `GET /api/v1/projects/{id}/run-file?path=&run_id=` compares the version of one file that a run
+  kept with the current file and answers `{kept, differs}`. `kept` is false for a live or
+  unpublished run, in local mode, for a dropped snapshot, for a path not in it and for a blob no
+  longer stored, and `differs` is then false too. A missing current file or another size differs,
+  except that a file not on the hub during a live run does not, since its content is unknown.
+  Equal sizes compare digests, which reads the file when neither a store link nor a fresh
+  walk-state entry knows it.
 
 A run's console log (`GET /runs/{id}/logs`) and `networks/export` stay on the api. Uploads under
 `workdir/files` are unchanged.

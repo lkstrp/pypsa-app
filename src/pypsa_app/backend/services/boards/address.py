@@ -33,6 +33,7 @@ BOARD_SECTIONS = {
     "network": ("results",),
     "inputs": ("inputs",),
     "run": ("inputs", "compare"),
+    "file": ("figure",),
 }
 BOARD_FORMS = ", ".join(f"{k}:<id>#{s}" for k, v in BOARD_SECTIONS.items() for s in v)
 
@@ -50,6 +51,8 @@ def _view(db: Session, project: Project, address: Address) -> tuple[ScopeKind, s
         return "results", ident
     if kind == "inputs":
         return "inputs", ident
+    if kind == "file":
+        return "figure", ident
     run = project_run(db, project, ident)
     if section == "compare":
         return "compare", str(run.id)
@@ -116,4 +119,7 @@ def address_of(kind: ScopeKind, scope_id: str, entry_id: str) -> Address:
     if kind == "inputs":
         surface = f"inputs:{normalized_path(scope_id)}"
         return Address(surface=surface, section="inputs", item=entry_id)
+    if kind == "figure":
+        surface = f"file:{normalized_path(scope_id)}"
+        return Address(surface=surface, section="figure", item=entry_id)
     return Address(surface=f"run:{scope_id}", section="compare", item=entry_id)

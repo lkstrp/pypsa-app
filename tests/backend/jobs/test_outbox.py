@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from pypsa_app.backend.database import db_now
 from pypsa_app.backend.jobs import queue
-from pypsa_app.backend.jobs.outbox import FAILED_RETENTION, SENT_RETENTION, prune_outbox
+from pypsa_app.backend.jobs.outbox import prune_outbox
 from pypsa_app.backend.models import Email, EmailTemplate, Job
 
 
@@ -28,46 +28,27 @@ def _ids(db: Session) -> set[uuid.UUID]:
     return set(db.scalars(select(Email.id)))
 
 
-def test_prune_removes_old_sent_and_old_failed_rows(engine_db: Session) -> None:
-    sent = _email(engine_db, sent_at=SENT_RETENTION + timedelta(hours=1))
-    failed = _email(engine_db, failed_at=FAILED_RETENTION + timedelta(hours=1))
-
-    ids = {sent.id, failed.id}
-
-    assert prune_outbox(engine_db, Email, "email") == 2
-    engine_db.commit()
-
-    assert not _ids(engine_db) & ids
-
-
-def test_prune_keeps_fresh_sent_young_failed_and_unsent_rows(
+def test_prune_drops_rows_past_their_retention_but_never_one_with_an_open_job(
     engine_db: Session,
 ) -> None:
-    fresh = _email(engine_db, sent_at=timedelta(hours=1))
-    young_failed = _email(engine_db, failed_at=timedelta(days=13))
-    open_row = _email(engine_db)
-
-    assert prune_outbox(engine_db, Email, "email") == 0
-
-    assert _ids(engine_db) == {fresh.id, young_failed.id, open_row.id}
-
-
-def test_prune_keeps_an_old_row_with_an_open_job(engine_db: Session) -> None:
-    row = _email(engine_db, sent_at=SENT_RETENTION + timedelta(hours=1))
-    engine_db.add(Job(kind="email", ref_id=row.id))
+    old = timedelta(days=1, hours=1)
+    kept = {
+        _email(engine_db).id,
+        _email(engine_db, sent_at=timedelta(hours=23)).id,
+        _email(engine_db, failed_at=timedelta(days=13)).id,
+    }
+    open_job = _email(engine_db, sent_at=old)
+    done_job = _email(engine_db, sent_at=old)
+    _email(engine_db, sent_at=old)
+    _email(engine_db, failed_at=timedelta(days=14, hours=1))
+    engine_db.add(Job(kind="email", ref_id=open_job.id))
+    engine_db.add(Job(kind="email", ref_id=done_job.id, done_at=db_now()))
     engine_db.commit()
 
-    assert prune_outbox(engine_db, Email, "email") == 0
-
-    assert _ids(engine_db) == {row.id}
-
-
-def test_prune_removes_an_old_row_whose_job_is_done(engine_db: Session) -> None:
-    row = _email(engine_db, sent_at=SENT_RETENTION + timedelta(hours=1))
-    engine_db.add(Job(kind="email", ref_id=row.id, done_at=db_now()))
+    assert prune_outbox(engine_db, Email, "email") == 3
     engine_db.commit()
 
-    assert prune_outbox(engine_db, Email, "email") == 1
+    assert _ids(engine_db) == {*kept, open_job.id}
 
 
 def test_email_backoff_starts_at_30s_and_stops_at_5h() -> None:

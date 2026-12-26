@@ -28,6 +28,7 @@ import { networkKeys, projectNetworksQuery } from "./networks"
 import { documentKeys } from "./documents"
 import { invalidateRunLists } from "./runs"
 import { gated, showApiError, type FilterAst, type ReadOptions } from "./shared"
+import { readFileHead } from "@/lib/api/project-files"
 
 export type ProjectListParams = NonNullable<
   paths["/api/v1/projects/"]["get"]["parameters"]["query"]
@@ -147,6 +148,44 @@ export const projectFilesQuery = (projectId: string | undefined, path: string, a
     enabled: !!projectId,
     staleTime: 30_000,
   })
+
+/** The current listing of one directory. */
+export function useProjectFiles(projectId: string, dir: string, opts?: ReadOptions) {
+  const query = projectFilesQuery(projectId, dir)
+  return useQuery({ ...query, ...gated(query, opts) })
+}
+
+/** The start of a current file as text. Under the workdir key, so a change refetches it. */
+export function useFileHead(projectId: string, path: string, limit: number, opts?: ReadOptions) {
+  return useQuery({
+    ...opts,
+    queryKey: [...projectKeys.workdirRoot(projectId), "head", path, limit],
+    queryFn: ({ signal }) => readFileHead(projectId, path, limit, signal),
+    staleTime: 30_000,
+  })
+}
+
+/** A run's kept version of a file against the current one. Under the workdir key. */
+export function useRunFileComparison(
+  projectId: string,
+  path: string,
+  runId: string,
+  opts?: ReadOptions,
+) {
+  return useQuery({
+    ...opts,
+    queryKey: [...projectKeys.workdirRoot(projectId), "run-file", path, runId],
+    queryFn: async ({ signal }) =>
+      unwrap(
+        await api.GET("/api/v1/projects/{project_id}/run-file", {
+          signal,
+          params: { path: { project_id: projectId }, query: { path, run_id: runId } },
+        }),
+      ),
+    enabled: !!runId && (opts?.enabled ?? true),
+    staleTime: 30_000,
+  })
+}
 
 /** Poll every 5s while the run is live. */
 export const workdirPollInterval = (live: boolean) => (live ? 5000 : false)

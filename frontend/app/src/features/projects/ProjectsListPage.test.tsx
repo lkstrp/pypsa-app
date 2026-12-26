@@ -19,6 +19,7 @@ import {
   type FetchStub,
 } from "@/test/query-harness"
 import ProjectsListPage from "./ProjectsListPage"
+import ProjectsPage from "./ProjectsPage"
 
 const PROJECT_ID = "22222222-2222-2222-2222-222222222222"
 
@@ -149,17 +150,35 @@ describe("ProjectsListPage", () => {
     expect(await screen.findByText("Nordics 2040")).toBeInTheDocument()
   })
 
-  it("lists the projects the API returns", async () => {
-    setup()
-    expect(await screen.findByText("Nordics 2040")).toBeInTheDocument()
-    expect(screen.getByText("Scenario sweep for the Nordic zone")).toBeInTheDocument()
+  it("lists the projects with their directory and flags one that has gone away", async () => {
+    const registered = { ...project, name: "wf", path: "/home/ada/wf", path_missing: false }
+    setup({ projects: [project, registered, { ...project, path: "/gone", path_missing: true }] })
+    expect(await screen.findAllByText("Nordics 2040")).toHaveLength(2)
+    expect(screen.getAllByText("Scenario sweep for the Nordic zone")).toHaveLength(3)
+    expect(screen.getByText("/home/ada/wf")).toBeInTheDocument()
+    const badge = screen.getByText(/directory missing/i)
+    expect(screen.getByText("/gone").closest("tr")).toContainElement(badge)
   })
 
-  it("shows the role badge column on a server", async () => {
-    setup()
+  // The gates follow the capability, not the deployment mode.
+  it.each([
+    { localFiles: true, authEnabled: true },
+    { localFiles: true, authEnabled: false },
+    { localFiles: false, authEnabled: true },
+    { localFiles: false, authEnabled: false },
+  ])("offers Open project with local files and shows roles with auth, given %j", async (gates) => {
+    setup(gates)
     await screen.findByText("Nordics 2040")
-    expect(screen.getByRole("columnheader", { name: /role/i })).toBeInTheDocument()
-    expect(screen.getByRole("cell", { name: "Owner" })).toBeInTheDocument()
+    const count = { open: Number(gates.localFiles), role: Number(gates.authEnabled) }
+    await waitFor(() => {
+      expect(screen.queryAllByRole("button", { name: /^open project$/i })).toHaveLength(count.open)
+      expect(screen.queryAllByRole("columnheader", { name: /role/i })).toHaveLength(count.role)
+    })
+    expect(screen.queryAllByRole("cell", { name: "Owner" })).toHaveLength(count.role)
+    expect(screen.queryAllByText(/share them as one/i)).toHaveLength(count.role)
+    // New project has no caret beside it, even with a filesystem to clone into.
+    expect(screen.getAllByRole("button", { name: "New project" })).toHaveLength(1)
+    expect(screen.queryByRole("button", { name: /more ways to create a project/i })).toBeNull()
   })
 
   it("opens the project on a row click", async () => {
@@ -173,7 +192,9 @@ describe("ProjectsListPage", () => {
     await screen.findByText("Nordics 2040")
     // Reached from the row menu rather than the row itself, which navigates.
     await userEvent.click(screen.getByRole("button", { name: /project actions/i }))
-    await userEvent.click(await screen.findByRole("menuitem", { name: /delete/i }))
+    expect(await screen.findByRole("menuitem", { name: /members/i })).toBeInTheDocument()
+    expect(screen.getByRole("menuitem", { name: /settings/i })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("menuitem", { name: /delete/i }))
 
     const dialog = await screen.findByRole("alertdialog")
     expect(await within(dialog).findByText(/base\.nc/)).toBeInTheDocument()
@@ -196,18 +217,6 @@ describe("ProjectsListPage", () => {
     )
   })
 
-  it("renders one New project button, no Create project and no Model select", async () => {
-    setup()
-    await screen.findByText("Nordics 2040")
-    expect(screen.getAllByRole("button", { name: "New project" })).toHaveLength(1)
-    expect(screen.queryByRole("button", { name: /create project/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument()
-    // Server mode has no filesystem to register, so no caret sits beside it.
-    expect(
-      screen.queryByRole("button", { name: /more ways to create a project/i }),
-    ).not.toBeInTheDocument()
-  })
-
   it("offers only Members to a viewer, no Settings or Delete", async () => {
     setup({ projects: [{ ...project, effective_role: "viewer" }] })
     await screen.findByText("Nordics 2040")
@@ -216,82 +225,23 @@ describe("ProjectsListPage", () => {
     expect(screen.queryByRole("menuitem", { name: /settings/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("menuitem", { name: /delete/i })).not.toBeInTheDocument()
   })
-
-  it("offers Members, Settings and Delete to an owner", async () => {
-    setup()
-    await screen.findByText("Nordics 2040")
-    await userEvent.click(screen.getByRole("button", { name: /project actions/i }))
-    expect(await screen.findByRole("menuitem", { name: /members/i })).toBeInTheDocument()
-    expect(screen.getByRole("menuitem", { name: /settings/i })).toBeInTheDocument()
-    expect(screen.getByRole("menuitem", { name: /delete/i })).toBeInTheDocument()
-  })
 })
 
-/** A registered project is the user's own directory, so the list shows its path and warns if it disappears. */
-describe("ProjectsListPage with local files and no auth", () => {
-  const registered = {
-    ...project,
-    name: "wf",
-    path: "/home/ada/wf",
-    path_missing: false,
-  }
-
-  it("offers Open project, which a deployment without local files has no filesystem for", async () => {
-    setup({ localFiles: true, authEnabled: false })
-    expect(await screen.findByRole("button", { name: /^open project$/i })).toBeInTheDocument()
-  })
-
-  it("keeps Open project off without local files", async () => {
-    setup()
-    await screen.findByText("Nordics 2040")
-    expect(screen.queryByRole("button", { name: /^open project$/i })).not.toBeInTheDocument()
-  })
-
-  // The gates follow the capability, not the deployment mode.
-  it("offers Open project and the role column on a server with local files", async () => {
-    setup({ localFiles: true, authEnabled: true })
-    expect(await screen.findByRole("button", { name: /^open project$/i })).toBeInTheDocument()
-    expect(screen.getByRole("columnheader", { name: /role/i })).toBeInTheDocument()
-    expect(screen.getByText(/share them as one/i)).toBeInTheDocument()
-  })
-
-  it("hides Open project but shows no roles when auth is off and local files are not offered", async () => {
-    setup({ localFiles: false, authEnabled: false })
-    await screen.findByText("Nordics 2040")
-    expect(screen.queryByRole("button", { name: /^open project$/i })).not.toBeInTheDocument()
-    expect(screen.queryByRole("columnheader", { name: /role/i })).not.toBeInTheDocument()
-  })
-
-  it("names the directory a registered project runs in", async () => {
-    setup({ localFiles: true, authEnabled: false, projects: [registered] })
-    expect(await screen.findByText("/home/ada/wf")).toBeInTheDocument()
-    expect(screen.queryByText(/directory missing/i)).not.toBeInTheDocument()
-  })
-
-  it("flags a directory that has gone away", async () => {
-    setup({
-      localFiles: true,
-      authEnabled: false,
-      projects: [{ ...registered, path_missing: true }],
+describe("ProjectsPage", () => {
+  it("shows the Projects title as the card's h1", async () => {
+    http.route("/api/v1/projects/", {
+      data: [project],
+      meta: { total: 1, offset: 0, limit: 25, count: 1 },
     })
-    expect(await screen.findByText(/directory missing/i)).toBeInTheDocument()
-  })
-
-  it("carries no role badges, since there is no one to share with", async () => {
-    setup({ localFiles: true, authEnabled: false, projects: [registered] })
-    await screen.findByText("wf")
-    expect(screen.queryByRole("columnheader", { name: /role/i })).not.toBeInTheDocument()
-    expect(screen.queryByText(/share them as one/i)).not.toBeInTheDocument()
-  })
-
-  it("offers a plain New project button with no split-button caret or registration dialog", async () => {
-    setup({ localFiles: true, authEnabled: false, projects: [registered] })
-    await screen.findByText("wf")
-
-    expect(screen.getByRole("button", { name: "New project" })).toBeInTheDocument()
-    expect(
-      screen.queryByRole("button", { name: /more ways to create a project/i }),
-    ).not.toBeInTheDocument()
+    renderApp(<ProjectsPage />, {
+      stub: http,
+      route: "/projects",
+      auth: { me: ME, version: VERSION },
+    })
+    await screen.findByText("Nordics 2040")
+    const card = document.querySelector('[data-slot="shell-card"]') as HTMLElement
+    expect(card).not.toBeNull()
+    expect(within(card).getByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument()
   })
 })
 

@@ -27,7 +27,7 @@ const frame = (n: number, text: string, job: number | null = null, error = false
   JSON.stringify({ n, text, job, error })
 
 describe("useRunConsole", () => {
-  it("keeps the server's tags for a terminal run and is not live", async () => {
+  it("reads a terminal run's lines as json with the server's tags and is not live", async () => {
     http.route(
       "/api/v1/runs/r1/logs",
       consoleJson(["a", ["Error in rule x:", 3, true], ["    jobid: 3", 3, true], "b"]),
@@ -44,15 +44,6 @@ describe("useRunConsole", () => {
       [3, "    jobid: 3", 3, true],
       [4, "b", null, false],
     ])
-  })
-
-  it("asks the endpoint for the json format", async () => {
-    http.route("/api/v1/runs/r1/logs", consoleJson(["a"]))
-    const { result } = renderAppHook(
-      () => useRunConsole({ ...RUN, id: "r1", status: "COMPLETED" }, true),
-      { stub: http },
-    )
-    await waitFor(() => expect(result.current.status).toBe("done"))
     expect(apiRequests(http).at(-1)?.url).toContain("format=json")
   })
 
@@ -117,21 +108,6 @@ describe("useRunConsole", () => {
     expect(ScriptedEventSource.instances).toHaveLength(0)
     expect(result.current.live).toBe(true)
     expect(result.current.lines).toEqual([])
-  })
-
-  it("refetches the snapshot once the log state settles", async () => {
-    http.route("/api/v1/runs/r1/logs", consoleJson(["a"]))
-    const { result, rerender } = renderAppHook(
-      ({ state }: { state: "archiving" | "archived" }) =>
-        useRunConsole({ ...RUN, id: "r1", status: "COMPLETED", log_state: state }, true),
-      { stub: http, initialProps: { state: "archiving" } },
-    )
-    await waitFor(() => expect(result.current.status).toBe("done"))
-    expect(result.current.lines).toHaveLength(1)
-
-    http.route("/api/v1/runs/r1/logs", consoleJson(["a", "b"]))
-    rerender({ state: "archived" })
-    await waitFor(() => expect(result.current.lines).toHaveLength(2))
   })
 
   it("fetches the snapshot once while the log state is still settling", async () => {

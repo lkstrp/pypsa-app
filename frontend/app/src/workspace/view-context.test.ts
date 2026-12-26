@@ -135,6 +135,18 @@ describe("viewContext section and item", () => {
     expect(background[0].item ?? null).toBeNull()
   })
 
+  it("sends a file tab with its path, section and item", () => {
+    const file: TabDescriptor = { kind: "file", path: "data/a b.csv", projectId: P }
+    seedTabs([file])
+    useLayoutStore.getState().setFields(refOf(file), { item: "file-bars" })
+    expect(tabsOf(viewContext(P))[0]).toMatchObject({
+      kind: "file",
+      id: "data/a b.csv",
+      section: "figure",
+      item: "file-bars",
+    })
+  })
+
   it("sends neither for a report", () => {
     seedTabs([rep1])
     const [tab] = tabsOf(viewContext(P))

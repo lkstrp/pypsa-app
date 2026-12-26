@@ -37,28 +37,18 @@ describe("AppRoutes", () => {
     expect(nav.getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current")
   })
 
-  it("marks the Evals item current on /evals/schedules", () => {
-    mount("/evals/schedules")
-    const nav = within(screen.getByRole("navigation", { name: "Main" }))
-    expect(nav.getByRole("link", { name: "Evals" })).toHaveAttribute("aria-current", "page")
-  })
-
   it("shows the Batches and Schedules sub-tabs under Evals only", () => {
     mount("/evals/schedules")
     const sub = within(screen.getByRole("navigation", { name: "Evals" }))
     expect(sub.getByRole("link", { name: "Batches" })).toHaveAttribute("href", "/evals/batches")
     expect(sub.getByRole("link", { name: "Schedules" })).toHaveAttribute("aria-current", "page")
+    const nav = within(screen.getByRole("navigation", { name: "Main" }))
+    expect(nav.getByRole("link", { name: "Evals" })).toHaveAttribute("aria-current", "page")
   })
 
   it("has no Evals sub-tabs elsewhere", () => {
     mount("/")
     expect(screen.queryByRole("navigation", { name: "Evals" })).not.toBeInTheDocument()
-  })
-
-  it("renders the sessions page at /sessions", async () => {
-    http.route("/api/sessions", [])
-    mount("/sessions")
-    expect(await screen.findByText(/no sessions yet/i)).toBeInTheDocument()
   })
 
   it("renders NotFound with the path and a link home on an unknown path", () => {
@@ -74,18 +64,13 @@ describe("AppRoutes", () => {
     (path) => {
       mount(path)
       expect(screen.getByRole("heading", { name: /not found/i })).toBeInTheDocument()
+      expect(screen.getAllByRole("banner")).toHaveLength(1)
       expect(http.requests).toHaveLength(0)
     },
   )
 
-  it("renders an error state with retry when a page's fetch fails", async () => {
-    http.route("/api/sessions", { detail: "boom" }, 500)
-    mount("/sessions")
-    expect(await screen.findByText("boom")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument()
-  })
-
   it.each([
+    ["/sessions", "/api/sessions"],
     ["/inbox", "/api/inbox"],
     ["/inbox/f1", "/api/inbox/f1"],
     ["/settings", "/api/settings"],

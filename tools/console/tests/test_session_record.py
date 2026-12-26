@@ -88,6 +88,7 @@ def test_content_session_record(content: SessionRecord) -> None:
     assert content.model == "scripted"
     assert content.cost_eur is not None
     assert content.input_tokens > 0
+    assert content.tile is None
 
 
 def test_report_session_ends_on_its_report() -> None:
@@ -199,10 +200,6 @@ def test_tile_read_from_the_received_block() -> None:
     )
 
     assert _record(spans).tile == "capacity-expansion"
-
-
-def test_no_tile_without_a_received_topic(content: SessionRecord) -> None:
-    assert content.tile is None
 
 
 @pytest.mark.parametrize(

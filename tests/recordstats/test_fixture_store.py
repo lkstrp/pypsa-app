@@ -46,31 +46,21 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[StatisticsQuery]:
     return seen
 
 
-def test_compute_returns_the_same_frame_for_an_equal_query(
-    store: FixtureStore,
-) -> None:
-    fixture = store.get("empty_ports")
-    first = store.compute(_query(fixture), fixture)
-    assert store.compute(_query(fixture), fixture) is first
-
-
-def test_oracle_runs_pypsa_once_per_query(
+def test_the_store_answers_each_distinct_query_once(
     store: FixtureStore, calls: list[StatisticsQuery]
 ) -> None:
     fixture = store.get("empty_ports")
-    query = _query(fixture, groupby=["carrier"])
-    first = store.oracle(query, fixture)
-    assert store.oracle(_query(fixture, groupby=["carrier"]), fixture) is first
+    whole = store.oracle(_query(fixture), fixture)
+    ours = store.compute(_query(fixture), fixture)
+
+    assert store.oracle(_query(fixture), fixture) is whole
+    assert store.compute(_query(fixture), fixture) is ours
     assert len(calls) == 1
 
-
-def test_oracle_keys_on_the_whole_query(
-    store: FixtureStore, calls: list[StatisticsQuery]
-) -> None:
-    fixture = store.get("empty_ports")
-    store.oracle(_query(fixture, groupby=["bus"]), fixture)
-    filtered = _query(fixture, groupby=["bus"], filters={"components": ["Generator"]})
-    store.oracle(filtered, fixture)
+    # The filters are part of the key, else parity would compare stale answers.
+    filtered = _query(fixture, filters={"components": ["Generator"]})
+    assert store.oracle(filtered, fixture) is not whole
+    assert store.compute(filtered, fixture) is not ours
     assert len(calls) == 2
 
 

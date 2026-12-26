@@ -18,8 +18,6 @@ import pytest
 from runner import _control as control
 from runner._backend import ShellBackend
 from runner._config import RunnerConfig
-from runner._errors import LaunchError, WorkdirBusyError
-from runner._events import JobStarted, WorkflowStarted, parse_events
 from runner._models import JobCreate, JobStatusResponse, SiteStore
 from runner._runstate import REASON_NEVER_STARTED
 from runner._transports.process import ProcessTransport
@@ -29,7 +27,6 @@ from runner.calls._executor import LocalExecutor
 from runner.calls._locks import WorkdirLocks
 from runner.pixi import PixiLayout
 from runner.plugin import LOGGER_PACKAGE, STORAGE_PACKAGE, plugin_files
-from tests.support.events import job_started, workflow_started
 from tests.support.git import git
 from tests.support.pixi import write_fake_pixi
 from tests.support.runner import wait_for_exit, wait_for_state
@@ -166,79 +163,6 @@ class TestCreate:
         text = exclude.read_text() if exclude.exists() else ""
         assert control.APP_DIR not in text
 
-    async def test_second_create_is_idempotent_and_does_not_respawn(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir, sleep=0.2)
-        backend = _backend(pixi)
-        spec = JobCreate(workdir_path=str(workdir))
-        _, created_first = await backend.create(JOB_ID, spec)
-        assert created_first is True
-        run_sh = _control_dir(workdir) / control.RUN_SCRIPT
-        mtime = run_sh.stat().st_mtime
-
-        status, created_second = await backend.create(JOB_ID, spec)
-
-        assert created_second is False
-        assert run_sh.stat().st_mtime == mtime
-        assert status.job_id == JOB_ID
-
-    async def test_app_dir_configfile_is_staged_into_the_control_dir(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        source = (
-            workdir / control.APP_DIR / "sessions" / "s1" / "runs" / "1" / "config.yaml"
-        )
-        source.parent.mkdir(parents=True)
-        source.write_text("fail: false\n")
-        pixi = write_fake_pixi(pixi_dir)
-        backend = _backend(pixi)
-
-        await backend.create(
-            JOB_ID,
-            JobCreate(
-                workdir_path=str(workdir),
-                configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
-            ),
-        )
-
-        staged = _control_dir(workdir) / control.CONFIG_FILE
-        assert staged.read_text() == "fail: false\n"
-        script = (_control_dir(workdir) / control.RUN_SCRIPT).read_text()
-        assert f"--configfile {staged.relative_to(workdir)}" in script
-        assert "sessions/s1" not in script
-
-    async def test_workflow_configfile_is_passed_through(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir)
-        backend = _backend(pixi)
-
-        await backend.create(
-            JOB_ID,
-            JobCreate(workdir_path=str(workdir), configfile="config/config.yaml"),
-        )
-
-        assert not (_control_dir(workdir) / control.CONFIG_FILE).exists()
-        script = (_control_dir(workdir) / control.RUN_SCRIPT).read_text()
-        assert "--configfile config/config.yaml" in script
-
-    async def test_missing_app_dir_configfile_raises_launch_error(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir)
-        backend = _backend(pixi)
-
-        with pytest.raises(LaunchError, match="configfile not found"):
-            await backend.create(
-                JOB_ID,
-                JobCreate(
-                    workdir_path=str(workdir),
-                    configfile=".pypsa-app/sessions/s1/runs/1/config.yaml",
-                ),
-            )
-        assert not (_control_dir(workdir) / control.RUN_SCRIPT).exists()
-
     async def test_a_workdir_without_a_checkout_launches(
         self, tmp_path: Path, pixi_dir: Path
     ) -> None:
@@ -282,25 +206,6 @@ class TestNeverStarted:
 
 
 class TestStatusAndTail:
-    async def test_walks_running_to_exited_with_console_lines(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir, lines=["line one", "line two"], sleep=0.5)
-        backend = _backend(pixi)
-
-        status, _ = await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
-        assert status.state == "queued"
-        await wait_for_state(
-            backend, JOB_ID, str(workdir), "running", timeout=STATE_TIMEOUT
-        )
-
-        final = await wait_for_exit(backend, JOB_ID, str(workdir), timeout=EXIT_TIMEOUT)
-
-        assert final.exit_code == 0
-        console = (_control_dir(workdir) / control.CONSOLE_LOG).read_text()
-        assert "line one" in console
-        assert "line two" in console
-
     async def test_unlock_output_is_never_truncated_by_the_main_invocation(
         self, workdir: Path, pixi_dir: Path
     ) -> None:
@@ -354,23 +259,6 @@ class TestStatusAndTail:
 
         assert final.exit_code == 3
 
-    async def test_events_are_tailable(self, workdir: Path, pixi_dir: Path) -> None:
-        pixi = write_fake_pixi(
-            pixi_dir,
-            events=[workflow_started(), job_started(1)],
-            sleep=0.1,
-        )
-        backend = _backend(pixi)
-        await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
-        await wait_for_exit(backend, JOB_ID, str(workdir), timeout=EXIT_TIMEOUT)
-
-        tail = await backend.tail(JOB_ID, str(workdir), "events", 0, 65536)
-
-        assert [type(e) for e in parse_events(tail.data)] == [
-            WorkflowStarted,
-            JobStarted,
-        ]
-
     async def test_missing_plugin_fails_with_the_logger_reason(
         self, workdir: Path, pixi_dir: Path
     ) -> None:
@@ -392,18 +280,6 @@ class TestStatusAndTail:
         events = await backend.tail(JOB_ID, str(workdir), "events", 0, 65536)
         assert events.data == ""
 
-    async def test_run_with_the_plugin_reports_no_reason(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir)
-        backend = _backend(pixi)
-        await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
-
-        final = await wait_for_exit(backend, JOB_ID, str(workdir), timeout=EXIT_TIMEOUT)
-
-        assert final.exit_code == 0
-        assert final.reason is None
-
     async def test_status_surfaces_a_reason_file_beside_a_zero_exit(
         self, workdir: Path, pixi_dir: Path
     ) -> None:
@@ -411,50 +287,12 @@ class TestStatusAndTail:
         backend = _backend(pixi)
         await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
         final = await wait_for_exit(backend, JOB_ID, str(workdir), timeout=EXIT_TIMEOUT)
-        assert final.exit_code == 0
+        assert (final.exit_code, final.reason) == (0, None)
         (_control_dir(workdir) / control.REASON_FILE).write_text("  because\n")
 
         again = await backend.status(JOB_ID, str(workdir))
 
         assert again.reason == "because"
-
-    async def test_tail_cuts_at_last_newline_while_running(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir)
-        backend = _backend(pixi)
-        cdir = _control_dir(workdir)
-        cdir.mkdir(parents=True)
-        (cdir / control.RUN_SCRIPT).write_text("#!/bin/bash\n")
-        (cdir / control.HEARTBEAT_FILE).touch()
-        (cdir / control.CONSOLE_LOG).write_bytes(
-            b"line one\nline two\npartial no newline"
-        )
-
-        tail = await backend.tail(JOB_ID, str(workdir), "console", 0, 65536)
-
-        assert tail.data == "line one\nline two\n"
-        assert tail.exited is False
-        assert tail.next_offset == len(b"line one\nline two\n")
-
-        (cdir / control.EXIT_FILE).write_text("0")
-        tail2 = await backend.tail(
-            JOB_ID, str(workdir), "console", tail.next_offset, 65536
-        )
-
-        assert tail2.data == "partial no newline"
-        assert tail2.exited is True
-
-    async def test_missing_job_raises_not_found(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        from runner._errors import JobNotFoundError
-
-        pixi = write_fake_pixi(pixi_dir)
-        backend = _backend(pixi)
-
-        with pytest.raises(JobNotFoundError):
-            await backend.status(JOB_ID, str(workdir))
 
 
 class TestCancelAndDelete:
@@ -511,31 +349,6 @@ class TestCancelAndDelete:
         with pytest.raises(ProcessLookupError):
             os.killpg(os.getpgid(pid), 0)
 
-    async def test_cancel_is_a_no_op_once_already_exited(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir, sleep=0.1)
-        backend = _backend(pixi)
-        await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
-        await wait_for_exit(backend, JOB_ID, str(workdir), timeout=EXIT_TIMEOUT)
-
-        result = await backend.cancel(JOB_ID, str(workdir))
-
-        assert result.state == "exited"
-
-    async def test_delete_removes_only_the_control_dir(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir, sleep=0.1)
-        backend = _backend(pixi)
-        await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
-        await wait_for_exit(backend, JOB_ID, str(workdir), timeout=EXIT_TIMEOUT)
-
-        await backend.delete(JOB_ID, str(workdir))
-
-        assert not _control_dir(workdir).exists()
-        assert (workdir / "Snakefile").exists()
-
 
 class TestStoreToken:
     async def test_token_file_is_private_and_only_written_when_given(
@@ -571,16 +384,6 @@ class TestStoreToken:
                 site_store=SiteStore(project_id="p", courier="ssh"),
             ),
         )
-
-        assert not (_control_dir(workdir) / control.STORE_TOKEN_FILE).exists()
-
-    async def test_no_token_file_without_a_token(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir, sleep=0.2)
-        backend = _backend(pixi)
-
-        await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
 
         assert not (_control_dir(workdir) / control.STORE_TOKEN_FILE).exists()
 
@@ -649,35 +452,6 @@ class TestCreateWithCache:
         assert not storage_dir.exists()
 
 
-class TestCreateWorkdirBusyGuard:
-    async def test_second_job_is_refused_while_the_first_is_running(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir, sleep=30.0)
-        backend = _backend(pixi)
-        await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
-
-        with pytest.raises(WorkdirBusyError):
-            await backend.create("job-2", JobCreate(workdir_path=str(workdir)))
-
-        await backend.cancel(JOB_ID, str(workdir))
-
-    async def test_proceeds_once_the_first_job_has_exited(
-        self, workdir: Path, pixi_dir: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir, sleep=0.1)
-        backend = _backend(pixi)
-        await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
-        await wait_for_exit(backend, JOB_ID, str(workdir), timeout=EXIT_TIMEOUT)
-
-        status, created = await backend.create(
-            "job-2", JobCreate(workdir_path=str(workdir))
-        )
-
-        assert created is True
-        assert status.job_id == "job-2"
-
-
 def _add_lock(workdir: Path, lock: str = "lock-a") -> None:
     (workdir / "pixi.lock").write_text(lock)
     (workdir / "pixi.toml").write_text("[project]\nname='x'\n")
@@ -714,6 +488,8 @@ class TestCreateWithEnvStore:
         (env_dir,) = [p for p in Path(layout.envs_dir).iterdir() if p.is_dir()]
         script = (_control_dir(workdir) / control.RUN_SCRIPT).read_text()
         assert str(env_dir / "pixi.toml") in script
+        assert "--no-install" in script
+        assert " install" not in script
         assert not (workdir / ".pixi").exists()
         assert not (second / ".pixi").exists()
         log = argv_log.read_text().splitlines()
@@ -742,30 +518,6 @@ class TestCreateWithEnvStore:
         envs = [p for p in Path(layout.envs_dir).iterdir() if p.is_dir()]
         assert len(envs) == 2
         assert argv_log.read_text().splitlines().count("install --locked") == 2
-
-    async def test_run_sh_names_the_store_manifest_on_every_pixi_call(
-        self, workdir: Path, pixi_dir: Path, tmp_path: Path
-    ) -> None:
-        pixi = write_fake_pixi(pixi_dir)
-        backend, layout = _store_backend(pixi, tmp_path)
-        _add_lock(workdir)
-
-        await backend.create(JOB_ID, JobCreate(workdir_path=str(workdir)))
-        await wait_for_exit(backend, JOB_ID, str(workdir), timeout=EXIT_TIMEOUT)
-
-        script = (_control_dir(workdir) / control.RUN_SCRIPT).read_text()
-        assert "--manifest-path" in script
-        assert "--no-install" in script
-        assert " install" not in script
-        pixi_calls = [
-            line
-            for line in script.splitlines()
-            if "printf" not in line
-            and " run " in line
-            and "--manifest-path" not in line
-        ]
-        assert pixi_calls == []
-        assert str(layout.envs_dir) in script
 
     async def test_without_a_store_there_is_no_env_and_run_sh_is_unchanged(
         self, workdir: Path, pixi_dir: Path

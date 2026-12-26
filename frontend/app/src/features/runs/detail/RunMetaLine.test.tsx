@@ -15,6 +15,31 @@ describe("RunMetaLine budget cancel", () => {
   })
 })
 
+describe("RunMetaLine badges", () => {
+  it("marks a nonzero exit code, a study run and missing telemetry", () => {
+    render(
+      <RunMetaLine
+        run={{ ...RUN, exit_code: 1, study_id: "s1", telemetry_missing: true }}
+        projectName={undefined}
+      />,
+    )
+    expect(screen.getByText("exit 1")).toBeInTheDocument()
+    expect(screen.getByText("Bundle")).toBeInTheDocument()
+    expect(screen.getByText("no telemetry")).toBeInTheDocument()
+  })
+
+  it.each([
+    { exit_code: 0, telemetry_missing: false },
+    { exit_code: null, telemetry_missing: null },
+  ])("marks nothing and links no chat on a clean run with %j", (clean) => {
+    render(<RunMetaLine run={{ ...RUN, study_id: null, ...clean }} projectName={undefined} />)
+    expect(screen.queryByText(/^exit /)).not.toBeInTheDocument()
+    expect(screen.queryByText("Bundle")).not.toBeInTheDocument()
+    expect(screen.queryByText("no telemetry")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /dispatched from chat/i })).not.toBeInTheDocument()
+  })
+})
+
 describe("RunMetaLine narrow widths", () => {
   it("is one truncating line, not a wrapping row", () => {
     const { container } = render(<RunMetaLine run={RUN} projectName={undefined} />)

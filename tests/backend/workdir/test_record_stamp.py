@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+import shutil
+from pathlib import Path
 
 import pandas as pd
 import pypsa
@@ -20,9 +21,7 @@ from pypsa_app.backend.workdir.record import (
     read_stamp,
     write_network_record,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from recordstats import open_record
 
 
 def _network(name: str) -> pypsa.Network:
@@ -33,11 +32,21 @@ def _network(name: str) -> pypsa.Network:
     return n
 
 
-def _convert(tmp_path: Path, currency: str | None) -> Path:
-    n = _network("net")
-    source = tmp_path / "net.nc"
-    n.export_to_netcdf(source)
-    dest = tmp_path / "net.record"
+@pytest.fixture(scope="module")
+def eur_record(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One conversion for the whole module, `record` hands out copies."""
+    return _convert(tmp_path_factory.mktemp("eur"), "net", "net.nc", "EUR")
+
+
+@pytest.fixture
+def record(eur_record: Path, tmp_path: Path) -> Path:
+    return Path(shutil.copytree(eur_record, tmp_path / "net.record"))
+
+
+def _convert(tmp_path: Path, name: str, file: str, currency: str | None) -> Path:
+    source = tmp_path / file
+    _network(name).export_to_netcdf(source)
+    dest = source.with_suffix(".record")
     convert_to_record(
         source,
         dest,
@@ -45,22 +54,14 @@ def _convert(tmp_path: Path, currency: str | None) -> Path:
         origin="converted",
         source_path=None,
         run_id=None,
-        display_name="net.nc",
+        display_name=file,
         replace=True,
         currency=currency,
     )
     return dest
 
 
-@pytest.mark.parametrize("currency", ["EUR", None])
-def test_a_stamp_round_trips_its_currency(tmp_path: Path, currency: str | None) -> None:
-    stamp = read_stamp(_convert(tmp_path, currency))
-    assert stamp is not None
-    assert stamp.currency == currency
-
-
-def test_a_manifest_stamped_before_currency_existed_reads_none(tmp_path: Path) -> None:
-    record = _convert(tmp_path, "EUR")
+def test_a_manifest_stamped_before_currency_existed_reads_none(record: Path) -> None:
     manifest = record / "manifest.json"
     data = json.loads(manifest.read_text())
     del data["meta"]["pypsa_app"]["currency"]
@@ -71,24 +72,9 @@ def test_a_manifest_stamped_before_currency_existed_reads_none(tmp_path: Path) -
 
 
 def test_an_unnamed_network_is_stamped_with_its_file_stem(tmp_path: Path) -> None:
-    n = _network("")
-    source = tmp_path / "solved_2030.nc"
-    n.export_to_netcdf(source)
-    dest = tmp_path / "solved_2030.record"
-    convert_to_record(
-        source,
-        dest,
-        staging_root=tmp_path / "staging",
-        origin="converted",
-        source_path=None,
-        run_id=None,
-        display_name="solved_2030.nc",
-        replace=True,
-        currency=None,
-    )
-    stamp = read_stamp(dest)
+    stamp = read_stamp(_convert(tmp_path, "", "solved_2030.nc", None))
     assert stamp is not None
-    assert stamp.name == "solved_2030"
+    assert (stamp.name, stamp.currency) == ("solved_2030", None)
 
 
 def test_a_record_stamped_with_the_pypsa_default_name_lists_its_stem() -> None:
@@ -99,44 +85,42 @@ def test_a_record_stamped_with_the_pypsa_default_name_lists_its_stem() -> None:
 
 
 def test_the_stamp_lands_in_the_manifest_meta_beside_the_a3_schema(
-    tmp_path: Path,
+    record: Path,
 ) -> None:
-    record = _convert(tmp_path, "EUR")
+    stamp = read_stamp(record)
+    assert stamp is not None
+    assert (stamp.name, stamp.currency) == ("net", "EUR")
     manifest = json.loads((record / "manifest.json").read_text())
-    assert manifest["meta"]["pypsa_app"] == read_stamp(record).model_dump()
+    assert manifest["meta"]["pypsa_app"] == stamp.model_dump()
     assert manifest["meta"]["pypsa_app"]["format"] == RECORD_FORMAT == 3
     assert manifest["schema"]["meta"]["format"] == "pypsa-parquet"
     assert is_record_dir(record)
 
 
-def _old_layout_record(tmp_path: Path, stamp: dict) -> Path:
-    record = tmp_path / "old.record"
-    record.mkdir()
-    manifest = {"meta": {"pypsa": {"attributes": {}}, "pypsa_app": stamp}}
-    (record / "manifest.json").write_text(json.dumps(manifest))
-    return record
-
-
-def test_an_old_layout_manifest_is_no_record_dir(tmp_path: Path) -> None:
-    record = _old_layout_record(tmp_path, {"format": 1, "name": "old"})
-    assert not is_record_dir(record)
-
-
-def test_a_stamp_failing_validation_reads_as_a_bare_converted_stamp(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "manifest",
+    [{"meta": {"pypsa": {}, "pypsa_app": {"format": 1}}}, {"schema": {"meta": {}}}],
+    ids=["an-old-layout", "another-tools-record"],
+)
+def test_a_dir_without_a_pypsa_schema_is_no_record_dir(
+    tmp_path: Path, manifest: dict[str, object]
 ) -> None:
-    record = _convert(tmp_path, "EUR")
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    assert not is_record_dir(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "stamp_json", [{"format": "bad"}, {"unexpected": True}, ["not", "a", "stamp"]]
+)
+def test_a_stamp_failing_validation_reads_as_a_bare_converted_stamp(
+    record: Path, stamp_json: object
+) -> None:
     manifest = json.loads((record / "manifest.json").read_text())
-    manifest["meta"]["pypsa_app"] = {"format": "bad"}
+    manifest["meta"]["pypsa_app"] = stamp_json
     (record / "manifest.json").write_text(json.dumps(manifest))
     stamp = read_stamp(record)
     assert stamp is not None
     assert (stamp.format, stamp.name, stamp.origin) == (0, "", "converted")
-
-
-def test_a_dir_without_a_pypsa_manifest_is_no_record_dir(tmp_path: Path) -> None:
-    (tmp_path / "manifest.json").write_text(json.dumps({"schema": {"meta": {}}}))
-    assert not is_record_dir(tmp_path)
 
 
 @pytest.mark.parametrize("snapshots", [None, range(3)])
@@ -160,9 +144,13 @@ def test_write_joins_the_words_of_a_custom_column_name(tmp_path: Path) -> None:
     n.links["energy to power ratio"] = 6.0
     n.links["tag"] = "kept"
     write_network_record(n, tmp_path / "out.record")
-    assert "energy_to_power_ratio" in n.links.columns
-    assert "energy to power ratio" not in n.links.columns
-    assert "tag" in n.links.columns
+    with open_record(tmp_path / "out.record") as reader:
+        names = [c for c in reader.static_columns("Link") if "energy" in c]
+        frame = reader.static("Link", ["energy_to_power_ratio", "tag"])
+    assert names == ["energy_to_power_ratio"]
+    assert frame.to_dict("records") == [
+        {"name": "l", "energy_to_power_ratio": 6.0, "tag": "kept"}
+    ]
 
 
 def test_write_leaves_a_custom_column_whose_joined_name_is_taken(

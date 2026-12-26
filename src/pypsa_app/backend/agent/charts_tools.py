@@ -426,9 +426,11 @@ async def describe_file(ctx: RunContext[TurnDeps], path: str) -> dict[str, Any]:
     `path` is project-relative; the suffix picks the kind. A NetCDF file lists
     its variables (dims, shape, long_name, units), coordinate ranges and
     attributes; a GeoTIFF (`raster` kind) its bands, dtype, crs, width, height,
-    pixel_size, bounds, bbox in lon/lat, nodata and, for an integer raster, its
-    most frequent values with counts (`values`, `values_truncated`); a GeoJSON
-    file its geometry types, feature count, property names, bbox and crs; a CSV
+    pixel_size, bounds, bbox in lon/lat, nodata, block_bytes and, for an integer
+    raster whose blocks are not too large to read, its most frequent values with
+    counts (`values`, `values_truncated`); a GeoJSON
+    file its geometry types, feature count, property names (`numeric` lists
+    those holding numbers), bbox and crs; a CSV
     file its columns with dtypes, row count and five sample rows. Call it
     before `create_chart` on a file, to read the names a query must use. A file
     the hub does not hold yet returns its `state` and a hint for the next step.
@@ -456,11 +458,12 @@ async def place_charts(
     network: str | None = None,
     compare: str | None = None,
     inputs: str | None = None,
+    file: str | None = None,
 ) -> dict[str, Any]:
     """Put figures on a board, where the user finds them again.
 
-    The board is a network's Results board, a run folder's Inputs board or a
-    run's Compare board.
+    The board is a network's Results board, a run folder's Inputs board, a
+    run's Compare board or a project file's board.
 
     Give exactly one target. `network` is the record path from list_networks.
     `inputs` is a run folder, as list_networks and get_run_status name it under
@@ -469,7 +472,8 @@ async def place_charts(
     create_chart returns for a file). A network's Results board refuses them.
     `compare` is a run's uuid: its Compare board takes compare-source
     definitions only. Its entries are the `entry_id`s `get_run_status` lists
-    under `compare`.
+    under `compare`. `file` is a project path: its board takes file-bound
+    definitions that draw this file; a window or join may read another.
     Each item is an object: a definition, an entry or an address. A definition
     item carries a `definition` (as for create_chart) and an optional `caption`.
     An address item is `{"address": "chart:<uuid>"}` and places an existing
@@ -494,15 +498,17 @@ async def place_charts(
         db: "Session", access: "Access"
     ) -> tuple[ScopeKind, str, list[PlacedEntry]]:
         kind: ScopeKind
-        match (network, compare, inputs):
-            case (str(), None, None):
+        match (network, compare, inputs, file):
+            case (str(), None, None, None):
                 kind, scope_id = "results", network
-            case (None, str(), None):
+            case (None, str(), None, None):
                 kind, scope_id = "compare", str(calls.uuid_arg(compare, "compare"))
-            case (None, None, str()):
+            case (None, None, str(), None):
                 kind, scope_id = "inputs", inputs
+            case (None, None, None, str()):
+                kind, scope_id = "figure", file
             case _:
-                msg = "give exactly one of network, compare and inputs"
+                msg = "give exactly one of network, compare, inputs and file"
                 raise UnprocessableError(msg)
         placed = boards.place_charts(
             db, access, kind, scope_id, typed, ctx.deps.message_id
@@ -544,9 +550,9 @@ async def read_chart(ctx: RunContext[TurnDeps], address: str) -> dict[str, Any]:
 
     `chart:<uuid>` is a chart's newest version, `chart:<uuid>@<n>` version n,
     as a create_chart result names it. `network:<path>#results/<item>`,
-    `inputs:<folder>#inputs/<item>`, `run:<id>#inputs/<item>` and
-    `run:<id>#compare/<item>` are figures on a board; the item is a slug or an
-    `entry_id`.
+    `inputs:<folder>#inputs/<item>`, `run:<id>#inputs/<item>`,
+    `run:<id>#compare/<item>` and `file:<path>#figure/<item>` are figures on a
+    board; the item is a slug or an `entry_id`.
     `report:<uuid or slug>#charts/<id>` is the `::chart` line of a report with
     that `id` attribute. The result is the chart's `address`, its `place` (the
     board or report figure asked for), `version` and `newest` (null for a board

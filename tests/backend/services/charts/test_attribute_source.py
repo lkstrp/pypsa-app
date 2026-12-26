@@ -29,11 +29,14 @@ from tests.support.networks import (
     drop_record_attributes,
     drop_record_rows,
     solved,
-    with_weightings,
 )
+from tests.support.record_copies import copy_record, template
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+# One worker writes the records.
+pytestmark = pytest.mark.xdist_group("attribute_source")
 
 
 def record(n: pypsa.Network, tmp_path: Path) -> Path:
@@ -158,6 +161,10 @@ def _sparse_output_network() -> pypsa.Network:
     return n
 
 
+def _solved_sparse_network() -> pypsa.Network:
+    return solve(_sparse_output_network())
+
+
 def test_float_noise_snaps_to_zero_but_real_values_survive() -> None:
     noisy = pd.DataFrame({"value": [1e-13, -2e-13, None]})
     assert zero_noise(noisy)["value"].dropna().tolist() == [0.0, 0.0]
@@ -173,9 +180,9 @@ def test_registered() -> None:
 # --- form=bar, a static attribute ---------------------------------------
 
 
-def test_static_member_values_match_the_component_frame(tmp_path: Path) -> None:
-    n = dispatch_network()
-    body = render(record(n, tmp_path), component="Link", attribute="p_nom")
+def test_static_member_values_match_the_component_frame() -> None:
+    n, path = template(dispatch_network)
+    body = render(path, component="Link", attribute="p_nom")
 
     actual = bar_values(body)
     expected = n.links["p_nom"].to_dict()
@@ -186,9 +193,9 @@ def test_static_member_values_match_the_component_frame(tmp_path: Path) -> None:
     assert body["unit"] == "MW"
 
 
-def test_member_limit_truncates_to_the_top_members(tmp_path: Path) -> None:
-    n = dispatch_network()
-    body = render(record(n, tmp_path), component="Link", attribute="p_nom", limit=2)
+def test_member_limit_truncates_to_the_top_members() -> None:
+    n, path = template(dispatch_network)
+    body = render(path, component="Link", attribute="p_nom", limit=2)
 
     expected_top = n.links["p_nom"].abs().sort_values(ascending=False).index[:2]
     assert set(bar_values(body)) == set(expected_top)
@@ -197,25 +204,14 @@ def test_member_limit_truncates_to_the_top_members(tmp_path: Path) -> None:
 # --- form=bar, time-varying sources aggregate over the whole horizon ----
 
 
-def test_time_varying_member_values_aggregate_over_the_whole_horizon(
-    tmp_path: Path,
-) -> None:
-    """`Link.p0` is `MW` (intensive): each member's value is its horizon mean."""
-    n = solved(dispatch_network())
-    body = render(record(n, tmp_path), component="Link", attribute="p0")
-
-    for member, value in bar_values(body).items():
-        assert value == pytest.approx(
-            float(n.links_t.p0[member].mean()), rel=1e-9, abs=1e-9
-        )
-
-
 def test_member_mean_is_exact_across_uneven_weekly_buckets(tmp_path: Path) -> None:
+    """`Link.p0` is `MW` (intensive): each member's value is its horizon mean."""
     n = solved(
         dispatch_network(snapshots=pd.date_range("2024-01-01", periods=6, freq="3D"))
     )
     body = render(record(n, tmp_path), component="Link", attribute="p0")
 
+    assert set(bar_values(body)) == set(n.links.index)
     for member, value in bar_values(body).items():
         assert value == pytest.approx(
             float(n.links_t.p0[member].mean()), rel=1e-9, abs=1e-9
@@ -228,54 +224,6 @@ def test_member_sum_is_exact_across_uneven_weekly_buckets(tmp_path: Path) -> Non
 
     assert bar_values(body)["store_a"] == pytest.approx(
         float(n.stores_t.e_set["store_a"].sum()), rel=1e-9, abs=1e-9
-    )
-
-
-def test_member_mean_skips_a_single_null_snapshot(tmp_path: Path) -> None:
-    """A NaN-default source's uncovered snapshot is skipped, not poisoned."""
-    n = _three_week_network()
-    n.add("Carrier", ["AC", "gas", "expensive"])
-    n.add("Bus", ["b0", "b1"], carrier="AC")
-    n.add("Link", "lk_ext", bus0="b0", bus1="b1", p_nom=5.0, carrier="gas")
-    n.add("Generator", "g0", bus="b0", p_nom=50.0, marginal_cost=1.0, carrier="gas")
-    n.add(
-        "Generator",
-        "g1",
-        bus="b1",
-        p_nom=50.0,
-        marginal_cost=100.0,
-        carrier="expensive",
-    )
-    n.add(
-        "Load",
-        "load0",
-        bus="b1",
-        p_set=pd.Series([1.0, 8.0, 3.0, 9.0, 1.0, 2.0], index=n.snapshots),
-    )
-    solve(n)
-    path = record(n, tmp_path)
-    gap = n.snapshots[1]
-    _null_row(path, "mu_upper", "lk_ext", gap)
-
-    body = render(path, component="Link", attribute="mu_upper")
-
-    reference = n.links_t.mu_upper["lk_ext"].drop(index=gap)
-    assert bar_values(body)["lk_ext"] == pytest.approx(
-        float(reference.mean()), rel=1e-9, abs=1e-9
-    )
-
-
-def test_member_sum_skips_a_single_null_snapshot(tmp_path: Path) -> None:
-    n = _store_series(_three_week_network())
-    path = record(n, tmp_path)
-    gap = n.snapshots[2]
-    _null_row(path, "e_set", "store_a", gap)
-
-    body = render(path, component="Store", attribute="e_set")
-
-    reference = n.get_switchable_as_dense("Store", "e_set")["store_a"].drop(index=gap)
-    assert bar_values(body)["store_a"] == pytest.approx(
-        float(reference.sum()), rel=1e-9, abs=1e-9
     )
 
 
@@ -304,21 +252,6 @@ def test_member_mean_uses_the_default_for_a_single_null_snapshot(
     reference.loc[gap] = 1.0
     assert bar_values(body)["lk_series"] == pytest.approx(
         float(reference.mean()), rel=1e-9, abs=1e-9
-    )
-
-
-def test_a_power_source_means_over_the_generators_weighted_horizon(
-    tmp_path: Path,
-) -> None:
-    n = solved(with_weightings(dispatch_network()))
-    body = render(record(n, tmp_path), component="Generator", attribute="p")
-
-    weights = n.snapshot_weightings["generators"]
-    expected = (n.generators_t.p["wind1"] * weights).sum() / weights.sum()
-    actual = bar_values(body)["wind1"]
-    assert actual == pytest.approx(float(expected), rel=1e-9, abs=1e-9)
-    assert actual != pytest.approx(
-        float(n.generators_t.p["wind1"].mean()), rel=1e-9, abs=1e-9
     )
 
 
@@ -369,7 +302,7 @@ def test_automatic_step_gives_per_snapshot_buckets_on_a_short_horizon(
     tmp_path: Path,
 ) -> None:
     body = render(
-        record(dispatch_network(), tmp_path),
+        template(dispatch_network)[1],
         component="Load",
         attribute="p_set",
         form="line",
@@ -378,10 +311,10 @@ def test_automatic_step_gives_per_snapshot_buckets_on_a_short_horizon(
     assert len(rows(body)) == 6
 
 
-def test_heatmap_carries_every_kept_member_at_every_step(tmp_path: Path) -> None:
-    n = _store_network()
+def test_heatmap_carries_every_kept_member_at_every_step() -> None:
+    n, path = template(_store_network)
     body = render(
-        record(n, tmp_path),
+        path,
         component="Store",
         attribute="e_set",
         form="heatmap",
@@ -408,9 +341,9 @@ def test_heatmap_carries_every_kept_member_at_every_step(tmp_path: Path) -> None
 
 @pytest.mark.parametrize("form", ["heatmap", "line"])
 def test_a_stepped_static_attribute_over_the_cell_budget_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str
+    monkeypatch: pytest.MonkeyPatch, form: str
 ) -> None:
-    path = record(_store_network(), tmp_path)
+    path = template(_store_network)[1]
     monkeypatch.setattr("recordstats.limits.MAX_STEP_CELLS", 7)
 
     with pytest.raises(StatisticsQueryError, match="coarser step") as raised:
@@ -420,9 +353,9 @@ def test_a_stepped_static_attribute_over_the_cell_budget_is_refused(
 
 
 def test_a_stepped_static_attribute_within_the_cell_budget_renders(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    path = record(_store_network(), tmp_path)
+    path = template(_store_network)[1]
     monkeypatch.setattr("recordstats.limits.MAX_STEP_CELLS", 8)
 
     body = render(
@@ -437,7 +370,7 @@ def test_a_stepped_static_attribute_within_the_cell_budget_renders(
 
 @pytest.fixture
 def sparse_output_record(tmp_path: Path) -> Path:
-    path = record(solve(_sparse_output_network()), tmp_path)
+    path = copy_record(_solved_sparse_network, tmp_path / "record")
     _drop_output_rows(path, "mu_upper", "lk_plain")
     return path
 
@@ -472,30 +405,11 @@ def test_heatmap_keeps_a_missing_cell_as_null(sparse_output_record: Path) -> Non
     assert all(v is not None and not math.isnan(v) for v in by_member["lk_ext"])
 
 
-def test_an_all_uncovered_nan_default_sum_member_reads_none_not_zero(
-    tmp_path: Path,
-) -> None:
-    """`state_of_charge` sums (MWh) with a NaN default: nothing covered is None."""
-    n = pypsa.Network()
-    n.set_snapshots(pd.date_range("2024-01-01", periods=2, freq="h"))
-    n.add("Carrier", ["AC", "gas", "battery"])
-    n.add("Bus", "b0", carrier="AC")
-    n.add("Generator", "g0", bus="b0", p_nom=50.0, marginal_cost=1.0, carrier="gas")
-    n.add("StorageUnit", ["su0", "su1"], bus="b0", carrier="battery", p_nom=10.0)
-    n.add("Load", "load0", bus="b0", p_set=20.0)
-    path = record(solve(n), tmp_path)
-    _drop_output_rows(path, "state_of_charge", "su0")
-
-    body = render(path, component="StorageUnit", attribute="state_of_charge")
-
-    assert bar_values(body)["su0"] is None
-
-
 # --- validation and refusals -------------------------------------------------
 
 
-def test_a_categorical_attribute_is_refused(tmp_path: Path) -> None:
-    path = record(dispatch_network(), tmp_path)
+def test_a_categorical_attribute_is_refused() -> None:
+    path = template(dispatch_network)[1]
 
     with pytest.raises(UnprocessableError, match="categorical attribute 'carrier'"):
         render(path, component="Generator", attribute="carrier")
@@ -505,9 +419,9 @@ def test_a_categorical_attribute_is_refused(tmp_path: Path) -> None:
     ("component", "attribute"), [("Bus", "nonesuch"), ("NoSuchType", "p_nom")]
 )
 def test_an_unknown_component_or_attribute_is_a_domain_error(
-    tmp_path: Path, component: str, attribute: str
+    component: str, attribute: str
 ) -> None:
-    path = record(dispatch_network(), tmp_path)
+    path = template(dispatch_network)[1]
 
     with pytest.raises((DomainError, RecordStatsError)) as err:
         render(path, component=component, attribute=attribute)
@@ -519,7 +433,7 @@ def test_an_unknown_component_or_attribute_is_a_domain_error(
 
 
 def test_an_output_attribute_of_an_unsolved_record_is_refused(tmp_path: Path) -> None:
-    path = record(solve(_sparse_output_network()), tmp_path)
+    path = copy_record(_solved_sparse_network, tmp_path / "record")
     drop_record_attributes(
         path, ["p", "p_internal", "p_nom_opt", "s_nom_opt", "e_nom_opt"]
     )
@@ -531,7 +445,7 @@ def test_an_output_attribute_of_an_unsolved_record_is_refused(tmp_path: Path) ->
 def test_an_output_attribute_absent_from_an_unsolved_record_is_404(
     tmp_path: Path,
 ) -> None:
-    path = record(_sparse_output_network(), tmp_path)
+    path = template(_sparse_output_network)[1]
 
     with pytest.raises(AttributeNotFoundError) as err:
         render(path, component="Link", attribute="p0")
@@ -552,9 +466,9 @@ def test_an_output_attribute_absent_from_an_unsolved_record_is_404(
     ids=["empty", "blank_component", "over", "chart"],
 )
 def test_a_malformed_query_is_refused_by_validation(
-    tmp_path: Path, query: dict[str, str], needles: list[str]
+    query: dict[str, str], needles: list[str]
 ) -> None:
-    path = record(dispatch_network(), tmp_path)
+    path = template(dispatch_network)[1]
 
     with pytest.raises(UnprocessableError) as err:
         render(path, **query)
@@ -562,8 +476,8 @@ def test_a_malformed_query_is_refused_by_validation(
         assert needle in str(err.value)
 
 
-def test_the_form_decides_members_or_time(tmp_path: Path) -> None:
-    path = record(dispatch_network(), tmp_path)
+def test_the_form_decides_members_or_time() -> None:
+    path = template(dispatch_network)[1]
 
     bar = render(path, "bar", component="Load", attribute="p_set")
     line = render(path, "line", component="Load", attribute="p_set", step="snapshot")

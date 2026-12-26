@@ -12,8 +12,9 @@ import { geometryParams, type GeometryParams } from "../geometry"
 import { Field, Section } from "./parts"
 import { writeParams } from "./params"
 
-/** Select values, a property is `prop:<name>` so no property name can pass for None. */
+/** Select values, a property is `prop:<name>` so no property name can pass for another entry. */
 const NONE = "none"
+const AREA = "measure:area"
 const PROP = "prop:"
 const encodeProp = (name: string) => `${PROP}${name}`
 const decodeProp = (value: string) => {
@@ -26,14 +27,20 @@ const FORMS = (["choropleth", "points", "lines"] satisfies GeometryParams["form"
   (value) => ({ value, label: cap(value) }),
 )
 
-/** The file's numeric properties, then any drawn feature property holding a number. */
-function numericProperties(data: GeometryPayload["data"]): string[] {
+/**
+ * The file's numeric properties, then any drawn feature property holding a number.
+ * The drawn `measure` column is computed, so it counts only when the file has one too.
+ */
+function numericProperties(
+  data: GeometryPayload["data"],
+  measure: GeometryParams["query"]["measure"],
+): string[] {
   const names = new Set<string>(data.numeric ?? [])
   for (const feature of data.features as {
     properties?: Record<string, unknown> | null
   }[])
     for (const [key, value] of Object.entries(feature.properties ?? {}))
-      if (typeof value === "number") names.add(key)
+      if (typeof value === "number" && key !== measure) names.add(key)
   return [...names]
 }
 
@@ -52,12 +59,17 @@ export function GeometryControls({
   const join = params.query.join
   // A joined layer colours by the joined column, whatever `value` holds.
   const current = join ? join.value : params.query.value
-  const properties = data ? numericProperties(data.data) : []
+  const measure = join ? null : params.query.measure
+  const selected = measure ? AREA : current ? encodeProp(current) : NONE
+  const properties = data ? numericProperties(data.data, measure) : []
   // A saved value the payload no longer carries stays selectable.
   const names = current && !properties.includes(current) ? [current, ...properties] : properties
   const shown = join ? [join.value] : names
+  // Only drawn polygons have an area.
+  const measurable = !join && params.form === "choropleth" && data?.data.geometry === "polygon"
   const values = [
     { value: NONE, label: "None" },
+    ...(measure || measurable ? [{ value: AREA, label: "Computed area" }] : []),
     ...shown.map((n) => ({ value: encodeProp(n), label: n })),
   ]
   return (
@@ -83,16 +95,17 @@ export function GeometryControls({
         <Field label="Value">
           {(id) => (
             <Select
-              value={current ? encodeProp(current) : NONE}
+              value={selected}
               items={values}
               disabled={disabled || !!join}
               onValueChange={(v) => {
-                if (!v) return
+                if (!v || v === selected) return
                 write({
                   ...params,
                   query: {
                     ...params.query,
-                    value: v === NONE ? null : decodeProp(v),
+                    measure: v === AREA ? "area" : undefined,
+                    value: v === NONE || v === AREA ? null : decodeProp(v),
                   },
                 })
               }}

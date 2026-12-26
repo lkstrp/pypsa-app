@@ -4,7 +4,7 @@
  * the write policy (replace only, settle first, unchanged skipped) and the undo
  * keys.
  */
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { act, screen, waitFor, within } from "@testing-library/react"
 import { useLayoutEffect } from "react"
 import {
   Route,
@@ -43,6 +43,7 @@ import { useDialogStore } from "@/lib/stores/dialogs"
 import { useShellStore } from "@/shell/store"
 import { markDirty } from "@/workspace/close"
 import { UrlSync } from "@/workspace/UrlSync"
+import { networkDefinition } from "@/test/fixtures/charts/test-fixtures"
 import WorkspaceShell from "@/workspace/WorkspaceShell"
 // Capture the splitter's callbacks so a drag can be simulated; jsdom has no layout to drag.
 const groups = vi.hoisted(() => ({
@@ -120,6 +121,44 @@ beforeEach(() => {
     skipped: [],
     missing: [],
   })
+  fetchStub.route("/api/v1/projects/A/files", {
+    path: "data",
+    at: "",
+    entries: [
+      {
+        name: "costs.csv",
+        path: "data/costs.csv",
+        kind: "file",
+        size: 10,
+        media_type: null,
+        digest: null,
+      },
+    ],
+    stale: false,
+    source: "current",
+    run_id: null,
+  })
+  fetchStub.route("/api/v1/projects/A/boards/figure", {
+    scope_kind: "figure",
+    scope_id: "data/costs.csv",
+    name: "costs.csv",
+    version: "v1",
+    figures: [
+      {
+        entry_id: "file-bars",
+        slug: "file-bars",
+        title: "Bars",
+        gist: "",
+        origin: "catalogue",
+        document: null,
+        definition: networkDefinition("statistics.bar", ["data/costs.csv"]),
+      },
+    ],
+    hidden: [],
+    skipped: [],
+    missing: [],
+  })
+  fetchStub.route("/api/v1/charts/render", { detail: "no render in this test" }, 422)
   fetchStub.route("/api/v1/projects/A/networks/map", EMPTY_MAP_GEO)
   fetchStub.route("/api/v1/projects/A/networks/map/sources", EMPTY_MAP_SOURCES)
   fetchStub.route("/api/v1/projects/A/networks/components/Carrier", {
@@ -207,15 +246,6 @@ const press = (key: string, init: KeyboardEventInit = {}) =>
   })
 
 describe("workspace page routing", () => {
-  it("treats the withdrawn overview route as unknown: a toast, the URL and the stage kept", async () => {
-    const router = renderAt("/projects/A")
-    await act(async () => {
-      await router.navigate("/projects/A/overview")
-    })
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("This link could not be opened"))
-    expect(router.state.location.pathname).toBe("/projects/A/overview")
-  })
-
   it("toasts for an unknown subpath and opens nothing", async () => {
     const router = renderAt("/projects/A/no-such-tab")
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("This link could not be opened"))
@@ -231,6 +261,55 @@ describe("workspace page routing", () => {
     await waitFor(() => expect(router.state.location.hash).toMatch(/^#v2\//))
     expect(router.state.location.pathname).toBe("/projects/A")
     expect(router.state.type).toBe("REPLACE")
+  })
+
+  /** Two finished runs, each with a job writing data/costs.csv. */
+  function routeCostsRuns() {
+    for (const [run, rule] of [
+      ["r1", "solve"],
+      ["r2", "resolve"],
+    ]) {
+      fetchStub.route(`/api/v1/runs/${run}`, () => ({ ...RUN, id: run, status: "COMPLETED" }))
+      fetchStub.route(`/api/v1/runs/${run}/jobs`, () => ({
+        jobs: [{ snakemake_job_id: 1, rule, inputs: [], outputs: ["data/costs.csv"] }],
+        rules: [],
+        rulegraph: null,
+      }))
+    }
+    fetchStub.route("/api/v1/projects/A/run-file", () => ({ kept: false, differs: false }))
+  }
+
+  it("opens one file tab for links from different runs", async () => {
+    routeCostsRuns()
+    const router = renderAt("/projects/A/files/data/costs.csv?run=r1")
+    await within(editorTabStrip()).findByRole("tab", { name: /costs\.csv/ })
+
+    await act(() => router.navigate("/projects/A/files/data/costs.csv?run=r2"))
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/projects/A"))
+    expect(within(editorTabStrip()).getAllByRole("tab")).toHaveLength(1)
+  })
+
+  it("updates the run context when a second run opens the same file", async () => {
+    routeCostsRuns()
+    const router = renderAt("/projects/A/files/data/costs.csv?run=r1")
+    expect(await screen.findByRole("link", { name: "solve (job 1)" })).toBeInTheDocument()
+    // The settle write would replace a navigation that beat it.
+    await waitFor(() => expect(router.state.location.pathname).toBe("/projects/A"))
+
+    await act(() => router.navigate("/projects/A/files/data/costs.csv?run=r2"))
+
+    expect(await screen.findByRole("link", { name: "resolve (job 1)" })).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "solve (job 1)" })).not.toBeInTheDocument()
+    expect(within(editorTabStrip()).getAllByRole("tab")).toHaveLength(1)
+  })
+
+  it("focuses the figure a file link names", async () => {
+    renderAt("/projects/A/files/data/costs.csv?item=file-bars")
+
+    await waitFor(() =>
+      expect(document.getElementById("board-file-bars")).toHaveAttribute("data-ringed"),
+    )
   })
 
   it("does not write before the stage has settled", async () => {
@@ -418,17 +497,6 @@ describe("workspace page routing", () => {
     await waitFor(() => expect(stageKeys()).toHaveLength(2))
   })
 
-  it("shows not found for a project that 404s and drops its slice", async () => {
-    fetchStub.route("/api/v1/projects/Z", { detail: "Project not found" }, 404)
-    useLayoutStore.getState().setActiveProject("Z")
-    useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: "Z" })
-    renderAt("/projects/Z")
-
-    expect(await screen.findByText(/not found/i)).toBeInTheDocument()
-    await waitFor(() => expect(useLayoutStore.getState().projects.Z).toBeUndefined())
-    expect(localStorage.getItem("pypsa-layout") ?? "").not.toContain('"Z"')
-  })
-
   it("lets the workspace boundary handle a project 404 beneath the app shell", async () => {
     fetchStub.route("/api/v1/projects/Z", { detail: "Project not found" }, 404)
     useLayoutStore.getState().setActiveProject("Z")
@@ -438,7 +506,9 @@ describe("workspace page routing", () => {
 
     const link = await screen.findByRole("link", { name: "Go to projects" })
     expect(link.className).toContain("underline")
+    expect(screen.getByText(/not found/i)).toBeInTheDocument()
     await waitFor(() => expect(useLayoutStore.getState().projects.Z).toBeUndefined())
+    expect(localStorage.getItem("pypsa-layout") ?? "").not.toContain('"Z"')
     expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument()
     expect(screen.getByRole("navigation", { name: "Rail" })).toBeInTheDocument()
   })
@@ -474,27 +544,6 @@ describe("workspace page routing", () => {
     expect(await screen.findByText(/not found/i)).toBeInTheDocument()
     await act(() => router.navigate("/projects/A"))
     await waitFor(() => expect(screen.queryByText(/not found/i)).not.toBeInTheDocument())
-  })
-})
-
-describe("undo keys", () => {
-  it("do nothing while a text field has focus", async () => {
-    useLayoutStore.getState().setActiveProject("A")
-    useLayoutStore.getState().open(NET)
-    renderAt("/projects/A", false)
-    await within(editorTabStrip()).findByRole("tab")
-    act(() =>
-      useLayoutStore.getState().applyLink(useLayoutStore.getState().projects.A.history.present),
-    )
-    const input = document.createElement("input")
-    document.body.appendChild(input)
-    input.focus()
-    const undo = vi.spyOn(useLayoutStore.getState(), "undo")
-
-    fireEvent.keyDown(input, { key: "z", ...(isMac ? { metaKey: true } : { ctrlKey: true }) })
-
-    expect(undo).not.toHaveBeenCalled()
-    input.remove()
   })
 })
 

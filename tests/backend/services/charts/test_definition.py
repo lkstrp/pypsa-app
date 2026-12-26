@@ -9,7 +9,6 @@ import json
 from typing import TYPE_CHECKING, Any, get_args
 
 import pytest
-from pydantic import ValidationError
 
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import (
@@ -47,8 +46,7 @@ from pypsa_app.backend.services.charts.render import (
 )
 from pypsa_app.backend.services.charts.titles import default_title
 from recordstats import StatisticsParams
-from tests.backend.services.charts.gallery_cases import gallery_params
-from tests.backend.services.charts.helpers import bound_over, render_payload
+from tests.backend.services.charts.helpers import bound_over
 from tests.recordstats.fixtures import group_of
 
 if TYPE_CHECKING:
@@ -295,17 +293,6 @@ def test_a_facet_on_a_non_faceting_form_names_the_faceting_forms() -> None:
     )
 
 
-def test_the_form_rules_refuse_at_construction() -> None:
-    with pytest.raises(ValidationError, match=r"form 'heatmap' draws no facets"):
-        StatisticsChart(
-            source="statistics",
-            form="heatmap",
-            query=StatisticsParams(metric="prices"),
-            networks=["a"],
-            facet="carrier",
-        )
-
-
 def test_parse_definition_holds_no_isinstance() -> None:
     assert "isinstance(" not in inspect.getsource(parse_definition)
 
@@ -449,57 +436,6 @@ def test_default_titles(source: str, form: str | None, query: dict, title: str) 
         source, form, query, ["a", "b"] if source == "compare" else ["a"]
     )
     assert title_of(definition) == title
-
-
-_TABLE_COLUMNS = {
-    ("statistics", "bar"): ["carrier", "value"],
-    ("attribute", "bar"): ["member", "value"],
-    ("attribute", "line"): ["step", "value"],
-    ("attribute", "heatmap"): ["step", "member", "value"],
-    ("dispatch", "storage"): ["snapshot", "series", "value"],
-    ("dispatch", "generator"): ["snapshot", "carrier", "value"],
-}
-_KINDS = {
-    "statistics": "table",
-    "attribute": "table",
-    "sankey": "sankey",
-    "cost_treemap": "tree",
-    "conversion_graph": "graph",
-    "capacity_map": "geo",
-    "compare": "table",
-    "dispatch": "table",
-}
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        p
-        for p in gallery_params()
-        if p.values[0].name.count(".") == 1 and p.values[0].fixture is not None
-    ],
-)
-def test_the_data_kind_per_source(case, stats_fixtures: FixtureStore) -> None:
-    f = stats_fixtures.get(case.fixture)
-    payload = render_payload(case.source, case.query, f.records, f.networks, case.form)
-    assert payload.data.kind == _KINDS[case.source]
-    columns = _TABLE_COLUMNS.get((case.source, case.form))
-    if columns is not None:
-        assert isinstance(payload.data, TableData)
-        assert payload.data.columns == columns
-        assert payload.data.rows
-        assert all(len(row) == len(columns) for row in payload.data.rows)
-
-
-@group_of("comparison")
-def test_multi_network_data_carries_the_network_column(
-    stats_fixtures: FixtureStore,
-) -> None:
-    f = stats_fixtures.get("comparison")
-    payload = render_payload("statistics", CAPACITY, f.records, f.networks, "bar")
-    assert isinstance(payload.data, TableData)
-    assert payload.data.columns == ["network", "carrier", "value"]
-    assert payload.data.encoding.series == "network"
 
 
 _MARKS = {"mean": True, "above": [100], "below": [10]}

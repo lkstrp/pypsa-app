@@ -20,6 +20,7 @@ def test_local_mode_reports_version_mode_and_closed_capabilities(db: Session) ->
     assert response.version == __version__
     assert response.pypsa_version == pypsa.__version__
     assert response.mode == "local"
+    assert response.runs_enabled is True
     assert response.auth_enabled is False
     assert response.auth.enabled is False
     assert response.auth.password_login_enabled is True
@@ -83,4 +84,7 @@ def test_billing_follows_the_setting(db: Session) -> None:
 def test_agent_models_lists_the_whole_catalogue(db: Session) -> None:
     seed_agent_models(db, "m2", "m1")
 
-    assert version_response(db).agent_models == ["m1", "m2"]
+    response = version_response(db)
+
+    assert response.agent_models == ["m1", "m2"]
+    assert response.node_models["chat"] == "m1"

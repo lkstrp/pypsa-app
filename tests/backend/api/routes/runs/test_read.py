@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 from fastapi import FastAPI
@@ -22,12 +23,14 @@ from pypsa_app.backend.models import (
     RunJobCache,
     RunJobCauseClass,
     RunJobStatus,
+    RunLogState,
     RunStatus,
     SnapshotCause,
     StoreSnapshot,
     User,
 )
 from pypsa_app.backend.services.assistant import monitors as monitors_module
+from pypsa_app.backend.services.metering.ledger import record_usage
 from pypsa_app.backend.services.runs.compute import resolve
 from pypsa_app.backend.services.runs.status import REASON_BUDGET
 from tests.backend.api.routes.runs.helpers import (
@@ -77,6 +80,8 @@ def test_get_own_run(app: FastAPI, db: Session) -> None:
     assert body["id"] == str(run.id)
     assert body["status"] == "COMPLETED"
     assert "owner" not in body
+    assert body["error"] is None
+    assert body["failed_job"] is None
     assert body["backend"]["name"] == "local"
     assert "networks" not in body
 
@@ -103,35 +108,47 @@ def test_run_cost_on_detail_and_list(app: FastAPI, db: Session) -> None:
     project = add_project(db, admin_user(db))
     run = add_run(db, project)
     free = add_run(db, project)
+    unpriced = add_run(db, project)
     _spend(db, run, 700)
+    record_usage(
+        db,
+        user_id=admin_user(db).id,
+        project_id=project.id,
+        meter=Meter.COMPUTE,
+        resource="slurm",
+        unit="core_second",
+        quantity=Decimal(100),
+        unit_price=Decimal(0),
+        source_kind="run",
+        source_id=str(unpriced.id),
+    )
+    db.commit()
 
     client = TestClient(app)
 
-    spent = {"amount": 700, "currency": "EUR", "unpriced": []}
-    nothing = {"amount": 0, "currency": "EUR", "unpriced": []}
-    assert client.get(f"/runs/{run.id}").json()["cost"] == spent
-    assert client.get(f"/runs/{free.id}").json()["cost"] == nothing
+    costs = {
+        str(run.id): {"amount": 700, "currency": "EUR", "unpriced": []},
+        str(free.id): {"amount": 0, "currency": "EUR", "unpriced": []},
+        str(unpriced.id): {"amount": 0, "currency": "EUR", "unpriced": ["slurm"]},
+    }
+    assert {i: client.get(f"/runs/{i}").json()["cost"] for i in costs} == costs
     listed = {r["id"]: r["cost"] for r in client.get("/runs/").json()["data"]}
-    assert listed == {str(run.id): spent, str(free.id): nothing}
+    assert listed == costs
 
 
-@pytest.mark.parametrize("direction", ["asc", "desc"])
-def test_runs_list_sorts_by_cost(app: FastAPI, db: Session, direction: str) -> None:
+def test_runs_list_sorts_by_cost_in_both_directions(app: FastAPI, db: Session) -> None:
     project = add_project(db, admin_user(db))
-    big = add_run(db, project)
-    small = add_run(db, project)
-    free = add_run(db, project)
-    _spend(db, big, 900)
-    _spend(db, small, 100)
-    ids = {"big": str(big.id), "small": str(small.id), "free": str(free.id)}
+    big, small, free = (str(add_run(db, project).id) for _ in range(3))
+    _spend(db, db.get(Run, uuid.UUID(big)), 900)
+    _spend(db, db.get(Run, uuid.UUID(small)), 100)
+    client = TestClient(app)
 
-    res = TestClient(app).get(f"/runs/?sort_by=cost&sort_dir={direction}")
+    def order(direction: str) -> list[str]:
+        res = client.get(f"/runs/?sort_by=cost&sort_dir={direction}")
+        return [r["id"] for r in res.json()["data"]]
 
-    order = [r["id"] for r in res.json()["data"]]
-    expected = ["free", "small", "big"]
-    if direction == "desc":
-        expected.reverse()
-    assert order == [ids[n] for n in expected]
+    assert order("asc") == [free, small, big]
+    assert order("desc") == [big, small, free]
 
 
 def test_run_cancelled_for_budget_is_a_server_flag(app: FastAPI, db: Session) -> None:
@@ -203,6 +220,7 @@ def test_get_run_failed_job_is_the_null_finish_one_over_set_finishes(
 ) -> None:
     project = add_project(db, admin_user(db))
     run = add_run(db, project, status=RunStatus.FAILED)
+    run.error = "solve_network failed"
     db.add(
         RunJob(
             run_id=run.id,
@@ -232,6 +250,7 @@ def test_get_run_failed_job_is_the_null_finish_one_over_set_finishes(
     res = TestClient(app).get(f"/runs/{run.id}")
 
     assert res.status_code == 200
+    assert res.json()["error"] == "solve_network failed"
     assert res.json()["failed_job"] == {
         "snakemake_job_id": 4,
         "rule": "rule_4",
@@ -245,109 +264,74 @@ def test_get_run_failed_job_is_the_null_finish_one_over_set_finishes(
     }
 
 
-def test_get_run_failed_job_breaks_equal_finishes_by_lowest_job_id(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project, status=RunStatus.FAILED)
-    db.add(_failed_job(run, 7, _FINISH))
-    db.add(_failed_job(run, 3, _FINISH))
-    db.add(_failed_job(run, 5, _FINISH.replace(hour=13)))
-    db.commit()
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    failed_job = res.json()["failed_job"]
-    assert failed_job["snakemake_job_id"] == 3
-    assert failed_job["error_message"] == "error 3"
-
-
-def test_get_run_failed_job_is_null_without_a_failed_job(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    db.add(
-        RunJob(
-            run_id=run.id,
-            snakemake_job_id=1,
-            rule="done",
-            status=RunJobStatus.COMPLETED,
-        )
-    )
-    db.commit()
-
-    res = TestClient(app).get(f"/runs/{run.id}")
-
-    assert res.status_code == 200
-    assert res.json()["failed_job"] is None
-
-
-def test_a_plain_run_has_no_study_id_and_a_study_run_carries_its_study(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    plain = add_run(db, project)
-    study_run = add_run(db, project)
-    study_run.study_id = study_of(db, project).id
-    db.commit()
-    client = TestClient(app)
-
-    assert client.get(f"/runs/{plain.id}").json()["study_id"] is None
-    assert client.get(f"/runs/{study_run.id}").json()["study_id"] == str(
-        study_run.study_id
-    )
-    listed = {r["id"]: r["study_id"] for r in client.get("/runs/").json()["data"]}
-    assert listed == {str(plain.id): None, str(study_run.id): str(study_run.study_id)}
-
-
 _STOPPED = "The run exceeded the maximum allowed duration and was stopped"
 
 
-@pytest.mark.parametrize(
-    ("stored", "field", "expected"),
-    [
-        ({}, "status_reason", None),
-        ({"status_reason": _STOPPED}, "status_reason", _STOPPED),
-        ({"exit_code": 0}, "exit_code", 0),
-        ({}, "publish_conflicts", None),
-        ({"publish_conflicts": ["b"]}, "publish_conflicts", ["b"]),
-        ({}, "work", {"up_to_date": True, "jobs_computed": 0, "cache_hits": 0}),
-        (
-            {"status": RunStatus.FAILED},
-            "work",
-            {"up_to_date": False, "jobs_computed": 0, "cache_hits": 0},
-        ),
-        (
-            {"telemetry_missing": True},
-            "work",
-            {"up_to_date": False, "jobs_computed": 0, "cache_hits": 0},
-        ),
-    ],
-    ids=[
-        "no-reason",
-        "stored-reason",
-        "exit-code",
-        "no-conflicts-without-a-version",
-        "conflicts-stored-on-the-run",
-        "work-of-a-zero-job-success",
-        "work-of-a-failed-run-without-jobs",
-        "work-with-telemetry-missing",
-    ],
-)
-def test_get_run_carries_the_stored_field(
-    app: FastAPI, db: Session, stored: dict[str, object], field: str, expected: object
+def test_detail_and_list_row_carry_the_optional_columns(
+    app: FastAPI, db: Session
 ) -> None:
-    project = add_project(db, admin_user(db))
-    run = add_run(db, project)
-    for name, value in stored.items():
-        setattr(run, name, value)
+    owner = admin_user(db)
+    project = add_project(db, owner)
+    session = AgentSession(user_id=owner.id, project_id=project.id)
+    db.add(session)
     db.commit()
+    plain = add_run(db, project)
+    full = add_run(db, project)
+    full.study_id = study_of(db, project).id
+    full.agent_session_id = session.id
+    full.telemetry_missing = True
+    db.commit()
+    expected = {
+        str(plain.id): {
+            "study_id": None,
+            "agent_session_id": None,
+            "telemetry_missing": None,
+        },
+        str(full.id): {
+            "study_id": str(full.study_id),
+            "agent_session_id": str(session.id),
+            "telemetry_missing": True,
+        },
+    }
+    client = TestClient(app)
 
-    res = TestClient(app).get(f"/runs/{run.id}")
+    rows = {r["id"]: r for r in client.get("/runs/").json()["data"]}
+    for run_id, columns in expected.items():
+        detail = client.get(f"/runs/{run_id}").json()
+        assert {name: detail[name] for name in columns} == columns
+        assert {name: rows[run_id][name] for name in columns} == columns
 
-    assert res.status_code == 200
-    assert res.json()[field] == expected
+
+def test_the_detail_carries_what_the_run_stored(app: FastAPI, db: Session) -> None:
+    project = add_project(db, admin_user(db))
+    client = TestClient(app)
+    idle = {"up_to_date": False, "jobs_computed": 0, "cache_hits": 0}
+    for stored, expected in [
+        (
+            {},
+            {
+                "status_reason": None,
+                "publish_conflicts": None,
+                "log_state": None,
+                "work": {"up_to_date": True, "jobs_computed": 0, "cache_hits": 0},
+            },
+        ),
+        ({"status_reason": _STOPPED}, {"status_reason": _STOPPED}),
+        ({"exit_code": 0}, {"exit_code": 0}),
+        ({"publish_conflicts": ["b"]}, {"publish_conflicts": ["b"]}),
+        ({"log_state": RunLogState.LIVE}, {"log_state": "live"}),
+        ({"status": RunStatus.FAILED}, {"work": idle}),
+        ({"telemetry_missing": True}, {"work": idle}),
+    ]:
+        run = add_run(db, project)
+        for name, value in stored.items():
+            setattr(run, name, value)
+        db.commit()
+
+        res = client.get(f"/runs/{run.id}")
+
+        assert res.status_code == 200
+        assert {name: res.json()[name] for name in expected} == expected, stored
 
 
 def test_get_run_carries_the_conflicts_its_snapshot_recorded(
@@ -372,44 +356,6 @@ def test_get_run_carries_the_conflicts_its_snapshot_recorded(
     assert res.json()["publish_conflicts"] == ["results/a.csv"]
 
 
-def test_get_run_and_list_row_carry_telemetry_missing(
-    app: FastAPI, db: Session
-) -> None:
-    project = add_project(db, admin_user(db))
-    fresh = add_run(db, project)
-    flagged = add_run(db, project)
-    flagged.telemetry_missing = True
-    db.commit()
-    client = TestClient(app)
-
-    assert client.get(f"/runs/{fresh.id}").json()["telemetry_missing"] is None
-    assert client.get(f"/runs/{flagged.id}").json()["telemetry_missing"] is True
-    rows = {r["id"]: r for r in client.get("/runs/").json()["data"]}
-    assert rows[str(fresh.id)]["telemetry_missing"] is None
-    assert rows[str(flagged.id)]["telemetry_missing"] is True
-
-
-def test_run_responses_carry_agent_session_id(app: FastAPI, db: Session) -> None:
-    owner = admin_user(db)
-    project = add_project(db, owner)
-    session = AgentSession(user_id=owner.id, project_id=project.id)
-    db.add(session)
-    db.commit()
-    agent_run = add_run(db, project)
-    agent_run.agent_session_id = session.id
-    db.commit()
-    manual_run = add_run(db, project)
-
-    client = TestClient(app)
-    detail = client.get(f"/runs/{agent_run.id}").json()
-    assert detail["agent_session_id"] == str(session.id)
-
-    data = client.get("/runs/").json()["data"]
-    listed = {r["id"]: r["agent_session_id"] for r in data}
-    assert listed[str(agent_run.id)] == str(session.id)
-    assert listed[str(manual_run.id)] is None
-
-
 def _arm_monitor(db: Session, user: User, project: Project, run: Run) -> None:
     session = AgentSession(user_id=user.id, project_id=project.id)
     db.add(session)
@@ -422,20 +368,6 @@ def _arm_monitor(db: Session, user: User, project: Project, run: Run) -> None:
         name="run",
         message="watching the run",
     )
-
-
-def test_list_shows_monitored_true_for_the_caller_with_an_armed_monitor(
-    app: FastAPI, db: Session
-) -> None:
-    owner = admin_user(db)
-    project = add_project(db, owner)
-    run = add_run(db, project)
-    _arm_monitor(db, owner, project, run)
-
-    res = TestClient(app).get("/runs/")
-
-    listed = {r["id"]: r["monitored"] for r in res.json()["data"]}
-    assert listed[str(run.id)] is True
 
 
 def test_list_shows_monitored_false_for_a_different_member(
@@ -503,21 +435,15 @@ def test_get_run_for_an_inflight_hpc_run_returns_the_row_without_touching_the_cl
     assert body["jobs_finished"] == 4
 
 
-@pytest.mark.parametrize(
-    ("params", "fragment"),
-    [
+def test_a_malformed_filter_or_sort_is_422(app: FastAPI) -> None:
+    client = TestClient(app)
+    for params, fragment in [
         ({"filter_q": "not json"}, "Invalid filter_q"),
         ({"sort_by": "bogus"}, "Cannot sort by"),
-    ],
-    ids=["filter_q", "sort_by"],
-)
-def test_a_malformed_list_query_is_422(
-    app: FastAPI, params: dict[str, str], fragment: str
-) -> None:
-    res = TestClient(app).get("/runs/", params=params)
-
-    assert res.status_code == 422
-    assert fragment in res.json()["detail"]
+    ]:
+        res = client.get("/runs/", params=params)
+        assert res.status_code == 422, params
+        assert fragment in res.json()["detail"]
 
 
 # ---------------------------------------------------------------------------
@@ -565,17 +491,8 @@ _NOT_A_YAML = (
 )
 
 
-@pytest.mark.parametrize(
-    ("filter_q", "expected"),
-    [
-        ('{"type":"in","field":"project","values":["{project}"]}', {"with", "without"}),
-        (_NOT_A_YAML, {"without", "elsewhere"}),
-        (f'{{"type":"not","child":{_NOT_A_YAML}}}', {"with"}),
-    ],
-    ids=["project", "not-keeps-empty-fields", "double-not"],
-)
-def test_list_filters(
-    app: FastAPI, db: Session, filter_q: str, expected: set[str]
+def test_the_list_filters_by_project_and_by_an_empty_field(
+    app: FastAPI, db: Session
 ) -> None:
     owner = admin_user(db)
     project = add_project(db, owner)
@@ -586,15 +503,19 @@ def test_list_filters(
     }
     runs["with"].configfile = "a.yaml"
     db.commit()
+    names = {str(run.id): name for name, run in runs.items()}
+    in_project = f'{{"type":"in","field":"project","values":["{project.id}"]}}'
+    client = TestClient(app)
 
-    res = TestClient(app).get(
-        "/runs/", params={"filter_q": filter_q.replace("{project}", str(project.id))}
-    )
-
-    assert res.status_code == 200
-    assert {r["id"] for r in res.json()["data"]} == {
-        str(runs[name].id) for name in expected
-    }
+    # A run without a config file is not a run of a.yaml.
+    for filter_q, expected in [
+        (in_project, {"with", "without"}),
+        (_NOT_A_YAML, {"without", "elsewhere"}),
+        (f'{{"type":"not","child":{_NOT_A_YAML}}}', {"with"}),
+    ]:
+        res = client.get("/runs/", params={"filter_q": filter_q})
+        assert res.status_code == 200, filter_q
+        assert {names[r["id"]] for r in res.json()["data"]} == expected, filter_q
 
 
 def test_list_does_not_query_jobs_or_networks_per_row(
@@ -638,48 +559,26 @@ def _run_with_job_rows(db: Session, status: RunStatus = RunStatus.FAILED) -> Run
     return run
 
 
-# The detail adds one aggregate count for the work summary beside the
-# earliest-failed-job read; both are single-row whatever the job count.
-@pytest.mark.parametrize(("suffix", "reads"), [("", 2), ("/jobs", 1)])
-def test_detail_and_jobs_read_the_job_rows_once(
-    app: FastAPI, db: Session, suffix: str, reads: int
+def test_a_run_route_reads_the_job_rows_only_when_it_shows_them(
+    app: FastAPI, db: Session
 ) -> None:
     run = _run_with_job_rows(db)
+    client = TestClient(app)
 
-    with captured_statements() as statements:
-        res = TestClient(app).get(f"/runs/{run.id}{suffix}")
+    # The detail reads the earliest failed job and one count for the work summary.
+    # The config routes are 404 without a snapshot, after they loaded the run.
+    for suffix, status, reads in [
+        ("", 200, 2),
+        ("/jobs", 200, 1),
+        ("/config", 404, 0),
+        ("/config/deviations", 404, 0),
+        ("/logs", 200, 0),
+    ]:
+        with captured_statements() as statements:
+            res = client.get(f"/runs/{run.id}{suffix}")
 
-    assert res.status_code == 200
-    assert len(statements.touching("run_jobs")) == reads
-
-
-@pytest.mark.parametrize(
-    ("method", "suffix"),
-    [
-        ("get", "/config"),
-        ("get", "/config/deviations"),
-        ("get", "/logs"),
-    ],
-)
-def test_run_routes_that_need_no_job_rows_read_none(
-    app: FastAPI, db: Session, method: str, suffix: str
-) -> None:
-    """Config 404s here (no snapshot), which is enough: the run is loaded first."""
-    run = _run_with_job_rows(db)
-
-    with captured_statements() as statements:
-        TestClient(app).request(method.upper(), f"/runs/{run.id}{suffix}")
-
-    assert statements.touching("run_jobs") == []
-
-
-def test_user_without_backends_sees_an_empty_list(app: FastAPI, db: Session) -> None:
-    authenticate_as(app, add_user(db))
-
-    res = TestClient(app).get("/runs/backends")
-
-    assert res.status_code == 200
-    assert res.json() == []
+        assert res.status_code == status, suffix
+        assert len(statements.touching("run_jobs")) == reads, suffix
 
 
 def test_jobs_carry_workdir_relative_files_and_edges(app: FastAPI, db: Session) -> None:

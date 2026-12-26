@@ -22,15 +22,9 @@ describe("runLabel", () => {
     ).toBe("config.validator.yaml")
   })
 
-  it("falls back to the repo name when configfile is null", () => {
-    expect(runLabel(null, "https://github.com/PyPSA/pypsa-eur.git")).toBe("pypsa-eur")
-  })
-
-  it("falls back to the repo name when configfile is empty", () => {
-    expect(runLabel("", "https://github.com/PyPSA/pypsa-eur")).toBe("pypsa-eur")
-  })
-
-  it("falls back to the repo name when configfile is undefined", () => {
-    expect(runLabel(undefined, "https://github.com/PyPSA/pypsa-eur")).toBe("pypsa-eur")
+  it("falls back to the repo name without a configfile", () => {
+    for (const configfile of [null, "", undefined]) {
+      expect(runLabel(configfile, "https://github.com/PyPSA/pypsa-eur.git")).toBe("pypsa-eur")
+    }
   })
 })

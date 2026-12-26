@@ -576,6 +576,11 @@ html:not(.dark) [data-slot="input-group"] [data-slot="input-group-control"] {
 .report-doc .ProseMirror > *:first-child {
   margin-top: 0;
 }
+/* A reference chip is an anchor inside a node view and keeps its own look. */
+.report-doc .ProseMirror a:not([data-node-view-wrapper] *) {
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+}
 .report-doc .ProseMirror ul,
 .report-doc .ProseMirror ol {
   margin: 0.75em 0;

@@ -7,6 +7,7 @@ got 404 for an id that does not exist and 401 for one that does — a way to tes
 whether a user id is real without being allowed to read it.
 """
 
+import re
 import uuid
 
 import pytest
@@ -52,67 +53,6 @@ def as_plain_user(app: FastAPI) -> None:
     authenticate_as(app, user)
 
 
-BACKEND_ROUTES = [
-    ("GET", "/admin/backends"),
-    ("GET", "/admin/backends/{bid}"),
-    ("PUT", "/admin/backends/{bid}/allowlist"),
-]
-
-
-@pytest.mark.parametrize(("method", "path"), BACKEND_ROUTES)
-def test_backend_routes_refuse_anonymous_callers(
-    method: str, path: str, app: FastAPI, real_user_id: uuid.UUID
-) -> None:
-    anonymous(app)
-    url = path.format(bid=uuid.uuid4(), uid=real_user_id)
-
-    res = TestClient(app).request(method, url, json={"user_id": str(real_user_id)})
-
-    assert res.status_code == 401
-
-
-def test_unauthorized_callers_cannot_tell_real_user_ids_from_invented_ones(
-    app: FastAPI, real_user_id: uuid.UUID
-) -> None:
-    """The whole point of resolving the admin gate before the lookup."""
-    anonymous(app)
-    client = TestClient(app)
-
-    existing = client.get(f"/admin/users/{real_user_id}")
-    invented = client.get(f"/admin/users/{uuid.uuid4()}")
-
-    assert existing.status_code == invented.status_code == 401
-
-
-def test_admin_user_is_403_for_a_member_on_a_real_and_an_invented_id(
-    app: FastAPI, real_user_id: uuid.UUID
-) -> None:
-    as_plain_user(app)
-    client = TestClient(app)
-
-    existing = client.get(f"/admin/users/{real_user_id}")
-    invented = client.get(f"/admin/users/{uuid.uuid4()}")
-
-    assert existing.status_code == invented.status_code == 403
-
-
-def test_admin_backend_is_403_for_a_member_on_a_real_and_an_invented_id(
-    app: FastAPI,
-) -> None:
-    with new_session() as db:
-        backend = ComputeBackendRow(name="probe", type="local")
-        db.add(backend)
-        db.commit()
-        real_id = backend.id
-    as_plain_user(app)
-    client = TestClient(app)
-
-    existing = client.get(f"/admin/backends/{real_id}")
-    invented = client.get(f"/admin/backends/{uuid.uuid4()}")
-
-    assert existing.status_code == invented.status_code == 403
-
-
 def test_an_admin_gets_404_for_an_invented_user_or_backend_id(app: FastAPI) -> None:
     with new_session() as db:
         admin = User(
@@ -128,35 +68,37 @@ def test_an_admin_gets_404_for_an_invented_user_or_backend_id(app: FastAPI) -> N
     assert client.get(f"/admin/backends/{uuid.uuid4()}").status_code == 404
 
 
-NON_ADMIN_ROUTES = [
-    ("GET", "/admin/backends", None),
-    ("GET", "/admin/backends/{other}", None),
-    ("PUT", "/admin/backends/{other}/allowlist", {"user_id": "{uid}"}),
-    ("GET", "/admin/users", None),
-    ("GET", "/admin/users/{uid}/wallet", None),
-    ("PATCH", "/admin/users/{uid}/wallet", {"hard_limit": False}),
-    ("POST", "/admin/users/{uid}/wallet/grants", {"amount": 1}),
-    ("GET", "/admin/usage", None),
-    ("GET", "/admin/projects", None),
-    ("GET", "/admin/sessions", None),
-    ("DELETE", "/admin/sessions/{other}", None),
-    ("DELETE", "/admin/cache/redis", None),
-]
-
-
-@pytest.mark.parametrize(("method", "path", "body"), NON_ADMIN_ROUTES)
-def test_admin_routes_are_403_for_a_signed_in_non_admin(
-    method: str, path: str, body: dict | None, app: FastAPI, real_user_id: uuid.UUID
+@pytest.mark.parametrize(
+    ("signed_in", "status"), [(False, 401), (True, 403)], ids=["anonymous", "member"]
+)
+def test_every_admin_route_refuses_before_it_looks_anything_up(
+    app: FastAPI, real_user_id: uuid.UUID, *, signed_in: bool, status: int
 ) -> None:
-    as_plain_user(app)
-    url = path.format(other=uuid.uuid4(), uid=real_user_id)
-    if body is not None:
-        body = {
-            k: v.format(uid=real_user_id) if isinstance(v, str) else v
-            for k, v in body.items()
-        }
+    """A real id and an invented one answer alike, so neither can be probed for."""
+    with new_session() as db:
+        backend = ComputeBackendRow(name="probe", type="local")
+        db.add(backend)
+        db.commit()
+        real = {"user_id": real_user_id, "backend_id": backend.id}
+    if signed_in:
+        as_plain_user(app)
+    else:
+        anonymous(app)
+    client = TestClient(app)
+    routes = [
+        (method.upper(), path)
+        for path, methods in app.openapi()["paths"].items()
+        for method in methods
+    ]
+    assert len(routes) > 20
 
-    res = TestClient(app).request(method, url, json=body)
+    leaks = {}
+    for method, path in routes:
+        names = re.findall(r"{(\w+)}", path)
+        for ids in (real, {}):
+            url = path.format_map({n: ids.get(n, uuid.uuid4()) for n in names})
+            code = client.request(method, url).status_code
+            if code != status:
+                leaks[method, path, bool(ids)] = code
 
-    assert res.status_code == 403
-    assert "permission to perform" in res.json()["detail"]
+    assert leaks == {}

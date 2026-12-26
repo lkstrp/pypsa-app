@@ -64,13 +64,20 @@ beforeEach(() => {
 })
 
 describe("MapPalette layers menu", () => {
-  it("renders the three basemap radios and picks into the basemap store", async () => {
+  it("lists the basemap radios and the branch layers, and picks into the basemap store", async () => {
     const user = userEvent.setup()
     renderPalette()
 
     await user.click(screen.getByRole("button", { name: "Layers" }))
 
-    expect(await screen.findAllByRole("menuitemradio")).toHaveLength(3)
+    expect(await screen.findByText("Basemap")).toBeInTheDocument()
+    expect(screen.getByRole("menuitemcheckbox", { name: "Line" })).toBeInTheDocument()
+    expect(screen.getByRole("menuitemcheckbox", { name: "Link · H2" })).toBeInTheDocument()
+    // The network has no real line paths to offer.
+    expect(
+      screen.queryByRole("menuitemcheckbox", { name: "Real line paths" }),
+    ).not.toBeInTheDocument()
+    expect(screen.getAllByRole("menuitemradio")).toHaveLength(3)
     expect(screen.getByRole("menuitemradio", { name: "Light" })).toHaveAttribute(
       "aria-checked",
       "true",
@@ -82,51 +89,7 @@ describe("MapPalette layers menu", () => {
     })
   })
 
-  it("opens without throwing and lists the basemap label and branch-key checkboxes", async () => {
-    const user = userEvent.setup()
-    renderPalette()
-
-    await user.click(screen.getByRole("button", { name: "Layers" }))
-
-    expect(await screen.findByText("Basemap")).toBeInTheDocument()
-    expect(screen.getByRole("menuitemcheckbox", { name: "Line" })).toBeInTheDocument()
-    expect(screen.getByRole("menuitemcheckbox", { name: "Link · H2" })).toBeInTheDocument()
-    expect(screen.getByRole("menuitemradio", { name: "Light" })).toBeInTheDocument()
-  })
-
-  it("omits the real line paths item when hasGeometry is false", async () => {
-    const user = userEvent.setup()
-    renderPalette()
-
-    await user.click(screen.getByRole("button", { name: "Layers" }))
-
-    expect(await screen.findByText("Basemap")).toBeInTheDocument()
-    expect(
-      screen.queryByRole("menuitemcheckbox", { name: "Real line paths" }),
-    ).not.toBeInTheDocument()
-  })
-
-  it("shows the real line paths item checked per geometry when hasGeometry is true", async () => {
-    const user = userEvent.setup()
-    renderPalette({
-      layers: {
-        keys: branchKeys(GEO),
-        hidden: new Set(),
-        onToggle: vi.fn(),
-        hasGeometry: true,
-        geometry: true,
-        onGeometry: vi.fn(),
-      },
-    })
-
-    await user.click(screen.getByRole("button", { name: "Layers" }))
-
-    expect(
-      await screen.findByRole("menuitemcheckbox", { name: "Real line paths" }),
-    ).toHaveAttribute("aria-checked", "true")
-  })
-
-  it("toggles onGeometry with the flipped value", async () => {
+  it("shows the real line paths item checked per geometry and flips it", async () => {
     const user = userEvent.setup()
     const onGeometry = vi.fn()
     renderPalette({
@@ -135,38 +98,32 @@ describe("MapPalette layers menu", () => {
         hidden: new Set(),
         onToggle: vi.fn(),
         hasGeometry: true,
-        geometry: false,
+        geometry: true,
         onGeometry,
       },
     })
 
     await user.click(screen.getByRole("button", { name: "Layers" }))
-    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Real line paths" }))
 
-    expect(onGeometry).toHaveBeenCalledWith(true)
+    const paths = await screen.findByRole("menuitemcheckbox", { name: "Real line paths" })
+    expect(paths).toHaveAttribute("aria-checked", "true")
+    await user.click(paths)
+    expect(onGeometry).toHaveBeenCalledWith(false)
   })
 })
 
 describe("MapPalette search popover", () => {
-  it("caps the shown hits at 8 even when more are passed", async () => {
+  it("labels its input and caps the shown hits at 8 even when more are passed", async () => {
     const user = userEvent.setup()
     const hits = Array.from({ length: 12 }, (_, i) => `bus-${i}`)
     renderPalette({ search: { query: "bus", onQuery: vi.fn(), hits, onPick: vi.fn() } })
 
     await user.click(screen.getByRole("button", { name: "Search buses" }))
 
-    expect(await screen.findByText("bus-0")).toBeInTheDocument()
+    expect(await screen.findByRole("textbox", { name: "Search buses" })).toBeInTheDocument()
+    expect(screen.getByText("bus-0")).toBeInTheDocument()
     expect(screen.getByText("bus-7")).toBeInTheDocument()
     expect(screen.queryByText("bus-8")).not.toBeInTheDocument()
     expect(screen.queryByText("bus-11")).not.toBeInTheDocument()
-  })
-
-  it("labels the search input for assistive tech", async () => {
-    const user = userEvent.setup()
-    renderPalette({ search: { query: "", onQuery: vi.fn(), hits: [], onPick: vi.fn() } })
-
-    await user.click(screen.getByRole("button", { name: "Search buses" }))
-
-    expect(await screen.findByRole("textbox", { name: "Search buses" })).toBeInTheDocument()
   })
 })

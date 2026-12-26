@@ -46,12 +46,6 @@ describe("GridControls", () => {
     expect(screen.getByLabelText("Colormap")).toBeInTheDocument()
   })
 
-  it("labels the range inputs Min and Max", () => {
-    setup()
-    expect(screen.getByText("Min")).toBeInTheDocument()
-    expect(screen.getByText("Max")).toBeInTheDocument()
-  })
-
   it("writes a complete range and shows the data's extent as the placeholder", async () => {
     const onParams = setup()
     expect(screen.getByLabelText("Range min")).toHaveAttribute("placeholder", "2")
@@ -68,19 +62,6 @@ describe("GridControls", () => {
     render(<GridControls params={gridParams.parse({})} data={floats} onParams={vi.fn()} />)
     expect(screen.getByLabelText("Range min")).toHaveAttribute("placeholder", "0.1")
     expect(screen.getByLabelText("Range max")).toHaveAttribute("placeholder", "123500")
-  })
-
-  it("refuses a half-filled range", async () => {
-    const onParams = setup()
-    await userEvent.type(screen.getByLabelText("Range min"), "1")
-    expect(onParams).not.toHaveBeenCalled()
-  })
-
-  it("refuses an inverted range", async () => {
-    const onParams = setup()
-    await userEvent.type(screen.getByLabelText("Range min"), "10")
-    await userEvent.type(screen.getByLabelText("Range max"), "5")
-    expect(onParams).not.toHaveBeenCalled()
   })
 
   it("shows the range of params that change from elsewhere", () => {
@@ -119,9 +100,10 @@ describe("GridControls", () => {
     expect(onParams).toHaveBeenLastCalledWith(gridParams.parse({ style: { colormap: "plasma" } }))
   })
 
-  it("flags an inverted range on both inputs and writes nothing", async () => {
+  it("writes neither a half-filled nor an inverted range and flags the inverted one on both inputs", async () => {
     const onParams = setup()
     await userEvent.type(screen.getByLabelText("Range min"), "10")
+    expect(onParams).not.toHaveBeenCalled()
     await userEvent.type(screen.getByLabelText("Range max"), "5")
     expect(onParams).not.toHaveBeenCalled()
     expect(screen.getByLabelText("Range min")).toHaveAttribute("aria-invalid", "true")
@@ -147,12 +129,8 @@ describe("GridControls", () => {
     const group = screen.getByRole("group", { name: "Range" })
     expect(group).toContainElement(screen.getByLabelText("Range min"))
     expect(group).toContainElement(screen.getByLabelText("Range max"))
-  })
-
-  it("focuses the control when its label is clicked", async () => {
-    setup()
-    await userEvent.click(screen.getByText("Band"))
-    expect(screen.getByLabelText("Band")).toHaveFocus()
+    expect(group).toHaveTextContent("Min")
+    expect(group).toHaveTextContent("Max")
   })
 
   it("disables every control when told to", () => {

@@ -28,6 +28,7 @@ from tests.support.agent_monitors import add_run
 from tests.support.compare_runs import run_with_members
 from tests.support.documents import add_report
 from tests.support.users import add_project, add_user, editor_access
+from tests.support.workdir import add_live_run, put_file
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -425,40 +426,23 @@ def _run_with_members(db: Session):
     return editor_access(project), str(run_with_members(db, project).id)
 
 
-def test_an_item_resolves_to_its_entry_id(db: Session) -> None:
+def test_an_item_of_a_board_opens_or_is_refused_with_the_way_out(db: Session) -> None:
     access, run_id = _run_with_members(db)
-    figure = next(
-        f for f in boards.board(db, access, "compare", run_id).figures if f.slug
-    )
+    board = boards.board(db, access, "compare", run_id)
+    shown, hidden = [f for f in board.figures if f.slug][:2]
+    boards.remove_entry(db, access, "compare", run_id, hidden.slug)
+    at = f"run:{run_id}#compare/"
 
-    shown = resolve_shown(db, access, f"run:{run_id}#compare/{figure.slug}")
-
-    assert (shown.section, shown.item) == ("compare", figure.entry_id)
-
-
-def test_an_unknown_item_lists_the_entries_on_the_board(db: Session) -> None:
-    access, run_id = _run_with_members(db)
-    figure = next(
-        f for f in boards.board(db, access, "compare", run_id).figures if f.slug
-    )
-
-    with pytest.raises(NotFoundError, match="'nope'") as e:
-        resolve_shown(db, access, f"run:{run_id}#compare/nope")
-
-    assert figure.entry_id in str(e.value)
-
-
-def test_a_hidden_item_must_be_placed_first(db: Session) -> None:
-    access, run_id = _run_with_members(db)
-    figure = next(
-        f for f in boards.board(db, access, "compare", run_id).figures if f.slug
-    )
-    boards.remove_entry(db, access, "compare", run_id, figure.slug)
-
-    with pytest.raises(UnprocessableError, match="place_charts") as e:
-        resolve_shown(db, access, f"run:{run_id}#compare/{figure.slug}")
-
-    assert figure.slug in str(e.value)
+    opened = resolve_shown(db, access, at + shown.slug)
+    assert (opened.section, opened.item) == ("compare", shown.entry_id)
+    with pytest.raises(NotFoundError, match="'nope'") as unknown:
+        resolve_shown(db, access, at + "nope")
+    assert shown.entry_id in str(unknown.value)
+    with pytest.raises(UnprocessableError, match="place_charts") as removed:
+        resolve_shown(db, access, at + hidden.slug)
+    assert hidden.slug in str(removed.value)
+    with pytest.raises(UnprocessableError, match="is skipped"):
+        resolve_shown(db, access, at + board.skipped[0].slug)
 
 
 def test_a_run_inputs_item_goes_through_the_run_folder(db: Session) -> None:
@@ -522,3 +506,84 @@ def test_two_shows_of_one_tab_append_two_adds() -> None:
 
     assert [(a.section, a.item) for a in plan.adds] == [("map", None), ("results", "x")]
     assert " at #results/x " in plan.lines[1]
+
+
+@pytest.fixture
+def filed(store_env):
+    db, _user, project = store_env
+    put_file(project, "data/costs.csv", b"name,cost\nwind,1\nsolar,2\n")
+    return db, project, editor_access(project)
+
+
+@pytest.mark.parametrize("text", ["file:data/costs.csv", "file:./data//costs.csv"])
+def test_a_file_resolves_to_its_normalized_path(filed, text: str) -> None:
+    db, _project, access = filed
+
+    surface, name = resolve_surface(db, access, text)
+
+    assert surface == StageSurface(kind="file", id="data/costs.csv")
+    assert name == "file costs.csv"
+
+
+@pytest.mark.parametrize(
+    "path", ["data/nope.csv", "data", "", "../costs.csv", "/etc/passwd", ".git/config"]
+)
+@pytest.mark.parametrize("live", [False, True], ids=["idle", "live"])
+def test_a_path_the_project_cannot_have_is_refused(
+    filed, path: str, *, live: bool
+) -> None:
+    db, project, access = filed
+    if live and path == "data/nope.csv":
+        pytest.skip("a live run's file is not on the hub yet")
+    if live:
+        add_live_run(db, project)
+
+    with pytest.raises(UnprocessableError, match="No file"):
+        resolve_surface(db, access, f"file:{path}")
+
+
+def test_a_file_a_live_run_holds_back_resolves(filed) -> None:
+    db, project, access = filed
+    add_live_run(db, project)
+
+    surface, _ = resolve_surface(db, access, "file:results/later.csv")
+
+    assert surface == StageSurface(kind="file", id="results/later.csv")
+
+
+def test_a_file_figure_resolves_to_its_entry_id(filed) -> None:
+    db, _project, access = filed
+    figure = boards.board(db, access, "figure", "data/costs.csv").figures[0]
+
+    shown = resolve_shown(db, access, f"file:data/costs.csv#figure/{figure.slug}")
+
+    assert (shown.section, shown.item) == ("figure", figure.entry_id)
+
+
+@pytest.mark.parametrize(
+    ("text", "error", "words"),
+    [
+        ("file:data/costs.csv#map", UnprocessableError, "figure"),
+        ("file:data/costs.csv#figure/nope", NotFoundError, "'nope'"),
+        ("file:data/nope.csv#figure/file-bars", UnprocessableError, "No file"),
+    ],
+)
+def test_a_bad_file_address_is_refused_with_its_reason(
+    filed, text: str, error: type[Exception], words: str
+) -> None:
+    db, _project, access = filed
+
+    with pytest.raises(error, match=words):
+        resolve_shown(db, access, text)
+
+
+def test_the_block_names_an_open_file_tab_by_its_path(db: Session) -> None:
+    project = add_project(db, add_user(db))
+    tab = {**_tab("file", "data/costs.csv"), "section": "figure", "item": "file-bars"}
+
+    view = describe_stage(db, project.id, _context(_pane(tab)))
+
+    assert (
+        '- file "costs.csv", address file:data/costs.csv '
+        "(shown, open at #figure/file-bars)" in view.line
+    )

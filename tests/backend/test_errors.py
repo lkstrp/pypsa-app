@@ -14,6 +14,7 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
+from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.auth.federation import (
     EmailConflictError,
     ProvisioningDisabledError,
@@ -43,6 +44,7 @@ from pypsa_app.backend.workdir.paths import WorkflowNotReadyError
 from recordstats import (
     AttributeNotFoundError,
     FlatRecordRequired,
+    RecordUnavailableError,
     StatisticsQueryError,
 )
 
@@ -100,8 +102,12 @@ def _named(body: _Named) -> None:
 
 
 @pytest.fixture
-def routers() -> tuple[tuple[APIRouter, str], ...]:
-    return ((router, ""),)
+def app() -> FastAPI:
+    """The handlers over the routes above. No route here reads a database."""
+    app = FastAPI()
+    install_exception_handlers(app)
+    app.include_router(router)
+    return app
 
 
 def test_an_unexpected_exception_still_answers_500(app: FastAPI) -> None:
@@ -169,8 +175,9 @@ def test_sanitize_error_keeps_a_domain_detail_and_hides_the_rest(
     [
         (FlatRecordRequired(), 422),
         (AttributeNotFoundError("no such attribute"), 404),
+        (RecordUnavailableError("disk full"), 503),
     ],
-    ids=["flat-record", "missing-attribute"],
+    ids=["flat-record", "missing-attribute", "record-unavailable"],
 )
 def test_a_recordstats_refusal_maps_to_its_status(exc: Exception, status: int) -> None:
     assert recordstats_status(exc) == status

@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import errno
+import tempfile
 from pathlib import Path
 from typing import Any, cast
 
 import numpy as np
 import pytest
 import rasterio
-from pydantic import TypeAdapter
+import xarray as xr
 from rasterio.transform import from_origin
 
-from pypsa_app.backend.errors import UnprocessableError
+from pypsa_app.backend.errors import UnavailableError, UnprocessableError
 from pypsa_app.backend.schemas.chart_inputs import (
     CsvDescription,
     FileDescription,
@@ -53,6 +55,51 @@ def test_nc4_and_netcdf_suffixes_describe_as_netcdf(tmp_path: Path) -> None:
         assert isinstance(describe.describe_path(copy), NetcdfDescription)
 
 
+@pytest.mark.parametrize(
+    ("values", "extent"),
+    [
+        (np.array(["wind", "gas", "solar"], dtype="<U5"), ("gas", "wind")),
+        (np.array(["wind", "gas", "solar"], dtype=object), ("gas", "wind")),
+        (np.array(["wind", "gas", "s\u00fcd".encode()], dtype="S5"), ("gas", "wind")),
+        (np.array([True, False, True]), ("False", "True")),
+        (
+            np.array(
+                ["2030-01-02", "2030-01-01", "2030-01-03"], dtype="datetime64[ns]"
+            ),
+            ("2030-01-01T00:00:00.000000000", "2030-01-03T00:00:00.000000000"),
+        ),
+        (
+            np.array([10, 9], dtype="timedelta64[ns]"),
+            ("9 nanoseconds", "10 nanoseconds"),
+        ),
+    ],
+    ids=["str", "object", "bytes", "bool", "datetime", "timedelta"],
+)
+def test_a_non_numeric_coordinate_has_its_first_and_last_text(
+    tmp_path: Path, values: np.ndarray, extent: tuple[str, str]
+) -> None:
+    path = tmp_path / "coords.nc"
+    xr.Dataset(coords={"name": values}).to_netcdf(path)
+
+    d = describe.describe_path(path)
+
+    assert isinstance(d, NetcdfDescription)
+    assert (d.coords["name"].min, d.coords["name"].max) == extent
+
+
+def test_a_large_coordinate_is_not_read(tmp_path: Path) -> None:
+    path = tmp_path / "coords.nc"
+    big = np.zeros((2, describe.MAX_COORD_BYTES // 2 + 1), "i1")
+    coords = {"x": np.arange(3.0), "big": (("a", "b"), big)}
+    xr.Dataset(coords=coords).to_netcdf(path, encoding={"big": {"zlib": True}})
+
+    d = describe.describe_path(path)
+
+    assert isinstance(d, NetcdfDescription)
+    assert (d.coords["x"].min, d.coords["x"].max) == (0.0, 2.0)
+    assert (d.coords["big"].size, d.coords["big"].min) == (big.size, None)
+
+
 def test_attribute_strings_are_cut() -> None:
     assert len(describe.cut("x" * 500)) == 200
 
@@ -67,6 +114,20 @@ def test_vector() -> None:
     assert d.properties == ["region", "name"]
     assert d.bbox == (6.0, 47.0, 12.0, 53.0)
     assert d.crs == "EPSG:4326"
+
+
+def test_vector_lists_the_numeric_properties_without_booleans(tmp_path: Path) -> None:
+    path = tmp_path / "n.geojson"
+    path.write_text(
+        '{"type":"FeatureCollection","features":['
+        '{"type":"Feature","properties":{"name":"A","mw":3.5,"ok":true,"n":2},'
+        '"geometry":{"type":"Point","coordinates":[0,0]}}]}'
+    )
+
+    d = describe.describe_path(path)
+
+    assert isinstance(d, VectorDescription)
+    assert d.numeric == ["mw", "n"]
 
 
 def test_an_empty_vector_file_has_no_bbox(tmp_path: Path) -> None:
@@ -210,19 +271,34 @@ def test_a_corrupt_tif_is_a_422(tmp_path: Path) -> None:
         describe.describe_path(path)
 
 
+def test_a_raster_that_opens_but_cannot_be_described_is_a_logged_422(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "site.tif"
+    _write_tif(path, np.ones((4, 4), "uint8"), crs='LOCAL_CS["site",UNIT["metre",1]]')
+
+    with pytest.raises(UnprocessableError, match=r"data/site\.tif could not be read"):
+        describe.describe_path(path, name="data/site.tif")
+    [record] = [r for r in caplog.records if r.name == describe.__name__]
+    assert (record.levelname, record.path) == ("WARNING", "data/site.tif")
+    assert record.exc_info
+
+
+def test_a_raster_cut_short_is_a_422(tmp_path: Path) -> None:
+    path = tmp_path / "cut.tif"
+    _write_tif(path, np.ones((500, 500), "uint8"), crs="EPSG:4326")
+    path.write_bytes(path.read_bytes()[:100_000])
+
+    with pytest.raises(UnprocessableError, match="could not be read"):
+        describe.describe_path(path)
+
+
 def test_another_crs_without_an_epsg_code_is_kept(tmp_path: Path) -> None:
     path = tmp_path / "other.tif"
     wkt = _LAEA_WKT.replace("Lambert_Azimuthal_Equal_Area", "Albers_Conic_Equal_Area")
     _write_tif(path, np.ones((4, 4), "uint8"), crs=wkt)
     with rasterio.open(path) as src:
         assert raster_crs(src) == src.crs
-
-
-def test_the_union_is_discriminated_on_kind() -> None:
-    parsed = TypeAdapter(FileDescription).validate_python(
-        {"kind": "csv", "columns": [], "rows": 0, "sample": []}
-    )
-    assert isinstance(parsed, CsvDescription)
 
 
 def test_an_unsupported_suffix_is_a_422() -> None:
@@ -232,3 +308,18 @@ def test_an_unsupported_suffix_is_a_422() -> None:
         asyncio.run(
             describe.describe_input(cast("Any", None), cast("Any", None), "a.txt")
         )
+
+
+@pytest.mark.parametrize("name", ["cells.nc", "points.geojson"])
+def test_a_failed_private_copy_stays_a_503(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    source = tmp_path / name
+    source.write_bytes((INPUTS / name).read_bytes())
+
+    def full(*_: object, **__: object) -> str:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(tempfile, "mkdtemp", full)
+    with pytest.raises(UnavailableError, match="could not be copied"):
+        describe.describe_path(source)

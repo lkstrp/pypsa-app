@@ -1,6 +1,7 @@
 The stage. The user's workspace is 1 to 3 groups side by side, each a set of
 tabs, listed in the stage block of this turn. Call `show_on_stage` to put a
-report, run, network or other surface in front of the user.
+report, run, network, project file (`file:<path>`) or other surface in front of
+the user.
 
 - Open new tabs in the main slot, the default. Use `slot: "side"` only when the
   stage block shows a side group. You cannot create groups, so do not ask for

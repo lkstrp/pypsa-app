@@ -1,6 +1,5 @@
 """`carrier_styles`: carrier colours and nice names read from records."""
 
-from collections.abc import Callable
 from pathlib import Path
 
 from pypsa_app.backend.schemas.charts import CarrierStyle
@@ -18,48 +17,22 @@ def _record(path: Path, carriers: dict[str, tuple[str, str]]) -> Path:
     return path
 
 
-def test_styles_carry_color_and_nice_name_of_present_carriers(tmp_path: Path) -> None:
-    record = _record(tmp_path / "a", {"wind": ("#0000ff", "Wind"), "gas": ("", "Gas")})
-
-    styles = carrier_styles([record], ["wind", "gas", "absent"])
-
-    assert styles == {
-        "wind": CarrierStyle(color="#0000ff", nice_name="Wind"),
-        "gas": CarrierStyle(color=None, nice_name="Gas"),
-    }
-
-
-def test_first_record_wins(tmp_path: Path) -> None:
-    first = _record(tmp_path / "a", {"wind": ("#111111", "First")})
-    second = _record(tmp_path / "b", {"wind": ("#222222", "Second")})
-
-    styles = carrier_styles([first, second], ["wind"])
-
-    assert styles["wind"] == CarrierStyle(color="#111111", nice_name="First")
-
-
-def test_a_later_record_supplies_carriers_the_first_lacks(tmp_path: Path) -> None:
-    first = _record(tmp_path / "a", {"wind": ("#111111", "First")})
-    second = _record(tmp_path / "b", {"solar": ("#222222", "Solar")})
-
-    styles = carrier_styles([first, second], ["wind", "solar"])
-
-    assert set(styles) == {"wind", "solar"}
-
-
-def test_empty_names_give_an_empty_mapping(
-    make_record: Callable[[Path], Path], tmp_path: Path
-) -> None:
-    assert carrier_styles([make_record(tmp_path / "r")], []) == {}
-
-
-def test_a_record_without_a_carrier_table_is_skipped(tmp_path: Path) -> None:
+def test_the_first_record_that_names_a_carrier_styles_it(tmp_path: Path) -> None:
     n = timed_network()
     n.add("Bus", "b0")
-    skipped = tmp_path / "bare"
-    write_network_record(n, skipped)
-    styled = _record(tmp_path / "styled", {"wind": ("#0000ff", "Wind")})
+    bare = tmp_path / "bare"
+    write_network_record(n, bare)
+    first = _record(tmp_path / "a", {"wind": ("#111111", "First"), "gas": ("", "Gas")})
+    second = _record(
+        tmp_path / "b", {"wind": ("#222222", "Second"), "solar": ("#333333", "Solar")}
+    )
 
-    styles = carrier_styles([skipped, styled], ["wind"])
+    styles = carrier_styles([bare, first, second], ["wind", "gas", "solar", "absent"])
 
-    assert styles == {"wind": CarrierStyle(color="#0000ff", nice_name="Wind")}
+    assert styles == {
+        "wind": CarrierStyle(color="#111111", nice_name="First"),
+        "gas": CarrierStyle(color=None, nice_name="Gas"),
+        "solar": CarrierStyle(color="#333333", nice_name="Solar"),
+    }
+    assert set(carrier_styles([first, second], ["solar"])) == {"solar"}
+    assert carrier_styles([first], []) == {}

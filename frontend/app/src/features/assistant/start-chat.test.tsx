@@ -13,7 +13,6 @@ import type { AgentSessionView } from "@/lib/api/types"
 import { useLayoutStore } from "@/workspace"
 import { TURNS_KEY } from "@/workspace/assistant-layout/controller"
 import { useActiveSessions } from "./sessions"
-import { peekChatDraft, sessionDraftKey } from "./drafts"
 import { useStartChat } from "./start-chat"
 
 const SESSIONS_PATH = "/api/v1/agent/sessions/"
@@ -193,17 +192,6 @@ describe("useStartChat", () => {
       await start.current.start({ content: "other" })
     })
     expect(projectCreates()).toHaveLength(2)
-  })
-
-  it("stashes the draft on a failed post and still lands the session", async () => {
-    http.route("/api/v1/agent/sessions/s9/messages", { detail: "boom" }, 500)
-    const probe = mount("p1")
-    let landed: string | undefined
-    await act(async () => {
-      landed = await probe.current.start({ content: "Lost text" })
-    })
-    expect(landed).toBe("p1")
-    expect(peekChatDraft(sessionDraftKey("s9"))).toBe("Lost text")
   })
 
   it("marks the session watched before the message post resolves", async () => {

@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import pytest
 
 from pypsa_app.backend.schemas.charts import ChartPayload
+from pypsa_app.backend.services.charts.currency import letter_currency, letter_notes
 from pypsa_app.backend.services.charts.registry import SOURCES
-from pypsa_app.backend.workdir.record import convert_to_record
+from pypsa_app.backend.workdir.record import (
+    RECORD_FORMAT,
+    ConversionStamp,
+    convert_to_record,
+)
 from tests.backend.services.charts.helpers import render_payload
 from tests.recordstats.fixtures import group_of
 
@@ -18,6 +24,66 @@ if TYPE_CHECKING:
     from tests.recordstats.fixtures import FixtureStore
 
 pytestmark = group_of("comparison")
+
+
+def _manifest(root: Path, name: str, currency: str | None) -> Path:
+    """A record directory of nothing but the manifest `read_stamp` reads."""
+    stamp = ConversionStamp(
+        format=RECORD_FORMAT, name=name, origin="converted", currency=currency
+    )
+    record = root / name
+    record.mkdir()
+    meta = {"pypsa_app": stamp.model_dump()}
+    (record / "manifest.json").write_text(json.dumps({"meta": meta}))
+    return record
+
+
+@pytest.mark.parametrize(
+    ("codes", "unit"),
+    [
+        (["EUR"], "EUR / MWh"),
+        (["EUR", "EUR"], "EUR / MWh"),
+        (["EUR", "USD"], "currency / MWh"),
+        (["EUR", None], "currency / MWh"),
+        ([None, None], "currency / MWh"),
+    ],
+)
+def test_a_unit_is_lettered_when_every_stamp_names_one_code(
+    tmp_path: Path, codes: list[str | None], unit: str
+) -> None:
+    records = [_manifest(tmp_path, f"r{i}", code) for i, code in enumerate(codes)]
+
+    assert letter_currency("currency / MWh", records) == unit
+    assert letter_notes(["1 bn currency", "currency_x stays"], records) == [
+        f"1 bn {unit.split()[0]}",
+        "currency_x stays",
+    ]
+    assert letter_currency("MWh", records) == "MWh"
+    assert letter_currency(None, records) is None
+
+
+def test_a_record_without_a_stamp_letters_nothing(tmp_path: Path) -> None:
+    (tmp_path / "manifest.json").write_text("{}")
+
+    assert letter_currency("currency", [tmp_path]) == "currency"
+    assert letter_notes(["1 bn currency"], [tmp_path]) == ["1 bn currency"]
+
+
+def test_a_rendered_payload_is_lettered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = ChartPayload.model_construct(
+        data=None,
+        unit="currency",
+        notes=["net system cost -1 bn currency"],
+        carriers={},
+    )
+    monkeypatch.setattr(SOURCES["cost_treemap"], "render", lambda *_a, **_k: payload)
+
+    out = render_payload("cost_treemap", {}, [_manifest(tmp_path, "r", "EUR")], ["n"])
+
+    assert out.unit == "EUR"
+    assert out.notes == ["net system cost -1 bn EUR"]
 
 
 def _stamped(
@@ -50,62 +116,3 @@ def _unit(store: FixtureStore, tmp_path: Path, codes: list[str | None]) -> str |
     networks = store.get("comparison").networks
     query = {"metric": "capex", "groupby": ["carrier"]}
     return render_payload("statistics", query, records, networks[: len(records)]).unit
-
-
-def test_records_that_agree_letter_the_unit(
-    stats_fixtures: FixtureStore, tmp_path: Path
-) -> None:
-    assert _unit(stats_fixtures, tmp_path, ["EUR", "EUR"]) == "EUR"
-
-
-def test_one_record_lettered(stats_fixtures: FixtureStore, tmp_path: Path) -> None:
-    assert _unit(stats_fixtures, tmp_path, ["EUR"]) == "EUR"
-
-
-@pytest.mark.parametrize("codes", [["EUR", "USD"], ["EUR", None], [None, None]])
-def test_disagreeing_or_unstamped_records_keep_the_placeholder(
-    stats_fixtures: FixtureStore, tmp_path: Path, codes: list[str | None]
-) -> None:
-    assert _unit(stats_fixtures, tmp_path, codes) == "currency"
-
-
-def test_a_record_without_a_stamp_keeps_the_placeholder(
-    stats_fixtures: FixtureStore, tmp_path: Path
-) -> None:
-    f = stats_fixtures.get("comparison")
-    assert (
-        render_payload("cost_treemap", {}, f.records[:1], f.networks[:1]).unit
-        == "currency"
-    )
-
-
-def test_notes_are_lettered_with_the_unit(
-    stats_fixtures: FixtureStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (record,) = _stamped(stats_fixtures, tmp_path, ["EUR"])
-    network = stats_fixtures.get("comparison").networks[:1]
-    source = SOURCES["cost_treemap"]
-    payload = ChartPayload.model_construct(
-        data=None,
-        unit="currency",
-        notes=["net system cost -1 bn currency", "currency_x stays"],
-        carriers={},
-    )
-    monkeypatch.setattr(source, "render", lambda *_a, **_k: payload)
-    out = render_payload("cost_treemap", {}, [record], network)
-    assert out.unit == "EUR"
-    assert out.notes == ["net system cost -1 bn EUR", "currency_x stays"]
-
-
-def test_notes_keep_the_placeholder_without_a_code(
-    stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    f = stats_fixtures.get("comparison")
-    source = SOURCES["cost_treemap"]
-    payload = ChartPayload.model_construct(
-        data=None, unit=None, notes=["1 bn currency"], carriers={}
-    )
-    monkeypatch.setattr(source, "render", lambda *_a, **_k: payload)
-    out = render_payload("cost_treemap", {}, f.records[:1], f.networks[:1])
-    assert out.unit is None
-    assert out.notes == ["1 bn currency"]

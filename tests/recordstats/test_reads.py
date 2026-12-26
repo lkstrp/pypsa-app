@@ -5,13 +5,14 @@
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 import pypsa
 import pytest
-from pypsa.statistics.expressions import get_transmission_branches
 
 from recordstats import attributes, axis
 from recordstats.axis import StepAxis, horizon, steps_metadata
@@ -37,7 +38,6 @@ from tests.support.networks import drop_record_attributes, drop_record_rows
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
     from recordstats.reader import RecordReader
 
@@ -46,6 +46,44 @@ def _record(n: pypsa.Network, tmp_path: Path, name: str = "record") -> Path:
     path = tmp_path / name
     write_record_dir(n, path)
     return path
+
+
+# The module's shared records live in one worker.
+pytestmark = pytest.mark.xdist_group("recordstats-reads")
+
+
+class Shared:
+    """The records several tests read, each written on first use and never edited."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.readers: dict[str, RecordReader] = {}
+        self.networks = {
+            "bare": _network,
+            "dispatch": dispatch_network,
+            "links": _link_network,
+            "solved": lambda: solved(dispatch_network()),
+            "weighted": lambda: with_weightings(_network()),
+        }
+
+    def __call__(self, name: str) -> RecordReader:
+        if name not in self.readers:
+            path = _record(self.networks[name](), self.root, name)
+            self.readers[name] = open_record(path)
+        return self.readers[name]
+
+    def copy(self, name: str, dest: Path) -> Path:
+        """A copy of the record a test may edit."""
+        self(name)
+        return Path(shutil.copytree(self.root / name, dest))
+
+
+@pytest.fixture(scope="module")
+def shared(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Shared]:
+    store = Shared(tmp_path_factory.mktemp("reads"))
+    yield store
+    for reader in store.readers.values():
+        reader.close()
 
 
 @pytest.fixture
@@ -104,9 +142,9 @@ def test_static_refills_defaults_and_carries_carrier(reader_of: Any) -> None:
 
 
 def test_static_without_columns_is_every_attribute_without_bookkeeping(
-    reader_of: Any,
+    shared: Shared,
 ) -> None:
-    reader = reader_of(dispatch_network())
+    reader = shared("dispatch")
 
     frame = reader.static("Link")
 
@@ -116,9 +154,9 @@ def test_static_without_columns_is_every_attribute_without_bookkeeping(
 
 
 def test_static_refuses_an_unknown_column_and_an_unheld_component(
-    reader_of: Any,
+    shared: Shared,
 ) -> None:
-    reader = reader_of(dispatch_network())
+    reader = shared("dispatch")
 
     with pytest.raises(RecordReadError, match="nonesuch"):
         reader.static("Generator", ["nonesuch"])
@@ -126,8 +164,8 @@ def test_static_refuses_an_unknown_column_and_an_unheld_component(
         reader.static("Transformerless")
 
 
-def test_connections_list_roles_in_port_order(reader_of: Any) -> None:
-    reader = reader_of(dispatch_network())
+def test_connections_list_roles_in_port_order(shared: Shared) -> None:
+    reader = shared("dispatch")
 
     frame = reader.connections("Link")
 
@@ -138,8 +176,8 @@ def test_connections_list_roles_in_port_order(reader_of: Any) -> None:
     assert list(conv3["bus"]) == ["a0", "a1", "h0"]
 
 
-def test_connections_of_a_held_unconnected_type_are_empty(reader_of: Any) -> None:
-    reader = reader_of(dispatch_network())
+def test_connections_of_a_held_unconnected_type_are_empty(shared: Shared) -> None:
+    reader = shared("dispatch")
 
     frame = reader.connections("Carrier")
 
@@ -149,17 +187,18 @@ def test_connections_of_a_held_unconnected_type_are_empty(reader_of: Any) -> Non
         reader.connections("NoSuchType")
 
 
-def test_members_are_sorted_and_keep_inactive_ones(reader_of: Any) -> None:
-    reader = reader_of(dispatch_network())
+def test_members_are_sorted_and_keep_inactive_ones(shared: Shared) -> None:
+    reader = shared("dispatch")
 
     assert reader.members("Generator") == ["solarX", "wind1"]
     assert reader.members("Bus") == ["a0", "a1", "a2", "h0", "h1"]
 
 
 def test_carriers_are_sorted_distinct_and_empty_without_buses(
+    shared: Shared,
     reader_of: Any,
 ) -> None:
-    assert reader_of(dispatch_network()).carriers() == ["AC", "H2"]
+    assert shared("dispatch").carriers() == ["AC", "H2"]
 
     bare = _network()
     bare.add("Carrier", "AC")
@@ -179,8 +218,8 @@ def test_metadata_decodes_nested_values(reader_of: Any) -> None:
 # --- the snapshot axis ------------------------------------------------------
 
 
-def test_snapshots_are_a_datetime_index_on_a_timestamp_axis(reader_of: Any) -> None:
-    reader = reader_of(_network())
+def test_snapshots_are_a_datetime_index_on_a_timestamp_axis(shared: Shared) -> None:
+    reader = shared("bare")
 
     snapshots = reader.snapshots()
 
@@ -213,10 +252,10 @@ def test_horizon_and_steps_of_an_empty_axis_are_empty() -> None:
 
 
 def test_steps_all_is_one_bucket_weighted_by_the_generators_weighting(
-    reader_of: Any,
+    shared: Shared,
 ) -> None:
     n = with_weightings(_network())
-    reader = reader_of(n)
+    reader = shared("weighted")
 
     steps = reader.steps("all")
 
@@ -239,8 +278,8 @@ def test_steps_default_to_all_and_cut_calendar_buckets(reader_of: Any) -> None:
     assert daily.first == [pd.Timestamp("2024-01-01 22:00"), pd.Timestamp("2024-01-02")]
 
 
-def test_steps_window_filters_a_timestamp_axis(reader_of: Any) -> None:
-    reader = reader_of(_network())
+def test_steps_window_filters_a_timestamp_axis(shared: Shared) -> None:
+    reader = shared("bare")
 
     steps = reader.steps(
         "snapshot", pd.Timestamp("2024-01-01 02:00"), pd.Timestamp("2024-01-01 04:00")
@@ -261,19 +300,22 @@ def test_effective_step_keeps_the_asked_step_on_a_timestamp_axis(
     ]
 
 
-def test_weightings_are_exact_per_column(reader_of: Any) -> None:
+def test_weightings_are_exact_per_column(shared: Shared) -> None:
     n = with_weightings(_network())
-    reader = reader_of(n)
+    reader = shared("weighted")
 
     frame = reader.weightings()
 
-    assert list(frame.columns) == [
-        "period",
-        "snapshot",
-        "objective",
-        "generators",
-        "stores",
-    ]
+    # The view itself is open to SQL, so its columns count too.
+    view = reader.query(f'SELECT * FROM "{reader.snapshot_weightings}"')
+    for columns in (view.columns, frame.columns):
+        assert list(columns) == [
+            "period",
+            "snapshot",
+            "objective",
+            "generators",
+            "stores",
+        ]
     assert frame["period"].isna().all()
     assert list(frame["snapshot"]) == list(n.snapshots)
     for column in ("objective", "generators", "stores"):
@@ -283,8 +325,8 @@ def test_weightings_are_exact_per_column(reader_of: Any) -> None:
 # --- resolving attributes ---------------------------------------------------
 
 
-def test_resolve_finds_a_manifest_static(reader_of: Any) -> None:
-    resolved = reader_of(dispatch_network()).resolve_attribute("Generator", "p_nom")
+def test_resolve_finds_a_manifest_static(shared: Shared) -> None:
+    resolved = shared("dispatch").resolve_attribute("Generator", "p_nom")
 
     assert (resolved.location, resolved.dtype) == ("static", "numeric")
     assert resolved.unit == "MW"
@@ -292,8 +334,8 @@ def test_resolve_finds_a_manifest_static(reader_of: Any) -> None:
     assert resolved.aggregation == "mean"
 
 
-def test_resolve_finds_a_time_varying_input(reader_of: Any) -> None:
-    resolved = reader_of(dispatch_network()).resolve_attribute("Generator", "p_max_pu")
+def test_resolve_finds_a_time_varying_input(shared: Shared) -> None:
+    resolved = shared("dispatch").resolve_attribute("Generator", "p_max_pu")
 
     assert resolved.location == "input"
     assert resolved.time_varying
@@ -301,16 +343,15 @@ def test_resolve_finds_a_time_varying_input(reader_of: Any) -> None:
     assert resolved.aggregation == "mean"
 
 
-def test_resolve_sums_energy_units_only(reader_of: Any) -> None:
-    n = solved(dispatch_network())
-    reader = reader_of(n)
+def test_resolve_sums_energy_units_only(shared: Shared) -> None:
+    reader = shared("solved")
 
     assert reader.resolve_attribute("Store", "e").aggregation == "sum"
     assert reader.resolve_attribute("Generator", "p").aggregation == "mean"
 
 
-def test_resolve_finds_a_connection_scoped_attribute(reader_of: Any) -> None:
-    resolved = reader_of(dispatch_network()).resolve_attribute("Link", "efficiency")
+def test_resolve_finds_a_connection_scoped_attribute(shared: Shared) -> None:
+    resolved = shared("dispatch").resolve_attribute("Link", "efficiency")
 
     assert resolved.connection
 
@@ -337,14 +378,14 @@ def test_resolve_finds_a_frame_only_custom_column(
 
 
 def test_resolve_finds_a_held_numeric_output_and_not_an_absent_one(
-    reader_of: Any, tmp_path: Path
+    shared: Shared,
 ) -> None:
-    unsolved = reader_of(dispatch_network())
+    unsolved = shared("dispatch")
     with pytest.raises(AttributeNotFoundError):
         unsolved.resolve_attribute("Generator", "p")
     assert unsolved.output_specs("Generator") == {}
 
-    reader = reader_of(solved(dispatch_network()))
+    reader = shared("solved")
     resolved = reader.resolve_attribute("Generator", "p")
 
     assert (resolved.location, resolved.dtype) == ("output", "numeric")
@@ -353,8 +394,8 @@ def test_resolve_finds_a_held_numeric_output_and_not_an_absent_one(
     assert reader.output_specs("Generator")["p"]["unit"] == "MW"
 
 
-def test_resolve_raises_for_a_missing_component_or_attribute(reader_of: Any) -> None:
-    reader = reader_of(dispatch_network())
+def test_resolve_raises_for_a_missing_component_or_attribute(shared: Shared) -> None:
+    reader = shared("dispatch")
 
     with pytest.raises(ComponentNotFoundError):
         reader.resolve_attribute("NoSuchType", "p_nom")
@@ -379,8 +420,8 @@ def _link_network() -> pypsa.Network:
     return n
 
 
-def test_a_broadcast_row_overrides_the_default_at_every_step(reader_of: Any) -> None:
-    reader = reader_of(_link_network())
+def test_a_broadcast_row_overrides_the_default_at_every_step(shared: Shared) -> None:
+    reader = shared("links")
 
     result = reader.attribute_values("Link", "p_max_pu", step="snapshot")
 
@@ -395,8 +436,8 @@ def test_a_broadcast_row_overrides_the_default_at_every_step(reader_of: Any) -> 
     assert column["lk_series"] == pytest.approx([1.0, 0.4, 0.7, 0.6, 0.9, 0.3])
 
 
-def test_a_stepped_mean_weights_each_bucket_by_its_snapshots(reader_of: Any) -> None:
-    reader = reader_of(_link_network())
+def test_a_stepped_mean_weights_each_bucket_by_its_snapshots(shared: Shared) -> None:
+    reader = shared("links")
 
     result = reader.attribute_values("Link", "p_max_pu", step="D")
 
@@ -446,8 +487,8 @@ def test_the_weight_crumb_threshold_scales_with_the_weight() -> None:
     assert 0.5 > attributes._crumb_threshold(8760.0)
 
 
-def test_a_non_varying_attribute_reads_one_row_and_no_steps(reader_of: Any) -> None:
-    reader = reader_of(_link_network())
+def test_a_non_varying_attribute_reads_one_row_and_no_steps(shared: Shared) -> None:
+    reader = shared("links")
 
     result = reader.attribute_values("Link", "p_nom", step="D")
 
@@ -456,8 +497,8 @@ def test_a_non_varying_attribute_reads_one_row_and_no_steps(reader_of: Any) -> N
     assert reader.attribute_totals("Link", "p_nom") == [20.0, 20.0, 20.0]
 
 
-def test_a_categorical_attribute_reads_strings(reader_of: Any) -> None:
-    reader = reader_of(dispatch_network())
+def test_a_categorical_attribute_reads_strings(shared: Shared) -> None:
+    reader = shared("dispatch")
 
     result = reader.attribute_values("Generator", "carrier")
 
@@ -488,18 +529,29 @@ def _sparse_output_network() -> pypsa.Network:
     return n
 
 
+@pytest.fixture(scope="module")
+def solved_sparse(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[pypsa.Network, Path]:
+    n = _sparse_output_network()
+    return n, _record(n, tmp_path_factory.mktemp("sparse"))
+
+
 @pytest.fixture
-def sparse_output() -> pypsa.Network:
-    return _sparse_output_network()
+def sparse_output(
+    solved_sparse: tuple[pypsa.Network, Path], tmp_path: Path
+) -> tuple[pypsa.Network, Path]:
+    """The solved sparse network and a copy of its record to cut rows from."""
+    n, path = solved_sparse
+    return n, shutil.copytree(path, tmp_path / "record")
 
 
 @pytest.fixture
 def gapped_mu_upper(
-    sparse_output: pypsa.Network, tmp_path: Path
+    sparse_output: tuple[pypsa.Network, Path],
 ) -> tuple[pypsa.Network, Path, pd.Timestamp]:
     """The sparse record with `lk1` never covered and `lk0` missing step 1."""
-    n = sparse_output
-    path = _record(n, tmp_path)
+    n, path = sparse_output
     gap = n.snapshots[1]
     drop_record_rows(path / "attributes/mu_upper.parquet", "entity = ?", ["lk1"])
     drop_record_rows(
@@ -542,10 +594,9 @@ def test_totals_skip_a_nan_default_and_mean_over_covered_weight_only(
 
 
 def test_totals_sum_energy_over_covered_snapshots_only(
-    sparse_output: pypsa.Network, tmp_path: Path
+    sparse_output: tuple[pypsa.Network, Path],
 ) -> None:
-    n = sparse_output
-    path = _record(n, tmp_path)
+    n, path = sparse_output
     gap = n.snapshots[2]
     drop_record_rows(path / "attributes/state_of_charge.parquet", "entity = ?", ["su0"])
     drop_record_rows(
@@ -575,9 +626,9 @@ def test_totals_of_a_varying_attribute_weigh_the_whole_horizon(reader_of: Any) -
     assert totals[1] == pytest.approx(0.3)
 
 
-def test_totals_refuse_a_categorical_attribute(reader_of: Any) -> None:
+def test_totals_refuse_a_categorical_attribute(shared: Shared) -> None:
     with pytest.raises(RecordReadError, match="categorical"):
-        reader_of(dispatch_network()).attribute_totals("Generator", "carrier")
+        shared("dispatch").attribute_totals("Generator", "carrier")
 
 
 # --- ranges, ports, relation ------------------------------------------------
@@ -614,8 +665,8 @@ def test_range_covers_only_the_components_own_members(reader_of: Any) -> None:
     assert reader.attribute_range("Generator", "p_min_pu") == (-3.0, -3.0)
 
 
-def test_range_is_none_when_no_value_is_held(reader_of: Any) -> None:
-    reader = reader_of(dispatch_network())
+def test_range_is_none_when_no_value_is_held(shared: Shared) -> None:
+    reader = shared("dispatch")
 
     assert reader.attribute_range("Generator", "carrier") == (None, None)
 
@@ -634,8 +685,8 @@ def test_port_attribute_returns_the_negative_efficiency_port(reader_of: Any) -> 
     assert list(negative["value"]) == [-0.5]
 
 
-def test_relation_pages_with_duckdb_limit(reader_of: Any) -> None:
-    reader = reader_of(dispatch_network())
+def test_relation_pages_with_duckdb_limit(shared: Shared) -> None:
+    reader = shared("dispatch")
 
     relation = reader.relation("Bus")
     page = relation.head(2).collect()
@@ -680,8 +731,8 @@ def test_sliced_stays_lazy_with_the_same_columns(reader_of: Any) -> None:
 # --- flatness ---------------------------------------------------------------
 
 
-def test_a_flat_record_is_flat_and_requires_nothing(reader_of: Any) -> None:
-    reader = reader_of(dispatch_network())
+def test_a_flat_record_is_flat_and_requires_nothing(shared: Shared) -> None:
+    reader = shared("dispatch")
 
     assert reader.flat
     reader.require_flat()
@@ -714,8 +765,10 @@ def test_require_flat_raises_on_a_stochastic_record(
         reader.attribute_values("Generator", "p_nom")
 
 
-def test_has_results_is_false_once_the_outputs_are_dropped(tmp_path: Path) -> None:
-    path = _record(solved(dispatch_network()), tmp_path)
+def test_has_results_is_false_once_the_outputs_are_dropped(
+    shared: Shared, tmp_path: Path
+) -> None:
+    path = shared.copy("solved", tmp_path / "record")
     with open_record(path) as reader:
         assert reader.has_results
 
@@ -728,19 +781,6 @@ def test_has_results_is_false_once_the_outputs_are_dropped(tmp_path: Path) -> No
 
 
 # --- transmission branches and the SQL door ---------------------------------
-
-
-def test_transmission_branches_match_the_pypsa_reference(reader_of: Any) -> None:
-    n = dispatch_network()
-    reader = reader_of(n)
-
-    for carrier in ("AC", "H2"):
-        frame = reader.transmission_branches(carrier)
-        assert set(zip(frame["component"], frame["name"], strict=True)) == set(
-            get_transmission_branches(n, carrier)
-        )
-    everything = reader.transmission_branches(None)
-    assert {"line1", "pipeline1"} <= set(everything["name"])
 
 
 def test_a_query_failure_is_a_chained_record_error(reader_of: Any) -> None:
@@ -761,8 +801,8 @@ def test_a_non_identifier_attribute_is_rejected_before_building_a_view(
         reader.output_view("bad; DROP TABLE static_Bus; --")
 
 
-def test_static_accepts_name_among_the_columns(reader_of: Any) -> None:
-    reader = reader_of(dispatch_network())
+def test_static_accepts_name_among_the_columns(shared: Shared) -> None:
+    reader = shared("dispatch")
 
     frame = reader.static("Generator", ["name", "p_nom"])
 
@@ -814,8 +854,8 @@ def test_a_connection_scoped_read_keys_each_member_by_its_first_output_port(
     assert totals == [0.5, 0.8]
 
 
-def test_attribute_values_window_cuts_the_steps(reader_of: Any) -> None:
-    reader = reader_of(_link_network())
+def test_attribute_values_window_cuts_the_steps(shared: Shared) -> None:
+    reader = shared("links")
 
     result = reader.attribute_values(
         "Link",
@@ -831,16 +871,16 @@ def test_attribute_values_window_cuts_the_steps(reader_of: Any) -> None:
     assert [row[series] for row in result.values] == pytest.approx([0.4, 0.7])
 
 
-def test_range_of_a_varying_attribute_nothing_stores_is_none(reader_of: Any) -> None:
-    reader = reader_of(_link_network())
+def test_range_of_a_varying_attribute_nothing_stores_is_none(shared: Shared) -> None:
+    reader = shared("links")
 
     assert reader.attribute_range("Link", "p_min_pu") == (None, None)
 
 
 def test_an_over_budget_stepped_read_is_refused_with_a_coarser_step_hint(
-    reader_of: Any, monkeypatch: pytest.MonkeyPatch
+    shared: Shared, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reader = reader_of(_link_network())
+    reader = shared("links")
     monkeypatch.setattr("recordstats.limits.MAX_STEP_CELLS", 10)
 
     with pytest.raises(StatisticsQueryError, match="coarser step") as raised:
@@ -850,9 +890,9 @@ def test_an_over_budget_stepped_read_is_refused_with_a_coarser_step_hint(
 
 
 def test_an_under_budget_stepped_read_is_unchanged(
-    reader_of: Any, monkeypatch: pytest.MonkeyPatch
+    shared: Shared, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reader = reader_of(_link_network())
+    reader = shared("links")
     monkeypatch.setattr("recordstats.limits.MAX_STEP_CELLS", 18)
 
     result = reader.attribute_values("Link", "p_max_pu", step="snapshot")

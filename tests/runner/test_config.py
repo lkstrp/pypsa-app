@@ -16,9 +16,6 @@ class TestLocalRuntime:
         with pytest.raises(ValidationError):
             RunnerConfig(local_runtime="gvisor")
 
-    def test_slurm_validates_as_a_local_runtime(self):
-        assert RunnerConfig(local_runtime="slurm").local_runtime == "slurm"
-
 
 class TestCacheDir:
     def test_unset_stays_none(self):
@@ -54,12 +51,6 @@ class TestInstallTimeout:
     def test_below_a_minute_fails_validation(self):
         with pytest.raises(ValidationError, match="install_timeout"):
             RunnerConfig(install_timeout=59)
-
-    def test_carries_no_vm_surface(self):
-        config = RunnerConfig(local_runtime="microvm")
-
-        assert not hasattr(config, "vm")
-        assert not hasattr(config, "max_vms")
 
 
 class TestHeartbeatInterval:

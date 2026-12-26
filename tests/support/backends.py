@@ -391,6 +391,24 @@ def stop() -> None:
     _current = None
 
 
+def engine_params() -> list:
+    """The database legs, with a skipped postgres param when its backend is off."""
+    session = current()
+    params = []
+    if session.pin != "postgres":
+        params.append(pytest.param("sqlite", id="sqlite"))
+    if session.postgres_url:
+        params.append(pytest.param("postgres", id="postgres"))
+    elif session.pin != "sqlite":
+        reason = session.skipped.get("postgres", "postgres backend is off")
+        params.append(
+            pytest.param(
+                "postgres", id="postgres", marks=pytest.mark.skip(reason=reason)
+            )
+        )
+    return params
+
+
 def summary_line(backends: Backends) -> str | None:
     """One line naming the skipped legs and why, None when nothing was skipped."""
     if not backends.skipped:

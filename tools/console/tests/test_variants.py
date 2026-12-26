@@ -14,7 +14,6 @@ from console.evals.personas import (
     Persona,
     Variants,
     draw_variant,
-    load_personas,
 )
 from console.evals.sim import (
     STUDY_RULES_ASSERTIVE,
@@ -23,6 +22,7 @@ from console.evals.sim import (
     VOICES,
     build_persona,
 )
+from tests.helpers.persona_pool import packaged
 
 TEMPLATE = {
     "kind": "study",
@@ -78,20 +78,14 @@ def test_draw_fills_every_slot_and_records_the_draw() -> None:
     assert draw["voice"] in VOICE_NAMES
     assert draw["template"] == "hydrogen-grid"
     assert drawn.country == draw["country"]
+    # The lever's one sentence joins the template's two.
+    assert TEMPLATE["variants"]["levers"][draw["lever"]][0] in drawn.hidden_details
+    assert len(drawn.hidden_details) == 3
     assert "{" not in drawn.situation + drawn.opener + " ".join(drawn.hidden_details)
     assert str(draw["year"]) in drawn.opener
     assert any(f"About {draw['nodes']} regions" in d for d in drawn.hidden_details)
     assert drawn.variants is None
     assert drawn.voice == draw["voice"]
-
-
-def test_draw_appends_the_levers_sentences_and_keeps_the_rest() -> None:
-    drawn = draw_variant(_template(), random.Random("seed"))
-    assert drawn.variant is not None
-    lever = drawn.variant["lever"]
-    expected = TEMPLATE["variants"]["levers"][lever][0]
-    assert expected in drawn.hidden_details
-    assert len(drawn.hidden_details) == 3
 
 
 def test_draw_is_deterministic_per_seed_and_distinct_across_seeds() -> None:
@@ -241,7 +235,7 @@ def test_variants_validate_their_slots() -> None:
 
 
 def test_the_packaged_templates_draw_cleanly_for_every_slot() -> None:
-    templates = [p for p in load_personas() if p.kind == "study" and p.variants]
+    templates = [p for p in packaged() if p.kind == "study" and p.variants]
     assert {p.topic for p in templates} == {
         "hydrogen-grid",
         "municipal-heat",
@@ -287,7 +281,7 @@ def test_the_packaged_templates_draw_cleanly_for_every_slot() -> None:
             assert drawn.tenacity in TENACITY_NAMES
             assert drawn.voice in {"blunt", "skeptical", "talkative"}
     # The six fixed study personas stay compliant customers.
-    fixed = [p for p in load_personas() if p.kind == "study" and not p.variants]
+    fixed = [p for p in packaged() if p.kind == "study" and not p.variants]
     assert len(fixed) == 6
     assert not any(p.has_agenda for p in fixed)
 

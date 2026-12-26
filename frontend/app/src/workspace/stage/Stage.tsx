@@ -6,6 +6,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
+import { MIN_CONTENT_PX } from "@/lib/shell-dimensions"
 import { findGroup } from "../layout/model"
 import type { Group as GroupModel, Side } from "../layout/model"
 import { activeSlice, focusedGroup, isStageEmpty, useLayoutStore } from "../layout/store"
@@ -15,9 +16,6 @@ import { EmptyStageHeader, Group } from "./Group"
 import { usePicking } from "./picking"
 import { resolveDrop, type DropTarget } from "./resolve-drop"
 import { isDragSource, useDragSource, useStageDropMonitor } from "./use-stage-drop"
-
-/** The narrowest a group may be dragged to. */
-const MIN_GROUP_PX = 240
 
 /**
  * The strip along a workspace edge that a dragged surface drops on to open a new group there.
@@ -110,7 +108,7 @@ function GroupRow({ groups, projectId }: { groups: GroupModel[]; projectId: stri
         <ResizablePanel
           key={group.id}
           id={group.id}
-          minSize={`${MIN_GROUP_PX}px`}
+          minSize={`${MIN_CONTENT_PX}px`}
           className="overflow-card!"
         >
           <Group group={group} index={i + 1} last={i === groups.length - 1} projectId={projectId} />

@@ -509,6 +509,15 @@ describe("producedFiles", () => {
     ])
   })
 
+  it("keeps outputs only a job without outputs collects", () => {
+    const jobs = [
+      withFiles(0, "all", [2], ["z.nc"], []),
+      withFiles(1, "a", [], [], ["mid.nc"]),
+      withFiles(2, "b", [1], ["mid.nc"], ["z.nc"]),
+    ]
+    expect(producedFiles(jobs)).toEqual([{ depth: 1, paths: [{ path: "z.nc", producer: 2 }] }])
+  })
+
   it("is empty without jobs", () => {
     expect(producedFiles([])).toEqual([])
   })

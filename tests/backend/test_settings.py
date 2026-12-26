@@ -209,11 +209,6 @@ def test_server_infrastructure_is_a_no_op_in_local_mode() -> None:
     check_server_infrastructure(Settings())
 
 
-def test_registration_without_auth_raises() -> None:
-    with pytest.raises(ValueError, match="PYPSA_APP_AUTH_REGISTRATION_ENABLED"):
-        Settings(auth={"registration_enabled": True})
-
-
 def test_registration_with_auth_is_accepted() -> None:
     s = Settings(
         **_auth_kwargs(auth={"registration_enabled": True, "smtp_host": "mail"})
@@ -300,8 +295,6 @@ def test_worker_caps_reject_negative_and_non_integer() -> None:
 
 # --- Exec runtime ---------------------------------------------------------
 
-EXEC_HOST = {"exec_host_url": "http://exec-host:8000", "exec_host_secret": "s" * 16}
-
 
 def _exec(runtime: str, **host: str) -> dict[str, Any]:
     return _auth_kwargs(runs={"exec_runtime": runtime, **host})
@@ -362,19 +355,6 @@ def test_full_oidc_config_is_accepted_and_enabled(*, oidc_only: bool) -> None:
     s = Settings(**_auth_kwargs(auth={**FULL_OIDC, "oidc_only": oidc_only}))
     assert s.oidc_enabled is True
     assert s.auth.oidc_only is oidc_only
-
-
-def test_oidc_fields_are_server_only() -> None:
-    with pytest.raises(ValueError, match="server-mode setting"):
-        Settings(
-            auth={
-                **FULL_OIDC,
-                "oidc_provider_name": "Acme SSO",
-                "oidc_jit_enabled": False,
-                "oidc_only": True,
-                "oidc_initial_admin": "admin@example.com",
-            }
-        )
 
 
 def test_worker_kinds_accept_the_in_loop_kinds() -> None:

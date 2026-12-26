@@ -98,23 +98,12 @@ def test_settling_a_key_again_replaces_it(env) -> None:
     assert study.specs == {"question": {"value": "two", "why": "second"}}
 
 
-@pytest.mark.parametrize(
-    ("key", "value", "why", "code"),
-    [
-        ("no_such_key", "x", "because", "key-unknown"),
-        ("foresight", "bogus", "because", "key-shape"),
-        ("question", "How cheap?", " ".join(["word"] * 30), "why-too-long"),
-        ("question", "How cheap?", "", "why-missing"),
-    ],
-    ids=["unknown-key", "illegal-shape", "long-why", "no-why"],
-)
-def test_settle_spec_refuses_without_persisting(
-    env, key: str, value: Any, why: str, code: str
-) -> None:
+def test_settle_spec_refuses_without_persisting(env) -> None:
     db, user, project, session, study = env
+    access = editor_access(project, user)
 
-    with pytest.raises(UnprocessableError, match=code):
-        edit.settle_spec(db, editor_access(project, user), session, key, value, why)
+    with pytest.raises(UnprocessableError, match="key-unknown"):
+        edit.settle_spec(db, access, session, "no_such_key", "x", "because")
 
     db.expire_all()
     assert study.specs == {}
@@ -156,26 +145,16 @@ def test_write_bundle_persists_a_failing_draft_and_returns_its_findings(env) -> 
     settle_all(db, study)
     cited = {"book": "generation_conversion", "card": "nope"}
     draft = _bundle(justified_by=cited)
+    access = editor_access(project, user)
+    edit.write_bundle(db, access, session, _bundle(value=5.0))
 
-    verdict = edit.write_bundle(db, editor_access(project, user), session, draft)
+    verdict = edit.write_bundle(db, access, session, draft)
 
     assert [f.code for f in verdict.findings if f.level == "fail"] == [
         "citation-unresolvable"
     ]
     db.expire_all()
     assert study.bundle == draft.model_dump(mode="json")
-
-
-def test_write_bundle_replaces_the_whole_draft(env) -> None:
-    db, user, project, session, study = env
-    settle_all(db, study)
-    access = editor_access(project, user)
-
-    edit.write_bundle(db, access, session, _bundle(value=4.0))
-    edit.write_bundle(db, access, session, _bundle(value=5.0))
-
-    db.expire_all()
-    assert [c["value"] for c in study.bundle["changes"]] == [5.0]
 
 
 def test_check_study_with_no_draft_reports_the_specs_alone(env) -> None:

@@ -3,25 +3,23 @@ import { ChevronRight } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
-/**
- * A card on the ground, or with `surface="ground"` the same element painting nothing,
- * so switching never remounts the content.
- */
+/** A card, floating or bare by `surface`, as one element so switching never remounts the content. */
 function ShellCard({
   header,
   surface = "card",
   children,
   className,
   ...props
-}: { header?: ReactNode; surface?: "card" | "ground" } & ComponentProps<"div">) {
+}: { header?: ReactNode; surface?: "card" | "floating" | "ground" } & ComponentProps<"div">) {
   return (
     <div
       data-slot="shell-card"
-      data-surface={surface}
+      data-surface={surface === "ground" ? "ground" : "card"}
       className={cn(
         "flex flex-col overflow-hidden",
-        surface === "card" &&
-          "rounded-(--radius-surface) bg-card text-sm text-card-foreground shadow-pane",
+        surface !== "ground" && "rounded-(--radius-surface) bg-card text-sm text-card-foreground",
+        surface === "card" && "shadow-pane",
+        surface === "floating" && "shadow-pop",
         className,
       )}
       {...props}

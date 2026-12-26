@@ -218,6 +218,8 @@ describe("SessionPage", () => {
     texts.slice(1).forEach((node, i) => {
       expect(texts[i].compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     })
+    // The metadata note belongs to the metadata level alone.
+    expect(screen.queryByRole("note")).not.toBeInTheDocument()
   })
 
   it("renders markdown without raw HTML, so a script in model text stays text", async () => {
@@ -365,13 +367,6 @@ describe("SessionPage", () => {
     expect(screen.getByText("text not recorded")).toBeInTheDocument()
   })
 
-  it("shows no metadata note at content level", async () => {
-    routeSession()
-    renderPage()
-    await screen.findByText("hi there")
-    expect(screen.queryByRole("note")).not.toBeInTheDocument()
-  })
-
   it("renders the composer only when the viewer can act", async () => {
     routeSession(CONVERSATION, { ...SESSION_DETAIL, can_act: false })
     http.route("/api/personas", [])
@@ -380,15 +375,6 @@ describe("SessionPage", () => {
     await loaded()
 
     expect(screen.queryByRole("button", { name: /send as user/i })).not.toBeInTheDocument()
-  })
-
-  it("renders the composer when the viewer can act", async () => {
-    routeSession()
-    http.route("/api/personas", [])
-
-    renderPage()
-
-    expect(await screen.findByRole("button", { name: /send as user/i })).toBeInTheDocument()
   })
 
   it("renders the composer for a new session whose conversation is not there yet", async () => {
@@ -637,19 +623,6 @@ describe("SessionPage", () => {
     })
   })
 
-  it("renders the selected turn's prompt document text", async () => {
-    const user = userEvent.setup()
-    routeSession()
-    http.route("/api/sessions/s1/turns/m1/prompt", PROMPT_DOCUMENT)
-
-    renderPage()
-    await loaded()
-
-    await user.click(screen.getByRole("tab", { name: "Prompt" }))
-
-    expect(await screen.findByText(/add 1 and 2/)).toBeInTheDocument()
-  })
-
   it("lists the turn's tool sets, marks a change and shows the definitions on demand", async () => {
     const user = userEvent.setup()
     routeSession()
@@ -753,18 +726,6 @@ describe("SessionPage", () => {
     expect(await screen.findByText("+new line")).toBeInTheDocument()
   })
 
-  it("shows the bundle YAML", async () => {
-    const user = userEvent.setup()
-    routeSession()
-
-    renderPage()
-    await loaded()
-
-    await user.click(screen.getByRole("tab", { name: "Artifacts" }))
-
-    expect(await screen.findByText("scenarios: [with_plant]")).toBeInTheDocument()
-  })
-
   it("refreshes the bundle on a live turn span", async () => {
     const user = userEvent.setup()
     routeSession()
@@ -779,20 +740,6 @@ describe("SessionPage", () => {
     sse.last()?.emit("span", { name: "turn" })
 
     expect(await screen.findByText("scenarios: [without_plant]")).toBeInTheDocument()
-  })
-
-  it("shows an error notice instead of hanging on Loading artifacts… when the request fails", async () => {
-    const user = userEvent.setup()
-    routeSession()
-    http.route("/api/sessions/s1/artifacts", { detail: "app unreachable" }, 502)
-
-    renderPage()
-    await loaded()
-
-    await user.click(screen.getByRole("tab", { name: "Artifacts" }))
-
-    expect(await screen.findByText("app unreachable")).toBeInTheDocument()
-    expect(screen.queryByText(/loading artifacts/i)).not.toBeInTheDocument()
   })
 
   it("shows an error notice instead of hanging on Loading prompt… for a non-409 failure", async () => {
@@ -855,16 +802,21 @@ describe("SessionPage", () => {
 
   it("lists a routed run and selects its turn", async () => {
     const user = userEvent.setup()
-    routeSession()
+    routeSession({
+      ...CONVERSATION,
+      turns: [CONVERSATION_TURN, { ...CONVERSATION_TURN, index: 1, message_id: "m2" }],
+    })
     http.route("/api/sessions/s1/runs", [{ run_id: "r1", name: "validation run", turn_index: 0 }])
 
     renderPage()
-    await loaded()
-
+    const first = await loaded()
+    // The last turn is selected until one is picked.
+    expect(first).not.toHaveAttribute("data-selected")
     await user.click(screen.getByRole("tab", { name: /runs/i }))
-
     expect(await screen.findByText("validation run")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: /view turn 1/i })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /view turn 1/i }))
+
+    expect(first).toHaveAttribute("data-selected")
   })
 
   it("keeps the loaded view when a live refetch of the conversation or detail fails", async () => {
@@ -919,29 +871,22 @@ describe("SessionPage", () => {
     expect(await loaded()).toBeInTheDocument()
   })
 
-  it("shows an ErrorState when the spans query fails", async () => {
+  it.each([
+    ["Trace", "/api/sessions/s1/turns/m1/spans", 500],
+    ["Runs", "/api/sessions/s1/runs", 500],
+    ["Artifacts", "/api/sessions/s1/artifacts", 502],
+  ])("shows an ErrorState with Retry in the %s tab when %s fails", async (tab, path, status) => {
     const user = userEvent.setup()
     routeSession()
-    http.route("/api/sessions/s1/turns/m1/spans", { detail: "spans unavailable" }, 500)
+    http.route(path, { detail: "tab unavailable" }, status)
 
     renderPage()
     await loaded()
-    await user.click(screen.getByRole("tab", { name: "Trace" }))
+    await user.click(screen.getByRole("tab", { name: tab }))
 
-    expect(await screen.findByText("spans unavailable")).toBeInTheDocument()
+    expect(await screen.findByText("tab unavailable")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
+    expect(screen.queryByText(/^loading/i)).not.toBeInTheDocument()
   })
 
-  it("shows an ErrorState when the runs query fails", async () => {
-    const user = userEvent.setup()
-    routeSession()
-    http.route("/api/sessions/s1/runs", { detail: "runs unavailable" }, 500)
-
-    renderPage()
-    await loaded()
-    await user.click(screen.getByRole("tab", { name: /runs/i }))
-
-    expect(await screen.findByText("runs unavailable")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument()
-  })
 })

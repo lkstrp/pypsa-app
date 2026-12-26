@@ -8,6 +8,9 @@ import { resetToasts, type ToastOptions } from "./toast-spy"
 // the library's 1s default for `findBy*` and `waitFor` timed out there.
 configure({ asyncUtilTimeout: 5000 })
 
+// Wide enough that the window closes no panel, unlike jsdom's own 1024.
+Object.defineProperty(window, "innerWidth", { value: 1920, configurable: true, writable: true })
+
 // jsdom ships no matchMedia, and the theme store and several layout components
 // ask for it the moment they load.
 if (!window.matchMedia) {

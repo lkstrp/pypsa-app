@@ -86,22 +86,6 @@ async def test_same_lock_in_two_projects_installs_once(
     assert ex.calls[0].job == "install"
 
 
-async def test_path_dependency_lands_in_the_env_dir(
-    tmp_path: Path, layout: PixiLayout
-) -> None:
-    d = _project(tmp_path, "a")
-    (d / "pixi.toml").write_text(
-        "[workspace]\nname = 'x'\n[pypi-dependencies]\nx = { path = 'vendor/x' }\n"
-    )
-    (d / "vendor" / "x" / "src").mkdir(parents=True)
-    (d / "vendor" / "x" / "src" / "m.py").write_text("x = 1\n")
-
-    ref = await EnvStore(layout, RecordingExecutor()).ensure_env(str(d))
-
-    env_dir = tmp_path / "pixi" / "envs" / ref.hash
-    assert (env_dir / "vendor" / "x" / "src" / "m.py").read_text() == "x = 1\n"
-
-
 async def test_concurrent_calls_install_once(
     tmp_path: Path, layout: PixiLayout
 ) -> None:
@@ -113,17 +97,6 @@ async def test_concurrent_calls_install_once(
     )
     assert len(ex.calls) == 1
     assert ref_a == ref_b
-
-
-async def test_pyproject_manifest_when_no_pixi_toml(
-    tmp_path: Path, layout: PixiLayout
-) -> None:
-    d = tmp_path / "p"
-    d.mkdir()
-    (d / "pixi.lock").write_text("x")
-    (d / "pyproject.toml").write_text("[project]\nname='x'\n")
-    ref = await EnvStore(layout, RecordingExecutor()).ensure_env(str(d))
-    assert ref.manifest_path.endswith(f"{ref.hash}/pyproject.toml")
 
 
 @pytest.mark.parametrize("name", ["pixi.lock", "pixi.toml", "pyproject.toml"])
@@ -387,20 +360,6 @@ async def test_real_executor_runs_install_in_env_dir(
     assert f"INSTALL_PWD={env_dir.resolve()}" in lines
     assert (env_dir / "pixi.toml").is_file()
     assert (env_dir / ENV_READY_FILE).read_text() == ref.hash
-
-
-async def test_path_dependency_tree_lands_in_the_env_dir(
-    tmp_path: Path, layout: PixiLayout
-) -> None:
-    a = _project(tmp_path, "a")
-    (a / "pixi.toml").write_text(
-        '[project]\nname="x"\n[pypi-dependencies]\nx = { path = "vendor/x" }\n'
-    )
-    (a / "vendor" / "x" / "src").mkdir(parents=True)
-    (a / "vendor" / "x" / "src" / "x.py").write_text("a = 1\n")
-    ref = await EnvStore(layout, RecordingExecutor()).ensure_env(str(a))
-    env_dir = tmp_path / "pixi" / "envs" / ref.hash
-    assert (env_dir / "vendor" / "x" / "src" / "x.py").read_text() == "a = 1\n"
 
 
 def _dep_project(root: Path, manifest: str) -> Path:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from contextlib import contextmanager
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 import boto3
@@ -102,6 +103,12 @@ def _bucket_on(name: str, store: dict[str, object]) -> Bucket:
     )
 
 
+@cache
+def _moto_session() -> boto3.session.Session:
+    """The session of every moto client, so botocore parses its S3 model once."""
+    return boto3.session.Session()
+
+
 @contextmanager
 def store_bucket() -> Iterator[Bucket]:
     """An empty store bucket: this worker's Garage bucket, or a fresh moto one.
@@ -111,6 +118,8 @@ def store_bucket() -> Iterator[Bucket]:
     """
     if not is_real():
         with mock_aws():
+            # `mock_aws` clears the default session and puts it back at the end.
+            boto3.DEFAULT_SESSION = _moto_session()
             boto3.client("s3", region_name=_MOTO_REGION).create_bucket(
                 Bucket=_MOTO_NAME
             )

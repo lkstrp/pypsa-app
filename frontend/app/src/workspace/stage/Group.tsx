@@ -21,8 +21,9 @@ import { MenuShortcut } from "@/lib/shortcuts/ShortcutKbd"
 import { useShortcutLabel } from "@/lib/shortcuts/store"
 import { useShellStore } from "@/shell/store"
 import { EMPTY_LAYOUT, refKey, type Group as GroupModel } from "../layout/model"
-import { toggleInspector } from "../actions"
-import { activeSlice, focusedGroup, inspectorOpen, useLayoutStore } from "../layout/store"
+import { showInspector, toggleInspector } from "../actions"
+import { useInspectorShowing } from "../window-fit"
+import { activeSlice, focusedGroup, useLayoutStore } from "../layout/store"
 import { closeOtherSurfaces, closeSurface } from "./close"
 import { fitCount, slotCount, visibleIndexes } from "./fit"
 import { GroupBody } from "./GroupBody"
@@ -89,9 +90,7 @@ export function Group({
   const activeGone = !!activeSurface && gone.has(activeSurface.token)
   const hasInspector =
     !mobile && !!activeSurface?.desc && !activeGone && !!activeSurface.renderer?.inspector.length
-  const inspectorShowing = useLayoutStore(
-    (s) => !!activeTab && focusedGroup(s)?.id === group.id && inspectorOpen(s, activeTab.ref),
-  )
+  const inspectorShowing = !!useInspectorShowing(group.id, activeTab?.ref)
   // Whether this group had focus before the latest pointerdown focused it: in an unfocused group the
   // Inspector button means "show", not "toggle the remembered flag".
   const focusedBeforePointer = useRef(false)
@@ -173,7 +172,7 @@ export function Group({
                       e.detail > 0 ? focusedBeforePointer.current : focusedGroup(s)?.id === group.id
                     s.focusGroup(group.id)
                     if (wasFocused) toggleInspector()
-                    else if (activeTab) s.setInspector(activeTab.ref, true)
+                    else showInspector()
                   }}
                 >
                   <PanelRight className="size-3.5" />

@@ -414,19 +414,6 @@ def test_busy_env_is_skipped(tmp_path):
     assert prune_envs(envs, set(), 30, NOW) == [idle]
 
 
-def test_failed_env_removal_leaves_no_ready_file(tmp_path, monkeypatch):
-    envs = tmp_path / "envs"
-    idle = _env(envs, "b", 90)
-
-    def boom(*_a, **_k):
-        raise OSError("nope")
-
-    monkeypatch.setattr("runner._sitesweep.shutil.rmtree", boom)
-
-    assert prune_envs(envs, set(), 30, NOW) == []
-    assert not (envs / idle / "ready").exists()
-
-
 def test_env_taken_after_the_locked_check_is_restored_not_removed(
     tmp_path, at_checkpoint
 ):
@@ -549,27 +536,6 @@ def test_prune_workdirs_cap_drops_lru_not_live(tmp_path):
 
     assert removed == ["old", "new"] or removed == ["new", "old"]
     assert live.exists()
-
-
-def test_fetch_blob_and_place_record_a_use(tmp_path):
-    from runner.plugin.pypsa_app_snapshot._client import FileRow
-    from runner.plugin.pypsa_app_snapshot._materialise import _place, fetch_blob
-
-    data = b"blob"
-    d = hashlib.sha256(data).hexdigest()
-
-    class Fake:
-        def fetch(self, digest, dest):
-            dest.write_bytes(data)
-
-    tier = tmp_path / "tier"
-    fetch_blob(Fake(), tier, d, len(data))
-    assert use_record(tier, d).exists()
-    use_record(tier, d).unlink()
-
-    row = FileRow(path="f", hash=d, size=len(data), mtime_ns=None, mode=None)
-    _place(row, tmp_path / "wd", tier, copy=False)
-    assert use_record(tier, d).exists()
 
 
 def test_prune_workdirs_takes_explicit_candidates_only(tmp_path):

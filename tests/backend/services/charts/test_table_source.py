@@ -265,3 +265,40 @@ def test_facet_axes_need_a_facet() -> None:
                 "facet_axes": "own",
             }
         )
+
+
+def test_head_keeps_the_first_rows_after_filters_and_notes_the_cut(
+    tmp_path: Path,
+) -> None:
+    payload = _table(
+        {
+            "x": "technology",
+            "value": "cost",
+            "filters": {"measure": "opex"},
+            "head": 2,
+        },
+        _costs(tmp_path),
+    )
+
+    assert sorted(_data(payload).rows) == [["solar", 4.0], ["wind", 5.0]]
+    assert payload.notes == ["first 2 of 3 rows"]
+
+
+def test_head_above_the_row_count_adds_no_note(tmp_path: Path) -> None:
+    payload = _table({"x": "technology", "value": "cost", "head": 10}, _costs(tmp_path))
+
+    assert len(_data(payload).rows) == 3
+    assert payload.notes == []
+
+
+def test_head_below_one_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(UnprocessableError, match="head"):
+        _table({"x": "technology", "value": "cost", "head": 0}, _costs(tmp_path))
+
+
+def test_a_definition_without_head_dumps_without_the_key() -> None:
+    definition = parse_definition(
+        {"source": "table", "query": {"x": "a"}, "files": ["c.csv"]}
+    )
+
+    assert "head" not in definition.model_dump(mode="json")["query"]

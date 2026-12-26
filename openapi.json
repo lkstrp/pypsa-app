@@ -2453,7 +2453,11 @@
          "FEW_MEMBERS",
          "TOO_MANY_MEMBERS",
          "STOCHASTIC",
-         "NO_FILE"
+         "NO_FILE",
+         "NO_READER",
+         "UNREADABLE",
+         "TOO_LARGE",
+         "NOTHING_TO_DRAW"
         ],
         "type": "string"
        },
@@ -5746,6 +5750,19 @@
       ],
       "description": "The CSV longitude column.",
       "title": "Lon"
+     },
+     "measure": {
+      "anyOf": [
+       {
+        "const": "area",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Colour polygons by their area in km\u00b2 instead of a property.",
+      "title": "Measure"
      },
      "range": {
       "anyOf": [
@@ -10838,6 +10855,27 @@
     "title": "RunCreate",
     "type": "object"
    },
+   "RunFileComparison": {
+    "description": "A run's kept version of one file against the current file.",
+    "properties": {
+     "differs": {
+      "description": "The current file is missing or holds other bytes than the kept version, false when none is kept",
+      "title": "Differs",
+      "type": "boolean"
+     },
+     "kept": {
+      "description": "The run's version of the file is still stored",
+      "title": "Kept",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "kept",
+     "differs"
+    ],
+    "title": "RunFileComparison",
+    "type": "object"
+   },
    "RunJobCache": {
     "description": "Whether a completed job reused or populated Snakemake's job cache.",
     "enum": [
@@ -12184,7 +12222,8 @@
     "enum": [
      "results",
      "inputs",
-     "compare"
+     "compare",
+     "figure"
     ],
     "type": "string"
    },
@@ -14041,6 +14080,19 @@
       "description": "Keep the rows whose column equals a value.",
       "title": "Filters",
       "type": "object"
+     },
+     "head": {
+      "anyOf": [
+       {
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Keep the first n rows left after filters.",
+      "title": "Head"
      },
      "reduce": {
       "additionalProperties": {
@@ -18362,7 +18414,7 @@
   },
   "/api/v1/projects/{project_id}/boards/{scope_kind}": {
    "get": {
-    "description": "Return the board of a network or a run.\n\nIt holds figures, hidden slots and skipped entries.",
+    "description": "Return the board of a network, a run or a project file.\n\nIt holds figures, hidden slots and skipped entries.",
     "operationId": "get_board_api_v1_projects__project_id__boards__scope_kind__get",
     "parameters": [
      {
@@ -18373,7 +18425,8 @@
        "enum": [
         "results",
         "inputs",
-        "compare"
+        "compare",
+        "figure"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -18442,7 +18495,8 @@
        "enum": [
         "results",
         "inputs",
-        "compare"
+        "compare",
+        "figure"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -18521,7 +18575,8 @@
        "enum": [
         "results",
         "inputs",
-        "compare"
+        "compare",
+        "figure"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -18599,7 +18654,8 @@
        "enum": [
         "results",
         "inputs",
-        "compare"
+        "compare",
+        "figure"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -18678,7 +18734,8 @@
        "enum": [
         "results",
         "inputs",
-        "compare"
+        "compare",
+        "figure"
        ],
        "title": "Scope Kind",
        "type": "string"
@@ -20814,6 +20871,76 @@
      }
     },
     "summary": "Upload Network From Url",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/api/v1/projects/{project_id}/run-file": {
+   "get": {
+    "description": "Say whether a run's kept version of a file differs from the current file.",
+    "operationId": "compare_with_run_api_v1_projects__project_id__run_file_get",
+    "parameters": [
+     {
+      "description": "Project UUID",
+      "in": "path",
+      "name": "project_id",
+      "required": true,
+      "schema": {
+       "description": "Project UUID",
+       "format": "uuid",
+       "title": "Project Id",
+       "type": "string"
+      }
+     },
+     {
+      "description": "Project-relative file",
+      "in": "query",
+      "name": "path",
+      "required": true,
+      "schema": {
+       "description": "Project-relative file",
+       "maxLength": 1024,
+       "title": "Path",
+       "type": "string"
+      }
+     },
+     {
+      "description": "A run of this project",
+      "in": "query",
+      "name": "run_id",
+      "required": true,
+      "schema": {
+       "description": "A run of this project",
+       "format": "uuid",
+       "title": "Run Id",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RunFileComparison"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Compare With Run",
     "tags": [
      "projects"
     ]

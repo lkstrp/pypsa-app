@@ -115,6 +115,7 @@ async def test_unreachable_endpoint_becomes_error_event() -> None:
     assert events[-1].failure.message == GENERIC_FAILURE
 
 
+@pytest.mark.usefixtures("rows")
 async def test_tool_call_budget_exhausted_yields_budget_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -143,6 +144,7 @@ async def test_tool_call_budget_exhausted_yields_budget_error(
     assert events.index(history) < events.index(error)
 
 
+@pytest.mark.usefixtures("rows")
 async def test_tree_request_budget_exhausted_yields_budget_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

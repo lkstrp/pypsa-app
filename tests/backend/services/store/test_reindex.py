@@ -45,6 +45,39 @@ H = "a" * 64
 H2 = "b" * 64
 
 
+def _file(path: str = "a", size: object = 3, *, tracked: bool = False) -> dict:
+    return {
+        "path": path,
+        "hash": H,
+        "size": size,
+        "mtime_ns": 5,
+        "mode": 0o644,
+        "tracked": tracked,
+    }
+
+
+def _dir(path: str) -> dict:
+    return {
+        "path": path,
+        "kind": "dir",
+        "target": None,
+        "mtime_ns": None,
+        "mode": 0o755,
+    }
+
+
+def _pointer_bytes(files: list[dict]) -> bytes:
+    return json.dumps(
+        {
+            "tier": "public",
+            "key": "k",
+            "run_id": None,
+            "created_at": utcnow().isoformat(),
+            "files": files,
+        }
+    ).encode()
+
+
 @pytest.fixture
 def bkt() -> Iterator[Bucket]:
     settings_override(mode="server")
@@ -331,6 +364,7 @@ def test_orphans_and_unparseable_objects_are_reported(world) -> None:
     )
     bkt.put_bytes("index/pointers/public/broken.json", b"{not json")
     bkt.put_bytes("index/pointers/secret/other.json", b'{"tier":"secret"}')
+    malformed = _write_snapshot(db, bkt, [_file(size=-1)], [])
 
     report = reindex(db, bkt)
 
@@ -338,18 +372,74 @@ def test_orphans_and_unparseable_objects_are_reported(world) -> None:
     assert sorted(report.unparseable) == [
         "index/pointers/public/broken.json",
         "index/pointers/secret/other.json",
+        malformed,
     ]
 
 
-def test_the_command_prints_the_counts(world) -> None:
-    db, _bkt, _ = world
+def test_the_command_prints_the_counts_and_the_incomplete_indexes(world) -> None:
+    db, bkt, _ = world
     _wipe(db)
+    lost = _file("") | {"hash": "e" * 64}
+    index.write_pointer_index(bkt, "public", "lost", [lost], None, utcnow())
 
     result = CliRunner().invoke(main, ["manage", "reindex"])
 
     assert result.exit_code == 0, result.output
     assert "2 snapshots" in result.output
     assert "2 pointers" in result.output
+    assert "incomplete (blobs missing)" in result.output
+    assert "index/pointers/public/lost.json" in result.output
+
+
+def _parse(files: list[dict], entries: list[dict] = (), **header: object) -> None:
+    doc = {
+        "project_id": str(uuid.uuid4()),
+        "version": 1,
+        "git_sha": None,
+        "tracked_links": {},
+        "base_version": 0,
+        "cause": "run",
+        "created_at": utcnow().isoformat(),
+        "files": files,
+        "entries": list(entries),
+    }
+    index.parse_snapshot_index(json.dumps(doc | header).encode())
+
+
+@pytest.mark.parametrize(
+    ("files", "entries", "header"),
+    [
+        pytest.param([_file(), _file()], [], {}, id="a-repeated-file-path"),
+        pytest.param([], [_dir("d"), _dir("d")], {}, id="a-repeated-entry-path"),
+        pytest.param([_file("a")], [_dir("a")], {}, id="a-path-in-files-and-entries"),
+        pytest.param(
+            [], [_dir("l") | {"kind": "link"}], {}, id="a-link-without-target"
+        ),
+        pytest.param([], [_dir("d") | {"target": "x"}], {}, id="a-dir-with-a-target"),
+        pytest.param([], [_dir("o") | {"kind": "socket"}], {}, id="an-unknown-kind"),
+        pytest.param([_file(size=-1)], [], {}, id="a-negative-size"),
+        pytest.param([], [], {"version": 1e999}, id="an-infinite-version"),
+    ],
+)
+def test_a_malformed_snapshot_index_does_not_parse(
+    files: list[dict], entries: list[dict], header: dict[str, object]
+) -> None:
+    _parse([_file(size=0)], [_dir("d")])
+
+    with pytest.raises(ValueError):  # noqa: PT011 what reindex reports as unparseable
+        _parse(files, entries, **header)
+
+
+@pytest.mark.parametrize(
+    "files",
+    [[_file(), _file()], [_file(size=-1)], [_file(size=1e999)]],
+    ids=["a-repeated-path", "a-negative-size", "an-infinite-size"],
+)
+def test_a_malformed_pointer_index_does_not_parse(files: list[dict]) -> None:
+    assert index.parse_pointer_index(_pointer_bytes([_file(size=0)])).files[0].size == 0
+
+    with pytest.raises(ValueError):  # noqa: PT011 what reindex reports as unparseable
+        index.parse_pointer_index(_pointer_bytes(files))
 
 
 def _write_snapshot(
@@ -378,110 +468,6 @@ def _write_snapshot(
     }
     index.write_snapshot_index(bkt, header, files, entries)
     return index.snapshot_index_key(project.id, 1)
-
-
-def _file(path: str = "a", size: object = 3, *, tracked: bool = False) -> dict:
-    return {
-        "path": path,
-        "hash": H,
-        "size": size,
-        "mtime_ns": 5,
-        "mode": 0o644,
-        "tracked": tracked,
-    }
-
-
-def _dir(path: str) -> dict:
-    return {
-        "path": path,
-        "kind": "dir",
-        "target": None,
-        "mtime_ns": None,
-        "mode": 0o755,
-    }
-
-
-def test_a_pointer_index_with_a_repeated_path_is_unparseable(db, bkt) -> None:
-    index.write_pointer_index(
-        bkt,
-        "public",
-        "dup",
-        [{"path": "a", "hash": H, "size": 3}] * 2,
-        None,
-        utcnow(),
-    )
-
-    report = reindex(db, bkt)
-
-    assert report.unparseable == ["index/pointers/public/dup.json"]
-
-
-def _pointer_bytes(files: list[dict]) -> bytes:
-    return json.dumps(
-        {
-            "tier": "public",
-            "key": "k",
-            "run_id": None,
-            "created_at": utcnow().isoformat(),
-            "files": files,
-        }
-    ).encode()
-
-
-def test_a_negative_size_is_unparseable_and_zero_is_valid(db, bkt) -> None:
-    key = _write_snapshot(db, bkt, [_file(size=-1)], [])
-
-    report = reindex(db, bkt)
-
-    assert report.unparseable == [key]
-    doc = index.parse_pointer_index(
-        _pointer_bytes([{"path": "", "hash": H, "size": 0}])
-    )
-    assert doc.files[0].size == 0
-
-
-@pytest.mark.parametrize(
-    ("files", "entries"),
-    [
-        pytest.param([_file(), _file()], [], id="a-repeated-file-path"),
-        pytest.param([], [_dir("assets"), _dir("assets")], id="a-repeated-entry-path"),
-        pytest.param([_file("a")], [_dir("a")], id="a-path-in-files-and-entries"),
-        pytest.param(
-            [],
-            [{"path": "l", "kind": "link", "target": None}],
-            id="a-link-without-target",
-        ),
-        pytest.param(
-            [], [{"path": "d", "kind": "dir", "target": "x"}], id="a-dir-with-a-target"
-        ),
-        pytest.param(
-            [], [{"path": "o", "kind": "socket", "target": None}], id="an-unknown-kind"
-        ),
-    ],
-)
-def test_a_snapshot_index_with_conflicting_or_malformed_rows_is_unparseable(
-    db, bkt, files, entries
-) -> None:
-    key = _write_snapshot(db, bkt, files, entries)
-
-    report = reindex(db, bkt)
-
-    assert report.unparseable == [key]
-
-
-def test_an_infinite_size_or_version_is_unparseable(db, bkt) -> None:
-    bkt.put_bytes(
-        "index/pointers/public/inf.json",
-        _pointer_bytes([{"path": "", "hash": H, "size": 1e999}]),
-    )
-    key = _write_snapshot(db, bkt, [], [])
-    doc = json.loads(bkt.get_bytes(key))
-    doc["version"] = 1e999
-    bkt.put_bytes(key, json.dumps(doc).encode())
-
-    report = reindex(db, bkt)
-
-    assert sorted(report.unparseable) == sorted(["index/pointers/public/inf.json", key])
 
 
 @pytest.mark.parametrize("gone", [H, H2], ids=["a-file-blob", "the-bundle"])
@@ -644,17 +630,6 @@ def test_reindex_refuses_while_the_collector_lock_is_held(world) -> None:
             reindex(db, bkt)
 
     assert _state(db)[0] == []
-
-
-def test_the_command_prints_incomplete_indexes(world) -> None:
-    db, bkt, _ = world
-    _wipe(db)
-    bkt.delete_keys([f"objects/{H}"])
-
-    result = CliRunner().invoke(main, ["manage", "reindex"])
-
-    assert result.exit_code == 0, result.output
-    assert "incomplete (blobs missing)" in result.output
 
 
 def test_the_command_says_when_the_collector_is_running(world) -> None:

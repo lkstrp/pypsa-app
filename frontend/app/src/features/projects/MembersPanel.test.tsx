@@ -51,16 +51,7 @@ const renderPanel = (project: ProjectResponse = PROJECT, memberLookup = true) =>
 }
 
 describe("MembersPanel roles", () => {
-  it("gives an owner a role select and a remove button per row", async () => {
-    renderPanel()
-    await screen.findByText("alice")
-    expect(screen.getByRole("combobox", { name: "Role for alice" })).toBeInTheDocument()
-    expect(screen.getByRole("combobox", { name: "Role for bob" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Remove alice" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Remove bob" })).toBeInTheDocument()
-  })
-
-  it("shows a viewer only role badges, no controls", async () => {
+  it("shows a viewer role badges and a You badge on their own row, no controls", async () => {
     renderPanel({ ...PROJECT, effective_role: "viewer" })
     await screen.findByText("alice")
     expect(screen.getByText("Owner")).toBeInTheDocument()
@@ -68,12 +59,9 @@ describe("MembersPanel roles", () => {
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /remove/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument()
-  })
 
-  it("marks the viewer's own row with a You badge, beside their role", async () => {
     // ME is alice (u1), whose row carries the owner role.
-    renderPanel({ ...PROJECT, effective_role: "viewer" })
-    const alice = (await screen.findByText("alice")).closest("li")!
+    const alice = screen.getByText("alice").closest("li")!
     const bob = screen.getByText("bob").closest("li")!
     // The badge needs the viewer, read after the version settles.
     expect(await within(alice).findByText("You")).toBeInTheDocument()
@@ -81,24 +69,19 @@ describe("MembersPanel roles", () => {
     expect(within(bob).queryByText("You")).not.toBeInTheDocument()
   })
 
-  it("offers Owner as a selectable role, never disabled", async () => {
-    renderPanel()
-    await screen.findByText("bob")
-
-    await userEvent.click(screen.getByRole("combobox", { name: "Role for bob" }))
-    const owner = await screen.findByRole("option", { name: "Owner" })
-    expect(owner).not.toHaveAttribute("aria-disabled")
-  })
-
-  it("changes a role via PATCH and removes a member via DELETE", async () => {
+  it("lets an owner change any role, Owner included, via PATCH and remove a member via DELETE", async () => {
     http.route(`/api/v1/projects/${PROJECT_ID}/members/u2`, (request) =>
       request.method === "PATCH" ? { ...MEMBERS.data[1], role: "editor" } : null,
     )
     renderPanel()
     await screen.findByText("bob")
+    expect(screen.getByRole("combobox", { name: "Role for alice" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Remove alice" })).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole("combobox", { name: "Role for bob" }))
-    await userEvent.click(await screen.findByRole("option", { name: "Editor" }))
+    const owner = await screen.findByRole("option", { name: "Owner" })
+    expect(owner).not.toHaveAttribute("aria-disabled")
+    await userEvent.click(screen.getByRole("option", { name: "Editor" }))
     await waitFor(() => {
       const patch = apiRequests(http).find(
         (r) => r.method === "PATCH" && r.path === `/api/v1/projects/${PROJECT_ID}/members/u2`,

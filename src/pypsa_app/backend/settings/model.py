@@ -225,6 +225,14 @@ class Settings(BaseSettings):
         return self.data_dir_path / "store"
 
     @property
+    def record_pins_path(self) -> Path:
+        """Root of the private views and copies that untrusted files are read through.
+
+        Records can be hard-linked into it, and no guest sees it.
+        """
+        return self.projects_path / ".pins"
+
+    @property
     def knowledge_path(self) -> Path:
         """Root of the knowledge base: `knowledge_dir` if set, else the bundled tree."""
         return knowledge_root(self.app.knowledge_dir)

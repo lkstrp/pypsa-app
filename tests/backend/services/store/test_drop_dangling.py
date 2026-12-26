@@ -78,6 +78,17 @@ def _file(path: str) -> SnapshotFile:
             id="a-link-through-a-link-to-a-dropped-row",
         ),
         pytest.param(
+            {
+                "d/f": _file("d/f"),
+                "x": _link("x", "d"),
+                "y": _link("y", "x/missing"),
+                "z": _link("z", "x/f"),
+            },
+            {"d/f", "x", "z"},
+            {"y"},
+            id="a-link-through-a-link-to-a-path-that-never-was",
+        ),
+        pytest.param(
             {"a": _link("a", "b"), "b": _link("b", "a"), "y": _link("y", "a/f")},
             {"a", "b", "y"},
             set(),

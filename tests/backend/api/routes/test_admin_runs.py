@@ -117,50 +117,38 @@ def test_admin_list_sorts_by_cost(app: FastAPI, db: Session) -> None:
 # --- refused and absent routes ---
 
 
-@pytest.mark.parametrize(
-    ("as_admin", "method", "path", "status", "fragment"),
-    [
-        (False, "GET", "/admin/runs", 403, "permission to perform"),
-        (False, "DELETE", "/admin/runs/{run}", 403, "permission to perform"),
-        (True, "DELETE", "/admin/runs/{unknown}", 404, "Run not found"),
-        (True, "PATCH", "/admin/runs/{run}", 405, "Method Not Allowed"),
-    ],
-    ids=["list-by-plain-user", "delete-by-plain-user", "delete-unknown", "patch-gone"],
-)
-def test_admin_run_routes_refuse_or_are_absent(
-    app: FastAPI,
-    db: Session,
-    *,
-    as_admin: bool,
-    method: str,
-    path: str,
-    status: int,
-    fragment: str,
+def test_admin_run_routes_refuse_a_plain_user_and_an_unknown_run(
+    app: FastAPI, db: Session
 ) -> None:
     run = add_run(db, add_project(db, add_user(db)))
-    if not as_admin:
-        authenticate_as(app, add_user(db))
+    client = TestClient(app)
 
-    res = TestClient(app).request(method, path.format(run=run.id, unknown=uuid.uuid4()))
+    def answers(rows: list[tuple[str, str, int, str]]) -> None:
+        for method, path, status, fragment in rows:
+            res = client.request(method, path.format(run=run.id, unknown=uuid.uuid4()))
+            assert (res.status_code, fragment in res.text) == (status, True), (
+                method,
+                path,
+            )
 
-    assert res.status_code == status
-    assert fragment in res.text
+    answers(
+        [
+            ("DELETE", "/admin/runs/{unknown}", 404, "Run not found"),
+            ("PATCH", "/admin/runs/{run}", 405, "Method Not Allowed"),
+        ]
+    )
+    authenticate_as(app, add_user(db))
+    answers(
+        [
+            ("GET", "/admin/runs", 403, "permission to perform"),
+            ("DELETE", "/admin/runs/{run}", 403, "permission to perform"),
+        ]
+    )
+    db.expire_all()
+    assert db.get(Run, run.id) is not None
 
 
 # --- DELETE /admin/runs/{id} -------------------------------------------------
-
-
-def test_admin_delete_of_an_hpc_run_calls_delete_job_once(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    project = add_project(db, add_user(db))
-    run = add_run(db, project, git_sha="a" * 40)
-    fake = install_fake_backend(FakeComputeBackend())
-
-    res = TestClient(app).delete(f"/admin/runs/{run.id}")
-
-    assert res.status_code == 200
-    assert fake.deleted == [str(run.id)]
 
 
 def test_admin_delete_removes_the_row_even_when_delete_job_raises(
@@ -185,21 +173,6 @@ def test_admin_delete_removes_the_row_even_when_delete_job_raises(
         assert fresh.get(Run, run_id) is None
 
 
-def test_admin_delete_of_an_active_run_removes_it(
-    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    install_fake_backend(FakeComputeBackend())
-    run = add_run(db, add_project(db, add_user(db)), RunStatus.RUNNING)
-    db.commit()
-    run_id = run.id
-
-    res = TestClient(app).delete(f"/admin/runs/{run_id}")
-
-    assert res.status_code == 200
-    with new_session() as fresh:
-        assert fresh.get(Run, run_id) is None
-
-
 def _overrides(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
     return [r for r in caplog.records if r.message == "admin.override"]
 
@@ -209,14 +182,16 @@ def test_admin_delete_emits_the_audit_event(
 ) -> None:
     admin = admin_user(db)
     project = add_project(db, add_user(db))
-    run = add_run(db, project)
+    run = add_run(db, project, RunStatus.RUNNING)
     run_id = run.id
+    fake = install_fake_backend(FakeComputeBackend())
 
     with caplog.at_level("INFO", logger=AUDIT_LOGGER):
         res = TestClient(app).delete(f"/admin/runs/{run_id}")
 
     assert res.status_code == 200
     assert res.json()["message"] == "Run removed"
+    assert fake.deleted == [str(run_id)]
     with new_session() as fresh:
         assert fresh.get(Run, run_id) is None
     [record] = _overrides(caplog)

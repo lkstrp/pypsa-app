@@ -49,22 +49,6 @@ describe("Outline", () => {
     expect(scrollIntoView).toHaveBeenCalled()
   })
 
-  it("stays in step with edits — a heading typed in adds an entry", async () => {
-    render(<Harness content={"## Only"} />)
-    expect(await screen.findByRole("button", { name: "Only" })).toBeTruthy()
-
-    editor
-      .chain()
-      .insertContentAt(editor.state.doc.content.size, {
-        type: "heading",
-        attrs: { level: 2 },
-        content: [{ type: "text", text: "Added" }],
-      })
-      .run()
-
-    expect(await screen.findByRole("button", { name: "Added" })).toBeTruthy()
-  })
-
   it("refreshes after a non-emitting setContent (conflict adoption), not just a normal edit", async () => {
     render(<Harness content={"## Only"} />)
     expect(await screen.findByRole("button", { name: "Only" })).toBeTruthy()

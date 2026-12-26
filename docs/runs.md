@@ -90,12 +90,14 @@ with three tiers of detail, plus a console.
 
 A file card shows a figure slot, the kind, name and size. A file still on the hub shows Fetch,
 a download in progress shows its progress, and an output a failed job removed says it was not
-produced. Clicking a ready network opens it.
+produced. Clicking a ready network opens it, and clicking any other ready file opens its file tab.
+The tab shows the current file, names the run's jobs that produced and read it, and offers the run's
+kept version when that differs.
 
 The Outputs tab lists the files the run produced, meaning outputs no later job consumed, grouped
-by stage with the last stage first and networks leading each stage. Each card carries a "job N"
-chip that opens that job's sheet on the Execution tab. The project's full file tree lives on the
-project, not on the run.
+by stage with the last stage first and networks leading each stage. A job without outputs of its own,
+such as `rule all`, does not count as a consumer. Each card carries a "job N" chip that opens that
+job's sheet on the Execution tab. The project's full file tree lives on the project, not on the run.
 
 ## Bucket and snapshots
 

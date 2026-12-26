@@ -6,7 +6,7 @@ import pytest
 
 from console.config import ConsoleConfig
 from console.evals.branching import BranchStep
-from console.evals.personas import BranchAnswer, load_personas
+from console.evals.personas import BranchAnswer
 from console.evals.pins import (
     UNKNOWN,
     Pins,
@@ -17,6 +17,7 @@ from console.evals.pins import (
     target_pins,
     trial_key,
 )
+from tests.helpers.persona_pool import packaged
 
 _PINS = Pins(
     app_commit="abc",
@@ -27,21 +28,16 @@ _PINS = Pins(
 )
 
 
-def test_key_is_stable() -> None:
-    persona = load_personas()[0]
-    assert trial_key(persona, _PINS, 0) == trial_key(persona.model_copy(), _PINS, 0)
-
-
 @pytest.mark.parametrize("field", list(Pins.model_fields))
 def test_key_changes_with_each_pin(field: str) -> None:
-    persona = load_personas()[0]
+    persona = packaged()[0]
     changed = {"chat": "changed"} if field == "assistant_models" else "changed"
     other = _PINS.model_copy(update={field: changed})
     assert trial_key(persona, other, 0) != trial_key(persona, _PINS, 0)
 
 
 def test_key_changes_with_index_and_persona() -> None:
-    first, second = load_personas()[:2]
+    first, second = packaged()[:2]
     assert trial_key(first, _PINS, 0) != trial_key(first, _PINS, 1)
     assert trial_key(first, _PINS, 0) != trial_key(second, _PINS, 0)
 
@@ -66,18 +62,13 @@ def test_target_pins_follow_the_version_body_and_config() -> None:
         sim_model="sim",
         judge_model="sim",
     )
+    version = {"version": "1.0+gdead", "node_models": {"chat": "m0", "other": "o0"}}
     cfg = _config().model_copy(
         update={"node_models": {"chat": "m1"}, "judge_model": "j"}
     )
-    target = target_pins(_VERSION, cfg)
-    assert (target.assistant_models, target.judge_model) == ({"chat": "m1"}, "j")
-
-
-def test_resolve_pins_merges_the_version_map_with_the_config_overrides() -> None:
-    version = {"version": "1.0+gdead", "node_models": {"chat": "m0", "other": "o0"}}
-    cfg = _config().model_copy(update={"node_models": {"chat": "m1"}})
-    pins = resolve_pins(version, cfg)
-    assert pins.assistant_models == {"chat": "m1", "other": "o0"}
+    target = target_pins(version, cfg)
+    assert target.assistant_models == {"chat": "m1", "other": "o0"}
+    assert target.judge_model == "j"
 
 
 def test_models_label_sorts_node_model_pairs() -> None:
@@ -108,7 +99,7 @@ def test_resolve_pins_is_the_target_with_unknown_for_gaps() -> None:
 
 
 def test_a_branch_path_changes_the_key_and_an_empty_one_does_not() -> None:
-    persona = load_personas()[0]
+    persona = packaged()[0]
     step = BranchStep(
         point="plan", answer=BranchAnswer(value="confirm", id="confirm", expect=None)
     )

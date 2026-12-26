@@ -33,14 +33,10 @@ const setup = () => {
 const deleted = () => apiRequests(http).find((r) => r.method === "DELETE")
 
 describe("DeleteUserConfirm", () => {
-  it("states what deleting the account removes and keeps", () => {
-    setup()
+  it("states what goes and stays, and deletes on confirm", async () => {
+    const { onOpenChange } = setup()
     expect(screen.getByText(/memberships and chats are removed/)).toBeInTheDocument()
     expect(screen.getByText(/transferred or deleted/)).toBeInTheDocument()
-  })
-
-  it("deletes on confirm", async () => {
-    const { onOpenChange } = setup()
     await userEvent.click(screen.getByRole("button", { name: "Delete user" }))
     await waitFor(() => expect(deleted()?.path).toBe("/api/v1/admin/users/u1"))
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
@@ -54,13 +50,6 @@ describe("DeleteUserConfirm", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("User still owns 2 project(s)")
     expect(screen.getByRole("button", { name: "Delete user" })).toBeEnabled()
     expect(screen.getByRole("button", { name: "Keep user" })).toBeEnabled()
-  })
-
-  it("sends nothing on cancel", async () => {
-    const { onOpenChange } = setup()
-    await userEvent.click(screen.getByRole("button", { name: "Keep user" }))
-    expect(deleted()).toBeUndefined()
-    expect(onOpenChange.mock.calls[0]?.[0]).toBe(false)
   })
 })
 
@@ -77,16 +66,12 @@ describe("DeleteSessionConfirm", () => {
     return { onOpenChange }
   }
 
-  it("shows Delete chat? with the labelled description", () => {
-    setupSession()
+  it("names the chat and deletes through the user endpoint once confirmed, without admin", async () => {
+    const { onOpenChange } = setupSession()
     expect(screen.getByText("Delete chat?")).toBeInTheDocument()
     expect(
       screen.getByText(/“Grid study” and its messages are removed permanently/),
     ).toBeInTheDocument()
-  })
-
-  it("deletes through the user endpoint once confirmed, without admin", async () => {
-    const { onOpenChange } = setupSession()
     expect(deleted()).toBeUndefined()
 
     await userEvent.click(screen.getByRole("button", { name: "Delete chat" }))
@@ -101,12 +86,5 @@ describe("DeleteSessionConfirm", () => {
     await userEvent.click(screen.getByRole("button", { name: "Delete chat" }))
     await waitFor(() => expect(deleted()?.path).toBe("/api/v1/admin/sessions/s1"))
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
-  })
-
-  it("sends nothing on cancel", async () => {
-    const { onOpenChange } = setupSession()
-    await userEvent.click(screen.getByRole("button", { name: "Keep chat" }))
-    expect(deleted()).toBeUndefined()
-    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })

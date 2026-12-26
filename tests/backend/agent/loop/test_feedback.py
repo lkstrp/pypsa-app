@@ -16,6 +16,8 @@ from tests.support.agent import collect_events, exec_turn, of
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_services import stub_service
 
+pytestmark = pytest.mark.usefixtures("rows")
+
 _FAILED_CALL = "call-run-1"
 _DETAIL = "Backend exploded"
 _MESSAGE_ID = uuid.UUID("00000000-0000-0000-0000-000000001546")

@@ -1,20 +1,13 @@
 /**
  * The map's inspector panel: one bus, one branch, or a multi-location set.
- * Plain render tests for the three targets, plus one harness-backed test for
- * the "Show in tables" tab-store patch (the shape MapView wires it to) and one
- * for the panel's absence from its parent's conditional composition.
+ * Plain render tests for the three targets.
  */
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it } from "vitest"
-import { TabProvider } from "@/workspace"
-import { useTabEntry } from "@/workspace"
-import type { TabDescriptor } from "@/workspace"
-import { seedTabs, tabStateOf } from "@/workspace/layout/test-support"
 import type { MapGeoResponse, SourceValuesResponse } from "@/lib/api/types"
 import { valuesBusTable } from "./tables"
 import { MapInspector } from "./inspector"
-import type { InspectorTarget } from "./selection"
 
 const geo: MapGeoResponse = {
   version: "v1",
@@ -130,6 +123,19 @@ describe("MapInspector bus target", () => {
     expect(screen.queryByText("By carrier")).not.toBeInTheDocument()
   })
 
+  it("hands the bus component and its id to onShowInTables", async () => {
+    let called: [string, string] | null = null
+    render(
+      <MapInspector
+        {...baseProps}
+        target={{ kind: "bus", index: 0 }}
+        onShowInTables={(component, row) => (called = [component, row])}
+      />,
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Show in tables" }))
+    expect(called).toEqual(["Bus", "A"])
+  })
+
   it("calls onClose when the close button is clicked", async () => {
     let closed = false
     render(
@@ -160,6 +166,7 @@ describe("MapInspector branch target", () => {
     expect(screen.getByText("AC")).toBeInTheDocument()
     expect(screen.getByText("Bus A → Bus B")).toBeInTheDocument()
     expect(screen.getByText("100 km")).toBeInTheDocument()
+    expect(screen.queryByText("Flow")).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole("button", { name: "Show in tables" }))
     expect(called).toEqual(["Line", "L1"])
@@ -251,11 +258,6 @@ describe("MapInspector branch panel Flow row", () => {
     expect(screen.getByText("Bus B → Bus A")).toBeInTheDocument()
     expect(screen.getByText("15 MW")).toBeInTheDocument()
   })
-
-  it("omits the Flow row when flowVals is null", () => {
-    render(<MapInspector {...baseProps} target={{ kind: "branch", index: 0 }} />)
-    expect(screen.queryByText("Flow")).not.toBeInTheDocument()
-  })
 })
 
 describe("MapInspector set target", () => {
@@ -278,54 +280,5 @@ describe("MapInspector set target", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Bus A" }))
     expect(selected).toBe("Bus A")
-  })
-})
-
-describe("MapInspector absence", () => {
-  function Composed({ target }: { target: InspectorTarget | null }) {
-    return (
-      <div>
-        <div>map</div>
-        {target && <MapInspector {...baseProps} target={target} />}
-      </div>
-    )
-  }
-
-  it("is absent from the parent's conditional when nothing is selected", () => {
-    const { rerender } = render(<Composed target={null} />)
-    expect(screen.queryByRole("button", { name: "Close" })).not.toBeInTheDocument()
-
-    rerender(<Composed target={{ kind: "bus", index: 0 }} />)
-    expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument()
-  })
-})
-
-describe("MapInspector show-in-tables tab store patch", () => {
-  function ShowInTablesHarness({ target }: { target: InspectorTarget }) {
-    const { setFields, setScratch } = useTabEntry()
-    const onShowInTables = (component: string, row: string) => {
-      setFields({ section: "tables", component, row })
-      setScratch("tables", { [component]: { search: row, offset: 0 } })
-    }
-    return <MapInspector {...baseProps} target={target} onShowInTables={onShowInTables} />
-  }
-
-  it("switches the section to tables, selects the row and seeds the table's search", async () => {
-    const desc: TabDescriptor = { kind: "network", path: "n1", projectId: "p1" }
-    seedTabs([desc])
-
-    render(
-      <TabProvider groupId="g1" desc={desc}>
-        <ShowInTablesHarness target={{ kind: "bus", index: 0 }} />
-      </TabProvider>,
-    )
-
-    await userEvent.click(screen.getByRole("button", { name: "Show in tables" }))
-
-    const state = tabStateOf(desc)
-    expect(state?.fields.section).toBe("tables")
-    expect(state?.fields.component).toBe("Bus")
-    expect(state?.fields.row).toBe("A")
-    expect(state?.scratch.tables).toEqual({ Bus: { search: "A", offset: 0 } })
   })
 })

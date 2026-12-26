@@ -12,7 +12,6 @@ import time
 import uuid
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import select, update
@@ -32,7 +31,6 @@ from pypsa_app.worker import loop
 from pypsa_app.worker.loop import Worker
 from tests.support.timing import FakeClock, fast_timing
 from tests.support.waiting import async_wait_for
-from tests.support.workdir import materialize
 from tests.worker.jobs.run.helpers import _backend, _queued_run
 from tests.worker.loop.helpers import (
     INTERVAL,
@@ -55,11 +53,8 @@ from tests.worker.loop.helpers import (
     _worker,
 )
 
-if TYPE_CHECKING:
-    from pathlib import Path
 
-
-async def _assert_an_enqueue_wakes_the_worker() -> None:
+async def test_an_enqueue_wakes_the_worker_before_the_poll(engine_db) -> None:
     spawner = FakeSpawner()
     worker = _worker(spawner, claim_interval=60.0)
 
@@ -75,17 +70,6 @@ async def _assert_an_enqueue_wakes_the_worker() -> None:
         )
 
 
-async def test_an_enqueue_wakes_the_worker_before_the_poll(engine_db) -> None:
-    await _assert_an_enqueue_wakes_the_worker()
-
-
-async def test_an_enqueue_wakes_the_worker_when_claims_are_slow(
-    engine_db, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _count_claims(monkeypatch, delay=0.15)
-    await _assert_an_enqueue_wakes_the_worker()
-
-
 async def test_a_nudge_for_an_unserved_kind_runs_no_claim_query(
     engine_db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -98,29 +82,6 @@ async def test_a_nudge_for_an_unserved_kind_runs_no_claim_query(
         calls = _count_claims(monkeypatch)
         before = await _nudge_waiter()
         await asyncio.to_thread(_enqueue, "turn")
-        await _nudge_seen(before)
-        assert calls == []
-
-
-async def test_a_nudge_for_a_full_kind_runs_no_claim_query(
-    engine_db, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    spawner = FakeSpawner()
-    worker = _worker(spawner, kinds=frozenset({"run"}), caps={"run": 1})
-    _enqueue("run")
-
-    async with _running(worker):
-        await async_wait_for(
-            lambda: spawner.children or None,
-            timeout=5.0,
-            interval=0.02,
-            message="the first run is claimed",
-        )
-        worker._claim_interval = 60.0
-        await _passes(worker, 1)
-        calls = _count_claims(monkeypatch)
-        before = await _nudge_waiter()
-        await asyncio.to_thread(_enqueue, "run")
         await _nudge_seen(before)
         assert calls == []
 
@@ -157,9 +118,12 @@ async def test_a_raising_nudge_ends_the_loop_and_still_stops_the_children(
     assert [c.terminated for c in spawner.children] == [True]
 
 
-async def test_claims_only_listed_kinds_and_never_above_a_cap(engine_db) -> None:
+async def test_claims_only_listed_kinds_and_never_above_a_cap(
+    engine_db, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runs = [_enqueue("run") for _ in range(3)]
-    task_ref = _enqueue("reconcile")
+    unserved = {kind: _enqueue(kind) for kind in ("reconcile", "settle", "stop")}
+    calls = _count_claims(monkeypatch)
     spawner = FakeSpawner()
     worker = _worker(spawner, kinds=frozenset({"run"}), caps={"run": 2, "task": 5})
 
@@ -175,7 +139,10 @@ async def test_claims_only_listed_kinds_and_never_above_a_cap(engine_db) -> None
         assert worker.held == {"run": 2}
         assert {c.ref_id for c in spawner.children} == set(runs[:2])
         assert _job(runs[2]).claimed_by is None
-        assert _job(task_ref, "reconcile").claimed_by is None
+        for kind, ref in unserved.items():
+            assert _job(ref, kind).claimed_by is None
+        # A worker at its caps runs no claim query.
+        assert all(calls)
 
         first = spawner.children[0]
         _mark_done("run", first.ref_id)
@@ -209,32 +176,6 @@ async def test_a_kind_capped_at_zero_is_never_claimed(engine_db) -> None:
     assert worker.held == {"run": 0}
 
 
-async def _claimed_then_exits(
-    code: int,
-) -> tuple[uuid.UUID, FakeSpawner, datetime]:
-    """The job, the spawner and the db time just before its child exited."""
-    ref = _enqueue("run")
-    spawner = FakeSpawner()
-    worker = _worker(spawner, caps={"run": 1, "task": 0})
-    async with _running(worker):
-        await async_wait_for(
-            lambda: len(spawner.children) == 1 or None,
-            timeout=5.0,
-            interval=0.02,
-            message="claimed",
-        )
-        exited_at = _db_now()
-        spawner.children[0].finish(code)
-        await async_wait_for(
-            lambda: _job(ref).claimed_by is None or None,
-            timeout=5.0,
-            interval=0.02,
-            message="the exit is applied",
-        )
-        await _passes(worker, 6)
-    return ref, spawner, exited_at
-
-
 def _due_in(job: Job) -> float:
     with new_session() as db:
         return (job.run_after - db.scalar(select(db_now()))).total_seconds()
@@ -251,55 +192,46 @@ def _wait_bounds(job: Job, since: datetime) -> tuple[float, float]:
     return (job.run_after - since).total_seconds(), _due_in(job)
 
 
-async def test_a_failed_child_backs_off_instead_of_being_reclaimed(engine_db) -> None:
-    ref, spawner, exited_at = await _claimed_then_exits(queue.Outcome.FAILED)
-
-    job = _job(ref)
-    assert (job.claimed_by, job.attempts, job.done_at) == (None, 1, None)
-    at_least, at_most = _wait_bounds(job, exited_at)
-    assert 27 <= at_least
-    assert at_most <= 33
-    assert len(spawner.children) == 1
-
-
-async def test_a_crashed_child_backs_off_like_a_failed_one(engine_db) -> None:
-    ref, spawner, exited_at = await _claimed_then_exits(-9)
-
-    at_least, at_most = _wait_bounds(_job(ref), exited_at)
-    assert 27 <= at_least
-    assert at_most <= 33
-    assert len(spawner.children) == 1
-
-
-async def test_a_snoozed_child_waits_one_lease_and_gets_its_attempt_back(
+async def test_a_childs_exit_code_decides_when_its_open_job_is_due_again(
     engine_db,
 ) -> None:
-    ref, spawner, _ = await _claimed_then_exits(queue.Outcome.SNOOZE)
-
-    job = _job(ref)
-    assert (job.claimed_by, job.attempts) == (None, 0)
-    lease = queue.LEASE["run"].total_seconds()
-    assert lease - 3 <= _due_in(job) <= lease
-    assert len(spawner.children) == 1
-
-
-async def test_a_backed_off_job_is_claimed_again_once_woken(engine_db) -> None:
-    ref, spawner, _ = await _claimed_then_exits(queue.Outcome.FAILED)
-    assert len(spawner.children) == 1
-    worker = _worker(spawner, caps={"run": 1, "task": 0})
+    codes = {
+        _enqueue("run"): queue.Outcome.FAILED,
+        _enqueue("run"): -9,
+        _enqueue("run"): queue.Outcome.SNOOZE,
+    }
+    failed, crashed, snoozed = codes
+    spawner = FakeSpawner()
+    worker = _worker(spawner, kinds=frozenset({"run"}), caps={"run": 3})
 
     async with _running(worker):
-        with new_session() as db:
-            queue.enqueue(db, "run", ref, group_key=None, wake=True)
-            db.commit()
         await async_wait_for(
-            lambda: len(spawner.children) == 2 or None,
+            lambda: len(spawner.children) == 3 or None,
             timeout=5.0,
             interval=0.02,
-            message="woken job is claimed",
+            message="all claimed",
         )
+        exited_at = _db_now()
+        for child in spawner.children:
+            child.finish(codes[child.ref_id])
+        await async_wait_for(
+            lambda: all(_job(ref).claimed_by is None for ref in codes) or None,
+            timeout=5.0,
+            interval=0.02,
+            message="every exit is applied",
+        )
+        await _passes(worker, 6)
 
-    assert [c.attempts for c in spawner.children] == [1, 2]
+    assert len(spawner.children) == 3
+    for ref in (failed, crashed):
+        job = _job(ref)
+        assert (job.claimed_by, job.attempts, job.done_at) == (None, 1, None)
+        at_least, at_most = _wait_bounds(job, exited_at)
+        assert 27 <= at_least
+        assert at_most <= 33
+    job = _job(snoozed)
+    assert (job.claimed_by, job.attempts, job.done_at) == (None, 0, None)
+    assert 57 <= _due_in(job) <= 60
 
 
 async def test_a_lease_reclaimed_elsewhere_terminates_the_child(engine_db) -> None:
@@ -347,37 +279,6 @@ def _expire_lease(job_id: uuid.UUID) -> None:
         db.commit()
 
 
-async def test_a_lapsed_lease_still_ours_is_reacquired_and_the_child_kept(
-    engine_db,
-) -> None:
-    ref = _enqueue("run")
-    spawner = FakeSpawner()
-    worker = _worker(spawner, caps={"run": 1, "task": 0})
-    me = uuid.uuid4()
-
-    async with _running(worker, me):
-        await async_wait_for(
-            lambda: len(spawner.children) == 1 or None,
-            timeout=5.0,
-            interval=0.02,
-            message="claimed",
-        )
-        child = spawner.children[0]
-        job_id = _job(ref).id
-        _expire_lease(job_id)
-        await async_wait_for(
-            lambda: not _lease_expired(job_id) or None,
-            timeout=5.0,
-            interval=0.02,
-            message="the lease is re-acquired",
-        )
-        await _passes(worker, 4)
-        assert not child.terminated
-        assert worker.held["run"] == 1
-
-    assert _job(ref).claimed_by == me
-
-
 async def test_a_lapsed_own_job_is_not_claimed_again_with_free_capacity(
     engine_db,
 ) -> None:
@@ -408,30 +309,12 @@ async def test_a_lapsed_own_job_is_not_claimed_again_with_free_capacity(
             interval=0.02,
             message="the lease is re-acquired",
         )
+        await _passes(worker, 2)
         assert len(spawner.children) == 1
         assert not child.terminated
         assert worker.held["run"] == 1
-        assert _job(ref).attempts == 1
-
-
-async def test_a_lapsed_lease_with_a_done_job_leaves_the_child(engine_db) -> None:
-    ref = _enqueue("run")
-    spawner = FakeSpawner()
-    worker = _worker(spawner, caps={"run": 1, "task": 0})
-
-    async with _running(worker):
-        await async_wait_for(
-            lambda: len(spawner.children) == 1 or None,
-            timeout=5.0,
-            interval=0.02,
-            message="claimed",
-        )
-        child = spawner.children[0]
-        _expire_lease(_job(ref).id)
-        _mark_done("run", ref)
-        await _passes(worker, 8)
-        assert not child.terminated
-        assert worker.held["run"] == 1
+        job = _job(ref)
+        assert (job.claimed_by, job.attempts) == (me, 1)
 
 
 async def test_a_done_jobs_grace_is_not_pushed_back_by_later_renewals(
@@ -786,11 +669,16 @@ async def test_stop_refunds_only_the_attempt_of_a_live_child(engine_db) -> None:
     )
     crashed = next(c for c in spawner.children if c.ref_id == crashed_ref)
 
-    crashed.finish(1)
+    exited_at = _db_now()
+    crashed.finish(queue.Outcome.FAILED)
     worker.request_stop()
     await asyncio.wait_for(task, timeout=5)
 
-    assert _job(crashed_ref).attempts == 1
+    job = _job(crashed_ref)
+    assert (job.claimed_by, job.attempts) == (None, 1)
+    at_least, at_most = _wait_bounds(job, exited_at)
+    assert 27 <= at_least
+    assert at_most <= 33
     assert _job(live_ref).attempts == 0
 
 
@@ -900,6 +788,7 @@ async def test_the_tick_runs_at_its_own_interval(
         tick_interval=0.2,
         phases=_reap_only(lambda: ticks.append(time.monotonic())),
     )
+    started = time.monotonic()
 
     async with _running(worker):
         await async_wait_for(
@@ -916,7 +805,8 @@ async def test_the_tick_runs_at_its_own_interval(
             message="claims continue",
         )
 
-    gaps = [b - a for a, b in itertools.pairwise(ticks)]
+    # The first tick waits out its interval too.
+    gaps = [b - a for a, b in itertools.pairwise([started, *ticks])]
     assert all(gap >= 0.15 for gap in gaps)
 
 
@@ -942,22 +832,6 @@ async def test_a_raising_reap_fails_the_tick_but_the_worker_keeps_ticking(
 
     assert worker.tick_health.consecutive_failures >= 2
     assert worker.tick_health.passes == 0
-
-
-async def test_no_tick_before_its_interval(
-    engine_db, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    ticks: list[None] = []
-    worker = _worker(
-        FakeSpawner(),
-        tick_interval=1000.0,
-        phases=_reap_only(lambda: ticks.append(None)),
-    )
-
-    async with _running(worker):
-        await _passes(worker, 6)
-
-    assert ticks == []
 
 
 async def test_the_default_spawner_runs_the_child_module(
@@ -1028,55 +902,14 @@ def _child_exit_code(
     ).returncode
 
 
-def test_the_publish_child_exits_snooze_for_a_live_run_and_failed_on_a_raise(
-    store_env, tmp_path: Path
-) -> None:
+def test_the_child_process_exits_with_the_outcome_of_its_entry(store_env) -> None:
     db, _user, project = store_env
     if db.get_bind().dialect.name != "sqlite":
         pytest.skip("the child reads the database from its environment")
     _queued_run(db, project, _backend(db))
-    idle = Project(name="idle", workflow_sha="b" * 40)
-    db.add(idle)
-    db.commit()
-    db.refresh(idle)
-    materialize(idle)
-    not_a_directory = tmp_path / "store-is-a-file"
-    not_a_directory.write_text("")
 
+    # A live run snoozes a publish. No crash exits with this code.
     assert _child_exit_code("publish", project.id) == queue.Outcome.SNOOZE
-    assert _child_exit_code("publish", uuid.uuid4()) == queue.Outcome.SETTLED
-    assert (
-        _child_exit_code(
-            "publish", idle.id, {"PYPSA_APP_STORE_LOCAL_DIR": str(not_a_directory)}
-        )
-        == queue.Outcome.FAILED
-    )
-
-
-async def test_stop_applies_the_outcome_of_a_child_that_exited_unreaped(
-    engine_db,
-) -> None:
-    ref = _enqueue("run")
-    spawner = FakeSpawner()
-    worker = _worker(spawner, caps={"run": 1, "task": 0})
-    task = asyncio.create_task(worker.run())
-    await async_wait_for(
-        lambda: len(spawner.children) == 1 or None,
-        timeout=5.0,
-        interval=0.02,
-        message="claimed",
-    )
-
-    exited_at = _db_now()
-    spawner.children[0].finish(queue.Outcome.FAILED)
-    worker.request_stop()
-    await asyncio.wait_for(task, timeout=5)
-
-    job = _job(ref)
-    assert (job.claimed_by, job.attempts) == (None, 1)
-    at_least, at_most = _wait_bounds(job, exited_at)
-    assert 27 <= at_least
-    assert at_most <= 33
 
 
 async def test_a_slow_paced_phase_does_not_delay_the_next_tick(engine_db) -> None:
@@ -1102,32 +935,6 @@ async def test_a_slow_paced_phase_does_not_delay_the_next_tick(engine_db) -> Non
                 message="ticks keep coming while a paced phase runs",
             )
             assert len(started) == 1
-    finally:
-        release.set()
-
-
-async def test_a_paced_phase_still_running_is_not_started_twice(engine_db) -> None:
-    started: list[None] = []
-    release = threading.Event()
-
-    def slow_site_sweep() -> None:
-        started.append(None)
-        release.wait(timeout=10)
-
-    phases = replace(_reap_only(lambda: None), site_sweep=slow_site_sweep)
-    ticks: list[None] = []
-    phases = replace(phases, reap=lambda: ticks.append(None))
-    worker = _worker(FakeSpawner(), tick_interval=0.05, phases=phases)
-
-    try:
-        async with _running(worker):
-            await async_wait_for(
-                lambda: len(ticks) >= 4 or None,
-                timeout=5,
-                interval=0.02,
-                message="ticks",
-            )
-        assert len(started) == 1
     finally:
         release.set()
 

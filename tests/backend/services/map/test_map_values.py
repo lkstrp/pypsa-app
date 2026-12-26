@@ -39,29 +39,30 @@ from recordstats import (
     compute_statistics,
     open_record,
 )
-from tests.recordstats.fixtures import FixtureStore
-from tests.support.networks import dispatch_network, solved
+from tests.recordstats.fixtures import FixtureStore, group_of
+from tests.support.networks import dispatch_network
+from tests.support.record_copies import solved_dispatch_network, template
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
     from pathlib import Path
 
     from pypsa_app.backend.schemas.network import MapTarget
     from recordstats import RecordReader
 
 
-@pytest.fixture(scope="module")
-def record(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    store = FixtureStore(tmp_path_factory.mktemp("map-values"))
-    yield store.get("eur_validator").records[0]
-    store.close()
+one_worker = pytest.mark.xdist_group("map_records")  # writes the records
 
 
 @pytest.fixture
-def solved_record_path(tmp_path: Path) -> Path:
-    path = tmp_path / "solved"
-    write_network_record(solved(dispatch_network()), path)
-    return path
+def record(stats_fixtures: FixtureStore) -> Path:
+    """The eur validator's record, shared by every test, so only read it."""
+    return stats_fixtures.get("eur_validator").records[0]
+
+
+@pytest.fixture
+def solved_record_path() -> Path:
+    return template(solved_dispatch_network)[1]
 
 
 def _listed(record: Path) -> list[tuple[MapTarget, str]]:
@@ -165,13 +166,17 @@ PAIRS: list[tuple[MapTarget, str]] = [
     for metric in METRICS
     if metric not in EXCLUDED_METRICS and target in metric_targets(metric)
 ]
+# The network has no branch that emits or curtails.
+_UNMEASURED = {("branch", "emissions"), ("branch", "curtailment")}
 
 
+@group_of("eur_validator", "map")
 def test_the_listed_statistics_are_the_solved_record_rule(record: Path) -> None:
     assert sorted(_listed(record)) == sorted(PAIRS)
     assert {t for t, _ in PAIRS} == {"bus", "branch"}
 
 
+@group_of("eur_validator", "map")
 @pytest.mark.parametrize(
     ("target", "metric"), PAIRS, ids=[f"{t}-{m}" for t, m in PAIRS]
 )
@@ -179,8 +184,13 @@ def test_every_listed_statistic_equals_the_engine(
     record: Path, target: MapTarget, metric: str
 ) -> None:
     _assert_equals_engine(record, metric, target)
+    drawn = network_source_values(
+        record, "AC", target, f"s:{metric}", step=None, start=None, end=None
+    )
+    assert any(drawn.values[0]) is ((target, metric) not in _UNMEASURED)
 
 
+@one_worker
 def test_the_bus_side_has_no_transmission_carriers_and_the_branch_side_is_drawn(
     solved_record_path: Path,
 ) -> None:
@@ -206,6 +216,7 @@ def test_the_bus_side_has_no_transmission_carriers_and_the_branch_side_is_drawn(
     assert {"Line", "Link"} <= set(branch.component)
 
 
+@group_of("eur_validator", "map")
 def test_a_static_statistic_is_one_row_and_no_steps(record: Path) -> None:
     body = network_source_values(
         record,
@@ -224,6 +235,7 @@ def test_a_static_statistic_is_one_row_and_no_steps(record: Path) -> None:
     assert body.signed is False
 
 
+@group_of("eur_validator", "map")
 @pytest.mark.parametrize(
     ("target", "metric"), [("bus", "energy_balance"), ("branch", "transmission")]
 )
@@ -264,6 +276,7 @@ def test_stepped_statistics_equal_the_engine(
     assert body.members
 
 
+@group_of("eur_validator", "map")
 @pytest.mark.parametrize(
     ("target", "metric"),
     [
@@ -287,11 +300,9 @@ def test_an_unlisted_statistic_is_not_found(
         )
 
 
-def test_an_unsolved_record_refuses_results_and_serves_installed_capacity(
-    tmp_path: Path,
-) -> None:
-    path = tmp_path / "unsolved"
-    write_network_record(dispatch_network(), path)
+@one_worker
+def test_an_unsolved_record_refuses_results_and_serves_installed_capacity() -> None:
+    path = template(dispatch_network)[1]
 
     with pytest.raises(NotFoundError):
         network_source_values(
@@ -323,6 +334,7 @@ def test_a_record_with_no_bus_carrier_answers_nothing(tmp_path: Path) -> None:
 # --- attributes -----------------------------------------------------------
 
 
+@one_worker
 def test_an_attribute_serves_the_same_shape(solved_record_path: Path) -> None:
     path = solved_record_path
 
@@ -398,6 +410,7 @@ def _refused_before_statistics(path: Path, target: MapTarget = "bus") -> None:
             )
 
 
+@one_worker
 def test_repro_an_over_budget_map_read_is_refused_before_statistics_run(
     solved_record_path: Path, cell_budget: Callable[[int], None]
 ) -> None:
@@ -407,6 +420,7 @@ def test_repro_an_over_budget_map_read_is_refused_before_statistics_run(
     _refused_before_statistics(path)
 
 
+@one_worker
 def test_a_bus_read_over_budget_through_its_carriers_is_refused_before_statistics(
     solved_record_path: Path, cell_budget: Callable[[int], None]
 ) -> None:
@@ -423,6 +437,7 @@ def test_a_bus_read_over_budget_through_its_carriers_is_refused_before_statistic
     _refused_before_statistics(path)
 
 
+@one_worker
 def test_a_branch_read_budgets_every_branch_the_query_fetches(
     solved_record_path: Path, cell_budget: Callable[[int], None]
 ) -> None:

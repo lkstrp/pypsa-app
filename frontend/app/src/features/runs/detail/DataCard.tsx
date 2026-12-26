@@ -1,15 +1,5 @@
 /** One file of a run: figure slot, kind icon, name, size, directory and gist. */
-import {
-  Download,
-  File as FileIcon,
-  FileText,
-  Globe,
-  Image,
-  Map as MapIcon,
-  Network,
-  Table2,
-  type LucideIcon,
-} from "lucide-react"
+import { Download } from "lucide-react"
 import { Link } from "react-router"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -19,17 +9,8 @@ import { GoneFileNotice } from "@/workspace/references/file-link"
 import { fileHref } from "@/lib/api/project-files"
 import { formatBytes } from "@/lib/format"
 import { tabHref } from "@/workspace"
-import { baseName, dirName, type DataFile, type FileKind } from "./data-card-model"
-
-const KIND_ICON: Record<FileKind, LucideIcon> = {
-  network: Network,
-  grid: Globe,
-  geometry: MapIcon,
-  table: Table2,
-  figure: Image,
-  log: FileText,
-  other: FileIcon,
-}
+import { baseName, dirName, KIND_ICON } from "@/lib/file-kind"
+import type { DataFile } from "./data-card-model"
 
 function Slot({ file }: { file: DataFile }) {
   let body = null
@@ -78,6 +59,7 @@ export function DataCard({
   const Icon = KIND_ICON[file.kind]
   const name = baseName(file.path)
   const ready = file.state === "ready"
+  const linked = ready && (file.kind === "network" || !file.directory)
   const chip = onOpenProducer !== undefined && file.producer !== null
   const title = <span className="block truncate font-mono text-xs font-medium">{name}</span>
 
@@ -93,11 +75,15 @@ export function DataCard({
       <div className="flex flex-col gap-1 p-2.5">
         <div className="flex items-center gap-2">
           <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          {ready && file.kind === "network" ? (
+          {linked ? (
             <Link
-              to={tabHref({ kind: "network", path: file.path, projectId })}
+              to={
+                file.kind === "network"
+                  ? tabHref({ kind: "network", path: file.path, projectId })
+                  : tabHref({ kind: "file", path: file.path, projectId }, { run: runId })
+              }
               className="min-w-0 after:absolute after:inset-0"
-              title={`Opens the project's current network at ${file.path}`}
+              title={`Opens the project's current ${file.kind === "network" ? "network" : "file"} at ${file.path}`}
             >
               {title}
             </Link>

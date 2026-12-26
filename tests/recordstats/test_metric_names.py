@@ -14,6 +14,10 @@ if TYPE_CHECKING:
     import pypsa
 
 
+# The network is solved once, in one worker.
+pytestmark = pytest.mark.xdist_group("recordstats-names")
+
+
 @pytest.fixture(scope="module")
 def network() -> pypsa.Network:
     return solved(dispatch_network())

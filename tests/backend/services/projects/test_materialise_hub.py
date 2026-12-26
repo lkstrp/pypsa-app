@@ -402,8 +402,9 @@ def test_a_live_run_still_fills_the_tier_for_eager_and_leaves_the_tree_alone(
     state = (root / WALK_STATE).read_bytes()
     marker = hub.snapshot_marker(root).read_bytes()
 
-    done = hub.ensure_current(project.id, eager=True)
+    done, held = hub.sync_to_snapshot(project.id, eager=True)
 
+    assert held is False
     assert done is not None
     assert done.fetched == 1
     assert tier_object(tier, digest).read_bytes() == b"b" * 500
@@ -545,17 +546,6 @@ def _below_snapshot(db: Session, project: Project) -> tuple[Path, int]:
     return root, v
 
 
-def test_a_live_run_below_the_snapshot_holds_without_eager(world) -> None:
-    db, project = world
-    root, v = _below_snapshot(db, project)
-    _live_run(db, project)
-
-    assert hub.sync_to_snapshot(project.id) == (None, True)
-
-    assert (root / "a.txt").read_bytes() == b"edited"
-    assert hub._marker_version(root) == v - 1
-
-
 def test_a_live_run_below_the_snapshot_holds_and_eager_fills_only_the_tier(
     world, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -574,22 +564,6 @@ def test_a_live_run_below_the_snapshot_holds_and_eager_fills_only_the_tier(
     assert (root / "big.nc").read_bytes() == b"b" * 500
     assert _tree_state(root) == before
     assert hub._marker_version(root) == v - 1
-
-
-def test_a_live_run_on_a_current_tree_with_eager_is_not_held(
-    world, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db, _p = world
-    project, root, v = _lazy_world(world, monkeypatch)
-    hub.ensure_current(project.id)
-    _live_run(db, project)
-
-    done, held = hub.sync_to_snapshot(project.id, eager=True)
-
-    assert held is False
-    assert done is not None
-    assert done.fetched == 1
-    assert hub._marker_version(root) == v
 
 
 def test_a_pending_publish_does_not_hold_a_missing_workdir(world) -> None:
@@ -651,11 +625,12 @@ def test_a_running_run_holds_with_or_without_started_only(
     world, *, started_only: bool
 ) -> None:
     db, project = world
-    root, _v = _below_snapshot(db, project)
+    root, v = _below_snapshot(db, project)
     _live_run(db, project)
 
     assert hub.sync_to_snapshot(project.id, started_only=started_only) == (None, True)
     assert (root / "a.txt").read_bytes() == b"edited"
+    assert hub._marker_version(root) == v - 1
 
 
 def test_a_registered_project_with_a_bucket_gets_copies_and_keeps_local_files(

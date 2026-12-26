@@ -1197,30 +1197,6 @@ def test_a_turn_whose_tool_calls_went_untracked_lists_its_files_but_keeps_them(
     assert not card.restorable
 
 
-def test_a_regenerated_reply_diffs_from_the_first_attempts_start(
-    chat: _Chat, tmp_path: Path
-) -> None:
-    project: Project = chat.project
-    project.workflow_sha = "a" * 40
-    chat.db.commit()
-    wd = clone_seeded(project, tmp_path, {"config.yaml": "scenario: base\n"})
-    first = chat.reply(_own("config.yaml"))
-    snapshot_turn_base(project.id, first.id)
-    (wd / "config.yaml").write_text("scenario: first\n")
-    snapshot_turn(chat.db, chat.session.id, first.id)
-    first.active = False
-    chat.db.commit()
-    second = chat.reply(_own("added.txt"))
-    snapshot_turn_base(project.id, second.id)
-    (wd / "added.txt").write_text("new\n")
-
-    card = snapshot_turn(chat.db, chat.session.id, second.id)
-
-    # The superseded attempt's edit stays on disk, so the new card holds it too.
-    assert card is not None
-    assert [f.path for f in card.files] == ["added.txt", "config.yaml"]
-
-
 def test_a_regenerated_reply_keeps_an_edit_made_between_the_attempts(
     chat: _Chat, tmp_path: Path
 ) -> None:

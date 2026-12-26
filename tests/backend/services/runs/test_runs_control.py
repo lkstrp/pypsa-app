@@ -13,7 +13,6 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-import pypsa_app.backend.settings as settings_module
 from pypsa_app.backend.database import db_now, new_session
 from pypsa_app.backend.errors import NotFoundError, UnavailableError
 from pypsa_app.backend.jobs import queue
@@ -106,62 +105,24 @@ def _hold(db: Session, run: Run) -> None:
     assert job.ref_id == run.id
 
 
-async def test_cancel_running_settles_the_row_and_stops_the_job_only(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert settings_module.settings.is_local is True
-    fake = install_fake_backend(FakeComputeBackend())
-    run = _local_run(db)
-    db.commit()
-
-    outcome = control.cancel_run(db, editor_access(run.project), run)
-
-    assert outcome is not None
-    row = _load(run.id)
-    assert row.status == RunStatus.CANCELLED
-    assert row.status_reason is None
-    assert row.exit_code is None
-    assert row.completed_at is not None
-    assert fake.cancelled == []
-
-    await control.stop_job(run.id)
-
-    assert fake.cancelled == [str(run.id)]
-    assert queue.open_job(db, "run", run.id) is None
-
-
-async def test_cancel_queued_settles_the_row_and_stops_the_job(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = install_fake_backend(FakeComputeBackend())
-    run = _local_run(db)
-    run.status = RunStatus.QUEUED
-    db.commit()
-
-    outcome = control.cancel_run(db, editor_access(run.project), run)
-
-    assert outcome is not None
-    await control.stop_job(run.id)
-    assert fake.cancelled == [str(run.id)]
-    row = _load(run.id)
-    assert row.status == RunStatus.CANCELLED
-    assert row.started_at is None
-
-
 def test_cancel_and_follow_up_schedules_nothing_when_the_transition_is_lost(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    install_fake_backend(FakeComputeBackend())
+    fake = install_fake_backend(FakeComputeBackend())
     run = _local_run(db)
     with new_session() as other:
         row = other.get(Run, run.id)
         assert row is not None
         row.status = RunStatus.FAILED
+        row.status_reason = "boom"
         other.commit()
 
     response = control.cancel_and_follow_up(db, editor_access(run.project), run)
 
     assert response.message == "Run already finished"
+    row = _load(run.id)
+    assert (row.status, row.status_reason) == (RunStatus.FAILED, "boom")
+    assert fake.cancelled == []
     assert _open_stops(run.id) == []
     assert_no_archive_log(run.id)
 
@@ -184,39 +145,6 @@ def test_a_repeated_cancel_keeps_one_open_stop(
     assert control.cancel_run(db, access, run) is None
 
     _assert_one_open_stop(run.id)
-
-
-def test_cancel_loses_to_a_terminal_write_from_another_session(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = install_fake_backend(FakeComputeBackend())
-    run = _local_run(db)
-    with new_session() as other:
-        row = other.get(Run, run.id)
-        assert row is not None
-        row.status = RunStatus.FAILED
-        row.status_reason = "boom"
-        other.commit()
-
-    assert control.cancel_run(db, editor_access(run.project), run) is None
-
-    row = _load(run.id)
-    assert row.status == RunStatus.FAILED
-    assert row.status_reason == "boom"
-    assert fake.cancelled == []
-    assert _open_stops(run.id) == []
-
-
-async def test_delete_run_in_local_mode_fires_the_backend_delete(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = install_fake_backend(FakeComputeBackend())
-    run = _local_run(db)
-    run_id = run.id
-
-    await control.delete_run(db, editor_access(run.project), run)
-
-    assert fake.deleted == [str(run_id)]
 
 
 class _FailingDelete(FakeComputeBackend):
@@ -350,19 +278,6 @@ async def test_a_successful_delete_run_leaves_no_open_stop_after_a_drain(
     assert _open_stops(run_id) == []
 
 
-async def test_delete_run_settles_an_active_run_cancelled_and_closes_its_job(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    install_fake_backend(FakeComputeBackend())
-    run = _local_run(db)
-    run_id = run.id
-
-    await control.delete_run(db, editor_access(run.project), run)
-
-    assert db.get(Run, run_id) is None
-    assert queue.open_job(db, "run", run_id) is None
-
-
 async def test_release_run_settles_an_active_run_and_leaves_the_row(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -376,22 +291,6 @@ async def test_release_run_settles_an_active_run_and_leaves_the_row(
     row = db.get(Run, run_id)
     assert row is not None
     assert row.status == RunStatus.CANCELLED
-
-
-async def test_release_run_leaves_a_terminal_run_as_it_was(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    install_fake_backend(FakeComputeBackend())
-    run = _local_run(db, RunStatus.FAILED)
-    run.status_reason = "boom"
-    assert queue.mark_done(db, "run", run.id)
-    db.commit()
-
-    await control.release_run(db, run)
-
-    row = _load(run.id)
-    assert row.status == RunStatus.FAILED
-    assert row.status_reason == "boom"
 
 
 async def test_release_run_loses_to_a_terminal_write_from_another_session(
@@ -460,20 +359,27 @@ async def test_stop_job_on_a_vanished_job_returns_quietly(
 
 
 @pytest.mark.parametrize("status", [RunStatus.QUEUED, RunStatus.RUNNING])
-def test_cancel_of_an_unclaimed_run_settles_it_and_enqueues_the_stop(
+async def test_cancel_of_an_unclaimed_run_settles_it_and_enqueues_the_stop(
     db: Session, monkeypatch: pytest.MonkeyPatch, status: RunStatus
 ) -> None:
-    install_fake_backend(FakeComputeBackend())
+    fake = install_fake_backend(FakeComputeBackend())
     run = _local_run(db, status)
     db.commit()
 
     response = control.cancel_and_follow_up(db, editor_access(run.project), run)
 
     assert response.message == "Run cancelled"
-    assert _load(run.id).status == RunStatus.CANCELLED
+    row = _load(run.id)
+    assert row.status == RunStatus.CANCELLED
+    assert (row.status_reason, row.exit_code, row.started_at) == (None, None, None)
+    assert row.completed_at is not None
     assert queue.open_job(db, "run", run.id) is None
     _assert_one_open_stop(run.id)
     assert_one_archive_log(run.id)
+    # Only the stop reaches the backend.
+    assert fake.cancelled == []
+    await control.stop_job(run.id)
+    assert fake.cancelled == [str(run.id)]
 
 
 def test_cancel_of_a_held_run_only_flags_the_job(
@@ -514,21 +420,6 @@ def test_cancel_of_a_run_with_an_expired_lease_settles_it(
     assert outcome is not None
     assert outcome.settled is True
     assert _load(run.id).status == RunStatus.CANCELLED
-
-
-def test_cancel_of_a_terminal_run_is_a_no_op(
-    db: Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fake = install_fake_backend(FakeComputeBackend())
-    run = _local_run(db, RunStatus.COMPLETED)
-    assert queue.mark_done(db, "run", run.id)
-    db.commit()
-
-    response = control.cancel_and_follow_up(db, editor_access(run.project), run)
-
-    assert response.message == "Run already finished"
-    assert fake.cancelled == []
-    assert _load(run.id).status == RunStatus.COMPLETED
 
 
 async def test_stop_job_on_an_inactive_backend_row_is_a_logged_no_op(

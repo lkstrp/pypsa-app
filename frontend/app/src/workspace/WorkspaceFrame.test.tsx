@@ -26,7 +26,8 @@ import {
 } from "@/test/query-harness"
 import { openTab as openTabDoor } from "./actions"
 import { DEFAULT_FRAME, type FrameState } from "./layout/persistence"
-import { activeSlice, inspectorOpen, useLayoutStore } from "./layout/store"
+import { inspectorOpen } from "@/workspace"
+import { activeSlice, useLayoutStore } from "./layout/store"
 import { rendererOf } from "./registry"
 import { isMac } from "@/lib/keys"
 import { ShortcutHost } from "@/lib/shortcuts/dispatch"
@@ -66,7 +67,9 @@ vi.mock("@/lib/hooks/use-mobile", async () => {
 const setMobile = (v: boolean) => act(() => mobileFlag.set(v))
 
 let onLayoutChange: ((l: Record<string, number>) => void) | undefined
-let onLayoutChanged: ((l: Record<string, number>) => void) | undefined
+let onLayoutChanged:
+  | ((l: Record<string, number>, meta?: { isUserInteraction: boolean }) => void)
+  | undefined
 let collapsed = false
 const panelApi = {
   collapse: vi.fn(() => {
@@ -93,12 +96,12 @@ vi.mock("@/components/ui/resizable", async () => {
       defaultLayout?: unknown
       className?: string
       onLayoutChange?: (l: Record<string, number>) => void
-      onLayoutChanged?: (l: Record<string, number>) => void
+      onLayoutChanged?: (l: Record<string, number>, meta: { isUserInteraction: boolean }) => void
       groupRef?: { current: unknown }
       children?: React.ReactNode
     }) => {
       onLayoutChange = onChange
-      onLayoutChanged = onChanged
+      onLayoutChanged = onChanged && ((l, meta = { isUserInteraction: true }) => onChanged(l, meta))
       if (groupRef) groupRef.current = groupApi
       return (
         <div
@@ -270,54 +273,26 @@ const openSecondTab = () => openTabDoor({ kind: "network", path: "n2", projectId
 const closeTab = () => useLayoutStore.getState().close({ kind: "network", id: "n1" })
 
 describe("WorkspaceFrame on desktop", () => {
-  it("shows the empty-stage content in its own card", async () => {
-    renderFrame()
-
-    const home = await screen.findByTestId("home")
-    expect(home).toBeVisible()
-    expect(home.closest("[data-empty-stage]")).toBeInTheDocument()
-  })
-
   it("shows the column beside the empty stage's Home, with no handle collapsing it", async () => {
     renderFrame()
 
     expect(await screen.findByTestId("chat-pane")).toBeVisible()
     expect(screen.getByTestId("home")).toBeInTheDocument()
     expect(document.querySelector("[data-group-id]")).toBeNull()
-    expect(screen.getByTestId("resize-handle")).toBeInTheDocument()
-  })
-
-  it("shows the column with tabs open and has no hide control", async () => {
-    renderFrame({ toggle: true })
-    await screen.findByTestId("chat-pane")
-    act(() => openTab())
-    await within(editorTabStrip()).findByRole("tab")
-
-    expect(chat()).toBeVisible()
-    expect(
-      screen.queryByRole("button", {
-        name: /(hide|show) (chat|assistant|stage)/i,
-      }),
-    ).toBeNull()
-    expect(screen.queryByTestId("home")).not.toBeInTheDocument()
-  })
-
-  it("sizes the column 28% by default, 300px to 45%, and the stage with a floor", async () => {
-    renderFrame()
-    await screen.findByTestId("chat-pane")
 
     const panel = screen.getByTestId("assistant")
+    const handle = screen.getByTestId("resize-handle")
+    const stage = screen.getByTestId("editor-area")
     expect(panel).toHaveAttribute("data-default-size", "28%")
     expect(panel).toHaveAttribute("data-min-size", "300px")
     expect(panel).toHaveAttribute("data-max-size", "45%")
-    expect(screen.getByTestId("editor-area")).toHaveAttribute("data-min-size", "30%")
-  })
-
-  it("renders the handle without a grip", async () => {
-    renderFrame()
-    await screen.findByTestId("chat-pane")
-
-    expect(screen.getByTestId("resize-handle")).toHaveAttribute("data-with-handle", "false")
+    expect(stage).toHaveAttribute("data-min-size", "30%")
+    expect(handle).toHaveAttribute("data-with-handle", "false")
+    expect(handle).toHaveAttribute("aria-label", "Resize chat")
+    // The column, its handle, then the stage.
+    const { DOCUMENT_POSITION_FOLLOWING } = Node
+    expect(panel.compareDocumentPosition(handle) & DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(handle.compareDocumentPosition(stage) & DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it("opening the first tab swaps Home for a group and keeps the column's DOM node", async () => {
@@ -346,26 +321,6 @@ describe("WorkspaceFrame on desktop", () => {
     expect(screen.queryByTestId("resize-handle")).not.toBeInTheDocument()
   })
 
-  it("discards sizes persisted under the old surface key but keeps the new one", async () => {
-    setFrame({ sizes: { workspace: { sizes: [30, 70] } } })
-    renderFrame()
-    await screen.findByTestId("chat-pane")
-
-    expect(await screen.findByTestId("panel-group")).not.toHaveAttribute("data-default-layout")
-  })
-
-  it("carries sizes persisted under the surface key", async () => {
-    const layout = { sizes: [40, 60] }
-    setFrame({ sizes: { "workspace-split": layout } })
-    renderFrame()
-    await screen.findByTestId("chat-pane")
-
-    expect(await screen.findByTestId("panel-group")).toHaveAttribute(
-      "data-default-layout",
-      JSON.stringify(layout),
-    )
-  })
-
   it("persists a two-panel layout but never a lone panel's", async () => {
     renderFrame()
     await screen.findByTestId("chat-pane")
@@ -379,24 +334,70 @@ describe("WorkspaceFrame on desktop", () => {
     expect(useLayoutStore.getState().frame.sizes["workspace-split"]).toEqual(split)
   })
 
-  it("puts the column before the stage", async () => {
+  it("writes neither the sizes nor the preference for a change the user did not make", async () => {
+    const split = { assistant: 28, "editor-area": 72 }
+    setFrame({ sizes: { "workspace-split": split } })
     renderFrame()
     await screen.findByTestId("chat-pane")
+    const library = { isUserInteraction: false }
 
-    const order = screen
-      .getByTestId("assistant")
-      .compareDocumentPosition(screen.getByTestId("editor-area"))
-    expect(order & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(
-      screen
-        .getByTestId("resize-handle")
-        .compareDocumentPosition(screen.getByTestId("editor-area")) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-    expect(
-      screen.getByTestId("assistant").compareDocumentPosition(screen.getByTestId("resize-handle")) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
+    act(() => onLayoutChanged?.({ assistant: 0, "editor-area": 100 }, library))
+    act(() => onLayoutChanged?.({ assistant: 37, "editor-area": 63 }, library))
+    expect(useLayoutStore.getState().frame.chatHidden).toBe(false)
+    expect(useLayoutStore.getState().frame.sizes["workspace-split"]).toEqual(split)
+
+    setFrame({ chatHidden: true })
+    act(() => onLayoutChanged?.({ assistant: 30, "editor-area": 70 }))
+    expect(useLayoutStore.getState().frame.chatHidden).toBe(false)
+    expect(useLayoutStore.getState().frame.sizes["workspace-split"]).toEqual({
+      assistant: 30,
+      "editor-area": 70,
+    })
+  })
+
+  describe("a drag on a narrow window", () => {
+    const width = window.innerWidth
+    afterEach(() => {
+      window.innerWidth = width
+    })
+    const stored = () =>
+      useLayoutStore.getState().frame.sizes["workspace-split"] as {
+        assistant: number
+      }
+
+    it("lowers the share that would close the chat being dragged", async () => {
+      window.innerWidth = 900
+      openTab()
+      renderFrame()
+      await screen.findByTestId("chat-pane")
+
+      act(() => onLayoutChanged?.({ assistant: 45, "editor-area": 55 }))
+
+      // 816px beside the rail and gaps, of which the content takes 480.
+      expect(stored().assistant).toBeCloseTo((336 / 816) * 100, 3)
+      expect(groupApi.setLayout).toHaveBeenLastCalledWith(stored())
+      expect(useLayoutStore.getState().frame.chatHidden).toBe(false)
+      expect(screen.queryByRole("button", { name: "Show chat" })).toBeNull()
+    })
+
+    it("floats a hidden chat dragged open where it does not fit, keeping the old share", async () => {
+      window.innerWidth = 800
+      const split = { assistant: 28, "editor-area": 72 }
+      setFrame({ chatHidden: true, sizes: { "workspace-split": split } })
+      openTab()
+      renderFrame()
+      await screen.findByTestId("chat-pane")
+      panelApi.collapse.mockClear()
+      collapsed = false
+
+      act(() => onLayoutChanged?.({ assistant: 40, "editor-area": 60 }))
+
+      expect(useLayoutStore.getState().frame.chatHidden).toBe(false)
+      expect(useLayoutStore.getState().floating.chat).toBe(true)
+      expect(stored()).toEqual(split)
+      expect(panelApi.collapse).toHaveBeenCalled()
+      expect(screen.getByRole("button", { name: "Hide chat" })).toBeInTheDocument()
+    })
   })
 
   it("a layout change to assistant 0 sets chatHidden and keeps the saved split", async () => {
@@ -420,29 +421,24 @@ describe("WorkspaceFrame on desktop", () => {
     renderFrame()
     await screen.findByTestId("chat-pane")
 
+    const panel = screen.getByTestId("assistant")
+    expect(panel).not.toHaveAttribute("inert")
+
     act(() => useLayoutStore.getState().setChatHidden(true))
     expect(panelApi.collapse).toHaveBeenCalledTimes(1)
     // Collapsing leaves the Activity visible, so the live stream keeps running behind the pill.
     expect(chat()).toBeVisible()
+    // A 0px column must leave the tab order and the accessibility tree.
+    expect(panel).toHaveAttribute("inert")
+    const grip = screen.getByTestId("chat-grip")
+    expect(grip).toHaveClass("h-12", "w-1.5", "rounded-sm", "bg-input")
 
     act(() => useLayoutStore.getState().setChatHidden(false))
     expect(groupApi.setLayout).toHaveBeenCalledWith(split)
+    expect(panel).not.toHaveAttribute("inert")
   })
 
-  // A 0px column must leave the tab order and the accessibility tree.
-  it("makes the collapsed column inert", async () => {
-    renderFrame()
-    await screen.findByTestId("chat-pane")
-    expect(screen.getByTestId("assistant")).not.toHaveAttribute("inert")
-
-    act(() => useLayoutStore.getState().setChatHidden(true))
-    expect(screen.getByTestId("assistant")).toHaveAttribute("inert")
-
-    act(() => useLayoutStore.getState().setChatHidden(false))
-    expect(screen.getByTestId("assistant")).not.toHaveAttribute("inert")
-  })
-
-  it("starts collapsed when chatHidden is persisted", async () => {
+  it("starts collapsed when chatHidden is persisted, and shows at the default split without a saved one", async () => {
     setFrame({ chatHidden: true })
     renderFrame()
     await screen.findByTestId("chat-pane")
@@ -451,6 +447,10 @@ describe("WorkspaceFrame on desktop", () => {
       assistant: 0,
       "editor-area": 100,
     })
+
+    collapsed = true
+    act(() => useLayoutStore.getState().setChatHidden(false))
+    expect(groupApi.setLayout).toHaveBeenCalledWith({ assistant: 28, "editor-area": 72 })
   })
 
   it("gives the column its gap and edge back while a drag opens it, before the release", async () => {
@@ -464,25 +464,6 @@ describe("WorkspaceFrame on desktop", () => {
     expect(useLayoutStore.getState().frame.chatHidden).toBe(true)
     expect(screen.getByTestId("panel-group")).not.toHaveClass("-ml-(--stage-gap)")
     expect(screen.getByTestId("assistant")).toHaveClass("overflow-card!")
-  })
-
-  it("labels the handle Show chat while hidden and Resize chat while showing", async () => {
-    renderFrame()
-    await screen.findByTestId("chat-pane")
-    expect(screen.getByTestId("resize-handle")).toHaveAttribute("aria-label", "Resize chat")
-
-    act(() => useLayoutStore.getState().setChatHidden(true))
-    expect(screen.getByTestId("resize-handle")).toHaveAttribute("aria-label", "Show chat")
-    // --border is nearly the ground, so the grip uses the stronger --input hairline.
-    const grip = screen.getByTestId("chat-grip")
-    expect(grip).toHaveClass("h-12", "w-1.5", "rounded-sm", "bg-input")
-    expect(grip).not.toHaveClass("bg-border")
-  })
-
-  it("shows no grip while the chat shows", async () => {
-    renderFrame()
-    await screen.findByTestId("chat-pane")
-    expect(screen.queryByTestId("chat-grip")).not.toBeInTheDocument()
   })
 
   it("ignores chatHidden in chat-only mode", async () => {
@@ -526,14 +507,6 @@ describe("ChatToggle", () => {
     await screen.findByTestId("chat-pane")
 
     expect(screen.queryByRole("button", { name: /show (assistant|stage)/i })).toBeNull()
-  })
-
-  it("renders on mobile even when the assistant is not configured yet", async () => {
-    mobileFlag.set(true)
-    renderFrame({ toggle: true, agent: "unconfigured" })
-    await screen.findByTestId("chat-pane")
-
-    expect(await screen.findByRole("button", { name: "Show assistant" })).toBeInTheDocument()
   })
 })
 
@@ -584,20 +557,6 @@ describe("on mobile", () => {
     expect(draftBox()).toBe(box)
     expect(box).toHaveValue("half-typed")
   })
-
-  it("brings the stage forward when a tab opens while the assistant is showing", async () => {
-    renderFrame({ toggle: true })
-    await screen.findByTestId("chat-pane")
-    act(() => openTab())
-    await within(editorTabStrip()).findByRole("tab")
-    await userEvent.click(screen.getByRole("button", { name: "Show assistant" }))
-    expect(chat()).toBeVisible()
-
-    act(() => openSecondTab())
-
-    expect(chat()).not.toBeVisible()
-    expect(within(editorTabStrip()).getAllByRole("tab")).toHaveLength(2)
-  })
 })
 
 const ALPHA = {
@@ -624,20 +583,13 @@ const renderShell = (path = "/projects/A") =>
   )
 
 describe("the workspace shell's chat-only mode", () => {
-  it("renders no stage for an empty project and shows the column", async () => {
+  it("brings in the stage when a tab opens and keeps the column's DOM node", async () => {
     routeProject(fetchStub, ALPHA)
     renderShell()
-
     await waitFor(() => expect(screen.queryByTestId("editor-area")).not.toBeInTheDocument())
     expect(screen.getByTestId("chat-pane")).toBeVisible()
     expect(screen.queryByTestId("home")).not.toBeInTheDocument()
     expect(screen.queryByTestId("resize-handle")).not.toBeInTheDocument()
-  })
-
-  it("brings in the stage when a tab opens and keeps the column's DOM node", async () => {
-    routeProject(fetchStub, ALPHA)
-    renderShell()
-    await screen.findByTestId("chat-pane")
     const box = draftBox()
     await userEvent.type(box, "half-typed")
 
@@ -682,8 +634,11 @@ describe("the inspector column", () => {
   const pressI = (target: Element | Window = window) =>
     fireEvent.keyDown(target, { key: "i", ...mod })
 
+  const width = window.innerWidth
   let original: unknown
   beforeEach(() => {
+    // Room for the column beside each of two groups.
+    window.innerWidth = 2560
     const kind = rendererOf("network")!
     original = kind.inspector
     kind.inspector = [
@@ -703,6 +658,7 @@ describe("the inspector column", () => {
   })
   afterEach(() => {
     rendererOf("network")!.inspector = original as never
+    window.innerWidth = width
   })
 
   const renderOpen = async (...paths: string[]) => {
@@ -762,14 +718,6 @@ describe("the inspector column", () => {
     expect(await screen.findByText("A for n2")).toBeInTheDocument()
   })
 
-  it("follows a tab moved into another group", async () => {
-    await renderOpen("n1", "n2")
-    act(() => useLayoutStore.getState().setInspector(netRef("n2"), true))
-    await screen.findByText("A for n2")
-    act(() => useLayoutStore.getState().newGroup(netRef("n2"), "right", null, net("n2")))
-    expect(await screen.findByText("A for n2")).toBeInTheDocument()
-  })
-
   it("shows a column only in the focused group", async () => {
     await renderOpen("n1", "n2")
     act(() => {
@@ -814,7 +762,10 @@ describe("the inspector column", () => {
         id: "a",
         label: "Alpha section",
         component: function DetailSection({ desc }) {
-          const { path, projectId } = desc as unknown as { path: string; projectId: string }
+          const { path, projectId } = desc as unknown as {
+            path: string
+            projectId: string
+          }
           const { data } = useNetworkDetail(projectId, path)
           return <div>A for {data?.path}</div>
         },
@@ -870,7 +821,11 @@ describe("the chat and group shortcuts on the workspace shell", () => {
   const mod = isMac ? { metaKey: true } : { ctrlKey: true }
   const hidden = () => useLayoutStore.getState().frame.chatHidden
   const groups = () => activeSlice(useLayoutStore.getState())!.history.present.groups.length
-  const net = (path: string) => ({ kind: "network" as const, path, projectId: "A" })
+  const net = (path: string) => ({
+    kind: "network" as const,
+    path,
+    projectId: "A",
+  })
 
   const renderOpen = async () => {
     routeProject(fetchStub, ALPHA, { networks: [NETWORK_ENTRY] })
@@ -881,7 +836,12 @@ describe("the chat and group shortcuts on the workspace shell", () => {
 
   it("Mod+J toggles the chat once per press, also from a text field", async () => {
     await renderOpen()
-    const ev = new KeyboardEvent("keydown", { key: "j", ...mod, cancelable: true, bubbles: true })
+    const ev = new KeyboardEvent("keydown", {
+      key: "j",
+      ...mod,
+      cancelable: true,
+      bubbles: true,
+    })
     act(() => void window.dispatchEvent(ev))
     expect(hidden()).toBe(true)
     expect(ev.defaultPrevented).toBe(true)

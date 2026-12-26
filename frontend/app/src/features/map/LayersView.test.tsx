@@ -87,11 +87,6 @@ beforeEach(() => {
 })
 
 describe("LayersView", () => {
-  it("hints when the map has no layers", async () => {
-    setup([])
-    expect(await screen.findByText("No layers yet")).toBeInTheDocument()
-  })
-
   it("lists the layers top-first and selects on click", async () => {
     setup([layer("grid.cells"), layer("geometry.points")])
     const rows = await screen.findAllByRole("button", {
@@ -135,7 +130,7 @@ describe("LayersView", () => {
     expect(screen.queryByRole("img", { name: "Source changed" })).toBeNull()
   })
 
-  it("a viewer leaves a missing baseline hash alone", async () => {
+  it("gives a viewer rows without controls and leaves a missing baseline hash alone", async () => {
     const { path } = layer("grid.cells").source
     const client = setup([layer("grid.cells", { source: { kind: "file", path } })], {
       role: "viewer",
@@ -146,19 +141,13 @@ describe("LayersView", () => {
         true,
       ),
     )
+    // Once nothing is in flight the role is known, so the controls stay away for good.
     await waitFor(() => expect(client.isFetching()).toBe(0))
     expect(draft()[0]!.source.hash).toBeUndefined()
-  })
-
-  it("a missing row offers Repair and opens the repair picker", async () => {
-    setup([layer("grid.cells")], { missing: ["grid.cells"] })
-    await screen.findByRole("img", { name: "Source missing" })
-    await userEvent.click(screen.getByRole("button", { name: "Actions for grid.cells" }))
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Repair…" }))
-    expect(useMapUiStore.getState().byMap.m1!.picker).toEqual({
-      mode: "repair",
-      layerId: "e-grid.cells",
-    })
+    expect(screen.queryByRole("button", { name: "Add layer" })).toBeNull()
+    expect(screen.queryByRole("button", { name: /Reorder/ })).toBeNull()
+    expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull()
+    expect(screen.queryByRole("button", { name: /^(Hide|Show) / })).toBeNull()
   })
 
   it("renames inline", async () => {
@@ -182,29 +171,36 @@ describe("LayersView", () => {
     expect(draft().map((l) => l.id)).toEqual(["e-geometry.points", "e-grid.cells"])
   })
 
-  it("the plus opens the add picker", async () => {
+  it("hints at an empty list and opens the add picker from the plus", async () => {
     setup([])
+    expect(await screen.findByText("No layers yet")).toBeInTheDocument()
     await userEvent.click(await screen.findByRole("button", { name: "Add layer" }))
     expect(useMapUiStore.getState().byMap.m1!.picker).toEqual({ mode: "add" })
-  })
-
-  it("gives a viewer rows without plus, grip, menu or eye", async () => {
-    setup([layer("grid.cells")], { role: "viewer" })
-    await screen.findByText("grid.cells")
-    await waitFor(() => expect(useMapDocStore.getState().drafts.m1).toBeDefined())
-    expect(screen.queryByRole("button", { name: "Add layer" })).toBeNull()
-    expect(screen.queryByRole("button", { name: /Reorder/ })).toBeNull()
-    expect(screen.queryByRole("button", { name: /Actions for/ })).toBeNull()
-    expect(screen.queryByRole("button", { name: /^(Hide|Show) / })).toBeNull()
   })
 
   it("shows a failed layer render in its row", async () => {
     setup([layer("grid.cells")], { renderError: "Render exploded" })
     await screen.findByText("grid.cells")
-    await waitFor(() =>
-      expect(screen.getByRole("region", { name: "Layers" }).textContent).toMatch(
-        /Render exploded|error|failed/i,
-      ),
+    expect(await screen.findByRole("img", { name: "Render exploded" })).toBeInTheDocument()
+  })
+
+  it("offers Retry when the map read failed and there is no draft", async () => {
+    http.route("/api/v1/projects/p1", { ...PROJECT, id: "p1", effective_role: "editor" })
+    http.route("/api/v1/projects/p1/documents/m1", { detail: "boom" }, 500)
+    seedMapTab()
+    renderApp(
+      <InMapTab>
+        <LayersView desc={{ kind: "map", projectId: "p1", mapId: "m1" }} />
+      </InMapTab>,
+      { stub: http, client: testQueryClient() },
     )
+    const reads = () =>
+      http.requests.filter((r) => r.path === "/api/v1/projects/p1/documents/m1").length
+    const retry = await screen.findByRole("button", { name: "Retry" })
+    expect(screen.queryByText("No layers yet")).toBeNull()
+    const before = reads()
+    await userEvent.click(retry)
+    await screen.findByRole("button", { name: "Retry" })
+    expect(reads()).toBeGreaterThan(before)
   })
 })

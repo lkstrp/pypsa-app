@@ -14,9 +14,6 @@ from recordstats.cache import open_record
 from recordstats.errors import CorruptRecordError
 from recordstats.views import PeriodWeighting, RecordMeta, ScenarioWeight
 from tests.recordstats.networks import (
-    example_network,
-    exportable,
-    solved,
     write_record_dir,
 )
 
@@ -50,31 +47,6 @@ def _multi_period() -> pypsa.Network:
     return n
 
 
-def test_snapshot_weightings_per_column_and_exact(tmp_path: Path) -> None:
-    n = _plain()
-    n.snapshot_weightings["objective"] = [1.0, 2.0, 3.0]
-    n.snapshot_weightings["generators"] = [4.0, 5.0, 6.0]
-    n.snapshot_weightings["stores"] = [0.5, 0.25, 0.125]
-    path = _record(n, tmp_path)
-
-    with open_record(path) as reader:
-        df = reader.query(
-            f'SELECT * FROM "{reader.snapshot_weightings}" ORDER BY snapshot'
-        )
-
-    assert list(df.columns) == [
-        "period",
-        "snapshot",
-        "objective",
-        "generators",
-        "stores",
-    ]
-    assert df["period"].isna().all()
-    assert df["objective"].tolist() == [1.0, 2.0, 3.0]
-    assert df["generators"].tolist() == [4.0, 5.0, 6.0]
-    assert df["stores"].tolist() == [0.5, 0.25, 0.125]
-
-
 def test_two_period_network_yields_its_periods(tmp_path: Path) -> None:
     n = _multi_period()
     n.investment_period_weightings["objective"] = [0.5, 0.25]
@@ -105,8 +77,9 @@ def test_two_period_network_yields_its_periods(tmp_path: Path) -> None:
     assert row["period_count"] == 2
 
 
-def test_stochastic_example_yields_scenarios(tmp_path: Path) -> None:
-    n = exportable(example_network("stochastic_network"))
+def test_a_stochastic_network_yields_its_scenarios(tmp_path: Path) -> None:
+    n = _plain()
+    n.set_scenarios({"low": 0.4, "med": 0.3, "high": 0.3})
     path = _record(n, tmp_path)
 
     with open_record(path) as reader:
@@ -145,29 +118,19 @@ def test_solved_network_carries_objective_and_constant(tmp_path: Path) -> None:
     assert row["objective_constant"] == 3.0
 
 
-def test_unsolved_network_is_null(tmp_path: Path) -> None:
-    path = _record(_plain(), tmp_path)
-
-    with open_record(path) as reader:
+def test_a_plain_record_has_no_objective_and_empty_axes(tmp_path: Path) -> None:
+    with open_record(_record(_plain(), tmp_path)) as reader:
         meta = reader.meta
-        row = reader.query(f'SELECT * FROM "{reader.network_meta}"').iloc[0]
-
-    assert meta.solved is False
-    assert meta.objective is None
-    assert meta.objective_constant is None
-    assert bool(row["solved"]) is False
-    assert pd.isna(row["objective"])
-    assert pd.isna(row["objective_constant"])
-
-
-def test_single_period_deterministic_has_empty_axes(tmp_path: Path) -> None:
-    path = _record(_plain(), tmp_path)
-
-    with open_record(path) as reader:
-        meta = reader.meta
-        periods = reader.query(f'SELECT * FROM "{reader.period_weightings}"')
-        scenarios = reader.query(f'SELECT * FROM "{reader.scenario_weightings}"')
-        row = reader.query(f'SELECT * FROM "{reader.network_meta}"').iloc[0]
+        views = {
+            name: reader.query(f'SELECT * FROM "{getattr(reader, name)}"')
+            for name in (
+                "network_meta",
+                "period_weightings",
+                "scenario_weightings",
+                "network_metadata",
+            )
+        }
+        assert reader.meta is meta  # read once per open
 
     assert meta == RecordMeta(
         objective=None,
@@ -176,14 +139,22 @@ def test_single_period_deterministic_has_empty_axes(tmp_path: Path) -> None:
         scenarios=(),
         multi_period=False,
     )
-    assert meta.stochastic is False
-    assert list(periods.columns) == ["period", "objective", "years"]
-    assert list(scenarios.columns) == ["scenario", "weight"]
-    assert periods.empty
-    assert scenarios.empty
-    assert row["period_count"] == 0
-    assert row["scenario_count"] == 0
-    assert bool(row["multi_period"]) is False
+    assert (meta.solved, meta.stochastic) == (False, False)
+    row = views.pop("network_meta").iloc[0]
+    assert {k: None if pd.isna(v) else v for k, v in row.items()} == {
+        "objective": None,
+        "objective_constant": None,
+        "solved": False,
+        "multi_period": False,
+        "period_count": 0,
+        "scenario_count": 0,
+    }
+    assert {name: list(frame.columns) for name, frame in views.items()} == {
+        "period_weightings": ["period", "objective", "years"],
+        "scenario_weightings": ["scenario", "weight"],
+        "network_metadata": ["key", "value"],
+    }
+    assert all(frame.empty for frame in views.values())
 
 
 def test_network_metadata_yields_one_row_per_top_level_key(tmp_path: Path) -> None:
@@ -213,38 +184,6 @@ def test_network_metadata_yields_one_row_per_top_level_key(tmp_path: Path) -> No
     assert nested["n"].tolist() == [37]
 
 
-def test_empty_meta_yields_the_view_with_zero_rows(tmp_path: Path) -> None:
-    path = _record(_plain(), tmp_path)
-
-    with open_record(path) as reader:
-        df = reader.query(f'SELECT * FROM "{reader.network_metadata}"')
-
-    assert list(df.columns) == ["key", "value"]
-    assert df.empty
-
-
-def test_network_meta_columns_are_unchanged(tmp_path: Path) -> None:
-    path = _record(_plain(), tmp_path)
-
-    with open_record(path) as reader:
-        df = reader.query(f'SELECT * FROM "{reader.network_meta}"')
-
-    assert list(df.columns) == [
-        "objective",
-        "objective_constant",
-        "solved",
-        "multi_period",
-        "period_count",
-        "scenario_count",
-    ]
-
-
-def test_meta_is_cached_on_the_door(tmp_path: Path) -> None:
-    path = _record(_plain(), tmp_path)
-    with open_record(path) as reader:
-        assert reader.meta is reader.meta
-
-
 def test_missing_weighting_column_fails_at_the_door(tmp_path: Path) -> None:
     path = _record(_plain(), tmp_path)
     file = path / "attributes" / "snapshot_weighting_generators.parquet"
@@ -261,14 +200,6 @@ def test_missing_weighting_column_fails_at_the_door(tmp_path: Path) -> None:
         _ = reader.snapshot_weightings
 
 
-def test_invalid_manifest_json_is_a_record_error(tmp_path: Path) -> None:
-    path = _record(_plain(), tmp_path)
-    (path / "manifest.json").write_text('{"meta": ')
-
-    with pytest.raises(CorruptRecordError, match="manifest"):
-        open_record(path)
-
-
 def test_non_numeric_objective_is_a_record_error(tmp_path: Path) -> None:
     path = _record(_plain(), tmp_path)
     manifest = path / "manifest.json"
@@ -281,16 +212,3 @@ def test_non_numeric_objective_is_a_record_error(tmp_path: Path) -> None:
         pytest.raises(CorruptRecordError, match="objective"),
     ):
         _ = reader.meta
-
-
-def test_meta_of_a_solved_example(tmp_path: Path) -> None:
-    n = solved(exportable(example_network("ac_dc_meshed")))
-    path = _record(n, tmp_path)
-
-    with open_record(path) as reader:
-        meta = reader.meta
-
-    assert meta.solved is True
-    assert meta.objective == pytest.approx(n.objective)
-    assert meta.objective_constant == pytest.approx(n.objective_constant)
-    assert (meta.periods, meta.scenarios, meta.multi_period) == ((), (), False)

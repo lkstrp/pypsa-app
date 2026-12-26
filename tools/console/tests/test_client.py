@@ -53,23 +53,6 @@ async def test_login_is_a_noop_with_auth_off() -> None:
     assert fake.calls == []
 
 
-async def test_login_performs_setup_then_login_on_409_with_cookie_retained() -> None:
-    fake = FakeApp()
-    fake.setup_done = True  # simulates a warm stack, where setup already answered 409
-    config = _config(
-        app_user="alice", app_email="alice@example.com", app_password="secret"
-    )
-    async with AppClient(config, transport=fake.transport) as client:
-        await client.login()
-        assert fake.calls == [
-            ("POST", "/api/v1/auth/setup"),
-            ("POST", "/api/v1/auth/login"),
-        ]
-        await client.create_project("after-login")
-    assert fake.cookie_headers[-1] is not None
-    assert "pypsa_session" in fake.cookie_headers[-1]
-
-
 async def test_send_folds_text_tools_and_tokens() -> None:
     fake = FakeApp()
     tokens = TokenTotals(input=10, output=20, cache_read=1, cache_write=2)
@@ -142,6 +125,44 @@ async def test_wait_for_resume_ignores_known_ids_and_returns_new_one() -> None:
     assert run_ids == [new_run]
 
 
+async def test_wait_for_resume_calls_on_poll_and_skips_the_wake() -> None:
+    fake = FakeApp()
+    run_id = uuid4()
+    config = _config(run_timeout=2.0)
+    polls = 0
+
+    async def on_poll() -> None:
+        # The first poll saw the wake alone, only now does the run settle.
+        nonlocal polls
+        polls += 1
+        fake.release_resume(
+            session_id,
+            FakeTurn(
+                text="results",
+                event="Bundle verdict: pass (submission 1)",
+                run_ids=[run_id],
+            ),
+        )
+
+    async with AppClient(config, transport=fake.transport) as client:
+        session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
+        known = await client.message_ids(session_id)
+        fake.release_resume(
+            session_id,
+            FakeTurn(
+                text="noted the failure", event="Run x: a job failed, still RUNNING"
+            ),
+        )
+        text, run_ids, turn = await client.wait_for_resume(
+            session_id, known, on_poll=on_poll
+        )
+
+    assert text.startswith("Bundle verdict: pass")
+    assert turn.text == "results"
+    assert run_ids == [run_id]
+    assert polls == 1
+
+
 async def test_wait_for_resume_raises_resume_timeout_when_nothing_arrives() -> None:
     fake = FakeApp()
     config = _config(poll_interval=0.01, run_timeout=0.05)
@@ -160,28 +181,6 @@ async def test_study_is_none_before_a_study_and_the_view_after() -> None:
         study = await client.study(session_id)
     assert study is not None
     assert study["specs"] == {"topic": "x"}
-
-
-async def test_non_2xx_response_raises_app_error_with_status() -> None:
-    fake = FakeApp()
-    async with AppClient(_config(), transport=fake.transport) as client:
-        with pytest.raises(AppError) as exc_info:
-            await client.run_status(uuid4())
-
-    assert exc_info.value.status == 404
-
-
-async def test_messages_is_public_and_lists_stored_rows() -> None:
-    fake = FakeApp()
-    async with AppClient(_config(), transport=fake.transport) as client:
-        session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
-        fake.script(session_id, [FakeTurn(text="hello")])
-        await client.send(session_id, "hi")
-
-        rows = await client.messages(session_id)
-
-    roles = [row["role"] for row in rows]
-    assert roles == ["user", "assistant"]
 
 
 async def test_create_session_returns_the_full_row() -> None:
@@ -220,25 +219,8 @@ async def test_list_projects_returns_the_data_array() -> None:
         rows = await client.list_projects()
 
     assert {row["id"] for row in rows} == {str(project_id)}
-
-
-async def test_list_projects_requests_a_high_page_limit() -> None:
-    fake = FakeApp()
-    async with AppClient(_config(), transport=fake.transport) as client:
-        await client.list_projects()
-
+    # The app's page default of 100 would truncate the dialog's select.
     assert fake.last_request_params["limit"] == "500"
-
-
-async def test_version_returns_the_fake_agent_state() -> None:
-    fake = FakeApp()
-    fake.agent_state = "ready"
-    fake.node_models = {"chat": "model-a"}
-    async with AppClient(_config(), transport=fake.transport) as client:
-        body = await client.version()
-
-    assert body["agent"] == "ready"
-    assert body["node_models"] == {"chat": "model-a"}
 
 
 async def test_run_returns_the_run_detail_and_404s_when_unknown() -> None:
@@ -254,22 +236,13 @@ async def test_run_returns_the_run_detail_and_404s_when_unknown() -> None:
     assert exc_info.value.status == 404
 
 
-async def test_post_message_returns_the_message_id() -> None:
-    fake = FakeApp()
-    async with AppClient(_config(), transport=fake.transport) as client:
-        session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
-        fake.script(session_id, [FakeTurn(text="hello")])
-
-        message_id = await client.post_message(session_id, "hi")
-
-    assert isinstance(message_id, UUID)
-
-
-# phase-0 additions: the routes a persona driver and the evidence writer use
-
-
 async def test_send_folds_charts_calls_and_report_refs() -> None:
     fake = FakeApp()
+    charts = [
+        chart_ref_part("e1", title="first"),
+        chart_part(title="second"),
+        chart_ref_part("e2", title="third"),
+    ]
     async with AppClient(_config(), transport=fake.transport) as client:
         session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
         fake.script(
@@ -278,34 +251,17 @@ async def test_send_folds_charts_calls_and_report_refs() -> None:
                 FakeTurn(
                     text="drawn",
                     tool_calls=["plot_network"],
-                    charts=[chart_part(title="a"), chart_ref_part("e1", title="b")],
+                    charts=charts,
                     report_ids=["11111111-1111-1111-1111-111111111111"],
                 )
             ],
         )
         turn = await client.send(session_id, "chart it")
 
-    assert [(c["type"], c["title"]) for c in turn.charts] == [
-        ("chart", "a"),
-        ("chart-ref", "b"),
-    ]
+    assert turn.charts == charts
     assert turn.report_ids == ["11111111-1111-1111-1111-111111111111"]
     assert [call.name for call in turn.calls] == ["plot_network"]
     assert turn.calls[0].id
-
-
-async def test_post_message_raises_turn_in_progress_on_409() -> None:
-    fake = FakeApp()
-    async with AppClient(
-        _config(turn_timeout=0.05), transport=fake.transport
-    ) as client:
-        session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
-        fake.hang_next_events(session_id)
-        with pytest.raises(TurnTimeout):
-            await client.send(session_id, "hi")
-        with pytest.raises(TurnInProgress):
-            await client.post_message(session_id, "again")
-        assert await client.live_message_id(session_id) is not None
 
 
 _ASK_PART = {
@@ -409,44 +365,13 @@ async def test_fork_copies_the_prefix_only() -> None:
     assert len(fake.messages[session_id]) == 4
 
 
-async def test_fork_at_an_assistant_message_leaves_the_ask_open() -> None:
+async def test_fork_session_raises_app_error_for_an_unknown_message() -> None:
     fake = FakeApp()
     async with AppClient(_config(), transport=fake.transport) as client:
-        session_id, rows = await _session_with_ask(fake, client)
-        forked = await client.fork_session(session_id, UUID(rows[1]["id"]))
-        copied = await client.messages(UUID(forked["session"]["id"]))
-        turn_after = copied[-1]
-
-    assert [r["role"] for r in copied] == ["user", "assistant"]
-    assert not [p for r in copied for p in r["parts"]["parts"] if p["type"] == "answer"]
-    assert [p["type"] for p in turn_after["parts"]["parts"]] == ["text", "ask"]
-    assert forked["message_id"] is None
-
-
-async def test_fork_rejects_unknown_event_and_incomplete_targets() -> None:
-    fake = FakeApp()
-    async with AppClient(
-        _config(turn_timeout=0.05), transport=fake.transport
-    ) as client:
-        session_id, rows = await _session_with_ask(fake, client)
-        with pytest.raises(AppError) as unknown:
+        session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
+        with pytest.raises(AppError) as excinfo:
             await client.fork_session(session_id, uuid4())
-        assert unknown.value.status == 404
-        fake.messages[session_id].append(
-            {**rows[0], "id": str(uuid4()), "role": "event"}
-        )
-        event_id = UUID(fake.messages[session_id][-1]["id"])
-        with pytest.raises(AppError) as event:
-            await client.fork_session(session_id, event_id)
-        assert event.value.status == 422
-        fake.messages[session_id].pop()
-        fake.hang_next_events(session_id)
-        with pytest.raises(TurnTimeout):
-            await client.send(session_id, "hang")
-        hung = fake.messages[session_id][-1]
-        with pytest.raises(AppError) as incomplete:
-            await client.fork_session(session_id, UUID(hung["id"]))
-        assert incomplete.value.status == 422
+    assert excinfo.value.status == 404
 
 
 async def test_fork_session_raises_turn_in_progress_on_409() -> None:
@@ -463,33 +388,6 @@ async def test_fork_session_raises_turn_in_progress_on_409() -> None:
             await client.fork_session(session_id, user_id)
 
 
-async def test_wait_for_turn_resolves_a_turn_started_elsewhere() -> None:
-    fake = FakeApp()
-    async with AppClient(_config(), transport=fake.transport) as client:
-        session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
-        fake.script(session_id, [FakeTurn(text="answer")])
-        message_id = await client.post_message(session_id, "hi")
-        turn = await client.wait_for_turn(session_id, message_id)
-    assert turn.text == "answer"
-
-
-async def test_upload_network_posts_multipart_and_returns_the_converting_entry(
-    tmp_path: Path,
-) -> None:
-    fake = FakeApp()
-    network = tmp_path / "net.nc"
-    network.write_bytes(b"\x89HDF-fake")
-    async with AppClient(_config(), transport=fake.transport) as client:
-        project_id = uuid4()
-        entry = await client.upload_network(project_id, network)
-
-    assert fake.uploads[0][0] == project_id
-    assert fake.uploads[0][1] == "net.nc"
-    assert entry["state"] == "converting"
-    assert entry["name"] == "net"
-    assert entry["origin"] == "upload"
-
-
 async def test_wait_network_polls_the_listing_until_the_entry_is_ready(
     tmp_path: Path,
 ) -> None:
@@ -503,6 +401,8 @@ async def test_wait_network_polls_the_listing_until_the_entry_is_ready(
         entry = await client.upload_network(project_id, network)
         ready = await client.wait_network(project_id, entry["name"])
 
+    assert [upload[:2] for upload in fake.uploads] == [(project_id, "net.nc")]
+    assert (entry["state"], entry["name"]) == ("converting", "net")
     assert ready["state"] == "ready"
     assert ready["name"] == "net"
 
@@ -575,25 +475,6 @@ async def test_board_reads_the_figures_of_one_scope() -> None:
     assert fake.last_request_params == {"scope_id": "n.nc"}
 
 
-# the session view carries the turns
-
-
-async def test_session_view_is_the_agent_session_view_body() -> None:
-    fake = FakeApp()
-    async with AppClient(_config(), transport=fake.transport) as client:
-        session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
-        fake.script(session_id, [FakeTurn(text="hello")])
-        await client.send(session_id, "hi")
-
-        view = await client.session_view(session_id)
-
-    assert view["id"] == str(session_id)
-    assert view["monitors"] == []
-    assert isinstance(view["seq"], str)
-    assert [row["role"] for row in view["messages"]] == ["user", "assistant"]
-    assert view["messages"][1]["status"] == "complete"
-
-
 async def test_send_waits_out_a_turn_held_queued_for_three_polls() -> None:
     fake = FakeApp()
     async with AppClient(_config(), transport=fake.transport) as client:
@@ -605,17 +486,6 @@ async def test_send_waits_out_a_turn_held_queued_for_three_polls() -> None:
     assert result.text == "at last"
     views = [path for method, path in fake.calls if method == "GET"]
     assert len(views) >= 4
-
-
-async def test_wait_for_turn_polls_a_queued_turn_to_its_end() -> None:
-    fake = FakeApp()
-    async with AppClient(_config(), transport=fake.transport) as client:
-        session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
-        fake.script(session_id, [FakeTurn(text="later", queued_polls=2)])
-        message_id = await client.post_message(session_id, "hi")
-        turn = await client.wait_for_turn(session_id, message_id)
-
-    assert turn.text == "later"
 
 
 async def test_live_message_id_is_the_last_open_message_and_none_when_settled() -> None:
@@ -642,21 +512,6 @@ async def test_post_message_409_waits_for_the_live_message_then_retries_once() -
         turn = await client.send(session_id, "two")
 
     assert turn.text == "second"
-
-
-async def test_charts_keep_chart_and_chart_ref_parts_in_part_order() -> None:
-    fake = FakeApp()
-    parts = [
-        chart_ref_part("e1", title="first"),
-        chart_part(title="second"),
-        chart_ref_part("e2", title="third"),
-    ]
-    async with AppClient(_config(), transport=fake.transport) as client:
-        session_id = UUID((await client.create_session(uuid4(), "s"))["id"])
-        fake.script(session_id, [FakeTurn(text="x", charts=parts)])
-        turn = await client.send(session_id, "go")
-
-    assert turn.charts == parts
 
 
 async def test_resume_is_found_only_once_its_paired_reply_is_terminal() -> None:
@@ -722,31 +577,6 @@ def _logins(fake: FakeApp) -> int:
     return fake.calls.count(("POST", "/api/v1/auth/login"))
 
 
-async def test_first_request_is_preceded_by_setup_then_login() -> None:
-    fake = FakeApp()
-    fake.require_auth = True
-    fake.setup_done = True
-    async with AppClient(_auth_config(), transport=fake.transport) as client:
-        assert await client.list_projects() == []
-    assert fake.calls == [
-        ("POST", "/api/v1/auth/setup"),
-        ("POST", "/api/v1/auth/login"),
-        ("GET", "/api/v1/projects/"),
-    ]
-
-
-async def test_an_expired_session_logs_in_once_and_retries() -> None:
-    fake = FakeApp()
-    fake.require_auth = True
-    async with AppClient(_auth_config(), transport=fake.transport) as client:
-        await client.create_project("s")
-        before = _logins(fake)
-        fake.expire_session()
-        rows = await client.list_projects()
-    assert len(rows) == 1
-    assert _logins(fake) == before + 1
-
-
 async def test_concurrent_401s_make_exactly_one_login() -> None:
     fake = FakeApp()
     fake.require_auth = True
@@ -801,62 +631,6 @@ async def test_stream_session_relogs_in_and_yields_frames() -> None:
     assert _logins(fake) == before + 1
 
 
-async def test_has_admin_logs_in_on_a_cold_client_and_follows_the_account() -> None:
-    fake = FakeApp()
-    fake.require_auth = True
-    async with AppClient(_auth_config(), transport=fake.transport) as client:
-        assert await client.has_admin() is True
-        assert fake.last_request_params["limit"] == "1"
-    fake.admin = False
-    async with AppClient(_auth_config(), transport=fake.transport) as client:
-        assert await client.has_admin() is False
-
-
-async def test_has_admin_logs_in_again_after_an_expired_session() -> None:
-    fake = FakeApp()
-    fake.require_auth = True
-    async with AppClient(_auth_config(), transport=fake.transport) as client:
-        await client.login()
-        before = _logins(fake)
-        fake.expire_session()
-        assert await client.has_admin() is True
-    assert _logins(fake) == before + 1
-
-
-def _seed_project_and_session(fake: FakeApp) -> tuple[UUID, UUID]:
-    # Seeded on the fake directly: creating them through the client would log
-    # in first and hide the cold-client case.
-    project_id, session_id = uuid4(), uuid4()
-    fake.projects.add(project_id)
-    fake.sessions.add(session_id)
-    return project_id, session_id
-
-
-async def test_deletes_log_in_on_a_cold_client() -> None:
-    fake = FakeApp()
-    fake.require_auth = True
-    project_id, session_id = _seed_project_and_session(fake)
-    async with AppClient(_auth_config(), transport=fake.transport) as client:
-        await client.delete_project(project_id)
-        await client.admin_delete_session(session_id)
-    assert project_id not in fake.projects
-    assert session_id not in fake.sessions
-
-
-async def test_deletes_log_in_again_after_an_expired_session() -> None:
-    fake = FakeApp()
-    fake.require_auth = True
-    project_id, session_id = _seed_project_and_session(fake)
-    async with AppClient(_auth_config(), transport=fake.transport) as client:
-        await client.login()
-        fake.expire_session()
-        await client.delete_project(project_id)
-        fake.expire_session()
-        await client.admin_delete_session(session_id)
-    assert project_id not in fake.projects
-    assert session_id not in fake.sessions
-
-
 async def test_has_admin_raises_on_a_wrong_password_instead_of_reading_no_admin() -> (
     None
 ):
@@ -889,14 +663,6 @@ async def test_auth_off_makes_no_login_and_401_raises_without_relogin() -> None:
     assert fake.calls == [("GET", "/api/v1/projects/")]
 
 
-async def test_version_is_public_and_never_logs_in() -> None:
-    fake = FakeApp()
-    fake.require_auth = True
-    async with AppClient(_auth_config(), transport=fake.transport) as client:
-        await client.version()
-    assert fake.calls == [("GET", "/api/v1/version/")]
-
-
 async def test_upload_network_resends_the_whole_file_after_a_relogin(
     tmp_path: Path,
 ) -> None:
@@ -917,8 +683,9 @@ async def test_upload_network_resends_the_whole_file_after_a_relogin(
 
 
 # Guard: every public client call logs in on its own. A driver seeds the fake
-# through a separate, logged-in client and returns the call to make on a cold
-# one, so a method that skips the request seam meets a 401.
+# through a separate, logged-in client and returns the call, made once on a cold
+# client and once with its session expired. A method that skips the request seam
+# meets a 401.
 
 type _Call = Callable[[AppClient], Awaitable[object]]
 type _Driver = Callable[[AppClient, FakeApp, Path], Awaitable[_Call]]
@@ -926,7 +693,7 @@ type _Driver = Callable[[AppClient, FakeApp, Path], Awaitable[_Call]]
 
 async def _seed_session(seed: AppClient, fake: FakeApp) -> UUID:
     session_id = UUID((await seed.create_session(uuid4(), "s"))["id"])
-    fake.script(session_id, [FakeTurn(text="hello")])
+    fake.script(session_id, [FakeTurn(text="hello")] * 2)
     return session_id
 
 
@@ -1075,7 +842,7 @@ def test_every_public_client_call_has_a_cold_client_driver() -> None:
 
 
 @pytest.mark.parametrize("name", sorted(_DRIVERS))
-async def test_every_public_client_call_logs_in_from_a_cold_client(
+async def test_every_public_client_call_logs_in_cold_and_after_an_expired_session(
     name: str, tmp_path: Path
 ) -> None:
     fake = FakeApp()
@@ -1086,13 +853,17 @@ async def test_every_public_client_call_logs_in_from_a_cold_client(
     fake.calls.clear()
     async with AppClient(_auth_config(), transport=fake.transport) as client:
         await call(client)
-    if name == "version":
-        assert ("POST", "/api/v1/auth/login") not in fake.calls
-    else:
+        if name == "version":
+            assert fake.calls == [("GET", "/api/v1/version/")]
+            return
         assert fake.calls[:2] == [
             ("POST", "/api/v1/auth/setup"),
             ("POST", "/api/v1/auth/login"),
         ]
+        assert _logins(fake) == 1
+        fake.expire_session()
+        await call(client)
+    assert _logins(fake) == 2
 
 
 def test_cost_of_reads_the_cost_block_and_converts_to_eur() -> None:

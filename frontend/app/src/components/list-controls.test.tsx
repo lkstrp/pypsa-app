@@ -11,14 +11,10 @@ import { ColumnsMenu, FacetFilter, Pager, SearchInput, SortButton } from "./list
 describe("SearchInput", () => {
   it("reports each keystroke to the caller", async () => {
     const onChange = vi.fn()
-    render(<SearchInput value="" onChange={onChange} placeholder="Search" />)
+    render(<SearchInput value="coal" onChange={onChange} placeholder="Search" />)
+    expect(screen.getByPlaceholderText("Search")).toHaveValue("coal")
     await userEvent.type(screen.getByPlaceholderText("Search"), "co")
     expect(onChange).toHaveBeenCalledTimes(2)
-  })
-
-  it("shows the value it is given", () => {
-    render(<SearchInput value="coal" onChange={vi.fn()} placeholder="Search" />)
-    expect(screen.getByPlaceholderText("Search")).toHaveValue("coal")
   })
 })
 
@@ -148,11 +144,6 @@ describe("Pager", () => {
     }
   }
 
-  it("counts pages from one", () => {
-    setup(0, 60)
-    expect(screen.getByText("1 of 3")).toBeInTheDocument()
-  })
-
   it("shows one page for an empty result set rather than zero", () => {
     setup(0, 0)
     expect(screen.getByText("1 of 1")).toBeInTheDocument()
@@ -160,21 +151,18 @@ describe("Pager", () => {
 
   it("cannot go back from the first page", () => {
     expect(setup(0, 60).prev).toBeDisabled()
+    expect(screen.getByText("1 of 3")).toBeInTheDocument()
   })
 
   it("cannot go past the last page", () => {
     expect(setup(50, 60).next).toBeDisabled()
   })
 
-  it("steps forward a page at a time", async () => {
-    const { onOffset, next } = setup(25, 100)
+  it("steps a page at a time in both directions", async () => {
+    const { onOffset, next, prev } = setup(25, 100)
     await userEvent.click(next)
-    expect(onOffset).toHaveBeenCalledWith(50)
-  })
-
-  it("steps back a page at a time", async () => {
-    const { onOffset, prev } = setup(25, 100)
+    expect(onOffset).toHaveBeenLastCalledWith(50)
     await userEvent.click(prev)
-    expect(onOffset).toHaveBeenCalledWith(0)
+    expect(onOffset).toHaveBeenLastCalledWith(0)
   })
 })

@@ -25,7 +25,8 @@ from pypsa_app.backend.services.charts.definition import parse_definition
 from pypsa_app.backend.workdir.paths import content_store, project_dir
 from pypsa_app.backend.workdir.record import record_version
 from tests.support.memo_cache import MemoCache, installed_memo_cache
-from tests.support.networks import add_record_network, tiny
+from tests.support.networks import tiny
+from tests.support.record_copies import add_record_copy
 from tests.support.workdir import link_cached_output, put_file
 
 if TYPE_CHECKING:
@@ -82,6 +83,14 @@ def test_a_present_file_is_hashed_once(store_env, memo: MemoCache) -> None:
     )
     memo.store[key] = "0" * 64  # a hit skips hashing
     assert bind(db, project, _grid("a.csv")).version == _combined(("a.csv", "0" * 64))
+
+
+def test_a_project_file_named_like_a_digest_is_hashed(store_env) -> None:
+    db, _user, project = store_env
+    name = "0" * 64
+    put_file(project, name, b"abc")
+
+    assert bind(db, project, _grid(name)).version == _combined((name, _sha(b"abc")))
 
 
 def test_a_store_linked_file_is_keyed_by_its_digest_name_without_reading(
@@ -153,9 +162,10 @@ def test_two_geometry_files_bind_in_order(store_env) -> None:
     )
 
 
+@pytest.mark.xdist_group("tiny_record")
 def test_a_record_is_keyed_by_its_record_version(store_env) -> None:
     db, _user, project = store_env
-    rel = add_record_network(project, "networks/a.record", tiny())
+    rel = add_record_copy(project, "networks/a.record", tiny)
 
     bound = bind(db, project, _statistics(rel))
 
@@ -172,18 +182,20 @@ def test_a_missing_network_is_a_404(store_env) -> None:
         bind(db, project, _statistics("nope.record"))
 
 
+@pytest.mark.xdist_group("tiny_record")
 def test_a_network_named_twice_is_a_422(store_env) -> None:
     db, _user, project = store_env
-    rel = add_record_network(project, "networks/a.record", tiny())
+    rel = add_record_copy(project, "networks/a.record", tiny)
     with pytest.raises(UnprocessableError, match="duplicate network"):
         bind(db, project, _statistics(rel, f"./{rel}"))
 
 
+@pytest.mark.xdist_group("tiny_record")
 def test_bind_all_matches_bind(store_env) -> None:
     db, _user, project = store_env
     put_file(project, "a.csv", b"abc")
     put_file(project, "b.csv", b"de")
-    rel = add_record_network(project, "networks/a.record", tiny())
+    rel = add_record_copy(project, "networks/a.record", tiny)
     definitions = [
         _grid("a.csv"),
         _grid("b.csv"),
@@ -256,9 +268,10 @@ def test_materialize_now_refuses_a_file_bound_definition(store_env) -> None:
         materialize_now(project, bound)
 
 
+@pytest.mark.xdist_group("tiny_record")
 def test_materialize_on_records_resolves_the_record_dirs(store_env) -> None:
     db, _user, project = store_env
-    rel = add_record_network(project, "networks/a.record", tiny())
+    rel = add_record_copy(project, "networks/a.record", tiny)
     bound = bind(db, project, _statistics(rel))
 
     done = asyncio.run(materialize(db, project, bound))

@@ -27,11 +27,6 @@ def test_policy_forbids_extra_fields() -> None:
         MountPolicy(nope=True)
 
 
-def test_writable_paths_is_an_extra_field() -> None:
-    with pytest.raises(ValidationError):
-        MountPolicy.model_validate({"writable_paths": ["/c"]})
-
-
 def test_policy_is_frozen() -> None:
     with pytest.raises(ValidationError):
         MountPolicy().workdir_readonly = True

@@ -1,8 +1,10 @@
 """Unit tests for `open_interactive_turn`, the sync block `post_message` runs
 in a threadpool."""
 
+import contextlib
 import copy
 import uuid
+from itertools import product
 
 import pytest
 from sqlalchemy import select
@@ -16,7 +18,6 @@ from pypsa_app.backend.models import (
     AgentMessage,
     AgentModel,
     AgentSession,
-    Job,
     Project,
     ProjectMember,
     ProjectRole,
@@ -61,119 +62,55 @@ def _session(db: Session, user: User, **kwargs: object) -> AgentSession:
     return session
 
 
-@pytest.mark.parametrize("status", ["queued", "streaming"])
-def test_open_interactive_turn_while_a_message_is_open_raises_and_adds_no_rows(
-    db: Session, status: str
-) -> None:
+def test_an_open_message_refuses_the_next_turn_and_adds_no_rows(db: Session) -> None:
     user = _user(db)
-    session = _session(db, user)
-    db.add(
-        AgentMessage(session_id=session.id, role="assistant", parts={}, status=status)
-    )
-    db.commit()
+    for status in ("queued", "streaming"):
+        session = _session(db, user)
+        db.add(
+            AgentMessage(
+                session_id=session.id, role="assistant", parts={}, status=status
+            )
+        )
+        db.commit()
 
-    with pytest.raises(ConflictError):
-        open_interactive_turn(db, session, "hello", uuid.uuid4())
+        with contextlib.suppress(ConflictError):
+            open_interactive_turn(db, session, "hello", uuid.uuid4())
+            pytest.fail(f"a turn opened beside a {status} message")
 
-    assert len(db.scalars(select(AgentMessage)).all()) == 1
-    db.refresh(session)
+        assert [m.status for m in _messages(db, session)] == [status]
 
 
 # --- uq_agent_messages_streaming: the model-level index directly -----------
 
 
-@pytest.mark.parametrize(
-    ("first", "second"),
-    [
-        ("streaming", "streaming"),
-        ("queued", "queued"),
-        ("queued", "streaming"),
-        ("streaming", "queued"),
-    ],
-)
-def test_streaming_index_rejects_a_second_open_row_in_one_session(
-    db: Session, first: str, second: str
-) -> None:
-    user = _user(db)
-    session = _session(db, user)
-    db.add(
-        AgentMessage(session_id=session.id, role="assistant", parts={}, status=first)
-    )
-    db.commit()
+def _messages(db: Session, session: AgentSession) -> list[AgentMessage]:
+    query = select(AgentMessage).where(AgentMessage.session_id == session.id)
+    return list(db.scalars(query))
 
-    db.add(
-        AgentMessage(session_id=session.id, role="assistant", parts={}, status=second)
-    )
-    with pytest.raises(IntegrityError):
+
+def test_the_index_holds_a_session_to_one_open_row(db: Session) -> None:
+    user = _user(db)
+
+    def add(session: AgentSession, status: str) -> None:
+        db.add(
+            AgentMessage(
+                session_id=session.id, role="assistant", parts={}, status=status
+            )
+        )
         db.commit()
-    db.rollback()
 
-
-def test_streaming_index_allows_streaming_rows_in_different_sessions(
-    db: Session,
-) -> None:
-    user = _user(db)
-    session_a = _session(db, user)
-    session_b = _session(db, user)
-
-    db.add_all(
-        [
-            AgentMessage(
-                session_id=session_a.id,
-                role="assistant",
-                parts={},
-                status="streaming",
-            ),
-            AgentMessage(
-                session_id=session_b.id,
-                role="assistant",
-                parts={},
-                status="streaming",
-            ),
-        ]
-    )
-    db.commit()
-
-    assert len(db.scalars(select(AgentMessage)).all()) == 2
-
-
-def test_streaming_index_allows_a_second_non_streaming_row_in_one_session(
-    db: Session,
-) -> None:
-    user = _user(db)
-    session = _session(db, user)
-    db.add(
-        AgentMessage(
-            session_id=session.id, role="assistant", parts={}, status="streaming"
-        )
-    )
-    db.commit()
-
-    db.add(
-        AgentMessage(
-            session_id=session.id, role="assistant", parts={}, status="complete"
-        )
-    )
-    db.commit()
-
-    assert len(db.scalars(select(AgentMessage)).all()) == 2
-
-
-def test_open_interactive_turn_queues_the_reply_with_its_turn_job(db: Session) -> None:
-    session = _session(db, _user(db))
-    message_id = uuid.uuid4()
-
-    open_interactive_turn(db, session, "hello", message_id)
-
-    reply = db.get(AgentMessage, message_id)
-    assert reply is not None
-    assert reply.status == "queued"
-    job = db.scalars(select(Job).where(Job.kind == "turn")).one()
-    assert (job.ref_id, job.group_key, job.done_at) == (
-        message_id,
-        f"session:{session.id}",
-        None,
-    )
+    for first, second in product(("streaming", "queued"), repeat=2):
+        session = _session(db, user)
+        add(session, first)
+        # A settled row beside the open one is fine.
+        add(session, "complete")
+        try:
+            add(session, second)
+        except IntegrityError:
+            db.rollback()
+        assert sorted(m.status for m in _messages(db, session)) == sorted(
+            ["complete", first]
+        ), (first, second)
 
 
 def test_a_queued_prompt_and_its_reply_carry_the_current_step(db: Session) -> None:
@@ -231,25 +168,6 @@ def test_open_interactive_turn_without_a_usable_model_raises(db: Session) -> Non
         open_interactive_turn(db, session, "hello", uuid.uuid4())
 
     assert len(db.scalars(select(AgentMessage)).all()) == 0
-
-
-def test_apply_generated_title_writes_on_a_still_default_name(db: Session) -> None:
-    user = _user(db)
-    session = _session(db, user, name=DEFAULT_SESSION_NAME)
-    db.add(
-        AgentMessage(
-            session_id=session.id,
-            role="user",
-            parts={"version": 1, "parts": [{"type": "text", "text": "a question"}]},
-        )
-    )
-    db.commit()
-
-    result = apply_generated_title(db, session.id, "A generated title")
-
-    assert result == "A generated title"
-    db.refresh(session)
-    assert session.name == "A generated title"
 
 
 def test_apply_generated_title_loses_to_a_rename_between_read_and_write(

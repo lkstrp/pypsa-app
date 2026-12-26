@@ -19,7 +19,8 @@ import { isNotFound } from "../errors"
 import { openStream } from "../stream"
 import type { RunLogState, RunStatus } from "../types"
 import { adminKeys } from "./admin"
-import { projectFilterQ } from "./projects"
+import { boardKeys } from "./boards"
+import { projectFilterQ, projectKeys } from "./projects"
 import { gated, showApiError, type ReadOptions } from "./shared"
 
 export type RunListParams = NonNullable<paths["/api/v1/runs/"]["get"]["parameters"]["query"]>
@@ -227,6 +228,29 @@ export function useRunJobs(id: string | undefined, live: boolean, opts?: ReadOpt
   }, [live])
 
   return query
+}
+
+/**
+ * Polling stops when a run ends, but its files may still change then, and again when its pending
+ * publication settles: reread the project's files and boards once at each.
+ */
+export function useRereadOnSettled(
+  projectId: string | undefined,
+  live: boolean,
+  unpublished: boolean,
+) {
+  const queryClient = useQueryClient()
+  const wasLive = useRef(live)
+  const wasUnpublished = useRef(unpublished)
+  useEffect(() => {
+    const settled = (wasLive.current && !live) || (wasUnpublished.current && !unpublished)
+    if (settled && projectId) {
+      void queryClient.invalidateQueries({ queryKey: projectKeys.workdirRoot(projectId) })
+      void queryClient.invalidateQueries({ queryKey: boardKeys.all(projectId) })
+    }
+    wasLive.current = live
+    wasUnpublished.current = unpublished
+  }, [live, unpublished, projectId, queryClient])
 }
 
 /** A finished run's whole console as server-tagged lines, dropped from the cache on close because it can be large. */

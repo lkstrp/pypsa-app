@@ -11,6 +11,7 @@ from recordstats import (
     FlatRecordRequired,
     RecordReadError,
     RecordStatsError,
+    RecordUnavailableError,
     StatisticsQueryError,
 )
 
@@ -238,6 +239,7 @@ RECORDSTATS_STATUS: dict[type, int] = {
     StatisticsQueryError: 422,
     CorruptRecordError: 422,
     RecordReadError: 422,
+    RecordUnavailableError: 503,
     ComponentNotFoundError: 404,
     AttributeNotFoundError: 404,
     FlatRecordRequired: 422,

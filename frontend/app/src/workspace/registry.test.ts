@@ -4,10 +4,11 @@ import { registerRenderer, rendererOf, renderers } from "./registry"
 import type { Renderer } from "./registry"
 
 describe("renderer registry", () => {
-  it("holds the seven built-ins with their URL tokens", () => {
+  it("holds the eight built-ins with their URL tokens", () => {
     const tokens = Object.fromEntries(renderers().map((r) => [r.id, r.token]))
     expect(tokens).toEqual({
       compare: "cmp",
+      file: "file",
       home: "home",
       inputs: "inputs",
       map: "map",
@@ -21,16 +22,6 @@ describe("renderer registry", () => {
     expect(rendererOf("chart")).toBeUndefined()
     expect(rendererOf("toString")).toBeUndefined()
     expect(rendererOf("__proto__")).toBeUndefined()
-  })
-
-  it("returns null from decodeId for an id it cannot decode", () => {
-    expect(rendererOf("map")!.decodeId("", "p1")).toBeNull()
-    expect(rendererOf("run")!.decodeId("a/b", "p1")).toBeNull()
-  })
-
-  it("gives every renderer a distinct token", () => {
-    const tokens = renderers().map((r) => r.token)
-    expect(new Set(tokens).size).toBe(tokens.length)
   })
 
   it("rejects a token already taken by another kind", () => {

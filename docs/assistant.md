@@ -86,7 +86,8 @@ with `fetch_files`.
 
 The assistant can open a tab on a section, or on a figure inside it, and it rings the figure
 once it is on screen. A network has the sections Map, Results and the like; a figure belongs to
-the boards (Results, Inputs and Compare). Undo turn returns the tab to the section it was on.
+the boards (Results, Inputs, Compare and a project file's Figure). A project file opens as its
+own tab, `file:<path>`. Undo turn returns the tab to the section it was on.
 Pointing at a figure that is already shown leaves no undo step.
 
 With every message, the assistant is told which section each shown tab has open and which

@@ -24,6 +24,10 @@ if TYPE_CHECKING:
 # --- record-door section: manifest specs and static column schema ---------
 
 
+# One worker writes the records.
+pytestmark = pytest.mark.xdist_group("map_records")
+
+
 @pytest.mark.parametrize(
     ("attribute", "expected"),
     [

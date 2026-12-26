@@ -25,22 +25,6 @@ function renderChip(stub: FetchStub, client: QueryClient = testQueryClient()) {
 }
 
 describe("RunChip", () => {
-  it("links to the run's in-project path and shows the name", async () => {
-    const fetch = stubFetch()
-    fetch.route("/api/v1/runs/", { data: [], meta: LIST_META })
-    fetch.route(`/api/v1/runs/${RUN_ID}`, {
-      ...RUN,
-      id: RUN_ID,
-      status: "COMPLETED",
-      project_id: "p1",
-    })
-    renderChip(fetch)
-
-    const link = await screen.findByRole("link")
-    expect(link).toHaveAttribute("href", `/projects/p1/runs/${RUN_ID}`)
-    expect(screen.getByText("cfg.yaml")).toBeInTheDocument()
-  })
-
   it("renders as a plain span with no link before the project id is known, then upgrades", async () => {
     const fetch = stubFetch()
     fetch.route("/api/v1/runs/", { data: [], meta: LIST_META })

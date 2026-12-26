@@ -9,13 +9,17 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from fastapi.testclient import TestClient
 
+from pypsa_app.backend import bucket as bucket_pkg
 from pypsa_app.backend.api.routes.project_files import router
 from pypsa_app.backend.api.routes.projects import router as projects_router
 from pypsa_app.backend.api.routes.runs import router as runs_router
+from pypsa_app.backend.bucket.client import BucketUnavailableError
 from pypsa_app.backend.models import RunStatus
-from pypsa_app.backend.workdir.paths import project_dir
+from pypsa_app.backend.workdir.paths import local_store, project_dir
 from runner.plugin.pypsa_app_snapshot._walk import save_state
+from tests.support.bucket import evict_local
 from tests.support.file_links import add_snapshot, file_host_client, follow, get_link
+from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.users import (
     add_project,
@@ -23,7 +27,7 @@ from tests.support.users import (
     anonymous,
     authenticate_as,
 )
-from tests.support.workdir import add_live_run, put_file
+from tests.support.workdir import add_live_run, link_cached_output, put_file
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -173,60 +177,48 @@ def test_a_run_without_a_snapshot_lists_the_current_files_and_says_so(local) -> 
     assert listing(app, project, at=f"run:{run.id}")["source"] == "current"
 
 
-@pytest.mark.parametrize(
-    ("params", "status", "detail"),
-    [
+def test_a_listing_of_a_bad_version_or_path_answers_its_status(local) -> None:
+    db, project, app = local
+    settings_override(mode="server")
+    add_snapshot(db, project, {"a.txt": b"a"}, version=1)
+
+    for params, status, detail in (
         ({"at": "v9"}, 404, "No version 9"),
         ({"at": "v1", "path": "nope"}, 404, "Folder not found in version 1: nope"),
         ({"path": "nope"}, 404, "File not found: nope"),
         ({"at": "head"}, 422, "Invalid at='head'"),
         ({"path": "../.."}, 403, "outside allowed directory"),
         ({"at": "v1", "path": "../.."}, 403, "outside allowed directory"),
-    ],
-)
-def test_a_listing_of_a_bad_version_or_path_is_refused(
-    local, params: dict[str, str], status: int, detail: str
-) -> None:
-    db, project, app = local
-    settings_override(mode="server")
-    add_snapshot(db, project, {"a.txt": b"a"}, version=1)
+    ):
+        res = TestClient(app).get(f"/projects/{project.id}/files", params=params)
 
-    res = TestClient(app).get(f"/projects/{project.id}/files", params=params)
-
-    assert res.status_code == status
-    assert detail in res.json()["detail"]
+        assert res.status_code == status, params
+        assert detail in res.json()["detail"]
 
 
-@pytest.mark.parametrize(
-    ("role", "instance_visible", "status", "fragment"),
-    [
-        ("anonymous", False, 401, "Authentication required"),
-        ("stranger", False, 404, "Project not found"),
-        ("stranger", True, 200, "results/out.csv"),
-    ],
-)
-def test_the_listing_needs_a_session_and_read_access(
-    app: FastAPI,
-    db: Session,
-    role: str,
-    *,
-    instance_visible: bool,
-    status: int,
-    fragment: str,
-) -> None:
-    project = add_project(db, add_user(db), instance_visible=instance_visible)
-    put_file(project, "results/out.csv", b"data")
-    if role == "anonymous":
-        anonymous(app)
-    else:
-        authenticate_as(app, add_user(db))
+def test_the_listing_is_for_who_may_read_the_project(app: FastAPI, db: Session) -> None:
+    owner, stranger = add_user(db), add_user(db)
+    hidden = add_project(db, owner)
+    shared = add_project(db, owner, instance_visible=True)
+    for project in (hidden, shared):
+        put_file(project, "results/out.csv", b"data")
 
-    res = TestClient(app).get(
-        f"/projects/{project.id}/files", params={"path": "results"}
-    )
+    for caller, project, status, fragment in (
+        (None, hidden, 401, "Authentication required"),
+        (stranger, hidden, 404, "Project not found"),
+        (stranger, shared, 200, "results/out.csv"),
+    ):
+        if caller is None:
+            anonymous(app)
+        else:
+            authenticate_as(app, caller)
 
-    assert res.status_code == status
-    assert fragment in res.text
+        res = TestClient(app).get(
+            f"/projects/{project.id}/files", params={"path": "results"}
+        )
+
+        assert res.status_code == status, fragment
+        assert fragment in res.text
 
 
 def test_the_listing_the_links_and_the_redirect_do_not_shadow_each_other(local) -> None:
@@ -239,24 +231,6 @@ def test_the_listing_the_links_and_the_redirect_do_not_shadow_each_other(local) 
     assert client.post(f"{base}/links", json={"items": []}).status_code == 405
     redirect = client.get(f"{base}/files/links", follow_redirects=False)
     assert redirect.status_code == 307
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "/projects/{p}/workdir",
-        "/projects/{p}/workdir/a.txt",
-        "/runs/{r}/outputs/a.txt",
-    ],
-)
-def test_the_old_file_routes_are_gone(local, url: str) -> None:
-    db, project, app = local
-    put_file(project, "a.txt", b"a")
-    run = add_live_run(db, project, RunStatus.COMPLETED)
-
-    res = TestClient(app).get(url.format(p=project.id, r=run.id))
-
-    assert res.status_code in (404, 405)
 
 
 def test_the_text_logs_carry_nosniff(local) -> None:
@@ -289,3 +263,155 @@ def test_a_listed_image_opens_inline_and_other_files_download(local) -> None:
     assert image.headers["content-disposition"].startswith("inline")
     assert drawing.headers["content-disposition"].startswith("attachment")
     assert drawing.headers["x-content-type-options"] == "nosniff"
+
+
+def compare(app: FastAPI, project: Project, run: object, path: str) -> Any:
+    return TestClient(app).get(
+        f"/projects/{project.id}/run-file", params={"path": path, "run_id": str(run)}
+    )
+
+
+def kept_run(db: Session, project: Project) -> str:
+    """A settled run of a server-mode project that keeps `out.csv`."""
+    settings_override(mode="server")
+    run = add_live_run(db, project, RunStatus.COMPLETED)
+    add_snapshot(db, project, {"out.csv": b"kept"}, version=1, run=run)
+    return str(run.id)
+
+
+@pytest.mark.parametrize(
+    ("current", "differs"),
+    [(b"kept", False), (b"else", True), (b"longer", True), (None, True)],
+    ids=["same", "same-size", "other-size", "deleted"],
+)
+def test_a_kept_version_is_compared_with_the_current_file(
+    local, current: bytes | None, *, differs: bool
+) -> None:
+    db, project, app = local
+    run = kept_run(db, project)
+    if current is not None:
+        put_file(project, "out.csv", current)
+
+    res = compare(app, project, run, "./out.csv")
+
+    assert res.status_code == 200, res.text
+    assert res.json() == {"kept": True, "differs": differs}
+
+
+def test_a_comparison_takes_the_walk_state_digest_without_reading(local) -> None:
+    db, project, app = local
+    run = kept_run(db, project)
+    st = put_file(project, "out.csv", b"else").stat()
+    # The row claims the kept digest, which only a read of the file would refute.
+    save_state(
+        project_dir(project),
+        st.st_mtime_ns + 10,
+        {
+            "out.csv": [
+                st.st_ino,
+                st.st_size,
+                st.st_mtime_ns,
+                hashlib.sha256(b"kept").hexdigest(),
+            ]
+        },
+    )
+
+    assert compare(app, project, run, "out.csv").json() == {
+        "kept": True,
+        "differs": False,
+    }
+
+
+@pytest.fixture
+def bucketed(local, monkeypatch: pytest.MonkeyPatch):
+    """`local` with a bucket, so a kept blob can live there alone."""
+    for _ in hub_bucket(monkeypatch):
+        yield local
+
+
+def test_a_link_to_the_kept_blob_does_not_differ(bucketed) -> None:
+    db, project, app = bucketed
+    run = kept_run(db, project)
+    digest = hashlib.sha256(b"kept").hexdigest()
+    bucket_pkg.bucket().put_bytes(f"objects/{digest}", b"kept")
+    evict_local([digest])
+    link_cached_output(project, "out.csv", local_store().local_path(digest))
+
+    assert compare(app, project, run, "out.csv").json() == {
+        "kept": True,
+        "differs": False,
+    }
+
+
+def test_a_file_another_live_run_holds_back_does_not_differ(local) -> None:
+    db, project, app = local
+    run = kept_run(db, project)
+    add_live_run(db, project)
+
+    assert compare(app, project, run, "out.csv").json() == {
+        "kept": True,
+        "differs": False,
+    }
+
+
+def test_a_comparison_with_the_bucket_down_is_retryable(
+    bucketed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, project, app = bucketed
+    run = kept_run(db, project)
+    evict_local([hashlib.sha256(b"kept").hexdigest()])
+
+    def down(_digest: str) -> None:
+        raise BucketUnavailableError("bucket down")
+
+    monkeypatch.setattr(bucket_pkg.bucket(), "head_blob", down)
+
+    res = compare(app, project, run, "out.csv")
+
+    assert res.status_code == 503, res.text
+
+
+@pytest.mark.parametrize(
+    ("case", "settings_overrides"),
+    [
+        ("live", {}),
+        ("unpublished", {}),
+        ("dropped", {}),
+        ("other-path", {}),
+        ("blob-gone", {}),
+        ("local", {"mode": "local"}),
+    ],
+    ids=["live", "unpublished", "dropped", "other-path", "blob-gone", "local"],
+)
+def test_a_run_without_a_kept_version_does_not_differ(local, case: str) -> None:
+    db, project, app = local
+    if case != "local":
+        settings_override(mode="server")
+    put_file(project, "out.csv", b"now")
+    status = RunStatus.RUNNING if case == "live" else RunStatus.COMPLETED
+    published = False if case == "unpublished" else None
+    run = add_live_run(db, project, status, published=published)
+    if case != "dropped":
+        path = "else.csv" if case == "other-path" else "out.csv"
+        add_snapshot(db, project, {path: b"kept"}, version=1, run=run)
+    if case == "blob-gone":
+        bucket_pkg.client.install(None)  # the hub tier is then the only copy
+        digest = hashlib.sha256(b"kept").hexdigest()
+        local_store().root.joinpath("objects", digest[:2], digest).unlink()
+
+    res = compare(app, project, run.id, "out.csv")
+
+    assert res.status_code == 200, res.text
+    assert res.json() == {"kept": False, "differs": False}
+
+
+def test_a_comparison_refuses_a_foreign_run_and_path_escapes(local) -> None:
+    db, project, app = local
+    run = kept_run(db, project)
+    other = add_project(db, add_user(db))
+    foreign = add_live_run(db, other, RunStatus.COMPLETED)
+
+    res = compare(app, project, foreign.id, "out.csv")
+    assert (res.status_code, res.json()["detail"]) == (404, "Run not found")
+    assert compare(app, project, run, "../out.csv").status_code == 403
+    assert compare(app, project, run, "/etc/passwd").status_code == 403

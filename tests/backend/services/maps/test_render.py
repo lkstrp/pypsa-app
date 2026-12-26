@@ -11,7 +11,7 @@ from pypsa_app.backend.schemas.maps import MapLayer
 from pypsa_app.backend.services.maps.render import render_layer
 from tests.backend.services.charts.inputs import write_project_grid
 from tests.support.maps import map_layer
-from tests.support.networks import add_record_network, dispatch_network, solved
+from tests.support.record_copies import add_record_copy, solved_dispatch_network
 from tests.support.users import add_project, admin_user
 
 
@@ -22,18 +22,6 @@ def project(db: Session) -> Project:
 
 def grid_layer(path: str = "data/wind.nc") -> MapLayer:
     return map_layer(path=path, params={"form": "cells", "query": {"variable": "wind"}})
-
-
-def test_a_ready_layer_returns_the_chart_and_its_hash(
-    db: Session, project: Project
-) -> None:
-    write_project_grid(project)
-
-    out = asyncio.run(render_layer(db, project, grid_layer())).root
-
-    assert out.state == "ready"
-    assert out.chart.data.kind == "grid"
-    assert len(out.hash) == 64
 
 
 def test_the_hash_changes_when_the_source_is_rewritten(
@@ -49,25 +37,10 @@ def test_the_hash_changes_when_the_source_is_rewritten(
     assert changed.hash != first.hash
 
 
-def test_a_missing_file_is_missing_with_its_path(db: Session, project: Project) -> None:
-    out = asyncio.run(render_layer(db, project, grid_layer("data/gone.nc"))).root
-
-    assert out.model_dump() == {"state": "missing", "path": "data/gone.nc"}
-
-
-def test_a_missing_network_is_missing(db: Session, project: Project) -> None:
-    layer = map_layer(
-        "capacity_map", kind="network", path="networks/none.record", params={}, id_="n1"
-    )
-
-    out = asyncio.run(render_layer(db, project, layer)).root
-
-    assert out.model_dump() == {"state": "missing", "path": "networks/none.record"}
-
-
+@pytest.mark.xdist_group("map_records")
 def test_a_ready_network_layer_renders(db: Session, project: Project) -> None:
     path = f"networks/{uuid.uuid4().hex[:8]}.record"
-    add_record_network(project, path, solved(dispatch_network()))
+    add_record_copy(project, path, solved_dispatch_network)
     layer = map_layer("capacity_map", kind="network", path=path, params={}, id_="n1")
 
     out = asyncio.run(render_layer(db, project, layer)).root

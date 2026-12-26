@@ -1,6 +1,7 @@
 """Mint file-host links: the access check and path resolution live here only.
 
-Only `stat` runs, nothing is hashed or copied into the tier.
+Minting and listing only `stat`. A run comparison may hash the current file.
+Nothing is copied into the tier.
 """
 
 from __future__ import annotations
@@ -51,10 +52,12 @@ from pypsa_app.backend.schemas.project_files import (
     FileSource,
     ProjectFileEntry,
     ProjectFilesListing,
+    RunFileComparison,
 )
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.file_state import FileState
 from pypsa_app.backend.services.runs.live import current_run_id, live_run
+from pypsa_app.backend.services.store.digest import content_digest
 from pypsa_app.backend.services.store.snapshots import (
     run_snapshot,
     snapshot_by_version,
@@ -150,7 +153,12 @@ async def _snapshot_blob(
     if row is None:
         msg = f"File not found in version {snapshot.version}: {path}"
         raise NotFoundError(msg)
-    if not await asyncio.to_thread(content_store().has, row.hash):
+    try:
+        held = await asyncio.to_thread(content_store().has, row.hash)
+    except BucketUnavailableError as exc:
+        msg = "The file store is unavailable, try again"
+        raise UnavailableError(msg) from exc
+    if not held:
         msg = "This file is no longer in the store"
         raise BlobGoneError(msg)
     return BlobSource(row.hash, row.size)
@@ -669,3 +677,48 @@ async def list_files(
         run_id=str(live.id) if live else None,
         source="current",
     )
+
+
+def _differs_from(
+    project: Project, path: str, kept: BlobSource, live: str | None
+) -> bool:
+    """Whether the current file is missing or is not `kept`, hashing only at a tie.
+
+    A file a live run holds back is unknown, so it does not differ.
+    """
+    walk = _WalkState(project)
+    digest = _disk_digest(project, path, walk)
+    if digest == kept.digest:
+        return False
+    [state] = files.peek_on_disk(project, [path], live, walk.entries)
+    if state.state == "live":
+        return False
+    if state.state != "present" or state.size != kept.size or digest is not None:
+        return True
+    try:
+        target = resolve_visible(project, path, must_exist=True, fetch=False)
+        return content_digest(target)[1] != kept.digest
+    except (NotFoundError, FileNotFoundError):
+        return True
+
+
+async def compare_run_file(
+    db: Session, auth: ProjectGrant, path: str, run_id: uuid.UUID
+) -> RunFileComparison:
+    """Compare the version of `path` that run `run_id` kept with the current file."""
+    project = auth.model
+    here = files.normalize(path)
+    point = RunAt(run_id)
+    await _check_path(db, project, here, point)
+    settled = _settled(db, project, point)
+    kept = None
+    if settled is not None:
+        try:
+            kept = await _snapshot_blob(db, project, settled, here)
+        except NotFoundError:  # snapshot dropped, path not in it, or blob gone
+            kept = None
+    if kept is None:
+        return RunFileComparison(kept=False, differs=False)
+    live = current_run_id(db, project)
+    differs = await asyncio.to_thread(_differs_from, project, here, kept, live)
+    return RunFileComparison(kept=True, differs=differs)

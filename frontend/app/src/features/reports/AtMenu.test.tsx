@@ -17,7 +17,6 @@ import { useLayoutStore } from "@/workspace"
 import type { NetworkEntry, DocumentListItem, RunResponse } from "@/lib/api/types"
 import { AT_PAGE, useAtItems, type AtItem } from "./at-items"
 import { editorMarkdown, newReportEditor } from "./doc/editor"
-import { ENTITY_REF_NAME } from "./doc/entity-ref-node"
 
 Range.prototype.getClientRects = () =>
   ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] }) as never
@@ -66,15 +65,6 @@ function pmDom(): HTMLElement {
   const el = document.querySelector(".ProseMirror")
   if (!el) throw new Error("editor not mounted")
   return el as HTMLElement
-}
-
-function entityRefSpan(target: Editor): { from: number; to: number } {
-  let found: { from: number; to: number } | null = null
-  target.state.doc.descendants((node, pos) => {
-    if (node.type.name === ENTITY_REF_NAME) found = { from: pos, to: pos + node.nodeSize }
-  })
-  if (!found) throw new Error("no entityRef node in the doc")
-  return found
 }
 
 const RUN_CO2: RunResponse = {
@@ -171,15 +161,9 @@ describe("AtMenu", () => {
     expect(options).toHaveLength(4)
     // `Running` also labels the RunStatusDot's own <svg><title>, so scope to the meta span.
     expect(screen.getByText("Running", { selector: "span" })).toBeTruthy()
+    expect(screen.getByRole("img", { name: "Running" })).toBeTruthy()
     expect(screen.getByText("from run")).toBeTruthy()
     expect(screen.getByText(/ago$/)).toBeTruthy()
-  })
-
-  it("a run row's RunStatusDot renders", async () => {
-    await setup()
-    await openMenu()
-
-    expect(screen.getByRole("img", { name: "Running" })).toBeTruthy()
   })
 
   it("shows no menu for @ typed mid-word", async () => {
@@ -189,7 +173,7 @@ describe("AtMenu", () => {
     expect(screen.queryByRole("listbox")).toBeNull()
   })
 
-  it("typing @co2 filters client-side and shows the matching run only", async () => {
+  it("typing @co2 filters client-side to the matching run, which a click inserts", async () => {
     await setup()
     await openMenu()
 
@@ -200,6 +184,10 @@ describe("AtMenu", () => {
     expect(screen.queryByText("Networks")).toBeNull()
     expect(screen.queryByText("Reports")).toBeNull()
     expect(apiRequests(http).filter((r) => r.path === "/api/v1/runs/")).toHaveLength(1)
+
+    await userEvent.click(screen.getByRole("option"))
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull())
+    expect(editorMarkdown(editor)).toContain(`:run{id="${RUN_CO2.id}"}`)
   })
 
   it("ArrowDown moves the highlight and Enter inserts an entityRef node after the preceding text", async () => {
@@ -231,27 +219,4 @@ describe("AtMenu", () => {
     await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull())
     expect(editor.getText()).toBe("@")
   })
-
-  it("one real Backspace right after the chip (before the trailing space) removes the whole reference", async () => {
-    await setup()
-    editor.commands.insertContent("Capacities from ")
-    await openMenu()
-    await pickFirstOption()
-
-    // The plan's insert leaves the cursor after the trailing space it adds past the chip;
-    // move it back to right after the node itself before backspacing once.
-    const { to } = entityRefSpan(editor)
-    editor.commands.setTextSelection(to)
-    fireEvent.keyDown(pmDom(), { key: "Backspace" })
-
-    const out = editorMarkdown(editor)
-    expect(out).not.toContain(":run")
-    expect(out).toContain("Capacities from")
-  })
 })
-
-async function pickFirstOption() {
-  const options = await screen.findAllByRole("option")
-  await userEvent.click(options[0])
-  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull())
-}

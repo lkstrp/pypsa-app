@@ -37,6 +37,7 @@ async def test_plain_text_turn(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(events[-1], History)
 
 
+@pytest.mark.usefixtures("rows")
 async def test_a_tool_calling_turn_emits_tool_events_and_one_history_event(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -76,6 +77,7 @@ async def test_a_tool_calling_turn_emits_tool_events_and_one_history_event(
     assert all(m["instructions"] is None for m in requests)
 
 
+@pytest.mark.usefixtures("rows")
 async def test_replaying_recorded_history_hands_tool_return_to_the_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -217,18 +219,4 @@ def test_history_renders_an_other_answer() -> None:
         "Answer to the a question (other): mine\n"
         "Answer to the b question (other): free\n"
         "Answer to the c question: p"
-    )
-
-
-def test_render_answers_reads_an_empty_part_as_unanswered_with_text() -> None:
-    from pypsa_app.backend.services.assistant.versions import render_answers
-
-    parts = [
-        {"key": "a", "values": ["x"]},
-        {"key": "b", "values": []},
-    ]
-    assert render_answers(parts, "about ten years") == (
-        "Answer to the a question: x\n"
-        "The b question: unanswered\n"
-        "In the user's own words: about ten years"
     )

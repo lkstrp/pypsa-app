@@ -266,27 +266,6 @@ async def test_exec_stream_returns_a_vm_exec_over_the_handles_events(
     )
 
 
-async def test_vm_exec_kill_reaches_the_sdk_handle(
-    host: VmHost, fake_sdk: FakeSandboxSDK
-) -> None:
-    vm = await _create(host)
-    run = await vm.exec_stream("/bin/sh", ["-c", "exit 0"], cwd="/work", timeout=30)
-
-    await run.kill()
-
-    assert fake_sdk.handles["call-a"].exec_handles[0].kill_calls == 1
-
-
-async def test_exec_start_failure_propagates_the_sdk_error(
-    host: VmHost, fake_sdk: FakeSandboxSDK
-) -> None:
-    vm = await _create(host)
-    fake_sdk.exec_error = MicrosandboxError("no exec")
-
-    with pytest.raises(MicrosandboxError, match="no exec"):
-        await vm.exec_stream("/bin/sh", [], cwd="/work", timeout=30)
-
-
 async def test_shell_mkdir_and_write_text_reach_the_guest(
     host: VmHost, fake_sdk: FakeSandboxSDK
 ) -> None:

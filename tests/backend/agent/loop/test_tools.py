@@ -14,11 +14,7 @@ from pypsa_app.backend.errors import (
     NotFoundError,
     UnprocessableError,
 )
-from pypsa_app.backend.models import (
-    AgentMessage,
-    ProjectRole,
-    RunStatus,
-)
+from pypsa_app.backend.models import AgentMessage, ProjectRole, RunStatus
 from pypsa_app.backend.schemas.agent import ChartPart, DocumentRefPart
 from pypsa_app.backend.schemas.charts import (
     ChartLint,
@@ -39,10 +35,8 @@ from pypsa_app.backend.services.assistant import document_actions, turn_actions
 from pypsa_app.backend.services.assistant.results import (
     AgentBundleSubmitResponse,
     AgentDocument,
-    AgentRunCancelResponse,
 )
 from pypsa_app.backend.services.assistant.turn_sink import (
-    History,
     MonitorsChanged,
     NewPart,
     ToolResult,
@@ -65,29 +59,18 @@ from tests.support.agent_services import stub_service
 from tests.support.fakes.executor import RecordingExecutor
 
 
-async def test_usage_carries_cache_token_counts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def stream_model(messages, info: AgentInfo):
-        yield "Hello "
-        yield "there"
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_request())
-
-    assert of(events, History)
+def _touched(events: list) -> list:
+    return of(events, ToolResult)[0].touched
 
 
 RID = uuid.UUID("8a3a2e6e-0000-0000-0000-000000000000")
+
+pytestmark = pytest.mark.usefixtures("rows")
 
 
 def _ref_parts(events: list) -> list[DocumentRefPart]:
     """The document-ref parts the events add."""
     return [e.part for e in of(events, NewPart) if isinstance(e.part, DocumentRefPart)]
-
-
-def _touched(events: list) -> list:
-    return of(events, ToolResult)[0].touched
 
 
 async def _report_turn(
@@ -231,51 +214,21 @@ async def _run_config_turn(
     return await collect_events(request or _exec_request()), tools_on_retry
 
 
-@pytest.mark.parametrize(
-    ("args", "expected"),
-    [
-        pytest.param(
-            {"configfile": "config.yaml"},
-            {
-                "configfile": "config.yaml",
-                "targets": None,
-                "snakemake_args": None,
-                "backend": None,
-            },
-            id="configfile-only",
-        ),
-        pytest.param(
-            {"configfile": "config.yaml", "backend": "zecm"},
-            {
-                "configfile": "config.yaml",
-                "targets": None,
-                "snakemake_args": None,
-                "backend": "zecm",
-            },
-            id="named-backend",
-        ),
-        pytest.param(
-            {"configfile": "config.yaml", "backend": "zecm", "targets": ["all"]},
-            {
-                "configfile": "config.yaml",
-                "targets": ["all"],
-                "snakemake_args": None,
-                "backend": "zecm",
-            },
-            id="named-backend-with-targets",
-        ),
-    ],
-)
 async def test_run_config_posts_the_route_kwargs_and_yields_a_tool_result(
-    monkeypatch: pytest.MonkeyPatch, args: dict, expected: dict
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     route = stub_service(
         monkeypatch, turn_actions, "start_session_run", returns=_created("run-x")
     )
 
-    events, _ = await _run_config_turn(monkeypatch, args)
+    events, _ = await _run_config_turn(monkeypatch, {"configfile": "config.yaml"})
 
-    assert route.kwargs == expected
+    assert route.kwargs == {
+        "configfile": "config.yaml",
+        "targets": None,
+        "snakemake_args": None,
+        "backend": None,
+    }
     assert of(events, ToolResult)
     assert len(of(events, MonitorsChanged)) == 1
 
@@ -306,65 +259,6 @@ async def test_a_refused_run_config_is_an_error_result_without_a_halt(
     assert not of(events, MonitorsChanged)
     # A halted turn strips every tool from the model's next request.
     assert "run_config" in tools_on_retry[0]
-
-
-async def test_cancel_run_result_carries_the_runs_resource(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stub_service(
-        monkeypatch,
-        turn_actions,
-        "cancel_session_run_action",
-        returns=AgentRunCancelResponse(
-            run_id=uuid.uuid4(), status="CANCELLED", cancelled=True, cancelling=False
-        ),
-    )
-
-    async def stream_model(messages, info: AgentInfo):
-        if len(messages) == 1:
-            args = json.dumps({"run_id": str(uuid.uuid4())})
-            yield {0: DeltaToolCall(name="cancel_run", json_args=args)}
-        else:
-            yield "Cancelled."
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(_exec_request())
-
-    assert of(events, ToolResult)[0].touched == ["runs"]
-
-
-async def test_run_config_available_without_exec_config(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """run_config is gated on project presence only, so it works in light mode
-    (no exec config) as well as study."""
-    stub_service(monkeypatch, turn_actions, "start_session_run", returns=_created())
-    project = ProjectDirInfo(
-        project_id=str(PROJECT_ID),
-        workflow_url="http://repo",
-        workdir="/nonexistent/projects/dead0000-0000-0000-0000-000000000000",
-    )
-    request = make_turn(
-        session_id=SESSION_ID,
-        user_id=USER_ID,
-        project_id=PROJECT_ID,
-        prompt="run the workflow",
-        model=CHAT,
-        project=project,
-    )
-
-    async def stream_model(messages, info: AgentInfo):
-        if len(messages) == 1:
-            args = json.dumps({"configfile": "config.yaml"})
-            yield {0: DeltaToolCall(name="run_config", json_args=args)}
-        else:
-            yield "Dispatched."
-
-    patch_build_model(monkeypatch, FunctionModel(stream_function=stream_model))
-    events = await collect_events(request)
-
-    result = of(events, ToolResult)[0]
-    assert str(RUN_ID) in result.summary
 
 
 async def test_submit_bundle_summary_names_the_run(

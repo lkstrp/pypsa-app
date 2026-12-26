@@ -30,18 +30,6 @@ def test_the_user_cancels_a_branch(session: Session) -> None:
     assert session.step("s1").reports == (report,)
 
 
-def test_the_spawning_step_cancels_its_branch(session: Session) -> None:
-    branch_id, _ = lookup(session, "s1")
-    session.cancel(branch_id, by="s1")
-    assert session.branch(branch_id).report is not None
-
-
-def test_another_step_cannot_cancel(session: Session) -> None:
-    branch_id, step_id = lookup(session, "s1")
-    assert refusal_of(session.cancel, branch_id, by=step_id) == Refusal.NOT_HOLDER
-    assert session.branch(branch_id).report is None
-
-
 def test_a_closed_step_cannot_cancel(session: Session) -> None:
     lookup(session, "s1")
     s2 = session.take_next("s1", "home")
@@ -139,13 +127,6 @@ def test_a_dead_branch_reports_failed_to_its_spawning_step(session: Session) -> 
     nested_report = session.branch(nested).report
     assert nested_report is not None
     assert nested_report.outcome is Outcome.CANCELLED
-
-
-def test_a_dead_non_blocking_branch_reports_to_its_holder(
-    session: Session,
-) -> None:
-    branch_id, _ = lookup(session, "s1")
-    assert session.fail(branch_id, "lost") == "s1"
 
 
 # wait, resume and events

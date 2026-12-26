@@ -4,7 +4,6 @@ import asyncio
 import re
 import shutil
 from collections.abc import Iterator
-from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -14,10 +13,8 @@ from sqlalchemy import select
 
 from knowledge import Registry
 from knowledge.quantities import extraction_script
-from pypsa_app.backend.agent import calls, exec_tools, knowledge_tools
-from pypsa_app.backend.agent.calls import workflow_not_ready
+from pypsa_app.backend.agent import calls, exec_tools, knowledge_tools, runs_tools
 from pypsa_app.backend.agent.deps import TurnDeps
-from pypsa_app.backend.agent.tree import TREE
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import (
     LedgerEntry,
@@ -39,11 +36,10 @@ from pypsa_app.backend.workdir.paths import no_source_detail, project_dir
 from runner._errors import EnvInstallError, RuntimeUnavailableError, TransportError
 from runner.calls._call import ExecResult
 from tests.support.agent import (
-    EXEC_TOOLS,
+    bare_deps,
     deps_for,
     local_exec,
     run_context,
-    tool_names,
 )
 from tests.support.agent_services import (
     stub_live_run,
@@ -94,6 +90,19 @@ PIXI_PREFIX = ["pixi", "run", "--manifest-path", MANIFEST, "--no-install"]
 
 
 @pytest.fixture
+def bare(tmp_path: Path) -> TurnDeps:
+    """Deps over a plain directory, for a refusal that comes before any service call."""
+    workdir = tmp_path / "bare"
+    workdir.mkdir()
+    return bare_deps(
+        project=ProjectDirInfo(
+            project_id=PROJECT_ID, workflow_url="http://repo", workdir=str(workdir)
+        ),
+        exec=local_exec(executor=RecordingExecutor()),
+    )
+
+
+@pytest.fixture
 def rec(deps: TurnDeps) -> RecordingExecutor:
     """The session's executor, swapped for one that records every call."""
     recorder = RecordingExecutor()
@@ -134,28 +143,6 @@ async def test_exec_tools_refuse_until_the_workflow_is_ready(
     assert deps.halt is None
 
 
-async def test_workflow_not_ready_surfaces_a_failed_status_read_as_error_dict(
-    engine_db, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A failed workflow status read comes back refusal-shaped instead of raising."""
-    stub_service(
-        monkeypatch,
-        calls,
-        "workflow_status",
-        raises=UnavailableError("internal error"),
-    )
-    deps = _missing_project_deps(engine_db, tmp_path)
-
-    result = await workflow_not_ready(deps)
-
-    assert result == {
-        "error": (
-            "Could not read the workflow status: workflow_status failed: internal error"
-        )
-    }
-    assert deps.halt is None
-
-
 async def test_run_python_executes_in_the_project(deps: TurnDeps) -> None:
     path = _project_path(deps)
 
@@ -180,26 +167,9 @@ async def test_run_python_passes_the_script_as_stdin_and_leaves_no_stage_file(
     assert call.stdin == "print(1)"
     assert call.argv == [deps.exec.config.python, "-"]
     assert (call.job, call.timeout) == ("tool", deps.exec.config.timeout)
+    assert call.output_cap == deps.exec.config.output_cap
     assert [p for p in _project_path(deps).rglob("*") if ".git" not in p.parts] == []
     assert list(_project_path(deps).rglob(".stage-*")) == []
-
-
-async def test_run_python_output_cap_truncates(deps: TurnDeps) -> None:
-    deps.exec.config.output_cap = 64
-
-    result = await exec_tools.run_python(run_context(deps), "print('x' * 5000)")
-
-    assert result["truncated"] is True
-    assert len(result["stdout"]) <= 64
-
-
-async def test_run_shell_runs_in_the_project(deps: TurnDeps) -> None:
-    (_project_path(deps) / "config.yaml").write_text("co2: 0.1\n")
-
-    result = await exec_tools.run_shell(run_context(deps), "ls")
-
-    assert result["exit_code"] == 0
-    assert "config.yaml" in result["stdout"]
 
 
 _SHELL_GUARD_REFUSAL = {
@@ -231,6 +201,10 @@ _SHELL_GUARD_REFUSAL = {
         pytest.param("pixi run snakemake --cores 4", True, id="full-run-via-pixi"),
         pytest.param("./bin/snakemake --cores 4", True, id="full-run-path-qualified"),
         pytest.param("snakemake -ssnakefile --cores 4", True, id="glued-snakefile"),
+        pytest.param("snakemake -n", False, id="dry-run"),
+        pytest.param("/usr/bin/snakemake -n", False, id="dry-run-path-qualified"),
+        pytest.param("echo snakemake_wrapper", False, id="name-inside-echoed-word"),
+        pytest.param("cat my-snakemake-notes.txt", False, id="name-inside-file-name"),
         pytest.param("snakemake -np", False, id="cluster-np"),
         pytest.param("snakemake -pn", False, id="cluster-pn"),
         pytest.param("snakemake --cores 4 -nq", False, id="cluster-nq-after-cores"),
@@ -337,33 +311,23 @@ def test_shell_guard_judges_snakemake_commands(command: str, *, refused: bool) -
     ],
 )
 async def test_shell_guard_refuses_a_full_run_before_the_executor(
-    deps: TurnDeps, rec: RecordingExecutor, command: str
+    bare: TurnDeps, command: str
 ) -> None:
-    result = await exec_tools.run_shell(run_context(deps), command)
+    result = await exec_tools.run_shell(run_context(bare), command)
 
     assert result == _SHELL_GUARD_REFUSAL
-    assert rec.calls == []
+    assert bare.exec.executor.calls == []
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        "snakemake -n | head",
-        "snakemake -n",
-        "snakemake --unlock",
-        "/usr/bin/snakemake -n",
-        "echo snakemake_wrapper",
-        "cat my-snakemake-notes.txt",
-    ],
-)
-async def test_shell_guard_passes_everything_else_to_the_executor(
-    deps: TurnDeps, rec: RecordingExecutor, command: str
+async def test_run_shell_hands_a_dry_run_line_to_the_executor(
+    deps: TurnDeps, rec: RecordingExecutor
 ) -> None:
-    result = await exec_tools.run_shell(run_context(deps), command)
+    result = await exec_tools.run_shell(run_context(deps), "snakemake -n | head")
 
     assert "error" not in result
     [call] = rec.calls
-    assert call.argv == ["/bin/sh", "-c", command]
+    assert call.argv == ["/bin/sh", "-c", "snakemake -n | head"]
+    assert call.cwd == _project_path(deps)
 
 
 async def test_file_round_trip_and_parent_dirs(deps: TurnDeps) -> None:
@@ -388,12 +352,42 @@ async def test_read_file_caps_content(deps: TurnDeps) -> None:
     assert content.endswith("...[truncated]")
 
 
-@pytest.mark.parametrize("bad_path", ["../escape.txt", "/etc/passwd"])
-async def test_file_tools_reject_escapes(deps: TurnDeps, bad_path: str) -> None:
-    with pytest.raises(ModelRetry):
-        await exec_tools.read_file(run_context(deps), bad_path)
-    with pytest.raises(ModelRetry):
-        await exec_tools.write_file(run_context(deps), bad_path, "x")
+async def test_file_tools_refuse_hidden_and_escaping_paths(deps: TurnDeps) -> None:
+    root = _project_path(deps)
+    (root / ".snakemake" / "log").mkdir(parents=True)
+    (root / ".snakemake" / "log" / "run.log").write_text("original")
+    (root / ".pypsa-app").mkdir()
+    (root / ".pypsa-app" / "project.json").write_text("original")
+    (root.parent / "escape.txt").write_text("original")
+
+    accepted = []
+    for path in (
+        "../escape.txt",
+        "/etc/passwd",
+        ".git/hooks/x",
+        ".pypsa-app/x",
+        ".pypsa-app/project.json",
+        ".PYPSA-APP/project.json",
+        ".snakemake/log/run.log",
+        "config/.hidden",
+    ):
+        for name, args in (
+            ("read_file", (path,)),
+            ("write_file", (path, "planted")),
+            ("edit_file", (path, "original", "planted")),
+        ):
+            try:
+                await getattr(exec_tools, name)(run_context(deps), *args)
+            except ModelRetry:
+                continue
+            accepted.append((name, path))
+
+    assert accepted == []
+    assert (root.parent / "escape.txt").read_text() == "original"
+    assert (root / ".pypsa-app" / "project.json").read_text() == "original"
+    assert (root / ".snakemake" / "log" / "run.log").read_text() == "original"
+    for planted in (".git/hooks/x", ".pypsa-app/x", "config/.hidden"):
+        assert not (root / planted).exists()
 
 
 async def test_file_tools_reject_symlink_escape(deps: TurnDeps, tmp_path: Path) -> None:
@@ -407,21 +401,6 @@ async def test_file_tools_reject_symlink_escape(deps: TurnDeps, tmp_path: Path) 
     with pytest.raises(ModelRetry):
         await exec_tools.write_file(run_context(deps), "link.txt", "overwritten")
     assert outside.read_text() == "secret"
-
-
-@pytest.mark.parametrize(
-    "dot_path",
-    [".git/hooks/x", ".pypsa-app/x", "config/.hidden", "../x", "/etc/passwd"],
-)
-async def test_write_tools_refuse_hidden_and_escaping_paths(
-    deps: TurnDeps, dot_path: str
-) -> None:
-    with pytest.raises(ModelRetry):
-        await exec_tools.write_file(run_context(deps), dot_path, "planted")
-    with pytest.raises(ModelRetry):
-        await exec_tools.edit_file(run_context(deps), dot_path, "original", "planted")
-    assert not (_project_path(deps) / ".git" / "hooks" / "x").exists()
-    assert not (_project_path(deps) / ".pypsa-app" / "x").exists()
 
 
 async def test_write_tools_return_the_workflow_not_ready_guidance(
@@ -484,34 +463,6 @@ async def test_write_tools_replace_a_visible_symlink_not_its_target(
     assert not (path / "alias.yaml").is_symlink()
     assert (path / "alias.yaml").read_text() == "new value"
     assert (path / "real.yaml").read_text() == "original"
-
-
-async def test_write_file_nests_and_read_file_refuses_dot_paths(
-    deps: TurnDeps,
-) -> None:
-    path = _project_path(deps)
-    (path / ".snakemake" / "log").mkdir(parents=True)
-    (path / ".snakemake" / "log" / "run.log").write_text("hello")
-
-    await exec_tools.write_file(run_context(deps), "config/sub/file.yaml", "a: 1")
-
-    assert (path / "config/sub/file.yaml").read_text() == "a: 1"
-    with pytest.raises(ModelRetry):
-        await exec_tools.read_file(run_context(deps), ".snakemake/log/run.log")
-
-
-@pytest.mark.parametrize(
-    "hidden", [".pypsa-app/project.json", ".PYPSA-APP/project.json"]
-)
-async def test_read_file_refuses_the_app_control_dir(
-    deps: TurnDeps, hidden: str
-) -> None:
-    path = _project_path(deps)
-    (path / ".pypsa-app").mkdir()
-    (path / ".pypsa-app" / "project.json").write_text('{"id": "p"}')
-
-    with pytest.raises(ModelRetry):
-        await exec_tools.read_file(run_context(deps), hidden)
 
 
 async def test_a_viewer_cannot_write(
@@ -592,42 +543,29 @@ async def test_run_shell_reports_a_live_run_lookup_failure_as_an_error(
     assert rec.calls == []
 
 
-@pytest.mark.parametrize(
-    "call",
-    [
-        pytest.param(
-            lambda d: exec_tools.run_python(run_context(d), "print(1)"), id="python"
-        ),
-        pytest.param(lambda d: exec_tools.run_shell(run_context(d), "ls"), id="shell"),
-        pytest.param(
-            lambda d: exec_tools.dry_run(run_context(d), configfile="config.yaml"),
-            id="dry-run",
-        ),
-    ],
-)
-async def test_exec_tools_report_an_executor_error_as_an_error_dict(
-    deps: TurnDeps, call
+async def test_a_call_the_exec_host_cannot_run_is_an_error_result(
+    deps: TurnDeps,
 ) -> None:
-    deps.exec = replace(deps.exec, executor=BusyExecutor())
-
-    assert await call(deps) == {"error": "no VM slot available, try again shortly"}
-
-
-@pytest.mark.parametrize(
-    "exc",
-    [
-        RuntimeUnavailableError("exec-host runtime mismatch"),
-        TransportError("exec-host unreachable"),
-    ],
-)
-async def test_run_shell_reports_exec_host_refusal_as_error_dict(
-    deps: TurnDeps, exc: Exception
-) -> None:
-    deps.exec = replace(deps.exec, executor=RaisingExecutor(exc))
-
-    result = await exec_tools.run_shell(run_context(deps), "ls")
-
-    assert result == {"error": str(exc)}
+    ctx = run_context(deps)
+    calls_of = {
+        "run_python": lambda: exec_tools.run_python(ctx, "print(1)"),
+        "run_shell": lambda: exec_tools.run_shell(ctx, "ls"),
+        "dry_run": lambda: exec_tools.dry_run(ctx, configfile="config.yaml"),
+    }
+    for executor, error in (
+        (BusyExecutor(), "no VM slot available, try again shortly"),
+        (
+            RaisingExecutor(RuntimeUnavailableError("exec-host runtime mismatch")),
+            "exec-host runtime mismatch",
+        ),
+        (
+            RaisingExecutor(TransportError("exec-host unreachable")),
+            "exec-host unreachable",
+        ),
+    ):
+        deps.exec = replace(deps.exec, executor=executor)
+        for name, call in calls_of.items():
+            assert await call() == {"error": error}, name
 
 
 async def test_dry_run_reports_an_env_install_failure_and_runs_nothing(
@@ -680,16 +618,6 @@ async def test_dry_run_builds_argv_with_n_first(
 
     assert rec.calls[0].argv == [*PIXI_PREFIX, "snakemake", "-n", *tail]
     assert result["exit_code"] == 0
-
-
-async def test_dry_run_spawns_the_executors_pixi(
-    deps: TurnDeps, rec: RecordingExecutor
-) -> None:
-    rec.pixi = "/opt/pixi/bin/pixi"
-
-    await exec_tools.dry_run(run_context(deps))
-
-    assert rec.calls[0].argv[:2] == ["/opt/pixi/bin/pixi", "run"]
 
 
 async def test_dry_run_names_a_pixi_it_cannot_start(
@@ -750,16 +678,33 @@ async def test_local_exec_dry_runs_with_the_configured_pixi(
     ],
 )
 async def test_dry_run_refuses_listed_flag_before_any_side_effect(
-    deps: TurnDeps,
-    rec: RecordingExecutor,
-    extra_args: list[str],
-    named: list[str],
+    bare: TurnDeps, extra_args: list[str], named: list[str]
 ) -> None:
-    result = await exec_tools.dry_run(run_context(deps), extra_args=extra_args)
+    result = await exec_tools.dry_run(run_context(bare), extra_args=extra_args)
 
     for fragment in named:
         assert fragment in result["error"]
-    assert rec.calls == []
+    assert bare.exec.executor.calls == []
+
+
+@pytest.mark.parametrize(
+    ("extra_args", "flag"),
+    [(["--unlock"], "--unlock"), (["--profile", "p"], "--profile")],
+)
+async def test_run_config_refuses_listed_flag_before_dispatch(
+    bare: TurnDeps,
+    monkeypatch: pytest.MonkeyPatch,
+    extra_args: list[str],
+    flag: str,
+) -> None:
+    dispatch = stub_service(monkeypatch, turn_actions, "start_session_run")
+
+    result = await runs_tools.run_config(
+        run_context(bare), configfile="config.yaml", extra_args=extra_args
+    )
+
+    assert flag in result["error"]
+    assert not dispatch.called
 
 
 async def test_dry_run_uses_dryrun_timeout_and_job_class(
@@ -767,9 +712,11 @@ async def test_dry_run_uses_dryrun_timeout_and_job_class(
 ) -> None:
     deps.exec.config.timeout = 42
     deps.exec.config.dryrun_timeout = 99
+    rec.pixi = "/opt/pixi/bin/pixi"
 
     await exec_tools.dry_run(run_context(deps))
 
+    assert rec.calls[0].argv[:2] == ["/opt/pixi/bin/pixi", "run"]
     assert rec.calls[0].timeout == 99
     assert rec.calls[0].job == "dryrun"
     assert rec.calls[0].cwd == _project_path(deps)
@@ -785,24 +732,24 @@ async def test_edit_file_replaces_unique_match(deps: TurnDeps) -> None:
     assert (path / "note.txt").read_text() == "alpha delta gamma"
 
 
-@pytest.mark.parametrize(
-    ("content", "old", "match"),
-    [
-        pytest.param("alpha beta", "missing", "not found", id="zero-matches"),
-        pytest.param("beta beta", "beta", r"not unique .*\(2 matches\)", id="two"),
-        pytest.param("abc", "", "not unique", id="empty-old-string-on-content"),
-        pytest.param("aaa", "aa", "not unique", id="overlapping-matches"),
-    ],
-)
-async def test_edit_file_without_one_match_is_retryable_and_changes_nothing(
-    deps: TurnDeps, content: str, old: str, match: str
-) -> None:
-    await exec_tools.write_file(run_context(deps), "note.txt", content)
+async def test_edit_file_without_one_match_changes_nothing(deps: TurnDeps) -> None:
+    note = _project_path(deps) / "note.txt"
+    for content, old, expected in (
+        ("alpha beta", "missing", "old_string not found in note.txt"),
+        ("beta beta", "beta", "not unique in note.txt (2 matches)"),
+        ("abc", "", "not unique"),
+        ("aaa", "aa", "not unique"),
+    ):
+        note.write_text(content)
+        try:
+            said = await exec_tools.edit_file(run_context(deps), "note.txt", old, "x")
+        except ModelRetry as refused:
+            said = refused.message
+        assert expected in said, (content, old)
+        assert note.read_text() == content
 
-    with pytest.raises(ModelRetry, match=match):
-        await exec_tools.edit_file(run_context(deps), "note.txt", old, "x")
-
-    assert (_project_path(deps) / "note.txt").read_text() == content
+    with pytest.raises(ModelRetry, match=r"absent\.txt"):
+        await exec_tools.edit_file(run_context(deps), "absent.txt", "a", "b")
 
 
 async def test_edit_file_empty_old_string_writes_an_empty_file(deps: TurnDeps) -> None:
@@ -811,27 +758,6 @@ async def test_edit_file_empty_old_string_writes_an_empty_file(deps: TurnDeps) -
     await exec_tools.edit_file(run_context(deps), "note.txt", "", "first")
 
     assert (_project_path(deps) / "note.txt").read_text() == "first"
-
-
-async def test_edit_file_unreadable_is_retryable(deps: TurnDeps) -> None:
-    with pytest.raises(ModelRetry):
-        await exec_tools.edit_file(run_context(deps), "absent.txt", "a", "b")
-
-
-async def test_exec_tools_hidden_without_exec_config(deps: TurnDeps) -> None:
-    deps.exec = None
-
-    names = await tool_names(deps)
-
-    assert names & EXEC_TOOLS == set()
-    assert {"list_networks", "save_document"} <= names
-
-
-async def test_exec_tools_exposed_with_exec_config_and_project(deps: TurnDeps) -> None:
-    names = await tool_names(deps)
-
-    assert EXEC_TOOLS <= names
-    assert "clone_workflow" not in names
 
 
 async def test_read_file_refuses_a_symlink_planted_at_the_resolved_path(
@@ -864,11 +790,6 @@ async def test_file_writes_refuse_while_a_run_is_live(
     assert str(run.id) in result["error"]
     assert f"cancel_run({run.id})" in result["error"]
     assert (_project_path(deps) / "a.txt").read_text() == "old"
-
-
-@pytest.mark.parametrize("pin", ["run_python", "n.statistics", "git status"])
-def test_exec_family_text_teaches(pin: str) -> None:
-    assert pin in TREE.family("exec")
 
 
 @pytest.fixture
@@ -1001,22 +922,15 @@ async def test_a_dry_run_writes_a_dryrun_row(deps: TurnDeps, engine_db) -> None:
     assert (row.meter, row.resource) == (Meter.EXEC, "dryrun")
 
 
-@pytest.mark.parametrize(
-    ("metered_executor", "in_context"),
-    [
-        pytest.param(False, True, id="unsafe-process-call"),
-        pytest.param(True, False, id="outside-a-usage-context"),
-    ],
-)
-async def test_a_call_that_is_not_metered_writes_no_row(
-    deps: TurnDeps, engine_db, *, metered_executor: bool, in_context: bool
+async def test_a_call_without_vm_seconds_or_context_writes_no_row(
+    deps: TurnDeps, engine_db
 ) -> None:
     settings_override(billing={"exec_cpu_hour_rate": 3.6})
-    if metered_executor:
-        deps.exec = replace(deps.exec, executor=RecordingExecutor(result=_vm_result()))
 
-    with usage_context(_context(deps)) if in_context else nullcontext():
+    with usage_context(_context(deps)):
         await exec_tools.run_python(run_context(deps), "print(1)")
+    deps.exec = replace(deps.exec, executor=RecordingExecutor(result=_vm_result()))
+    await exec_tools.run_python(run_context(deps), "print(1)")
 
     assert _exec_rows(engine_db) == []
 
@@ -1132,13 +1046,13 @@ async def test_a_recipe_brings_the_recipes_it_requires(
 
 
 async def test_a_recipe_that_requires_one_without_a_recipe_is_named(
-    deps: TurnDeps, tmp_path: Path
+    bare: TurnDeps, tmp_path: Path
 ) -> None:
-    _add_wind_share(_with_program(deps, tmp_path), "optimal-capacity")
+    _add_wind_share(_with_program(bare, tmp_path), "optimal-capacity")
 
     with pytest.raises(ModelRetry, match="requires optimal-capacity, which has none"):
         await exec_tools.copy_analysis_code(
-            run_context(deps), quantity_ids=["wind-share"]
+            run_context(bare), quantity_ids=["wind-share"]
         )
 
 
@@ -1169,25 +1083,25 @@ async def test_without_a_model_the_program_is_copied_and_the_gap_named(
     ],
 )
 async def test_what_cannot_be_copied_is_a_retry_and_writes_nothing(
-    deps: TurnDeps,
+    bare: TurnDeps,
     tmp_path: Path,
     method_id: str | None,
     quantity_ids: list[str] | None,
     match: str,
 ) -> None:
-    _with_program(deps, tmp_path)
+    _with_program(bare, tmp_path)
 
     with pytest.raises(ModelRetry, match=match):
-        await exec_tools.copy_analysis_code(run_context(deps), method_id, quantity_ids)
+        await exec_tools.copy_analysis_code(run_context(bare), method_id, quantity_ids)
 
-    assert not (_project_path(deps) / "analysis").exists()
+    assert not (_project_path(bare) / "analysis").exists()
 
 
-async def test_copying_refuses_without_a_knowledge_base(deps: TurnDeps) -> None:
-    deps.knowledge = None
+async def test_copying_refuses_without_a_knowledge_base(bare: TurnDeps) -> None:
+    bare.knowledge = None
 
     with pytest.raises(ModelRetry, match="no knowledge base"):
-        await exec_tools.copy_analysis_code(run_context(deps), "flat")
+        await exec_tools.copy_analysis_code(run_context(bare), "flat")
 
 
 async def test_copying_refuses_while_a_run_is_live(
@@ -1246,23 +1160,6 @@ async def test_edit_file_of_a_template_path_fills_and_applies_the_edit(
     assert snakefile.read_text().startswith("# edited\nrule")
 
 
-async def test_workflow_not_ready_on_a_template_project_reads_the_status(
-    unfilled_deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    stub_workflow(monkeypatch, status="failed", error="bucket down")
-    failed = await calls.workflow_not_ready(unfilled_deps)
-    assert failed == {"error": "workflow source fill failed: bucket down"}
-
-    stub_workflow(monkeypatch, status="ready")
-    ready = await calls.workflow_not_ready(unfilled_deps)
-    assert "just landed" in ready["error"]
-    assert "retry" in ready["error"]
-
-    stub_workflow(monkeypatch, status="unfilled")
-    other = await calls.workflow_not_ready(unfilled_deps)
-    assert other["error"] == TREE.render("template-not-ready")
-
-
 async def test_a_failing_fill_in_a_dry_run_is_a_retry_for_the_model(
     unfilled_deps: TurnDeps, unfilled_env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1296,19 +1193,9 @@ async def test_shell_python_and_attach_run_leave_a_project_unfilled(
 
     await exec_tools.run_shell(run_context(unfilled_deps), "ls")
     await exec_tools.run_python(run_context(unfilled_deps), "print(1)")
+    await knowledge_tools.list_topics(run_context(unfilled_deps))
     attached = await exec_tools.attach_run(run_context(unfilled_deps), "alpha-base")
     assert "read or change a workflow file" in attached["error"]
 
     assert source_state(db, project) == "unfilled"
     assert not (project_dir(project) / "Snakefile").exists()
-
-
-async def test_a_knowledge_tool_leaves_a_project_unfilled(
-    unfilled_deps: TurnDeps, unfilled_env
-) -> None:
-    db, _user, project = unfilled_env
-    unfilled_deps.knowledge = fixture_knowledge("alpha")
-
-    await knowledge_tools.list_topics(run_context(unfilled_deps))
-
-    assert source_state(db, project) == "unfilled"

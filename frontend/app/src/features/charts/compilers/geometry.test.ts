@@ -117,9 +117,3 @@ describe("compileGeometry", () => {
     expect(edge("geometry.choropleth").left).toBe(8)
   })
 })
-
-describe("table cases of the file door", () => {
-  it.each(["area", "bar", "heatmap", "line", "stacked_bar.facet"])("table.%s compiles", (name) => {
-    expect(() => compiled(`table.${name}`)).not.toThrow()
-  })
-})

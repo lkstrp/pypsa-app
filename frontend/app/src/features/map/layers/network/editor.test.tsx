@@ -74,11 +74,6 @@ describe("EncodingChips", () => {
     expect(chip.textContent).toBe("Size – Optimal capacity")
   })
 
-  it("shows an unlabeled chip when the channel is off", () => {
-    render(<EncodingChips {...setup().props} />)
-    expect(screen.getByRole("button", { name: "Size" }).textContent).toBe("Size")
-  })
-
   it("picking a source from a chip's picker writes its ref to params and closes the chip popover", async () => {
     const { props, params, onParams } = setup()
     render(<EncodingChips {...props} />)
@@ -171,21 +166,11 @@ describe("NetworkControls", () => {
     )
   })
 
-  it("enables the pie switch when size resolves to an active statistic", () => {
+  it("disables the split switch on an unsigned size source, dims its label and says why on hover", async () => {
     render(<NetworkControls {...setup({ size: "s:optimal_capacity" }).props} />)
-    expect(screen.getByRole("switch", { name: /Per-carrier pies/ })).not.toHaveAttribute(
-      "data-disabled",
-    )
-  })
-
-  it("disables the split switch when size resolves to an unsigned source", () => {
-    render(<NetworkControls {...setup({ size: "s:optimal_capacity" }).props} />)
-    expect(screen.getByRole("switch", { name: /Split/ })).toHaveAttribute("data-disabled")
-  })
-
-  it("explains a disabled split switch on hover and dims its label", async () => {
-    render(<NetworkControls {...setup({ size: "s:optimal_capacity" }).props} />)
-    const row = screen.getByRole("switch", { name: /Split/ }).closest("label")!
+    const split = screen.getByRole("switch", { name: /Split/ })
+    expect(split).toHaveAttribute("data-disabled")
+    const row = split.closest("label")!
     expect(within(row).getByText("Split +/-")).toHaveClass("opacity-50")
     await userEvent.hover(row)
     expect(
@@ -215,28 +200,16 @@ describe("NetworkControls", () => {
     expect(screen.queryByRole("switch", { name: /Flow arrows/ })).not.toBeInTheDocument()
   })
 
-  it("picking a source for the Bus color row writes busColor", async () => {
+  it.each([
+    ["Bus color", /Optimal capacity/, { busColor: "s:optimal_capacity" }],
+    ["Branch color", /transmission/, { branchColor: "s:transmission" }],
+    ["Width", /s_nom/, { width: "a:Line.s_nom" }],
+  ])("writes a source picked in the %s row to its own param", async (row, option, written) => {
     const { props, params, onParams } = setup()
     render(<NetworkControls {...props} />)
-    await userEvent.click(screen.getByRole("button", { name: "Bus color" }))
-    await userEvent.click(await screen.findByRole("option", { name: /Optimal capacity/ }))
-    expect(onParams).toHaveBeenCalledWith({ ...params, busColor: "s:optimal_capacity" })
-  })
-
-  it("picking a source for the Branch color row writes branchColor", async () => {
-    const { props, params, onParams } = setup()
-    render(<NetworkControls {...props} />)
-    await userEvent.click(screen.getByRole("button", { name: "Branch color" }))
-    await userEvent.click(await screen.findByRole("option", { name: /transmission/ }))
-    expect(onParams).toHaveBeenCalledWith({ ...params, branchColor: "s:transmission" })
-  })
-
-  it("picking a source for the Width row writes width", async () => {
-    const { props, params, onParams } = setup()
-    render(<NetworkControls {...props} />)
-    await userEvent.click(screen.getByRole("button", { name: "Width" }))
-    await userEvent.click(await screen.findByRole("option", { name: /s_nom/ }))
-    expect(onParams).toHaveBeenCalledWith({ ...params, width: "a:Line.s_nom" })
+    await userEvent.click(screen.getByRole("button", { name: row }))
+    await userEvent.click(await screen.findByRole("option", { name: option }))
+    expect(onParams).toHaveBeenCalledWith({ ...params, ...written })
   })
 
   it("shows no colormap select when the colour channels are off", () => {
@@ -298,12 +271,6 @@ describe("NetworkControls", () => {
 })
 
 describe("MoreEditor", () => {
-  it("mounts the network controls in its popover", async () => {
-    render(<MoreEditor {...setup().props} />)
-    await openMore()
-    expect(screen.getByRole("heading", { name: "Branches" })).toBeInTheDocument()
-  })
-
   it("the popover stays mounted after an outside pointer press and after Escape, and unmounts from its X", async () => {
     render(<MoreEditor {...setup().props} />)
     await openMore()

@@ -43,7 +43,6 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator
 
     from runner._protocols import JobSurface
-    from runner.calls._executor import Executor
 
 
 @asynccontextmanager
@@ -85,12 +84,6 @@ class _Scripted:
 
 
 _OK = ExecResult(stdout="", stderr="", exit_code=0, truncated=False, timed_out=False)
-
-
-def test_client_satisfies_both_protocols() -> None:
-    client = ExecHostClient("http://x", SECRET)
-    _: JobSurface = client
-    __: Executor = client
 
 
 async def test_job_methods_round_trip(tmp_path: Path) -> None:
@@ -182,20 +175,6 @@ async def test_non_json_error_body_names_status() -> None:
     with pytest.raises(TransportError, match="502"):
         await client.status("j", "/w")
     await client.stop()
-
-
-async def test_stream_yields_lines_then_result(tmp_path: Path) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    async with _client(tmp_path) as client:
-        items = [
-            i
-            async for i in client.stream(_call(["printf", "a\\nb\\n"], project, 10, 99))
-        ]
-
-    assert all(isinstance(i, str) for i in items[:-1])
-    assert "".join(str(i) for i in items[:-1]).replace("\n", "") == "ab"
-    assert isinstance(items[-1], ExecResult)
 
 
 async def test_mid_stream_error_line_reraises(tmp_path: Path) -> None:

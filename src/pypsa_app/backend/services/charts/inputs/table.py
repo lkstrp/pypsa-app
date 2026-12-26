@@ -169,6 +169,9 @@ class TableSource:
         if frame.empty:
             msg = f"no rows of {shown} remain after filtering"
             raise UnprocessableError(msg)
+        if query.head is not None and len(frame) > query.head:
+            notes.append(f"first {query.head} of {len(frame)} rows")
+            frame = frame.head(query.head)
         value = _value_column(frame, query, set(keys))
         if not pd.api.types.is_numeric_dtype(
             frame[value]

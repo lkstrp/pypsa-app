@@ -307,7 +307,7 @@ async def test_probe_carries_the_timeout_text(
     shim_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    (shim_dir / "ssh").write_text("#!/bin/bash\nsleep 5\n")
+    (shim_dir / "ssh").write_text("#!/bin/bash\nexec sleep 5\n")
     monkeypatch.setattr("runner._transports.slurm_ssh.PROBE_TIMEOUT", 0.2)
 
     detail = await make_transport().probe()

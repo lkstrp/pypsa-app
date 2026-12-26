@@ -7,3 +7,13 @@
  */
 export const encodeUrlPath = (path: string): string =>
   path.split("/").map(encodeURIComponent).join("/")
+
+/** Percent-decoding that leaves a malformed escape as typed rather than throwing on a hand-edited URL. */
+export function decodeUrlPath(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch (e) {
+    if (e instanceof URIError) return value
+    throw e
+  }
+}

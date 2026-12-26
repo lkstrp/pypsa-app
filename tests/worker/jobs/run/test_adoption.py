@@ -2,35 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import pytest
 
-from pypsa_app.backend.database import new_session
-from pypsa_app.backend.errors import (
-    NotFoundError,
-)
 from pypsa_app.backend.models import (
     Run,
-    RunJobStatus,
     RunStatus,
 )
 from pypsa_app.backend.services.runs import console
-from pypsa_app.backend.services.runs.record import job_rows
 from pypsa_app.backend.services.runs.status import (
     REASON_ADOPTION_FAILED,
-    REASON_JOB_UNKNOWN,
-    REASON_NONZERO_EXIT,
-    transition,
 )
-from pypsa_app.worker.jobs import run as run_job
 from runner._models import JobStatusResponse
 from tests.support.events import (
-    TS,
-    job_finished,
-    job_info,
-    job_started,
     jsonl,
     progress,
 )
@@ -38,7 +23,6 @@ from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
 )
-from tests.support.jobs import assert_one_archive_log
 from tests.support.settings import settings_override
 
 if TYPE_CHECKING:
@@ -93,96 +77,6 @@ async def test_adoption_of_live_job_resumes_console_from_log_size_and_events_fro
     log_text = console.tail(run.id, 1 << 20)
     assert log_text == "already-copied\nfresh-tail\n"
     assert fake.created == []
-
-
-async def test_adoption_replaying_already_applied_events_leaves_no_duplicate_job_rows(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
-) -> None:
-    from pypsa_app.backend.services.runs.record import apply_events
-    from runner._events import parse_events
-
-    project, backend_row = run_world
-    run = _running_run(db, project, backend_row)
-    event_text = jsonl(
-        job_info(1), job_started(1), job_finished(1, ts=TS + timedelta(seconds=5))
-    )
-    with new_session() as seed:
-        row = seed.get(Run, run.id)
-        apply_events(seed, row, parse_events(event_text))
-        seed.commit()
-
-    fake = FakeComputeBackend(
-        statuses=[JobStatusResponse(job_id="x", state="exited", exit_code=0)],
-        events=[event_text],
-    )
-    install_fake_backend(fake)
-
-    await _adopt(run)
-
-    db.expire_all()
-    jobs = job_rows(db, run.id)
-    assert len(jobs) == 1
-    assert jobs[0].status is RunJobStatus.COMPLETED
-    assert db.get(Run, run.id).status is RunStatus.COMPLETED
-    assert db.get(Run, run.id).telemetry_missing is False
-
-
-async def test_adoption_of_already_exited_job_finalizes_normally(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
-) -> None:
-    project, backend_row = run_world
-    run = _running_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=1)]
-    )
-    install_fake_backend(fake)
-
-    with pytest.raises(run_job.WorkflowFailedError):
-        await _adopt(run)
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.FAILED
-    assert row.exit_code == 1
-    assert row.status_reason == REASON_NONZERO_EXIT.format(code=1)
-    assert row.completed_at is not None
-    assert_one_archive_log(run.id)
-
-
-async def test_adoption_of_an_already_terminal_row_leaves_one_archive_log(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
-) -> None:
-    project, backend_row = run_world
-    run = _running_run(db, project, backend_row)
-    transition(db, run.id, RunStatus.CANCELLED, reason="cancelled")
-    db.commit()
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
-    )
-    install_fake_backend(fake)
-
-    await _adopt(run)
-
-    db.expire_all()
-    assert db.get(Run, run.id).status is RunStatus.CANCELLED
-    assert_one_archive_log(run.id)
-
-
-async def test_adoption_of_unknown_job_marks_row_crashed(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
-) -> None:
-    project, backend_row = run_world
-    run = _running_run(db, project, backend_row)
-    fake = FakeComputeBackend([NotFoundError("gone")])
-    install_fake_backend(fake)
-
-    with pytest.raises(run_job.WorkflowFailedError):
-        await _adopt(run)
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.CRASHED
-    assert row.status_reason == REASON_JOB_UNKNOWN
 
 
 async def test_adoption_whose_status_poll_raises_settles_failed_and_cancels_the_job(

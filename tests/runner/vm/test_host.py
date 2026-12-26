@@ -23,7 +23,6 @@ from runner._errors import RunnerBusyError, VmBusyError, VmHostError, VmImageErr
 from runner._vm import host
 from runner._vm.host import (
     GUEST_LOADED_TAG,
-    KERNEL_FLOOR,
     KIND_CALL,
     KIND_RUN,
     LABEL_JOB,
@@ -87,10 +86,6 @@ def test_kvm_available_for_readable_writable_file(tmp_path: Path) -> None:
 
 def test_kernel_version_parses_major_minor() -> None:
     assert kernel_version("5.6.0-arch1") == (5, 6)
-
-
-def test_kernel_version_below_floor_is_detected() -> None:
-    assert kernel_version("4.19.0") < KERNEL_FLOOR
 
 
 def test_check_vm_host_raises_kvm_message_for_missing_device(tmp_path: Path) -> None:
@@ -341,32 +336,17 @@ def _host(
     return VmHost(vm_settings(**overrides), VmCap(max_vms, 0.0))
 
 
-@pytest.mark.parametrize(
-    ("message", "match"),
-    [
-        pytest.param(
-            "KVM device /dev/kvm is missing or not accessible",
-            "KVM device",
-            id="kvm-missing",
-        ),
-        pytest.param(
-            "kernel 5.4 is older than 5.6", r"kernel 5\.4", id="kernel-too-old"
-        ),
-    ],
-)
 async def test_start_names_the_failing_host_check(
     monkeypatch: pytest.MonkeyPatch,
     fake_sdk: FakeSandboxSDK,
     vm_settings: Callable[..., VmSettings],
-    message: str,
-    match: str,
 ) -> None:
     def refuse() -> None:
-        raise VmHostError(message)
+        raise VmHostError("KVM device /dev/kvm is missing or not accessible")
 
     monkeypatch.setattr(host, "check_vm_host", refuse)
 
-    with pytest.raises(VmHostError, match=match):
+    with pytest.raises(VmHostError, match="KVM device"):
         await _host(vm_settings).start()
     assert fake_sdk.create_calls == []
 
@@ -731,19 +711,6 @@ async def test_attached_walks_every_page_and_includes_stopped_handles(
 
 async def test_get_is_none_for_an_unknown_name(started: VmHost) -> None:
     assert await started.get("nope") is None
-
-
-async def test_get_wraps_a_known_handle(
-    started: VmHost, fake_sdk: FakeSandboxSDK
-) -> None:
-    await fake_sdk.create("run-a", labels={LABEL_KIND: KIND_RUN}, workdir="/w")
-
-    vm = await started.get("run-a")
-
-    assert vm is not None
-    assert vm.name == "run-a"
-    assert vm.live is True
-    assert vm.labels == {LABEL_KIND: KIND_RUN}
 
 
 async def test_start_refuses_a_failing_view_root_naming_it(

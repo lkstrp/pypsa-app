@@ -21,7 +21,6 @@ import { ChatPane } from "./ChatPane"
 import { useResolvedMonitors } from "./live-work"
 
 export let http: FetchStub
-let restoreClipboard: (() => void) | undefined
 
 /** Registers the per-test setup and teardown every ChatPane file shares. */
 export function installChatPaneLifecycle() {
@@ -34,16 +33,10 @@ export function installChatPaneLifecycle() {
   afterEach(() => {
     vi.unstubAllGlobals()
     useLayoutStore.setState({ projects: {}, activeProjectId: null })
-    restoreClipboard?.()
-    restoreClipboard = undefined
     // Drafts and picks outlive the pane, so tests sharing session s1 must not inherit them.
     clearChatDraft(sessionDraftKey("s1"))
     useTouchedPicks.setState({}, true)
   })
-}
-
-export const setRestoreClipboard = (restore: () => void) => {
-  restoreClipboard = restore
 }
 
 const VIEW_PATH = "/api/v1/agent/sessions/s1"

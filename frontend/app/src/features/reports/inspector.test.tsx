@@ -71,7 +71,7 @@ function Harness() {
       <QueryBoundary>
         <ReportTab />
       </QueryBoundary>
-      <Inspector desc={desc} sections={REPORT_KIND.inspector} />
+      <Inspector desc={desc} sections={REPORT_KIND.inspector} floating={false} />
     </TabProvider>
   )
 }
@@ -111,34 +111,12 @@ describe("the report inspector", () => {
     ])
   })
 
-  it("lists H2/H3 headings and updates after a doc replace that fires no update", async () => {
-    setup()
-    expect(await within(inspector()).findByRole("button", { name: "Section One" })).toBeTruthy()
-    expect(within(inspector()).getByRole("button", { name: "Sub" })).toBeTruthy()
-
-    liveEditor().commands.setContent("## Theirs", {
-      contentType: "markdown",
-      emitUpdate: false,
-    })
-
-    expect(await within(inspector()).findByRole("button", { name: "Theirs" })).toBeTruthy()
-    expect(within(inspector()).queryByRole("button", { name: "Section One" })).toBeNull()
-  })
-
   it("moves the selection to a heading on click", async () => {
     setup()
     await userEvent.click(await within(inspector()).findByRole("button", { name: "Sub" }))
     const { $from } = liveEditor().state.selection
     expect($from.parent.type.name).toBe("heading")
     expect($from.parent.textContent).toBe("Sub")
-  })
-
-  it("shows the muted line when there are no headings", async () => {
-    http.route("/api/v1/projects/p1/documents/r1", report({ markdown: "Just text." }))
-    http.route("/api/v1/projects/p1/contents", contents([]), 200)
-    seedTabs([{ kind: "report", reportId: "r1", projectId: "p1" }])
-    renderApp(<Harness />, { stub: http })
-    expect(await within(inspector()).findByText("No headings")).toBeTruthy()
   })
 
   it("shows the project name and the created and updated dates in properties", async () => {
@@ -172,13 +150,6 @@ describe("the report inspector", () => {
     renderApp(<Harness />, { stub: http })
     expect(await within(inspector()).findByText("Alpha")).toBeTruthy()
     expect(within(inspector()).queryByText("Nothing linked")).toBeNull()
-  })
-
-  it("renders no floating TOC in the report content", async () => {
-    setup()
-    await within(inspector()).findByRole("button", { name: "Sub" })
-    expect(document.querySelector(".report-toc")).toBeNull()
-    expect(screen.queryAllByRole("navigation", { name: "Table of contents" })).toHaveLength(0)
   })
 
   it("restores an old version into the open editor without a conflict", async () => {

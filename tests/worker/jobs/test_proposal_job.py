@@ -48,13 +48,6 @@ def _unpublished(db: Session, project: Project, state: object, **kwargs: object)
     return fake, run
 
 
-def test_an_error_fails_the_job_for_the_workers_backoff(world) -> None:
-    db, project, _bkt = world
-    _fake, run = _unpublished(db, project, RuntimeError("ssh down"))
-
-    assert job.entry(run.id) == Outcome.FAILED
-
-
 def test_none_clears_the_flag(world) -> None:
     db, project, _bkt = world
     _fake, run = _unpublished(db, project, "none")
@@ -73,6 +66,7 @@ def test_a_published_run_is_settled_without_delivery(world) -> None:
 
     assert job.entry(run.id) == Outcome.SETTLED
     assert fake.proposals == []
+    assert _open_settles(db, run) == 0  # it has no study
 
 
 def _open_settles(db: Session, run: Run) -> int:
@@ -84,9 +78,10 @@ def _open_settles(db: Session, run: Run) -> int:
     )
 
 
-@pytest.mark.parametrize("state", ["delivered", "none"])
+# The fake delivers nothing, so only `none` touches the flag.
+@pytest.mark.parametrize(("state", "published"), [("delivered", False), ("none", None)])
 def test_closing_the_job_queues_the_deferred_study_settlement(
-    world, state: str
+    *, world, state: str, published: bool | None
 ) -> None:
     db, project, _bkt = world
     fake, run = _unpublished(db, project, "pending", study_id=study_of(db, project).id)
@@ -98,31 +93,7 @@ def test_closing_the_job_queues_the_deferred_study_settlement(
     assert job.entry(run.id) == Outcome.SETTLED
     assert _open_settles(db, run) == 1
     assert [p[0] for p in fake.proposals] == [str(run.id)] * 2
-
-
-def test_a_run_without_a_study_queues_no_settlement(world) -> None:
-    db, project, _bkt = world
-    _fake, run = _unpublished(db, project, "delivered")
-
-    assert job.entry(run.id) == Outcome.SETTLED
-    assert _open_settles(db, run) == 0
-
-
-def test_settle_run_version_brings_the_workdir_to_the_new_version(world) -> None:
-    db, project, _bkt = world
-    put_file(project, "a.txt", b"a")
-    hub.publish_project(project.id)
-    put_file(project, "results/out.csv", b"1\n")
-    hub.publish_project(project.id)
-    workdir = project_dir(project)
-    (workdir / "results/out.csv").unlink()
-    hub._write_marker(workdir, 1)
-    run = _queued_run(db, project, _backend(db))
-
-    settle_run_version(run.id)
-
-    assert (workdir / "results/out.csv").read_bytes() == b"1\n"
-    assert hub._marker_version(workdir) == 2
+    assert db.get(Run, run.id).published is published
 
 
 def _open_proposal(db: Session, run: Run, attempts: int) -> None:
@@ -246,35 +217,24 @@ def _held_by_a_queued_run(db: Session, project: Project, **kwargs: object):
     return fake, run, other, workdir
 
 
-def test_the_job_settles_once_the_held_sync_is_free(world) -> None:
-    db, project, _bkt = world
-    _fake, run, other, workdir = _held_by_a_queued_run(db, project)
-    assert settle_run_version(run.id) is False
-    assert job.entry(run.id) == Outcome.FAILED
-    assert hub._marker_version(workdir) == 1
-
-    other.status = RunStatus.COMPLETED
-    run.published = True
-    db.commit()
-
-    assert job.entry(run.id) == Outcome.SETTLED
-    assert (workdir / "results/out.csv").read_bytes() == b"1\n"
-
-
 def test_a_held_sync_defers_the_study_settlement_until_it_frees(world) -> None:
     db, project, _bkt = world
-    _fake, run, other, _workdir = _held_by_a_queued_run(
+    _fake, run, other, workdir = _held_by_a_queued_run(
         db, project, study_id=study_of(db, project).id
     )
+    assert settle_run_version(run.id) is False
 
     assert job.entry(run.id) == Outcome.FAILED
     assert _open_settles(db, run) == 0
+    assert hub._marker_version(workdir) == 1
 
     other.status = RunStatus.COMPLETED
     db.commit()
 
     assert job.entry(run.id) == Outcome.SETTLED
     assert _open_settles(db, run) == 1
+    assert hub._marker_version(workdir) == 2
+    assert (workdir / "results/out.csv").read_bytes() == b"1\n"
 
 
 def _pulled(db: Session, project: Project, *, mark_fails: bool = False):
@@ -313,18 +273,24 @@ def _pulled(db: Session, project: Project, *, mark_fails: bool = False):
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_a_pulled_proposal_commits_once_and_the_run_is_published(
-    store_env,
+@pytest.mark.parametrize("mark_fails", [False, True])
+def test_a_pulled_proposal_settles_its_run_even_when_the_marking_fails(
+    *, store_env, mark_fails: bool
 ) -> None:
     db, _user, project = store_env
-    fake, run = _pulled(db, project)
+    fake, run = _pulled(db, project, mark_fails=mark_fails)
 
     assert job.entry(run.id) == Outcome.SETTLED
 
     db.expire_all()
     assert db.get(Run, run.id).published is True
+    assert fake.pull_mirror.delivered is not mark_fails
     assert "results/out.csv" in current_files(db, project.id)
-    assert fake.pull_mirror.delivered
+    assert (
+        hub._marker_version(project_dir(project))
+        == db.get(Project, project.id).snapshot_version
+        == 1
+    )
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
@@ -366,23 +332,6 @@ async def test_a_failed_marking_answers_delivered_and_a_replay_commits_nothing(
     assert fake.pull_mirror.delivered
     db.expire_all()
     assert db.get(Project, project.id).snapshot_version == version
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_a_failed_marking_still_settles_the_waiting_run(store_env) -> None:
-    db, _user, project = store_env
-    fake, run = _pulled(db, project, mark_fails=True)
-
-    assert job.entry(run.id) == Outcome.SETTLED
-
-    db.expire_all()
-    assert db.get(Run, run.id).published is True
-    assert not fake.pull_mirror.delivered
-    assert "results/out.csv" in current_files(db, project.id)
-    assert (
-        hub._marker_version(project_dir(project))
-        == db.get(Project, project.id).snapshot_version
-    )
 
 
 def test_an_unclaimed_queued_run_does_not_hold_the_sync(world) -> None:

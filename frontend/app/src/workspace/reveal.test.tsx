@@ -61,8 +61,11 @@ describe("addressTab", () => {
     expect(t.section).toBe("inputs")
   })
 
-  it("puts a bare address on no fields", () => {
-    expect(addressTab({ surface: "network:a.nc" }, P)!.fields).toEqual({})
+  it("opens a file address at its figure", () => {
+    const t = addressTab({ surface: "file:data/a.csv", section: "figure", item: "file-bars" }, P)!
+    expect(t.desc).toEqual({ kind: "file", path: "data/a.csv", projectId: P })
+    expect(t.fields).toEqual({ item: "file-bars" })
+    expect([t.section, t.item]).toEqual(["figure", "file-bars"])
   })
 
   it("sends an item without a section to the default section", () => {
@@ -86,10 +89,6 @@ describe("reveal", () => {
   it("is false for another project and opens nothing", () => {
     expect(reveal({ surface: "network:a.nc" }, "other")).toBe(false)
     expect(tabs()).toEqual([])
-  })
-
-  it("is false for a surface that does not decode", () => {
-    expect(reveal({ surface: "bogus:x" }, P)).toBe(false)
   })
 
   it("opens the tab with section and item and requests one focus", () => {

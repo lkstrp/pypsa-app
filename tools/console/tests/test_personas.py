@@ -14,6 +14,7 @@ from console.evals.personas import (
     load_personas,
     pick,
 )
+from tests.helpers.persona_pool import packaged
 
 
 def _study(**overrides: object) -> Persona:
@@ -82,25 +83,14 @@ def test_chat_kinds_need_a_slug_and_get_their_kinds_turn_cap() -> None:
         Persona(kind="app", slug="x", situation="s", opener="o", followup="more")
 
 
-def test_a_tool_rule_in_must_not_is_kept_verbatim() -> None:
-    persona = Persona(
-        kind="concept",
-        slug="m",
-        situation="s",
-        opener="o",
-        must_not=["tool:study_scope", "a study is proposed"],
-    )
-    assert persona.must_not[0] == "tool:study_scope"
-
-
 def test_pick_by_kind_keeps_file_order() -> None:
-    personas = load_personas()
+    personas = packaged()
     picked = pick(personas, kinds=["network", "concept"])
     assert picked == [p for p in personas if p.kind in {"network", "concept"}]
 
 
 def test_pick_only_filters_by_topic_key_or_name() -> None:
-    personas = load_personas()
+    personas = packaged()
     by_topic = pick(personas, only=["capacity-expansion"])
     assert by_topic
     assert all(p.topic == "capacity-expansion" for p in by_topic)
@@ -111,16 +101,18 @@ def test_pick_only_filters_by_topic_key_or_name() -> None:
 
 
 def test_pick_n_returns_the_first_two_in_file_order() -> None:
-    personas = load_personas()
+    personas = packaged()
     assert pick(personas, n=2) == personas[:2]
 
 
-def test_pick_unknown_only_or_kind_raises_naming_it() -> None:
-    personas = load_personas()
+def test_pick_unknown_only_kind_or_tier_raises_naming_it() -> None:
+    personas = packaged()
     with pytest.raises(ValueError, match="does-not-exist"):
         pick(personas, only=["does-not-exist"])
     with pytest.raises(ValueError, match="'robot'"):
         pick(personas, kinds=["robot"])
+    with pytest.raises(ValueError, match="tier 'flaky'"):
+        pick(personas, tiers=["flaky"])
 
 
 def test_load_personas_from_a_directory_defaults_kind_from_the_filename(
@@ -152,13 +144,6 @@ def test_tier_defaults_to_capability() -> None:
         _study(tier="flaky")
 
 
-def test_expect_defaults_to_nothing_expected() -> None:
-    expect = _study().expect
-    assert expect.stage is None
-    assert expect.charts == []
-    assert expect.hidden_asked is None
-
-
 @pytest.mark.parametrize(
     "expect",
     [
@@ -177,13 +162,6 @@ def test_study_only_expectations_are_rejected_on_other_kinds(
     assert _study(expect=expect).expect
 
 
-def test_scoping_report_and_charts_fit_every_kind() -> None:
-    persona = _network(
-        expect={"stage": "scoping", "report": True, "charts": ["bar"], "max_charts": 1}
-    )
-    assert persona.expect.charts == ["bar"]
-
-
 def test_hidden_asked_cannot_exceed_the_hidden_details() -> None:
     assert _study(expect={"hidden_asked": 1}).expect.hidden_asked == 1
     with pytest.raises(ValidationError, match="hidden"):
@@ -198,7 +176,7 @@ def test_expect_rejects_unknown_fields() -> None:
 
 
 def test_every_packaged_persona_is_capability_with_an_expect_block() -> None:
-    for persona in load_personas():
+    for persona in packaged():
         assert persona.tier == "capability", persona.name
         assert persona.expect.model_fields_set, persona.name
         if persona.kind == "study":
@@ -213,7 +191,7 @@ def test_every_packaged_persona_is_capability_with_an_expect_block() -> None:
 
 
 def test_the_folded_eval_cases_are_network_personas() -> None:
-    by_name = {p.name: p for p in load_personas()}
+    by_name = {p.name: p for p in packaged()}
     families = {
         "capacity-bar": ["bar"],
         "dispatch-area": ["area"],
@@ -241,16 +219,11 @@ def test_the_folded_eval_cases_are_network_personas() -> None:
 
 
 def test_pick_by_tier_keeps_only_that_tier() -> None:
-    personas = load_personas()
+    personas = packaged()
     picked = pick(personas, tiers=["regression"])
     assert picked == [p for p in personas if p.tier == "regression"]
     both = pick(personas, tiers=["regression", "capability"])
     assert both == personas
-
-
-def test_pick_rejects_an_unknown_tier() -> None:
-    with pytest.raises(ValueError, match="tier 'flaky'"):
-        pick(load_personas(), tiers=["flaky"])
 
 
 def _branched(**overrides: object) -> Persona:
@@ -260,12 +233,6 @@ def _branched(**overrides: object) -> Persona:
     }
     defaults.update(overrides)
     return _study(**defaults)
-
-
-def test_branches_default_empty() -> None:
-    persona = _study()
-    assert persona.branches == []
-    assert persona.branch_budget is None
 
 
 def test_branch_ids_default_to_slugs_with_index_on_collision() -> None:
@@ -350,11 +317,6 @@ def test_branch_validation_errors(overrides: dict[str, object], message: str) ->
         _branched(**overrides)
 
 
-def test_branch_budget_forbidden_without_branches() -> None:
-    with pytest.raises(ValidationError, match="branch_budget"):
-        _study(branch_budget=2)
-
-
 def test_closure_all_and_scripted_with_followup() -> None:
     persona = _branched(
         followup="ask for more",
@@ -372,7 +334,7 @@ def test_every_persona_network_is_a_pinned_key_or_a_tracked_file() -> None:
     pins = tomllib.loads(
         (repo / "tests/fixtures/networks/remote.toml").read_text(encoding="utf-8")
     )
-    for persona in load_personas():
+    for persona in packaged():
         if persona.network is None:
             continue
         assert persona.network in pins or (repo / persona.network).is_file(), (

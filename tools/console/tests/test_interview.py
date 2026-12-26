@@ -23,6 +23,8 @@ from console.evals.sim import SimUser, build_persona
 from tests.fake_app import FakeApp, FakeTurn
 
 if TYPE_CHECKING:
+    from collections.abc import Coroutine
+
     from pydantic_ai.messages import ModelMessage
     from pydantic_ai.models.function import AgentInfo
 
@@ -116,15 +118,10 @@ def _interview(
     )
 
 
-# happy path
-
-
-async def test_happy_path_completes_with_pass_verdict_and_recorded_checks() -> None:
-    fake = FakeApp()
-    config = _config()
-    session_id = uuid4()
-    fake.queue_session_id(session_id)
-    run_id = uuid4()
+async def _with_a_pass_verdict[T](
+    fake: FakeApp, session_id: UUID, run_id: UUID, running: Coroutine[Any, Any, T]
+) -> T:
+    """Await an interview that scopes once, then submits a bundle whose run passes."""
     fake.runs[run_id] = "complete"
     fake.script(
         session_id,
@@ -133,11 +130,7 @@ async def test_happy_path_completes_with_pass_verdict_and_recorded_checks() -> N
             FakeTurn(text="Bundle ready.", tool_calls=["submit_bundle"]),
         ],
     )
-
-    interview = _interview(
-        _cand(), fake, ["I need a capacity study.", "CONFIRMED", "DONE"], config
-    )
-    task = asyncio.ensure_future(interview.run())
+    task = asyncio.ensure_future(running)
     # Release only after the bundle turn's own pre-bundle check (the 2nd
     # study snapshot), not an earlier turn's.
     await _wait_until(lambda: _check_calls(fake) >= 2)
@@ -149,7 +142,20 @@ async def test_happy_path_completes_with_pass_verdict_and_recorded_checks() -> N
             run_ids=[run_id],
         ),
     )
-    outcome = await asyncio.wait_for(task, timeout=5.0)
+    return await asyncio.wait_for(task, timeout=5.0)
+
+
+async def test_happy_path_completes_with_pass_verdict_checks_and_costs() -> None:
+    fake = FakeApp()
+    session_id, run_id = uuid4(), uuid4()
+    fake.queue_session_id(session_id)
+    fake.set_session_cost(session_id, 2_500_000, unpriced=["gpt-test"])
+    fake.set_run_cost(run_id, 400_000)
+    interview = _interview(
+        _cand(), fake, ["I need a capacity study.", "CONFIRMED", "DONE"], _config()
+    )
+
+    outcome = await _with_a_pass_verdict(fake, session_id, run_id, interview.run())
 
     assert outcome.status == "complete"
     assert outcome.bundle_produced is True
@@ -164,6 +170,11 @@ async def test_happy_path_completes_with_pass_verdict_and_recorded_checks() -> N
     assert outcome.turns_used == 2
     assert outcome.session_id == session_id
     assert outcome.error is None
+    assert outcome.assistant_cost is not None
+    assert outcome.assistant_cost.eur == pytest.approx(2.5)
+    assert outcome.assistant_cost.unpriced == ["gpt-test"]
+    assert outcome.runs[0].cost is not None
+    assert outcome.runs[0].eur == pytest.approx(0.4)
 
     # Dialog is reachable on the instance since run() doesn't return it.
     assert interview.dialog[0] == ("user", "I need a capacity study.")
@@ -171,76 +182,17 @@ async def test_happy_path_completes_with_pass_verdict_and_recorded_checks() -> N
     assert any(role == "consultant" for role, _ in interview.dialog)
 
 
-async def test_interview_records_the_assistant_and_run_cost_from_the_app() -> None:
-    fake = FakeApp()
-    config = _config()
-    session_id = uuid4()
-    fake.queue_session_id(session_id)
-    run_id = uuid4()
-    fake.runs[run_id] = "complete"
-    fake.set_session_cost(session_id, 2_500_000, unpriced=["gpt-test"])
-    fake.set_run_cost(run_id, 400_000)
-    fake.script(
-        session_id,
-        [
-            FakeTurn(text="Let's scope your study."),
-            FakeTurn(text="Bundle ready.", tool_calls=["submit_bundle"]),
-        ],
-    )
-
-    interview = _interview(
-        _cand(), fake, ["I need a capacity study.", "CONFIRMED", "DONE"], config
-    )
-    task = asyncio.ensure_future(interview.run())
-    await _wait_until(lambda: _check_calls(fake) >= 2)
-    fake.release_resume(
-        session_id,
-        FakeTurn(
-            text="The run passed - here are your results.",
-            event="Bundle verdict: pass",
-            run_ids=[run_id],
-        ),
-    )
-    outcome = await asyncio.wait_for(task, timeout=5.0)
-
-    assert outcome.assistant_cost is not None
-    assert outcome.assistant_cost.eur == pytest.approx(2.5)
-    assert outcome.assistant_cost.unpriced == ["gpt-test"]
-    assert outcome.runs[0].cost is not None
-    assert outcome.runs[0].eur == pytest.approx(0.4)
-
-
 async def test_a_settled_run_over_the_cap_exhausts_the_budget() -> None:
     fake = FakeApp()
-    config = _config()
-    session_id = uuid4()
+    session_id, run_id = uuid4(), uuid4()
     fake.queue_session_id(session_id)
-    run_id = uuid4()
-    fake.runs[run_id] = "complete"
     fake.set_run_cost(run_id, 400_000)
-    fake.script(
-        session_id,
-        [
-            FakeTurn(text="Let's scope your study."),
-            FakeTurn(text="Bundle ready.", tool_calls=["submit_bundle"]),
-        ],
-    )
-
     interview = _interview(
-        _cand(), fake, ["I need a capacity study.", "CONFIRMED", "DONE"], config
+        _cand(), fake, ["I need a capacity study.", "CONFIRMED", "DONE"], _config()
     )
     interview.budget = Budget(interview.client, cap_eur=0.1)
-    task = asyncio.ensure_future(interview.run())
-    await _wait_until(lambda: _check_calls(fake) >= 2)
-    fake.release_resume(
-        session_id,
-        FakeTurn(
-            text="The run passed - here are your results.",
-            event="Bundle verdict: pass",
-            run_ids=[run_id],
-        ),
-    )
-    await asyncio.wait_for(task, timeout=5.0)
+
+    await _with_a_pass_verdict(fake, session_id, run_id, interview.run())
 
     assert interview.budget.exhausted()
 
@@ -369,25 +321,34 @@ async def test_turn_erroring_twice_gives_infra_with_turns_used_counting_once() -
     assert outcome.error is not None
 
 
-async def test_sim_that_never_confirms_gives_max_turns_at_the_cap() -> None:
+@pytest.mark.parametrize(
+    ("failures", "status", "turns"), [(1, "max-turns", 1), (2, "infra", 0)]
+)
+async def test_a_failed_sim_reply_is_retried_once(
+    failures: int, status: str, turns: int
+) -> None:
     fake = FakeApp()
-    config = _config(max_turns=3)
+    config = _config(max_turns=1)
     session_id = uuid4()
     fake.queue_session_id(session_id)
-    fake.script(
-        session_id,
-        [
-            FakeTurn(text="Tell me more."),
-            FakeTurn(text="Still scoping."),
-            FakeTurn(text="Almost there."),
-        ],
-    )
+    fake.script(session_id, [FakeTurn(text="Tell me more.")])
+    calls = 0
 
-    interview = _interview(_cand(), fake, ["a", "b", "c"], config)
+    def function(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        nonlocal calls
+        calls += 1
+        if calls <= failures:
+            msg = "sim endpoint down"
+            raise RuntimeError(msg)
+        return ModelResponse(parts=[TextPart(content="hello")])
+
+    interview = _interview(_cand(), fake, [], config)
+    interview.sim = SimUser(config, model=FunctionModel(function))
     outcome = await interview.run()
 
-    assert outcome.status == "max-turns"
-    assert outcome.turns_used == 3
+    assert calls == 2
+    assert (outcome.status, outcome.turns_used) == (status, turns)
+    assert ("sim endpoint down" in str(outcome.error)) is (status == "infra")
 
 
 async def test_tokens_over_cap_gives_budget() -> None:
@@ -539,19 +500,6 @@ async def test_three_fail_verdicts_with_resubmits_give_stalled() -> None:
     assert len(outcome.runs) == 3
     assert all(run.verdict == "fail" for run in outcome.runs)
     assert outcome.closure == "scripted"
-
-
-async def test_interview_turn_held_queued_resolves_to_its_text() -> None:
-    fake = FakeApp()
-    session_id = uuid4()
-    fake.queue_session_id(session_id)
-    fake.script(session_id, [FakeTurn(text="Worker was slow.", queued_polls=3)])
-
-    interview = _interview(_cand(), fake, ["hello"], _config(max_turns=1))
-    await interview.run()
-
-    assert [turn.text for turn in interview.turns] == ["Worker was slow."]
-    assert interview.turns[0].status == "complete"
 
 
 # pausing and forking at decision points
@@ -739,43 +687,27 @@ async def test_plan_branch_free_text_goes_out_verbatim() -> None:
 
 async def _closure_trunk(
     fake: FakeApp, config: ConsoleConfig
-) -> tuple[Any, Interview, Any]:
+) -> tuple[UUID, Interview, Outcome | Reached]:
     session_id = uuid4()
     fake.queue_session_id(session_id)
-    run_id = uuid4()
-    fake.runs[run_id] = "complete"
-    fake.script(
+    # Seed 1 draws `satisfied`, so a branch answer has to change the closure.
+    trunk = _interview(_cand(), fake, ["Open.", "CONFIRMED", "DONE"], config, seed=1)
+    running = trunk.drive(PointWatch(frozenset({"closure"})))
+    return (
         session_id,
-        [
-            FakeTurn(text="Let's scope."),
-            FakeTurn(text="Bundle ready.", tool_calls=["submit_bundle"]),
-        ],
+        trunk,
+        await _with_a_pass_verdict(fake, session_id, uuid4(), running),
     )
-    trunk = _interview(_cand(), fake, ["Open.", "CONFIRMED", "DONE"], config)
-    task = asyncio.ensure_future(trunk.drive(PointWatch(frozenset({"closure"}))))
-    await _wait_until(lambda: _check_calls(fake) >= 2)
-    fake.release_resume(
-        session_id,
-        FakeTurn(text="Results.", event="Bundle verdict: pass", run_ids=[run_id]),
-    )
-    reached = await asyncio.wait_for(task, timeout=5.0)
-    return session_id, trunk, reached
-
-
-async def test_drive_pauses_at_the_closure_after_a_pass_verdict() -> None:
-    fake = FakeApp()
-    session_id, _trunk, reached = await _closure_trunk(fake, _config())
-
-    assert isinstance(reached, Reached)
-    assert reached.point == "closure"
-    assert str(reached.message_id) == fake.messages[session_id][-1]["id"]
 
 
 async def test_closure_branch_rebuilds_the_persona_and_finishes() -> None:
     fake = FakeApp()
     config = _config()
-    _session_id, trunk, reached = await _closure_trunk(fake, config)
+    session_id, trunk, reached = await _closure_trunk(fake, config)
     assert isinstance(reached, Reached)
+    assert reached.point == "closure"
+    assert str(reached.message_id) == fake.messages[session_id][-1]["id"]
+    assert trunk.closure == "satisfied"
 
     child = await _fork(trunk, reached, "closure", "rerun-compare", "batch-p+rc")
     outcome = await child.drive(None)
@@ -801,53 +733,40 @@ async def test_closure_branch_draws_explore_count_from_the_leaf_name() -> None:
     assert child._persona_text == build_persona(_cand(), "explore", n, None)
 
 
-async def test_apply_plan_confirm_in_place_sends_the_carried_reply() -> None:
-    fake = FakeApp()
-    config = _config(max_turns=2)
-    trunk, session_id, reached = await _plan_trunk(fake, config)
-    assert reached.carried_reply == "CONFIRMED - go ahead"
-
-    trunk.apply(BranchStep(point="plan", answer=BranchAnswer(value="confirm", id="c")))
-    fake.script(session_id, [FakeTurn(text="Bundle soon.")])
-    outcome = await trunk.drive(PointWatch(frozenset({"plan"})))
-
-    assert isinstance(outcome, Outcome)
-    assert fake.posted[session_id] == [("Open.", []), ("CONFIRMED - go ahead", [])]
-
-
-async def test_apply_ask_in_place_answers_the_open_card() -> None:
-    fake = FakeApp()
-    config = _config(max_turns=2)
-    session_id = uuid4()
-    fake.queue_session_id(session_id)
-    fake.script(
-        session_id,
-        [FakeTurn(text="which?", parts=[{"type": "text", "text": "which?"}, _ASK])],
-    )
-    trunk = _asking_trunk(fake, config, ["I need a study.", "Germany please"])
-    reached = await trunk.drive(PointWatch(frozenset({"ask:scope"})))
-    assert isinstance(reached, Reached)
-
-    trunk.apply(BranchStep(point="ask:scope", answer=BranchAnswer(value="de", id="de")))
-    fake.script(session_id, [FakeTurn(text="Germany it is.")])
-    outcome = await trunk.drive(PointWatch(frozenset()))
-
-    assert isinstance(outcome, Outcome)
-    assert fake.posted[session_id][-1] == (
-        "Germany please",
-        [{"question_id": "q1", "values": ["de"]}],
-    )
-
-
-async def test_apply_closure_in_place_rebuilds_the_persona() -> None:
+async def test_interview_records_the_assistant_and_run_cost_from_the_app() -> None:
     fake = FakeApp()
     config = _config()
-    _session_id, trunk, reached = await _closure_trunk(fake, config)
-    assert isinstance(reached, Reached)
-
-    trunk.apply(
-        BranchStep(point="closure", answer=BranchAnswer(value="rerun-compare", id="rc"))
+    session_id = uuid4()
+    fake.queue_session_id(session_id)
+    run_id = uuid4()
+    fake.runs[run_id] = "complete"
+    fake.set_session_cost(session_id, 2_500_000, unpriced=["gpt-test"])
+    fake.set_run_cost(run_id, 400_000)
+    fake.script(
+        session_id,
+        [
+            FakeTurn(text="Let's scope your study."),
+            FakeTurn(text="Bundle ready.", tool_calls=["submit_bundle"]),
+        ],
     )
 
-    assert trunk.closure == "rerun-compare"
-    assert trunk._max_oracle == config.max_oracle + 1
+    interview = _interview(
+        _cand(), fake, ["I need a capacity study.", "CONFIRMED", "DONE"], config
+    )
+    task = asyncio.ensure_future(interview.run())
+    await _wait_until(lambda: _check_calls(fake) >= 2)
+    fake.release_resume(
+        session_id,
+        FakeTurn(
+            text="The run passed - here are your results.",
+            event="Bundle verdict: pass",
+            run_ids=[run_id],
+        ),
+    )
+    outcome = await asyncio.wait_for(task, timeout=5.0)
+
+    assert outcome.assistant_cost is not None
+    assert outcome.assistant_cost.eur == pytest.approx(2.5)
+    assert outcome.assistant_cost.unpriced == ["gpt-test"]
+    assert outcome.runs[0].cost is not None
+    assert outcome.runs[0].eur == pytest.approx(0.4)

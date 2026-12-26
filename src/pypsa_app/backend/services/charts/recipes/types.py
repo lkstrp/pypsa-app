@@ -10,9 +10,10 @@ if TYPE_CHECKING:
 
     from knowledge import Knowledge
     from pypsa_app.backend.schemas.catalogue import RecordProfile, SkipReason
+    from pypsa_app.backend.schemas.chart_inputs import FileDescription
     from pypsa_app.backend.schemas.charts import ChartDefinition
 
-type SubjectKind = Literal["network", "run", "networks"]
+type SubjectKind = Literal["network", "run", "networks", "file"]
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,17 @@ class RunFolderSubject:
     folder: str
     knowledge: Knowledge
     list_files: Callable[[str], list[str]]
+
+
+@dataclass(frozen=True)
+class FileSubject:
+    """One project file, with the model's knowledge and ways to read around it."""
+
+    path: str
+    size: int | None
+    knowledge: Knowledge
+    list_files: Callable[[str], list[str]]
+    describe: Callable[[], FileDescription]
 
 
 @dataclass(frozen=True)

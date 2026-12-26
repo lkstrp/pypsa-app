@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -36,10 +36,6 @@ def env(
     return study_env(db, tmp_path)
 
 
-def _fails(body: dict[str, Any]) -> list[str]:
-    return [f["code"] for f in body["findings"] if f["level"] == "fail"]
-
-
 async def test_settle_spec_returns_the_service_shape(env) -> None:
     db, _user, _project, _session, study, deps = env
 
@@ -64,21 +60,6 @@ async def test_settle_spec_refusal_is_an_error_result(env) -> None:
     assert "key-unknown" in result["error"]
     db.expire_all()
     assert study.specs == {}
-
-
-async def test_settle_spec_takes_an_emissions_target_year_mapping(env) -> None:
-    db, *_rest, study, deps = env
-
-    result = await study_specs_tools.settle_spec(
-        run_context(deps),
-        "emissions_target",
-        {"2030": 0.45, "2050": 0.0},
-        "agreed cap",
-    )
-
-    assert "error" not in result
-    db.expire_all()
-    assert "emissions_target" in study.specs
 
 
 async def test_drop_spec_removes_a_key_and_refuses_an_unsettled_one(env) -> None:

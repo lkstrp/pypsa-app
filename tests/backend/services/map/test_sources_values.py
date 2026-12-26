@@ -26,6 +26,7 @@ from tests.support.networks import (
     drop_record_rows,
     solved,
 )
+from tests.support.record_copies import template
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -40,6 +41,10 @@ if TYPE_CHECKING:
 
 
 # --- static parity: reuses `record_path` (`_catalog_network`, unsolved) ----
+
+
+# One worker writes the records.
+pytestmark = pytest.mark.xdist_group("map_records")
 
 
 def test_static_line_s_nom_equals_the_component_frame(record_path: Path) -> None:
@@ -95,10 +100,8 @@ def _connection_network() -> pypsa.Network:
 
 
 @pytest.fixture
-def connection_record_path(tmp_path: Path) -> Path:
-    path = tmp_path / "connection-record"
-    write_network_record(_connection_network(), path)
-    return path
+def connection_record_path() -> Path:
+    return template(_connection_network)[1]
 
 
 def test_link_efficiency_matches_the_component_frame(
@@ -167,8 +170,7 @@ def _values_dispatch_network(*, snapshots: pd.DatetimeIndex) -> pypsa.Network:
     return n
 
 
-@pytest.fixture
-def dispatch_values_network() -> pypsa.Network:
+def _solved_values_network() -> pypsa.Network:
     """Six hourly snapshots from 22:00, so a `D` step carries weights [2, 4]."""
     n = _values_dispatch_network(
         snapshots=pd.date_range("2024-01-01 22:00", periods=6, freq="h")
@@ -177,12 +179,13 @@ def dispatch_values_network() -> pypsa.Network:
 
 
 @pytest.fixture
-def dispatch_values_record_path(
-    tmp_path: Path, dispatch_values_network: pypsa.Network
-) -> Path:
-    path = tmp_path / "dispatch-values-record"
-    write_network_record(dispatch_values_network, path)
-    return path
+def dispatch_values_network() -> pypsa.Network:
+    return template(_solved_values_network)[0]
+
+
+@pytest.fixture
+def dispatch_values_record_path() -> Path:
+    return template(_solved_values_network)[1]
 
 
 def test_link_p0_daily_means_match_the_resampled_reference(

@@ -37,11 +37,14 @@ def _segments(db: Session, run: Run) -> list[tuple[int, int, int]]:
 
 
 def test_flush_cuts_the_unsegmented_tail(db: Session, run: Run, bucket: Bucket) -> None:
+    assert console.flush_segment(run.id) == 0
     console.append(run.id, FIRST)
     assert console.flush_segment(run.id) == len(FIRST)
     console.append(run.id, SECOND)
     end = len(FIRST) + len(SECOND)
 
+    # The second flush has nothing new to cut.
+    assert console.flush_segment(run.id) == end
     assert console.flush_segment(run.id) == end
     assert _segments(db, run) == [(1, 0, len(FIRST)), (2, len(FIRST), len(SECOND))]
     digest = db.scalars(
@@ -50,17 +53,6 @@ def test_flush_cuts_the_unsegmented_tail(db: Session, run: Run, bucket: Bucket) 
     assert digest == hashlib.sha256(SECOND.encode()).hexdigest()
     assert bucket.head(digest) is not None
     assert not list(console.local_path(run.id).parent.glob("*.tmp"))
-
-
-def test_flush_with_nothing_new_is_a_no_op(
-    db: Session, run: Run, bucket: Bucket
-) -> None:
-    assert console.flush_segment(run.id) == 0
-    console.append(run.id, FIRST)
-    console.flush_segment(run.id)
-
-    assert console.flush_segment(run.id) == len(FIRST)
-    assert len(_segments(db, run)) == 1
 
 
 def test_stitched_reads_equal_the_local_file(
@@ -80,18 +72,6 @@ def test_stitched_reads_equal_the_local_file(
     assert [console.read(run.id, o, n) for o, n in spans] == local
     assert local[1] == whole[len(FIRST) - 5 : len(FIRST) + 7]
     assert [console.tail(run.id, n) for n in (30, 1000, len(whole))] == local_tail
-
-
-def test_a_deleted_local_file_reads_the_segmented_prefix(
-    db: Session, run: Run, bucket: Bucket
-) -> None:
-    console.append(run.id, FIRST)
-    console.flush_segment(run.id)
-    console.append(run.id, SECOND)  # never cut
-
-    console.local_path(run.id).unlink()
-
-    assert console.read(run.id, 0, 10_000) == FIRST.encode()
 
 
 def test_a_gap_ends_the_stitched_prefix(db: Session, run: Run, bucket: Bucket) -> None:

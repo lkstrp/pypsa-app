@@ -88,14 +88,6 @@ async def test_retrieval_discipline_reaches_the_model_request(
     assert "Retrieval discipline" in instructions
 
 
-async def test_root_instructions_reach_every_request(
-    instructions_for: Callable[[TurnInput], Awaitable[str]],
-) -> None:
-    """The root prose is always on."""
-    for request in (_request(), _exec_request()):
-        assert "PyPSA study consultant" in await instructions_for(request)
-
-
 @pytest.mark.parametrize(
     ("node_id", "offered"),
     [

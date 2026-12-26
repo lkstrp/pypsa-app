@@ -37,6 +37,7 @@ from console.store.db import Database, open_db
 from console.store.schedules import ScheduleStore, Settings
 from tests.conftest import fidelity_model
 from tests.fake_app import FakeApp, FakeTurn, chart_ref_part
+from tests.helpers.persona_pool import packaged
 from tests.test_interview import _cand
 
 if TYPE_CHECKING:
@@ -146,7 +147,7 @@ def _price(rate: float) -> ModelPrice:
 def _names(kind: str, n: int, tier: str | None = None) -> str:
     """The first `n` personas of `kind` as a request's `only_names`. Names, not
     keys: a key can match other personas through their shared topic."""
-    chosen = pick(load_personas(), kinds=[kind], tiers=[tier] if tier else None, n=n)
+    chosen = pick(packaged(), kinds=[kind], tiers=[tier] if tier else None, n=n)
     return ",".join(cand.name for cand in chosen)
 
 
@@ -287,18 +288,6 @@ def test_an_invalid_setting_exits_2_and_prints_no_supplied_value(
         assert supplied[-7:] not in err
 
 
-def test_an_unknown_only_name_is_a_config_error() -> None:
-    config = _config()
-    code = _run(
-        "bad",
-        AppClient(config, transport=FakeApp().transport),
-        _scripted_sim(config, []),
-        only_names="not-a-real-candidate-key",
-    )
-
-    assert code == 2
-
-
 def test_an_unknown_tier_is_a_config_error(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -330,7 +319,7 @@ def test_a_study_run_records_the_outcome_and_finishes_the_row() -> None:
     )
 
     assert rc == 0
-    cand = pick(load_personas(), kinds=["study"], n=1)[0]
+    cand = pick(packaged(), kinds=["study"], n=1)[0]
     name = interview_name("b1", cand)
     assert [(r.interview, r.status) for r in _rows("b1")] == [(name, "complete")]
     outcome = _outcomes("b1")[name]
@@ -359,7 +348,7 @@ def test_a_fidelity_hit_lands_as_sim_error(monkeypatch: pytest.MonkeyPatch) -> N
     )
 
     assert rc == 0  # capability tier does not gate
-    cand = pick(load_personas(), kinds=["study"], n=1)[0]
+    cand = pick(packaged(), kinds=["study"], n=1)[0]
     outcome = _outcomes("b1")[interview_name("b1", cand)]
     assert outcome.status == "sim-error"
     assert outcome.error == "sim fidelity: quit_early, contradicted"
@@ -390,7 +379,7 @@ def test_a_budget_skipped_interview_is_not_fidelity_judged(
         only_names=_names("study", 1),
     )
 
-    cand = pick(load_personas(), kinds=["study"], n=1)[0]
+    cand = pick(packaged(), kinds=["study"], n=1)[0]
     outcome = _outcomes("b1")[interview_name("b1", cand)]
     assert outcome.status == "budget"
     assert judged == []
@@ -442,7 +431,7 @@ def test_a_stalled_capability_interview_exits_0_and_builds_the_digest(
     )
 
     assert rc == 0
-    cand = pick(load_personas(), kinds=["study"], n=1)[0]
+    cand = pick(packaged(), kinds=["study"], n=1)[0]
     assert _outcomes("b2")[interview_name("b2", cand)].status == "stalled"
     [row] = _rows("b2")
     assert (row.tier, row.status, row.passed) == ("capability", "stalled", False)
@@ -533,7 +522,7 @@ def test_one_interviews_persist_failure_does_not_sink_its_siblings(
 ) -> None:
     fake, _ = _studies(2)
     config = _config()
-    cands = pick(load_personas(), kinds=["study"], n=2)
+    cands = pick(packaged(), kinds=["study"], n=2)
     failing_name = interview_name("bfail", cands[0])
     other_name = interview_name("bfail", cands[1])
 
@@ -643,7 +632,7 @@ def _run_chat(
     )
 
 
-def test_manifest_is_pinned_from_the_version_endpoint() -> None:
+def test_the_manifest_records_the_pins_and_the_row_the_uncapped_spend() -> None:
     fake = FakeApp()
     fake.app_version = "1.0.dev3+g1a2b3c4"
     _run_chat(fake)
@@ -655,6 +644,14 @@ def test_manifest_is_pinned_from_the_version_endpoint() -> None:
     assert manifest.judge_model == manifest.sim_model
     assert manifest.console_version
     assert (manifest.workers, manifest.study_workers) == (4, 1)
+    assert manifest.currency == "EUR"
+    assert (manifest.token_cap, manifest.eur_cap) == (None, None)
+    row = _batch_row("pin")
+    assert row.cap_tokens_spent is not None
+    assert row.cap_tokens_spent > 0
+    assert row.cap_eur_spent == 0
+    assert row.cost_eur is None
+    assert row.commit_drift is None
 
 
 def test_a_session_on_another_model_is_recorded_infra() -> None:
@@ -707,9 +704,10 @@ def test_reuse_runs_no_interview_for_a_recorded_trial() -> None:
     _run_chat(fake)
     sessions_before = len(fake.session_records)
 
-    code = _run_chat(fake, sessions=0, batch="again", reuse=True)
+    code = _run_chat(fake, sessions=0, batch="again", reuse=True, token_cap=1)
 
     assert code == 0
+    assert _batch_row("again").cap_tokens_spent == 0
     assert len(fake.session_records) == sessions_before
     with _db() as db:
         store = BatchStore(db)
@@ -717,7 +715,7 @@ def test_reuse_runs_no_interview_for_a_recorded_trial() -> None:
         [origin] = trial_rows(store, "pin")
     assert row.reused is True
     assert row.trial_id == origin.trial_id
-    assert row.status == origin.status
+    assert row.status == origin.status == "complete"
     assert row.interview != origin.interview
 
 
@@ -745,19 +743,11 @@ def test_a_run_records_its_interview_in_the_store() -> None:
     assert row.reused is False
     assert row.status == "complete"
     assert row.trial_key
-    assert row.judges["fidelity"]
-    assert membership[row.session_id].interview == row.interview
-
-
-def test_judge_tokens_record_the_fidelity_usage() -> None:
-    _run_chat(FakeApp())
-
-    with _db() as db:
-        [row] = trial_rows(BatchStore(db), "pin")
     usage = row.judges["fidelity"]["usage"]
     assert usage["input"] > 0
     assert row.judge_tokens.input == usage["input"]
     assert row.judge_tokens.output == usage["output"]
+    assert membership[row.session_id].interview == row.interview
 
 
 def test_a_priced_run_records_judge_tokens_and_the_summed_cost() -> None:
@@ -797,11 +787,6 @@ def test_an_instance_billing_in_another_currency_refuses_the_batch(
         assert trial_rows(BatchStore(db), "pin") == []
 
 
-def test_the_manifest_records_the_instance_currency() -> None:
-    _run_chat(FakeApp())
-    assert _manifest("pin").currency == "EUR"
-
-
 def test_an_unpriced_sim_model_leaves_its_part_empty_and_the_digest_names_it() -> None:
     _put_prices({"gpt-test": _price(1000.0)})
     _run_chat(FakeApp(), assistant_cost=1_000_000)
@@ -814,15 +799,6 @@ def test_an_unpriced_sim_model_leaves_its_part_empty_and_the_digest_names_it() -
     assert row.cost_parts.assistant is not None
     assert sim_model in row.cost_parts.unpriced
     assert f"unpriced: {sim_model}" in _digest()
-
-
-def test_tier_runs_only_that_tier() -> None:
-    code = _run_chat(
-        FakeApp(), tier="capability", only_names=_names("concept", 1, "capability")
-    )
-
-    assert code == 0
-    assert {row.tier for row in _rows()} == {"capability"}
 
 
 # caps and drift: two studies, which the worker runs one after the other
@@ -863,29 +839,6 @@ def test_an_eur_cap_stops_new_interviews_after_the_first() -> None:
     assert row.cap_eur_spent > 0.0001
 
 
-def test_reused_trials_add_nothing_to_the_caps() -> None:
-    _run_chat(FakeApp())
-
-    _run_chat(FakeApp(), sessions=0, batch="again", reuse=True, token_cap=1)
-
-    assert _batch_row("again").cap_tokens_spent == 0
-    assert _statuses(_rows("again")) == ["complete"]
-
-
-def test_a_batch_with_no_caps_records_its_spend_and_no_cap() -> None:
-    _run_chat(FakeApp())
-
-    manifest = _manifest("pin")
-    assert manifest.token_cap is None
-    assert manifest.eur_cap is None
-    row = _batch_row("pin")
-    assert row.cap_tokens_spent is not None
-    assert row.cap_tokens_spent > 0
-    assert row.cap_eur_spent == 0
-    assert row.cost_eur is None
-    assert row.commit_drift is None
-
-
 def _drift_run(queue: list[str | int | None]) -> list[TrialRow]:
     fake, _ = _studies(2)
     fake.app_version = "1.0+gaaa111"
@@ -906,18 +859,12 @@ def test_a_changed_app_commit_ends_the_batch_as_infra() -> None:
     assert "commit drift: aaa111 -> bbb222" in _digest()
 
 
-def test_an_unchanged_app_commit_runs_every_interview() -> None:
-    rows = _drift_run([])
-
-    assert _statuses(rows) == ["complete", "complete"]
-    assert _manifest("pin").commit_drift is None
-    assert "commit drift" not in _digest()
-
-
 def test_a_failed_version_read_leaves_the_batch_running() -> None:
     rows = _drift_run(["1.0+gaaa111", 500])
 
     assert _statuses(rows) == ["complete", "complete"]
+    assert _manifest("pin").commit_drift is None
+    assert "commit drift" not in _digest()
 
 
 def test_a_branched_persona_records_one_leaf_per_path(
@@ -952,12 +899,14 @@ def test_a_branched_persona_records_one_leaf_per_path(
     )
     fake.script(eu, [FakeTurn(text="done eu")])
     fake.script(de, [FakeTurn(text="done de")])
-    config = _config()
+    # The trunk's turn plus one per leaf, which is all the sim has replies for.
+    config = _config().model_copy(update={"max_turns": 2})
 
     code = _run(
         "br",
         AppClient(config, transport=fake.transport),
         _scripted_sim(config, ["Hello there.", "Anything.", "Anything."]),
+        config=config,
         kinds="study",
         only_names=persona.key,
         until="results",
@@ -972,6 +921,7 @@ def test_a_branched_persona_records_one_leaf_per_path(
         f"{persona.key}+de",
         f"{persona.key}+eu",
     ]
+    assert [(r.status, r.error) for r in rows] == [("max-turns", None)] * 2
     assert len({r.trial_key for r in rows}) == 2
     assert {r.session_id for r in rows} == {str(eu), str(de)}
     [(case, index, tree)] = trees

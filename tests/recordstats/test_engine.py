@@ -23,9 +23,6 @@ if TYPE_CHECKING:
     from tests.recordstats.fixtures import Fixture, FixtureStore
 
 
-pytestmark = group_of("ac_dc_meshed")
-
-
 @pytest.fixture
 def meshed_reader(stats_fixtures: FixtureStore) -> tuple[Fixture, RecordReader]:
     """The meshed example and a reader on its first member."""
@@ -44,6 +41,7 @@ def run(
     return compute_statistics(query, f.records)
 
 
+@group_of("ac_dc_meshed")
 def test_unregistered_metric_fails_naming_it(
     stats_fixtures: FixtureStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -55,13 +53,17 @@ def test_unregistered_metric_fails_naming_it(
         compute_statistics(query, f.records)
 
 
+@group_of("ac_dc_meshed")
 def test_records_must_align_with_networks(stats_fixtures: FixtureStore) -> None:
-    f = stats_fixtures.get("comparison")
-    query = StatisticsQuery(metric="installed_capacity", networks=f.networks)
+    f = stats_fixtures.get("ac_dc_meshed")
+    query = StatisticsQuery(
+        metric="installed_capacity", networks=[*f.networks, "another"]
+    )
     with pytest.raises(ValueError, match="aligned"):
-        compute_statistics(query, f.records[:1])
+        compute_statistics(query, f.records)
 
 
+@group_of("ac_dc_meshed")
 def test_plain_frame_shape(stats_fixtures: FixtureStore) -> None:
     result = run(stats_fixtures, "ac_dc_meshed")
     assert result.dimensions == ("component", "carrier")
@@ -73,16 +75,29 @@ def test_plain_frame_shape(stats_fixtures: FixtureStore) -> None:
 @pytest.mark.parametrize(
     ("fixture", "options", "dimensions"),
     [
-        ("ac_dc_meshed", {"groupby": False}, ("component", "name")),
-        (
-            "ac_dc_meshed",
-            {"groupby": ["bus", "carrier"]},
-            ("component", "bus", "carrier"),
-        ),
-        ("multi_period", {}, ("component", "period", "carrier")),
-        ("stochastic_network", {}, ("component", "scenario", "carrier")),
+        pytest.param(fixture, options, dimensions, id=name, marks=group_of(fixture))
+        for name, fixture, options, dimensions in [
+            (
+                "groupby-false",
+                "ac_dc_meshed",
+                {"groupby": False},
+                ("component", "name"),
+            ),
+            (
+                "groupby-list",
+                "ac_dc_meshed",
+                {"groupby": ["bus", "carrier"]},
+                ("component", "bus", "carrier"),
+            ),
+            ("periods", "multi_period", {}, ("component", "period", "carrier")),
+            (
+                "scenarios",
+                "stochastic_nominal",
+                {},
+                ("component", "scenario", "carrier"),
+            ),
+        ]
     ],
-    ids=["groupby-false", "groupby-list", "periods", "scenarios"],
 )
 def test_the_frame_dimensions_follow_groupby_and_the_axes(
     stats_fixtures: FixtureStore,
@@ -93,6 +108,7 @@ def test_the_frame_dimensions_follow_groupby_and_the_axes(
     assert run(stats_fixtures, fixture, **options).dimensions == dimensions
 
 
+@group_of("comparison")
 def test_several_networks_lead_with_network(stats_fixtures: FixtureStore) -> None:
     f = stats_fixtures.get("comparison")
     both = run(stats_fixtures, "comparison", metric="optimal_capacity")
@@ -110,6 +126,7 @@ def test_several_networks_lead_with_network(stats_fixtures: FixtureStore) -> Non
     assert totals.iloc[0] != pytest.approx(totals.iloc[1])
 
 
+@group_of("model_energy")
 def test_drop_zero_is_optional(stats_fixtures: FixtureStore) -> None:
     kept = run(stats_fixtures, "model_energy", groupby=False, drop_zero=False)
     dropped = run(stats_fixtures, "model_energy", groupby=False)
@@ -117,13 +134,16 @@ def test_drop_zero_is_optional(stats_fixtures: FixtureStore) -> None:
     assert len(kept.frame) > len(dropped.frame)
 
 
+@group_of("model_energy")
 def test_units(stats_fixtures: FixtureStore) -> None:
     assert run(stats_fixtures, "model_energy").unit == "MW"
+    assert run(stats_fixtures, "model_energy", "prices").unit == "currency / MWh"
     result = run(stats_fixtures, "model_energy", "optimal_capacity", storage=True)
     assert result.unit == "MWh"
     assert set(result.frame["component"]) <= {"Store", "StorageUnit"}
 
 
+@group_of("model_energy")
 def test_storage_overrides_the_requested_components(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -137,6 +157,7 @@ def test_storage_overrides_the_requested_components(
     assert set(result.frame["component"]) == {"Store", "StorageUnit"}
 
 
+@group_of("multi_period")
 def test_storage_unit_counts_energy_through_max_hours(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -152,6 +173,7 @@ def test_storage_unit_counts_energy_through_max_hours(
     assert (pick(energy) == pytest.approx(4 * pick(power))).all()
 
 
+@group_of("multi_period")
 def test_assets_report_only_the_periods_they_are_active_in(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -163,13 +185,7 @@ def test_assets_report_only_the_periods_they_are_active_in(
     assert periods["electrolyser"] == [2030, 2035]  # built 2030, lifetime 8
 
 
-def test_the_comparison_networks_are_one_record_each(
-    stats_fixtures: FixtureStore,
-) -> None:
-    f = stats_fixtures.get("comparison")
-    assert len(set(f.records)) == 2
-
-
+@group_of("ac_dc_meshed")
 def test_no_components_counts_nothing(stats_fixtures: FixtureStore) -> None:
     result = run(stats_fixtures, "ac_dc_meshed", filters={"components": []})
     assert result.frame.empty
@@ -199,6 +215,7 @@ def test_no_components_counts_nothing(stats_fixtures: FixtureStore) -> None:
     )
 
 
+@group_of("ac_dc_meshed")
 @pytest.mark.parametrize("field", ["carrier", "bus_carrier"])
 def test_a_regex_the_record_cannot_compile_is_refused(
     stats_fixtures: FixtureStore, field: str
@@ -227,6 +244,7 @@ def test_metric_facts(metric: str) -> None:
     assert spec.signed is (metric in _SIGNED)
 
 
+@group_of("ac_dc_meshed")
 @pytest.mark.parametrize(
     ("metric", "filters"),
     [
@@ -243,6 +261,7 @@ def test_statistics_unit_equals_the_frame_unit(
     assert reader.statistics_unit(query) == reader.statistics(query).unit
 
 
+@group_of("ac_dc_meshed")
 def test_statistics_unit_builds_no_ports(
     meshed_reader: tuple[Fixture, RecordReader], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -256,6 +275,7 @@ def test_statistics_unit_builds_no_ports(
     assert calls == []
 
 
+@group_of("ac_dc_meshed")
 def test_statistics_unit_refuses_an_absent_bus_carrier(
     meshed_reader: tuple[Fixture, RecordReader],
 ) -> None:

@@ -51,7 +51,7 @@ function setup(fields: SettingField[]) {
 const writes = () => apiRequests(http).filter((r) => r.method === "PUT" || r.method === "DELETE")
 
 describe("InstanceSettings rows", () => {
-  it("renders the right control per kind", async () => {
+  it("renders the right control per kind, a set secret as Saved without its value", async () => {
     setup([
       field("flag", { control: "boolean", value: true, default: false }),
       field("count", { control: "integer", value: 3, default: 1 }),
@@ -79,7 +79,12 @@ describe("InstanceSettings rows", () => {
     expect(screen.getByLabelText("name")).toHaveAttribute("type", "text")
     expect(screen.getByLabelText("hosts")).toHaveValue("a,b")
     expect(screen.getByLabelText("blob").tagName).toBe("TEXTAREA")
-    expect(screen.getByLabelText("token")).toHaveAttribute("type", "password")
+    const token = screen.getByLabelText<HTMLInputElement>("token")
+    expect(token).toHaveAttribute("type", "password")
+    expect(token.value).toBe("")
+    expect(token.placeholder).toBe("Saved")
+    // The empty list, the JSON field and the secret.
+    expect(screen.getAllByText("Default none")).toHaveLength(3)
     expect(screen.getByText("PYPSA_APP_FLAG")).toBeInTheDocument()
     expect(screen.getByText("About flag")).toBeInTheDocument()
   })
@@ -97,22 +102,7 @@ describe("InstanceSettings rows", () => {
     expect(screen.queryByText(/fast_mode/)).not.toBeInTheDocument()
   })
 
-  it("renders a secret with no value and a Saved placeholder", async () => {
-    setup([
-      field("token", {
-        control: "secret",
-        value: null,
-        default: null,
-        is_set: true,
-      }),
-    ])
-    const input = (await screen.findByLabelText("token")) as HTMLInputElement
-    expect(input.value).toBe("")
-    expect(input.placeholder).toBe("Saved")
-    expect(screen.getByText("Default none")).toBeInTheDocument()
-  })
-
-  it("shows the default line with on/off for booleans and no Reset unless overridden", async () => {
+  it("shows on/off as the default of booleans, Reset only when overridden and no restart notice", async () => {
     setup([
       field("flag", {
         control: "boolean",
@@ -126,6 +116,7 @@ describe("InstanceSettings rows", () => {
     expect(screen.getByText("Default off")).toBeInTheDocument()
     expect(screen.getByText("Default on")).toBeInTheDocument()
     expect(screen.getAllByRole("button", { name: "Reset" })).toHaveLength(1)
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 
   it("says a restart field applies after a restart", async () => {
@@ -134,19 +125,14 @@ describe("InstanceSettings rows", () => {
     expect(screen.getAllByText("applies after a restart")).toHaveLength(1)
   })
 
-  it("switches the category from the rail", async () => {
+  it("switches the category from a rail that is a column from md up", async () => {
     setup([field("one"), field("two", { category: "Network" })])
     await screen.findByLabelText("one")
     expect(screen.queryByLabelText("two")).toBeNull()
+    expect(screen.getByRole("tablist")).toHaveAttribute("aria-orientation", "vertical")
     await userEvent.click(screen.getByRole("tab", { name: "Network" }))
     expect(screen.getByLabelText("two")).toBeInTheDocument()
     expect(screen.queryByLabelText("one")).toBeNull()
-  })
-
-  it("lays the rail out as a column from md up", async () => {
-    setup([field("one"), field("two", { category: "Network" })])
-    await screen.findByLabelText("one")
-    expect(screen.getByRole("tablist")).toHaveAttribute("aria-orientation", "vertical")
   })
 
   it("lays the rail out as a row below md", async () => {
@@ -165,9 +151,10 @@ describe("InstanceSettings rows", () => {
 describe("InstanceSettings locks", () => {
   const tooltip = () => document.querySelector('[data-slot="tooltip-content"]')
 
-  it("disables a pinned field and names the env var in the tooltip", async () => {
+  it("disables a pinned field and names the env var in the tooltip of a focusable lock", async () => {
     setup([field("pinned", { locked: true, source: "env" })])
     expect(await screen.findByLabelText("pinned")).toBeDisabled()
+    expect(screen.getByLabelText(/^Locked: /)).toHaveAttribute("tabindex", "0")
     await userEvent.hover(screen.getByLabelText(/^Locked: /))
     await waitFor(() => expect(tooltip()).not.toBeNull())
     expect(tooltip()).toHaveTextContent("Set by PYPSA_APP_PINNED in the environment")
@@ -266,12 +253,13 @@ describe("InstanceSettings saving", () => {
     expect(toasts()[0]?.kind).toBe("error")
   })
 
-  it("retries the same text after a server error", async () => {
+  it("toasts a server error and retries the same text after it", async () => {
     setup([field("name", { value: "x" })])
     const name = await screen.findByLabelText("name")
     http.route("/api/v1/settings/instance/name", { detail: "boom" }, 500)
     await userEvent.type(name, "a{Enter}")
     await waitFor(() => expect(toasts()).toHaveLength(1))
+    expect(toasts()[0]?.kind).toBe("error")
     http.route("/api/v1/settings/instance/name", field("name", { value: "xa" }))
     await userEvent.click(name)
     await userEvent.tab()
@@ -312,12 +300,6 @@ describe("InstanceSettings saving", () => {
     expect(await screen.findByRole("option", { name: "Unsafe Process" })).toBeInTheDocument()
   })
 
-  it("makes the lock focusable for keyboard users", async () => {
-    setup([field("pinned", { locked: true, source: "env" })])
-    await screen.findByLabelText("pinned")
-    expect(screen.getByLabelText(/^Locked: /)).toHaveAttribute("tabindex", "0")
-  })
-
   it("shows the error state when the list fails to load", async () => {
     http.route(LIST, { detail: "Settings unavailable" }, 500)
     renderApp(<InstanceSettings />, { stub: http })
@@ -350,11 +332,5 @@ describe("InstanceSettings restart notice", () => {
       field("c", { label: "Gamma" }),
     ])
     expect(await screen.findByRole("alert")).toHaveTextContent("Restart to apply Alpha, Beta")
-  })
-
-  it("shows no notice when nothing is pending", async () => {
-    setup([field("a")])
-    await screen.findByLabelText("a")
-    expect(screen.queryByRole("alert")).toBeNull()
   })
 })

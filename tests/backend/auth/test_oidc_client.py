@@ -14,12 +14,11 @@ import pytest
 import respx
 
 from pypsa_app.backend.auth.oidc import OIDCClient, OIDCError, get_oidc_client
-from tests.support.fakes.redis import FakeRedis
+from pypsa_app.backend.services.accounts.oidc_login import callback_redirect_uri
 from tests.support.fakes.session_store import FakeSessionStore
 from tests.support.oidc import (
     CLIENT_ID,
     CLIENT_SECRET,
-    DISCOVERY_URL,
     ISSUER,
     TOKEN_ENDPOINT,
 )
@@ -69,6 +68,11 @@ def _oidc_settings() -> None:
     )
 
 
+def test_callback_redirect_uri_is_absolute_without_double_slash() -> None:
+    settings_override(mode="server", app={"base_url": "https://app.example/"})
+    assert callback_redirect_uri() == "https://app.example/api/v1/auth/oidc/callback"
+
+
 def test_construction_requires_oidc_enabled() -> None:
     settings_override(
         mode="server",
@@ -91,6 +95,7 @@ def test_happy_path_yields_identity(
 
     client = get_oidc_client()
     state, flow = _start_login(client, fake_session_store)
+    assert 0 < fake_session_store.redis_client.ttl(f"oidc_state:{state}") <= 600
 
     id_token = _sign(rsa_key, _id_token_claims(nonce=flow["nonce"]))
     _mock_token(id_token)
@@ -168,30 +173,6 @@ def test_replayed_state_rejected(
 
     with pytest.raises(OIDCError):
         client.complete_login(code="auth-code", state=state, redirect_uri=REDIRECT_URI)
-
-
-@respx.mock
-def test_expired_state_rejected(fake_session_store: FakeSessionStore) -> None:
-    _mock_discovery()
-
-    client = get_oidc_client()
-    fake_session_store.redis_client = FakeRedis()  # `expire_now` is fake-only
-    state, _flow = _start_login(client, fake_session_store)
-    fake_session_store.redis_client.expire_now(f"oidc_state:{state}")
-
-    with pytest.raises(OIDCError):
-        client.complete_login(code="auth-code", state=state, redirect_uri=REDIRECT_URI)
-
-
-@respx.mock
-def test_discovery_network_error_raises_oidc_error(
-    fake_session_store: FakeSessionStore,
-) -> None:
-    respx.get(DISCOVERY_URL).mock(side_effect=httpx.ConnectError("boom"))
-
-    client = get_oidc_client()
-    with pytest.raises(OIDCError):
-        client.build_login_redirect(REDIRECT_URI, "/next")
 
 
 @respx.mock

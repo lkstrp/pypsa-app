@@ -62,12 +62,17 @@ class Clock:
 
 async def test_untrusted_report_is_stored(console_app: Harness) -> None:
     app, http, _ = console_app
-    resp = await http.post("/api/feedback", json=_body(images=[_image()]))
+    body = _body(images=[_image()])
+    body["context"]["reporter"] = "staff@example.org"
+    resp = await http.post("/api/feedback", json=body)
     assert resp.status_code == 201
     row = app.state.feedback.get(resp.json()["id"])
     assert row is not None
     assert row.trusted is False
     assert row.comment == "it broke"
+    # Nobody vouches for the name on an untrusted report.
+    assert row.reporter is None
+    assert row.context.reporter is None
     path = app.state.feedback.image_path(row.id, 0)
     assert path is not None
     assert path.read_bytes() == PNG
@@ -78,7 +83,7 @@ ENVIRONMENT = {
     "webgl": {"webgl2": True, "renderer": None},
     "theme": "dark",
     "project_id": "p1",
-    "network_id": None,
+    "network_id": "n1.nc",
     "map": {
         "center": [13.4, 52.5],
         "zoom": 5.5,
@@ -99,35 +104,6 @@ async def test_richer_diagnostics_are_stored(console_app: Harness) -> None:
     assert detail["diagnostics"]["client_warnings"] == [WARNING]
 
 
-ASSISTANT = {
-    "message_id": "6f0c1c2e-8a43-4f0e-9d53-0a1b2c3d4e5f",
-    "tool_calls": [{"name": "run_query", "args": '{"q": 1}', "error": "boom"}],
-}
-
-
-async def test_origin_and_assistant_context_are_stored_and_shown(
-    console_app: Harness,
-) -> None:
-    _, http, _ = console_app
-    body = _body(origin="assistant", diagnostics={"assistant": ASSISTANT})
-    resp = await http.post("/api/feedback", json=body)
-    assert resp.status_code == 201
-    new_id = resp.json()["id"]
-    detail = (await http.get(f"/api/inbox/{new_id}")).json()
-    assert detail["origin"] == "assistant"
-    assert detail["diagnostics"]["assistant"] == ASSISTANT
-    listed = (await http.get("/api/inbox")).json()
-    assert [r["origin"] for r in listed] == ["assistant"]
-
-
-async def test_a_report_without_origin_has_none(console_app: Harness) -> None:
-    _, http, _ = console_app
-    resp = await http.post("/api/feedback", json=_body())
-    detail = (await http.get(f"/api/inbox/{resp.json()['id']}")).json()
-    assert detail["origin"] is None
-    assert detail["diagnostics"]["assistant"] is None
-
-
 @pytest.mark.parametrize(
     "diagnostics",
     [{}, {"environment": None, "client_warnings": None}, {"client_warnings": []}],
@@ -140,10 +116,10 @@ async def test_richer_diagnostics_are_optional(
     assert resp.status_code == 201
 
 
-async def test_trusted_report_keeps_its_reporter(console_app: Harness) -> None:
+async def test_matching_bearer_is_trusted(console_app: Harness) -> None:
     app, http, _ = console_app
     app.state.config.receiver_token = SecretStr("s3cret")
-    body = _body()
+    body = _body(images=[_image(JPG, "image/jpeg")])
     body["context"]["reporter"] = "staff@example.org"
     resp = await http.post(
         "/api/feedback", json=body, headers={"Authorization": "Bearer s3cret"}
@@ -151,63 +127,11 @@ async def test_trusted_report_keeps_its_reporter(console_app: Harness) -> None:
     assert resp.status_code == 201
     row = app.state.feedback.get(resp.json()["id"])
     assert row is not None
-    assert row.reporter == "staff@example.org"
-
-
-async def test_untrusted_report_drops_its_reporter(console_app: Harness) -> None:
-    app, http, _ = console_app
-    body = _body()
-    body["context"]["reporter"] = "staff@example.org"
-    resp = await http.post("/api/feedback", json=body)
-    assert resp.status_code == 201
-    row = app.state.feedback.get(resp.json()["id"])
-    assert row is not None
-    assert row.reporter is None
-    assert row.context.reporter is None
-
-
-async def test_matching_bearer_is_trusted(console_app: Harness) -> None:
-    app, http, _ = console_app
-    app.state.config.receiver_token = SecretStr("s3cret")
-    resp = await http.post(
-        "/api/feedback",
-        json=_body(images=[_image(JPG, "image/jpeg")]),
-        headers={"Authorization": "Bearer s3cret"},
-    )
-    assert resp.status_code == 201
-    row = app.state.feedback.get(resp.json()["id"])
-    assert row is not None
     assert row.trusted is True
+    assert row.reporter == "staff@example.org"
     path = app.state.feedback.image_path(row.id, 0)
     assert path is not None
     assert path.suffix == ".jpg"
-
-
-async def test_warnings_and_environment_are_stored(console_app: Harness) -> None:
-    app, http, _ = console_app
-    diagnostics = {
-        "client_warnings": [{"at": "t", "kind": "warn", "message": "slow"}],
-        "environment": {
-            "viewport": {"width": 1280, "height": 800, "device_pixel_ratio": 2.0},
-            "webgl": {"webgl2": True, "renderer": "ANGLE"},
-            "theme": "dark",
-            "project_id": "p1",
-            "network_id": "n1.nc",
-            "map": {
-                "center": [13.4, 52.5],
-                "zoom": 5.0,
-                "layers": [{"id": "buses", "type": "circle", "visible": True}],
-            },
-            "recent_routes": ["/projects/p1"],
-        },
-    }
-    resp = await http.post("/api/feedback", json=_body(diagnostics=diagnostics))
-    assert resp.status_code == 201
-    row = app.state.feedback.get(resp.json()["id"])
-    assert row is not None
-    stored = row.diagnostics.model_dump(mode="json")
-    assert stored["client_warnings"] == diagnostics["client_warnings"]
-    assert stored["environment"] == diagnostics["environment"]
 
 
 async def test_a_map_without_a_camera_is_stored(console_app: Harness) -> None:
@@ -260,12 +184,6 @@ async def test_bearer_with_unset_token_is_401(console_app: Harness) -> None:
     assert resp.status_code == 401
 
 
-async def test_fourth_image_is_422(console_app: Harness) -> None:
-    _, http, _ = console_app
-    resp = await http.post("/api/feedback", json=_body(images=[_image()] * 4))
-    assert resp.status_code == 422
-
-
 @pytest.mark.parametrize(
     "body",
     [
@@ -273,6 +191,7 @@ async def test_fourth_image_is_422(console_app: Harness) -> None:
         _body(context={**_body()["context"], "user_hash": "xyz"}),
         _body(diagnostics={"environment": {**ENVIRONMENT, "theme": "blue"}}),
         _body(diagnostics={"client_warnings": [WARNING] * 51}),
+        _body(images=[_image()] * 4),
     ],
 )
 async def test_shape_errors_are_422(console_app: Harness, body: dict[str, Any]) -> None:

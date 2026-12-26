@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import shutil
 from typing import TYPE_CHECKING
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 import sqlalchemy as sa
 
-from pypsa_app.backend.database import new_session
+from pypsa_app.backend.database import get_engine, new_session
 from pypsa_app.backend.errors import PublishPendingError
 from pypsa_app.backend.models import (
     Job,
@@ -96,22 +97,221 @@ def test_two_requests_coalesce_into_one_version(world) -> None:
     assert db.get(Run, run.id).published is True
 
 
-def _site_adds(bkt: Bucket, project: Project, name: str, data: bytes) -> None:
-    """A site's commit of ``name`` on top of the current snapshot, as version 2."""
-    digest = hashlib.sha256(data).hexdigest()
+@contextlib.contextmanager
+def _dying_spend() -> Iterator[None]:
+    """Fail the spend's delete, as a job killed after its snapshot commit."""
+
+    def die(_conn, _cursor, statement, *_rest) -> None:
+        if statement.startswith("DELETE FROM store_publish_requests"):
+            msg = "died before the spend"
+            raise RuntimeError(msg)
+
+    engine = get_engine()
+    sa.event.listen(engine, "before_cursor_execute", die)
+    try:
+        with pytest.raises(RuntimeError, match="died before the spend"):
+            yield
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", die)
+
+
+def _ended_run(db: Session, project: Project) -> Run:
+    """A completed run of the project, its publish request pending."""
+    run = _queued_run(db, project, _backend(db))
+    run.status = RunStatus.COMPLETED
+    hub.request_publish(db, project.id, cause="run", run_id=run.id)
+    db.commit()
+    return run
+
+
+def _request_write(db: Session, project: Project) -> None:
+    hub.request_publish(db, project.id, cause="write")
+    db.commit()
+
+
+def _snapshots(db: Session, project: Project) -> list[StoreSnapshot]:
+    db.expire_all()
+    return list(
+        db.scalars(
+            sa.select(StoreSnapshot)
+            .where(StoreSnapshot.project_id == project.id)
+            .order_by(StoreSnapshot.version)
+        )
+    )
+
+
+def _open_requests(db: Session) -> int:
+    return db.scalar(sa.select(sa.func.count(StorePublishRequest.id)))
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_a_run_and_a_later_write_publish_as_one_snapshot_of_the_run(world) -> None:
+    db, project, _ = world
+    put_file(project, "a.txt", b"from the run")
+    run = _ended_run(db, project)
+    put_file(project, "a.txt", b"edited later")
+    _request_write(db, project)
+
+    hub.publish_project(project.id)
+
+    (snap,) = _snapshots(db, project)
+    assert (snap.version, snap.run_id) == (1, run.id)
+    assert current_files(db, project.id)["a.txt"].hash == _sha(b"edited later")
+    assert _open_requests(db) == 0
+
+
+def test_a_retried_run_publish_with_no_later_request_writes_nothing(world) -> None:
+    db, project, _ = world
+    put_file(project, "a.txt", b"from the run")
+    run = _ended_run(db, project)
+    with _dying_spend():
+        hub.publish_project(project.id)
+    assert _open_requests(db) == 1
+
+    result = hub.publish_project(project.id)
+
+    assert result.written is False
+    (snap,) = _snapshots(db, project)
+    assert (snap.version, snap.run_id) == (1, run.id)
+    assert _open_requests(db) == 0
+    assert db.get(Run, run.id).published is True
+    assert hub._marker_version(project_dir(project)) == 1
+
+
+def _site_adds(
+    bkt: Bucket,
+    project: Project,
+    name: str,
+    data: bytes,
+    *,
+    mtime_ns: int | None = None,
+    mode: int | None = None,
+) -> None:
+    """A site's commit of ``name`` on top of the current snapshot, as the next one."""
+    digest = _sha(data)
     bkt.put_bytes(f"objects/{digest}", data)
     with new_session() as other:
+        version = snapshots.read_snapshot(other, project.id, None).version + 1
         files = [
             SnapshotFile(path=f.path, hash=f.hash, size=f.size)
             for f in current_files(other, project.id).values()
+            if f.path != name
         ]
-        files.append(SnapshotFile(path=name, hash=digest, size=len(data)))
+        files.append(
+            SnapshotFile(
+                path=name, hash=digest, size=len(data), mtime_ns=mtime_ns, mode=mode
+            )
+        )
         snapshots.publish_snapshot(
             other,
             bkt,
             project.id,
-            SnapshotPublish(version=2, cause="run", files=files),
+            SnapshotPublish(version=version, cause="run", files=files),
         )
+
+
+def _edit_behind_a_dead_run_publish(db: Session, project: Project) -> Run:
+    """Commit a run's snapshot, die before the spend, edit a file and retry."""
+    put_file(project, "a.txt", b"from the run")
+    run = _ended_run(db, project)
+    with _dying_spend():
+        hub.publish_project(project.id)
+    put_file(project, "a.txt", b"edited later")
+    _request_write(db, project)
+    hub.publish_project(project.id)
+    return run
+
+
+def test_an_edit_behind_a_retried_run_publish_gets_its_own_snapshot(world) -> None:
+    db, project, _ = world
+
+    run = _edit_behind_a_dead_run_publish(db, project)
+
+    of_run, of_edit = _snapshots(db, project)
+    assert (of_run.version, of_run.run_id) == (1, run.id)
+    assert (of_edit.version, of_edit.run_id) == (2, None)
+    ran = snapshots.read_snapshot(db, project.id, 1)
+    assert {f.path: f.hash for f in ran.files} == {"a.txt": _sha(b"from the run")}
+    assert current_files(db, project.id)["a.txt"].hash == _sha(b"edited later")
+    assert _open_requests(db) == 0
+    assert hub._marker_version(project_dir(project)) == 2
+
+
+def test_an_edit_behind_a_retried_no_change_run_publish_is_published(world) -> None:
+    db, project, bkt = world
+    put_file(project, "a.txt", b"first")
+    _request_write(db, project)
+    hub.publish_project(project.id)
+    out = put_file(project, "out.txt", b"same on both sides").stat()
+    _site_adds(
+        bkt,
+        project,
+        "out.txt",
+        b"same on both sides",
+        mtime_ns=out.st_mtime_ns,
+        mode=out.st_mode & 0o777,
+    )
+    run = _ended_run(db, project)
+    with _dying_spend():
+        hub.publish_project(project.id)
+    assert [s.run_id for s in _snapshots(db, project)] == [None, None]
+    assert db.get(Run, run.id).publish_conflicts == []
+    put_file(project, "a.txt", b"edited later")
+    _request_write(db, project)
+
+    hub.publish_project(project.id)
+
+    assert [s.version for s in _snapshots(db, project)] == [1, 2, 3]
+    files = current_files(db, project.id)
+    assert files["a.txt"].hash == _sha(b"edited later")
+    assert files["out.txt"].hash == _sha(b"same on both sides")
+    assert _open_requests(db) == 0
+    assert hub._marker_version(project_dir(project)) == 1
+
+
+def test_a_second_retry_keeps_the_marker_and_a_later_deletion(world) -> None:
+    db, project, _ = world
+    put_file(project, "a.txt", b"from the run")
+    _ended_run(db, project)
+    with _dying_spend():
+        hub.publish_project(project.id)
+    added = put_file(project, "b.txt", b"added later")
+    _request_write(db, project)
+    with _dying_spend():
+        hub.publish_project(project.id)
+    added.unlink()
+    _request_write(db, project)
+
+    hub.publish_project(project.id)
+
+    assert set(current_files(db, project.id)) == {"a.txt"}
+    assert hub._marker_version(project_dir(project)) == 3
+
+
+def test_a_first_publish_replaces_a_higher_leftover_marker(world) -> None:
+    db, project, _ = world
+    put_file(project, "a.txt", b"mine")
+    hub._write_marker(project_dir(project), 5)
+    _request_write(db, project)
+
+    hub.publish_project(project.id)
+
+    assert hub._marker_version(project_dir(project)) == 1
+
+
+def test_a_sync_keeps_an_edit_made_behind_a_retried_run_publish(world) -> None:
+    db, project, bkt = world
+    _edit_behind_a_dead_run_publish(db, project)
+    _site_adds(bkt, project, "site.txt", b"from the site")
+
+    hub.ensure_current(project.id)
+
+    root = project_dir(project)
+    assert (root / "site.txt").read_bytes() == b"from the site"
+    assert (root / "a.txt").read_bytes() == b"edited later"
 
 
 def test_a_publish_behind_current_merges_and_leaves_the_marker(world) -> None:
@@ -131,18 +331,6 @@ def test_a_publish_behind_current_merges_and_leaves_the_marker(world) -> None:
     files = current_files(db, project.id)
     assert sorted(files) == ["a.txt", "run.txt"]
     assert files["a.txt"].hash == hashlib.sha256(b"mine, edited").hexdigest()
-    assert hub._marker_version(project_dir(project)) == 1
-
-
-def test_a_publish_at_current_writes_the_marker(world) -> None:
-    db, project, _ = world
-    put_file(project, "a.txt", b"mine")
-    hub.request_publish(db, project.id, cause="write")
-    db.commit()
-
-    result = hub.publish_project(project.id)
-
-    assert (result.version, result.merged) == (1, False)
     assert hub._marker_version(project_dir(project)) == 1
 
 
@@ -287,24 +475,6 @@ def test_a_managed_publish_passes_a_dangling_retrieved_link(local_world) -> None
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_an_undelivered_executable_retrieved_row_is_left_absent(local_world) -> None:
-    db, project = local_world
-    settings_override(store={"lazy_min_bytes": 100})
-    project.model_id = "pypsa-eur"
-    db.commit()
-    root = project_dir(project)
-    body = b"#!/bin/sh\necho hi\n"
-    put_file(project, "cutouts/helper.sh", body).chmod(0o755)
-    assert _local_publish(db, project) == 1
-    local_store().local_path(hashlib.sha256(body).hexdigest()).unlink()
-    shutil.rmtree(root)
-
-    assert hub.ensure_current(project.id) is not None
-
-    assert not (root / "cutouts" / "helper.sh").exists()
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_an_absent_undelivered_retrieved_row_survives_the_next_publish(
     local_world,
 ) -> None:
@@ -319,6 +489,7 @@ def test_an_absent_undelivered_retrieved_row_survives_the_next_publish(
     local_store().local_path(hashlib.sha256(body).hexdigest()).unlink()
     shutil.rmtree(root)
     assert hub.ensure_current(project.id) is not None
+    assert not (root / "cutouts" / "helper.sh").exists()
     put_file(project, "notes.txt", b"unrelated edit")
 
     _local_publish(db, project)

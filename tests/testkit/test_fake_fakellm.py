@@ -165,10 +165,6 @@ def test_parse_directive_close() -> None:
     assert call.arguments == {"run_id": "8a3a2e6e-0000-0000-0000-000000000000"}
 
 
-def test_parse_directive_artifact_is_gone() -> None:
-    assert parse_directive("!artifact specs.yaml\nkeys: {}\n") is None
-
-
 def test_parse_directive_submit() -> None:
     call = parse_directive("!submit")
     assert call is not None

@@ -34,17 +34,20 @@ def test_register_heartbeat_deregister(engine_db) -> None:
     assert _row(instance_id) is None
 
 
-def test_live_instance_ids_excludes_stale(engine_db) -> None:
+def test_an_instance_is_live_until_it_missed_four_heartbeats(engine_db) -> None:
     instance_id = liveness.register()
-    with new_session() as s:
-        assert instance_id in set(s.scalars(liveness.live_instance_ids()))
-        s.execute(
+
+    def live_after(silent_for: int) -> bool:
+        engine_db.execute(
             update(Instance)
             .where(Instance.id == instance_id)
-            .values(heartbeat_at=db_now(-liveness.STALE_AFTER - timedelta(seconds=5)))
+            .values(heartbeat_at=db_now(-timedelta(seconds=silent_for)))
         )
-        s.commit()
-        assert instance_id not in set(s.scalars(liveness.live_instance_ids()))
+        engine_db.commit()
+        return instance_id in set(engine_db.scalars(liveness.live_instance_ids()))
+
+    assert live_after(30)
+    assert not live_after(50)
 
 
 def test_as_instance_overrides_current_id() -> None:

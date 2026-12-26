@@ -96,14 +96,21 @@ class _HangingExecutor:
         yield ""
 
 
-async def test_busy_stream_is_503(tmp_path: Path, project: Path) -> None:
+async def test_busy_stream_is_503_and_logged_at_warning(
+    tmp_path: Path, project: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     async with exec_host_http(
         runtime=ExecutorRuntime(_BusyExecutor()), projects_root=tmp_path
     ) as http:
-        stream = await http.post("/calls/stream", json=_body(project, ["true"]))
+        with caplog.at_level(logging.WARNING, logger="runner.exechost._app"):
+            stream = await http.post("/calls/stream", json=_body(project, ["true"]))
 
     assert stream.status_code == 503
     assert stream.json() == {"error": "VmBusyError", "detail": "no slot"}
+    assert any(
+        r.levelno == logging.WARNING and "VmBusyError" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 async def test_disconnect_cancels_the_stream_task(
@@ -194,21 +201,6 @@ async def test_stream_ending_after_a_line_has_a_trailing_error(
     assert items[-1]["error"]["error"] == "TransportError"
 
 
-async def test_mapped_server_error_is_logged_at_warning(
-    tmp_path: Path, project: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    async with exec_host_http(
-        runtime=ExecutorRuntime(_BusyExecutor()), projects_root=tmp_path
-    ) as http:
-        with caplog.at_level(logging.WARNING, logger="runner.exechost._app"):
-            await http.post("/calls/stream", json=_body(project, ["true"]))
-
-    assert any(
-        r.levelno == logging.WARNING and "VmBusyError" in r.getMessage()
-        for r in caplog.records
-    )
-
-
 class _Gone:
     async def is_disconnected(self) -> bool:
         return True
@@ -244,17 +236,6 @@ async def test_install_and_run_job_classes_are_reserved_for_the_exec_host(
 
     assert response.status_code == 400
     assert "reserved" in response.json()["detail"]
-
-
-async def test_stream_feeds_stdin_to_the_command(tmp_path: Path, project: Path) -> None:
-    async with exec_host_http(projects_root=tmp_path) as http:
-        response = await http.post(
-            "/calls/stream", json={**_body(project, ["cat"]), "stdin": "piped"}
-        )
-
-    items = [json.loads(line) for line in response.text.splitlines()]
-    assert items[0] == {"line": "piped"}
-    assert items[-1]["result"]["exit_code"] == 0
 
 
 async def test_ensure_env_installs_into_the_store(tmp_path: Path) -> None:

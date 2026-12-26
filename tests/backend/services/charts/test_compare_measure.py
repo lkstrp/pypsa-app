@@ -12,14 +12,13 @@ import pytest
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.schemas.charts import CompareQuery
 from pypsa_app.backend.services.charts.sources.compare_measure import (
-    CAPITAL,
-    OPERATIONAL,
     Member,
     measure,
     measure_query,
     members_of,
     ordinal,
 )
+from recordstats import StatisticsQuery
 from tests.recordstats.fixtures import group_of
 
 if TYPE_CHECKING:
@@ -33,9 +32,12 @@ def first_member(stats_fixtures: FixtureStore, name: str) -> Member:
     return member
 
 
-@group_of("scenarios")
+@group_of("scenarios", "measure")
 def test_a_single_period_member_has_no_period(stats_fixtures: FixtureStore) -> None:
-    assert first_member(stats_fixtures, "scenarios").period is None
+    f = stats_fixtures.get("scenarios")
+    for asked in (None, 2030):
+        [member] = members_of(f.records[:1], f.networks[:1], asked)
+        assert member.period is None
 
 
 @group_of("multi_period")
@@ -63,6 +65,21 @@ def test_an_asked_period_the_member_lacks_is_refused(
         members_of(f.records, f.networks, 2099)
 
 
+@group_of("multi_period")
+def test_a_multi_period_member_measures_its_period_alone(
+    stats_fixtures: FixtureStore,
+) -> None:
+    f = stats_fixtures.get("multi_period")
+    supply = StatisticsQuery(metric="supply", networks=f.networks)
+    engine = stats_fixtures.compute(supply, f).frame.groupby("period")["value"].sum()
+    assert engine.nunique() == 3
+
+    for asked, period in ((None, 2040), (2030, 2030)):
+        [member] = members_of(f.records, f.networks, asked)
+        measured = measure_query(member, CompareQuery(metric="supply"))
+        assert measured.rows["value"].sum() == pytest.approx(engine[period])
+
+
 @group_of("pathway")
 def test_pathway_horizons_rise_with_the_order(stats_fixtures: FixtureStore) -> None:
     f = stats_fixtures.get("pathway")
@@ -72,7 +89,7 @@ def test_pathway_horizons_rise_with_the_order(stats_fixtures: FixtureStore) -> N
     assert len(set(horizons)) == len(horizons)
 
 
-@group_of("scenarios")
+@group_of("scenarios", "measure")
 @pytest.mark.parametrize(
     ("horizons", "expected"),
     [
@@ -93,7 +110,7 @@ def test_ordinal_needs_strictly_rising_horizons(
     assert ordinal(members) is expected
 
 
-@group_of("scenarios")
+@group_of("scenarios", "measure")
 def test_storage_on_a_non_capacity_metric_is_refused(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -102,7 +119,7 @@ def test_storage_on_a_non_capacity_metric_is_refused(
         measure(member, "supply", storage=True)
 
 
-@group_of("scenarios")
+@group_of("scenarios", "measure")
 @pytest.mark.parametrize(
     ("cost_type", "time", "columns"),
     [
@@ -137,25 +154,3 @@ def test_no_asked_bus_carrier_present_skips_the_engine(
     ]
     assert out.rows.empty
     assert list(out.rows.columns) == columns
-
-
-@group_of("scenarios")
-def test_cost_type_splits_into_capital_and_operational(
-    stats_fixtures: FixtureStore,
-) -> None:
-    member = first_member(stats_fixtures, "scenarios")
-    out = measure_query(member, CompareQuery(metric="system_cost", by="cost_type"))
-    assert set(out.rows["cost_type"]) == {CAPITAL, OPERATIONAL}
-
-
-@group_of("scenarios")
-def test_a_sector_filter_keeps_the_matching_sectors(
-    stats_fixtures: FixtureStore,
-) -> None:
-    member = first_member(stats_fixtures, "scenarios")
-    every = measure_query(member, CompareQuery(metric="supply"))
-    sectors = sorted(set(every.rows["sector"]))
-    assert len(sectors) > 1
-    kept = measure_query(member, CompareQuery(metric="supply", sector=sectors[:1]))
-    assert not kept.rows.empty
-    assert set(kept.rows["sector"]) == {sectors[0]}

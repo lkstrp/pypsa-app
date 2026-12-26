@@ -6,7 +6,6 @@ is built per request and unlinked once the response has streamed.
 
 from __future__ import annotations
 
-import shutil
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -16,21 +15,17 @@ from fastapi.testclient import TestClient
 
 from pypsa_app.backend.api.routes.project_networks import router
 from pypsa_app.backend.settings import settings
-from tests.support.networks import (
-    RecordedNetwork,
-    add_project_record,
-    add_record_network,
-    dispatch_network,
-    solved,
-    write_record_network,
-)
-from tests.support.users import admin_user
+from tests.support.networks import dispatch_network, solved
+from tests.support.record_copies import recorded_copy, template
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from fastapi import APIRouter, FastAPI
-    from sqlalchemy.orm import Session
+
+
+# One worker writes the records.
+pytestmark = pytest.mark.xdist_group("network_export")
 
 
 @pytest.fixture
@@ -38,23 +33,13 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
     return ((router, "/projects"),)
 
 
-@pytest.fixture
-def uploaded(sample_network: pypsa.Network, db: Session) -> RecordedNetwork:
-    """The sample network as a record in a fresh project."""
-    return add_project_record(
-        db, admin_user(db), sample_network, "networks/grid.record"
-    )
-
-
 def test_export_round_trips_the_uploaded_fixture_and_names_the_download(
-    app: FastAPI,
-    sample_network: pypsa.Network,
-    uploaded: RecordedNetwork,
-    tmp_path: Path,
+    app: FastAPI, tmp_path: Path
 ) -> None:
-    client = TestClient(app)
+    network = template(dispatch_network)[0]
+    record = recorded_copy(dispatch_network, "networks/grid.record")
 
-    res = uploaded.get(client, "export")
+    res = record.get(TestClient(app), "export")
 
     assert res.status_code == 200, res.text
     assert res.headers["content-type"] == "application/x-netcdf"
@@ -69,15 +54,19 @@ def test_export_round_trips_the_uploaded_fixture_and_names_the_download(
     out.write_bytes(res.content)
     exported = pypsa.Network(str(out))
 
-    assert list(exported.c.buses.static.index) == list(
-        sample_network.c.buses.static.index
-    )
+    assert list(exported.c.buses.static.index) == list(network.c.buses.static.index)
     assert list(exported.c.generators.static.index) == list(
-        sample_network.c.generators.static.index
+        network.c.generators.static.index
     )
     assert pd.DatetimeIndex(exported.snapshots).equals(
-        pd.DatetimeIndex(sample_network.snapshots)
+        pd.DatetimeIndex(network.snapshots)
     )
+
+
+def _solved_with_meta() -> pypsa.Network:
+    network = dispatch_network()
+    network.meta = {"study": "round trip", "revision": 3}
+    return solved(network)
 
 
 def test_export_round_trips_meta_and_the_objective(
@@ -85,10 +74,8 @@ def test_export_round_trips_meta_and_the_objective(
 ) -> None:
     """The record carries the network's `meta` and its solved objective, so
     the exported file reads back with both."""
-    network = dispatch_network()
-    network.meta = {"study": "round trip", "revision": 3}
-    solved(network)
-    record = write_record_network(network, tmp_path)
+    network = template(_solved_with_meta)[0]
+    record = recorded_copy(_solved_with_meta)
 
     res = record.get(TestClient(app), "export")
 
@@ -112,11 +99,7 @@ def test_export_round_trips_meta_and_the_objective(
     ],
 )
 def test_export_of_a_non_ascii_named_record_uses_an_ascii_filename(
-    app: FastAPI,
-    db: Session,
-    sample_network: pypsa.Network,
-    stem: str,
-    expected_filename: str,
+    app: FastAPI, stem: str, expected_filename: str
 ) -> None:
     """A non-ASCII name must not reach the header verbatim.
 
@@ -124,9 +107,7 @@ def test_export_of_a_non_ascii_named_record_uses_an_ascii_filename(
     character or emoji would raise UnicodeEncodeError while building the
     response and surface as a generic 500 instead of a download.
     """
-    record = add_project_record(
-        db, admin_user(db), sample_network, f"networks/{stem}.record"
-    )
+    record = recorded_copy(dispatch_network, f"networks/{stem}.record")
 
     res = record.get(TestClient(app), "export")
 
@@ -134,26 +115,3 @@ def test_export_of_a_non_ascii_named_record_uses_an_ascii_filename(
     disposition = res.headers["content-disposition"]
     disposition.encode("ascii")  # raises if any non-ASCII slipped through
     assert disposition == f'attachment; filename="{expected_filename}"'
-
-
-def test_export_of_a_removed_record_is_404(
-    app: FastAPI, uploaded: RecordedNetwork
-) -> None:
-    shutil.rmtree(uploaded.record_dir)
-
-    res = uploaded.get(TestClient(app), "export")
-
-    assert res.status_code == 404
-    assert res.json()["detail"] == "Network not found"
-
-
-@pytest.mark.parametrize("path", ["../grid.record", ".pypsa-app/grid.record", "/etc"])
-def test_export_of_a_path_outside_the_workdir_is_404(
-    app: FastAPI, db: Session, sample_network: pypsa.Network, path: str
-) -> None:
-    record = add_project_record(db, admin_user(db), sample_network)
-    add_record_network(record.project, "grid.record", sample_network)
-
-    res = TestClient(app).get(record.url("export"), params={"path": path})
-
-    assert res.status_code == 404

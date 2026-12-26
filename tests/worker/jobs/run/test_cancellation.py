@@ -32,7 +32,6 @@ from tests.support.fakes.compute import (
     FakeComputeBackend,
     install_fake_backend,
 )
-from tests.support.jobs import assert_one_archive_log
 from tests.support.timing import fast_timing
 
 if TYPE_CHECKING:
@@ -43,7 +42,6 @@ if TYPE_CHECKING:
 from tests.worker.jobs.run.helpers import (
     WORKFLOW_URL,
     RunWorld,
-    _adopt,
     _backend,
     _CancelsThenReports,
     _execute,
@@ -52,7 +50,6 @@ from tests.worker.jobs.run.helpers import (
     _queued_run,
     _RouteCancelsAfterFirstTick,
     _row_at_proposal,
-    _running_run,
 )
 
 # --- pre-terminal and mid-flight cancellation --------------------------------
@@ -92,6 +89,7 @@ async def test_row_cancelled_by_route_mid_monitor_does_not_double_fire(
             JobStatusResponse(job_id="x", state="exited", exit_code=0),
         ],
         run.id,
+        shares_storage=False,
     )
     fake._console = ["tail-after-cancel\n"]
     install_fake_backend(fake)
@@ -99,6 +97,7 @@ async def test_row_cancelled_by_route_mid_monitor_does_not_double_fire(
     await _execute(run)
 
     assert fake.cancelled == [str(run.id)]
+    assert len(fake.proposals) == 1
     db.expire_all()
     row = db.get(Run, run.id)
     assert row.status is RunStatus.CANCELLED
@@ -128,22 +127,6 @@ async def test_cancel_racing_a_monitor_failed_leaves_the_row_cancelled(
     assert row.status is RunStatus.CANCELLED
     assert row.status_reason is None
     assert row.exit_code is None
-
-
-@pytest.mark.parametrize(("keep", "expected"), [(["/data/"], ["/data/"]), (None, [])])
-async def test_run_keep_reaches_backend_create(
-    db: Session, keep: list[str] | None, expected: list[str], run_world: RunWorld
-) -> None:
-    project, backend_row = run_world
-    run = _queued_run(db, project, backend_row, keep=keep)
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
-    )
-    install_fake_backend(fake)
-
-    await _execute(run)
-
-    assert fake.created_keep == [expected]
 
 
 async def test_duration_timeout_by_another_writer_stops_the_job_and_keeps_its_reason(
@@ -281,37 +264,6 @@ def test_stop_requested_reads_failing_count_as_not_requested(
     )
 
 
-async def test_fresh_terminal_settles_only_after_the_pull(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
-) -> None:
-    project, backend_row = run_world
-    run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
-        shares_storage=False,
-    )
-    install_fake_backend(fake)
-    order: list[str] = []
-    seen: list[dict[str, object]] = []
-
-    def _on_proposal() -> None:
-        order.append("proposal")
-        _row_at_proposal(run.id, seen)
-
-    fake.on_proposal = _on_proposal
-
-    await _execute(run)
-
-    assert order == ["proposal"]
-    assert seen[0]["status"] is RunStatus.RUNNING
-    assert seen[0]["completed_at"] is None
-    assert seen[0]["job_open"] is True
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.COMPLETED
-    assert row.completed_at is not None
-
-
 async def test_finalize_reconciles_the_outputs_while_running_and_before_the_terminal(
     db: Session,
     monkeypatch: pytest.MonkeyPatch,
@@ -400,26 +352,6 @@ async def test_failed_run_is_still_running_during_the_pull_and_settles_after(
     assert row.exit_code == 2
 
 
-async def test_instant_exit_at_launch_completes_with_started_at_backfilled(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
-) -> None:
-    project, backend_row = run_world
-    run = _queued_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0)]
-    )
-    install_fake_backend(fake)
-
-    await _execute(run)
-
-    db.expire_all()
-    row = db.get(Run, run.id)
-    assert row.status is RunStatus.COMPLETED
-    assert row.started_at is not None
-    assert row.completed_at is not None
-    assert_one_archive_log(run.id)
-
-
 async def test_launch_stamps_running_when_the_backend_creates_queued(
     db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -446,51 +378,3 @@ async def test_launch_stamps_running_when_the_backend_creates_queued(
     row = db.get(Run, run.id)
     assert row.status is RunStatus.RUNNING
     assert row.started_at is not None
-
-
-async def test_adoption_of_an_exited_job_pulls_while_running_then_settles_once(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
-) -> None:
-    project, backend_row = run_world
-    run = _running_run(db, project, backend_row)
-    fake = FakeComputeBackend(
-        [JobStatusResponse(job_id="x", state="exited", exit_code=0)],
-        shares_storage=False,
-    )
-    install_fake_backend(fake)
-    order: list[str] = []
-    seen: list[dict[str, object]] = []
-
-    def _on_proposal() -> None:
-        order.append("proposal")
-        _row_at_proposal(run.id, seen)
-
-    fake.on_proposal = _on_proposal
-    await _adopt(run)
-
-    assert order == ["proposal"]
-    assert seen[0]["status"] is RunStatus.RUNNING
-    db.expire_all()
-    assert db.get(Run, run.id).status is RunStatus.COMPLETED
-
-
-async def test_row_cancelled_by_route_mid_monitor_still_pulls_and_keeps_cancelled(
-    db: Session, monkeypatch: pytest.MonkeyPatch, run_world: RunWorld
-) -> None:
-    project, backend_row = run_world
-    run = _queued_run(db, project, backend_row)
-    fake = _RouteCancelsAfterFirstTick(
-        [
-            JobStatusResponse(job_id="x", state="running"),
-            JobStatusResponse(job_id="x", state="exited", exit_code=0),
-        ],
-        run.id,
-        shares_storage=False,
-    )
-    install_fake_backend(fake)
-
-    await _execute(run)
-
-    assert len(fake.proposals) == 1
-    db.expire_all()
-    assert db.get(Run, run.id).status is RunStatus.CANCELLED
