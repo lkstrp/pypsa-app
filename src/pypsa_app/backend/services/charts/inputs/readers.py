@@ -16,6 +16,7 @@ import shapely
 import xarray as xr
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
+from pypsa_app.backend.services.charts.inputs.kinds import COORDINATE_PAIRS
 from pypsa_app.backend.utils.hdf5 import HDF5_LOCK, require_self_contained
 from pypsa_app.backend.workdir.verified import private_copy
 
@@ -28,6 +29,7 @@ __all__ = [
     "apply_filters",
     "local_path",
     "need",
+    "numeric_columns",
     "open_dataset",
     "open_raster",
     "raster_crs",
@@ -36,11 +38,6 @@ __all__ = [
     "reduce_dim",
 ]
 
-_COORDINATE_PAIRS = (
-    ("lon", "lat"),
-    ("longitude", "latitude"),
-    ("x", "y"),
-)
 _WKT_COLUMNS = ("wkt", "geometry")
 
 # The GeoTIFF tags, by domain, whose value GDAL opens as a file or URL.
@@ -64,19 +61,22 @@ def local_path(locals_: Mapping[str, Path], file: str) -> Path:
 
 
 @contextmanager
-def open_dataset(path: Path, name: str | None = None) -> Generator[xr.Dataset]:
+def open_dataset(
+    path: Path, name: str | None = None, *, indexes: bool = True
+) -> Generator[xr.Dataset]:
     """Return the NetCDF file at `path`, opened lazily under the HDF5 lock.
 
     `name` is the workdir path a failure names, as `path` may be a store copy
     named by its hash. Select and `.load()` what is needed inside the block: the
-    lock is held and the file open until it exits. A file that keeps data in
-    another file is refused.
+    lock is held and the file open until it exits. Building the indexes reads
+    every dimension coordinate; `indexes=False` reads none. A file that keeps
+    data in another file is refused.
     """
     shown = name or path.name
     with private_copy(path, shown, keep=True) as source, HDF5_LOCK:
         require_self_contained(source, shown)
         try:
-            ds = xr.open_dataset(source)
+            ds = xr.open_dataset(source, create_default_indexes=indexes)
         except Exception as exc:
             msg = f"{shown} could not be read as a NetCDF file"
             raise UnprocessableError(msg) from exc
@@ -198,7 +198,7 @@ def _csv_geometry(
         need(frame, lon, lat)
         return _points(frame, lon, lat)
     lowered = {str(c).lower(): c for c in frame.columns}
-    for x, y in _COORDINATE_PAIRS:
+    for x, y in COORDINATE_PAIRS:
         if x in lowered and y in lowered:
             return _points(frame, lowered[x], lowered[y])
     for name in _WKT_COLUMNS:
@@ -215,6 +215,17 @@ def _points(frame: pd.DataFrame, lon: str, lat: str) -> gpd.GeoSeries:
         msg = f"columns {lon!r} and {lat!r} must be numeric"
         raise UnprocessableError(msg) from exc
     return gpd.GeoSeries(gpd.points_from_xy(x, y), index=frame.index)
+
+
+def numeric_columns(features: gpd.GeoDataFrame) -> list[str]:
+    """Return the property columns holding numbers, booleans left out."""
+    return [
+        str(name)
+        for name, dtype in features.dtypes.items()
+        if name != features.geometry.name
+        and pd.api.types.is_numeric_dtype(dtype)
+        and not pd.api.types.is_bool_dtype(dtype)
+    ]
 
 
 def _refuse_linked_crs(path: Path, shown: str) -> None:

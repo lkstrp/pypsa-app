@@ -15,7 +15,7 @@ import {
 } from "@/lib/api/queries"
 import { runLabel } from "@/lib/run-label"
 import { networkFileName, networkFolder } from "@/lib/network-path"
-import { encodeUrlPath } from "@/lib/url-path"
+import { decodeUrlPath, encodeUrlPath } from "@/lib/url-path"
 import { useAuth } from "@/lib/stores/auth"
 import { showDialog } from "@/lib/stores/dialogs"
 import type { ExplorerCtx, ExplorerGroupSpec, RowMenuItem, TabKind } from "@/workspace"
@@ -28,16 +28,6 @@ export type NetworkGroupSource = {
 }
 
 export type NetworkDescriptor = { kind: "network"; path: string; projectId: string }
-
-/** Percent-decoding that leaves a malformed escape as typed rather than throwing on a hand-edited URL. */
-function safeDecode(value: string): string {
-  try {
-    return decodeURIComponent(value)
-  } catch (e) {
-    if (e instanceof URIError) return value
-    throw e
-  }
-}
 
 /** The folders workflows and uploads write networks to, listed first and in this order. */
 const KNOWN_FOLDERS = ["results/networks", "resources/networks", "networks"]
@@ -114,7 +104,7 @@ export const NETWORK_KIND = {
   key: (desc) => desc.path,
   encodeId: (desc) => encodeUrlPath(desc.path),
   decodeId: (raw, projectId) => {
-    const path = safeDecode(raw)
+    const path = decodeUrlPath(raw)
     return path ? { kind: "network", path, projectId } : null
   },
   fields: NETWORK_FIELDS,

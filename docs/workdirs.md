@@ -201,6 +201,14 @@ says which answered in `source`: `version` or `current`. A redirect reports it i
   `private, no-store`, and so are errors. Errors: 404 missing or `run_version_gone`, 403, 409 for
   a path that is not on the hub during a live run, 503 when the cluster is unreachable.
 
+- `GET /api/v1/projects/{id}/run-file?path=&run_id=` compares the version of one file that a run
+  kept with the current file and answers `{kept, differs}`. `kept` is false for a live or
+  unpublished run, in local mode, for a dropped snapshot, for a path not in it and for a blob no
+  longer stored, and `differs` is then false too. A missing current file or another size differs,
+  except that a file not on the hub during a live run does not, since its content is unknown.
+  Equal sizes compare digests, which reads the file when neither a store link nor a fresh
+  walk-state entry knows it.
+
 A run's console log (`GET /runs/{id}/logs`) and `networks/export` stay on the api. Uploads under
 `workdir/files` are unchanged.
 

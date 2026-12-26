@@ -66,6 +66,62 @@ describe("GeometryControls", () => {
     expect(onParams).toHaveBeenLastCalledWith(geometryParams.parse({ query: { value: null } }))
   })
 
+  it("clears the area measure when a property is picked", async () => {
+    const onParams = setup(geometryParams.parse({ query: { measure: "area" } }))
+    const value = screen.getByRole("combobox", { name: "Value" })
+    expect(value).toHaveTextContent("Computed area")
+    await userEvent.click(value)
+    await userEvent.click(await screen.findByRole("option", { name: "mw" }))
+    expect(onParams).toHaveBeenLastCalledWith(geometryParams.parse({ query: { value: "mw" } }))
+  })
+
+  it("keeps the area measure when its entry is picked again", async () => {
+    const onParams = setup(geometryParams.parse({ query: { measure: "area" } }))
+    await userEvent.click(screen.getByRole("combobox", { name: "Value" }))
+    await userEvent.click(await screen.findByRole("option", { name: "Computed area" }))
+    expect(onParams).not.toHaveBeenCalled()
+  })
+
+  describe("on polygons with an area property", () => {
+    // The drawn `area` is the computed one while the measure is active.
+    const polygons = (numeric: string[]) =>
+      ({
+        data: {
+          kind: "geometry",
+          geometry: "polygon",
+          features: [{ type: "Feature", geometry: null, properties: { area: 12.5 } }],
+          numeric,
+        },
+      }) as unknown as GeometryPayload
+    const open = async (query: object, numeric = ["area"]) => {
+      const onParams = vi.fn()
+      const params = geometryParams.parse({ query })
+      render(<GeometryControls params={params} data={polygons(numeric)} onParams={onParams} />)
+      await userEvent.click(screen.getByRole("combobox", { name: "Value" }))
+      await screen.findAllByRole("option")
+      return onParams
+    }
+
+    it("picks the property while the measure is active", async () => {
+      const onParams = await open({ measure: "area" })
+      await userEvent.click(screen.getByRole("option", { name: "area" }))
+      expect(onParams).toHaveBeenLastCalledWith(geometryParams.parse({ query: { value: "area" } }))
+    })
+
+    it("goes back to the measure from the property", async () => {
+      const onParams = await open({ value: "area" })
+      await userEvent.click(screen.getByRole("option", { name: "Computed area" }))
+      expect(onParams).toHaveBeenLastCalledWith(
+        geometryParams.parse({ query: { measure: "area", value: null } }),
+      )
+    })
+
+    it("does not offer the computed area as a property", async () => {
+      await open({ measure: "area" }, [])
+      expect(screen.queryByRole("option", { name: "area" })).not.toBeInTheDocument()
+    })
+  })
+
   it("shows the form as a segmented group", () => {
     setup(geometryParams.parse({ form: "lines" }))
     expect(screen.getByRole("button", { name: "Lines" })).toHaveAttribute("aria-pressed", "true")

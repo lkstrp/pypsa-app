@@ -61,6 +61,13 @@ describe("addressTab", () => {
     expect(t.section).toBe("inputs")
   })
 
+  it("opens a file address at its figure", () => {
+    const t = addressTab({ surface: "file:data/a.csv", section: "figure", item: "file-bars" }, P)!
+    expect(t.desc).toEqual({ kind: "file", path: "data/a.csv", projectId: P })
+    expect(t.fields).toEqual({ item: "file-bars" })
+    expect([t.section, t.item]).toEqual(["figure", "file-bars"])
+  })
+
   it("sends an item without a section to the default section", () => {
     expect(addressTab({ surface: "network:a.nc", item: "f1" }, P)!.section).toBe("results")
   })

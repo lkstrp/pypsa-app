@@ -61,10 +61,11 @@ function routeAll() {
   })
 }
 
-async function openOutputs() {
+async function openOutputs(override = () => {}) {
   const { default: userEvent } = await import("@testing-library/user-event")
   setup({ runOverrides: { status: "COMPLETED" } })
   routeAll()
+  override()
   await loaded()
   await userEvent.click(screen.getByRole("tab", { name: /outputs/i }))
   return userEvent
@@ -107,6 +108,23 @@ describe("RunPage outputs tab", () => {
     await userEvent.click(screen.getByRole("tab", { name: /outputs/i }))
     expect(await screen.findByText("output.txt")).toBeInTheDocument()
     expect(screen.queryByText("No output files")).not.toBeInTheDocument()
+  })
+
+  it("links a ready card to its file tab with this run", async () => {
+    await openOutputs(() =>
+      http.route(`/api/v1/projects/${PROJECT_ID}/files`, () => ({
+        path: "results",
+        at: `run:${RUN_ID}`,
+        entries: [{ name: "prep.csv", path: "results/prep.csv", kind: "file", size: 1 }],
+        stale: false,
+        source: "snapshot",
+        run_id: RUN_ID,
+      })),
+    )
+    expect(await screen.findByRole("link", { name: "prep.csv" })).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/files/results/prep.csv?run=${RUN_ID}`,
+    )
   })
 
   it("opens the producer's sheet from the job chip", async () => {

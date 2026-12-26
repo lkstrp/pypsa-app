@@ -17,19 +17,25 @@ from pypsa_app.backend.schemas.chart_inputs import normalized_path
 from pypsa_app.backend.schemas.charts import CompareChart
 from pypsa_app.backend.services.boards.compare import run_members
 from pypsa_app.backend.services.charts.bind import bind, bind_all
+from pypsa_app.backend.services.charts.inputs.describe import described
 from pypsa_app.backend.services.charts.lint import refuse_unmatched_patch
 from pypsa_app.backend.services.charts.profile import (
     network_catalogue,
     record_profile,
 )
 from pypsa_app.backend.services.charts.recipes import (
+    FileSubject,
     RunFolderSubject,
     RunSubject,
+    file_outcomes,
     outcomes,
     run_folder_outcomes,
 )
 from pypsa_app.backend.services.charts.registry import binding_of
-from pypsa_app.backend.services.charts.render import render_chart_response
+from pypsa_app.backend.services.charts.render import (
+    render_chart_response,
+    render_file_response,
+)
 from pypsa_app.backend.services.networks.records import (
     network_name,
     optional_network,
@@ -39,6 +45,7 @@ from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.runs.live import run_label
 from pypsa_app.backend.workdir.record import record_version
+from pypsa_app.backend.workdir.tree import resolve_workdir_file
 from pypsa_app.backend.workflows.profile import knowledge_for
 
 if TYPE_CHECKING:
@@ -49,6 +56,7 @@ if TYPE_CHECKING:
     from pypsa_app.backend.models import Project
     from pypsa_app.backend.schemas.boards import PlaceDefinition, ScopeKind
     from pypsa_app.backend.schemas.catalogue import CatalogueEntry
+    from pypsa_app.backend.schemas.chart_inputs import FileDescription
     from pypsa_app.backend.schemas.charts import ChartDefinition
     from pypsa_app.backend.services.access.policy import Access
     from pypsa_app.backend.services.charts.recipes import ComparedMember
@@ -114,6 +122,8 @@ def board_name(db: Session, project: Project, kind: ScopeKind, scope_id: str) ->
             return network_name(require_network(project, path), path)
         if kind == "compare":
             return run_label(project_run(db, project, scope_id))
+        if kind == "figure":
+            return PurePosixPath(scope_id).name
     except NotFoundError:
         pass
     return scope_id
@@ -174,6 +184,41 @@ def _open_inputs(db: Session, access: Access, scope_id: str) -> View:
         return json.dumps([None if b is None else b.version for b in bounds])
 
     return View(folder, folder, entries, version)
+
+
+def _open_figure(db: Session, access: Access, scope_id: str) -> View:
+    """Open the board of the project file `scope_id`."""
+    project = access.project
+    path = normalized_path(scope_id)
+    posix = PurePosixPath(path)
+    if not posix.parts or posix.is_absolute() or ".." in posix.parts:
+        msg = f"File {scope_id!r} not found."
+        raise NotFoundError(msg)
+    [state] = files.peek(db, project, [path])
+    files.raise_unless_servable(project, state)
+
+    def describe() -> FileDescription:
+        return described(resolve_workdir_file(project, path), path)
+
+    entries = file_outcomes(
+        FileSubject(
+            path,
+            state.size,
+            knowledge_for(project.model_id),
+            functools.partial(files.file_names, project),
+            describe,
+        )
+    )
+    drawn = [e.definition for e in entries if e.definition is not None]
+
+    def version() -> str:
+        bounds = bind_all(db, project, drawn)
+        versions = [None if b is None else b.version for b in bounds]
+        # Peeked again: describing fetches a lazy link, which changes its mtime.
+        [now] = files.peek(db, project, [path])
+        return json.dumps([now.size, now.mtime_ns, versions])
+
+    return View(path, posix.name, entries, version)
 
 
 def _run_folders(db: Session, project: Project) -> set[str]:
@@ -241,8 +286,30 @@ def _check_compare_item(
     _draw_checked(scope, access, definition)
 
 
+def _check_figure_item(
+    scope: Scope, access: Access, label: str, item: PlaceDefinition
+) -> None:
+    """Refuse an item the board of a file cannot take."""
+    if binding_of(item.definition) != "files":
+        msg = f"{label} is network-bound; a file's board takes file-bound charts."
+        raise UnprocessableError(msg)
+    # The first path is the drawn file, a window or join file follows it.
+    paths = bind(scope.db, access.project, item.definition).paths
+    if paths[0] != scope.scope_id:
+        msg = (
+            f"{label} must draw the file {scope.scope_id!r}; "
+            "another file may only be its window or join."
+        )
+        raise UnprocessableError(msg)
+    for state in files.peek(scope.db, access.project, list(paths)):
+        files.raise_unless_servable(access.project, state)
+    response = render_file_response(scope.db, access.project, item.definition)
+    refuse_unmatched_patch(response)
+
+
 KINDS: dict[ScopeKind, BoardKind] = {
     "results": BoardKind("results", _open_results, _check_results_item),
     "inputs": BoardKind("inputs", _open_inputs, _check_inputs_item),
     "compare": BoardKind("compare", open_compare, _check_compare_item),
+    "figure": BoardKind("figure", _open_figure, _check_figure_item),
 }

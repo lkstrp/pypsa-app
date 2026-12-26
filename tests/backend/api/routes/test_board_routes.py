@@ -22,6 +22,7 @@ from tests.support.users import (
     authenticate_as,
     editor_access,
 )
+from tests.support.workdir import put_file
 
 if TYPE_CHECKING:
     import httpx
@@ -220,3 +221,31 @@ def test_an_editor_changes_a_board_a_viewer_only_reads(
     ):
         assert refused.status_code == 403, refused.text
         assert "editor role" in refused.text
+
+
+def test_a_file_board_lists_its_recipe_and_keeps_added_charts(
+    app: FastAPI, db: Session
+) -> None:
+    project = add_project(db, admin_user(db))
+    put_file(project, "data/costs.csv", b"tech,capex,opex\nwind,5,1\n")
+    url = f"/projects/{project.id}/boards/figure"
+    params = {"scope_id": "data/costs.csv"}
+    definition = {
+        "source": "table",
+        "form": "bar",
+        "files": ["data/costs.csv"],
+        "query": {"x": "tech", "value": "opex"},
+    }
+    with TestClient(app) as client:
+        added = client.post(
+            f"{url}/entries",
+            params=params,
+            json={"definition": definition, "title": "Opex"},
+        )
+        hidden = client.delete(f"{url}/entries/file-bars", params=params)
+        restored = client.post(f"{url}/restore", params={**params, "slug": "file-bars"})
+
+    assert added.status_code == 200, added.text
+    assert [f["slug"] for f in added.json()["figures"]] == ["file-bars", None]
+    assert [h["slug"] for h in hidden.json()["hidden"]] == ["file-bars"]
+    assert [f["slug"] for f in restored.json()["figures"]] == ["file-bars", None]

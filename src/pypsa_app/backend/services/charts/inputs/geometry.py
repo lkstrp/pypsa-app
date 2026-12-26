@@ -18,6 +18,7 @@ from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.inputs.readers import (
     apply_filters,
     local_path,
+    numeric_columns,
     read_frame,
     read_vector,
 )
@@ -29,7 +30,12 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from pypsa_app.backend.schemas.chart_inputs import Bbox, GeometryKind, Join
+    from pypsa_app.backend.schemas.chart_inputs import (
+        Bbox,
+        GeometryKind,
+        GeometryQuery,
+        Join,
+    )
 
 MAX_VERTICES = 100_000
 _PIXELS = 1000
@@ -50,6 +56,8 @@ _FORM_OF: dict[GeometryKind, str] = {
     "line": "lines",
 }
 _KIND_OF: dict[str, GeometryKind] = {form: kind for kind, form in _FORM_OF.items()}
+# EPSG:6933 without wrapping at 180, which would stretch a 0..360 polygon crossing it.
+_EQUAL_AREA = "+proj=cea +lat_ts=30 +lon_0=0 +datum=WGS84 +units=m +over"
 
 
 def _geo(frame: pd.DataFrame | None) -> gpd.GeoDataFrame:
@@ -77,17 +85,6 @@ def _check_kinds(features: gpd.GeoDataFrame, form: str, filename: str) -> None:
             f"cannot draw; {hint}"
         )
         raise UnprocessableError(msg)
-
-
-def _numeric_columns(features: gpd.GeoDataFrame) -> list[str]:
-    """Return the property columns holding numbers, booleans left out."""
-    return [
-        str(name)
-        for name, dtype in features.dtypes.items()
-        if name != features.geometry.name
-        and pd.api.types.is_numeric_dtype(dtype)
-        and not pd.api.types.is_bool_dtype(dtype)
-    ]
 
 
 def _numeric(values: pd.Series, column: str) -> pd.Series:
@@ -127,6 +124,20 @@ def _joined(
     features = _geo(features.drop(columns=[join.value], errors="ignore"))
     features[join.value] = matched.to_numpy()
     return features, join.value, unmatched
+
+
+def _measured(
+    features: gpd.GeoDataFrame, query: GeometryQuery, value: str | None
+) -> tuple[gpd.GeoDataFrame, str | None, str | None]:
+    """`features`, the value column and its unit, the `area` in km² if measured.
+
+    The measured column replaces a property of the same name.
+    """
+    if query.measure is None:
+        return features, value, query.unit
+    area = features.geometry.to_crs(_EQUAL_AREA).area / 1e6
+    features = _geo(features.assign(**{query.measure: area}))
+    return features, query.measure, query.unit or "km²"
 
 
 def _parts(geom: shapely.Geometry, kind: str) -> shapely.Geometry:
@@ -276,10 +287,12 @@ class GeometrySource:
             if unmatched:
                 plural = "feature" if unmatched == 1 else "features"
                 notes.append(f"{unmatched} {plural} without a joined value")
+        numeric = numeric_columns(features)
+        # Measured before the window clips or simplification moves a border.
+        features, value, unit = _measured(features, query, value)
         _check_columns(features, value, query.category)
         if value is not None:
             _numeric(features[value], value)
-        numeric = _numeric_columns(features)
 
         west_, south_, east_, north_ = (float(v) for v in features.total_bounds)
         default: Bbox = (west_, south_, east_, north_)
@@ -306,7 +319,8 @@ class GeometrySource:
 
         out = _feature_json(features, [value, query.category, "name"])
         key = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
-        title = query.title or value or path.stem
+        fallback = default_title(definition) if query.measure else value or path.stem
+        title = query.title or fallback
         return ChartPayload(
             data=GeometryData(
                 geometry=kind,
@@ -320,7 +334,7 @@ class GeometrySource:
                 context=frame.context,
                 numeric=numeric,
             ),
-            unit=query.unit,
+            unit=unit,
             title=title,
             notes=notes,
         )

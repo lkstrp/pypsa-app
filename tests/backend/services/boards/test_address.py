@@ -10,8 +10,12 @@ import pytest
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.schemas.address import Address
 from pypsa_app.backend.schemas.boards import AddEntry
+from pypsa_app.backend.schemas.documents import ChartBody
 from pypsa_app.backend.services import boards
+from pypsa_app.backend.services.documents import store
 from tests.support.compare_runs import CompareWorld
+from tests.support.users import add_project, admin_user, editor_access
+from tests.support.workdir import put_file
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -153,3 +157,21 @@ def test_address_of_names_a_placed_figure_on_each_board(
     address = boards.address_of(kind, scope_id, "e1")  # type: ignore[arg-type]
     assert str(address) == text
     assert Address.parse(text) == address
+
+
+def test_adjusting_a_file_figure_stores_a_chart_on_its_slot(db: Session) -> None:
+    project = add_project(db, admin_user(db))
+    put_file(project, "data/costs.csv", b"tech,capex,opex\nwind,5,1\n")
+    editor = editor_access(project)
+    address = Address.parse("file:data/costs.csv#figure/file-bars")
+    place, figure = boards.locate(db, editor, address)
+    query = figure.definition.query.model_copy(update={"value": "opex"})
+    body = ChartBody(definition=figure.definition.model_copy(update={"query": query}))
+    chart = store.add(db, project.id, "chart", "Costs", body, author_id=editor.user.id)
+
+    boards.point_at(db, editor, place, chart.id)
+    db.commit()
+
+    adjusted = boards.resolve_address(db, editor, address)
+    assert (adjusted.slug, adjusted.document.id) == ("file-bars", chart.id)
+    assert boards.place_of(db, project, address) == address

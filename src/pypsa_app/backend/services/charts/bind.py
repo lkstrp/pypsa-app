@@ -2,7 +2,7 @@
 
 `bind` names the paths (network ids or project-relative files) and versions them
 without fetching. `materialize` brings them to local paths through the files door;
-`materialize_now` does so for network records only.
+`materialize_now` does so for network records only and `materialize_present` for files.
 """
 
 from __future__ import annotations
@@ -13,31 +13,36 @@ import json
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
-from pypsa_app.backend.cache import get_cache_service
 from pypsa_app.backend.errors import NotFoundError, UnprocessableError
 from pypsa_app.backend.schemas.chart_inputs import FileWindow, normalized_path
-from pypsa_app.backend.services.charts.bound import Bound, Stamp
+from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.registry import binding_of
 from pypsa_app.backend.services.networks.records import optional_network
 from pypsa_app.backend.services.projects import files
 from pypsa_app.backend.services.projects.workdir import workdir_file
+from pypsa_app.backend.services.store.digest import content_digest, file_stamp
 from pypsa_app.backend.workdir.record import record_version
 from pypsa_app.backend.workdir.tree import resolve_workdir_file
-from runner.contentstore import is_digest, stream_digest
+from runner.contentstore import is_digest
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
-    from os import stat_result
     from pathlib import Path
 
     from sqlalchemy.orm import Session
 
     from pypsa_app.backend.models import Project
     from pypsa_app.backend.schemas.charts import ChartDefinition
+    from pypsa_app.backend.services.store.digest import Stamp
 
-__all__ = ["Bound", "bind", "bind_all", "materialize", "materialize_now"]
-
-_MEMO_TTL = 7 * 24 * 3600
+__all__ = [
+    "Bound",
+    "bind",
+    "bind_all",
+    "materialize",
+    "materialize_now",
+    "materialize_present",
+]
 
 
 def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
@@ -45,41 +50,8 @@ def _combine(paths: Sequence[str], versions: Sequence[str]) -> str:
     return hashlib.sha256(json.dumps(pairs).encode()).hexdigest()
 
 
-def _content_hash(local: Path) -> tuple[Stamp | None, str]:
-    """Return the stamp and sha256 of hub file `local`: store name, memo, else read.
-
-    A store name needs no stat, so a lazy tier link binds without a fetch. The
-    stamp is the stat taken before reading, so a write landing during or after
-    the read leaves it stale and `materialize` re-hashes.
-    """
-    if is_digest(local.name):
-        return None, local.name
-    stamp = _of(local, local.stat())
-    key = "filehash:" + ":".join(map(str, stamp))
-    memo = get_cache_service()
-    hit = memo.get(key)
-    if isinstance(hit, str) and is_digest(hit):
-        return stamp, hit
-    with local.open("rb") as handle:
-        digest = stream_digest(handle)
-    memo.set(key, digest, ttl=_MEMO_TTL)
-    return stamp, digest
-
-
-def _of(local: Path, stat: stat_result) -> Stamp:
-    """Inode and ctime catch a replacement that keeps size and mtime.
-
-    utime cannot set ctime, and unlink plus create changes it.
-    """
-    return (str(local), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns)
-
-
-def _stamp(local: Path) -> Stamp:
-    return _of(local, local.stat())
-
-
 def _hashes(locals_: Mapping[str, Path]) -> dict[str, tuple[Stamp | None, str]]:
-    return {path: _content_hash(local) for path, local in locals_.items()}
+    return {path: content_digest(local) for path, local in locals_.items()}
 
 
 def _bind_records(project: Project, definition: ChartDefinition) -> Bound:
@@ -173,7 +145,7 @@ def _rekeyed(bound: Bound, locals_: Mapping[str, Path]) -> Bound:
         for p, local in locals_.items()
         if p in bound.read
         and not is_digest(local.name)
-        and bound.read[p][0] == _stamp(local)
+        and bound.read[p][0] == file_stamp(local)
     }
     fresh = {p: local for p, local in locals_.items() if p not in hashes}
     hashes |= {p: digest for p, (_, digest) in _hashes(fresh).items()}
@@ -190,6 +162,12 @@ async def materialize(db: Session, project: Project, bound: Bound) -> Bound:
     for path in bound.paths:
         locals_[path] = await workdir_file(db, project, path)
     return await asyncio.to_thread(_rekeyed, bound, locals_)
+
+
+def materialize_present(project: Project, bound: Bound) -> Bound:
+    """`materialize` of files already found servable, without a session."""
+    locals_ = {p: resolve_workdir_file(project, p) for p in bound.paths}
+    return _rekeyed(bound, locals_)
 
 
 def materialize_now(project: Project, bound: Bound) -> Bound:

@@ -1,6 +1,7 @@
 """A project's files at a point in time: a listing and the redirect to a file."""
 
 import time
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request
@@ -10,8 +11,12 @@ from sqlalchemy.orm import Session
 from pypsa_app.backend.api.deps import Authorized, get_db, require_project
 from pypsa_app.backend.filehost.tokens import LinkAs
 from pypsa_app.backend.models import Project
-from pypsa_app.backend.schemas.project_files import ProjectFilesListing
+from pypsa_app.backend.schemas.project_files import (
+    ProjectFilesListing,
+    RunFileComparison,
+)
 from pypsa_app.backend.services.projects.file_links import (
+    compare_run_file,
     list_files,
     mint_url,
 )
@@ -30,6 +35,17 @@ async def list_project_files(
 ) -> ProjectFilesListing:
     """List the immediate children of one directory with size, type and digest."""
     return await list_files(db, auth, path, at)
+
+
+@router.get("/{project_id}/run-file")
+async def compare_with_run(
+    auth: Annotated[Authorized[Project], Depends(require_project)],
+    db: Annotated[Session, Depends(get_db)],
+    path: Annotated[str, Query(max_length=1024, description="Project-relative file")],
+    run_id: Annotated[uuid.UUID, Query(description="A run of this project")],
+) -> RunFileComparison:
+    """Say whether a run's kept version of a file differs from the current file."""
+    return await compare_run_file(db, auth, path, run_id)
 
 
 @router.get("/{project_id}/files/{path:path}", status_code=307)

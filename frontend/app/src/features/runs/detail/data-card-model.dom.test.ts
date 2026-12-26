@@ -3,43 +3,8 @@ import { act, waitFor } from "@testing-library/react"
 import { useQueryClient } from "@tanstack/react-query"
 import { renderAppHook, stubFetch } from "@/test/query-harness"
 import type { RunJob } from "@/lib/api/types"
-import { baseName, dirName, fileKind, useDataFiles } from "./data-card-model"
-
-const NETWORKS = new Set(["results/networks/base.record"])
-
-describe("fileKind", () => {
-  it.each([
-    ["results/networks/base.record", "network"],
-    ["results/base.nc", "grid"],
-    ["data/era5.zarr", "grid"],
-    ["data/cutout.tif", "grid"],
-    ["resources/shapes/regions.geojson", "geometry"],
-    ["resources/geo/regions.gpkg", "geometry"],
-    ["resources/shapes/regions.shp", "geometry"],
-    ["resources/shapes/regions.parquet", "geometry"],
-    ["resources/regions.geojson", "other"],
-    ["results/costs.csv", "table"],
-    ["results/costs.parquet", "table"],
-    ["results/costs.xlsx", "table"],
-    ["results/plot.png", "figure"],
-    ["results/plot.svg", "figure"],
-    ["results/plot.pdf", "figure"],
-    ["results/plot.html", "figure"],
-    ["logs/solve.log", "log"],
-    ["config.yaml", "other"],
-    ["RESULTS/PLOT.PNG", "figure"],
-  ])("%s is %s", (path, kind) => {
-    expect(fileKind(path, NETWORKS)).toBe(kind)
-  })
-})
-
-describe("path parts", () => {
-  it("splits directory and basename", () => {
-    expect(dirName("a/b/c.nc")).toBe("a/b")
-    expect(dirName("c.nc")).toBe("")
-    expect(baseName("a/b/c.nc")).toBe("c.nc")
-  })
-})
+import { baseName } from "@/lib/file-kind"
+import { useDataFiles } from "./data-card-model"
 
 const PID = "p1"
 const dirListing = (path: string, entries: object[], source = "version") => ({
@@ -113,6 +78,20 @@ describe("useDataFiles", () => {
       "run:r1",
       "run:r1",
     ])
+  })
+
+  it("tells a directory entry from a file", async () => {
+    const http = stubFetch()
+    http.route(`/api/v1/projects/${PID}/networks`, { data: [] })
+    http.route(`/api/v1/projects/${PID}/files`, () =>
+      dirListing("a", [entry("a/plots", { kind: "dir" }), entry("a/x.csv")]),
+    )
+    const { result } = renderAppHook(
+      () => useDataFiles(PID, ["a/plots", "a/x.csv"], { jobs: [], live: false, runId: "r1" }),
+      { stub: http },
+    )
+    await waitFor(() => expect(result.current.map((f) => f.state)).toEqual(["ready", "ready"]))
+    expect(result.current.map((f) => f.directory)).toEqual([true, false])
   })
 
   it("keeps a never-finished producer pending only while the run is live", async () => {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pypsa_app.backend.schemas.catalogue import CatalogueEntry
 from pypsa_app.backend.services.charts.recipes.compare import whole_skip
+from pypsa_app.backend.services.charts.recipes.file import file_outcomes, file_title
 from pypsa_app.backend.services.charts.recipes.run_folder import (
     FilledFile,
     filled_files,
@@ -12,6 +13,7 @@ from pypsa_app.backend.services.charts.recipes.run_folder import (
 from pypsa_app.backend.services.charts.recipes.table import TABLE
 from pypsa_app.backend.services.charts.recipes.types import (
     ComparedMember,
+    FileSubject,
     NetworkSet,
     NetworkSubject,
     Recipe,
@@ -23,6 +25,7 @@ from pypsa_app.backend.services.charts.recipes.types import (
 
 __all__ = [
     "ComparedMember",
+    "FileSubject",
     "FilledFile",
     "NetworkSet",
     "NetworkSubject",
@@ -31,6 +34,8 @@ __all__ = [
     "RunSubject",
     "Subject",
     "SubjectKind",
+    "file_outcomes",
+    "file_title",
     "filled_files",
     "outcomes",
     "recipe",

@@ -30,6 +30,7 @@ def default_title(definition: ChartDefinition, *, suffix: str | None = None) -> 
         or getattr(query, "carrier", None)
         or getattr(query, "variable", None)
         or getattr(query, "value", None)
+        or getattr(query, "measure", None)
     )
     head = _words(str(subject)) if subject else _words(definition.source)
     suffix = suffix or _SUFFIX.get(definition.form)

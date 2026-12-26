@@ -1111,7 +1111,7 @@ export interface paths {
         };
         /**
          * Get Board
-         * @description Return the board of a network or a run.
+         * @description Return the board of a network, a run or a project file.
          *
          *     It holds figures, hidden slots and skipped entries.
          */
@@ -1766,6 +1766,26 @@ export interface paths {
          * @description Stage a network file URL for download and conversion.
          */
         post: operations["upload_network_from_url_api_v1_projects__project_id__networks_upload_url_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/run-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare With Run
+         * @description Say whether a run's kept version of a file differs from the current file.
+         */
+        get: operations["compare_with_run_api_v1_projects__project_id__run_file_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3320,7 +3340,7 @@ export interface components {
             /** Role */
             role: string;
             /** Skipped */
-            skipped?: ("UNSOLVED" | "NO_ELECTRICITY" | "NO_LOAD" | "NO_WEEK" | "NO_EMISSIONS" | "NO_STORAGE" | "NO_GENERATOR" | "ONE_TOTAL" | "TOO_MANY_PERIODS" | "NO_TIME_AXIS" | "NOT_FLAT" | "TOO_MANY_SNAPSHOTS" | "FEW_MEMBERS" | "TOO_MANY_MEMBERS" | "STOCHASTIC" | "NO_FILE") | null;
+            skipped?: ("UNSOLVED" | "NO_ELECTRICITY" | "NO_LOAD" | "NO_WEEK" | "NO_EMISSIONS" | "NO_STORAGE" | "NO_GENERATOR" | "ONE_TOTAL" | "TOO_MANY_PERIODS" | "NO_TIME_AXIS" | "NOT_FLAT" | "TOO_MANY_SNAPSHOTS" | "FEW_MEMBERS" | "TOO_MANY_MEMBERS" | "STOCHASTIC" | "NO_FILE" | "NO_READER" | "UNREADABLE" | "TOO_LARGE" | "NOTHING_TO_DRAW") | null;
             /** Slug */
             slug: string;
             /** Title */
@@ -4620,6 +4640,11 @@ export interface components {
              * @description The CSV longitude column.
              */
             lon?: string | null;
+            /**
+             * Measure
+             * @description Colour polygons by their area in km² instead of a property.
+             */
+            measure?: "area" | null;
             /**
              * Range
              * @description Pin the colour scale to [min, max].
@@ -6584,6 +6609,22 @@ export interface components {
             snakemake_args?: string[] | null;
         };
         /**
+         * RunFileComparison
+         * @description A run's kept version of one file against the current file.
+         */
+        RunFileComparison: {
+            /**
+             * Differs
+             * @description The current file is missing or holds other bytes than the kept version, false when none is kept
+             */
+            differs: boolean;
+            /**
+             * Kept
+             * @description The run's version of the file is still stored
+             */
+            kept: boolean;
+        };
+        /**
          * RunJobCache
          * @description Whether a completed job reused or populated Snakemake's job cache.
          * @enum {string}
@@ -7047,7 +7088,7 @@ export interface components {
             window?: components["schemas"]["SnapshotWindow"] | null;
         };
         /** @enum {string} */
-        ScopeKind: "results" | "inputs" | "compare";
+        ScopeKind: "results" | "inputs" | "compare" | "figure";
         /**
          * SeriesSpec
          * @description One series' axis, unit and colouring carrier.
@@ -7719,6 +7760,11 @@ export interface components {
             filters?: {
                 [key: string]: string | number | (string | number)[];
             };
+            /**
+             * Head
+             * @description Keep the first n rows left after filters.
+             */
+            head?: number | null;
             /**
              * Reduce
              * @description Per remaining NetCDF dimension: mean, sum, first, a position or a label.
@@ -10143,7 +10189,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "results" | "inputs" | "compare";
+                scope_kind: "results" | "inputs" | "compare" | "figure";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -10178,7 +10224,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "results" | "inputs" | "compare";
+                scope_kind: "results" | "inputs" | "compare" | "figure";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -10217,7 +10263,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "results" | "inputs" | "compare";
+                scope_kind: "results" | "inputs" | "compare" | "figure";
                 entry_id: string;
                 /** @description Project UUID */
                 project_id: string;
@@ -10253,7 +10299,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "results" | "inputs" | "compare";
+                scope_kind: "results" | "inputs" | "compare" | "figure";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -10293,7 +10339,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                scope_kind: "results" | "inputs" | "compare";
+                scope_kind: "results" | "inputs" | "compare" | "figure";
                 /** @description Project UUID */
                 project_id: string;
             };
@@ -11426,6 +11472,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NetworkEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_with_run_api_v1_projects__project_id__run_file_get: {
+        parameters: {
+            query: {
+                /** @description Project-relative file */
+                path: string;
+                /** @description A run of this project */
+                run_id: string;
+            };
+            header?: never;
+            path: {
+                /** @description Project UUID */
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunFileComparison"];
                 };
             };
             /** @description Validation Error */

@@ -12,11 +12,11 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-__all__ = ["Binds", "Bound", "Stamp"]
+    from pypsa_app.backend.services.store.digest import Stamp
+
+__all__ = ["Binds", "Bound"]
 
 Binds = Literal["records", "files"]
-
-Stamp = tuple[str, int, int, int, int]
 
 
 @dataclass(frozen=True)

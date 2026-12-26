@@ -1026,7 +1026,7 @@ async def test_place_charts_needs_exactly_one_target(
         run_context(deps), [{"definition": _raw()}], **targets
     )
 
-    assert result == {"error": "give exactly one of network, compare and inputs"}
+    assert result == {"error": "give exactly one of network, compare, inputs and file"}
     assert stub.calls == []
 
 
@@ -1034,7 +1034,13 @@ def test_place_charts_no_longer_accepts_a_map_target() -> None:
     schema = charts_tools.toolset.tools["place_charts"].tool_def.parameters_json_schema
 
     assert "map" not in schema["properties"]
-    assert set(schema["properties"]) == {"items", "network", "compare", "inputs"}
+    assert set(schema["properties"]) == {
+        "items",
+        "network",
+        "compare",
+        "inputs",
+        "file",
+    }
 
 
 _FILE_DEFINITION = {"source": "grid", "query": {}, "files": ["cutouts/wind.nc"]}
@@ -1089,6 +1095,7 @@ async def test_describe_file_on_a_tif_returns_the_raster_kind(
         bounds=(0.0, 0.0, 400.0, 300.0),
         bbox=(10.0, 50.0, 10.1, 50.1),
         nodata=None,
+        block_bytes=12,
         values=[RasterValue(value=1, count=12)],
         values_truncated=False,
     )
@@ -1137,3 +1144,35 @@ async def test_read_chart_refusal_is_a_tool_error(deps: TurnDeps) -> None:
     result = await charts_tools.read_chart(run_context(deps), f"chart:{uuid4()}")
 
     assert result == {"error": "The chart shown here was deleted."}
+
+
+async def test_place_charts_on_a_file_returns_its_address(
+    deps: TurnDeps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pypsa_app.backend.schemas.boards import PlacedEntry
+    from pypsa_app.backend.services import boards
+
+    placed = [
+        PlacedEntry(entry_id="e0", title="T", gist=None, origin="asked", existing=False)
+    ]
+    stub = stub_service(monkeypatch, boards, "place_charts", returns=placed)
+
+    result = await charts_tools.place_charts(
+        run_context(deps), [{"definition": _raw()}], file="data/costs.csv"
+    )
+
+    assert stub.args[2:4] == ("figure", "data/costs.csv")
+    (entry,) = result["placed"]
+    assert entry["address"] == {
+        "surface": "file:data/costs.csv",
+        "section": "figure",
+        "item": "e0",
+    }
+
+
+async def test_place_charts_takes_exactly_one_target(deps: TurnDeps) -> None:
+    result = await charts_tools.place_charts(
+        run_context(deps), [{"definition": _raw()}], inputs="r", file="a.csv"
+    )
+
+    assert "exactly one of network, compare, inputs and file" in result["error"]

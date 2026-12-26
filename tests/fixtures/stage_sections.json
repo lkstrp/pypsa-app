@@ -1,5 +1,6 @@
 {
   "network": ["results", "map", "tables"],
   "inputs": ["inputs"],
+  "file": ["figure"],
   "run": ["overview", "inputs", "compare", "execution", "outputs", "config"]
 }

@@ -16,7 +16,12 @@ from pypsa_app.backend.schemas.charts import (
     ChartRenderResponse,
     ReferenceLine,
 )
-from pypsa_app.backend.services.charts.bind import bind, materialize, materialize_now
+from pypsa_app.backend.services.charts.bind import (
+    bind,
+    materialize,
+    materialize_now,
+    materialize_present,
+)
 from pypsa_app.backend.services.charts.bound import Bound
 from pypsa_app.backend.services.charts.cache import cached_payload
 from pypsa_app.backend.services.charts.definition import parse_definition
@@ -44,6 +49,7 @@ __all__ = [
     "render_chart_request",
     "render_chart_response",
     "render_chart_written",
+    "render_file_response",
     "with_style_lines",
 ]
 
@@ -164,6 +170,16 @@ def render_chart_response(
     """
     checked = parse_definition(definition)
     bound = materialize_now(project, bind(db, project, checked))
+    rendered = render_bound(checked, bound)
+    return chart_response(rendered.definition, rendered.payload, rendered.networks)
+
+
+def render_file_response(
+    db: Session, project: Project, definition: ChartDefinition
+) -> ChartRenderResponse:
+    """`render_chart_response` of a file-bound `definition` over servable files."""
+    checked = parse_definition(definition)
+    bound = materialize_present(project, bind(db, project, checked))
     rendered = render_bound(checked, bound)
     return chart_response(rendered.definition, rendered.payload, rendered.networks)
 

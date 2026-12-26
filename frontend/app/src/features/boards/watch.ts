@@ -38,6 +38,10 @@ function useInputsViews(desc: DescriptorOf<"inputs">): readonly SectionView[] {
   return [["inputs", { kind: "inputs", id: desc.run }]]
 }
 
+function useFileViews(desc: DescriptorOf<"file">): readonly SectionView[] {
+  return [["figure", { kind: "figure", id: desc.path }]]
+}
+
 function useRunViews(desc: DescriptorOf<"run">): readonly SectionView[] {
   const { data: run } = useRun(desc.runId, { throwOnError: false })
   // An inputs board is keyed by the run's folder, so a run with none has no board to read.
@@ -53,6 +57,7 @@ const ROWS: Rows = {
   network: useNetworkViews,
   inputs: useInputsViews,
   run: useRunViews,
+  file: useFileViews,
 }
 
 export default function Watch({ desc }: { desc: TabDescriptor }) {

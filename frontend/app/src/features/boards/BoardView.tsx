@@ -24,7 +24,12 @@ import { HiddenLine } from "./HiddenLine"
 const RING_MS = 2000
 
 /** The address kind each board's places are under. */
-const SURFACE: Record<ScopeKind, string> = { results: "network", inputs: "inputs", compare: "run" }
+const SURFACE: Record<ScopeKind, string> = {
+  results: "network",
+  inputs: "inputs",
+  compare: "run",
+  figure: "file",
+}
 
 const COMPARE_FEW = "Needs two solved scenarios or horizons."
 
@@ -45,6 +50,10 @@ const SKIP_TEXT: Record<NonNullable<Board["skipped"][number]["skipped"]>, string
   TOO_MANY_MEMBERS: "The run has more than twelve solved networks.",
   STOCHASTIC: "A member is a stochastic network.",
   NO_FILE: "Its input files are not in the project.",
+  NO_READER: "The app has no chart for this kind of file.",
+  UNREADABLE: "The file could not be read.",
+  TOO_LARGE: "The file is too large to draw by default.",
+  NOTHING_TO_DRAW: "It holds nothing the app can draw by default.",
 }
 
 /** The skip reasons in words, the unsolved one first, each once. */
@@ -69,6 +78,7 @@ export function BoardView({
   renderExtra,
   refetchInterval,
   notFound,
+  empty,
 }: {
   projectId: string
   kind: ScopeKind
@@ -81,6 +91,8 @@ export function BoardView({
   refetchInterval?: number | false
   /** Shown in place of the load error when the board answers 404. */
   notFound?: ReactNode
+  /** Shown for a board with no figures, hidden ones or missing ones, given the skip reasons. */
+  empty?: (reasons: string[]) => ReactNode
 }) {
   const {
     data: board,
@@ -204,6 +216,9 @@ export function BoardView({
 
   if (board.figures.length === 0 && board.missing.length === 0) {
     const reasons = skipReasons(board.skipped)
+    if (empty && board.hidden.length === 0) {
+      return <div className="h-full overflow-y-auto">{empty(reasons)}</div>
+    }
     const fewMembers = kind === "compare" && board.skipped.some((s) => s.skipped === "FEW_MEMBERS")
     const mapHref =
       kind === "results"
@@ -226,7 +241,9 @@ export function BoardView({
                         ? "Nothing could be drawn for this comparison:"
                         : kind === "inputs"
                           ? "Nothing could be drawn for this run:"
-                          : "Nothing could be drawn for this network:"}
+                          : kind === "figure"
+                            ? "Nothing could be drawn for this file:"
+                            : "Nothing could be drawn for this network:"}
               </EmptyDescription>
             </EmptyHeader>
             {(reasons.length > 1 || mapHref) && (

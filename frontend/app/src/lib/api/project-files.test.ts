@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest"
-import { fileHref, fileImageSrc, workdirImagePath } from "./project-files"
+import { describe, expect, it, vi } from "vitest"
+import { fileHref, fileImageSrc, readFileHead, workdirImagePath } from "./project-files"
 
 const PID = "11111111-1111-1111-1111-111111111111"
 
@@ -37,5 +37,47 @@ describe("workdirImagePath", () => {
     expect(workdirImagePath("figures/x.png")).toBe("figures/x.png")
     for (const src of ["", "a/../b.png", "/abs.png", "https://e.com/x.png", "#f"])
       expect(workdirImagePath(src)).toBeNull()
+  })
+})
+
+describe("readFileHead", () => {
+  const serve = (chunks: string[], status = 200) => {
+    const cancel = vi.fn()
+    let next = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (next < chunks.length) controller.enqueue(new TextEncoder().encode(chunks[next++]))
+        else controller.close()
+      },
+      cancel,
+    })
+    const fetch = vi.fn(async () => new Response(body, { status }))
+    vi.stubGlobal("fetch", fetch)
+    return { fetch, cancel }
+  }
+  const read = (limit: number) => readFileHead(PID, "a.txt", limit, new AbortController().signal)
+
+  it("returns a file within the limit whole, asking for text and no range", async () => {
+    const { fetch } = serve(["ab\n", "cd"])
+    await expect(read(5)).resolves.toEqual({ text: "ab\ncd", cut: false })
+    expect(fetch).toHaveBeenCalledWith(`/api/v1/projects/${PID}/files/a.txt?as=text`, {
+      signal: expect.any(AbortSignal),
+    })
+  })
+
+  it("cancels the stream at the limit and drops the cut last line", async () => {
+    const { cancel } = serve(["one\ntwo\n", "three\n", "four\n"])
+    await expect(read(10)).resolves.toEqual({ text: "one\ntwo", cut: true })
+    expect(cancel).toHaveBeenCalled()
+  })
+
+  it("keeps the head of a file that has no line break", async () => {
+    serve(["abcdé"])
+    await expect(read(5)).resolves.toEqual({ text: "abcd", cut: true })
+  })
+
+  it("throws on a refused read", async () => {
+    serve(["nope"], 404)
+    await expect(read(5)).rejects.toThrow("404")
   })
 })

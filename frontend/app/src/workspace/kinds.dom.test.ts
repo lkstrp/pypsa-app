@@ -53,6 +53,12 @@ const SAMPLES: Record<keyof typeof KINDS, Sample> = {
     entities: [{ kind: "inputs", run: "eu-sector-myopic", projectId: "p1" }],
     idKind: false,
   },
+  file: {
+    desc: { kind: "file", path: "data/costs.csv", projectId: "p1" },
+    id: "data/costs.csv",
+    entities: [{ kind: "file", path: "data/costs.csv", projectId: "p1" }],
+    idKind: false,
+  },
   map: {
     desc: { kind: "map", projectId: "p1", mapId: "m1" },
     id: "m1",
@@ -358,6 +364,15 @@ describe("registry", () => {
       path: "bad%E0%A4%A.nc",
       projectId: "p1",
     })
+  })
+
+  it("keys a file tab by project and path, whatever run it was opened from", () => {
+    const desc: TabDescriptor = { kind: "file", path: "data/a b.csv", projectId: "p1" }
+    const href = tabHref(desc, { run: "r1", item: "file-bars" })
+    expect(href).toBe("/projects/p1/files/data/a%20b.csv?item=file-bars&run=r1")
+    expect(resolveTab("/projects/p1/files/data/a%20b.csv", "run=r2")?.desc).toEqual(desc)
+    expect(tabKey(desc)).toBe("file:p1/data/a b.csv")
+    expect(KINDS.file.useName(desc)).toBe("a b.csv")
   })
 
   it("does not resolve unknown segments or an empty id", () => {

@@ -65,7 +65,11 @@ const resourceStales = {
   "project-contents": (ctx) => (ctx.projectId ? [projectKeys.contents(ctx.projectId)] : []),
   workdir: (ctx) =>
     ctx.projectId
-      ? [projectKeys.workdirRoot(ctx.projectId), [...boardKeys.all(ctx.projectId), "inputs"]]
+      ? [
+          projectKeys.workdirRoot(ctx.projectId),
+          [...boardKeys.all(ctx.projectId), "inputs"],
+          [...boardKeys.all(ctx.projectId), "figure"],
+        ]
       : [],
   networks: (ctx) => (ctx.projectId ? [networkKeys.list(ctx.projectId)] : []),
   documents: () => [documentKeys.lists(), documentKeys.details(), chartKeys.latest()],

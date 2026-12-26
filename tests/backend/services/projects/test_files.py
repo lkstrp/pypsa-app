@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,7 +17,7 @@ from pypsa_app.backend.workdir import tree
 from pypsa_app.backend.workdir.paths import project_dir, store_dir
 from runner.plugin.pypsa_app_snapshot._walk import tier_object
 from runner.sitetier import tier_root
-from tests.support.door import add_pypsa_eur_run
+from tests.support.door import add_pypsa_eur_run, publish_and_refill
 from tests.support.hubstore import hub_bucket
 from tests.support.settings import settings_override
 from tests.support.template import downloads_fail, source_state
@@ -45,11 +44,7 @@ def door(
         settings_override(mode="server", store={"lazy_min_bytes": 100})
         put_file(project, "results/big.nc", BIG)
         put_file(project, "results/small.csv", b"abc")
-        hub.request_publish(db, project.id, cause="write")
-        db.commit()
-        assert hub.publish_project(project.id).version is not None
-        shutil.rmtree(project_dir(project))
-        hub.ensure_current(project.id)
+        publish_and_refill(db, project)
         assert not (project_dir(project) / "results/big.nc").exists()
         yield db, project
 

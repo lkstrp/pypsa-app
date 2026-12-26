@@ -656,6 +656,16 @@ class GeometryChart(Presentation):
         if join is not None and files[1:] != [normalized_path(join.file)]:
             msg = "query.join.file must be the chart's second file (files[1])"
             raise ValueError(msg)
+        if self.query.measure is not None:
+            if self.query.value is not None:
+                msg = "measure cannot be combined with value"
+                raise ValueError(msg)
+            if join is not None:
+                msg = "measure cannot be combined with join"
+                raise ValueError(msg)
+            if self.form != "choropleth":
+                msg = f"measure works on the 'choropleth' form, not {self.form!r}"
+                raise ValueError(msg)
         if self.query.category is not None and self.form != "points":
             msg = f"category works on the 'points' form, not {self.form!r}"
             raise ValueError(msg)

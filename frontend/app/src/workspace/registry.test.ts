@@ -4,10 +4,11 @@ import { registerRenderer, rendererOf, renderers } from "./registry"
 import type { Renderer } from "./registry"
 
 describe("renderer registry", () => {
-  it("holds the seven built-ins with their URL tokens", () => {
+  it("holds the eight built-ins with their URL tokens", () => {
     const tokens = Object.fromEntries(renderers().map((r) => [r.id, r.token]))
     expect(tokens).toEqual({
       compare: "cmp",
+      file: "file",
       home: "home",
       inputs: "inputs",
       map: "map",
