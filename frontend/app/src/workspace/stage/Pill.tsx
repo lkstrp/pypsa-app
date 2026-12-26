@@ -124,7 +124,7 @@ export function Pill({
               if (e.button === 1) onClose()
             }}
             className={cn(
-              "relative min-w-0 max-w-52 wide:max-w-96 cursor-pointer select-none gap-1.5 focus-visible:-outline-offset-2",
+              "relative min-w-0 max-w-52 wide:max-w-96 cursor-pointer select-none gap-1.5 focus-visible:-outline-offset-2 group-data-[variant=pill]/tabs-list:flex-initial",
               hidden && "invisible absolute",
               dragging && "opacity-40",
             )}
