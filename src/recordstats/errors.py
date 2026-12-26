@@ -22,6 +22,10 @@ class CorruptRecordError(RecordReadError):
     """A stored record is malformed, so part of it cannot be read."""
 
 
+class RecordUnavailableError(RecordStatsError):
+    """A record could not be opened right now, though nothing is wrong with it."""
+
+
 class ComponentNotFoundError(RecordStatsError):
     """The record holds no such component type."""
 

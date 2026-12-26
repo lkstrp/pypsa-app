@@ -6,24 +6,31 @@ the contract every consumer relies on.
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import gc
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import duckdb
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pypsa
 import pytest
+from datarecord.tools.pypsa import PyPSA
 
+from recordstats import pin, set_record_link_roots
 from recordstats.cache import open_record
-from recordstats.errors import CorruptRecordError
+from recordstats.errors import CorruptRecordError, RecordUnavailableError
 from recordstats.record import (
+    close_datarecord,
     load_network,
     open_datarecord,
     port_columns,
@@ -38,7 +45,7 @@ from tests.recordstats.networks import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 EUR_MINI = Path(__file__).parents[1] / "fixtures" / "networks" / "eur_mini.nc"
 
@@ -249,12 +256,264 @@ def test_a_garbled_manifest_is_corrupt(tmp_path: Path) -> None:
         open_datarecord(path)
 
 
+@pytest.fixture
+def link_root(tmp_path: Path) -> Iterator[Path]:
+    """A directory a record may link into, for the one test."""
+    root = tmp_path / "store"
+    root.mkdir()
+    set_record_link_roots(lambda: root)
+    yield root
+    set_record_link_roots()
+
+
+def _move_and_link(entry: Path, root: Path) -> Path:
+    """Move `entry` of a record into `root` and leave a link to it."""
+    target = root / f"blob-{entry.name}"
+    entry.rename(target)
+    entry.symlink_to(target)
+    return target
+
+
+@pytest.mark.parametrize("name", ["attributes/p_nom.parquet", "attributes"])
+@pytest.mark.usefixtures("link_root")
+def test_a_link_out_of_the_record_is_corrupt(tmp_path: Path, name: str) -> None:
+    path = _record(_sited(), tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _move_and_link(path / name, outside)
+
+    with pytest.raises(CorruptRecordError, match="link") as refusal:
+        open_datarecord(path)
+    assert str(tmp_path) not in str(refusal.value)
+
+
+@pytest.mark.parametrize("name", ["x[1].record", "x*.record", "x?.record"])
+def test_a_record_path_with_a_glob_reads_its_own_files(
+    tmp_path: Path, name: str
+) -> None:
+    write_record_dir(dispatch_network(), tmp_path / "x1.record")
+    path = _record(_sited(), tmp_path).rename(tmp_path / name)
+
+    assert load_network(path).links.p_nom.to_dict() == {"l3": 5.0}
+
+
+def test_a_file_swapped_after_the_open_is_not_read(tmp_path: Path) -> None:
+    path = _record(_sited(), tmp_path)
+    data = path / "attributes" / "p_nom.parquet"
+    record = open_datarecord(path)
+    outside = tmp_path / "outside.parquet"
+    pq.write_table(pa.table({"marker": ["TOPSECRT"]}), outside)
+    data.unlink()
+    data.symlink_to(outside)
+    try:
+        assert PyPSA.build(record).links.p_nom.to_dict() == {"l3": 5.0}
+    finally:
+        close_datarecord(record)
+
+
+def test_a_record_swapped_for_a_link_is_corrupt(tmp_path: Path) -> None:
+    path = _record(_sited(), tmp_path)
+    path.symlink_to(path.rename(tmp_path / "other"))
+
+    with pytest.raises(CorruptRecordError):
+        open_datarecord(path)
+
+
+def test_a_manifest_rewritten_after_the_open_is_not_read(tmp_path: Path) -> None:
+    path = _record(_sited(), tmp_path)
+    others = set(pin.private_dir().glob("*/manifest.json"))
+    record = open_datarecord(path)
+    (view,) = set(pin.private_dir().glob("*/manifest.json")) - others
+    before = view.read_text()
+    (path / "manifest.json").write_text("{}")
+
+    assert view.read_text() == before
+    close_datarecord(record)
+    assert not view.parent.exists()
+
+
+def test_only_the_files_of_the_record_are_pinned(tmp_path: Path) -> None:
+    path = _record(_sited(), tmp_path)
+    for name in ("junk.bin", "attributes/manifest.json"):
+        (path / name).write_bytes(b"junk")
+    view = pin.pin_record(path).path
+
+    assert (view / "manifest.json").is_file()
+    assert (view / "attributes" / "p_nom.parquet").is_file()
+    assert not (view / "junk.bin").exists()
+    assert not (view / "attributes" / "manifest.json").exists()
+    shutil.rmtree(view)
+
+
+def test_directories_below_the_first_level_are_not_pinned(tmp_path: Path) -> None:
+    path = _record(_sited(), tmp_path)
+    (path / "attributes" / "deep" / "deeper").mkdir(parents=True)
+    view = pin.pin_record(path).path
+
+    assert (view / "attributes" / "p_nom.parquet").is_file()
+    assert not (view / "attributes" / "deep").exists()
+    shutil.rmtree(view)
+
+
+def test_a_view_that_cannot_be_written_is_transient(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _record(_sited(), tmp_path)
+
+    def full(*_: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copyfileobj", full)
+    with pytest.raises(RecordUnavailableError):
+        open_datarecord(path)
+
+
+def test_the_views_of_a_dead_process_are_removed(tmp_path: Path) -> None:
+    dead, alive = tmp_path / "dead", tmp_path / "alive"
+    for home in (dead, alive):
+        home.mkdir()
+        (home / ".lock").touch()
+    with (alive / ".lock").open() as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        pin._sweep(tmp_path)
+
+    assert not dead.exists()
+    assert alive.exists()
+
+
+def test_a_linked_manifest_is_corrupt(tmp_path: Path) -> None:
+    path = _record(_sited(), tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _move_and_link(path / "manifest.json", outside)
+
+    with pytest.raises(CorruptRecordError, match="link"):
+        open_datarecord(path)
+
+
+def test_a_link_into_a_link_root_is_read(tmp_path: Path, link_root: Path) -> None:
+    n = _sited()
+    path = _record(n, tmp_path)
+    _move_and_link(path / "attributes" / "p_nom.parquet", link_root)
+
+    assert load_network(path).links.p_nom.to_dict() == {"l3": 5.0}
+
+
+@pytest.mark.parametrize("name", ["attributes/p_nom.parquet", "attributes"])
+def test_a_link_root_on_another_filesystem_is_not_copied(
+    tmp_path: Path, link_root: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    path = _record(_sited(), tmp_path)
+    blob = _move_and_link(path / name, link_root)
+    data = blob / "p_nom.parquet" if blob.is_dir() else blob
+    real, views = os.link, pin.private_dir()
+
+    def link(src: str, dst: Path, **kwargs: Any) -> None:
+        if dst.is_relative_to(views):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        real(src, dst, **kwargs)
+
+    monkeypatch.setattr(os, "link", link)
+    record = open_datarecord(path)
+    try:
+        assert data.stat().st_nlink == 2
+        assert PyPSA.build(record).links.p_nom.to_dict() == {"l3": 5.0}
+    finally:
+        close_datarecord(record)
+    assert data.stat().st_nlink == 1
+
+
+def test_a_dangling_link_into_a_link_root_still_opens(
+    tmp_path: Path, link_root: Path
+) -> None:
+    path = _record(_sited(), tmp_path)
+    _move_and_link(path / "attributes" / "p_nom.parquet", link_root).unlink()
+
+    close_datarecord(open_datarecord(path))
+
+
+def test_a_linked_directory_in_a_link_root_is_read(
+    tmp_path: Path, link_root: Path
+) -> None:
+    path = _record(_sited(), tmp_path)
+    attributes = _move_and_link(path / "attributes", link_root)
+    # Links inside it are pinned as well, and one to a directory is not followed.
+    _move_and_link(attributes / "p_nom.parquet", link_root)
+    (attributes / "loop").symlink_to(attributes)
+
+    assert load_network(path).links.p_nom.to_dict() == {"l3": 5.0}
+
+
+@pytest.mark.parametrize("name", ["attributes/p_nom.parquet", "attributes"])
+def test_a_store_entry_swapped_after_the_open_is_not_read(
+    tmp_path: Path, link_root: Path, name: str
+) -> None:
+    path = _record(_sited(), tmp_path)
+    blob = _move_and_link(path / name, link_root)
+    record = open_datarecord(path)
+    outside = tmp_path / "outside"
+    blob.rename(outside)
+    data = outside / "p_nom.parquet" if outside.is_dir() else outside
+    table = pq.read_table(data)
+    value = table.schema.get_field_index("value")
+    swapped = pa.array([99.0] * len(table), table.schema.field(value).type)
+    data.unlink()
+    pq.write_table(table.set_column(value, "value", swapped), data)
+    blob.symlink_to(outside)
+    try:
+        assert PyPSA.build(record).links.p_nom.to_dict() == {"l3": 5.0}
+    finally:
+        close_datarecord(record)
+
+
+def test_a_store_entry_swapped_for_a_link_during_the_open_is_corrupt(
+    tmp_path: Path, link_root: Path
+) -> None:
+    path = _record(_sited(), tmp_path)
+    blob = _move_and_link(path / "attributes" / "p_nom.parquet", link_root)
+
+    # The root is asked for between resolving the link and opening its target.
+    def swap() -> Path:
+        blob.symlink_to(blob.rename(tmp_path / "outside.parquet"))
+        return link_root
+
+    set_record_link_roots(swap)
+    with pytest.raises(CorruptRecordError, match="special file"):
+        open_datarecord(path)
+
+
+@pytest.mark.parametrize("kind", ["dimensions", "attributes"])
+@pytest.mark.parametrize("name", ["../../evil", "/etc/evil", "*", 1])
+def test_a_manifest_naming_a_file_by_path_is_corrupt(
+    tmp_path: Path, kind: str, name: object
+) -> None:
+    path = _record(_sited(), tmp_path)
+    _edit_manifest(path, lambda body: body["files"][kind].append(name))
+
+    with pytest.raises(CorruptRecordError, match="file name"):
+        open_datarecord(path)
+
+
+def test_an_open_record_cannot_reach_the_network(tmp_path: Path) -> None:
+    record = open_datarecord(_record(_sited(), tmp_path))
+    con = record.workspace.con
+    try:
+        with pytest.raises(duckdb.Error, match=r"httpfs|disabled"):
+            con.execute("SELECT * FROM read_csv('https://127.0.0.1:9/x.csv')")
+        with pytest.raises(duckdb.Error, match="locked"):
+            con.execute("SET disabled_filesystems=''")
+        with pytest.raises(duckdb.Error, match="locked"):
+            con.execute("SET autoload_known_extensions=true")
+    finally:
+        close_datarecord(record)
+
+
 def test_the_record_outlives_its_workspace_handle(tmp_path: Path) -> None:
     record = open_datarecord(_record(_sited(), tmp_path))
     gc.collect()
 
     assert record.dimensions["snapshot"].count("*").fetchall() == [(3,)]
-    record.workspace.close()
+    close_datarecord(record)
 
 
 def _components() -> pypsa.Network:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -14,8 +15,9 @@ import rasterio.errors
 import shapely
 import xarray as xr
 
-from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.utils.hdf5 import HDF5_LOCK
+from pypsa_app.backend.errors import UnavailableError, UnprocessableError
+from pypsa_app.backend.utils.hdf5 import HDF5_LOCK, require_self_contained
+from pypsa_app.backend.workdir.verified import private_copy
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -41,6 +43,15 @@ _COORDINATE_PAIRS = (
 )
 _WKT_COLUMNS = ("wkt", "geometry")
 
+# The GeoTIFF tags, by domain, whose value GDAL opens as a file or URL.
+_RASTER_REFERENCES = (
+    ("OVERVIEWS", frozenset({"OVERVIEW_FILE"}), "an overview file"),
+    ("GEOLOCATION", frozenset({"X_DATASET", "Y_DATASET"}), "a geolocation dataset"),
+)
+
+# The GeoJSON `crs` types that GDAL reads without a fetch.
+_INLINE_CRS_TYPES = frozenset({"name", "epsg", "ogc"})
+
 
 def local_path(locals_: Mapping[str, Path], file: str) -> Path:
     """Return the resolved path of the project-relative `file`."""
@@ -58,13 +69,16 @@ def open_dataset(path: Path, name: str | None = None) -> Generator[xr.Dataset]:
 
     `name` is the workdir path a failure names, as `path` may be a store copy
     named by its hash. Select and `.load()` what is needed inside the block: the
-    lock is held and the file open until it exits.
+    lock is held and the file open until it exits. A file that keeps data in
+    another file is refused.
     """
-    with HDF5_LOCK:
+    shown = name or path.name
+    with private_copy(path, shown, keep=True) as source, HDF5_LOCK:
+        require_self_contained(source, shown)
         try:
-            ds = xr.open_dataset(path)
+            ds = xr.open_dataset(source)
         except Exception as exc:
-            msg = f"{name or path.name} could not be read as a NetCDF file"
+            msg = f"{shown} could not be read as a NetCDF file"
             raise UnprocessableError(msg) from exc
         with ds:
             yield ds
@@ -79,7 +93,8 @@ def open_raster(
     The driver is pinned to GTiff so a file cannot pull in other files, as a VRT
     saved under a .tif name would. Sibling files (.ovr, .msk, .aux.xml) are
     hidden from GDAL for the whole block, as a sidecar overview opens with any
-    driver and is read on every decimated read.
+    driver and is read on every decimated read. A file whose tags name another
+    file is refused, as GDAL opens that one with any driver too.
     """
     with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR"):
         try:
@@ -88,7 +103,20 @@ def open_raster(
             msg = f"{name or path.name} could not be read as a GeoTIFF file"
             raise UnprocessableError(msg) from exc
         with src:
+            _refuse_raster_references(src, name or path.name)
             yield src
+
+
+def _refuse_raster_references(src: rasterio.DatasetReader, shown: str) -> None:
+    for domain, keys, what in _RASTER_REFERENCES:
+        try:
+            named = any(src.get_tag_item(key, dm=domain) is not None for key in keys)
+        except UnicodeDecodeError:
+            # GDAL opens the raw bytes, and `tags()` would drop the item.
+            named = True
+        if named:
+            msg = f"{shown} names {what} outside itself, which is not allowed"
+            raise UnprocessableError(msg)
 
 
 # ETRS89-LAEA's origin, which a code-less copy of it still carries.
@@ -189,6 +217,33 @@ def _points(frame: pd.DataFrame, lon: str, lat: str) -> gpd.GeoSeries:
     return gpd.GeoSeries(gpd.points_from_xy(x, y), index=frame.index)
 
 
+def _refuse_linked_crs(path: Path, shown: str) -> None:
+    """Refuse the GeoJSON at `path` if a `crs` member links to its definition.
+
+    GDAL also reads text that is not JSON, such as a JSONP call, so text this
+    cannot parse is an error and never left to GDAL.
+    """
+
+    def crs_types(pairs: list[tuple[str, object]]) -> tuple[str, ...]:
+        """Return the object's `type` strings, all that a parent's `crs` needs."""
+        # GDAL ends a key at the first NUL.
+        members = [(key.partition("\0")[0].lower(), value) for key, value in pairs]
+        for key, value in members:
+            if key == "crs" and isinstance(value, tuple):
+                if set(value) <= _INLINE_CRS_TYPES:
+                    continue
+                msg = f"{shown} links its coordinate system, which is not allowed"
+                raise UnprocessableError(msg)
+        return tuple(
+            value.lower()
+            for key, value in members
+            if key == "type" and isinstance(value, str)
+        )
+
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    json.loads(text, strict=False, object_pairs_hook=crs_types)
+
+
 def read_vector(
     path: Path,
     *,
@@ -200,7 +255,8 @@ def read_vector(
     """Features of a GeoJSON or CSV file in EPSG:4326; `name` as for `open_dataset`.
 
     The GeoJSON driver is pinned so a file cannot pull in other files, as an OGR
-    VRT saved under a .geojson name would.
+    VRT saved under a .geojson name would. A linked CRS is refused, as GDAL would
+    fetch it.
     """
     shown = name or path.name
     if Path(shown).suffix.lower() == ".csv":
@@ -214,7 +270,11 @@ def read_vector(
             raise UnprocessableError(msg) from exc
         return gpd.GeoDataFrame(frame, geometry=geometry, crs="EPSG:4326")
     try:
-        features = gpd.read_file(f"GeoJSON:{path}")
+        with private_copy(path, shown) as source:
+            _refuse_linked_crs(source, shown)
+            features = gpd.read_file(f"GeoJSON:{source}")
+    except (UnavailableError, UnprocessableError):
+        raise
     except Exception as exc:
         msg = f"{shown} could not be read as a vector file"
         raise UnprocessableError(msg) from exc

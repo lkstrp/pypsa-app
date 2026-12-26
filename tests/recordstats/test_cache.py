@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import shutil
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from recordstats import cache as cache_module
+from recordstats import set_record_link_roots
 from recordstats.cache import RecordCache
 from recordstats.errors import CorruptRecordError, RecordReadError
 from recordstats.query import StatisticsQuery
@@ -73,6 +75,48 @@ def test_rewritten_manifest_is_a_miss(cache: RecordCache, paths: list[Path]) -> 
     with cache.open(path):
         pass
     assert cache.misses == before + 1
+
+
+def test_a_hit_does_not_follow_a_link_swapped_in(
+    cache: RecordCache, tmp_path: Path
+) -> None:
+    path = tmp_path / "net"
+    write_record_dir(dispatch_network(), path)
+    with cache.open(path):
+        pass
+    data = path / "attributes" / "p_nom.parquet"
+    data.unlink()
+    data.symlink_to(tmp_path / "outside.parquet")
+
+    with cache.open(path) as reader:
+        view = reader.static_view("Generator")
+        count = reader.query(f'SELECT count(p_nom) AS n FROM "{view}"')
+    assert int(count["n"].iloc[0]) > 0
+
+
+def test_a_record_missing_a_store_file_is_kept_until_it_is_filled(
+    cache: RecordCache, tmp_path: Path
+) -> None:
+    path, store = tmp_path / "net", tmp_path / "store"
+    write_record_dir(dispatch_network(), path)
+    store.mkdir()
+    data = path / "attributes" / "p_nom.parquet"
+    away = data.rename(tmp_path / "away.parquet")
+    data.symlink_to(store / "blob")
+    set_record_link_roots(lambda: store)
+    try:
+        with cache.open(path):
+            pass
+        with cache.open(path):
+            assert cache.misses == 1
+        away.rename(store / "blob")
+        with cache.open(path) as reader:
+            assert cache.misses == 2
+            view = reader.static_view("Generator")
+            count = reader.query(f'SELECT count(p_nom) AS n FROM "{view}"')
+    finally:
+        set_record_link_roots()
+    assert int(count["n"].iloc[0]) > 0
 
 
 def test_capacity_evicts_the_least_recently_used(
@@ -148,6 +192,33 @@ def test_threads_share_one_record(cache: RecordCache, paths: list[Path]) -> None
     assert not errors
     assert len(frames) == 8
     assert all(frame.equals(frames[0]) for frame in frames)
+    assert cache.misses == 1
+
+
+def test_a_slow_open_does_not_block_another_record(
+    cache: RecordCache, paths: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache.open(paths[0]).close()
+    opening, finish = threading.Event(), threading.Event()
+    real = shutil.copyfileobj
+
+    def slow(*args: Any) -> None:
+        opening.set()
+        finish.wait(30)
+        real(*args)
+
+    monkeypatch.setattr(shutil, "copyfileobj", slow)
+    miss = threading.Thread(target=lambda: cache.open(paths[1]).close())
+    hit = threading.Thread(target=lambda: cache.open(paths[0]).close())
+    miss.start()
+    assert opening.wait(30)
+    hit.start()
+    hit.join(5)
+    blocked = hit.is_alive()
+    finish.set()
+    miss.join()
+    hit.join()
+    assert not blocked
 
 
 def test_module_door_is_one_shared_cache(paths: list[Path]) -> None:

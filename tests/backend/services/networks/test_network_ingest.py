@@ -8,11 +8,13 @@ project HTTP API and read back from the listing and the disk.
 
 from __future__ import annotations
 
+import shutil
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import h5py
 import httpx
 import pytest
 import respx
@@ -49,6 +51,7 @@ from pypsa_app.backend.workdir.uploads import (
 from tests.support.flows import local_git_origin
 from tests.support.git import git, seed_workflow
 from tests.support.jobs import drain_jobs
+from tests.support.linked_files import add_reference, write_marker
 from tests.support.networks import listing, settled, unconvertible_network, upload
 from tests.support.settings import settings_override
 from tests.support.users import (
@@ -263,6 +266,26 @@ def test_a_corrupt_upload_lists_failed_and_leaves_no_record(
 
     assert res.status_code == 200, res.text
     assert path not in listing(client, project.id)
+
+
+@pytest.mark.parametrize("suffix", [".nc", ".h5"])
+def test_an_upload_with_data_in_another_file_lists_failed_with_the_reason(
+    app: FastAPI, sources: dict[str, Path], tmp_path: Path, suffix: str, db: Session
+) -> None:
+    linked = tmp_path / f"linked{suffix}"
+    shutil.copy(sources[suffix], linked)
+    with h5py.File(linked, "r+") as f:
+        add_reference(f, "storage", write_marker(tmp_path / "outside"))
+    client = TestClient(app)
+    project = add_project(db, admin_user(db))
+
+    path = upload(client, linked, str(project.id))
+    entry = settled(client, project.id, path, "failed")
+
+    assert "external storage" in entry["error"]
+    assert "/" not in entry["error"]
+    root = workdir_of(project.id)
+    assert not (root / "networks").exists() or not any((root / "networks").iterdir())
 
 
 def test_an_unconvertible_network_lists_failed_without_naming_a_path(

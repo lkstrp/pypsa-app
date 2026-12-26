@@ -43,6 +43,7 @@ from pypsa_app.backend.workdir.paths import WorkflowNotReadyError
 from recordstats import (
     AttributeNotFoundError,
     FlatRecordRequired,
+    RecordUnavailableError,
     StatisticsQueryError,
 )
 
@@ -169,8 +170,9 @@ def test_sanitize_error_keeps_a_domain_detail_and_hides_the_rest(
     [
         (FlatRecordRequired(), 422),
         (AttributeNotFoundError("no such attribute"), 404),
+        (RecordUnavailableError("disk full"), 503),
     ],
-    ids=["flat-record", "missing-attribute"],
+    ids=["flat-record", "missing-attribute", "record-unavailable"],
 )
 def test_a_recordstats_refusal_maps_to_its_status(exc: Exception, status: int) -> None:
     assert recordstats_status(exc) == status

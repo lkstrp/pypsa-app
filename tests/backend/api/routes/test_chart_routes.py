@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import shutil
 import uuid
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+import h5py
 import pytest
+import rasterio
 from fastapi.testclient import TestClient
 from limits.aio.storage import MemoryStorage
 
@@ -17,6 +22,7 @@ from pypsa_app.backend.services.charts.sources import sankey as sankey_source
 from pypsa_app.backend.workdir.paths import project_dir
 from tests.backend.services.charts.inputs import write_grid
 from tests.support.door import add_pypsa_eur_run
+from tests.support.linked_files import MARKER, add_reference, write_marker
 from tests.support.networks import add_record_network, dispatch_network, solved
 from tests.support.settings import settings_override
 from tests.support.users import (
@@ -27,8 +33,12 @@ from tests.support.users import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from fastapi import APIRouter, FastAPI
     from sqlalchemy.orm import Session
+
+GALLERY_INPUTS = Path(__file__).parents[2] / "services" / "charts" / "gallery_inputs"
 
 _QUERY = {"metric": "optimal_capacity", "groupby": ["carrier"]}
 
@@ -283,6 +293,62 @@ def test_a_present_file_renders_with_credit_and_no_networks(
     assert body["networks"] == []
     assert body["credit"] == "ERA5"
     assert body["data"]["kind"] == "grid"
+
+
+def _linked_netcdf(path: Path, marker: Path) -> None:
+    write_grid(path, variable="wind")
+    with h5py.File(path, "r+") as f:
+        add_reference(f, "storage", marker)
+
+
+def _linked_geotiff(path: Path, marker: Path) -> None:
+    shutil.copy(GALLERY_INPUTS / "cells.tif", path)
+    with rasterio.open(path, "r+") as dst:
+        dst.update_tags(ns="OVERVIEWS", OVERVIEW_FILE=str(marker))
+
+
+def _linked_geojson(path: Path, marker: Path) -> None:
+    body = json.loads((GALLERY_INPUTS / "regions.geojson").read_text())
+    body["crs"] = {"type": "link", "properties": {"href": marker.as_uri()}}
+    path.write_text(json.dumps(body))
+
+
+@pytest.mark.parametrize(
+    ("file", "source", "craft", "reason"),
+    [
+        ("cells.nc", "grid", _linked_netcdf, "external storage"),
+        ("cells.tif", "grid", _linked_geotiff, "an overview file"),
+        ("regions.geojson", "geometry", _linked_geojson, "links its coordinate"),
+    ],
+    ids=["netcdf", "geotiff", "geojson"],
+)
+def test_a_file_that_points_at_another_is_a_422_with_the_reason(
+    app: FastAPI,
+    db: Session,
+    tmp_path: Path,
+    file: str,
+    source: str,
+    craft: Callable[[Path, Path], None],
+    reason: str,
+) -> None:
+    owner = add_user(db)
+    project = add_project(db, owner)
+    authenticate_as(app, owner)
+    target = project_dir(project) / "inputs" / file
+    target.parent.mkdir(parents=True)
+    craft(target, write_marker(tmp_path / "outside"))
+    definition = {"source": source, "query": {}, "files": [f"inputs/{file}"]}
+
+    res = TestClient(app).post(
+        "/charts/render",
+        json={"project_id": str(project.id), "definition": definition},
+    )
+
+    assert res.status_code == 422, res.text
+    assert f"inputs/{file}" in res.json()["detail"]
+    assert reason in res.json()["detail"]
+    assert "marker" not in res.text
+    assert MARKER.decode() not in res.text
 
 
 def test_an_oversized_sankey_is_a_422(

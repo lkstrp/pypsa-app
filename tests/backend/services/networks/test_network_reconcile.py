@@ -9,6 +9,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
+import h5py
 import httpx
 import pytest
 import respx
@@ -49,6 +50,7 @@ from pypsa_app.worker.jobs import reconcile as worker_reconcile
 from pypsa_app.worker.jobs.reconcile import entry
 from tests.support.drip import header_drip_server
 from tests.support.git import mark_checkout
+from tests.support.linked_files import add_reference, write_marker
 from tests.support.networks import (
     add_network,
     age_partial,
@@ -133,6 +135,21 @@ def test_a_network_source_converts_and_clears_its_verdict(env) -> None:
     assert (root / "study.record").is_dir()
     assert "study.nc" not in verdicts(db, project)
     assert [e.state for e in scan(db, project, live=False).entries] == ["ready"]
+
+
+def test_a_network_with_data_in_another_file_fails_with_the_reason(
+    env, tmp_path: Path
+) -> None:
+    db, project, root = env
+    write_nc(root / "study.nc")
+    with h5py.File(root / "study.nc", "r+") as f:
+        add_reference(f, "link", write_marker(tmp_path / "outside"))
+
+    reconcile(project)
+
+    (listed,) = scan(db, project, live=False).entries
+    assert listed.state == "failed"
+    assert "an external link" in listed.error
 
 
 def test_an_unprocessable_source_fails_for_good(env) -> None:

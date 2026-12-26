@@ -28,7 +28,12 @@ from recordstats.errors import (
     CorruptRecordError,
     RecordReadError,
 )
-from recordstats.record import corrupt, port_columns, record_name
+from recordstats.record import (
+    close_datarecord,
+    corrupt,
+    port_columns,
+    record_name,
+)
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -806,7 +811,7 @@ class RecordViews:
 
     def close(self) -> None:
         """Close the record's workspace, and with it the shared connection."""
-        self._record.workspace.close()
+        close_datarecord(self._record)
 
     def _read(self, sql: str) -> pd.DataFrame:
         """Run `sql` on the shared connection.

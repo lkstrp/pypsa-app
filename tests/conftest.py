@@ -114,7 +114,7 @@ def _skip_or_fail(reason: str | None, require_env: str) -> None:
 
 @pytest.fixture(autouse=True)
 def _process_state() -> Iterator[None]:
-    """Isolate every test from process state (settings, singletons and the nudge).
+    """Isolate every test from process state, such as settings and singletons.
 
     Also drops a developer's `PYPSA_APP_APP_KNOWLEDGE_DIR`: unit tests read the
     bundled tree unless passed `app.knowledge_dir`. Takes no fixtures and must be
@@ -127,6 +127,7 @@ def _process_state() -> Iterator[None]:
     from pypsa_app.backend import process_state
     from pypsa_app.backend.jobs import nudge
     from pypsa_app.backend.jobs.nudge import MemoryJobNudge
+    from recordstats import set_record_link_roots, set_record_pin_dir
 
     instance = settings_module.current()
     settings_module.install_overrides(app={"knowledge_dir": None})
@@ -134,6 +135,8 @@ def _process_state() -> Iterator[None]:
     settings_module.install(instance)
     process_state.reset()
     nudge.install(MemoryJobNudge())
+    set_record_link_roots()
+    set_record_pin_dir(None)
 
 
 @pytest.fixture(autouse=True)
