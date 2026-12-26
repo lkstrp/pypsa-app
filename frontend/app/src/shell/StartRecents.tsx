@@ -20,7 +20,7 @@ export function StartRecents() {
 }
 
 function RecentRows() {
-  const { projects } = useRecentProjects()
+  const projects = useRecentProjects()
   if (projects.length === 0) return null
   return (
     <section aria-label="Recent projects" className="flex w-full flex-col gap-1">

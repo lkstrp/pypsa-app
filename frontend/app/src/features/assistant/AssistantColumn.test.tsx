@@ -46,6 +46,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { RegionSelector } from "@/features/feedback/RegionSelector"
 import { agentKeys, authKeys, projectFilterQ, seedSessionView } from "@/lib/api/queries"
 import AssistantColumn from "./AssistantColumn"
+import { ChatTitle } from "@/features/assistant"
 import { HiddenAgentStatus } from "./HiddenAgentStatus"
 import { assistantMessage, holdBack, toolCall, userMessage } from "./chat-pane.test.fixtures"
 import { clearChatDraft, newChatDraftKey, peekChatDraft, sessionDraftKey } from "./drafts"
@@ -1184,5 +1185,57 @@ describe("agent shortcuts", () => {
     await userEvent.keyboard("{Control>}{Shift>}o{/Shift}{/Control}")
     expect(await screen.findByText("What should we look at?")).toBeInTheDocument()
     await expectActive(null)
+  })
+})
+
+describe("ChatTitle", () => {
+  it("names the chat and offers Rename and Delete", async () => {
+    routes({ sessions: TWO })
+    renderUi(<ChatTitle projectId={ALPHA} />)
+
+    await userEvent.click(await screen.findByRole("button", { name: "Grid capacity" }))
+    expect(await screen.findByRole("menuitem", { name: "Delete" })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename" }))
+    const input = await screen.findByRole("textbox", { name: "Session name" })
+    await userEvent.clear(input)
+    await userEvent.type(input, "Renamed{Enter}")
+
+    await waitFor(() =>
+      expect(
+        http.requests.find((r) => r.method === "PATCH" && r.path === "/api/v1/agent/sessions/s1")
+          ?.body,
+      ).toEqual({ name: "Renamed" }),
+    )
+  })
+
+  it("is plain text for a viewer", async () => {
+    routes({ sessions: TWO })
+    http.route(`/api/v1/projects/${ALPHA}`, project(ALPHA, "Alpha", "viewer"))
+    renderUi(<ChatTitle projectId={ALPHA} />)
+
+    expect(await screen.findByText("Grid capacity")).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole("button")).not.toBeInTheDocument())
+  })
+
+  it("says New chat for the empty composer", async () => {
+    routes({ sessions: TWO })
+    useActiveSessions.getState().startNewChat(ALPHA)
+    renderUi(<ChatTitle projectId={ALPHA} />)
+
+    expect(await screen.findByText("New chat")).toBeInTheDocument()
+    expect(screen.queryByRole("button")).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ["loads", 200],
+    ["fails to load", 500],
+  ])("shows nothing while the list %s", async (_, status) => {
+    routes()
+    http.route(SESSIONS_PATH, status === 200 ? [] : { detail: "boom" }, status)
+    holdBack(SESSIONS_PATH, status === 200 ? 1000 : 0)
+    const { container } = renderApp(<ChatTitle projectId={ALPHA} />, { stub: http })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    expect(container).toBeEmptyDOMElement()
   })
 })

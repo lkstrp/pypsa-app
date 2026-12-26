@@ -1,5 +1,8 @@
-import { Suspense, type CSSProperties } from "react"
+import { Suspense, useEffect, useEffectEvent, type CSSProperties } from "react"
+import { X } from "lucide-react"
 import { QueryBoundary } from "@/components/QueryBoundary"
+import { Button } from "@/components/ui/button"
+import { Sheet, SheetClose, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Surface } from "@/components/ui/surface"
 import { SHELL } from "@/lib/shell-dimensions"
 import { cn } from "@/lib/utils"
@@ -31,20 +34,75 @@ export function Inspector({
       )}
       style={{ "--inspector-width": `${SHELL.inspector}px` } as CSSProperties}
     >
-      {sections.map((section) => {
-        const Section = section.component
-        return (
-          <Surface key={section.id} variant="rule" render={<section />} className="px-4 py-3.5">
-            <h2 className="mb-2 text-2xs font-medium text-muted-foreground">{section.label}</h2>
-            {/* The content shows the tab's missing state; a section never shows the router's not-found page. */}
-            <QueryBoundary notFound={null}>
-              <Suspense fallback={<PaneSkeleton />}>
-                <Section desc={desc} />
-              </Suspense>
-            </QueryBoundary>
-          </Surface>
-        )
-      })}
+      <InspectorSections desc={desc} sections={sections} />
     </Surface>
   )
+}
+
+/** The inspector on a phone: the column's sections as a bottom sheet over the content. */
+export function InspectorSheet({
+  desc,
+  sections,
+  open,
+  onClose,
+}: {
+  desc: TabDescriptor
+  sections: TabKind["inspector"]
+  open: boolean
+  onClose: () => void
+}) {
+  // A tab switch unmounts this and a hidden Activity runs the cleanup, but may leave the portal up.
+  const close = useEffectEvent(onClose)
+  useEffect(() => () => close(), [])
+  return (
+    <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
+      <SheetContent
+        side="bottom"
+        variant="card"
+        showCloseButton={false}
+        className="max-h-3/4 bg-inspector max-md:[&_button]:min-h-11 max-md:[&_input]:min-h-11"
+      >
+        <Surface
+          variant="rule"
+          className="flex shrink-0 items-center justify-between py-1 pr-1 pl-4"
+        >
+          <SheetTitle className="text-sm">Inspector</SheetTitle>
+          <SheetClose
+            render={<Button aria-label="Close" variant="muted" size="icon-sm" />}
+            className="max-md:size-11"
+          >
+            <X />
+          </SheetClose>
+        </Surface>
+        <div className="min-h-0 overflow-y-auto">
+          <InspectorSections desc={desc} sections={sections} onJump={onClose} />
+        </div>
+      </SheetContent>
+    </Sheet>
+  )
+}
+
+function InspectorSections({
+  desc,
+  sections,
+  onJump,
+}: {
+  desc: TabDescriptor
+  sections: TabKind["inspector"]
+  onJump?: () => void
+}) {
+  return sections.map((section) => {
+    const Section = section.component
+    return (
+      <Surface key={section.id} variant="rule" render={<section />} className="px-4 py-3.5">
+        <h2 className="mb-2 text-2xs font-medium text-muted-foreground">{section.label}</h2>
+        {/* A section never shows the router's not-found page, the content shows the missing state. */}
+        <QueryBoundary notFound={null}>
+          <Suspense fallback={<PaneSkeleton />}>
+            <Section desc={desc} onJump={onJump} />
+          </Suspense>
+        </QueryBoundary>
+      </Surface>
+    )
+  })
 }

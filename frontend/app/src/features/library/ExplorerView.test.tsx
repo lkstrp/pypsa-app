@@ -1,4 +1,4 @@
-/** The Explorer view at the app shell, beside the rail or in the sheet. */
+/** The Explorer view at the app shell, beside the rail or in the drawer. */
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { Route, Routes } from "react-router"
@@ -315,10 +315,10 @@ describe("ExplorerView", () => {
     expect(await inPanel().findByText("just now")).toBeInTheDocument()
   })
 
-  it("closes the sheet on a row pick below md", async () => {
+  it("closes the drawer on a row pick on a phone", async () => {
     window.innerWidth = 500
     render()
-    act(() => useShellStore.getState().setSheetView("explorer"))
+    act(() => useShellStore.getState().openDrawer("p1", "explorer"))
     await settled()
     await userEvent.click(await button(/base case/i))
     expect(stageKeys()).toEqual(["network:n1"])

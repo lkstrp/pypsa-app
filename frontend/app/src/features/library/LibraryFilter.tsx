@@ -29,7 +29,7 @@ export function LibraryFilter({
       <SearchInput
         variant="command"
         // Below md the input keeps its 16px, under which iOS zooms in on focus.
-        inputClassName="md:text-panel"
+        inputClassName="max-md:h-11 md:text-panel"
         value={query}
         onChange={onQueryChange}
         autoFocus
@@ -38,7 +38,11 @@ export function LibraryFilter({
         }
         aria-label="Search library"
       />
-      <div className="flex flex-wrap gap-1.25" role="group" aria-label="Filter by kind">
+      <div
+        className="flex flex-wrap gap-1.25 max-md:[&_button]:min-h-11"
+        role="group"
+        aria-label="Filter by kind"
+      >
         <Toggle
           variant="chip"
           size="sm"

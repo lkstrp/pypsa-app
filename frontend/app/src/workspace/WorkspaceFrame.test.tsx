@@ -35,7 +35,6 @@ import { useNetworkDetail } from "@/lib/api/queries"
 
 const setFrame = (patch: Partial<FrameState>) =>
   useLayoutStore.setState((s) => ({ frame: { ...s.frame, ...patch } }))
-import { ChatToggle } from "./ChatToggle"
 import { WorkspaceFrame } from "./WorkspaceFrame"
 import WorkspaceShell from "./WorkspaceShell"
 
@@ -246,18 +245,15 @@ const renderFrame = ({
   chat = true,
   agent = "ready" as AgentState,
   path = "/projects/A",
-  toggle = false,
 }: {
   chat?: boolean
   agent?: AgentState
   path?: string
-  toggle?: boolean
 } = {}) =>
   renderApp(
     <>
       <ShortcutHost />
       <AgentProbe />
-      {toggle && <ChatToggle />}
       <WorkspaceFrame assistant={chat ? <ChatStub /> : undefined}>
         <Stage empty={HOME} />
       </WorkspaceFrame>
@@ -271,6 +267,8 @@ const openTab = () =>
   useLayoutStore.getState().open({ kind: "network", path: "n1", projectId: "A" })
 const openSecondTab = () => openTabDoor({ kind: "network", path: "n2", projectId: "A" })
 const closeTab = () => useLayoutStore.getState().close({ kind: "network", id: "n1" })
+const setMobileView = (view: "editor" | "chat") =>
+  act(() => useLayoutStore.getState().setMobileView(view))
 
 describe("WorkspaceFrame on desktop", () => {
   it("shows the column beside the empty stage's Home, with no handle collapsing it", async () => {
@@ -501,15 +499,6 @@ describe("WorkspaceFrame on desktop", () => {
   })
 })
 
-describe("ChatToggle", () => {
-  it("renders nothing on desktop", async () => {
-    renderFrame({ toggle: true })
-    await screen.findByTestId("chat-pane")
-
-    expect(screen.queryByRole("button", { name: /show (assistant|stage)/i })).toBeNull()
-  })
-})
-
 describe("on mobile", () => {
   beforeEach(() => {
     mobileFlag.set(true)
@@ -521,8 +510,18 @@ describe("on mobile", () => {
       .getAllByRole("tab")
       .findIndex((t) => t.getAttribute("aria-selected") === "true")
 
+  it("puts the chat on a card its panel does not clip", async () => {
+    renderFrame()
+    await screen.findByTestId("chat-pane")
+
+    setMobileView("chat")
+
+    expect(screen.getByRole("region", { name: "Chat" })).toHaveAttribute("data-surface", "card")
+    expect(screen.getByTestId("assistant")).toHaveClass("overflow-card!")
+  })
+
   it("shows the stage first, with no handle", async () => {
-    renderFrame({ toggle: true })
+    renderFrame()
     await screen.findByTestId("chat-pane")
 
     expect(chat()).not.toBeVisible()
@@ -531,7 +530,7 @@ describe("on mobile", () => {
   })
 
   it("swaps stage and assistant both ways, keeping the active tab and the draft", async () => {
-    renderFrame({ toggle: true })
+    renderFrame()
     await screen.findByTestId("chat-pane")
     act(() => openTab())
     act(() => openSecondTab())
@@ -540,16 +539,12 @@ describe("on mobile", () => {
     const box = draftBox()
     await userEvent.type(box, "half-typed")
 
-    const toggle = screen.getByRole("button", { name: "Show assistant" })
-    expect(toggle).toHaveAttribute("aria-pressed", "false")
-    await userEvent.click(toggle)
+    setMobileView("chat")
 
     expect(chat()).toBeVisible()
     expect(screen.queryByRole("tab")).not.toBeInTheDocument()
 
-    const pressed = screen.getByRole("button", { name: "Show stage" })
-    expect(pressed).toHaveAttribute("aria-pressed", "true")
-    await userEvent.click(pressed)
+    setMobileView("editor")
 
     expect(chat()).not.toBeVisible()
     expect(within(editorTabStrip()).getAllByRole("tab")).toHaveLength(2)
@@ -571,7 +566,6 @@ const renderShell = (path = "/projects/A") =>
   renderApp(
     <>
       <ShortcutHost />
-      <ChatToggle />
       <Routes>
         <Route
           path="projects/:projectId/*"
@@ -607,17 +601,15 @@ describe("the workspace shell's chat-only mode", () => {
     renderShell()
 
     expect(await screen.findByTestId("home")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Show assistant" })).toBeInTheDocument()
     expect(screen.getByTestId("editor-area")).toBeInTheDocument()
   })
 
-  it("shows the chat pane and no chat toggle on mobile for an empty project", async () => {
+  it("shows the chat pane on mobile for an empty project", async () => {
     mobileFlag.set(true)
     routeProject(fetchStub, ALPHA)
     renderShell()
 
     await waitFor(() => expect(screen.getByTestId("chat-pane")).toBeVisible())
-    expect(screen.queryByRole("button", { name: /show (assistant|stage)/i })).toBeNull()
   })
 })
 
@@ -810,10 +802,11 @@ describe("the inspector column", () => {
     expect(useLayoutStore.getState().activeProjectId).toBe("A")
   })
 
-  it("shows no button on mobile", async () => {
+  it("shows no column on mobile, whatever the flag says", async () => {
     await renderOpen("n1")
+    act(() => useLayoutStore.getState().setInspector(netRef("n1"), true))
     await setMobile(true)
-    expect(button()).toBeNull()
+    expect(column()).toBeNull()
   })
 })
 

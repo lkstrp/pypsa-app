@@ -57,6 +57,7 @@ describe("persistence", () => {
     expect(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state).toEqual({
       recentProjects: ["p1"],
       views: {},
+      lastViews: {},
     })
   })
 
@@ -83,7 +84,7 @@ describe("persistence", () => {
 
   it("falls back to defaults for non-record input", () => {
     for (const bad of ["x", null, 7, ["a"]]) {
-      expect(parseShellState(bad)).toEqual({ recentProjects: [], views: {} })
+      expect(parseShellState(bad)).toEqual({ recentProjects: [], views: {}, lastViews: {} })
     }
   })
 })
@@ -97,7 +98,8 @@ describe("views", () => {
 
   it("starts with none open", () => {
     expect(store().views).toEqual({})
-    expect(store().sheetView).toBeNull()
+    expect(store().lastViews).toEqual({})
+    expect(store().drawerOpen).toBe(false)
   })
 
   it("remembers a different view per project after a rehydrate", async () => {
@@ -115,10 +117,35 @@ describe("views", () => {
     expect(store().views).toEqual({})
   })
 
-  it("keeps the sheet out of storage", () => {
-    store().setSheetView("chats")
-    store().visitProject("p1")
-    expect(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state).not.toHaveProperty("sheetView")
+  it("remembers the last view past a close and a rehydrate", async () => {
+    store().openView("p1", "explorer")
+    store().closeView("p1")
+    await rehydrate(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state)
+    expect(store().lastViews).toEqual({ p1: "explorer" })
+    expect(store().views).toEqual({})
+  })
+
+  it("remembers a view picked in the drawer and leaves the desktop's closed", () => {
+    store().openDrawer("p1", "explorer")
+    expect(store().drawerOpen).toBe(true)
+    expect(store().lastViews).toEqual({ p1: "explorer" })
+    expect(store().views).toEqual({})
+    store().closeDrawer()
+    store().openDrawer("p1")
+    expect(store().drawerOpen).toBe(true)
+    expect(store().lastViews).toEqual({ p1: "explorer" })
+  })
+
+  it("keeps the drawer out of storage", () => {
+    store().openDrawer("p1", "chats")
+    expect(JSON.parse(localStorage.getItem("pypsa-sidebar")!).state).not.toHaveProperty(
+      "drawerOpen",
+    )
+  })
+
+  it("drops unknown last views", async () => {
+    await rehydrate({ lastViews: { p1: "chats", p2: "library" } })
+    expect(store().lastViews).toEqual({ p1: "chats" })
   })
 
   it.each(VIEW_IDS)("keeps a stored %s view", (id) => {

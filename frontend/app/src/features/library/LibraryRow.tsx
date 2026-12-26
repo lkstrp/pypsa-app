@@ -87,7 +87,7 @@ export function GroupHeader({
       render={
         <button type="button" aria-expanded={!folded} title={group.title} onClick={onToggle} />
       }
-      className="h-6 min-w-0 flex-nowrap gap-1 border-0 pt-1 pr-2 pb-0 pl-6 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+      className="h-6 min-w-0 flex-nowrap gap-1 border-0 pt-1 pr-2 pb-0 pl-6 text-left text-xs font-medium text-muted-foreground hover:text-foreground max-md:min-h-11 max-md:pt-0"
     >
       {group.icon}
       <span className="truncate">{group.label}</span>
@@ -150,6 +150,7 @@ export function LibraryRow({
     <RenameInput
       initial={row.label}
       label={`Rename ${row.label}`}
+      className="max-md:min-h-11"
       onDone={(value) => finishRename(value, row.label, rename)}
     />
   ) : (

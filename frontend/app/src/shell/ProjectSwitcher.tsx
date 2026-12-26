@@ -1,8 +1,7 @@
-/** The project switcher, a popover of projects and actions opened from the rail or the phone's title bar. */
+/** The project switcher, a popover of projects and actions opened from the rail. */
 import { useState } from "react"
-import { Check, ChevronsUpDown, Folder, FolderKanban, FolderPlus, Settings } from "lucide-react"
+import { Check, Folder, FolderKanban, FolderPlus, Settings } from "lucide-react"
 import { useNavigate } from "react-router"
-import pypsaLogo from "@/assets/pypsa-logo.svg"
 import { Button } from "@/components/ui/button"
 import { SearchInput } from "@/components/list-controls"
 import { Item } from "@/components/ui/item"
@@ -14,7 +13,6 @@ import { Separator } from "@/components/ui/separator"
 import { Surface } from "@/components/ui/surface"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useDebounced } from "@/lib/use-debounced"
-import { cn } from "@/lib/utils"
 import { showDialog } from "@/lib/stores/dialogs"
 import { useRecentProjects } from "./recent-projects"
 
@@ -27,16 +25,16 @@ const firstGrapheme = (name: string) =>
 /** `projectId` comes from the URL, so the switcher names the project before the lazy workspace makes it active. */
 export function ProjectSwitcher({
   projectId,
-  placement = "bar",
+  onPick,
 }: {
   projectId: string
-  placement?: "bar" | "rail"
+  /** A row of the popover was used. */
+  onPick?: () => void
 }) {
-  const rail = placement === "rail"
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
-  const { projects: recents, isPending } = useRecentProjects()
+  const recents = useRecentProjects()
   const all = useProjects().data?.data
   // The name lookup holds one page, so a search asks the server to reach every project.
   const searchQ = buildFilterQ(useDebounced(query, 200), {})
@@ -52,10 +50,6 @@ export function ProjectSwitcher({
     all?.find((p) => p.id === projectId)?.name ??
     detail
 
-  // Gate on the unanswered state, not missing `data`, so an errored lookup still renders the switcher.
-  // The rail keeps its trigger regardless, so the icons below never jump.
-  if (!rail && isPending && current === undefined) return null
-
   const needle = query.trim().toLowerCase()
   // Until the server answers the latest keystroke, the last answer is narrowed in the browser.
   const pool = (searchQ !== undefined && searched) || all || []
@@ -67,6 +61,7 @@ export function ProjectSwitcher({
   }
   const go = (to: string) => {
     close()
+    onPick?.()
     navigate(to)
   }
 
@@ -78,48 +73,23 @@ export function ProjectSwitcher({
         if (!next) setQuery("")
       }}
     >
-      {rail ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <PopoverTrigger render={<Button variant="rail" aria-label="Switch project" />} />
-            }
-          >
-            <Surface
-              variant="mark"
-              render={<span />}
-              className="flex size-6.5 items-center justify-center text-xs font-semibold text-foreground"
-            >
-              {current ? firstGrapheme(current).toUpperCase() : <Folder className="size-3.5" />}
-            </Surface>
-          </TooltipTrigger>
-          <TooltipContent side="right">
-            {current ? `${current}: switch project` : "Switch project"}
-          </TooltipContent>
-        </Tooltip>
-      ) : (
-        <PopoverTrigger
-          render={
-            <Button
-              variant="bar"
-              size="sm"
-              aria-label="Switch project"
-              className="h-7 min-w-0 shrink justify-start gap-1 px-1.5"
-            />
-          }
+      <Tooltip>
+        <TooltipTrigger
+          render={<PopoverTrigger render={<Button variant="rail" aria-label="Switch project" />} />}
         >
-          <span className="truncate font-semibold text-foreground">
-            {current ?? "Open a project"}
-          </span>
-          <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
-        </PopoverTrigger>
-      )}
-      <PopoverContent
-        variant="panel"
-        side={rail ? "right" : "bottom"}
-        align="start"
-        className="w-85"
-      >
+          <Surface
+            variant="mark"
+            render={<span />}
+            className="flex size-6.5 items-center justify-center text-xs font-semibold text-foreground"
+          >
+            {current ? firstGrapheme(current).toUpperCase() : <Folder className="size-3.5" />}
+          </Surface>
+        </TooltipTrigger>
+        <TooltipContent side="right">
+          {current ? `${current}: switch project` : "Switch project"}
+        </TooltipContent>
+      </Tooltip>
+      <PopoverContent variant="panel" side="right" align="start" className="w-85">
         <div className="p-2">
           <SearchInput
             type="search"
@@ -127,7 +97,7 @@ export function ProjectSwitcher({
             placeholder="Search projects…"
             value={query}
             onChange={setQuery}
-            inputClassName="h-8"
+            inputClassName="h-8 max-md:h-11"
           />
         </div>
         {!needle && rows.length > 0 && (
@@ -169,14 +139,9 @@ export function ProjectSwitcher({
           <div className="px-3 py-1.5 text-muted-foreground">No projects match</div>
         )}
         <Separator className="mt-1" />
-        <div className={cn("py-1", rail && "px-1")}>
+        <div className="px-1 py-1">
           <Item variant="panel" render={rowButton} onClick={() => go("/projects")}>
-            {/* On the rail the logo means Start. */}
-            {rail ? (
-              <FolderKanban className="size-3.5" />
-            ) : (
-              <img src={pypsaLogo} alt="" className="size-3.5" />
-            )}
+            <FolderKanban className="size-3.5" />
             All projects
           </Item>
           <Item variant="panel" render={rowButton} onClick={() => go("/projects/new")}>
@@ -189,6 +154,7 @@ export function ProjectSwitcher({
               render={rowButton}
               onClick={() => {
                 close()
+                onPick?.()
                 showDialog({ kind: "edit-project", projectId })
               }}
             >

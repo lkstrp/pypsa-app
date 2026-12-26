@@ -25,11 +25,21 @@ import {
 } from "../helpers/api"
 import {
   stubAssistantReply,
+  stubAssistantSession,
   stubAssistantTimeline,
   type AssistantTimeline,
 } from "../helpers/assistant"
 import { createNetworkMap, growGlyphs, openNetworkMap } from "../helpers/map"
-import { expectChatOnly, openPalette, openView, rail } from "../helpers/shell"
+import {
+  drawer,
+  expectChatOnly,
+  openDrawer,
+  openPalette,
+  openView,
+  phoneBar,
+  rail,
+  tabsSwitch,
+} from "../helpers/shell"
 
 const OUTPUT_DIR = path.join(__dirname, "..", "..", "frontend", "screenshots")
 
@@ -37,6 +47,7 @@ const VIEWPORTS = [
   { width: 1280, height: 800 },
   { width: 1920, height: 1080 },
 ]
+const PHONE = { width: 390, height: 844 }
 const SCHEMES = ["light", "dark"] as const
 
 const REGIONS = path.join(__dirname, "..", "fixtures", "regions.geojson")
@@ -1003,4 +1014,71 @@ test.describe("signed-out auth pages", () => {
     await expect(page).toHaveURL(/\/setup$/)
     await captureAll(page, "auth-setup")
   })
+})
+
+test("capture the phone reference screenshots", async ({ page, request }) => {
+  fs.mkdirSync(OUTPUT_DIR, { recursive: true })
+  await page.setViewportSize(PHONE)
+  const capture = (stem: string) => captureAll(page, stem, undefined, { viewports: [PHONE] })
+
+  const suffix = randomUUID().slice(0, 8)
+  const project = await request.post("/api/v1/projects/", {
+    data: { name: `Design phone ${suffix}` },
+  })
+  expect(project.status(), await project.text()).toBe(201)
+  const { id: projectId } = (await project.json()) as { id: string }
+  const network = await importFixtureNetwork(request, projectId, `design-phone-net-${suffix}`)
+  const report = `Design report ${suffix}`
+  await createDocument(request, projectId, "report", report, {
+    markdown: `## Capacities\n\n${REPORT_BODY}\n\n## Next steps\n\nSolve the network.`,
+  })
+  const second = `Offshore wind curtailment ${suffix}`
+  await createDocument(request, projectId, "report", second, { markdown: "Placeholder." })
+  await stubAssistantSession(page, {
+    projectId,
+    name: "Capacity overview",
+    messages: [
+      { role: "user", parts: [{ type: "text", text: "What is installed today?" }] },
+      {
+        role: "assistant",
+        parts: [{ type: "text", text: "Wind leads with 12 GW, ahead of solar and gas." }],
+      },
+    ],
+  })
+
+  await page.goto(`/projects/${projectId}`)
+  const explorer = drawer(page).getByRole("region", { name: "Explorer", exact: true })
+  for (const row of [second, network.name, report]) {
+    await openDrawer(page)
+    await drawer(page).getByRole("button", { name: "Explorer", exact: true }).click()
+    await explorer.getByRole("button", { name: row }).click()
+    await expect(drawer(page)).toBeHidden()
+  }
+  await expect(tabsSwitch(page)).toHaveText(/3/)
+  await expect(page.getByRole("table").first()).toBeVisible()
+  await capture("phone-content")
+
+  await page.getByRole("button", { name: "Inspector", exact: true }).click()
+  const inspector = page.getByRole("dialog", { name: "Inspector" })
+  await expect(inspector.getByRole("heading", { name: "Outline" })).toBeVisible()
+  await capture("phone-inspector")
+  await inspector.getByRole("button", { name: "Close", exact: true }).click()
+
+  await phoneBar(page).getByRole("button", { name: "Chat", exact: true }).click()
+  await expect(page.getByText("Wind leads with 12 GW", { exact: false })).toBeVisible()
+  await capture("phone-chat")
+
+  await openDrawer(page)
+  await expect(explorer.getByRole("button", { name: report })).toBeVisible()
+  await capture("phone-drawer")
+  await drawer(page).getByRole("button", { name: "Switch project" }).click()
+  await expect(page.getByText("All projects")).toBeVisible()
+  await capture("phone-switcher")
+
+  await page.goto("/projects/new")
+  await expect(page.getByRole("heading", { name: "What do you want to model?" })).toBeVisible()
+  await capture("phone-start")
+  await page.goto("/projects")
+  await expect(page.getByRole("button", { name: "Project actions" }).first()).toBeVisible()
+  await capture("phone-projects")
 })

@@ -236,12 +236,12 @@ export function WorkspaceFrame({
                 defaultSize={chatOnly ? "100%" : `${CHAT_DEFAULT}%`}
                 minSize={chatOnly ? "0%" : `${SHELL.chatMin}px`}
                 maxSize={chatOnly ? "100%" : `${SHELL.chatMax * 100}%`}
-                className={paintsNothing || isMobile ? "overflow-hidden!" : "overflow-card!"}
+                className={paintsNothing ? "overflow-hidden!" : "overflow-card!"}
               >
                 <ShellCard
                   role="region"
                   aria-label="Chat"
-                  surface={isMobile ? "ground" : floats ? "floating" : "card"}
+                  surface={floats ? "floating" : "card"}
                   className={cn(
                     "h-full min-h-0",
                     // Positioned against the wrapper, so the collapsed panel does not clip it.

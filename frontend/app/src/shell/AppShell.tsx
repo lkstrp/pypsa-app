@@ -1,5 +1,5 @@
 /**
- * The application frame, with the rail beside the routed page or the top bar above it below `md`.
+ * The application frame, with the rail beside the routed page or the phone bar above it below `md`.
  * Run completion notices and dialogs live here so pages stay pure content.
  */
 import { Suspense, useEffect } from "react"
@@ -17,11 +17,11 @@ import { useShellStore } from "./store"
 import { AppDialogs } from "./AppDialogs"
 import { CommandPalette } from "./CommandPalette"
 import { focusComposer, routeHasComposer } from "./composer"
+import { PhoneBar } from "./PhoneBar"
 import { Rail } from "./Rail"
 import { RouteFallback } from "./RouteFallback"
 import { usePageScope } from "./scope"
-import { TitleBar } from "./TitleBar"
-import { ViewSheet } from "./ViewHost"
+import { SidebarDrawer } from "./SidebarDrawer"
 
 /** Root labels by first pathname segment, for the baseline document title. */
 const SECTIONS: Record<string, string> = {
@@ -53,9 +53,9 @@ export function AppShell() {
   useEffect(() => {
     if (projectId) useShellStore.getState().visitProject(projectId)
   }, [projectId])
-  // Cleared on the way out, not in, so a sheet opened while its project activates stays.
+  // Cleared on the way out, not in, so a drawer opened while its project activates stays.
   const scopeProjectId = scope.kind === "project" ? scope.projectId : undefined
-  useEffect(() => () => useShellStore.getState().setSheetView(null), [isMobile, scopeProjectId])
+  useEffect(() => () => useShellStore.getState().closeDrawer(), [isMobile, scopeProjectId])
 
   const inWorkspace = projectId !== undefined
   const hasComposer = routeHasComposer(pathname)
@@ -75,16 +75,16 @@ export function AppShell() {
   return (
     <>
       {/* The one place the outer gap is set; pages and the workspace bring no padding. */}
-      <div className="flex h-full min-h-0 flex-col md:flex-row md:gap-(--stage-gap) md:p-(--stage-gap)">
+      <div className="flex h-full min-h-0 flex-col gap-(--stage-gap) p-(--stage-gap) md:flex-row">
         {/* One slot for both, so crossing md never remounts the page. */}
-        {isMobile ? <TitleBar /> : <Rail />}
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col max-md:px-(--stage-gap) max-md:pb-(--stage-gap)">
+        {isMobile ? <PhoneBar /> : <Rail />}
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           <Suspense fallback={<RouteFallback />}>
             <Outlet />
           </Suspense>
         </main>
       </div>
-      {isMobile && <ViewSheet />}
+      {isMobile && <SidebarDrawer />}
       <CommandPalette />
       <AppDialogs />
       <ShortcutHost />

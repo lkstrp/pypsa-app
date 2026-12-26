@@ -521,6 +521,15 @@ describe("shortcut commands", () => {
     expect(byId("layout.redo").enabled!(FULL)).toBe(true)
   })
 
+  it("offers no layout undo or redo on a phone", () => {
+    resetLayoutStore()
+    useLayoutStore.getState().setActiveProject("p1")
+    useLayoutStore.getState().open({ kind: "report", reportId: "r1", projectId: "p1" })
+    expect(byId("layout.undo").enabled!({ ...FULL, isMobile: true })).toBe(false)
+    byId("layout.undo").run(FULL)
+    expect(byId("layout.redo").enabled!({ ...FULL, isMobile: true })).toBe(false)
+  })
+
   it("offers New chat in a workspace to an editor only and the shortcut list anywhere", () => {
     const editor = { ...FULL, canEditActiveProject: true }
     expect(byId("chat.new").enabled!(editor)).toBe(true)
@@ -714,16 +723,17 @@ describe("the view commands", () => {
     expect(command(id).enabled!(FULL)).toBe(true)
     command(id).run(FULL)
     expect(useShellStore.getState().views.p1).toBe(view)
-    expect(useShellStore.getState().sheetView).toBeNull()
+    expect(useShellStore.getState().drawerOpen).toBe(false)
     expect(stageKeys()).toEqual(before)
   })
 
   it.each([
     ["view.explorer", "explorer"],
     ["view.chats", "chats"],
-  ] as const)("%s opens the sheet below md", (id, view) => {
+  ] as const)("%s opens the drawer on a phone", (id, view) => {
     command(id).run({ ...FULL, isMobile: true })
-    expect(useShellStore.getState().sheetView).toBe(view)
+    expect(useShellStore.getState().drawerOpen).toBe(true)
+    expect(useShellStore.getState().lastViews).toEqual({ p1: view })
     expect(useShellStore.getState().views).toEqual({})
   })
 

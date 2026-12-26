@@ -11,6 +11,7 @@
 import { PaneState } from "@/workspace/stage/PaneState"
 import { fireEvent, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { Activity, useState } from "react"
 import type { Editor } from "@tiptap/core"
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { useDialogStore } from "@/lib/stores/dialogs"
@@ -129,6 +130,124 @@ describe("ReportTab", () => {
     expect(screen.getByText("Some text.")).toBeInTheDocument()
     expect(screen.getByRole("textbox", { name: "Report body" })).toBeInTheDocument()
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
+  })
+
+  // The phone hides the stage behind the chat this way, which runs every effect cleanup.
+  const hideable = async () => {
+    function Hideable() {
+      const [hidden, setHidden] = useState(false)
+      return (
+        <>
+          <button type="button" onClick={() => setHidden((v) => !v)}>
+            flip
+          </button>
+          <Activity mode={hidden ? "hidden" : "visible"}>
+            <Harness />
+          </Activity>
+        </>
+      )
+    }
+    seedTab()
+    renderApp(<Hideable />, { stub: http })
+    await screen.findByText("Some text.")
+    const user = userEvent.setup()
+    return () => user.click(screen.getByRole("button", { name: "flip" }))
+  }
+
+  it("keeps the report and its edit through a hidden Activity", async () => {
+    http.route("/api/v1/projects/p1/documents/r1", report())
+    const flip = await hideable()
+    liveEditor().chain().focus("end").insertContent(" Kept.").run()
+    http.reply(report({ markdown: "## Section\n\nSome text. Kept.", version: 2 }))
+
+    await flip()
+    await flip()
+
+    expect(await screen.findByText("Some text. Kept.")).toBeVisible()
+    expect(liveEditor().isDestroyed).toBe(false)
+  })
+
+  it("comes back with the server copy when the save on hiding conflicts", async () => {
+    http.route("/api/v1/projects/p1/documents/r1", report())
+    const flip = await hideable()
+    liveEditor().chain().focus("end").insertContent(" Mine.").run()
+    const server = report({ markdown: "## Section\n\nTheir text.", version: 6 })
+    http.reply({ detail: "This report changed since you opened it.", document: server }, 409)
+
+    await flip()
+    await vi.waitFor(() => expect(peekStash(REPORT_ID)?.markdown).toContain("Mine."))
+    await flip()
+
+    expect(await screen.findByText("Their text.")).toBeVisible()
+    expect(screen.queryByText("Some text. Mine.")).not.toBeInTheDocument()
+  })
+
+  const putBodies = () =>
+    apiRequests(http)
+      .filter((r) => r.method === "PUT")
+      .map((r) => r.body as { version: number; name?: string; body?: { markdown: string } })
+  const nextPut = async (n: number) => {
+    await vi.waitFor(() => expect(putBodies()).toHaveLength(n), { timeout: 3000 })
+    return putBodies()[n - 1]
+  }
+  const retitle = () =>
+    fireEvent.change(screen.getByRole("textbox", { name: "Report title" }), {
+      target: { value: "Renamed" },
+    })
+
+  const conflictWhileHidden = async (markdown: string) => {
+    http.route("/api/v1/projects/p1/documents/r1", report())
+    const flip = await hideable()
+    liveEditor().chain().focus("end").insertContent(" Mine.").run()
+    const server = report({ markdown, version: 6 })
+    http.reply({ detail: "This report changed since you opened it.", document: server }, 409)
+    await flip()
+    await vi.waitFor(() => expect(peekStash(REPORT_ID)?.markdown).toContain("Mine."))
+    await flip()
+    await screen.findByText(/text\./)
+  }
+
+  it("saves an edit back to the old text after a conflict while hidden", async () => {
+    await conflictWhileHidden("## Section\n\nTheir text.")
+    http.reply(report({ version: 7 }))
+    liveEditor().commands.setContent("## Section\n\nSome text.", {
+      contentType: "markdown",
+      emitUpdate: true,
+    })
+
+    expect(await nextPut(2)).toMatchObject({
+      version: 6,
+      body: { markdown: "## Section\n\nSome text." },
+    })
+  })
+
+  it("sends no body with a rename after a conflict while hidden", async () => {
+    // Not the editor's own spelling of bold, so the stored text is no baseline.
+    await conflictWhileHidden("## Section\n\n__Their__ text.")
+    http.reply(report({ name: "Renamed", version: 6 }))
+    retitle()
+
+    const put = await nextPut(2)
+    expect(put.name).toBe("Renamed")
+    expect(put).not.toHaveProperty("body")
+  })
+
+  it("sends no body with a rename after the save on hiding rewrote the text", async () => {
+    http.route("/api/v1/projects/p1/documents/r1", report())
+    const flip = await hideable()
+    liveEditor().chain().focus("end").insertContent(" Kept.").run()
+    const stored = report({ markdown: "## Section\n\n__Some__ text. Kept.", version: 2 })
+    http.reply(stored)
+    await flip()
+    await nextPut(1)
+    await flip()
+    await screen.findByText(/text\. Kept\./)
+    http.reply({ ...stored, name: "Renamed" })
+    retitle()
+
+    const put = await nextPut(2)
+    expect(put.name).toBe("Renamed")
+    expect(put).not.toHaveProperty("body")
   })
 
   it("gives a viewer no editing surface", async () => {

@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react"
 import { mapDoc, reportDoc } from "@/test/fixtures/documents"
 import userEvent from "@testing-library/user-event"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { queryClient } from "@/lib/api/query-client"
 import { PROJECT, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { useDialogStore } from "@/lib/stores/dialogs"
@@ -374,30 +374,6 @@ describe("placeholder", () => {
   })
 })
 
-describe("small screen", () => {
-  const setWidth = (w: number) =>
-    Object.defineProperty(window, "innerWidth", {
-      value: w,
-      configurable: true,
-      writable: true,
-    })
-  const width = window.innerWidth
-  afterEach(() => setWidth(width))
-
-  it("shows only the target group and follows an activation in another group", async () => {
-    setWidth(500)
-    stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
-    renderStage()
-    await screen.findAllByRole("tab")
-    expect(cards()).toHaveLength(1)
-    expect(document.querySelector("[data-group-id=g1]")).not.toBeNull()
-    act(() => useLayoutStore.getState().activate(report("r2")))
-    await screen.findByRole("tab", { name: /Report r2/ })
-    expect(cards()).toHaveLength(1)
-    expect(document.querySelector("[data-group-id=g2]")).not.toBeNull()
-  })
-})
-
 describe("resize", () => {
   it("dispatches rounded sizes at drag end", async () => {
     stage(two(group("g1", [tab(report("r1"))]), group("g2", [tab(report("r2"))])))
@@ -710,7 +686,7 @@ describe("undo and redo", () => {
     noButtons()
   })
 
-  it("is left to the title bar below md", async () => {
+  it("shows no layout history below md", async () => {
     const width = window.innerWidth
     Object.defineProperty(window, "innerWidth", { value: 500, configurable: true, writable: true })
     try {

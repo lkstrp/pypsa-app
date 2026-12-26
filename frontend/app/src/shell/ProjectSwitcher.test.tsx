@@ -1,5 +1,5 @@
 /**
- * The project switcher: the project's name as one "Switch project" trigger
+ * The project switcher: the project's mark as one "Switch project" trigger
  * opening a popover with a search over all projects, recents, All projects,
  * New project and Project settings. These tests pin the trigger, the search,
  * the recents' marking and dropped ids, and navigation to the new-project route.
@@ -60,14 +60,6 @@ const open = async () =>
   userEvent.click(await screen.findByRole("button", { name: "Switch project" }))
 
 describe("ProjectSwitcher", () => {
-  it("renders nothing while the project lookup is pending", async () => {
-    useShellStore.setState({ recentProjects: ["A", "B"] })
-    renderSwitcher()
-
-    expect(screen.queryByRole("button")).not.toBeInTheDocument()
-    expect(await screen.findByRole("button", { name: "Switch project" })).toBeInTheDocument()
-  })
-
   it.each([
     ["an emoji", "\u{1F30D}"],
     ["a flag", "\u{1F1E9}\u{1F1EA}"],
@@ -75,20 +67,13 @@ describe("ProjectSwitcher", () => {
   ])("keeps %s whole in the rail mark", async (_, mark) => {
     fetchStub.route("/api/v1/projects/A", { ...PROJECT, id: "A", name: `${mark} Atlas` })
     fetchStub.route(PROJECTS, projectList(["A", `${mark} Atlas`]))
-    renderApp(<ProjectSwitcher projectId="A" placement="rail" />, {
+    renderApp(<ProjectSwitcher projectId="A" />, {
       route: "/projects/A",
       stub: fetchStub,
     })
 
     const trigger = await screen.findByRole("button", { name: "Switch project" })
     await waitFor(() => expect(trigger.textContent).toBe(mark))
-  })
-
-  it("reads the project's name on the trigger", async () => {
-    renderSwitcher()
-
-    const trigger = await screen.findByRole("button", { name: "Switch project" })
-    expect(trigger).toHaveTextContent("Alpha")
   })
 
   it("lists recents with the URL project marked, without navigating", async () => {

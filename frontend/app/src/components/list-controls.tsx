@@ -292,6 +292,7 @@ export function ListTable<T>({
   primaryHeader,
   primaryHint,
   primarySortField,
+  primaryClassName,
   sortBy,
   sortDir,
   onSort,
@@ -308,6 +309,7 @@ export function ListTable<T>({
   primaryHeader: string
   /** Tooltip on the primary header, same purpose as `ListColumn.hint`. */
   primaryHint?: string
+  primaryClassName?: string
   rowKey: (row: T) => string
   renderPrimaryCell: (row: T) => ReactNode
   rowMenu?: (row: T) => ReactNode
@@ -332,7 +334,7 @@ export function ListTable<T>({
     <Table>
       <TableHeader>
         <TableRow variant="canvas">
-          <TableHead className={PINNED_CELL_CANVAS}>
+          <TableHead className={cn(PINNED_CELL_CANVAS, primaryClassName)}>
             <HeaderHint hint={primaryHint}>
               {isLoading ? (
                 <HeaderBar />
@@ -404,7 +406,7 @@ export function ListTable<T>({
               })
             }
           >
-            <TableCell className={cn("py-2.25 font-medium", PINNED_CELL_CANVAS)}>
+            <TableCell className={cn("py-2.25 font-medium", PINNED_CELL_CANVAS, primaryClassName)}>
               {renderPrimaryCell(row)}
             </TableCell>
             {columns.map((col) => (

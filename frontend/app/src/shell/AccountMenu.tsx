@@ -53,7 +53,7 @@ function AccountMenuItems() {
           </DropdownMenuItem>
         </div>
       )}
-      <div className="flex items-center justify-between gap-2.5 px-3.5 py-2 text-sm">
+      <div className="flex items-center justify-between gap-2.5 px-3.5 py-2 text-sm max-md:py-0">
         <span className="flex items-center gap-2.5">
           <SunMoon className="size-4 text-muted-foreground" />
           Theme
@@ -67,7 +67,12 @@ function AccountMenuItems() {
           onValueChange={(v) => v[0] && setTheme(v[0] as Theme)}
         >
           {THEMES.map(({ value, label, icon: Icon }) => (
-            <ToggleGroupItem key={value} value={value} aria-label={label}>
+            <ToggleGroupItem
+              key={value}
+              value={value}
+              aria-label={label}
+              className="max-md:size-11"
+            >
               <Icon className="size-3.5" />
             </ToggleGroupItem>
           ))}
@@ -88,10 +93,17 @@ function AccountMenuItems() {
   )
 }
 
-export function AccountMenu({ placement = "bar" }: { placement?: "bar" | "rail" }) {
+export function AccountMenu({
+  side = "right",
+  onGround = false,
+}: {
+  /** Where the menu and tooltip open. */
+  side?: "right" | "bottom"
+  /** The rail lies on the ground, not on a card. */
+  onGround?: boolean
+}) {
   const navigate = useNavigate()
   const replace = isSettingsPath(useLocation().pathname)
-  const rail = placement === "rail"
   const { mode, user, feedbackEnabled } = useAuth()
   const balance = useBalanceCue()
   // Local mode is "authenticated" with no user: the menu still holds Settings and feedback.
@@ -102,7 +114,7 @@ export function AccountMenu({ placement = "bar" }: { placement?: "bar" | "rail" 
   const warning = balance?.alert ? balance.label : null
   const trigger = (
     <Button
-      variant={rail ? "rail" : "dock"}
+      variant="rail"
       aria-label={warning ? `Account, ${warning}` : "Account"}
       className="relative"
     />
@@ -117,7 +129,7 @@ export function AccountMenu({ placement = "bar" }: { placement?: "bar" | "rail" 
               <AvatarFallback>{initials}</AvatarFallback>
             </Avatar>
           ) : (
-            <CircleUser className={rail ? undefined : "size-4"} />
+            <CircleUser />
           )}
           {/* The menu's balance row is out of sight, so a warning tone also marks the avatar. */}
           {balance?.alert && (
@@ -125,24 +137,19 @@ export function AccountMenu({ placement = "bar" }: { placement?: "bar" | "rail" 
               data-slot="balance-dot"
               aria-hidden
               className={cn(
-                "absolute size-2 rounded-full bg-current ring-2",
                 // The rail's button is wider than its avatar, so the dot moves in to meet it.
-                rail ? "top-1 right-1 ring-card" : "-top-0.5 -right-0.5 ring-ground",
+                "absolute top-1 right-1 size-2 rounded-full bg-current ring-2 max-md:top-2 max-md:right-2",
+                onGround ? "ring-ground" : "ring-card",
                 balance.tone,
               )}
             />
           )}
         </TooltipTrigger>
-        <TooltipContent side={rail ? "right" : "bottom"}>
+        <TooltipContent side={side}>
           {[user?.username ?? "Account", warning].filter(Boolean).join(" · ")}
         </TooltipContent>
       </Tooltip>
-      <DropdownMenuContent
-        variant="panel"
-        side={rail ? "right" : "bottom"}
-        align="end"
-        className="w-59"
-      >
+      <DropdownMenuContent variant="panel" side={side} align="end" className="w-59">
         {user && (
           <>
             <div className="flex items-center gap-2.5 px-3 py-2.5">

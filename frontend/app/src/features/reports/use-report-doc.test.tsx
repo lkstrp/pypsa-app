@@ -284,72 +284,80 @@ describe("useReportDoc", () => {
     expect(result.current.saveState).not.toBe("saved")
   })
 
-  it("stashes edits typed while the in-flight save's PUT is still pending, not just the pre-flush snapshot, and never re-arms after adoption", async () => {
-    // A custom fetch mock, not the shared stub, this needs the first PUT's
-    // response to resolve on command, so a second edit can land in the live
-    // editor while that PUT is still outstanding. A second PUT, if one were
-    // ever sent, gets a distinct, recognizable response — reaching the
-    // network at all is the bug.
-    const putBodies: unknown[] = []
-    let resolveFirstPut!: (response: Response) => void
-    const firstPutGate = new Promise<Response>((resolve) => {
-      resolveFirstPut = resolve
-    })
-    const json = (body: unknown, status = 200) =>
-      new Response(JSON.stringify(body), {
-        status,
-        headers: { "content-type": "application/json" },
+  it.each([
+    ["the report stays open", false],
+    ["the report is closed before it answers", true],
+  ])(
+    "stashes edits typed while the in-flight save's PUT is still pending, not just the pre-flush snapshot, and never re-arms after adoption, when %s",
+    async (_, closed) => {
+      // A custom fetch mock, not the shared stub, this needs the first PUT's
+      // response to resolve on command, so a second edit can land in the live
+      // editor while that PUT is still outstanding. A second PUT, if one were
+      // ever sent, gets a distinct, recognizable response — reaching the
+      // network at all is the bug.
+      const putBodies: unknown[] = []
+      let resolveFirstPut!: (response: Response) => void
+      const firstPutGate = new Promise<Response>((resolve) => {
+        resolveFirstPut = resolve
       })
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: Request | string, init?: RequestInit) => {
-        const request = typeof input === "string" ? new Request(input, init) : input
-        if (request.method !== "PUT") return json(getBody(request.url))
-        const text = await request.clone().text()
-        putBodies.push(text ? JSON.parse(text) : null)
-        if (putBodies.length === 1) return firstPutGate
-        return json(report({ version: 999 }))
-      }),
-    )
-
-    const { result } = setup()
-    await waitFor(() => expect(result.current.editor).toBeTruthy())
-
-    type(result, " First.")
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(900)
-    })
-    await waitFor(() => expect(putBodies).toHaveLength(1))
-
-    // Typed while the PUT above is still in flight — not yet sent anywhere,
-    // since the debounce for this edit hasn't fired, but it does re-arm the
-    // debounce timer.
-    type(result, " Second.")
-
-    // The in-flight save 409s, a co-author saved first.
-    const theirs = report({ markdown: "Theirs.", version: 6 })
-    await act(async () => {
-      resolveFirstPut(
-        json({ detail: "This report changed since you opened it.", document: theirs }, 409),
+      const json = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { "content-type": "application/json" },
+        })
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: Request | string, init?: RequestInit) => {
+          const request = typeof input === "string" ? new Request(input, init) : input
+          if (request.method !== "PUT") return json(getBody(request.url))
+          const text = await request.clone().text()
+          putBodies.push(text ? JSON.parse(text) : null)
+          if (putBodies.length === 1) return firstPutGate
+          return json(report({ version: 999 }))
+        }),
       )
-    })
-    await waitFor(() => expect(result.current.report?.body.markdown).toBe("Theirs."))
 
-    // The stash must hold both edits — the debounce snapshot captured before
-    // the PUT was sent, plus whatever was typed while it was still pending.
-    const stash = peekStash("r1")
-    expect(stash?.markdown).toContain("First.")
-    expect(stash?.markdown).toContain("Second.")
+      const { result, unmount } = setup()
+      await waitFor(() => expect(result.current.editor).toBeTruthy())
 
-    // The debounce armed by "Second." must not survive the adoption: past
-    // its 800ms, no further PUT lands and the stash the conflict just wrote
-    // is still intact, not wiped by a spurious save's own success path.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(900)
-    })
-    expect(putBodies).toHaveLength(1)
-    expect(peekStash("r1")?.markdown).toContain("Second.")
-  })
+      type(result, " First.")
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(900)
+      })
+      await waitFor(() => expect(putBodies).toHaveLength(1))
+
+      // Typed while the PUT above is still in flight — not yet sent anywhere,
+      // since the debounce for this edit hasn't fired, but it does re-arm the
+      // debounce timer.
+      type(result, " Second.")
+      if (closed) unmount()
+
+      // The in-flight save 409s, a co-author saved first.
+      const theirs = report({ markdown: "Theirs.", version: 6 })
+      await act(async () => {
+        resolveFirstPut(
+          json({ detail: "This report changed since you opened it.", document: theirs }, 409),
+        )
+      })
+      await waitFor(() => expect(peekStash("r1")).toBeTruthy())
+      if (!closed) expect(result.current.report?.body.markdown).toBe("Theirs.")
+
+      // The stash must hold both edits — the debounce snapshot captured before
+      // the PUT was sent, plus whatever was typed while it was still pending.
+      const stash = peekStash("r1")
+      expect(stash?.markdown).toContain("First.")
+      expect(stash?.markdown).toContain("Second.")
+
+      // The debounce armed by "Second." must not survive the adoption: past
+      // its 800ms, no further PUT lands and the stash the conflict just wrote
+      // is still intact, not wiped by a spurious save's own success path.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(900)
+      })
+      expect(putBodies).toHaveLength(1)
+      expect(peekStash("r1")?.markdown).toContain("Second.")
+    },
+  )
 
   it("ignores an interleaved refetch while a save is pending, then still 409s to the existing conflict path", async () => {
     http.route("/api/v1/projects/p1/documents/r1", report())

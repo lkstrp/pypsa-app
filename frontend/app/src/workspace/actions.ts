@@ -25,10 +25,10 @@ export function openTab(
   useLayoutStore.getState().open(desc, opts)
 }
 
-/** Open the Explorer view of a project, beside the rail or in the sheet below `md`. */
+/** Open the Explorer view of a project, beside the rail or in the phone's drawer. */
 export function openExplorer(projectId: string, mobile = false): void {
   const shell = useShellStore.getState()
-  if (mobile) shell.setSheetView("explorer")
+  if (mobile) shell.openDrawer(projectId, "explorer")
   else shell.openView(projectId, "explorer")
 }
 
@@ -54,11 +54,6 @@ export function toggleChatHidden(): void {
   if (!s.frame.chatHidden && !chatClosedByWindow()) return s.setChatHidden(true)
   s.setChatHidden(false)
   floatClosedChat()
-}
-
-/** Swap the mobile view, the non-hook counterpart of the header toggle. */
-export function toggleChat(): void {
-  useLayoutStore.getState().toggleChat()
 }
 
 /**
