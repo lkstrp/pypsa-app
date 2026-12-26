@@ -27,7 +27,6 @@ const call = (id: string, summary = ""): MessagePart => ({
 })
 const monitor = (id: string): MonitorResponse => ({
   id,
-  kind: "run",
   name: `run ${id}`,
   started_at: "2026-01-01T00:00:00Z",
   state: "armed",

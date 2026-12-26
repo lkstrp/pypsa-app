@@ -15,7 +15,6 @@ from pypsa_app.backend.models import (
     LedgerEntry,
     LedgerKind,
     Meter,
-    MonitorKind,
     Project,
     ProjectRole,
     Run,
@@ -363,7 +362,6 @@ def _arm_monitor(db: Session, user: User, project: Project, run: Run) -> None:
     monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name="run",
         message="watching the run",

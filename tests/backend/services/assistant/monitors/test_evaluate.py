@@ -1,5 +1,5 @@
-"""Arming, evaluating and clearing monitors: the run kind, the pending
-set, `_ref_part` and the frames evaluation publishes."""
+"""Arming, evaluating and clearing monitors: the pending set, `_ref_part`
+and the frames evaluation publishes."""
 
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ if TYPE_CHECKING:
 from pypsa_app.backend.errors import NotFoundError
 from pypsa_app.backend.models import (
     AgentMonitor,
-    MonitorKind,
     MonitorState,
     Run,
     RunStatus,
@@ -58,7 +57,6 @@ def test_arm_monitor_deadline_is_capped_at_the_ceiling(
     monitor = monitors_module.arm_monitor(
         db,
         session=monitor_world.session,
-        kind=MonitorKind.RUN,
         subject_id=uuid.uuid4(),
         name="baseline",
         message="watching",
@@ -95,13 +93,11 @@ def _armed(
     db: Session,
     world: MonitorWorld,
     subject_id: uuid.UUID,
-    kind: MonitorKind = MonitorKind.RUN,
     timeout: timedelta | None = None,
 ) -> AgentMonitor:
     return monitors_module.arm_monitor(
         db,
         session=world.session,
-        kind=kind,
         subject_id=subject_id,
         name="a.yaml",
         message="watching",
@@ -114,7 +110,7 @@ def test_a_run_has_only_the_deadline_it_was_given_capped_at_the_ceiling(
 ) -> None:
     def deadline(timeout: timedelta | None) -> datetime | None:
         run_id = uuid.uuid4()
-        return _armed(db, monitor_world, run_id, MonitorKind.RUN, timeout).deadline
+        return _armed(db, monitor_world, run_id, timeout).deadline
 
     assert deadline(None) is None
     capped = deadline(timedelta(hours=5))
@@ -185,7 +181,6 @@ def _settled_monitor(
     monitor = monitors_module.arm_monitor(
         db,
         session=monitor_world.session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name="a.yaml",
         message="watching",
@@ -205,9 +200,7 @@ def test_ref_part_run_monitor_yields_unchanged_run_ref_shape_in_every_state() ->
         (MonitorState.CLEARED, {"status": "CANCELLED"}),
     ]
     for state, outcome in cases:
-        monitor = _monitor(
-            kind=MonitorKind.RUN, state=state, outcome=outcome, name="a.yaml"
-        )
+        monitor = _monitor(state=state, outcome=outcome, name="a.yaml")
 
         part = resume_module._ref_part(monitor)
 

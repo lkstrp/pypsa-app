@@ -23,7 +23,6 @@ from pypsa_app.backend.models import (
     AgentSession,
     ComputeBackendRow,
     LedgerEntry,
-    MonitorKind,
     MonitorState,
     Run,
     RunStatus,
@@ -221,7 +220,6 @@ async def test_tick_settles_and_delivers_a_run_monitor(
     monitor = monitors_module.arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name=run.workflow,
         message="watching",

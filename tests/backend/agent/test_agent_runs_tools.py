@@ -45,11 +45,10 @@ def _run_view(run_id: str, **fields: object) -> AgentRunStatusResponse:
 
 
 def _monitor(
-    kind: str = "run", name: str = "config.yaml", subject: uuid.UUID | None = None
+    name: str = "config.yaml", subject: uuid.UUID | None = None
 ) -> MonitorResponse:
     return MonitorResponse(
         id=MONITOR_ID,
-        kind=kind,
         subject_id=subject or uuid.uuid4(),
         name=name,
         state="armed",
@@ -78,14 +77,12 @@ def _view(monkeypatch: pytest.MonkeyPatch, **fields: object) -> Stub:
 def _arm(
     deps: TurnDeps,
     *subject_ids: str,
-    kind: str = "run",
     name: str = "config.yaml",
 ) -> None:
     deps.monitors = MonitorContext(
         armed=[
             ArmedMonitor(
                 id=f"mon-{i}",
-                kind=kind,
                 subject_id=subject_id,
                 name=name,
                 started_at=STARTED,
@@ -415,20 +412,15 @@ async def test_get_run_status_with_a_bad_run_id_is_an_error(deps: TurnDeps) -> N
 
 
 @pytest.mark.parametrize(
-    ("kind", "name", "wait", "halt"),
+    ("name", "wait", "halt"),
     [
-        pytest.param(
-            "run", "config.yaml", 600, "run config.yaml", id="run-with-timeout"
-        ),
-        pytest.param(
-            "run", "config.yaml", None, "run config.yaml", id="run-without-timeout"
-        ),
+        pytest.param("config.yaml", 600, "run config.yaml", id="run-with-timeout"),
+        pytest.param("config.yaml", None, "run config.yaml", id="run-without-timeout"),
     ],
 )
 async def test_monitor_arms_the_subject_and_halts_naming_it(
     deps: TurnDeps,
     monkeypatch: pytest.MonkeyPatch,
-    kind: str,
     name: str,
     wait: int | None,
     halt: str,
@@ -438,7 +430,7 @@ async def test_monitor_arms_the_subject_and_halts_naming_it(
         monkeypatch,
         turn_actions,
         "arm_session_monitor",
-        returns=_monitor(kind, name, subject),
+        returns=_monitor(name, subject),
     )
 
     result = await runs_tools.monitor(

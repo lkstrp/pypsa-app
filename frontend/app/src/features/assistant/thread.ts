@@ -21,7 +21,7 @@ const TOOL_PHRASES: Record<string, string> = {
 /** The status phrase of the column header, by priority. */
 export function assistantStatus(input: {
   messages: AgentMessageResponse[]
-  monitors: { kind: string; run_status?: string | null }[]
+  monitors: { run_status?: string | null }[]
   gated: boolean
 }): AssistantStatus {
   const { messages, monitors, gated } = input
@@ -34,7 +34,7 @@ export function assistantStatus(input: {
     return { phrase, busy: true }
   }
   if (openBatch(messages, batchStates(messages))) return { phrase: WAITING_PHRASE, busy: false }
-  if (monitors.some((m) => m.kind === "run" && m.run_status && !isTerminalRun(m.run_status))) {
+  if (monitors.some((m) => m.run_status && !isTerminalRun(m.run_status))) {
     return { phrase: "watching the run", busy: true }
   }
   return { phrase: "ready", busy: false }

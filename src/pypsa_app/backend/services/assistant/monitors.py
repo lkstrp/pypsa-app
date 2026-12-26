@@ -40,7 +40,6 @@ from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
     Job,
-    MonitorKind,
     MonitorState,
     Project,
     ProjectRole,
@@ -52,7 +51,6 @@ from pypsa_app.backend.models import (
     utcnow,
 )
 from pypsa_app.backend.schemas.agent import (
-    MonitorKindName,
     MonitorResponse,
     MonitorStateName,
 )
@@ -97,7 +95,6 @@ def arm_monitor(
     db: Session,
     *,
     session: AgentSession,
-    kind: MonitorKind,
     subject_id: uuid.UUID,
     name: str,
     message: str,
@@ -136,7 +133,6 @@ def arm_monitor(
         monitor = AgentMonitor(
             session_id=session_id,
             subject_id=subject_id,
-            kind=kind,
             name=name,
             message=message,
             deadline=_resolve_deadline(timeout),
@@ -173,7 +169,6 @@ def arm_by_subject(
         return arm_monitor(
             db,
             session=session,
-            kind=MonitorKind.RUN,
             subject_id=subject_id,
             name=name,
             message=f"Watching run {subject_id} ({name}).",
@@ -193,7 +188,6 @@ def monitor_run_status(db: Session, monitor: AgentMonitor) -> RunStatus | None:
 
 
 # Keyed by the value set of the alias, so an unknown value raises KeyError.
-_KIND_NAMES: dict[str, MonitorKindName] = {k: k for k in get_args(MonitorKindName)}
 _STATE_NAMES: dict[str, MonitorStateName] = {k: k for k in get_args(MonitorStateName)}
 
 
@@ -204,10 +198,9 @@ def to_response(monitor: AgentMonitor, run_status: RunStatus | None) -> MonitorR
     """
     return MonitorResponse(
         id=monitor.id,
-        # Columns not yet refreshed hold the plain string, so no `.value`.
-        kind=_KIND_NAMES[str(monitor.kind)],
         subject_id=monitor.subject_id,
         name=monitor.name,
+        # Columns not yet refreshed hold the plain string, so no `.value`.
         state=_STATE_NAMES[str(monitor.state)],
         started_at=monitor.created_at,
         settled_at=monitor.settled_at,
@@ -233,7 +226,7 @@ def active_monitors(
 ) -> dict[uuid.UUID, list[MonitorResponse]]:
     """Return every armed or pending monitor for ``session_ids``.
 
-    One query left-joined to ``runs.status`` so a run-kind monitor's row carries its
+    One query left-joined to ``runs.status`` so a monitor's row carries its
     subject's current status, grouped by session and ordered by arming time. A cleared
     or delivered row never appears.
     """
@@ -548,7 +541,6 @@ def _rearm_corrected(db: Session) -> set[uuid.UUID]:
         select(AgentMonitor, StudyRun.settled_at)
         .join(StudyRun, StudyRun.run_id == AgentMonitor.subject_id)
         .where(
-            AgentMonitor.kind == MonitorKind.RUN,
             AgentMonitor.state == MonitorState.FIRED,
             StudyRun.verdict.is_not(None),
             StudyRun.settled_at > AgentMonitor.settled_at,

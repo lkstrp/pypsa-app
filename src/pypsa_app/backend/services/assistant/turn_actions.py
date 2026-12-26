@@ -11,7 +11,7 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from pypsa_app.backend.errors import UnprocessableError
-from pypsa_app.backend.models import MonitorKind, ProjectRole
+from pypsa_app.backend.models import ProjectRole
 from pypsa_app.backend.services.access.policy import require
 from pypsa_app.backend.services.assistant.monitors import (
     arm_by_subject,
@@ -94,7 +94,6 @@ async def start_session_run(
     monitor = arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name=configfile,
         message=f"Started run {run.id} ({configfile}).",
@@ -174,7 +173,6 @@ async def submit_session_bundle(
     monitor = arm_monitor(
         db,
         session=session,
-        kind=MonitorKind.RUN,
         subject_id=run.id,
         name=name,
         message=f"Submitted bundle run {run.id} ({name}).",

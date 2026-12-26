@@ -421,7 +421,6 @@ function studyThread(runId: string, running: boolean): StubMessage[] {
 
 const watch = (runId: string) => ({
   id: randomUUID(),
-  kind: "run",
   name: "offshore-2030",
   subject_id: runId,
   state: "armed",

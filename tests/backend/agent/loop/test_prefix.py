@@ -208,7 +208,6 @@ def _stub_monitor(monkeypatch: pytest.MonkeyPatch) -> Step:
     subject = "11111111-1111-1111-1111-111111111111"
     armed = MonitorResponse(
         id=MONITOR_ID,
-        kind="run",
         subject_id=subject,
         name="config.yaml",
         state="armed",

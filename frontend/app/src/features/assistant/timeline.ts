@@ -111,7 +111,7 @@ export function timelineOf(
     }
   }
   const next = view.step?.next?.title
-  const waits = watches.some(({ monitor }) => monitor.kind === "run" && isLiveWatch(monitor))
+  const waits = watches.some(({ monitor }) => isLiveWatch(monitor))
   if (lastReply && view.status !== "streaming" && next && waits) {
     rows.push({ kind: "waiting", title: next })
   }

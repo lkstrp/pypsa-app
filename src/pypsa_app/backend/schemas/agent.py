@@ -312,7 +312,6 @@ class AgentMessageParts(BaseModel):
 MessageRole = Literal["user", "assistant", "event"]
 
 
-MonitorKindName = Literal["run"]
 MonitorStateName = Literal["armed", "fired", "expired", "cleared"]
 
 
@@ -320,7 +319,6 @@ class MonitorResponse(BaseModel):
     """One armed or settled watch over a run."""
 
     id: UUID
-    kind: MonitorKindName
     subject_id: UUID
     name: str
     state: MonitorStateName
@@ -329,8 +327,7 @@ class MonitorResponse(BaseModel):
     # one-minute polling backoff for a pending (settled, undelivered) monitor
     # is measured from here.
     settled_at: datetime | None = None
-    # Set for a run-kind monitor, null for a task-kind one or a run-kind one
-    # whose subject no longer exists (the outer join in active_monitors).
+    # Null when the watched run no longer exists (the outer join in active_monitors).
     run_status: RunStatus | None = None
 
 

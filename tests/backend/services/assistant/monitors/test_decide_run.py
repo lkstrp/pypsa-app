@@ -10,7 +10,6 @@ import pytest
 
 from pypsa_app.backend.models import (
     AgentMonitor,
-    MonitorKind,
     MonitorState,
     Run,
     RunStatus,
@@ -67,7 +66,7 @@ def _study_run(
 def _armed(
     *, deadline: datetime | None = None, early_fired_at: datetime | None = None
 ) -> AgentMonitor:
-    monitor = _monitor(kind=MonitorKind.RUN, state=MonitorState.ARMED, outcome=None)
+    monitor = _monitor(state=MonitorState.ARMED, outcome=None)
     monitor.deadline = deadline
     monitor.early_fired_at = early_fired_at
     return monitor

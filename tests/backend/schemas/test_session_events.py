@@ -57,7 +57,6 @@ def _message(**fields: object) -> AgentMessageResponse:
 def _monitor() -> MonitorResponse:
     return MonitorResponse(
         id=uuid.UUID(int=2),
-        kind="run",
         subject_id=uuid.UUID(int=3),
         name="a.yaml",
         state="armed",

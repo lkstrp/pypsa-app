@@ -19,7 +19,6 @@ from pypsa_app.backend.models import (
     AgentMonitor,
     AgentSession,
     Job,
-    MonitorKind,
     Project,
     ProjectRole,
     Run,
@@ -268,7 +267,6 @@ def test_arm_monitor_watches_a_project_run(engine_db: Session, turn: _Turn) -> N
         engine_db, turn.access, turn.session, subject_id=run.id, timeout=None
     )
 
-    assert response.kind == "run"
     assert response.subject_id == run.id
     assert response.state == "armed"
     assert response.run_status == "RUNNING"
@@ -351,7 +349,7 @@ async def test_start_run_dispatches_in_the_project_and_arms_its_monitor(
         "config/a.yaml",
     )
     assert response.monitor_id == monitor.id
-    assert (monitor.kind, monitor.subject_id) == (MonitorKind.RUN, run_id)
+    assert monitor.subject_id == run_id
 
 
 async def test_start_run_without_targets_or_args_passes_none(

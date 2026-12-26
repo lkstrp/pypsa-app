@@ -66,7 +66,6 @@ def maximal_deps(**fields: object) -> TurnDeps:
             armed=[
                 ArmedMonitor(
                     id="mon-1",
-                    kind="run",
                     subject_id="run-1",
                     name="base.yaml",
                     started_at="2026-10-29T10:00:00",

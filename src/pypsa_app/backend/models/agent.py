@@ -263,12 +263,6 @@ class AgentRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMP, default=None)
 
 
-class MonitorKind(enum.StrEnum):
-    """What an ``AgentMonitor`` watches, a run."""
-
-    RUN = "run"
-
-
 class MonitorState(enum.StrEnum):
     """An ``AgentMonitor``'s lifecycle state.
 
@@ -303,7 +297,6 @@ class AgentMonitor(Base):
     session: Mapped["AgentSession"] = relationship(back_populates="monitor_rows")
 
     subject_id: Mapped[uuid.UUID] = mapped_column(index=True)
-    kind: Mapped[MonitorKind] = mapped_column(str_enum(MonitorKind))
     # Display name, e.g. a run's configfile.
     name: Mapped[str] = mapped_column(String(255))
     # What armed it, model-facing.

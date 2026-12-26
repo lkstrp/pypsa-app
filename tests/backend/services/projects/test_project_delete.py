@@ -20,7 +20,6 @@ from pypsa_app.backend.models import (
     Document,
     Job,
     MessageStatus,
-    MonitorKind,
     NetworkSourceVerdict,
     Project,
     ProjectMember,
@@ -88,7 +87,6 @@ async def test_delete_leaves_no_orphan_and_flags_the_live_turn(
     monitor = AgentMonitor(
         session_id=session.id,
         subject_id=run.id,
-        kind=MonitorKind.RUN,
         name="m",
         message="watch",
     )

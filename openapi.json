@@ -8526,11 +8526,6 @@
       "title": "Id",
       "type": "string"
      },
-     "kind": {
-      "const": "run",
-      "title": "Kind",
-      "type": "string"
-     },
      "name": {
       "title": "Name",
       "type": "string"
@@ -8580,7 +8575,6 @@
     },
     "required": [
      "id",
-     "kind",
      "subject_id",
      "name",
      "state",
