@@ -284,47 +284,25 @@ class TestRunVolumes:
 
 
 class TestRunEnv:
-    def test_exactly_four_guest_keys(
-        self, vm_settings: Callable[..., VmSettings]
-    ) -> None:
-        env = mounts.run_env(vm_settings())
-        assert env == {
-            "HOME": mounts.GUEST_HOME,
-            "PATH": "/usr/local/bin:/usr/bin:/bin",
-            "LANG": "C.UTF-8",
-            "PYTHONUNBUFFERED": "1",
-        }
-
     def test_vm_env_added_but_never_overrides_guest_keys(
         self, vm_settings: Callable[..., VmSettings]
     ) -> None:
         env = mounts.run_env(
             vm_settings(run_env={"GRB_LICENSE_FILE": "/lic", "PATH": "/evil"})
         )
-        assert env["GRB_LICENSE_FILE"] == "/lic"
-        assert len(env) == 5
-        assert env["PATH"] == "/usr/local/bin:/usr/bin:/bin"
+        assert env == mounts.guest_env() | {"GRB_LICENSE_FILE": "/lic"}
 
 
-def test_make_app_dir_shadow_creates_and_returns_the_child_dir(tmp_path: Path) -> None:
-    shadow_root = tmp_path / "shadow"
-
-    result = mounts.make_app_dir_shadow(shadow_root)
-
-    assert result == shadow_root / "app_dir"
-    assert result.is_dir()
-
-
-def test_make_app_dir_shadow_is_idempotent_when_the_dir_already_exists(
+def test_make_app_dir_shadow_returns_the_child_dir_on_every_call(
     tmp_path: Path,
 ) -> None:
     shadow_root = tmp_path / "shadow"
-    first = mounts.make_app_dir_shadow(shadow_root)
 
-    second = mounts.make_app_dir_shadow(shadow_root)
+    for _ in range(2):
+        result = mounts.make_app_dir_shadow(shadow_root)
 
-    assert first == second
-    assert second.is_dir()
+        assert result == shadow_root / "app_dir"
+        assert result.is_dir()
 
 
 def test_tool_volumes_mounts_the_real_git_dir_read_only(
@@ -344,6 +322,9 @@ def test_tool_volumes_mounts_the_real_git_dir_read_only(
     assert workdir.bind == str(cwd)
     assert workdir.readonly is False
     assert workdir.quota_mib == 512
+    for sub in (".pixi", ".snakemake"):
+        assert str(cwd / sub) not in volumes
+        assert not (cwd / sub).exists()
 
     app_dir = volumes[str(cwd / APP_DIR)]
     assert app_dir.bind == str(shadow_root / "app_dir")
@@ -640,25 +621,6 @@ def test_tool_volumes_workdir_readonly_refuses_a_non_directory_sub_dir(
         )
 
     assert type(refused.value) is error
-
-
-def test_tool_volumes_defaults_keep_the_workdir_writable_with_no_sub_binds(
-    tmp_path: Path, vm_settings: Callable[..., VmSettings]
-) -> None:
-    cwd = tmp_path / "project"
-    mark_checkout(cwd)
-    shadow_root = tmp_path / "shadow"
-    shadow_root.mkdir()
-
-    settings = vm_settings()
-    volumes = mounts.tool_volumes(
-        cwd, shadow_root, pixi=settings.pixi_layout, settings=settings
-    )
-
-    assert volumes[str(cwd)].readonly is False
-    assert str(cwd / ".pixi") not in volumes
-    assert str(cwd / ".snakemake") not in volumes
-    assert not (cwd / ".snakemake").exists()
 
 
 def test_dryrun_volumes_carry_the_workdir_readonly_flags(

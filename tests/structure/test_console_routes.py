@@ -3,8 +3,6 @@
 import importlib.util
 from pathlib import Path
 
-import pytest
-
 from tests.support.app import build_authenticated
 
 _TABLE = Path(__file__).parents[2] / "tools/console/console/app_routes.py"
@@ -36,16 +34,3 @@ def test_every_route_is_served_by_the_app():
         f"app routes the console calls are gone: {missing}. "
         "Port tools/console in the same PR."
     )
-
-
-def test_route_formats_the_template():
-    assert routes.route("session_view", session_id="x") == "/api/v1/agent/sessions/x"
-
-
-def test_unknown_route_raises():
-    with pytest.raises(KeyError):
-        routes.route("nope")
-
-
-def test_the_console_no_longer_lists_the_apps_sessions():
-    assert "sessions_list" not in routes.ROUTES

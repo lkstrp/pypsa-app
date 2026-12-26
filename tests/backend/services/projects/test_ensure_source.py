@@ -142,15 +142,6 @@ def test_adoption_checks_no_file_blob_the_template_committed(
     assert set(heads) == {bundle}
 
 
-def test_a_second_call_fills_nothing(world) -> None:
-    db, project, _commit = world
-    ensure_source(project.id)
-
-    assert ensure_source(project.id) is False
-
-    assert len(_snapshots(db, project)) == 1
-
-
 def test_a_file_written_before_the_fill_wins_over_the_template(world) -> None:
     db, project, _commit = world
     root = project_dir(project)
@@ -228,14 +219,6 @@ def test_a_fork_of_an_unfilled_project_fills(world) -> None:
 
     assert (project_dir(fork) / "Snakefile").exists()
     assert (project_dir(fork) / ".pypsa-app" / "project.json").exists()
-
-
-async def test_the_async_wrapper_fills(world) -> None:
-    _db, project, _commit = world
-
-    assert await aensure_source(project.id) is True
-
-    assert (project_dir(project) / "Snakefile").exists()
 
 
 def test_a_failed_fill_records_the_error_and_a_retry_succeeds(
@@ -410,6 +393,14 @@ def test_a_registered_project_is_a_no_op(world, tmp_path: Path) -> None:
 
     assert ensure_source(project.id) is False
     assert _snapshots(db, project) == []
+
+
+async def test_the_async_wrapper_fills(world) -> None:
+    _db, project, _commit = world
+
+    assert await aensure_source(project.id) is True
+
+    assert (project_dir(project) / "Snakefile").exists()
 
 
 def _on_a_second_hub(project: Project) -> Path:

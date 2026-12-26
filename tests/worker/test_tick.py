@@ -65,164 +65,77 @@ async def _ticks(
 # --- phase ordering and isolation --------------------------------------------
 
 
-async def test_tick_runs_phases_in_order(db: Session) -> None:
-    calls: list[str] = []
+def _recording(calls: list[str], *failing: str) -> tick.TickPhases:
+    """Phases that record their name in ``calls``, the ``failing`` ones then raise."""
 
-    async def _sweep() -> int:
-        calls.append("sweep")
-        return 0
+    def record(name: str, result: object = None) -> object:
+        calls.append(name)
+        if name in failing:
+            msg = f"boom-{name}"
+            raise RuntimeError(msg)
+        return result
 
-    def _evaluate() -> set[uuid.UUID]:
-        calls.append("evaluate")
-        return set()
+    async def sweep() -> int:
+        return record("sweep", 0)
 
-    phases = replace(
-        tick.REAL_PHASES,
-        reap=lambda: calls.append("reap"),
-        sweep_stuck_runs=_sweep,
-        evaluate_armed=_evaluate,
+    async def announce(log: object, session_id: uuid.UUID) -> None:
+        raise AssertionError("no monitor fired")
+
+    return tick.TickPhases(
+        reap=lambda: record("reap"),
+        sweep_stuck_runs=sweep,
+        evaluate_armed=lambda: record("evaluate", set()),
+        announce_monitors=announce,
+        top_up_wallets=lambda: record("top_up"),
+        store_gc=lambda: record("store_gc"),
+        site_sweep=lambda: record("site_sweep"),
     )
 
-    await _ticks(phases=phases)
 
-    assert calls == ["reap", "sweep", "evaluate"]
-
-
-async def test_the_tick_leaves_the_paced_phases_to_run_paced(db: Session) -> None:
-    calls: list[str] = []
-    phases = replace(
-        tick.REAL_PHASES,
-        reap=lambda: calls.append("reap"),
-        top_up_wallets=lambda: calls.append("top_up"),
-        store_gc=lambda: calls.append("gc"),
-        site_sweep=lambda: calls.append("sweep"),
-    )
-
-    await _ticks(phases=phases)
-
-    assert calls == ["reap", "top_up"]
-
-
-async def test_run_paced_runs_store_gc_then_site_sweep() -> None:
-    calls: list[str] = []
-    phases = replace(
-        tick.REAL_PHASES,
-        store_gc=lambda: calls.append("gc"),
-        site_sweep=lambda: calls.append("sweep"),
-    )
-
-    await tick.run_paced(phases)
-
-    assert calls == ["gc", "sweep"]
-
-
-async def test_run_paced_logs_a_failing_phase_and_runs_the_next(
-    caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize(
+    "failing",
+    [
+        (),
+        ("reap",),
+        ("sweep",),
+        ("evaluate",),
+        ("top_up",),
+        ("sweep", "evaluate"),
+    ],
+    ids=lambda failing: "+".join(failing) or "none",
+)
+async def test_a_tick_runs_every_phase_in_order_and_counts_a_failure_once(
+    failing: tuple[str, ...],
 ) -> None:
     calls: list[str] = []
-
-    def _gc() -> None:
-        msg = "bucket down"
-        raise RuntimeError(msg)
-
-    phases = replace(
-        tick.REAL_PHASES, store_gc=_gc, site_sweep=lambda: calls.append("sweep")
-    )
-
-    await tick.run_paced(phases)
-
-    assert calls == ["sweep"]
-    assert "Paced phase store gc failed" in caplog.text
-
-
-async def test_failed_reap_counts_once_and_later_phases_still_run(db: Session) -> None:
-    calls: list[str] = []
-
-    def _reap() -> None:
-        msg = "boom-reap"
-        raise RuntimeError(msg)
-
-    async def _reconcile() -> int:
-        calls.append("sweep")
-        return 0
-
-    phases = replace(tick.REAL_PHASES, reap=_reap, sweep_stuck_runs=_reconcile)
     health = tick.TickHealth()
 
-    await _ticks(health=health, phases=phases)
+    await _ticks(health=health, phases=_recording(calls, *failing))
 
-    assert calls == ["sweep"]
-    assert health.consecutive_failures == 1
+    # The paced phases are left to `run_paced`.
+    assert calls == ["reap", "sweep", "evaluate", "top_up"]
+    assert health.consecutive_failures == health.total_failures == bool(failing)
+    assert health.passes == (not failing)
 
 
-async def test_tick_without_runs_still_evaluates_monitors(db: Session) -> None:
+async def test_a_tick_without_runs_skips_only_the_sweep() -> None:
     calls: list[str] = []
 
-    async def _reconcile() -> int:
-        calls.append("sweep")
-        return 0
+    await _ticks(reconcile=False, phases=_recording(calls))
 
-    def _evaluate() -> set[uuid.UUID]:
-        calls.append("evaluate")
-        return set()
-
-    phases = replace(
-        tick.REAL_PHASES, sweep_stuck_runs=_reconcile, evaluate_armed=_evaluate
-    )
-
-    await _ticks(reconcile=False, phases=phases)
-
-    assert calls == ["evaluate"]
+    assert calls == ["reap", "evaluate", "top_up"]
 
 
-async def test_tick_reconcile_failure_does_not_skip_monitor_evaluation(
-    db: Session,
+@pytest.mark.parametrize("failing", [(), ("store_gc",)], ids=["none", "store_gc"])
+async def test_run_paced_runs_store_gc_then_site_sweep_past_a_failure(
+    caplog: pytest.LogCaptureFixture, failing: tuple[str, ...]
 ) -> None:
     calls: list[str] = []
 
-    async def _reconcile() -> int:
-        msg = "boom"
-        raise RuntimeError(msg)
+    await tick.run_paced(_recording(calls, *failing))
 
-    def _evaluate() -> set[uuid.UUID]:
-        calls.append("evaluate")
-        return set()
-
-    phases = replace(
-        tick.REAL_PHASES, sweep_stuck_runs=_reconcile, evaluate_armed=_evaluate
-    )
-
-    await _ticks(phases=phases)
-
-    assert calls == ["evaluate"]
-
-
-async def test_tick_evaluate_failure_counts_once_after_the_earlier_phases_ran(
-    db: Session,
-) -> None:
-    """``evaluate_armed`` raising is the last phase's failure, one count."""
-    calls: list[str] = []
-
-    async def _reconcile() -> int:
-        calls.append("sweep")
-        return 0
-
-    def _evaluate() -> set[uuid.UUID]:
-        msg = "boom"
-        raise RuntimeError(msg)
-
-    phases = replace(
-        tick.REAL_PHASES,
-        reap=lambda: calls.append("reap"),
-        sweep_stuck_runs=_reconcile,
-        evaluate_armed=_evaluate,
-    )
-    health = tick.TickHealth()
-
-    await _ticks(health=health, phases=phases)
-
-    assert calls == ["reap", "sweep"]
-    assert health.consecutive_failures == 1
+    assert calls == ["store_gc", "site_sweep"]
+    assert ("Paced phase store gc failed" in caplog.text) is bool(failing)
 
 
 # --- failure escalation -------------------------------------------------
@@ -230,72 +143,24 @@ async def test_tick_evaluate_failure_counts_once_after_the_earlier_phases_ran(
 # Each test drives tick_once directly with stub phases.
 
 
-async def _always_fails() -> int:
-    msg = "boom"
-    raise RuntimeError(msg)
-
-
-async def test_tick_multiple_failed_phases_increment_health_once(db: Session) -> None:
-    """Both phase 1 and phase 2 failing in the same tick still counts as
-    exactly one failure against the health counter."""
-
-    async def _reconcile() -> int:
-        msg = "boom-reconcile"
-        raise RuntimeError(msg)
-
-    def _evaluate() -> set[uuid.UUID]:
-        msg = "boom-evaluate"
-        raise RuntimeError(msg)
-
-    phases = replace(
-        tick.REAL_PHASES, sweep_stuck_runs=_reconcile, evaluate_armed=_evaluate
-    )
-    health = tick.TickHealth()
-
-    await _ticks(health=health, phases=phases)
-
-    assert health.consecutive_failures == 1
-    assert health.total_failures == 1
-
-
-async def test_tick_logs_warning_below_escalation_threshold(
-    db: Session, caplog: pytest.LogCaptureFixture
+async def test_the_sixth_failing_tick_in_a_row_logs_an_error(
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    below_threshold = tick._ESCALATION_THRESHOLD - 1
-    phases = replace(tick.REAL_PHASES, sweep_stuck_runs=_always_fails)
+    phases = _recording([], "sweep")
     health = tick.TickHealth()
 
     with caplog.at_level(logging.WARNING, logger=tick.__name__):
-        await _ticks(below_threshold, health=health, phases=phases)
+        await _ticks(5, health=health, phases=phases)
+        assert health.escalated is False
+        await _ticks(health=health, phases=phases)
 
-    assert health.consecutive_failures == below_threshold
-    assert health.total_failures == below_threshold
-    assert health.escalated is False
+    assert health.escalated is True
+    assert health.consecutive_failures == health.total_failures == 6
     assert health.last_failure_at is not None
     records = [r for r in caplog.records if r.name == tick.__name__]
-    assert len(records) == below_threshold
-    assert all(r.levelno == logging.WARNING for r in records)
-
-
-async def test_tick_escalates_at_threshold(
-    db: Session, caplog: pytest.LogCaptureFixture
-) -> None:
-    threshold = tick._ESCALATION_THRESHOLD
-    phases = replace(tick.REAL_PHASES, sweep_stuck_runs=_always_fails)
-    health = tick.TickHealth()
-
-    with caplog.at_level(logging.WARNING, logger=tick.__name__):
-        await _ticks(threshold, health=health, phases=phases)
-
-    assert health.consecutive_failures == threshold
-    assert health.escalated is True
-    records = [r for r in caplog.records if r.name == tick.__name__]
-    error_records = [r for r in records if r.levelno == logging.ERROR]
-    warning_records = [r for r in records if r.levelno == logging.WARNING]
-    assert len(records) == threshold  # exactly one health log line per tick
-    assert len(error_records) == 1
-    assert str(threshold) in error_records[0].getMessage()
-    assert len(warning_records) == threshold - 1
+    # One health log line per tick.
+    assert [r.levelno for r in records] == [logging.WARNING] * 5 + [logging.ERROR]
+    assert "6" in records[-1].getMessage()
 
 
 async def test_tick_recovers_after_failures_resets_counter(
@@ -491,29 +356,6 @@ async def test_the_tick_passes_the_log_to_the_evaluate_phase(db: Session) -> Non
 
 
 # --- wallet top-up phase ------------------------------------------------------
-
-
-async def test_failed_top_up_counts_once_and_the_other_phases_still_run(
-    db: Session,
-) -> None:
-    calls: list[str] = []
-
-    def _top_up() -> None:
-        msg = "boom-top-up"
-        raise RuntimeError(msg)
-
-    phases = replace(
-        tick.REAL_PHASES,
-        reap=lambda: calls.append("reap"),
-        top_up_wallets=_top_up,
-        evaluate_armed=lambda: calls.append("evaluate") or set(),
-    )
-    health = tick.TickHealth()
-
-    await _ticks(health=health, phases=phases)
-
-    assert calls == ["reap", "evaluate"]
-    assert health.consecutive_failures == 1
 
 
 def _wallet_due(db: Session, *, billing: bool) -> None:

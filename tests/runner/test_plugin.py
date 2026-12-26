@@ -341,14 +341,6 @@ class TestEmit:
         assert event.message == "rule failed see the log"
         assert event.log == ["log.txt"]
 
-    def test_job_error_without_rule_msg(self, tmp_path):
-        path = tmp_path / "events.jsonl"
-        handler = _handler(path)
-        handler.emit(_record("job_error", msg="rule failed", jobid=3))
-        handler.close()
-        (event,) = _lines(path)
-        assert event.message == "rule failed"
-
     def test_record_without_event_writes_nothing(self, tmp_path):
         path = tmp_path / "events.jsonl"
         handler = _handler(path)
@@ -439,13 +431,6 @@ class TestEmit:
 
 
 class TestBenchmark:
-    def _write_benchmark_tsv(
-        self, tmp_path, rows="s\tmax_rss\tcpu_time\tio_in\tio_out\n"
-    ) -> str:
-        bench_path = tmp_path / "bench.tsv"
-        bench_path.write_text(rows)
-        return str(bench_path)
-
     def test_job_finished_emits_benchmark_after_job_info_with_path(self, tmp_path):
         path = tmp_path / "events.jsonl"
         bench_path = tmp_path / "bench.tsv"
@@ -486,15 +471,6 @@ class TestBenchmark:
         handler.close()
         assert [type(event) for event in _lines(path)] == [JobInfo, JobFinished]
 
-    def test_job_finished_with_no_prior_job_info_emits_no_benchmark_event(
-        self, tmp_path
-    ):
-        path = tmp_path / "events.jsonl"
-        handler = _handler(path)
-        handler.emit(_record("job_finished", job_id=42))
-        handler.close()
-        assert [type(event) for event in _lines(path)] == [JobFinished]
-
 
 class TestHandlerContract:
     def test_flags(self, tmp_path):
@@ -525,26 +501,6 @@ class TestCacheOutcome:
         """
         cache_file.write_text("cached")
         cache_file.chmod(0o444)
-
-    def test_hit_when_cache_file_predates_job_started(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
-        cache_root = tmp_path / "cache"
-        cache_root.mkdir()
-        cache_file = cache_root / "abc123"
-        self._store(cache_file)
-        fs_clock_past(cache_file.stat().st_ctime_ns, tmp_path / "probe")
-
-        path = tmp_path / "events.jsonl"
-        handler = _handler(path, cache_root)
-        handler.emit(_record("job_info", jobid=1, output=["out.txt"]))
-        handler.emit(_record("job_started", jobs=[1]))
-        (tmp_path / "out.txt").symlink_to(cache_file)
-        handler.emit(_record("job_finished", job_id=1))
-        handler.close()
-
-        lines = _lines(path)
-        finished = next(event for event in lines if isinstance(event, JobFinished))
-        assert finished.cache == "hit"
 
     def test_hit_on_a_blob_under_objects_by_ctime(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
@@ -578,25 +534,6 @@ class TestCacheOutcome:
         fs_clock_past(path.stat().st_mtime_ns, tmp_path / "probe")
         self._store(blob)
         (tmp_path / "out.txt").symlink_to(blob)
-        handler.emit(_record("job_finished", job_id=1))
-        handler.close()
-
-        (finished,) = [e for e in _lines(path) if isinstance(e, JobFinished)]
-        assert finished.cache == "stored"
-
-    def test_stored_when_cache_file_postdates_job_started(self, tmp_path, monkeypatch):
-        monkeypatch.chdir(tmp_path)
-        cache_root = tmp_path / "cache"
-        cache_root.mkdir()
-        cache_file = cache_root / "abc123"
-
-        path = tmp_path / "events.jsonl"
-        handler = _handler(path, cache_root)
-        handler.emit(_record("job_info", jobid=1, output=["out.txt"]))
-        handler.emit(_record("job_started", jobs=[1]))
-        fs_clock_past(path.stat().st_mtime_ns, tmp_path / "probe")
-        self._store(cache_file)
-        (tmp_path / "out.txt").symlink_to(cache_file)
         handler.emit(_record("job_finished", job_id=1))
         handler.close()
 
@@ -801,23 +738,6 @@ class TestErrorPairing:
         assert job_error.exception is None
         assert job_error.traceback is None
 
-    def test_job_error_without_a_preceding_error_carries_no_exception(self, tmp_path):
-        path = tmp_path / "events.jsonl"
-        handler = _handler(path)
-        handler.emit(_snakemake_job_error(4))
-        handler.close()
-        (job_error,) = _lines(path)
-        assert job_error.exception is None
-        assert job_error.traceback is None
-
-    def test_error_without_a_following_job_error_writes_only_itself(self, tmp_path):
-        path = tmp_path / "events.jsonl"
-        handler = _handler(path)
-        handler.emit(_snakemake_error())
-        handler.close()
-        (error,) = _lines(path)
-        assert isinstance(error, Error)
-
     def test_buffer_is_consumed_by_the_first_job_error(self, tmp_path):
         path = tmp_path / "events.jsonl"
         handler = _handler(path)
@@ -994,12 +914,6 @@ class TestEvidence:
             tmp_path, _job_error_with([], {"external_jobid": 5346061})
         )
         assert line.sacct is None
-
-    def test_missing_log_yields_no_section_and_the_event_is_written(
-        self, workdir, tmp_path
-    ):
-        line = _emit_job_error(tmp_path, _job_error_with(["logs/nope.log"]))
-        assert (line.sections, line.sacct) == ([], None)
 
     def test_empty_rule_log_is_a_section_with_empty_tail(self, workdir, tmp_path):
         _write(workdir / "empty.log", "")

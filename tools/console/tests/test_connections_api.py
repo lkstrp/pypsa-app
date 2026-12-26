@@ -90,6 +90,7 @@ async def test_a_healthy_app_shows_its_url_version_and_admin(
     assert body["app_version"] == "1.2.3"
     assert body["admin"] is True
     assert body["app_error"] is None
+    assert body["telemetry"] == []
 
 
 async def test_an_account_without_admin_rights_shows_admin_off(
@@ -147,12 +148,6 @@ async def test_telemetry_shows_each_sources_level_from_its_newest_turn(
         ("lean", "metadata"),
     ]
     assert all(t["last_seen"] for t in telemetry)
-
-
-async def test_without_turns_telemetry_is_empty(console_app: Harness) -> None:
-    _, http, _ = console_app
-
-    assert (await _connections(http))["telemetry"] == []
 
 
 async def test_key_flags_follow_the_config(

@@ -60,7 +60,7 @@ def _entry(db: Session) -> LedgerEntry:
     return db.scalars(select(LedgerEntry)).one()
 
 
-def test_no_backend_and_unknown_kind_meter_as_exec(db: Session) -> None:
+def test_no_backend_and_unknown_kind_meter_as_exec() -> None:
     assert meter_spec(None) == EXEC
     row = ComputeBackendRow(name="old", type="gone", is_active=True)
     assert meter_spec(row) == EXEC

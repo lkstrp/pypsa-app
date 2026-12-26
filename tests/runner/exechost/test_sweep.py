@@ -137,7 +137,7 @@ def test_a_live_runs_links_and_proposals_protect_tier_objects(tmp_path: Path) ->
     assert hashlib.sha256(b"free").hexdigest() == free
 
 
-def test_an_unreferenced_idle_env_is_pruned_and_a_locked_one_kept(
+def test_unreferenced_idle_envs_are_pruned(
     tmp_path: Path,
 ) -> None:
     settings, config = _setup(tmp_path)
@@ -158,17 +158,6 @@ def test_a_projects_root_the_hub_owns_is_left_alone(tmp_path: Path) -> None:
     root = tmp_path / "projects"
     idle = _workdir(root, "idle", exit_code="0")
     (root / HUB_OWNED_MARKER).write_text("")
-
-    result = sweep_host(settings, config, LATER)
-
-    assert idle.exists()
-    assert result.workdirs_removed == 0
-
-
-def test_a_projects_root_the_hub_owns_keeps_its_envs(tmp_path: Path) -> None:
-    settings, config = _setup(tmp_path)
-    root = tmp_path / "projects"
-    (root / HUB_OWNED_MARKER).write_text("")
     env = root / ".pixi" / "envs" / ("a" * 64)
     env.mkdir(parents=True)
     (env / ENV_READY_FILE).write_text("")
@@ -176,6 +165,8 @@ def test_a_projects_root_the_hub_owns_keeps_its_envs(tmp_path: Path) -> None:
 
     result = sweep_host(settings, config, LATER)
 
+    assert idle.exists()
+    assert result.workdirs_removed == 0
     assert env.exists()
     assert result.envs_removed == 0
 

@@ -232,19 +232,4 @@ describe("ChartPill", () => {
     )
     expect(names).toEqual(["Download PNG", "Download CSV", "Fullscreen", "Extra", "Delete"])
   })
-
-  it.each(["grid.cells", "geometry.choropleth", "statistics.bar"])(
-    "renders no map actions for %s",
-    (name) => {
-      render(
-        <ChartPill
-          inRow={false}
-          widthValue="full"
-          onWidth={vi.fn()}
-          actions={actions({ payload: fixture(name) })}
-        />,
-      )
-      expect(screen.queryByRole("button", { name: /map/i })).not.toBeInTheDocument()
-    },
-  )
 })

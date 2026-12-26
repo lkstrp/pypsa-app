@@ -85,29 +85,20 @@ async def test_list_is_newest_first_and_filters(console_app: Harness) -> None:
     assert await ids_for(trusted="true") == [ids["a"]]
     assert await ids_for(trusted="false") == [ids["c"], ids["b"]]
     assert await ids_for(kind="bug", trusted="false") == [ids["c"]]
+    assert (await http.get("/api/inbox", params={"kind": "nope"})).status_code == 422
 
 
 async def test_has_spans_only_for_session_with_spans(console_app: Harness) -> None:
     app, http, _ = console_app
     ids = await _seed(app, http)
 
+    by_id = {r["id"]: r["has_spans"] for r in (await http.get("/api/inbox")).json()}
+    listed = {name: by_id[fid] for name, fid in ids.items()}
+    assert listed == {"a": True, "b": False, "c": False}
     flags = {
         name: (await http.get(f"/api/inbox/{fid}")).json()["has_spans"]
         for name, fid in ids.items()
     }
-    assert flags == {"a": True, "b": False, "c": False}
-
-
-async def test_list_rows_flag_has_spans_only_for_session_with_spans(
-    console_app: Harness,
-) -> None:
-    app, http, _ = console_app
-    ids = await _seed(app, http)
-
-    rows = (await http.get("/api/inbox")).json()
-
-    by_id = {r["id"]: r["has_spans"] for r in rows}
-    flags = {name: by_id[fid] for name, fid in ids.items()}
     assert flags == {"a": True, "b": False, "c": False}
 
 
@@ -118,7 +109,17 @@ async def test_detail_shape_and_unknown_id(console_app: Harness) -> None:
     body = (await http.get(f"/api/inbox/{ids['a']}")).json()
     assert body["comment"] == "first"
     assert body["image_urls"] == [f"/api/inbox/{ids['a']}/images/0"]
+    [row] = [r for r in (await http.get("/api/inbox")).json() if r["id"] == ids["a"]]
+    for shown in (row, body):
+        assert (shown["status"], shown["issue"], shown["note"]) == (
+            "untriaged",
+            None,
+            None,
+        )
+        assert "reporter" in shown
     assert (await http.get("/api/inbox/nope")).status_code == 404
+    triage = await http.put("/api/inbox/nope/triage", json={"status": "untriaged"})
+    assert triage.status_code == 404
 
 
 async def test_image_bytes_and_content_type(console_app: Harness) -> None:
@@ -160,26 +161,6 @@ async def test_delete_removes_row_and_files(console_app: Harness) -> None:
     assert not path.exists()
     assert (await http.get(f"/api/inbox/{ids['a']}")).status_code == 404
     assert (await http.delete(f"/api/inbox/{ids['a']}")).status_code == 404
-
-
-async def test_unknown_kind_filter_is_422(console_app: Harness) -> None:
-    _, http, _ = console_app
-
-    assert (await http.get("/api/inbox", params={"kind": "nope"})).status_code == 422
-
-
-async def test_new_fields_in_rows_and_detail(console_app: Harness) -> None:
-    app, http, _ = console_app
-    ids = await _seed(app, http)
-
-    row = next(r for r in (await http.get("/api/inbox")).json() if r["id"] == ids["a"])
-    detail = (await http.get(f"/api/inbox/{ids['a']}")).json()
-
-    for body in (row, detail):
-        assert body["status"] == "untriaged"
-        assert body["issue"] is None
-        assert body["note"] is None
-        assert "reporter" in body
 
 
 async def test_list_filters_by_status(console_app: Harness) -> None:
@@ -254,11 +235,3 @@ async def test_triage_rule_violations_are_422(console_app: Harness) -> None:
     resp = await http.put(url, json={"status": "dismissed", "note": "x" * 501})
     assert resp.status_code == 422
     assert (await http.get(f"/api/inbox/{ids['a']}")).json()["status"] == "untriaged"
-
-
-async def test_triage_unknown_id_is_404(console_app: Harness) -> None:
-    _, http, _ = console_app
-
-    resp = await http.put("/api/inbox/nope/triage", json={"status": "untriaged"})
-
-    assert resp.status_code == 404

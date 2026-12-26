@@ -125,7 +125,11 @@ describe("HomeSurface", () => {
 
   it("keeps the rest of Home when a library list fails", async () => {
     stub.route("/api/v1/projects/A/contents", { detail: "boom" }, 500)
-    render()
+    const { client } = render()
+    // The failure has to have landed, before it the rest shows either way.
+    await waitFor(() =>
+      expect(client.getQueryState(["project", "A", "contents"])?.status).toBe("error"),
+    )
     expect(await screen.findByRole("heading", { name: "Needs you" })).toBeInTheDocument()
   })
 

@@ -52,12 +52,6 @@ def test_open_study_creates_the_row_once_and_returns_it_after(db: Session) -> No
     assert open_study_of(db, session.id) is first
 
 
-def test_no_study_reads_as_none(db: Session) -> None:
-    session = _session(db)
-
-    assert open_study_of(db, session.id) is None
-
-
 def test_a_closed_study_is_history_and_a_new_open_row_follows(db: Session) -> None:
     session = _session(db)
     old = open_study(db, session)

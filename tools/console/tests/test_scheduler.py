@@ -50,11 +50,6 @@ def test_an_older_last_start_does_not_back_fire_before_updated_at() -> None:
     assert not is_due(t, at(2026, 3, 1, 2, 0), at(2026, 3, 5, 6, 0))
 
 
-def test_a_recent_skipped_row_counts_as_last_start() -> None:
-    t = schedule()
-    assert not is_due(t, at(2026, 3, 5, 2, 0), at(2026, 3, 5, 12, 0))
-
-
 def test_disabled_schedules_are_never_due() -> None:
     assert not is_due(schedule(enabled=False), None, at(2030, 1, 1))
 

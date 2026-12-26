@@ -83,15 +83,23 @@ def routers() -> tuple[tuple[APIRouter, str], ...]:
     )
 
 
+_EXPORTS: dict[str, bytes] = {}
+
+
 @pytest.fixture
 def sources(sample_network: pypsa.Network, tmp_path: Path) -> dict[str, Path]:
-    """The same tiny network exported to each accepted source format."""
+    """The same tiny network in each accepted source format, exported once."""
     src = tmp_path / "sources"
     src.mkdir()
-    sample_network.export_to_netcdf(src / "grid.nc")
-    sample_network.export_to_hdf5(src / "grid.h5")
-    sample_network.export_to_excel(src / "grid.xlsx")
-    return {suffix: src / f"grid{suffix}" for suffix in FORMATS}
+    paths = {suffix: src / f"grid{suffix}" for suffix in FORMATS}
+    if not _EXPORTS:
+        sample_network.export_to_netcdf(paths[".nc"])
+        sample_network.export_to_hdf5(paths[".h5"])
+        sample_network.export_to_excel(paths[".xlsx"])
+        _EXPORTS.update({s: path.read_bytes() for s, path in paths.items()})
+    for suffix, path in paths.items():
+        path.write_bytes(_EXPORTS[suffix])
+    return paths
 
 
 @pytest.fixture
@@ -147,8 +155,12 @@ def test_a_file_upload_keeps_its_record_and_source_side_by_side(
     client = TestClient(app)
     project = add_project(db, admin_user(db))
 
-    entry = uploaded(client, sources[suffix], project.id)
+    path = upload(client, sources[suffix], str(project.id))
+    assert path == f"networks/grid{suffix}"
+    assert listing(client, project.id)[path]["state"] == "converting"
+    entry = settled(client, project.id, "networks/grid.record", "ready")
 
+    assert path not in listing(client, project.id)
     root = workdir_of(project.id)
     assert_networks_dir(root, "grid.record", f"grid{suffix}")
     assert entry["state"] == "ready"
@@ -162,43 +174,6 @@ def test_a_file_upload_keeps_its_record_and_source_side_by_side(
     assert stamp is not None
     assert stamp.source_path == f"networks/grid{suffix}"
     assert (root / stamp.source_path).is_file()
-
-
-def test_a_second_upload_of_the_same_name_lands_beside_the_first(
-    app: FastAPI, sources: dict[str, Path], db: Session
-) -> None:
-    client = TestClient(app)
-    project = add_project(db, admin_user(db))
-
-    uploaded(client, sources[".nc"], project.id)
-    uploaded(client, sources[".nc"], project.id, "networks/grid-2.record")
-
-    assert_networks_dir(
-        workdir_of(project.id),
-        "grid.record",
-        "grid.nc",
-        "grid-2.record",
-        "grid-2.nc",
-    )
-    assert {"networks/grid.record", "networks/grid-2.record"} <= set(
-        listing(client, project.id)
-    )
-
-
-def test_a_staged_upload_lists_converting_then_ready_after_a_drain(
-    app: FastAPI, sources: dict[str, Path], db: Session
-) -> None:
-    client = TestClient(app)
-    project = add_project(db, admin_user(db))
-
-    path = upload(client, sources[".nc"], str(project.id))
-
-    assert path == "networks/grid.nc"
-    assert listing(client, project.id)[path]["state"] == "converting"
-    assert drain_jobs(kinds=("reconcile",)) == 1
-    entries = listing(client, project.id)
-    assert entries["networks/grid.record"]["state"] == "ready"
-    assert path not in entries
 
 
 def test_an_upload_while_a_run_is_live_is_409(
@@ -312,7 +287,13 @@ def test_an_upload_and_a_delete_each_request_a_publish(
     client = TestClient(app)
     project = add_project(db, admin_user(db))
 
-    uploaded(client, sources[".nc"], project.id)
+    upload(client, sources[".nc"], str(project.id))
+    db.expire_all()
+    # Only once the record exists, so a publish never carries half an upload.
+    assert db.scalars(select(StorePublishRequest.cause)).all() == []
+    settled(client, project.id, "networks/grid.record", "ready")
+    db.expire_all()
+    assert db.scalars(select(StorePublishRequest.cause)).all() == ["upload"]
     res = client.delete(
         f"/projects/{project.id}/networks", params={"path": "networks/grid.record"}
     )
@@ -323,26 +304,6 @@ def test_an_upload_and_a_delete_each_request_a_publish(
         select(StorePublishRequest.cause).order_by(StorePublishRequest.created_at)
     ).all()
     assert causes == ["upload", "write"]
-
-
-def test_an_upload_requests_its_publish_once_the_record_exists(
-    app: FastAPI,
-    sources: dict[str, Path],
-    db: Session,
-) -> None:
-    settings_override(mode="server")
-    client = TestClient(app)
-    project = add_project(db, admin_user(db))
-    project_id = project.id
-
-    upload(client, sources[".nc"], str(project_id))
-    db.expire_all()
-    assert db.scalars(select(StorePublishRequest.cause)).all() == []
-
-    settled(client, project_id, "networks/grid.record", "ready")
-
-    db.expire_all()
-    assert db.scalars(select(StorePublishRequest.cause)).all() == ["upload"]
 
 
 def test_a_viewer_cannot_upload(
@@ -477,56 +438,27 @@ def snapshot(directory: Path) -> dict[str, bytes]:
     return {p.name: p.read_bytes() for p in sorted(directory.iterdir())}
 
 
-@pytest.mark.parametrize("suffix", FORMATS)
-def test_opening_a_file_makes_a_project_and_leaves_the_source_directory_alone(
-    app: FastAPI, sources: dict[str, Path], suffix: str
+def test_an_opened_file_is_copied_into_a_project_of_its_own(
+    app: FastAPI, sources: dict[str, Path]
 ) -> None:
     client = TestClient(app)
-    before = snapshot(sources[suffix].parent)
+    original = sources[".nc"]
+    before = snapshot(original.parent)
 
-    res = client.post("/projects/open-file", json={"path": str(sources[suffix])})
+    res = client.post("/projects/open-file", json={"path": str(original)})
 
     assert res.status_code == 201, res.text
     project_id = res.json()["id"]
     assert res.json()["name"] == "grid"
-    assert snapshot(sources[suffix].parent) == before
     entry = settled(client, project_id, "networks/grid.record", "ready")
-    assert_networks_dir(workdir_of(project_id), "grid.record", f"grid{suffix}")
+    assert_networks_dir(workdir_of(project_id), "grid.record", "grid.nc")
     assert entry["origin"] == "upload"
-
-
-def test_open_file_keeps_a_copy_of_the_source(
-    app: FastAPI, sources: dict[str, Path]
-) -> None:
-    client = TestClient(app)
-    original = sources[".nc"]
-
-    res = client.post("/projects/open-file", json={"path": str(original)})
-
-    assert res.status_code == 201, res.text
-    settled(client, res.json()["id"], "networks/grid.record", "ready")
-    kept = workdir_of(res.json()["id"]) / "networks" / "grid.nc"
+    kept = workdir_of(project_id) / "networks" / "grid.nc"
     assert kept.read_bytes() == original.read_bytes()
-    original.unlink()
-    assert kept.is_file()
-
-
-def test_writing_the_opened_copy_leaves_the_original_alone(
-    app: FastAPI, sources: dict[str, Path]
-) -> None:
-    client = TestClient(app)
-    original = sources[".nc"]
-    before = original.read_bytes()
-
-    res = client.post("/projects/open-file", json={"path": str(original)})
-
-    assert res.status_code == 201, res.text
-    settled(client, res.json()["id"], "networks/grid.record", "ready")
-    kept = workdir_of(res.json()["id"]) / "networks" / "grid.nc"
     assert kept.stat().st_ino != original.stat().st_ino
     with kept.open("wb") as handle:
         handle.write(b"clobbered")
-    assert original.read_bytes() == before
+    assert snapshot(original.parent) == before
 
 
 def test_every_open_is_a_new_project(app: FastAPI, sources: dict[str, Path]) -> None:

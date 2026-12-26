@@ -58,36 +58,26 @@ describe("ProjectsTab", () => {
     expect(screen.getByText("maggie")).toBeInTheDocument()
     expect(screen.getByText("3")).toBeInTheDocument()
     expect(screen.getByText("5 runs · 1 report · 4 chats")).toBeInTheDocument()
+    expect(screen.queryByLabelText("Visible to everyone on this instance")).not.toBeInTheDocument()
   })
 
-  it("drops zero counts and singularises one from the contents", async () => {
-    setup([{ ...project, run_count: 1, report_count: 0, session_count: 2 }])
-    expect(await screen.findByText("1 run · 2 chats")).toBeInTheDocument()
-  })
-
-  it("joins multiple owners with a comma", async () => {
+  it("joins the owners, marks an instance-visible project, drops zero counts and singularises one", async () => {
     setup([
       {
         ...project,
+        instance_visible: true,
         owners: [
           { id: "u1", username: "maggie" },
           { id: "u2", username: "bob" },
         ],
+        run_count: 1,
+        report_count: 0,
+        session_count: 2,
       },
     ])
     expect(await screen.findByText("maggie, bob")).toBeInTheDocument()
-  })
-
-  it("shows the globe for an instance-visible project", async () => {
-    setup([{ ...project, instance_visible: true }])
-    await screen.findByText("Nordics 2040")
     expect(screen.getByLabelText("Visible to everyone on this instance")).toBeInTheDocument()
-  })
-
-  it("shows no globe when the project isn't instance-visible", async () => {
-    setup()
-    await screen.findByText("Nordics 2040")
-    expect(screen.queryByLabelText("Visible to everyone on this instance")).not.toBeInTheDocument()
+    expect(screen.getByText("1 run · 2 chats")).toBeInTheDocument()
   })
 
   it("navigates to the project on a row click", async () => {
@@ -96,18 +86,12 @@ describe("ProjectsTab", () => {
     await waitFor(() => expect(location()).toBe(`/projects/${PROJECT_ID}`))
   })
 
-  it("offers a search box bound to filter_q", async () => {
-    setup()
-    await screen.findByText("Nordics 2040")
-    expect(screen.getByPlaceholderText("Search projects…")).toBeInTheDocument()
-  })
-
   it("shows an empty state with no projects", async () => {
     setup([])
     expect(await screen.findByText(/no projects/i)).toBeInTheDocument()
   })
 
-  it("offers to clear filters when q matches nothing", async () => {
+  it("sends q as filter_q and offers to clear it when nothing matches", async () => {
     http.route("/api/v1/admin/projects", {
       data: [],
       meta: { count: 0, limit: 25, offset: 0, total: 0 },
@@ -115,5 +99,8 @@ describe("ProjectsTab", () => {
     renderApp(<ProjectsTab />, { stub: http, route: "/?q=zzz" })
     expect(await screen.findByText("No projects match this filter.")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument()
+    expect(screen.getByPlaceholderText("Search projects…")).toHaveValue("zzz")
+    const list = http.requests.find((r) => r.path === "/api/v1/admin/projects")!
+    expect(new URL(list.url).searchParams.get("filter_q")).toContain("zzz")
   })
 })

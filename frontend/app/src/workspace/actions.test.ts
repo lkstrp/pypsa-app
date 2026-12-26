@@ -4,6 +4,7 @@ import { focusedGroup, refOf, useLayoutStore } from "./layout/store"
 import { refKey } from "./layout/model"
 import { resetLayoutStore, stageKeys } from "./layout/test-support"
 import { closeFocusedTab, openTab, switchTab } from "./actions"
+import { finishRename, useRenameStore } from "./rename"
 
 const A: TabDescriptor = { kind: "network", path: "a", projectId: "p1" }
 const B: TabDescriptor = { kind: "network", path: "b", projectId: "p1" }
@@ -50,5 +51,21 @@ describe("closeFocusedTab", () => {
   it("does nothing on an empty stage", () => {
     closeFocusedTab()
     expect(stageKeys()).toEqual([])
+  })
+})
+
+describe("finishRename", () => {
+  it("closes the input and applies the trimmed name unless it is cancelled, empty or unchanged", () => {
+    const applied: string[] = []
+    const typed = (value: string | null) => {
+      useRenameStore.getState().startRename({ kind: "map", key: "m1", where: "tab" })
+      expect(useRenameStore.getState().renaming).toEqual({ kind: "map", key: "m1", where: "tab" })
+      finishRename(value, "Plan", (name) => applied.push(name))
+      expect(useRenameStore.getState().renaming).toBeNull()
+    }
+    for (const value of [null, "  ", "Plan", " Plan "]) typed(value)
+    expect(applied).toEqual([])
+    typed(" Grid ")
+    expect(applied).toEqual(["Grid"])
   })
 })

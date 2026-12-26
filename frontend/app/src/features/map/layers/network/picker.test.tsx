@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { describe, expect, it, vi } from "vitest"
 import type { PickerGroup } from "./model"
@@ -73,27 +73,14 @@ describe("SourcePicker", () => {
     expect((await screen.findAllByText("Longitude of the bus")).length).toBeGreaterThan(0)
   })
 
-  it("shows the unit in muted text when non-null", () => {
+  it("shows a unit and a time-varying mark only on the items that have one", () => {
     renderPicker()
-    expect(screen.getByText("MW")).toBeInTheDocument()
-  })
-
-  it("renders no unit span for a null-unit item", () => {
-    renderPicker()
-    // "Flow" (unit: null) renders no separate unit span, only its own label
-    // text plus the time-varying marker (an icon, contributing no text).
-    expect(screen.getByRole("option", { name: /^Flow/ }).textContent).toBe("Flow")
-  })
-
-  it("shows the time-varying marker only for time-varying items", () => {
-    renderPicker()
-    expect(screen.getByLabelText("time-varying")).toBeInTheDocument()
-  })
-
-  it("renders no disabled rows and no needs-a-solve hint", () => {
-    renderPicker()
-    for (const option of screen.getAllByRole("option")) expect(option).toBeEnabled()
-    expect(screen.queryByText(/needs a solve/)).not.toBeInTheDocument()
+    const row = (name: RegExp) => screen.getByRole("option", { name })
+    expect(row(/^Optimal capacity/)).toHaveTextContent("Optimal capacityMW")
+    // Without a unit the row holds its label alone, the mark is an icon.
+    expect(row(/^Flow/).textContent).toBe("Flow")
+    expect(within(row(/^Flow/)).getByLabelText("time-varying")).toBeInTheDocument()
+    expect(screen.getAllByLabelText("time-varying")).toHaveLength(1)
   })
 
   it("fires onChange with the item's ref when an item is clicked", () => {

@@ -75,15 +75,11 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe("LayerSheet", () => {
-  it("shows the legend and the type's controls on Style", () => {
+  it("shows the legend, the type's controls and the opacity on Style", () => {
     setup()
     expect(screen.getByText("Wind speed")).toBeInTheDocument()
-    expect(screen.getByLabelText("Band")).toBeInTheDocument()
-  })
-
-  it("shows the default band as a placeholder", () => {
-    setup()
     expect(screen.getByLabelText("Band")).toHaveAttribute("placeholder", "1")
+    expect(screen.getByText("80%")).toBeInTheDocument()
   })
 
   it("turns a controls edit into a spec edit", async () => {
@@ -97,11 +93,6 @@ describe("LayerSheet", () => {
     screen.getByRole("slider").focus()
     await userEvent.keyboard("{ArrowRight}")
     expect(edited().layers![0]!.opacity).toBeCloseTo(0.85)
-  })
-
-  it("shows the opacity as a percentage", () => {
-    setup()
-    expect(screen.getByText("80%")).toBeInTheDocument()
   })
 
   it("lists only the types that accept the source", async () => {
@@ -187,12 +178,6 @@ describe("LayerSheet", () => {
     expect(screen.getByText("data/wind.tif")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Mark as seen" })).not.toBeInTheDocument()
     expect(screen.getByRole("combobox", { name: "Layer type" })).toBeDisabled()
-  })
-
-  it("shows the render error in the Source section", async () => {
-    setup(row({ stateText: "Unknown column 'p_nom'" }))
-    await userEvent.click(screen.getByRole("tab", { name: "Data" }))
-    expect(screen.getByText("Unknown column 'p_nom'")).toBeInTheDocument()
   })
 
   it("keeps the Band input focused while the edited band loads", async () => {

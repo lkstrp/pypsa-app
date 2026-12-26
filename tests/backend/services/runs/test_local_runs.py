@@ -140,14 +140,20 @@ def test_local_run_completes_end_to_end_through_the_api(
     db: Session,
     origin_repo: Path,
     pixi_bin: Path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A real detached subprocess (only ``pixi`` faked) completes through the
-    route: the app-side console log holds its lines, and its events land as
-    ``run_jobs`` rows."""
+    route: the app-side console log holds its lines, its events land as
+    ``run_jobs`` rows, and its env carries the proxies but no settings secret."""
     install_in_process_backend()
+    monkeypatch.setenv("PYPSA_APP_AGENT_LLM_API_KEY", "leak-me")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+    argv_log = tmp_path / "argv.log"
     write_fake_pixi(
         pixi_bin,
+        argv_log=argv_log,
+        echo_env=["PYPSA_APP_AGENT_LLM_API_KEY", "HTTPS_PROXY"],
         lines=["snakemake starting", "snakemake done"],
         events=[
             job_info(1, "all"),
@@ -174,34 +180,10 @@ def test_local_run_completes_end_to_end_through_the_api(
     assert jobs[0].rule == "all"
     assert jobs[0].status.value == "COMPLETED"
 
-
-def test_local_run_env_drops_settings_secrets_and_keeps_proxies(
-    app: FastAPI,
-    db: Session,
-    origin_repo: Path,
-    pixi_bin: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The in-process surface filters its subprocess env at the seam."""
-    install_in_process_backend()
-    monkeypatch.setenv("PYPSA_APP_AGENT_LLM_API_KEY", "leak-me")
-    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
-    argv_log = tmp_path / "argv.log"
-    write_fake_pixi(
-        pixi_bin,
-        argv_log=argv_log,
-        echo_env=["PYPSA_APP_AGENT_LLM_API_KEY", "HTTPS_PROXY"],
-    )
-    project = _project(db)
-    seed_workflow(project.id, origin_repo)
-    db.refresh(project)
-    _, row = _submit_and_settle(app, db, project)
-    assert row.status is RunStatus.COMPLETED
-    lines = argv_log.read_text().splitlines()
-    assert "PYPSA_APP_AGENT_LLM_API_KEY=" in lines
-    assert "PYPSA_APP_AGENT_LLM_API_KEY=leak-me" not in lines
-    assert "HTTPS_PROXY=http://proxy.example:3128" in lines
+    env = argv_log.read_text().splitlines()
+    assert "PYPSA_APP_AGENT_LLM_API_KEY=" in env
+    assert "PYPSA_APP_AGENT_LLM_API_KEY=leak-me" not in env
+    assert "HTTPS_PROXY=http://proxy.example:3128" in env
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
@@ -245,28 +227,6 @@ def test_local_run_gets_cache_flags_and_env_before_configfile(
 
 
 @pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
-def test_registered_project_run_shares_the_app_wide_cache(
-    db: Session,
-    app: FastAPI,
-    origin_repo: Path,
-    pixi_bin: Path,
-    tmp_path: Path,
-) -> None:
-    """The cache is runner-wide, so a registered directory's run gets the
-    same cache flags as a provisioned project's (the per-run in-place opt-out
-    did not survive the move to the ``ComputeBackend`` seam)."""
-    argv_log = tmp_path / "argv.log"
-    write_fake_pixi(pixi_bin, argv_log=argv_log)
-    project = _project(db, path=str(origin_repo))
-    _, row = _submit_and_settle(app, db, project)
-    assert row.status is RunStatus.COMPLETED
-
-    argv = argv_log.read_text().splitlines()
-    assert "--cache" in argv
-    assert argv[-1] == f"SNAKEMAKE_OUTPUT_CACHE={output_cache_url('')}"
-
-
-@pytest.mark.parametrize("settings_overrides", [{"mode": "local"}])
 def test_local_run_with_an_upstream_gets_its_host_and_no_token(
     app: FastAPI,
     db: Session,
@@ -282,6 +242,8 @@ def test_local_run_with_an_upstream_gets_its_host_and_no_token(
     assert row.status is RunStatus.COMPLETED
     assert row.store_token_hash is None
     argv = argv_log.read_text().splitlines()
+    # A registered directory shares the runner-wide cache.
+    assert "--cache" in argv
     assert argv[-1] == "SNAKEMAKE_OUTPUT_CACHE=pypsa-app://hosted.example:8443"
     token_file = Path(origin_repo) / ".pypsa-app" / "runs" / run_id
     assert not (token_file / "store-token").exists()

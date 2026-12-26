@@ -65,8 +65,7 @@ def _detached(**kwargs) -> Project:
     return Project(id=uuid.uuid4(), name="p", **kwargs)
 
 
-def test_app_dir_stays_out_of_the_listing_and_resolution(store_env) -> None:
-    _db, _user, project = store_env
+def test_app_dir_stays_out_of_the_listing_and_resolution(project) -> None:
     ensure_app_dir(project)
     put_file(project, "Snakefile")
 
@@ -75,8 +74,7 @@ def test_app_dir_stays_out_of_the_listing_and_resolution(store_env) -> None:
         resolve_workdir_file(project, ".pypsa-app/project.json")
 
 
-def test_resolve_returns_the_file_inside_the_workdir(store_env) -> None:
-    _db, _user, project = store_env
+def test_resolve_returns_the_file_inside_the_workdir(project) -> None:
     put_file(project, "data/input.csv")
 
     resolved = resolve_workdir_file(project, "data/input.csv")
@@ -85,22 +83,20 @@ def test_resolve_returns_the_file_inside_the_workdir(store_env) -> None:
     assert resolved.is_file()
 
 
-def test_resolve_reads_inside_a_registered_directory(registered_env) -> None:
-    _db, _user, project = registered_env
-    put_file(project, "config/config.yaml", b"scenario: base\n")
+def test_resolve_reads_inside_a_registered_directory(registered) -> None:
+    put_file(registered, "config/config.yaml", b"scenario: base\n")
 
-    resolved = resolve_workdir_file(project, "config/config.yaml")
+    resolved = resolve_workdir_file(registered, "config/config.yaml")
 
-    assert resolved == Path(project.path) / "config" / "config.yaml"
+    assert resolved == Path(registered.path) / "config" / "config.yaml"
     assert resolved.read_bytes() == b"scenario: base\n"
 
 
-def test_resolve_rejects_parent_traversal(either_env) -> None:
-    _db, _user, project = either_env
-    (project_dir(project).parent / "outside.txt").write_bytes(b"secret")
+def test_resolve_rejects_parent_traversal(either) -> None:
+    (project_dir(either).parent / "outside.txt").write_bytes(b"secret")
 
     with pytest.raises(ForbiddenError):
-        resolve_workdir_file(project, "../outside.txt")
+        resolve_workdir_file(either, "../outside.txt")
 
 
 @pytest.mark.parametrize(
@@ -112,16 +108,14 @@ def test_resolve_rejects_parent_traversal(either_env) -> None:
     ],
     ids=["absolute", "dot-prefixed-segment", "missing"],
 )
-def test_resolve_rejects_an_unreachable_path(store_env, rel_path, error) -> None:
-    _db, _user, project = store_env
+def test_resolve_rejects_an_unreachable_path(project, rel_path, error) -> None:
     put_file(project, ".git/config")
 
     with pytest.raises(error):
         resolve_workdir_file(project, rel_path)
 
 
-def test_resolve_rejects_symlink_escape(store_env, tmp_path: Path) -> None:
-    _db, _user, project = store_env
+def test_resolve_rejects_symlink_escape(project, tmp_path: Path) -> None:
     secret = tmp_path / "secret.txt"
     secret.write_bytes(b"secret")
     (project_dir(project) / "link.txt").symlink_to(secret)
@@ -130,23 +124,21 @@ def test_resolve_rejects_symlink_escape(store_env, tmp_path: Path) -> None:
         resolve_workdir_file(project, "link.txt")
 
 
-def test_resolve_follows_a_cached_output_symlink(either_env) -> None:
+def test_resolve_follows_a_cached_output_symlink(either) -> None:
     """A cache hit resolves and reads the cached bytes, and lists as a file with the
     cached size."""
-    _db, _user, project = either_env
     cache_file = put_cache_file("objects/ab/abc123")
-    link_cached_output(project, "results/shared.txt", cache_file)
+    link_cached_output(either, "results/shared.txt", cache_file)
 
-    resolved = resolve_workdir_file(project, "results/shared.txt")
+    resolved = resolve_workdir_file(either, "results/shared.txt")
 
     assert resolved.read_bytes() == b"cached bytes"
-    assert list_workdir(project, "results") == [
+    assert list_workdir(either, "results") == [
         WorkdirEntry("shared.txt", "results/shared.txt", "file", len(b"cached bytes"))
     ]
 
 
-def test_resolve_rejects_a_dot_prefixed_key_even_into_the_cache(store_env) -> None:
-    _db, _user, project = store_env
+def test_resolve_rejects_a_dot_prefixed_key_even_into_the_cache(project) -> None:
     cache_file = put_cache_file("objects/ab/abc123")
     link_cached_output(project, ".pypsa-app/x", cache_file)
 
@@ -154,10 +146,9 @@ def test_resolve_rejects_a_dot_prefixed_key_even_into_the_cache(store_env) -> No
         resolve_workdir_file(project, ".pypsa-app/x")
 
 
-def test_list_of_a_cache_directory_symlink_lists_its_children(store_env) -> None:
+def test_list_of_a_cache_directory_symlink_lists_its_children(project) -> None:
     """A `directory()` cache hit lists its children keyed on the request path and never
     raises ValueError."""
-    _db, _user, project = store_env
     cache_dir = store_dir() / "objects" / "bundle-hash"
     cache_dir.mkdir(parents=True)
     (cache_dir / "part1.csv").write_bytes(b"ab")
@@ -168,10 +159,9 @@ def test_list_of_a_cache_directory_symlink_lists_its_children(store_env) -> None
     assert entries == [WorkdirEntry("part1.csv", "results/bundle/part1.csv", "file", 2)]
 
 
-def test_resolve_returns_the_resolved_cache_target_not_the_link(store_env) -> None:
+def test_resolve_returns_the_resolved_cache_target_not_the_link(project) -> None:
     """TOCTOU guard: the returned path is the cache target, not the live symlink, so a
     flip cannot retarget it."""
-    _db, _user, project = store_env
     cache_file = put_cache_file("objects/ab/abc123")
     link = link_cached_output(project, "results/shared.txt", cache_file)
 
@@ -182,9 +172,8 @@ def test_resolve_returns_the_resolved_cache_target_not_the_link(store_env) -> No
     assert not resolved.is_symlink()
 
 
-def test_resolve_survives_a_store_link_landing_mid_resolution(store_env) -> None:
+def test_resolve_survives_a_store_link_landing_mid_resolution(project) -> None:
     """A store link a concurrent fill swaps in mid-resolution is not an escape."""
-    _db, _user, project = store_env
     blob = store_dir() / "objects" / "ab" / "abc123"
     blob.parent.mkdir(parents=True)
     blob.write_bytes(b"new")
@@ -213,10 +202,9 @@ def test_resolve_survives_a_store_link_landing_mid_resolution(store_env) -> None
     assert resolved <= {blob.resolve(), leaf}
 
 
-def test_a_symlink_aliasing_the_hidden_tree_is_refused(store_env) -> None:
+def test_a_symlink_aliasing_the_hidden_tree_is_refused(project) -> None:
     """A symlink whose target, not its key, has a dot segment must not expose the dot-
     hidden app tree, to a read or a listing."""
-    _db, _user, project = store_env
     ensure_app_dir(project)
 
     (project_dir(project) / "alias").symlink_to(app_dir(project))
@@ -227,10 +215,9 @@ def test_a_symlink_aliasing_the_hidden_tree_is_refused(store_env) -> None:
         list_workdir(project, "alias")
 
 
-def test_resolve_rejects_a_symlink_reading_the_workdirs_git_config(store_env) -> None:
+def test_resolve_rejects_a_symlink_reading_the_workdirs_git_config(project) -> None:
     """A symlink aliasing `.git/config`, which can hold a credentialed remote URL, is
     refused."""
-    _db, _user, project = store_env
     put_file(project, ".git/config", b"[remote]\nurl = https://user:pw@host/repo\n")
     (project_dir(project) / "leaf.json").symlink_to(
         project_dir(project) / ".git" / "config"
@@ -243,10 +230,9 @@ def test_resolve_rejects_a_symlink_reading_the_workdirs_git_config(store_env) ->
 # --- pseudo-symlinks (guest-written, xattr-carrying regular files) ---------
 
 
-def test_resolve_follows_a_pseudo_symlink_into_the_cache(store_env) -> None:
+def test_resolve_follows_a_pseudo_symlink_into_the_cache(project) -> None:
     """A guest-recorded pseudo-symlink resolves exactly like the real cache-hit
     symlink."""
-    _db, _user, project = store_env
     cache_file = put_cache_file("objects/ab/abc123")
     pseudo_link(project, "results/shared.txt", str(cache_file))
 
@@ -257,9 +243,8 @@ def test_resolve_follows_a_pseudo_symlink_into_the_cache(store_env) -> None:
 
 
 def test_resolve_follows_a_relative_pseudo_symlink_into_a_sibling_file(
-    store_env,
+    project,
 ) -> None:
-    _db, _user, project = store_env
     put_file(project, "results/other.txt", b"sibling bytes")
     pseudo_link(project, "results/alias.txt", "other.txt")
 
@@ -274,8 +259,7 @@ def test_resolve_follows_a_relative_pseudo_symlink_into_a_sibling_file(
     ["/etc/passwd", "results/nope.txt"],
     ids=["outside-both-containments", "missing-target"],
 )
-def test_resolve_rejects_an_unreachable_pseudo_symlink(store_env, target) -> None:
-    _db, _user, project = store_env
+def test_resolve_rejects_an_unreachable_pseudo_symlink(project, target) -> None:
     pseudo_link(project, "leaf.txt", target)
 
     with pytest.raises(NotFoundError):
@@ -283,9 +267,8 @@ def test_resolve_rejects_an_unreachable_pseudo_symlink(store_env, target) -> Non
 
 
 def test_resolve_rejects_a_pseudo_symlink_aliasing_the_hidden_tree(
-    store_env,
+    project,
 ) -> None:
-    _db, _user, project = store_env
     ensure_app_dir(project)
     pseudo_link(project, "sub/alias.json", "../.pypsa-app/project.json")
 
@@ -293,8 +276,7 @@ def test_resolve_rejects_a_pseudo_symlink_aliasing_the_hidden_tree(
         resolve_workdir_file(project, "sub/alias.json")
 
 
-def test_list_shows_a_pseudo_symlinks_target_size(store_env) -> None:
-    _db, _user, project = store_env
+def test_list_shows_a_pseudo_symlinks_target_size(project) -> None:
     cache_file = put_cache_file("objects/ab/abc123")
     pseudo_link(project, "results/shared.txt", str(cache_file))
 
@@ -309,11 +291,10 @@ def test_list_shows_a_pseudo_symlinks_target_size(store_env) -> None:
     ids=["missing-target", "outside-containment"],
 )
 def test_list_shows_zero_size_for_an_unreachable_pseudo_symlink(
-    store_env, target
+    project, target
 ) -> None:
     """A target that is missing or outside the root and cache reports size 0, so a
     listing is no metadata oracle."""
-    _db, _user, project = store_env
     pseudo_link(project, "results/dangling.txt", target)
 
     assert list_workdir(project, "results") == [
@@ -338,11 +319,10 @@ def _pseudo_to_a_directory(project: Project) -> str:
     "plant", [_pseudo_chain, _pseudo_to_a_directory], ids=["chain", "directory"]
 )
 def test_a_pseudo_symlink_to_a_non_file_target_is_refused_and_lists_zero(
-    store_env, plant
+    project, plant
 ) -> None:
     """A pseudo-symlink at another pseudo-symlink or a directory refuses like a dangling
     link and lists at size 0."""
-    _db, _user, project = store_env
     name = plant(project)
 
     with pytest.raises(NotFoundError):
@@ -351,11 +331,10 @@ def test_a_pseudo_symlink_to_a_non_file_target_is_refused_and_lists_zero(
     assert entries[name] == WorkdirEntry(name, f"results/{name}", "file", 0)
 
 
-def test_write_over_a_nul_target_pseudo_symlink_unlinks_it_first(store_env) -> None:
+def test_write_over_a_nul_target_pseudo_symlink_unlinks_it_first(project) -> None:
     """A pseudo-symlink with a NUL in its target must still be unlinked before an
     upload,
     keyed off its xattr mode."""
-    _db, _user, project = store_env
     pseudo_link_with_nul_target(project, "results/nul.txt")
 
     entry = write_workdir_file(
@@ -371,8 +350,7 @@ def test_write_over_a_nul_target_pseudo_symlink_unlinks_it_first(store_env) -> N
 # --- listing --------------------------------------------------------------
 
 
-def test_list_root_puts_dirs_first_then_files_case_insensitive(store_env) -> None:
-    _db, _user, project = store_env
+def test_list_root_puts_dirs_first_then_files_case_insensitive(project) -> None:
     put_file(project, "config.yaml", b"cfg")
     put_file(project, "Zeta.txt", b"ab")
     put_file(project, "Results/deep/b.csv", b"abcd")
@@ -388,8 +366,7 @@ def test_list_root_puts_dirs_first_then_files_case_insensitive(store_env) -> Non
     ]
 
 
-def test_list_subdirectory_returns_direct_children_with_full_paths(store_env) -> None:
-    _db, _user, project = store_env
+def test_list_subdirectory_returns_direct_children_with_full_paths(project) -> None:
     put_file(project, "data/a.csv", b"ab")
     put_file(project, "data/deep/b.csv", b"abcd")
 
@@ -401,8 +378,7 @@ def test_list_subdirectory_returns_direct_children_with_full_paths(store_env) ->
     ]
 
 
-def test_list_skips_dot_prefixed_names(store_env) -> None:
-    _db, _user, project = store_env
+def test_list_skips_dot_prefixed_names(project) -> None:
     put_file(project, ".git/config")
     put_file(project, ".snakemake/log.txt")
     put_file(project, "data/.hidden")
@@ -412,8 +388,7 @@ def test_list_skips_dot_prefixed_names(store_env) -> None:
     assert [e.path for e in list_workdir(project, "data")] == ["data/kept.csv"]
 
 
-def test_list_rejects_dot_segments_and_traversal(store_env) -> None:
-    _db, _user, project = store_env
+def test_list_rejects_dot_segments_and_traversal(project) -> None:
     ensure_app_dir(project)
     put_file(project, "data/kept.csv")
 
@@ -424,23 +399,22 @@ def test_list_rejects_dot_segments_and_traversal(store_env) -> None:
 
 
 @pytest.mark.parametrize("rel_path", ["config.yaml", "nope"], ids=["file", "missing"])
-def test_list_of_a_non_directory_raises(store_env, rel_path) -> None:
-    _db, _user, project = store_env
+def test_list_of_a_non_directory_raises(project, rel_path) -> None:
     put_file(project, "config.yaml")
 
     with pytest.raises(NotFoundError):
         list_workdir(project, rel_path)
 
 
-def test_list_of_a_registered_directory_hides_dotfiles(registered_env) -> None:
-    _db, _user, project = registered_env
-    put_file(project, "Snakefile", b"rule all:\n")
-    put_file(project, ".pypsa-app/project.json", b"{}")
+def test_list_of_a_registered_directory_hides_dotfiles(registered) -> None:
+    put_file(registered, "Snakefile", b"rule all:\n")
+    put_file(registered, ".pypsa-app/project.json", b"{}")
 
-    assert [e.path for e in list_workdir(project)] == ["Snakefile"]
+    assert [e.path for e in list_workdir(registered)] == ["Snakefile"]
 
 
-def test_list_of_a_missing_workdir_is_empty(engine_db) -> None:
+def test_list_of_a_missing_workdir_is_empty(tmp_path: Path) -> None:
+    settings_override(app={"data_dir": str(tmp_path)})
 
     assert list_workdir(_detached()) == []
 
@@ -448,20 +422,17 @@ def test_list_of_a_missing_workdir_is_empty(engine_db) -> None:
 # --- writing --------------------------------------------------------------
 
 
-def test_write_creates_parents_and_reports_the_entry(either_env) -> None:
-    _db, _user, project = either_env
-
+def test_write_creates_parents_and_reports_the_entry(either) -> None:
     entry = write_workdir_file(
-        project, "data/sub/new.txt", [b"ab", b"cd"], max_bytes=100
+        either, "data/sub/new.txt", [b"ab", b"cd"], max_bytes=100
     )
 
     assert entry == WorkdirEntry("new.txt", "data/sub/new.txt", "file", 4)
-    written = project_dir(project) / "data" / "sub" / "new.txt"
+    written = project_dir(either) / "data" / "sub" / "new.txt"
     assert written.read_bytes() == b"abcd"
 
 
-def test_write_keeps_the_mode_of_an_executable_hardlinked_file(store_env) -> None:
-    _db, _user, project = store_env
+def test_write_keeps_the_mode_of_an_executable_hardlinked_file(project) -> None:
     write_workdir_file(project, "bin/a.sh", [b"same"], max_bytes=100)
     root = project_dir(project)
     (root / "bin" / "a.sh").chmod(0o755)
@@ -475,8 +446,7 @@ def test_write_keeps_the_mode_of_an_executable_hardlinked_file(store_env) -> Non
     assert (root / "bin" / "b.sh").stat().st_mode & 0o777 == 0o755
 
 
-def test_write_accepts_a_networks_key_as_repo_content(store_env) -> None:
-    _db, _user, project = store_env
+def test_write_accepts_a_networks_key_as_repo_content(project) -> None:
 
     entry = write_workdir_file(project, "networks/n.nc", [b"x"], max_bytes=100)
 
@@ -497,8 +467,7 @@ def test_write_before_the_fill_refuses(engine_db) -> None:
         assert not project_dir(project).exists()
 
 
-def test_write_refuses_escapes(store_env) -> None:
-    _db, _user, project = store_env
+def test_write_refuses_escapes(project) -> None:
 
     with pytest.raises(ForbiddenError):
         write_workdir_file(project, "../evil.txt", [b"x"], max_bytes=100)
@@ -516,9 +485,8 @@ def _pseudo_cache_link(project: Project, cache_file: Path) -> None:
     "link", [_real_cache_link, _pseudo_cache_link], ids=["symlink", "pseudo-symlink"]
 )
 def test_write_to_a_cache_link_replaces_it_without_touching_the_cache(
-    store_env, link
+    project, link
 ) -> None:
-    _db, _user, project = store_env
     cache_file = put_cache_file("objects/ab/abc123")
     link(project, cache_file)
 
@@ -533,8 +501,7 @@ def test_write_to_a_cache_link_replaces_it_without_touching_the_cache(
     assert written.read_bytes() == b"new bytes"
 
 
-def test_write_over_the_limit_raises_and_leaves_no_file(store_env) -> None:
-    _db, _user, project = store_env
+def test_write_over_the_limit_raises_and_leaves_no_file(project) -> None:
 
     with pytest.raises(PayloadTooLargeError, match="too large"):
         write_workdir_file(project, "data/big.bin", [b"x" * 6], max_bytes=5)
@@ -546,9 +513,8 @@ def test_write_over_the_limit_raises_and_leaves_no_file(store_env) -> None:
 
 
 def test_top_level_symlinks_lists_a_root_link_and_not_a_nested_one(
-    store_env, tmp_path: Path
+    project, tmp_path: Path
 ) -> None:
-    _db, _user, project = store_env
     root = project_dir(project)
     target = tmp_path / "shared"
     target.mkdir()
@@ -561,9 +527,8 @@ def test_top_level_symlinks_lists_a_root_link_and_not_a_nested_one(
 
 
 def test_visible_key_resolution_allows_a_missing_key_only_when_not_required(
-    store_env,
+    project,
 ) -> None:
-    _db, _user, project = store_env
 
     assert resolve_visible(project, "new/file.txt", must_exist=False) == (
         project_dir(project).resolve() / "new" / "file.txt"
@@ -575,11 +540,10 @@ def test_visible_key_resolution_allows_a_missing_key_only_when_not_required(
 
 
 def test_resolve_follows_a_store_link_and_refuses_one_outside_both_roots(
-    store_env, tmp_path: Path
+    project, tmp_path: Path
 ) -> None:
     """A link into the content store resolves like a cache link; any other target
     outside the project is refused."""
-    _db, _user, project = store_env
     stored = store_dir() / "ab" / ("ab" + "0" * 62)
     stored.parent.mkdir(parents=True)
     stored.write_bytes(b"stored bytes")
@@ -620,16 +584,34 @@ def lazy_world(store_env, monkeypatch: pytest.MonkeyPatch):
         yield project, hub
 
 
-def test_a_dangling_tier_link_lists_with_its_state_size_and_fetches_nothing(
-    lazy_world, monkeypatch: pytest.MonkeyPatch
+def test_reading_about_a_dangling_tier_link_fetches_nothing(
+    lazy_world, store_env
 ) -> None:
+    """A listing, a peek, a scan, a walk, a chart binding and the evidence check."""
+    from pypsa_app.backend.services.charts import bind
+    from pypsa_app.backend.services.projects import files
+    from pypsa_app.backend.services.store.verify_evidence import workdir_evidence
+    from pypsa_app.backend.workdir.networks import scan_networks
+
+    db, _user, _project = store_env
     project, _hub = lazy_world
+    path = "results/big.nc"
+    digest = hashlib.sha256(b"b" * 500).hexdigest()
 
-    listed = {e.name: e for e in list_workdir(project, "results")}
+    listed = [(e.name, e.kind, e.size) for e in list_workdir(project, "results")]
+    (state,) = files.peek(db, project, [path])
+    sources = [(s.path, s.size) for s in scan_networks(project).sources]
+    walked = [rel for rel, _ in tree.walk_visible(project, "results", fetch=False)]
+    (bound,) = bind._bind_files(db, project, [(path,)])
+    (entry,) = workdir_evidence(project, [{"stage": "solved", "path": path}])
 
-    assert listed["big.nc"].kind == "file"
-    assert listed["big.nc"].size == 500
-    assert not (project_dir(project) / "results/big.nc").exists()
+    assert listed == [("big.nc", "file", 500)]
+    assert (state.state, state.size) == ("present", 500)
+    assert sources == [(path, 500)]
+    assert walked == ["big.nc"]
+    assert bound.version == bind._combine((path,), [digest])
+    assert (entry["present"], entry["hash"]) == (True, digest)
+    assert not (project_dir(project) / path).exists()
 
 
 def test_opening_a_dangling_tier_link_fetches_it_once_then_reads_it(
@@ -647,42 +629,6 @@ def test_opening_a_dangling_tier_link_fetches_it_once_then_reads_it(
     assert link.exists()
 
 
-def test_a_blob_the_bucket_lacks_stays_a_404(lazy_world) -> None:
-    project, _hub = lazy_world
-    link = project_dir(project) / "results/gone.nc"
-    digest = "f" * 64
-    link.symlink_to(Path(tier_root(str(store_dir()))) / "objects" / digest[:2] / digest)
-
-    with pytest.raises(NotFoundError):
-        resolve_visible(project, "results/gone.nc", must_exist=True, fetch=True)
-
-
-def test_peek_of_a_dangling_tier_link_reports_it_present_and_fetches_nothing(
-    lazy_world, store_env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pypsa_app.backend.services.projects import files
-
-    db, _user, _project = store_env
-    project, _hub = lazy_world
-
-    (state,) = files.peek(db, project, ["results/big.nc"])
-
-    assert (state.state, state.size) == ("present", 500)
-    assert not (project_dir(project) / "results/big.nc").exists()
-
-
-def test_scan_networks_lists_a_dangling_tier_link_without_fetching(
-    lazy_world, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pypsa_app.backend.workdir.networks import scan_networks
-
-    project, _hub = lazy_world
-
-    scan = scan_networks(project)
-
-    assert [(s.path, s.size) for s in scan.sources] == [("results/big.nc", 500)]
-
-
 def test_a_directory_archive_walk_fetches_and_keeps_a_dangling_tier_link(
     lazy_world,
 ) -> None:
@@ -692,15 +638,6 @@ def test_a_directory_archive_walk_fetches_and_keeps_a_dangling_tier_link(
     assert [(rel, target.read_bytes()) for rel, target in listed] == [
         ("big.nc", b"b" * 500)
     ]
-
-
-def test_a_walk_without_fetch_keeps_a_dangling_tier_link(lazy_world) -> None:
-    project, _hub = lazy_world
-
-    listed = tree.walk_visible(project, "results", fetch=False)
-
-    assert [rel for rel, _target in listed] == ["big.nc"]
-    assert not (project_dir(project) / "results/big.nc").exists()
 
 
 def test_the_network_sniff_fetches_a_dangling_tier_link(lazy_world) -> None:
@@ -715,37 +652,6 @@ def test_the_network_sniff_fetches_a_dangling_tier_link(lazy_world) -> None:
     reconcile._sniff(project, source)
 
     assert link.read_bytes() == b"b" * 500
-
-
-def test_binding_a_chart_on_a_dangling_tier_link_fetches_nothing(
-    lazy_world, store_env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pypsa_app.backend.services.charts import bind
-
-    db, _user, _project = store_env
-    project, _hub = lazy_world
-
-    (bound,) = bind._bind_files(db, project, [("results/big.nc",)])
-
-    assert not (project_dir(project) / "results/big.nc").exists()
-    digest = hashlib.sha256(b"b" * 500).hexdigest()
-    assert bound.version == bind._combine(("results/big.nc",), [digest])
-
-
-def test_verify_evidence_counts_a_dangling_tier_link_present_without_fetching(
-    lazy_world, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from pypsa_app.backend.services.store.verify_evidence import workdir_evidence
-
-    project, _hub = lazy_world
-
-    (entry,) = workdir_evidence(
-        project, [{"stage": "solved", "path": "results/big.nc"}]
-    )
-
-    assert entry["present"] is True
-    assert entry["hash"] == hashlib.sha256(b"b" * 500).hexdigest()
-    assert not (project_dir(project) / "results/big.nc").exists()
 
 
 @pytest.fixture
@@ -817,9 +723,8 @@ def test_a_blob_gone_from_the_cluster_drops_its_link(ssh_site) -> None:
 
 
 def test_a_cached_walk_entry_of_an_old_blob_is_not_used_after_a_rematerialisation(
-    store_env,
+    project,
 ) -> None:
-    _db, _user, project = store_env
     objects = Path(tier_root(str(store_dir()))) / "objects"
     old, new = "a" * 64, "b" * 64
     link = project_dir(project) / "results/big.nc"
@@ -839,10 +744,9 @@ def test_a_cached_walk_entry_of_an_old_blob_is_not_used_after_a_rematerialisatio
     assert (size, mtime) == (900, 8)
 
 
-def test_peek_on_a_link_ahead_of_its_walk_row_does_not_raise(store_env) -> None:
+def test_peek_on_a_link_ahead_of_its_walk_row_does_not_raise(project) -> None:
     from pypsa_app.backend.services.projects import files
 
-    _db, _user, project = store_env
     objects = Path(tier_root(str(store_dir()))) / "objects"
     old, new = "a" * 64, "b" * 64
     link = project_dir(project) / "results/big.nc"
@@ -857,11 +761,10 @@ def test_peek_on_a_link_ahead_of_its_walk_row_does_not_raise(store_env) -> None:
 
 
 def test_scan_networks_keeps_a_source_whose_link_is_ahead_of_its_walk_row(
-    store_env,
+    project,
 ) -> None:
     from pypsa_app.backend.workdir.networks import scan_networks
 
-    _db, _user, project = store_env
     objects = Path(tier_root(str(store_dir()))) / "objects"
     old, new = "a" * 64, "b" * 64
     link = project_dir(project) / "results/net.nc"

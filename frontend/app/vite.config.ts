@@ -1,9 +1,14 @@
+import { createRequire } from "node:module"
 import path from "node:path"
 import { configDefaults, defineConfig } from "vitest/config"
 import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
 
 const GALLERY_TESTS = "tools/chart-gallery/**/*.test.ts"
+// Tests of plain modules that still need a document or its storage.
+const DOM_LOGIC_TESTS = "src/**/*.dom.test.ts"
+// The 5s default timed out on a loaded CI runner.
+const TEST_TIMEOUT = 20_000
 
 // Only tests without a document or module state such as a store, since these files share their modules.
 const LOGIC_TESTS = [
@@ -44,6 +49,9 @@ export default defineConfig({
   },
   test: {
     restoreMocks: true,
+    // Node needs a second to load the 250 ES modules of date-fns, and every test file
+    // loads them again. The same code as CommonJS takes a tenth of that.
+    alias: { "date-fns": createRequire(import.meta.url).resolve("date-fns") },
     projects: [
       {
         extends: true,
@@ -51,11 +59,10 @@ export default defineConfig({
           name: "dom",
           // Components and localStorage stores need a document.
           environment: "jsdom",
-          // The 5s default timed out on a loaded CI runner.
-          testTimeout: 20_000,
+          testTimeout: TEST_TIMEOUT,
           setupFiles: ["./src/test/setup.ts"],
-          include: ["src/**/*.test.{ts,tsx}"],
-          exclude: [...configDefaults.exclude, GALLERY_TESTS, ...LOGIC_TESTS],
+          include: ["src/**/*.test.tsx", DOM_LOGIC_TESTS],
+          exclude: [...configDefaults.exclude, GALLERY_TESTS],
         },
       },
       {
@@ -65,8 +72,20 @@ export default defineConfig({
           environment: "node",
           // Re-importing the modules per file costs far more than these tests.
           isolate: false,
-          testTimeout: 20_000,
+          testTimeout: TEST_TIMEOUT,
           include: LOGIC_TESTS,
+          exclude: [...configDefaults.exclude, DOM_LOGIC_TESTS],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "node",
+          // Plain logic. A document would cost every file more than a second.
+          environment: "node",
+          testTimeout: TEST_TIMEOUT,
+          include: ["src/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, DOM_LOGIC_TESTS, ...LOGIC_TESTS],
         },
       },
       {

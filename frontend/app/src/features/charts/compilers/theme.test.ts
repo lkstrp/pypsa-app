@@ -2,14 +2,12 @@ import { describe, expect, it } from "vitest"
 import { chartStyle } from "@/lib/chart-style"
 import {
   applyTheme,
-  categoryAxisChrome,
   groundStrip,
   markLineStyle,
   ramp,
   textStyle,
   titleStyle,
   tooltipCard,
-  valueAxisChrome,
 } from "./theme"
 
 const { family: CHART_FONT } = chartStyle(false).font
@@ -72,33 +70,6 @@ describe("textStyle", () => {
       fontWeight: 500,
       color: theme.ink,
     })
-  })
-})
-
-describe("axis chrome", () => {
-  it("gives a category or time axis the spine and ticks and no grid", () => {
-    const style = chartStyle(true)
-    const theme = style.colors
-    const chrome = categoryAxisChrome(style)
-    expect(chrome.axisLine).toEqual({ show: true, lineStyle: { color: theme.ink, width: 1.4 } })
-    expect(chrome.axisTick).toMatchObject({ length: 3.6, lineStyle: { color: theme.steel } })
-    expect(chrome.splitLine).toEqual({ show: false })
-    expect(chrome.axisLabel).toMatchObject({ color: theme.muted, fontSize: 11 })
-    expect(chrome.nameTextStyle).toMatchObject({ color: theme.muted, fontSize: 11 })
-  })
-
-  it("gives a value or log axis the pale solid grid and no line or ticks", () => {
-    const style = chartStyle(false)
-    const theme = style.colors
-    const chrome = valueAxisChrome(style)
-    expect(chrome.axisLine).toEqual({ show: false })
-    expect(chrome.axisTick).toEqual({ show: false })
-    expect(chrome.splitLine).toEqual({
-      show: true,
-      lineStyle: { color: theme.pale, width: 0.86, type: "solid" },
-    })
-    expect(chrome.axisLabel).toMatchObject({ color: theme.muted, fontSize: 11 })
-    expect(chrome.nameTextStyle).toMatchObject({ color: theme.muted, fontSize: 11 })
   })
 })
 

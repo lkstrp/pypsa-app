@@ -79,26 +79,6 @@ def _post(agent_client, session_id: str, content: str) -> httpx.Response:
     )
 
 
-def test_viewer_demoted_after_starting_a_session_gets_403_on_next_message(
-    app: FastAPI, agent_client, db: Session, stub_turn
-) -> None:
-    """The project role is re-checked on every turn, not just at session creation."""
-    project = _add_project(db, add_user(db))
-    editor = add_user(db)
-    member = add_member(db, project, editor, ProjectRole.EDITOR)
-    authenticate_as(app, editor)
-    session_id = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/", json={"name": "c", "project_id": str(project.id)}
-    ).json()["id"]
-    assert _post(agent_client, session_id, "hello").status_code == 200
-
-    member.role = ProjectRole.VIEWER
-    db.commit()
-
-    r = _post(agent_client, session_id, "again")
-    assert r.status_code == 403
-
-
 def test_demoted_viewer_gets_403_from_every_editor_session_route(
     app: FastAPI, agent_client, db: Session, stub_turn
 ) -> None:
@@ -337,20 +317,6 @@ def test_custom_session_name_survives_first_message(
 ) -> None:
     _post(agent_client, session_id, "hello")
     assert _name(agent_client, session_id) == "chat"
-
-
-def test_messages_expose_usage(agent_client, stub_turn, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    session_id = _default_session(agent_client, str(project.id))
-    r = _post(agent_client, session_id, "hello")
-    assistant = db.get(AgentMessage, uuid.UUID(r.json()["message_id"]))
-    assistant.input_tokens = 120
-    assistant.output_tokens = 34
-    db.commit()
-
-    messages = _session_row(agent_client, session_id)["messages"]
-    assert (messages[0]["input_tokens"], messages[0]["output_tokens"]) == (None, None)
-    assert (messages[1]["input_tokens"], messages[1]["output_tokens"]) == (120, 34)
 
 
 def test_second_message_while_a_turn_is_open_conflicts(

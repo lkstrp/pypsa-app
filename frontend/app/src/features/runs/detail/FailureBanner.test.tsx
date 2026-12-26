@@ -32,12 +32,12 @@ describe("FailureBanner", () => {
     expect(screen.queryByText(/wildcards/i)).not.toBeInTheDocument()
   })
 
-  it("shows wildcards when the failed job carries some", () => {
+  it("shows each wildcard and the message of the failed job", () => {
     render(
       <FailureBanner
         run={{
           ...RUN,
-          failed_job: { ...FAILED_JOB_BASE, wildcards: { region: "DE" } },
+          failed_job: { ...FAILED_JOB_BASE, wildcards: { region: "DE", clusters: "37" } },
         }}
         job={undefined}
         onOpenLogs={vi.fn()}
@@ -45,6 +45,8 @@ describe("FailureBanner", () => {
       />,
     )
     expect(screen.getByText("region=DE")).toBeInTheDocument()
+    expect(screen.getByText("clusters=37")).toBeInTheDocument()
+    expect(screen.getByText("boom")).toBeInTheDocument()
   })
 
   it("renders a rule error as an alert with at most three actions and no Open log link", () => {
@@ -88,7 +90,7 @@ describe("FailureBanner", () => {
     expect(screen.queryByRole("link", { name: /open log/i })).not.toBeInTheDocument()
   })
 
-  it("renders the no-rule-error branch as an alert with View logs", () => {
+  it("renders the no-rule-error branch as an alert with the generic line and View logs", () => {
     render(
       <FailureBanner
         run={{ ...RUN, failed_job: null, error: null }}
@@ -97,11 +99,9 @@ describe("FailureBanner", () => {
         onShowJob={vi.fn()}
       />,
     )
-    expect(
-      within(screen.getByRole("alert")).getByRole("button", {
-        name: "View logs",
-      }),
-    ).toBeInTheDocument()
+    const alert = within(screen.getByRole("alert"))
+    expect(alert.getByText(/failed without reporting a rule error/i)).toBeInTheDocument()
+    expect(alert.getByRole("button", { name: "View logs" })).toBeInTheDocument()
   })
 
   it("copies the rule, wildcards and message", async () => {

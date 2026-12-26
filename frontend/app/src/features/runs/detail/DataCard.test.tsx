@@ -32,13 +32,14 @@ const mount = (f: DataFile, onOpenProducer?: (job: number) => void) =>
   )
 
 describe("DataCard", () => {
-  it("shows name, size, directory and gist for a ready file", () => {
+  it("shows name, size, directory and gist for a ready file, without a label", () => {
     mount(file())
     expect(screen.getByText("costs.csv")).toBeInTheDocument()
     expect(screen.getByText("2.0 KB")).toBeInTheDocument()
     expect(screen.getByText("results")).toBeInTheDocument()
     expect(screen.getByText("Table")).toBeInTheDocument()
     expect(screen.getAllByText(/2\.0 KB/)).toHaveLength(1)
+    expect(screen.queryByText("current files")).not.toBeInTheDocument()
   })
 
   it("labels a file read from the current files, not the run's own version", () => {
@@ -47,11 +48,6 @@ describe("DataCard", () => {
       "title",
       expect.stringContaining("No version of this run is kept"),
     )
-  })
-
-  it("carries no current-files label on a file of the run's own version", () => {
-    mount(file())
-    expect(screen.queryByText("current files")).not.toBeInTheDocument()
   })
 
   it("says not produced for a failed producer", () => {

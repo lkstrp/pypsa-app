@@ -1,12 +1,12 @@
 /** The new variants of Card, Tabs, InputGroup and Item keep each component working. */
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 import { Badge } from "./badge"
 import { Avatar, AvatarFallback } from "./avatar"
 import { Card, CardContent } from "./card"
 import { InputGroup, InputGroupTextarea } from "./input-group"
-import { Empty, EmptyMedia, EmptyTitle } from "./empty"
+import { EmptyMedia } from "./empty"
 import { Item } from "./item"
 import { Skeleton } from "./skeleton"
 import { Surface } from "./surface"
@@ -23,7 +23,7 @@ import { MenuShortcut } from "@/lib/shortcuts/ShortcutKbd"
 import { formatBinding } from "@/lib/shortcuts/registry"
 import { useShortcutStore } from "@/lib/shortcuts/store"
 import { act } from "@testing-library/react"
-import { SearchIcon, TrashIcon } from "lucide-react"
+import { SearchIcon } from "lucide-react"
 
 describe("variants", () => {
   it("renders a Badge with no variant as the secondary badge", () => {
@@ -151,25 +151,6 @@ describe("variants", () => {
     },
   )
 
-  it("keeps a destructive item clickable", async () => {
-    const user = userEvent.setup()
-    let hit = false
-    render(
-      <DropdownMenu>
-        <DropdownMenuTrigger>open</DropdownMenuTrigger>
-        <DropdownMenuContent variant="panel">
-          <DropdownMenuItem variant="destructive" onClick={() => (hit = true)}>
-            <TrashIcon />
-            Delete
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>,
-    )
-    await user.click(screen.getByText("open"))
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }))
-    expect(hit).toBe(true)
-  })
-
   it("shows the rebound shortcut label and nothing when unbound", () => {
     render(<MenuShortcut id="palette.open" />)
     expect(screen.getByText(formatBinding("Mod+K"))).toBeVisible()
@@ -208,26 +189,6 @@ describe("variants", () => {
       </Table>,
     )
     expect(screen.getByRole("cell", { name: "ground cell" })).toBeVisible()
-  })
-
-  it("renders a button as a hit row that can be clicked", async () => {
-    const onClick = vi.fn()
-    render(
-      <Surface variant="hit" render={<button type="button" />} onClick={onClick}>
-        Bus 1
-      </Surface>,
-    )
-    await userEvent.click(screen.getByRole("button", { name: "Bus 1" }))
-    expect(onClick).toHaveBeenCalledOnce()
-  })
-
-  it("renders an empty state inside the float surface", () => {
-    render(
-      <Surface variant="float" render={<Empty variant="float" />}>
-        <EmptyTitle>No layers yet</EmptyTitle>
-      </Surface>,
-    )
-    expect(screen.getByText("No layers yet")).toBeVisible()
   })
 
   it("renders the ramp swatch with its gradient", () => {

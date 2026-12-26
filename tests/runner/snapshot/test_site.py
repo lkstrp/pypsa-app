@@ -481,27 +481,8 @@ def test_the_missing_blob_error_names_the_required_path(
     )
 
     assert code == 1
-    assert "for a.txt is not in the site tier" in capsys.readouterr().err
-
-
-def test_a_missing_blob_elsewhere_exits_nonzero_with_the_message(
-    workdir: Path,
-    tier: Path,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    rows = rows_file(tmp_path / "rows.json", {"a.txt": b"alpha"})
-
-    code = main(
-        [
-            *["materialise", "--workdir", str(workdir), "--tier", str(tier)],
-            *["--rows", str(rows), "--retrieved", "results"],
-        ]
-    )
-
-    assert code == 1
     assert (
-        f"materialise: blob {sha(b'alpha')} for a.txt is not in the site tier"
+        f"materialise: blob {sha(b'same')} for a.txt is not in the site tier"
         in capsys.readouterr().err
     )
 

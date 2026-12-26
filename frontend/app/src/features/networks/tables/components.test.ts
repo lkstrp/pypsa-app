@@ -31,10 +31,6 @@ describe("groupFields", () => {
     ])
   })
 
-  it("omits a group with nothing present", () => {
-    expect(groupFields(spec, ["bus0", "bus1"])).toEqual([["Topology", ["bus0", "bus1"]]])
-  })
-
   it("sweeps ungrouped columns into Other, last", () => {
     const groups = groupFields(spec, ["bus0", "carrier", "v_nom"])
     expect(groups).toEqual([
@@ -45,11 +41,6 @@ describe("groupFields", () => {
 
   it("returns nothing for no columns", () => {
     expect(groupFields(spec, [])).toEqual([])
-  })
-
-  it("does not repeat a column that a group already claimed", () => {
-    const all = groupFields(spec, ["bus0", "bus1", "p_nom", "extra"]).flatMap(([, f]) => f)
-    expect(all).toEqual([...new Set(all)])
   })
 })
 

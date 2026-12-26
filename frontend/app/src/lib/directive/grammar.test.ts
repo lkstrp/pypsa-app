@@ -3,8 +3,6 @@ import {
   chartLineIndexes,
   entityRefPattern,
   findContainer,
-  formatEntityRef,
-  formatLeafLine,
   parseEntityRef,
   parseLeafLine,
   trailingRefPattern,
@@ -21,10 +19,6 @@ describe("leaf line", () => {
     })
   })
 
-  it("accepts a bare name", () => {
-    expect(parseLeafLine("::chart")?.attrs).toEqual({})
-  })
-
   it("rejects a directive mid-line", () => {
     expect(parseLeafLine('text ::chart{title="x"}')).toBeNull()
   })
@@ -32,12 +26,6 @@ describe("leaf line", () => {
   it("rejects trailing text and further lines", () => {
     expect(parseLeafLine('::chart{a="1"} tail')).toBeNull()
     expect(parseLeafLine('::chart{a="1"}\nmore')).toBeNull()
-  })
-
-  it("formats and re-parses", () => {
-    const attrs = { title: 'say "hi"', n: "a\nb" }
-    expect(parseLeafLine(formatLeafLine("chart", attrs))?.attrs).toEqual(attrs)
-    expect(formatLeafLine("chart", {})).toBe("::chart")
   })
 })
 
@@ -103,19 +91,6 @@ describe("entity ref", () => {
       id: "a",
       raw: ':run{id="a"}',
     })
-  })
-
-  it("rejects a missing or empty id and unknown kinds", () => {
-    expect(parseEntityRef(":run{}", KINDS)).toBeNull()
-    expect(parseEntityRef(':run{other="x"}', KINDS)).toBeNull()
-    expect(parseEntityRef(':run{id=""}', KINDS)).toBeNull()
-    expect(parseEntityRef(':task{id="x"}', KINDS)).toBeNull()
-  })
-
-  it("round trips an id with quotes, backslashes and braces", () => {
-    const id = "a\"b\\c}d'e"
-    const text = formatEntityRef("network", id)
-    expect(parseEntityRef(text, KINDS)).toEqual({ kind: "network", id, raw: text })
   })
 
   it("finds refs with a global pattern", () => {

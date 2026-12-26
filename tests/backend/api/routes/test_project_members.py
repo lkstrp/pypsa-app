@@ -168,45 +168,28 @@ def test_adding_an_existing_member_is_409_unknown_user_is_404(
     assert missing.json()["detail"] == "User not found"
 
 
-@pytest.mark.parametrize(
-    ("other_role", "target", "new_role", "status", "fragment"),
-    [
-        (ProjectRole.EDITOR, "owner", "viewer", 409, "at least one owner"),
-        (ProjectRole.EDITOR, "other", "owner", 200, "owner"),
-        (ProjectRole.OWNER, "owner", "viewer", 200, "viewer"),
-        (None, "other", "viewer", 404, "Not a member"),
-    ],
-    ids=[
-        "only-owner-demoted",
-        "promote-to-owner",
-        "demote-with-second-owner",
-        "non-member",
-    ],
-)
-def test_patch_role_change(
-    app: FastAPI,
-    db: Session,
-    other_role: ProjectRole | None,
-    target: str,
-    new_role: str,
-    status: int,
-    fragment: str,
+def test_a_project_keeps_an_owner_through_role_changes(
+    app: FastAPI, db: Session
 ) -> None:
-    owner = add_user(db)
+    owner, other, outsider = add_user(db), add_user(db), add_user(db)
     project = add_project(db, owner)
-    other = add_user(db)
-    if other_role is not None:
-        add_member(db, project, other, other_role)
+    add_member(db, project, other, ProjectRole.EDITOR)
     authenticate_as(app, owner)
-    subject = {"owner": owner, "other": other}[target]
+    client = TestClient(app)
 
-    res = TestClient(app).patch(
-        f"/projects/{project.id}/members/{subject.id}", json={"role": new_role}
-    )
+    for step, subject, role, status, fragment in (
+        ("the only owner steps down", owner, "viewer", 409, "at least one owner"),
+        ("no member", outsider, "viewer", 404, "Not a member"),
+        ("a second owner", other, "owner", 200, "owner"),
+        ("the first steps down", owner, "viewer", 200, "viewer"),
+    ):
+        res = client.patch(
+            f"/projects/{project.id}/members/{subject.id}", json={"role": role}
+        )
 
-    assert res.status_code == status, res.text
-    body = res.json()
-    assert fragment in (body.get("detail") or body["role"])
+        assert res.status_code == status, step
+        body = res.json()
+        assert fragment in (body.get("detail") or body["role"]), step
 
 
 def test_delete_only_owner_is_409_viewer_is_204_and_a_non_member_is_404(

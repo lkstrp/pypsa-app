@@ -40,7 +40,11 @@ from pypsa_app.backend.services.projects import publish as hub
 from pypsa_app.backend.services.runs.dispatch import RunCreateParams, dispatch_run
 from pypsa_app.backend.services.study.gate import gate
 from pypsa_app.backend.services.study.lifecycle import open_study_of
-from pypsa_app.backend.services.study.review import bundle_hash, fold_for_review
+from pypsa_app.backend.services.study.review import (
+    bundle_hash,
+    fold_for_review,
+    review_refusal,
+)
 from pypsa_app.backend.services.study.submit import submit_bundle
 from pypsa_app.backend.workdir.paths import (
     WorkflowNotReadyError,
@@ -71,10 +75,12 @@ from tests.support.workdir import put_file
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
+
+SPECS_CITATION = {"book": "specs", "card": "extraction"}
+
 # What the pypsa-eur profile renders to for the fixture workdir's config.
 COMPOSED_TARGET = "resources/test/networks/composed_2050.nc"
 RENDERED_TARGET = "results/test/networks/solved_2050.nc"
-SPECS_CITATION = {"book": "specs", "card": "extraction"}
 
 _PIXI_SHIM = """#!/bin/bash
 if [ "$2" = "python" ]; then
@@ -168,17 +174,6 @@ def _publish_and_clear(db: Session, project: Project) -> None:
     shutil.rmtree(project_dir(project))
 
 
-def _unprofiled(
-    db: Session, tmp_path: Path, **invocation: Any
-) -> tuple[User, Project, AgentSession, Study]:
-    doc = bundle_doc(
-        model="workflow",
-        justified_by=SPECS_CITATION,
-        invocation=invocation or None,
-    )
-    return _study(db, tmp_path, doc, workflow_url=FIXTURE_URL, specs=CORE_SPECS)
-
-
 def test_a_review_fold_requests_a_publish_for_its_config_write(
     db: Session, tmp_path: Path, pixi: None
 ) -> None:
@@ -234,24 +229,6 @@ async def test_submit_dispatches_a_run_with_the_folded_config(
     assert run.config_snapshot == submitted.spec.config_text
 
 
-async def test_a_config_change_wins_over_the_profiles_base_config(
-    db: Session, tmp_path: Path, pixi: None
-) -> None:
-    extra = {
-        "key": "solving.solver.name",
-        "value": "cbc",
-        "justified_by": {"book": "generation_conversion", "card": "wind"},
-    }
-    user, project, session, _ = _study(db, tmp_path, bundle_doc(extra_changes=[extra]))
-
-    submitted = await _submit(db, project, user, session)
-
-    cfg = yaml.safe_load(submitted.spec.config_text)
-    assert cfg["solving"]["solver"]["name"] == "cbc"
-    assert cfg["solving"]["solver"]["options"] == "highs-default"
-    assert cfg["renewable"]["onwind"]["capacity_per_sqkm"] == 4.0
-
-
 async def test_the_study_run_row_carries_the_snapshot_verify_and_trigger(
     db: Session, tmp_path: Path, pixi: None
 ) -> None:
@@ -265,6 +242,7 @@ async def test_the_study_run_row_carries_the_snapshot_verify_and_trigger(
     assert row.study_id == study.id
     assert row.bundle == study.bundle
     assert row.trigger is None
+    assert row.review is None
     assert row.verdict is None
     assert row.submitted_at is not None
     assert row.verify == [
@@ -291,19 +269,6 @@ async def test_the_study_run_row_carries_the_snapshot_verify_and_trigger(
     assert row.bundle["changes"][0]["value"] == 4.0
 
 
-async def test_the_second_submission_without_a_trigger_is_refused(
-    db: Session, tmp_path: Path, pixi: None
-) -> None:
-    user, project, session, _ = _study(db, tmp_path)
-    backend = add_backend(db)
-    await _submit(db, project, user, session, backend=backend.name)
-
-    with pytest.raises(UnprocessableError, match="trigger-missing"):
-        await _submit(db, project, user, session, backend=backend.name)
-
-    assert len(db.scalars(select(Run)).all()) == 1
-
-
 @pytest.mark.parametrize(
     ("bundle", "code"),
     [
@@ -326,19 +291,6 @@ async def test_a_failing_gate_or_no_draft_dispatches_nothing(
 
     assert db.scalars(select(Run)).all() == []
     _assert_nothing_submitted(db, project, session)
-
-
-async def test_a_study_lands_on_the_named_cluster(
-    db: Session, tmp_path: Path, pixi: None
-) -> None:
-    user, project, session, _ = _study(db, tmp_path)
-    add_backend(db)
-    cluster = add_backend(db, name="remote", kind="slurm-ssh")
-    install_fake_backend(FakeComputeBackend())
-
-    submitted = await _submit(db, project, user, session, backend="remote")
-
-    assert submitted.run.backend_id == cluster.id
 
 
 async def test_an_inactive_named_backend_leaves_nothing_behind(
@@ -455,26 +407,6 @@ async def test_a_viewer_is_refused(db: Session, tmp_path: Path) -> None:
         )
 
 
-async def test_a_provisioned_project_without_a_checkout_is_workflow_not_ready(
-    db: Session, tmp_path: Path
-) -> None:
-    user = db.scalar(select(User).where(User.username == "system"))
-    project = Project(name="p", workflow_url=FIXTURE_URL)
-    db.add(project)
-    db.commit()
-    session = AgentSession(user_id=user.id, project_id=project.id)
-    db.add(session)
-    db.commit()
-    study = settle_all(db, study_for(db, session), CORE_SPECS)
-    study.bundle = bundle_doc(model="workflow", justified_by=SPECS_CITATION)
-    db.commit()
-
-    with pytest.raises(WorkflowNotReadyError):
-        await _submit(db, project, user, session)
-
-    assert db.scalars(select(Run)).all() == []
-
-
 async def test_a_registered_project_with_a_missing_directory_is_refused(
     db: Session, tmp_path: Path
 ) -> None:
@@ -503,43 +435,6 @@ async def test_the_run_keeps_what_the_layout_file_declares(
 
     assert RENDERED_TARGET in [v.path for v in submitted.spec.verify]
     assert submitted.run.keep == keep
-
-
-async def test_an_unprofiled_project_has_no_targets_or_verify(
-    db: Session, tmp_path: Path, pixi: None
-) -> None:
-    user, project, session, _ = _unprofiled(db, tmp_path)
-
-    submitted = await _submit(db, project, user, session)
-
-    assert submitted.spec.targets == []
-    assert submitted.spec.verify == []
-    assert yaml.safe_load(submitted.spec.config_text) == {
-        "renewable": {"onwind": {"capacity_per_sqkm": 4.0}}
-    }
-    row = db.get(StudyRun, submitted.run.id)
-    assert row is not None
-    assert row.verify == []
-
-
-async def test_an_unprofiled_project_renders_the_invocations_entries(
-    db: Session, tmp_path: Path, pixi: None
-) -> None:
-    user, project, session, _ = _unprofiled(
-        db,
-        tmp_path,
-        extra_targets=["results/extra_{scenario.clusters}.nc"],
-        verify_networks=[
-            {"stage": "solved", "path": "results/n_{scenario.clusters}.nc"}
-        ],
-    )
-
-    submitted = await _submit(db, project, user, session)
-
-    assert submitted.spec.targets == ["results/extra_5.nc"]
-    assert [(v.stage, v.path) for v in submitted.spec.verify] == [
-        ("solved", "results/n_5.nc")
-    ]
 
 
 def _dispatch_params(
@@ -634,24 +529,6 @@ async def test_session_submit_returns_the_run_and_arms_a_monitor(
     assert open_study_of(db, session.id) is not None
 
 
-async def test_session_submit_with_no_bundle_yet_is_refused(
-    db: Session, tmp_path: Path
-) -> None:
-    user, project, session, study = _study(db, tmp_path)
-    study.bundle = None
-    db.commit()
-    add_backend(db)
-
-    with pytest.raises(UnprocessableError, match="bundle-missing"):
-        await submit_session_bundle(
-            db,
-            editor_access(project, user),
-            session,
-            backend=None,
-            require_review=False,
-        )
-
-
 @pytest.mark.parametrize(
     ("backends", "named", "lands_on"),
     [
@@ -704,56 +581,56 @@ def _finding(severity: str, target: str = "frame") -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    ("findings", "stale", "match"),
+    ("findings", "stale", "refusal"),
     [
-        (None, False, "no review of this bundle"),
-        ([], True, "review is of an earlier bundle"),
+        (None, False, "no review of this bundle: call bundle_review"),
+        ([], True, "the review is of an earlier bundle: call bundle_review again"),
         (
             [_finding("blocking", "solver"), _finding("advisory")],
             False,
-            r"open blocking finding\(s\) on solver",
+            "open blocking finding(s) on solver: resolve them and re-review",
         ),
+        ([_finding("advisory")], False, None),
     ],
-    ids=["no-review", "stale-review", "open-blocking-finding"],
+    ids=["no-review", "stale-review", "open-blocking-finding", "advisory-only"],
 )
-async def test_submit_with_exec_refuses_an_unusable_review(
-    db: Session,
-    tmp_path: Path,
-    pixi: None,
-    findings: list[dict[str, Any]] | None,
-    *,
-    stale: bool,
-    match: str,
+def test_a_review_refuses_a_submission_by_its_state(
+    findings: list[dict[str, Any]] | None, *, stale: bool, refusal: str | None
 ) -> None:
-    user, project, session, study = _study(db, tmp_path)
+    study = Study(bundle=bundle_doc())
     if findings is not None:
         _reviewed(study, *findings, stale=stale)
-        db.commit()
 
-    with pytest.raises(UnprocessableError, match=match):
+    assert review_refusal(study) == refusal
+
+
+async def test_submit_with_exec_refuses_an_unusable_review(
+    db: Session, tmp_path: Path, pixi: None
+) -> None:
+    user, project, session, study = _study(db, tmp_path)
+    _reviewed(study, _finding("blocking", "solver"), _finding("advisory"))
+    db.commit()
+
+    with pytest.raises(
+        UnprocessableError, match=r"open blocking finding\(s\) on solver"
+    ):
         await _submit(db, project, user, session, require_review=True)
 
     assert db.scalars(select(Run)).all() == []
 
 
-@pytest.mark.parametrize(
-    ("advisory", "require_review"),
-    [(True, True), (False, False)],
-    ids=["reviewed", "unreviewed"],
-)
-async def test_a_current_review_or_no_exec_submits_and_the_run_carries_the_review(
-    db: Session, tmp_path: Path, pixi: None, *, advisory: bool, require_review: bool
+async def test_a_current_review_submits_and_the_run_carries_it(
+    db: Session, tmp_path: Path, pixi: None
 ) -> None:
     user, project, session, study = _study(db, tmp_path)
-    if advisory:
-        _reviewed(study, _finding("advisory"))
-        db.commit()
+    _reviewed(study, _finding("advisory"))
+    db.commit()
 
-    submitted = await _submit(db, project, user, session, require_review=require_review)
+    submitted = await _submit(db, project, user, session, require_review=True)
 
     row = db.get(StudyRun, submitted.run.id)
     assert row is not None
-    assert row.review == (study.review if advisory else None)
+    assert row.review == study.review
 
 
 def _unfilled_study(db: Session, user: User, project: Project) -> Study:
@@ -791,3 +668,23 @@ def test_the_study_gate_leaves_a_draft_without_a_bundle_unfilled(
 
     db.refresh(project)
     assert project.source_state == "unfilled"
+
+
+async def test_a_provisioned_project_without_a_checkout_is_workflow_not_ready(
+    db: Session, tmp_path: Path
+) -> None:
+    user = db.scalar(select(User).where(User.username == "system"))
+    project = Project(name="p", workflow_url=FIXTURE_URL)
+    db.add(project)
+    db.commit()
+    session = AgentSession(user_id=user.id, project_id=project.id)
+    db.add(session)
+    db.commit()
+    study = settle_all(db, study_for(db, session), CORE_SPECS)
+    study.bundle = bundle_doc(model="workflow", justified_by=SPECS_CITATION)
+    db.commit()
+
+    with pytest.raises(WorkflowNotReadyError):
+        await _submit(db, project, user, session)
+
+    assert db.scalars(select(Run)).all() == []

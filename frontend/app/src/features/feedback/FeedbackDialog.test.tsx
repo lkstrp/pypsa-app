@@ -272,16 +272,8 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
         route: "/projects/p1/networks/n1",
         user_agent: expect.any(String),
       },
+      origin: "dialog",
     })
-  })
-
-  it("an unprefilled open sends origin dialog and no assistant block", async () => {
-    const user = userEvent.setup()
-    renderDialog()
-    await comment(user, "plain")
-    await user.click(screen.getByRole("button", { name: "Send feedback" }))
-    const body = await postedBody()
-    expect(body.origin).toBe("dialog")
     expect(body.diagnostics).not.toHaveProperty("assistant")
   })
 
@@ -334,12 +326,9 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
       expect(screen.getByText("run_model")).toBeInTheDocument()
       expect(screen.getByText('{"config": "base.yaml"}')).toBeInTheDocument()
       expect(screen.getByText("solver exploded")).toBeInTheDocument()
-    })
 
-    it("What's sent shows Origin with diagnostics off", async () => {
-      const user = userEvent.setup()
-      renderDialog("server", undefined, undefined, undefined, PREFILL)
-      await screen.findByLabelText(/What would help/, {}, SLOW_FIND)
+      // Without diagnostics the origin still goes along, the turn does not.
+      await user.click(screen.getByRole("button", { name: "Back to the report" }))
       await user.click(screen.getByRole("switch", { name: /Include diagnostics/ }))
       await openWhatsSent(user)
       expect(screen.getByText("Origin")).toBeInTheDocument()
@@ -384,6 +373,8 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     const title = await screen.findByRole("heading", { name: "Send feedback" }, SLOW_FIND)
     const files = { types: ["Files"], files: [png("dropped.png")] }
     expect(screen.queryByText("Drop to attach")).toBeNull()
+    fireEvent.dragEnter(title, { dataTransfer: { types: ["text/plain"], files: [] } })
+    expect(screen.queryByText("Drop to attach")).toBeNull()
     fireEvent.dragEnter(title, { dataTransfer: files })
     expect(screen.getByText("Drop to attach")).toBeInTheDocument()
     fireEvent.dragLeave(title, { dataTransfer: files })
@@ -397,15 +388,6 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     ).toBeInTheDocument()
   })
 
-  it("ignores drags that carry no files", async () => {
-    renderDialog()
-    const title = await screen.findByRole("heading", { name: "Send feedback" }, SLOW_FIND)
-    fireEvent.dragEnter(title, {
-      dataTransfer: { types: ["text/plain"], files: [] },
-    })
-    expect(screen.queryByText("Drop to attach")).toBeNull()
-  })
-
   it("takes no drop on the What's sent view", async () => {
     const user = userEvent.setup()
     renderDialog()
@@ -416,28 +398,14 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     fireEvent.dragEnter(heading, { dataTransfer: files })
     expect(screen.queryByText("Drop to attach")).toBeNull()
     fireEvent.drop(heading, { dataTransfer: files })
+    fireEvent.paste(heading, { clipboardData: { files: [png("late.png")], items: [] } })
     await new Promise((r) => setTimeout(r, 100))
     expect(encoded).toHaveLength(0)
+    expect(screen.queryByText("late.png")).toBeNull()
   })
 
   describe("capture", () => {
     const rect = { x: 1, y: 2, width: 30, height: 40 }
-
-    it("attaches the captured file and counts it", async () => {
-      vi.mocked(capturePage).mockResolvedValue(png("captured.png"))
-      const user = userEvent.setup()
-      renderDialog()
-      await user.click(
-        await screen.findByRole("button", { name: "Capture part of the page" }, SLOW_FIND),
-      )
-      await user.click(screen.getByRole("button", { name: "pick region" }))
-
-      expect(
-        await screen.findByRole("button", { name: /Remove captured.png/ }, SLOW_FIND),
-      ).toBeInTheDocument()
-      expect(capturePage).toHaveBeenCalledWith(rect)
-      expect(screen.getByText("1 of 3")).toBeInTheDocument()
-    })
 
     it("cancel attaches nothing and keeps the draft", async () => {
       const user = userEvent.setup()
@@ -445,27 +413,17 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
       await comment(user, "my draft")
       await user.type(screen.getByLabelText(/Contact/), "me@example.org")
       await user.click(screen.getByRole("button", { name: "Capture part of the page" }))
-      await user.click(screen.getByRole("button", { name: "cancel region" }))
-
-      expect(await screen.findByLabelText(/What happened/, undefined, SLOW_FIND)).toHaveValue(
-        "my draft",
-      )
-      expect(screen.getByLabelText(/Contact/)).toHaveValue("me@example.org")
-      expect(capturePage).not.toHaveBeenCalled()
-      expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull()
-    })
-
-    it("hides the dialog while selecting and brings it back", async () => {
-      const user = userEvent.setup()
-      renderDialog()
-      await user.click(
-        await screen.findByRole("button", { name: "Capture part of the page" }, SLOW_FIND),
-      )
+      // The dialog steps aside, so the page under it can be picked.
       expect(screen.getByTestId("region-selector")).toBeInTheDocument()
       expect(screen.queryByRole("dialog")).toBeNull()
       await user.click(screen.getByRole("button", { name: "cancel region" }))
+
       expect(await screen.findByRole("dialog", undefined, SLOW_FIND)).toBeInTheDocument()
       expect(screen.queryByTestId("region-selector")).toBeNull()
+      expect(screen.getByLabelText(/What happened/)).toHaveValue("my draft")
+      expect(screen.getByLabelText(/Contact/)).toHaveValue("me@example.org")
+      expect(capturePage).not.toHaveBeenCalled()
+      expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull()
     })
 
     it("covers the page while the capture renders", async () => {
@@ -483,7 +441,9 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
       expect(screen.getByRole("status", { name: "Capturing" })).toBeInTheDocument()
       finish(png("captured.png"))
       await screen.findByRole("button", { name: /Remove captured.png/ }, SLOW_FIND)
+      expect(capturePage).toHaveBeenCalledWith(rect)
       expect(screen.queryByTestId("capture-shield")).toBeNull()
+      expect(screen.getByText("1 of 3")).toBeInTheDocument()
     })
 
     it("a failing capture toasts and keeps the form", async () => {
@@ -506,15 +466,6 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
         "still here",
       )
     })
-
-    it("disables Capture and Upload at 3 images", async () => {
-      renderDialog()
-      await addViaPicker([png("a.png"), png("b.png"), png("c.png")])
-      await screen.findByRole("button", { name: /Remove c.png/ }, SLOW_FIND)
-      expect(screen.getByRole("button", { name: /Upload/ })).toBeDisabled()
-      expect(screen.queryByRole("button", { name: "Capture part of the page" })).toBeNull()
-      expect(screen.getByText("3 of 3")).toBeInTheDocument()
-    })
   })
 
   it("refuses a 4th image and a removed one frees a slot", async () => {
@@ -522,6 +473,9 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     renderDialog()
     await addViaPicker([png("a.png"), png("b.png"), png("c.png")])
     await screen.findByRole("button", { name: /Remove c.png/ }, SLOW_FIND)
+    expect(screen.getByRole("button", { name: /Upload/ })).toBeDisabled()
+    expect(screen.queryByRole("button", { name: "Capture part of the page" })).toBeNull()
+    expect(screen.getByText("3 of 3")).toBeInTheDocument()
 
     await addViaPicker([png("d.png")])
     await waitFor(() =>
@@ -668,40 +622,10 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
         },
         recent_routes: ["/a", "/b"],
       })
+      // Ids go along, the names a user gave things do not.
+      for (const name of NAMES) expect(JSON.stringify(body)).not.toContain(name)
       expect(body.diagnostics.client_warnings).toHaveLength(1)
       expect(body.diagnostics.client_warnings[0].message).toContain("careful")
-    })
-
-    it("off sends no environment and no warnings", async () => {
-      installEvidence()
-      seedEnvironment()
-      const body = await send(false)
-      expect(body.diagnostics.environment).toBeNull()
-      expect(body.diagnostics.client_warnings).toEqual([])
-    })
-
-    it("without a map tab the map is null", async () => {
-      seedEnvironment("none")
-      const body = await send()
-      expect(body.diagnostics.environment?.map).toBeNull()
-    })
-
-    it("a network tab gives its path as network id", async () => {
-      seedEnvironment("network")
-      const body = await send()
-      expect(body.diagnostics.environment).toMatchObject({
-        network_id: "n1",
-        map: null,
-      })
-    })
-
-    it("carries the ids but none of the names", async () => {
-      seedEnvironment()
-      const body = await send()
-      const json = JSON.stringify(body)
-      expect(json).toContain('"project_id":"p1"')
-      expect(json).toContain('"id":"l1"')
-      for (const name of NAMES) expect(json).not.toContain(name)
     })
 
     it("carries the network id but not the network or project name", async () => {
@@ -709,34 +633,9 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
       const body = await send()
       const json = JSON.stringify(body)
       expect(json).toContain('"network_id":"n1"')
+      expect(body.diagnostics.environment?.map).toBeNull()
       expect(json).toContain('"project_id":"p1"')
       for (const name of NAMES) expect(json).not.toContain(name)
-    })
-  })
-
-  it("local mode attaches the transcript snapshot", async () => {
-    withSession()
-    const user = userEvent.setup()
-    renderDialog("local")
-    await comment(user, "local report")
-    await openWhatsSent(user)
-    await screen.findByText(/Chat transcript/, undefined, SLOW_FIND)
-    await user.click(screen.getByRole("button", { name: "Send feedback" }))
-
-    const body = await postedBody()
-    expect(body.diagnostics.snapshot).toMatchObject({
-      version: 1,
-      node_models: {},
-      messages: [
-        {
-          role: "user",
-          status: "complete",
-          parts: {
-            version: 1,
-            parts: [{ type: "text", text: "hello snapshot" }],
-          },
-        },
-      ],
     })
   })
 
@@ -781,6 +680,12 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     ).toBeInTheDocument()
     expect(screen.getByLabelText(/What happened/)).toHaveValue("keep me")
     expect(screen.getByRole("button", { name: /Remove keep.png/ })).toBeInTheDocument()
+
+    expect(screen.getByRole("button", { name: /Upload/ })).toBeEnabled()
+    await addViaPicker([png("again.png")])
+    expect(
+      await screen.findByRole("button", { name: /Remove again.png/ }, SLOW_FIND),
+    ).toBeInTheDocument()
   })
 
   it("a bodyless 204 from the relay counts as sent and closes the dialog", async () => {
@@ -831,21 +736,6 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     expect(body.images).toEqual([{ name: "first.png", media_type: "image/png", data: "QUJD" }])
   })
 
-  it("a failed send lets images be added again", async () => {
-    const user = userEvent.setup()
-    renderDialog()
-    http.route("/api/v1/feedback", { detail: "Too many reports" }, 429)
-    await comment(user, "retry me")
-    await user.click(screen.getByRole("button", { name: "Send feedback" }))
-    await screen.findByText(/Too many reports/, undefined, SLOW_FIND)
-
-    expect(screen.getByRole("button", { name: /Upload/ })).toBeEnabled()
-    await addViaPicker([png("again.png")])
-    expect(
-      await screen.findByRole("button", { name: /Remove again.png/ }, SLOW_FIND),
-    ).toBeInTheDocument()
-  })
-
   it("local mode reads the transcript once at open and opens no stream", async () => {
     withSession()
     const user = userEvent.setup()
@@ -873,7 +763,17 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
     await user.click(screen.getByRole("button", { name: "Send feedback" }))
 
     const body = await postedBody()
-    expect(JSON.stringify(body.diagnostics.snapshot)).toContain("hello snapshot")
+    expect(body.diagnostics.snapshot).toMatchObject({
+      version: 1,
+      node_models: {},
+      messages: [
+        {
+          role: "user",
+          status: "complete",
+          parts: { version: 1, parts: [{ type: "text", text: "hello snapshot" }] },
+        },
+      ],
+    })
     expect(JSON.stringify(body.diagnostics.snapshot)).not.toContain("later edit")
   })
 
@@ -933,10 +833,16 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
       })
       const user = userEvent.setup()
       renderDialog("server")
+      await comment(user, "x")
+      const open = screen.getByRole("button", { name: /See what.s sent/ })
+      await waitFor(() => expect(open).toBeEnabled(), SLOW_FIND)
+      await user.clear(screen.getByLabelText(/What happened/))
+      expect(open).toBeDisabled()
       await comment(user, "details")
       await openWhatsSent(user)
 
       expect(screen.getByRole("heading", { name: "What's sent" })).toBeInTheDocument()
+      expect(screen.getByText("No map open")).toBeInTheDocument()
       for (const text of [/first kaboom/, /second kaboom/, "/api/v1/a", "/api/v1/b", "req-aaa"]) {
         expect(screen.getByText(text)).toBeInTheDocument()
       }
@@ -968,35 +874,10 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
       expect(screen.getByText(/careful/)).toBeInTheDocument()
     })
 
-    it("says so when no map is open", async () => {
-      seedEnvironment("none")
-      const user = userEvent.setup()
-      renderDialog("server")
-      await comment(user, "details")
-      await openWhatsSent(user)
-
-      expect(screen.getByText("No map open")).toBeInTheDocument()
-    })
-
-    it("with diagnostics off shows no environment or warnings", async () => {
+    it("with diagnostics off shows the note and no lists", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => {})
       installEvidence()
       seedEnvironment()
-      const user = userEvent.setup()
-      renderDialog("server")
-      await user.click(screen.getByRole("switch", { name: /Include diagnostics/ }))
-      await comment(user, "private")
-      await openWhatsSent(user)
-
-      expect(screen.queryByRole("heading", { name: "Environment" })).toBeNull()
-      expect(screen.queryByText("1280 × 800 at 2x")).toBeNull()
-      expect(screen.queryByText("l1 points visible")).toBeNull()
-      expect(screen.queryByText("/a")).toBeNull()
-      expect(screen.queryByText("Warnings")).toBeNull()
-      expect(screen.queryByText(/careful/)).toBeNull()
-    })
-
-    it("with diagnostics off shows the note and no lists", async () => {
       recordApiFailure({
         method: "GET",
         path: "/api/v1/a",
@@ -1010,41 +891,10 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
       await openWhatsSent(user)
 
       expect(screen.getByText("Only the app version and mode are sent.")).toBeInTheDocument()
-      expect(screen.queryByText("/api/v1/a")).toBeNull()
-      expect(screen.queryByText("Client errors")).toBeNull()
-    })
-
-    it("cannot be opened with an empty comment", async () => {
-      const user = userEvent.setup()
-      renderDialog()
-      const open = screen.getByRole("button", { name: /See what.s sent/ })
-      expect(open).toBeDisabled()
-      await comment(user, "now it has text")
-      await vi.waitFor(() => expect(open).toBeEnabled(), SLOW_FIND)
-    })
-
-    it("takes no pasted image while open", async () => {
-      const user = userEvent.setup()
-      renderDialog()
-      await comment(user, "pics")
-      await openWhatsSent(user)
-      fireEvent.paste(screen.getByRole("heading", { name: "What's sent" }), {
-        clipboardData: { files: [png("late.png")], items: [] },
-      })
-      await new Promise((r) => setTimeout(r, 100))
-      expect(screen.queryByText("late.png")).toBeNull()
-    })
-
-    it("shows each image with its size and count", async () => {
-      const user = userEvent.setup()
-      renderDialog()
-      await comment(user, "pics")
-      await addViaPicker([png("shot.png")])
-      await screen.findByRole("button", { name: /Remove shot.png/ }, SLOW_FIND)
-      await openWhatsSent(user)
-      expect(screen.getByText("shot.png")).toBeInTheDocument()
-      expect(screen.getByText("1 of 3")).toBeInTheDocument()
-      expect(screen.getByText("3 B")).toBeInTheDocument()
+      for (const heading of ["Environment", "Warnings", "Client errors"])
+        expect(screen.queryByText(heading)).toBeNull()
+      for (const text of ["/api/v1/a", "1280 × 800 at 2x", "l1 points visible", "/a", /careful/])
+        expect(screen.queryByText(text)).toBeNull()
     })
 
     it("Back keeps kind, comment, contact and images", async () => {
@@ -1057,6 +907,9 @@ describe("FeedbackDialog", { timeout: 15_000 }, () => {
       await addViaPicker([png("keep.png")])
       await screen.findByRole("button", { name: /Remove keep.png/ }, SLOW_FIND)
       await openWhatsSent(user)
+      expect(screen.getByText("keep.png")).toBeInTheDocument()
+      expect(screen.getByText("1 of 3")).toBeInTheDocument()
+      expect(screen.getByText("3 B")).toBeInTheDocument()
       await user.click(screen.getByRole("button", { name: "Back to the report" }))
 
       expect(screen.getByLabelText(/What would help/)).toHaveValue("my idea")

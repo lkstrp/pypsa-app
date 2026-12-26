@@ -130,10 +130,6 @@ def test_alias_only_entry_leaves_ssh_to_its_own_config(tmp_path: Path) -> None:
             doc({**ENTRY, "extra_field": "nope"}), "extra_field", id="unknown-field"
         ),
         *(
-            pytest.param(doc({**ENTRY, field: "x"}), field, id=f"removed-field-{field}")
-            for field in ("pull_exclude", "pixi_path", "partition", "account")
-        ),
-        *(
             pytest.param(
                 doc({**MINIMAL, field: value}),
                 f"{field} must be an absolute path or start with ~/",

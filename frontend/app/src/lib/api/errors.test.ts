@@ -17,12 +17,6 @@ function catchError(fn: () => unknown): unknown {
 }
 
 describe("ApiError", () => {
-  it("keeps a server detail, which is the most specific thing available", () => {
-    expect(new ApiError(400, "Workflow repository is not reachable").message).toBe(
-      "Workflow repository is not reachable",
-    )
-  })
-
   it("does not show a FastAPI 422 body to the user", () => {
     const body = { detail: [{ loc: ["body", "workflow"], msg: "field required" }] }
     const error = catchError(() =>

@@ -74,34 +74,30 @@ def _resolve(world: CompareWorld, text: str):
     return boards.resolve_address(world.db, world.editor, Address.parse(text))
 
 
-def test_a_recipe_slug_resolves_to_its_figure(db: Session) -> None:
+def test_an_address_resolves_to_a_figure_its_board_shows(db: Session) -> None:
     world = CompareWorld(db)
     slug = next(f.slug for f in world.board().figures if f.slug)
-    figure = _resolve(world, f"run:{world.run_id}#compare/{slug}")
-    assert (figure.slug, figure.origin) == (slug, "catalogue")
+    board = f"run:{world.run_id}#compare"
 
+    recipe = _resolve(world, f"{board}/{slug}")
+    assert (recipe.slug, recipe.origin) == (slug, "catalogue")
 
-def test_a_hidden_slug_is_refused(db: Session) -> None:
-    world = CompareWorld(db)
-    slug = next(f.slug for f in world.board().figures if f.slug)
-    boards.remove_entry(db, world.editor, "compare", world.run_id, slug)
-    with pytest.raises(UnprocessableError, match="hidden"):
-        _resolve(world, f"run:{world.run_id}#compare/{slug}")
-
-
-def test_a_stored_appended_row_resolves_by_its_entry_id(db: Session) -> None:
-    world = CompareWorld(db)
     chart = world.chart(world.members()[:2])
-    board = boards.add_entry(
+    added = boards.add_entry(
         db, world.editor, "compare", world.run_id, AddEntry(definition=chart, title="T")
-    )
-    added = board.figures[-1]
-    figure = _resolve(world, f"run:{world.run_id}#compare/{added.entry_id}")
+    ).figures[-1]
+    figure = _resolve(world, f"{board}/{added.entry_id}")
     assert (figure.entry_id, figure.origin, figure.title) == (
         added.entry_id,
         "added",
         "T",
     )
+
+    with pytest.raises(NotFoundError):
+        _resolve(world, f"{board}/nope")
+    boards.remove_entry(db, world.editor, "compare", world.run_id, slug)
+    with pytest.raises(UnprocessableError, match="hidden"):
+        _resolve(world, f"{board}/{slug}")
 
 
 def test_a_skipped_recipe_is_refused_with_its_reason(db: Session) -> None:
@@ -111,27 +107,18 @@ def test_a_skipped_recipe_is_refused_with_its_reason(db: Session) -> None:
         _resolve(world, f"run:{world.run_id}#compare/{skipped.slug}")
 
 
-def test_an_unknown_item_is_not_found(db: Session) -> None:
-    world = CompareWorld(db)
-    with pytest.raises(NotFoundError):
-        _resolve(world, f"run:{world.run_id}#compare/nope")
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "network:a.nc#compare/x",
-        "inputs:x#results/y",
-        "run:{run}#outputs/x",
-        "other:x#results/y",
-    ],
-)
-def test_an_other_pairing_is_refused_with_the_board_sections(
-    db: Session, text: str
+def test_a_section_without_figures_is_refused_naming_the_ones_with(
+    db: Session,
 ) -> None:
     world = CompareWorld(db, count=0)
-    with pytest.raises(UnprocessableError, match="figures live in"):
-        _resolve(world, text.replace("{run}", world.run_id))
+    for text in (
+        "network:a.nc#compare/x",
+        "inputs:x#results/y",
+        f"run:{world.run_id}#outputs/x",
+        "other:x#results/y",
+    ):
+        with pytest.raises(UnprocessableError, match="figures live in"):
+            _resolve(world, text)
 
 
 def test_a_run_with_no_folder_is_not_found(db: Session) -> None:

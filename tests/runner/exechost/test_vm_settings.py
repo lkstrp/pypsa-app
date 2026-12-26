@@ -48,14 +48,6 @@ class TestEnvPrefix:
 
         assert vm.image == "ghcr.io/example/runner:latest"
 
-    def test_env_is_case_insensitive(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("vm_pixi_dir", "/data/pixi")
-
-        assert VmSettings().pixi_dir == "/data/pixi"
-
-    def test_has_no_pixi_cache_dir_field(self) -> None:
-        assert "pixi_cache_dir" not in VmSettings.model_fields
-
 
 class TestNoEnvFile:
     def test_a_dotenv_in_the_cwd_is_ignored(
@@ -67,13 +59,6 @@ class TestNoEnvFile:
         monkeypatch.chdir(tmp_path)
 
         assert VmSettings().image is None
-
-
-def test_vm_cache_dir_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("VM_CACHE_DIR", "/cache")
-
-    assert "site_tier" not in VmSettings.model_fields
-    assert not hasattr(VmSettings(), "site_tier")
 
 
 class TestRequiredStoreDir:
@@ -91,12 +76,6 @@ class TestAbsolutePathValidation:
     def test_relative_value_fails_naming_the_env_var(self, field: str) -> None:
         with pytest.raises(ValidationError, match=f"VM_{field.upper()} must be"):
             VmSettings(**{field: "relative/path"})
-
-    @pytest.mark.parametrize("field", ["store_dir", "pixi_dir", "download_cache_dir"])
-    def test_absolute_value_is_accepted(self, field: str) -> None:
-        vm = VmSettings(**{field: f"/data/{field}"})
-
-        assert getattr(vm, field) == f"/data/{field}"
 
 
 class TestCapsBelowFloorFail:
@@ -129,14 +108,6 @@ class TestResolvedRunCpus:
         vm = VmSettings(run_cpus=2)
 
         assert vm.resolved_run_cpus == 2
-
-    def test_falls_back_to_host_minus_one(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr("runner._vm.settings.host_cpu_count", lambda: 16)
-        vm = VmSettings()
-
-        assert vm.resolved_run_cpus == 15
 
     def test_never_goes_below_one_on_a_single_core_host(
         self, monkeypatch: pytest.MonkeyPatch

@@ -21,6 +21,7 @@ from pypsa_app.backend.services.assistant import turn_actions
 from recordstats import ComponentNotFoundError
 from tests.support.agent import deps_for
 from tests.support.agent_monitors import add_session
+from tests.support.agent_services import stub_service
 from tests.support.settings import settings_override
 from tests.support.users import add_member, add_project, add_user
 
@@ -315,6 +316,23 @@ async def test_workflow_not_ready_names_the_fill_for_a_template_bound_project(
     assert "read or change a workflow file" in out["error"]
 
 
+async def test_workflow_not_ready_tells_how_a_template_fill_stands(
+    engine_db: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deps = deps_for(
+        engine_db,
+        project=ProjectDirInfo(project_id="p1", workdir="/x", source_state="unfilled"),
+    )
+
+    _status(monkeypatch, status="failed", error="bucket down")
+    failed = await calls.workflow_not_ready(deps)
+    _status(monkeypatch, status="ready")
+    ready = await calls.workflow_not_ready(deps)
+
+    assert failed == {"error": "workflow source fill failed: bucket down"}
+    assert ready == {"error": "workflow source just landed, retry the call"}
+
+
 async def test_a_not_ready_refusal_becomes_the_not_ready_result(
     engine_db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -337,11 +355,12 @@ async def test_a_failed_status_read_is_reported_not_raised(
 ) -> None:
     deps = deps_for(engine_db)
 
-    async def broken(_project: Any) -> None:
-        raise _CodedError("db gone")
-
-    monkeypatch.setattr(calls, "workflow_status", broken)
-
-    out = await calls.workflow_not_ready(deps)
-
-    assert out == {"error": "Could not read the workflow status: db gone"}
+    for error, said in (
+        (_CodedError("db gone"), "db gone"),
+        (UnavailableError("db gone"), "workflow_status failed: db gone"),
+    ):
+        stub_service(monkeypatch, calls, "workflow_status", raises=error)
+        assert await calls.workflow_not_ready(deps) == {
+            "error": f"Could not read the workflow status: {said}"
+        }
+    assert deps.halt is None

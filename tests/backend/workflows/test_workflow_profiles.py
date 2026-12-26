@@ -236,17 +236,6 @@ def test_fixture_snakemake_matches_the_pypsa_eur_pin() -> None:
     )
 
 
-def test_fixture_snakemake_pin_check_skips_without_the_fork(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(
-        "tests.backend.workflows.test_workflow_profiles.PYPSA_EUR_PIXI",
-        tmp_path / "pixi.toml",
-    )
-    with pytest.raises(pytest.skip.Exception):
-        test_fixture_snakemake_matches_the_pypsa_eur_pin()
-
-
 def test_packaged_profile_carries_the_specs_vocabulary() -> None:
     profile = get_profile("pypsa-eur")
     assert profile is not None
@@ -306,15 +295,6 @@ def _check_specs_paths(profile: profile_module.WorkflowProfile) -> None:
         assert bool(schema_nodes(schema, path, default_cfg)), (
             f"{profile.id}: {path} is not admitted by the config schema"
         )
-
-
-def test_specs_drift_test_skips_without_a_schema_file() -> None:
-    eur = profiles()["pypsa-eur"]
-    bare = eur.model_copy(
-        update={"config": eur.config.model_copy(update={"schema_file": None})}
-    )
-    with pytest.raises(pytest.skip.Exception):
-        _check_specs_paths(bare)
 
 
 @pytest.mark.parametrize(

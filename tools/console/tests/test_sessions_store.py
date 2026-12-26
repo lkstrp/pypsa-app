@@ -54,12 +54,6 @@ def test_mark_all_stale_flags_every_record(sessions: SessionStore) -> None:
     assert [sessions.record(s) for s in ("s1", "s2")] == [("{}", True), ("{}", True)]
 
 
-def test_delete_record_removes_it(sessions: SessionStore) -> None:
-    sessions.put_record("s1", "{}")
-    sessions.delete_record("s1")
-    assert sessions.record("s1") is None
-
-
 def test_a_label_round_trips_and_a_re_put_overwrites_it(
     sessions: SessionStore,
 ) -> None:

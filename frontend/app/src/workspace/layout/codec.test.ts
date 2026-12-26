@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 import "../kinds"
 import {
+  MIGRATORS,
   decodeLayout,
   encodeLayout,
-  MIGRATORS,
   parseLayout,
   printLayout,
   type TokenTable,
@@ -97,11 +97,6 @@ describe("codec v2", () => {
     expect(parseLayout(str, table)).toEqual({ layout, unresolved: [], retired: false })
   })
 
-  it("does not fold below the group cap", () => {
-    const r = parseLayout("#v2/map.a,map.b,map.c", table)
-    expect("layout" in r && r.layout.groups).toHaveLength(3)
-  })
-
   it.each([
     ["unknown version", "#v9/map.a"],
     ["no version", "#map.a"],
@@ -161,9 +156,13 @@ describe("codec v2", () => {
       byAssistant: false,
     })
   })
+})
 
-  it("registers v1 and v2 as migrators", () => {
-    expect(Object.keys(MIGRATORS)).toEqual(["v1", "v2"])
+it.each(Object.keys(MIGRATORS))("still reads a %s link", (version) => {
+  expect(parseLayout(`#${version}/map.a`, table)).toEqual({
+    layout: L(group(1, [["map", "a"]], 100)),
+    unresolved: [],
+    retired: false,
   })
 })
 
@@ -192,9 +191,9 @@ describe("codec v1 links", () => {
     ])
   })
 
-  it("flattens a nested child into one group in reading order", () => {
-    expect(groupsOf("#v1/h(v(map.a~net.b,report.c)58,report.d)")).toEqual([
-      { keys: ["map:a", "network:b", "report:c"], size: 58, active: 0 },
+  it("flattens a nested child into one group in reading order, showing its first pane's active tab", () => {
+    expect(groupsOf("#v1/h(v(map.a~net.b*,report.c)58,report.d)")).toEqual([
+      { keys: ["map:a", "network:b", "report:c"], size: 58, active: 1 },
       { keys: ["report:d"], size: 42, active: 0 },
     ])
   })

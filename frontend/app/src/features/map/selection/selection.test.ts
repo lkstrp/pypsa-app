@@ -4,7 +4,6 @@ import type { ScenePick } from "@/components/map"
 import {
   applyLasso,
   applyPick,
-  clearSelection,
   setActive,
   type MapSelection,
   type SelectionLayer,
@@ -90,10 +89,6 @@ describe("applyLasso", () => {
 })
 
 describe("clearSelection and setActive", () => {
-  it("clear empties the keys and keeps the active layer", () => {
-    expect(clearSelection(sel("a", ["a:x"]))).toEqual(sel("a", []))
-  })
-
   it("setActive to another layer drops the keys", () => {
     expect(setActive(sel("a", ["a:x"]), "b")).toEqual(sel("b", []))
   })

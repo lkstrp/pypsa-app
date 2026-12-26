@@ -41,14 +41,6 @@ describe("useKeptScroll", () => {
     delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientHeight
   })
 
-  it("returns a hidden tab to its scroll position when shown again", () => {
-    const first = render(<Tab desc={net("a")} />)
-    scrollTo(screen.getByTestId("a"), 340)
-    first.unmount()
-    render(<Tab desc={net("a")} />)
-    expect(screen.getByTestId("a").scrollTop).toBe(340)
-  })
-
   it("keeps a separate position per tab", () => {
     const a = render(<Tab desc={net("a")} />)
     scrollTo(screen.getByTestId("a"), 120)

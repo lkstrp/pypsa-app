@@ -24,15 +24,13 @@ def _create(app: FastAPI, db: Session, body: dict[str, object]) -> dict[str, obj
     return res.json()
 
 
-@pytest.mark.parametrize(
-    ("body", "model_id"),
-    [({"model": "alpha"}, "alpha"), ({}, "alpha"), ({"model": None}, None)],
-    ids=["registry-id", "default-model", "explicit-null"],
-)
-def test_create_binds_the_requested_or_default_model(
-    app: FastAPI, db: Session, body: dict[str, object], model_id: str | None
-) -> None:
-    assert _create(app, db, body)["model_id"] == model_id
+def test_create_binds_the_named_or_the_default_model(app: FastAPI, db: Session) -> None:
+    for body, model_id in (
+        ({"model": "alpha"}, "alpha"),
+        ({}, "alpha"),
+        ({"model": None}, None),
+    ):
+        assert _create(app, db, body)["model_id"] == model_id, body
 
 
 def test_an_unknown_model_id_is_a_422_listing_the_registry(

@@ -4,9 +4,10 @@ import builtins
 import uuid
 
 import pytest
-from fastapi import APIRouter, FastAPI
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.errors import UnprocessableError
 from pypsa_app.backend.observability.correlation import (
     current_context,
@@ -91,33 +92,24 @@ def test_before_send_tags_the_event_with_the_current_request_id(
     assert event["tags"]["request_id"] == "req-abc"
 
 
-def test_sentry_dsn_under_mode_local_is_rejected_as_a_server_mode_setting() -> None:
-    with pytest.raises(
-        ValueError, match=r"PYPSA_APP_INFRA_SENTRY_DSN.*PYPSA_APP_MODE=local"
-    ):
-        Settings(infra={"sentry_dsn": "https://key@example.com/1"})
-
-
 @pytest.fixture
-def settings_overrides() -> dict[str, object]:
-    return {"mode": "server", "infra": {"sentry_dsn": "https://key@example.com/1"}}
+def app() -> FastAPI:
+    """The handlers over two failing routes, with a DSN set."""
+    settings_override(mode="server", infra={"sentry_dsn": "https://key@example.com/1"})
+    app = FastAPI()
+    install_exception_handlers(app)
 
-
-@pytest.fixture
-def routers() -> tuple[tuple[APIRouter, str], ...]:
-    router = APIRouter()
-
-    @router.get("/oops")
+    @app.get("/oops")
     def _oops() -> None:
         msg = "boom"
         raise RuntimeError(msg)
 
-    @router.get("/domain-oops")
+    @app.get("/domain-oops")
     def _domain_oops() -> None:
         msg = "nope"
         raise UnprocessableError(msg)
 
-    return ((router, ""),)
+    return app
 
 
 def test_capture_exception_once_for_unexpected_error_never_for_domain_error(

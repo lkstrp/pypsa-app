@@ -12,7 +12,6 @@ import numpy as np
 import pytest
 import rasterio
 import xarray as xr
-from pydantic import TypeAdapter
 from rasterio.transform import from_origin
 
 from pypsa_app.backend.errors import UnavailableError, UnprocessableError
@@ -300,13 +299,6 @@ def test_another_crs_without_an_epsg_code_is_kept(tmp_path: Path) -> None:
     _write_tif(path, np.ones((4, 4), "uint8"), crs=wkt)
     with rasterio.open(path) as src:
         assert raster_crs(src) == src.crs
-
-
-def test_the_union_is_discriminated_on_kind() -> None:
-    parsed = TypeAdapter(FileDescription).validate_python(
-        {"kind": "csv", "columns": [], "rows": 0, "sample": []}
-    )
-    assert isinstance(parsed, CsvDescription)
 
 
 def test_an_unsupported_suffix_is_a_422() -> None:

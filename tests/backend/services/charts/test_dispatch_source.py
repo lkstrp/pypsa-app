@@ -15,14 +15,12 @@ from pypsa_app.backend.schemas.charts import ReferenceLine, TableData
 from pypsa_app.backend.services.charts.registry import SOURCES
 from pypsa_app.backend.workdir.record import write_network_record
 from recordstats import StatisticsFilters, StatisticsQuery, compute_statistics
-from tests.backend.services.charts.helpers import render_payload
+from tests.backend.services.charts.helpers import per_fixture, render_payload
 from tests.recordstats.fixtures import group_of
 from tests.recordstats.networks import dispatch_network
 
 if TYPE_CHECKING:
     from tests.recordstats.fixtures import FixtureStore
-
-pytestmark = group_of("model_energy")
 
 E2E_FIXTURES = Path(__file__).resolve().parents[4] / "e2e" / "fixtures"
 WEEK = {"start": "2019-01-01T00:00:00", "end": "2019-01-08T00:00:00"}
@@ -81,6 +79,7 @@ def test_registered() -> None:
     assert SOURCES["dispatch"].name == "dispatch"
 
 
+@group_of("model_energy")
 def test_storage_is_a_table_of_three_series(stats_fixtures: FixtureStore) -> None:
     data, _ = draw(stats_fixtures, carrier=BATTERY)
     assert data.data.columns == ["snapshot", "series", "value"]
@@ -95,6 +94,7 @@ def test_storage_is_a_table_of_three_series(stats_fixtures: FixtureStore) -> Non
     assert len(data.data.rows) == 2920 * 3
 
 
+@group_of("model_energy")
 def test_storage_reference_lines(stats_fixtures: FixtureStore) -> None:
     data, _ = draw(stats_fixtures, carrier=BATTERY)
     power = capacity(stats_fixtures, BATTERY, ["StorageUnit"])
@@ -108,6 +108,7 @@ def test_storage_reference_lines(stats_fixtures: FixtureStore) -> None:
     assert [r.label for r in lines] == ["+14.9 GW", "\u221214.9 GW", "44.6 GWh"]
 
 
+@group_of("model_energy")
 def test_extendable_storage_unit_lines_read_the_optimal_power(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -129,6 +130,7 @@ def test_extendable_storage_unit_lines_read_the_optimal_power(
     ]
 
 
+@group_of("model_energy")
 def test_rows_are_ordered_by_snapshot_then_series(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -139,6 +141,7 @@ def test_rows_are_ordered_by_snapshot_then_series(
     assert stamps == sorted(stamps)
 
 
+@group_of("model_energy")
 def test_storage_pick_is_the_one_that_cycles_most(stats_fixtures: FixtureStore) -> None:
     data, notes = draw(stats_fixtures)
     assert data.encoding.series_specs["Discharge"].carrier == HYDROGEN
@@ -162,6 +165,7 @@ def generation(
     return bands, notes
 
 
+@group_of("model_energy")
 def test_generators_draw_what_feeds_the_power_buses_by_technology(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -179,6 +183,7 @@ def test_generators_draw_what_feeds_the_power_buses_by_technology(
     assert not any(n.startswith("carrier:") for n in notes)
 
 
+@group_of("model_energy")
 def test_generation_keeps_snapshots_in_a_short_window(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -193,6 +198,7 @@ def test_generation_keeps_snapshots_in_a_short_window(
     assert list(wind.values()) == pytest.approx(week["wind"].tolist())
 
 
+@group_of("model_energy")
 def test_generation_takes_an_aware_window(stats_fixtures: FixtureStore) -> None:
     aware = {k: f"{v}Z" for k, v in WEEK.items()}
     assert generation(stats_fixtures, window=aware) == generation(
@@ -200,6 +206,7 @@ def test_generation_takes_an_aware_window(stats_fixtures: FixtureStore) -> None:
     )
 
 
+@group_of("model_energy")
 def test_generation_bands_run_from_steady_to_variable(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -214,6 +221,7 @@ def test_generation_bands_run_from_steady_to_variable(
     assert spreads == sorted(spreads)
 
 
+@group_of("model_energy")
 @pytest.mark.parametrize(
     ("form", "query", "layout"),
     [
@@ -230,6 +238,7 @@ def test_layout_follows_the_query(
     assert data.encoding.layout == layout
 
 
+@group_of("model_energy")
 @pytest.mark.parametrize("carrier", [BATTERY, HYDROGEN])
 def test_power_signs_and_lengths(stats_fixtures: FixtureStore, carrier: str) -> None:
     data, _ = draw(stats_fixtures, carrier=carrier)
@@ -244,6 +253,7 @@ def test_power_signs_and_lengths(stats_fixtures: FixtureStore, carrier: str) -> 
     assert any(v for v in data.by_series["Charge"])
 
 
+@group_of("model_energy")
 @pytest.mark.parametrize(
     ("carrier", "frames", "column"),
     [
@@ -260,6 +270,7 @@ def test_state_of_charge_is_the_component_sum(
     assert data.by_series["State of charge"] == pytest.approx(expected)
 
 
+@group_of("model_energy")
 def test_store_carrier_has_energy_but_no_power_line(
     stats_fixtures: FixtureStore,
 ) -> None:
@@ -271,6 +282,7 @@ def test_store_carrier_has_energy_but_no_power_line(
     )
 
 
+@group_of("model_energy")
 def test_generator_payload(stats_fixtures: FixtureStore) -> None:
     data, _ = draw(stats_fixtures, form="generator", carrier="wind")
     assert list(data.by_series) == ["Output"]
@@ -289,6 +301,7 @@ def test_generator_payload(stats_fixtures: FixtureStore) -> None:
     assert data.by_series["Output"] == pytest.approx(expected)
 
 
+@group_of("model_energy")
 @pytest.mark.parametrize(
     ("form", "carrier", "series"),
     [("storage", BATTERY, 3), ("storage", HYDROGEN, 3), ("generator", "wind", 1)],
@@ -302,6 +315,7 @@ def test_window_cuts_every_series(
     assert len(data.data.rows) == 56 * series
 
 
+@group_of("model_energy")
 @pytest.mark.parametrize(
     ("carrier", "query", "note"),
     [
@@ -320,6 +334,7 @@ def test_storage_readout_note(
     assert notes == [note]
 
 
+@group_of("model_energy")
 def test_generator_readout_note(stats_fixtures: FixtureStore) -> None:
     data, notes = draw(stats_fixtures, form="generator", carrier="wind")
     output = data.by_series["Output"]
@@ -338,7 +353,7 @@ def test_unsolved_record_is_refused(tmp_path: Path) -> None:
         render_payload("dispatch", {}, [path], ["n"], "storage")
 
 
-@pytest.mark.parametrize("fixture", ["multi_period", "stochastic_network"])
+@pytest.mark.parametrize("fixture", per_fixture("multi_period", "stochastic_nominal"))
 def test_non_flat_records_are_refused(
     stats_fixtures: FixtureStore, fixture: str
 ) -> None:
@@ -349,6 +364,7 @@ def test_non_flat_records_are_refused(
         draw(stats_fixtures, fixture=fixture)
 
 
+@group_of("model_energy")
 @pytest.mark.parametrize("carrier", ["nope", "wind"])
 def test_a_non_storage_carrier_names_candidates(
     stats_fixtures: FixtureStore, carrier: str
@@ -361,6 +377,7 @@ def test_a_non_storage_carrier_names_candidates(
     )
 
 
+@group_of("model_energy")
 def test_idle_window_is_refused(stats_fixtures: FixtureStore) -> None:
     night = {"start": "2019-01-01T00:00:00", "end": "2019-01-01T06:00:00"}
     with pytest.raises(UnprocessableError, match="carrier 'solar' never operates"):

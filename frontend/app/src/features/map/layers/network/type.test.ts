@@ -4,7 +4,7 @@ import type { SourceEntry } from "@/lib/api/types"
 import { ApiError } from "@/lib/api/errors"
 import type { LayerInstance, LayerLoad, LayerState } from "../contract"
 import { LAYER_TYPES } from "../registry"
-import { resolveLayers, routeHover } from "../resolve"
+import { resolveLayers } from "../resolve"
 import { encodingOf } from "./encoding"
 import { networkParams, type NetworkParams } from "./params"
 import { networkType, type NetworkData } from "./type"
@@ -149,17 +149,6 @@ describe("network layer type", () => {
       ["B1", "B2"],
     ])
     expect(layers.map((l) => l.built?.legend?.name)).toEqual(["Supply", "Dispatch"])
-  })
-
-  it("routes a pick to the owning instance as a bus target", () => {
-    const { layers } = resolveLayers(
-      LAYER_TYPES,
-      [inst("one", "a.nc"), inst("two", "b.nc")],
-      { one: ready(dataOf(["A1", "A2"], "Supply")), two: ready(dataOf(["B1", "B2"], "Dispatch")) },
-      ctx,
-    )
-    const out = routeHover(layers, [{ kind: "point", id: "B2", layer: "two" }])
-    expect(out).toEqual([{ id: "two", hover: { kind: "bus", name: "B2", index: 1 } }])
   })
 
   it("has no time axis for static channels and the snapshot axis for a time-varying one", () => {

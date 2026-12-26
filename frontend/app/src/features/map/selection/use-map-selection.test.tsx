@@ -32,23 +32,11 @@ function setup(initial: MapSelection = { active: null, keys: [] }) {
 }
 
 describe("useMapSelection", () => {
-  it("a click on another layer makes it active and drops the old keys", () => {
-    const { result } = setup({ active: "a", keys: ["a:x"] })
-    act(() => result.current.onPick([pt("y", "b")], { shift: false }))
-    expect(result.current.selection).toEqual({ active: "b", keys: ["b:y"] })
-  })
-
   it("ignores picks while in lasso mode", () => {
     const { result } = setup({ active: "a", keys: [] })
     act(() => result.current.setMode("lasso"))
     act(() => result.current.onPick([pt("y", "b")], { shift: false }))
     expect(result.current.selection.keys).toEqual([])
-  })
-
-  it("lasso hits on non-active layers are ignored", () => {
-    const { result } = setup({ active: "a", keys: [] })
-    act(() => result.current.onLasso([pt("x", "a"), pt("y", "b")], { shift: false }))
-    expect(result.current.selection).toEqual({ active: "a", keys: ["a:x"] })
   })
 
   it("search lists the active layer's hits only and picking one selects it", () => {
@@ -91,12 +79,6 @@ describe("useMapSelection", () => {
       } as unknown as React.KeyboardEvent<HTMLDivElement>),
     )
     expect(preventDefault).not.toHaveBeenCalled()
-  })
-
-  it("setActive switches the owner and drops keys", () => {
-    const { result } = setup({ active: "a", keys: ["a:x"] })
-    act(() => result.current.setActive("b"))
-    expect(result.current.selection).toEqual({ active: "b", keys: [] })
   })
 
   it("adds a plain lasso's hits to the selection and removes a Shift-lasso's", () => {

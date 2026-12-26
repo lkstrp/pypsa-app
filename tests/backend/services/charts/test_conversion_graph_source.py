@@ -82,7 +82,8 @@ def ac_only_network() -> pypsa.Network:
 
 
 def test_one_sector_keeps_the_single_pass_layout(tmp_path: Path) -> None:
-    data = render(record_of(ac_only_network(), tmp_path))["data"]
+    record = record_of(ac_only_network(), tmp_path)
+    data = render(record)["data"]
     assert data["sectors"] == []
     for node in data["nodes"]:
         assert math.isfinite(node["x"])
@@ -95,7 +96,7 @@ def test_one_sector_keeps_the_single_pass_layout(tmp_path: Path) -> None:
     assert max(xs) - min(xs) < 10
     assert max(ys) - min(ys) < 10
     assert len({(n["x"], n["y"]) for n in data["nodes"]}) == len(data["nodes"])
-    topology, _ = graph.topology(record_of(ac_only_network(), tmp_path))
+    topology, _ = graph.topology(record)
     keys = graph._nodes(topology)
     expected = graph._positions(keys, graph._edges(topology))
     names = graph._names(keys)
@@ -105,12 +106,13 @@ def test_one_sector_keeps_the_single_pass_layout(tmp_path: Path) -> None:
 
 
 def test_sector_network_ellipses_contain_their_nodes(tmp_path: Path) -> None:
-    data = render(record_of(sector_network(0.0), tmp_path))["data"]
+    record = record_of(sector_network(0.0), tmp_path)
+    data = render(record)["data"]
     sectors = {s["name"]: s for s in data["sectors"]}
     assert len(sectors) >= 3
     order = [*SECTORS, "Other"]
     assert [s["name"] for s in data["sectors"]] == sorted(sectors, key=order.index)
-    topology, _ = graph.topology(record_of(sector_network(0.0), tmp_path))
+    topology, _ = graph.topology(record)
     keys = graph._nodes(topology)
     names = graph._names(keys)
     sector_of_name = {

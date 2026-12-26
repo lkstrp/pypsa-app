@@ -66,45 +66,39 @@ def test_upload_over_the_limit_is_a_413(app: FastAPI, db: Session) -> None:
     assert not (project_dir(project) / "big.bin").exists()
 
 
-@pytest.mark.parametrize("tiered", [False, True])
-@pytest.mark.parametrize(
-    ("path", "status"),
-    [
-        ("adir", 409),
-        (".", 422),
-        ("x" * 300, 422),
-        ("/".join(["a" * 200] * 25), 422),
-        ("a\x00b", 422),
-    ],
-    ids=["existing-dir", "dot", "overlong-name", "overlong-path", "nul"],
-)
-def test_upload_to_an_unwritable_path_is_a_4xx(
-    app: FastAPI,
-    db: Session,
-    monkeypatch: pytest.MonkeyPatch,
-    path: str,
-    status: int,
-    *,
-    tiered: bool,
+def test_an_upload_to_an_unwritable_path_is_a_4xx(
+    app: FastAPI, db: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    if tiered:
-        monkeypatch.setattr(
-            "pypsa_app.backend.services.projects.workdir.bucket", lambda: object()
-        )
-    owner = admin_user(db)
-    project = add_project(db, owner)
+    """A directory, a dot, an overlong name and path, and a NUL, with a tier or not."""
+    project = add_project(db, admin_user(db))
     project.workflow_sha = "a" * 40
     db.commit()
     mark_checkout(project_dir(project))
     (project_dir(project) / "adir").mkdir()
+    client = TestClient(app, raise_server_exceptions=False)
+    expected = {
+        "adir": 409,
+        ".": 422,
+        "x" * 300: 422,
+        "/".join(["a" * 200] * 25): 422,
+        "a\x00b": 422,
+    }
 
-    res = TestClient(app, raise_server_exceptions=False).post(
-        f"/projects/{project.id}/workdir/files",
-        data={"path": path},
-        files={"file": ("f.txt", b"x", "application/octet-stream")},
+    def codes() -> dict[str, int]:
+        return {
+            path: client.post(
+                f"/projects/{project.id}/workdir/files",
+                data={"path": path},
+                files={"file": ("f.txt", b"x", "application/octet-stream")},
+            ).status_code
+            for path in expected
+        }
+
+    assert codes() == expected
+    monkeypatch.setattr(
+        "pypsa_app.backend.services.projects.workdir.bucket", lambda: object()
     )
-
-    assert res.status_code == status, res.text
+    assert codes() == expected
     assert (project_dir(project) / "adir").is_dir()
 
 

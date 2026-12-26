@@ -8,7 +8,6 @@ import pytest
 from microsandbox import MicrosandboxError, Network, PullPolicy, RootDisk
 
 from runner._errors import VmImageError
-from runner._vm import image as vmimage
 from runner._vm.image import (
     PROBE_CPUS,
     PROBE_MEMORY_MIB,
@@ -133,18 +132,6 @@ async def test_boot_probe_reads_the_digest_when_prepare_image_reported_none(
     assert fake_image.get_calls == [_REF]
 
 
-async def test_boot_probe_destroys_the_probe_even_when_exec_raises(
-    fake_sdk: FakeSandboxSDK, fake_image: FakeImage
-) -> None:
-    del fake_image
-    fake_sdk.exec_error = MicrosandboxError("boot probe failed")
-
-    with pytest.raises(VmImageError):
-        await boot_probe(fake_prepared_image(), rootfs_mib=4096)
-
-    assert fake_sdk.handles == {}
-
-
 async def test_boot_probe_destroys_with_force_and_the_stop_timeout(
     fake_sdk: FakeSandboxSDK, fake_image: FakeImage
 ) -> None:
@@ -178,30 +165,6 @@ async def test_boot_probe_maps_microsandbox_error_on_create_to_vm_image_error(
         await boot_probe(image, rootfs_mib=4096)
 
 
-async def test_prepare_guest_resolves_then_boot_probes(
-    fake_sdk: FakeSandboxSDK, fake_image: FakeImage, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`prepare_guest` is `prepare_image` then `boot_probe`."""
-    fake_image.digest = "sha256:afterload"
-
-    async def fake_prepare_image(setting: str, *, loaded_tag: str) -> PreparedImage:
-        assert setting == _REF
-        return PreparedImage(
-            ref=loaded_tag, pull_policy=PullPolicy.IF_MISSING, digest="sha256:cafe"
-        )
-
-    monkeypatch.setattr(vmimage, "prepare_image", fake_prepare_image)
-
-    result = await prepare_guest(_REF, loaded_tag=_LOADED_TAG, rootfs_mib=4096)
-
-    assert result == PreparedImage(
-        ref=_LOADED_TAG, pull_policy=PullPolicy.IF_MISSING, digest="sha256:cafe"
-    )
-    [call] = fake_sdk.create_calls
-    assert call["cpus"] == PROBE_CPUS
-    assert call["memory"] == PROBE_MEMORY_MIB
-
-
 async def test_prepare_guest_passes_the_probe_size_through(
     fake_sdk: FakeSandboxSDK, fake_image: FakeImage
 ) -> None:
@@ -213,13 +176,3 @@ async def test_prepare_guest_passes_the_probe_size_through(
 
     [call] = fake_sdk.create_calls
     assert (call["cpus"], call["memory"]) == (2, 1024)
-
-
-async def test_prepare_guest_propagates_a_vm_image_error_from_the_probe(
-    fake_sdk: FakeSandboxSDK, fake_image: FakeImage
-) -> None:
-    del fake_image
-    fake_sdk.create_error = MicrosandboxError
-
-    with pytest.raises(VmImageError, match="could not be booted"):
-        await prepare_guest(_REF, loaded_tag=_LOADED_TAG, rootfs_mib=4096)

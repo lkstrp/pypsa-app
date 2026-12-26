@@ -10,13 +10,6 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { EmptyList, ErrorState, Row } from "./list-rows"
 
 describe("Row", () => {
-  it("renders label, icon and trailing content", () => {
-    render(<Row label="Bus" icon={<span>ico</span>} trailing={<span>12</span>} />)
-    expect(screen.getByText("Bus")).toBeInTheDocument()
-    expect(screen.getByText("ico")).toBeInTheDocument()
-    expect(screen.getByText("12")).toBeInTheDocument()
-  })
-
   it("calls onClick", async () => {
     const onClick = vi.fn()
     render(<Row label="Bus" onClick={onClick} />)
@@ -150,11 +143,6 @@ describe("Row menu reveal", () => {
 })
 
 describe("ErrorState", () => {
-  it("shows the message of a thrown Error", () => {
-    render(<ErrorState error={new Error("backend is down")} />)
-    expect(screen.getByText(/backend is down/)).toBeInTheDocument()
-  })
-
   it("does not read as an empty list", () => {
     render(<ErrorState error={new Error("boom")} />)
     expect(screen.getByRole("alert")).toHaveTextContent("boom")

@@ -179,16 +179,7 @@ describe("on desktop", () => {
     useLayoutStore.getState().setActiveProject(ALPHA)
   })
 
-  it("shows the column beside an empty stage, with no chat toggle", async () => {
-    routes({ sessions: [session("s1", "Grid capacity")] })
-    renderShell(`/projects/${ALPHA}`)
-
-    expect(await columnHeader()).toBeVisible()
-    expect(screen.queryByRole("button", { name: /(hide|show) chat/i })).not.toBeInTheDocument()
-    expect(toggle()).not.toBeInTheDocument()
-  })
-
-  it("keeps the column, with no toggle, while tabs are open and after they close", async () => {
+  it("keeps the column, with no toggle, beside open tabs and beside the empty stage after they close", async () => {
     openTab()
     routes({ sessions: [session("s1", "Grid capacity")] })
     renderShell(`/projects/${ALPHA}`)
@@ -199,7 +190,11 @@ describe("on desktop", () => {
     expect(toggle()).not.toBeInTheDocument()
 
     act(() => closeTab())
+    // An empty stage falls back to Home.
+    expect(await screen.findByRole("tab", { name: "Home" })).toBeInTheDocument()
     expect(await columnHeader()).toBeVisible()
+    expect(screen.queryByRole("button", { name: /(hide|show) chat/i })).not.toBeInTheDocument()
+    expect(toggle()).not.toBeInTheDocument()
   })
 
   it("shows the unconfigured placeholder in the column, with no toggle", async () => {

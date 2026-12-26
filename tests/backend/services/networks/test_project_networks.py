@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import uuid
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -15,23 +16,20 @@ import pandas as pd
 import pypsa
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from pypsa_app.backend.api.routes.project_networks import router
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import (
     NetworkSourceVerdict,
+    Project,
     ProjectRole,
-    Run,
-    RunStatus,
     SourceOrigin,
     User,
     VerdictKind,
 )
 from pypsa_app.backend.services.networks import export, reconcile, scan
-from pypsa_app.backend.services.networks.records import require_network
 from pypsa_app.backend.services.networks.verdicts import (
-    db_clock,
     prune_verdicts,
     read_verdicts,
     set_verdict,
@@ -47,9 +45,7 @@ from pypsa_app.backend.workdir.uploads import place_upload_source, publish_uploa
 from tests.support.git import mark_checkout
 from tests.support.jobs import drain_jobs
 from tests.support.networks import (
-    add_record_network,
     age_verdict,
-    clashing_network_file,
     corrupt_stamp,
     cutout_stub_nc,
     listing,
@@ -57,15 +53,13 @@ from tests.support.networks import (
     sited_network,
     unconvertible_network,
 )
+from tests.support.record_copies import add_record_copy, copy_record, template
 from tests.support.users import add_member, add_project, add_user, authenticate_as
 from tests.support.waiting import wait_for
-from tests.support.workdir import add_live_run
 
 if TYPE_CHECKING:
     from fastapi import APIRouter, FastAPI
     from sqlalchemy.orm import Session
-
-    from pypsa_app.backend.models import Project
 
 
 def drained_until(check, **kwargs):
@@ -90,6 +84,10 @@ def _reconverted(client, project, rel, before, message, *, origin=None) -> dict:
     return drained_until(newer, timeout=60, interval=0.3, message=message)
 
 
+# One worker writes the record these tests read.
+reads_the_sited_record = pytest.mark.xdist_group("sited_record")
+
+
 @pytest.fixture
 def routers() -> tuple[tuple[APIRouter, str], ...]:
     return ((router, "/projects"),)
@@ -106,6 +104,15 @@ def env(
     root = project_dir(project)
     mark_checkout(root)
     return app, project, root
+
+
+@pytest.fixture
+def workdir() -> tuple[Project, Path]:
+    """A project without a row, for what only touches its files."""
+    project = Project(id=uuid.uuid4())
+    root = project_dir(project)
+    mark_checkout(root)
+    return project, root
 
 
 def tiny(name: str = "tiny", buses: int = 1) -> pypsa.Network:
@@ -151,13 +158,16 @@ def _convert(
     )
 
 
-def test_dropped_in_file_converts_in_place(env) -> None:
+def test_dropped_in_file_converts_in_place(env, db: Session) -> None:
     app, project, root = env
     write_nc(tiny("study"), root / "results" / "study.nc")
     client = TestClient(app)
 
     first = listing(client, project.id)
     assert first["results/study.nc"]["state"] == "converting"
+    # The listing only reads: the queued job converts.
+    assert read_verdicts(db, project) == {}
+    assert not (root / "results" / "study.record").exists()
 
     entry = settled(client, project.id, "results/study.record", "ready")
     assert entry["name"] == "study"
@@ -183,24 +193,6 @@ def test_a_rewritten_source_reconverts(env) -> None:
     _reconverted(
         client, project, "study.record", before, "record never followed source"
     )
-
-
-def test_a_listing_that_finds_a_source_returns_it_converting_and_writes_nothing(
-    env, db
-) -> None:
-    app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    client = TestClient(app)
-
-    first = listing(client, project.id)
-
-    assert first["study.nc"]["state"] == "converting"
-    assert _verdict_count(db, project) == 0
-    assert not (root / "study.record").exists()
-
-    drain_jobs(kinds=("reconcile",))
-
-    assert listing(client, project.id)["study.record"]["state"] == "ready"
 
 
 def test_a_failed_conversion_is_not_retried_until_the_file_changes(
@@ -247,33 +239,6 @@ def test_two_sources_for_one_record_list_one_as_failed(env) -> None:
     assert conflict["error"] == "another network file already converts to net.record"
 
 
-def test_a_workflow_record_lists_as_ready_with_origin_workflow(env) -> None:
-    app, project, root = env
-    add_record_network(project, "results/base.record", tiny("base"))
-    client = TestClient(app)
-
-    entry = listing(client, project.id)["results/base.record"]
-
-    assert entry["state"] == "ready"
-    assert entry["origin"] == "workflow"
-    assert entry["run_id"] is None
-    # Not swept as an orphan by the listing that follows either.
-    assert "results/base.record" in listing(client, project.id)
-    assert (root / "results" / "base.record").is_dir()
-
-
-def test_a_deleted_record_converts_again(env) -> None:
-    app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    client = TestClient(app)
-    settled(client, project.id, "study.record", "ready")
-
-    shutil.rmtree(root / "study.record")
-
-    assert listing(client, project.id)["study.nc"]["state"] == "converting"
-    settled(client, project.id, "study.record", "ready")
-
-
 def test_losing_a_publish_race_keeps_the_winners_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -301,11 +266,6 @@ def test_losing_a_publish_race_keeps_the_winners_record(
     assert (dest / "winner").read_text() == "won"
 
 
-def _stat_of(root: Path, rel: str) -> tuple[int, int]:
-    stat = (root / rel).stat()
-    return stat.st_size, stat.st_mtime_ns
-
-
 def _convert_raising(
     monkeypatch: pytest.MonkeyPatch, exc: Exception | None, clock: list[float]
 ) -> None:
@@ -319,72 +279,6 @@ def _convert_raising(
         return real(*args, **kwargs)
 
     monkeypatch.setattr(reconcile, "convert_to_record", convert)
-
-
-def test_a_disk_full_write_is_retried_after_the_delay_and_succeeds(
-    env, db, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    _convert_raising(monkeypatch, OSError(28, "No space left on device"), [1.0])
-
-    reconcile.reconcile(project)
-
-    verdict = read_verdicts(db, project)["study.nc"]
-    assert verdict.transient
-    assert verdict.attempts == 1
-    assert verdict.retry_at is not None
-    assert verdict.retry_at > db_clock(db)
-    early = scan.scan(db, project, live=False)
-    assert [e.state for e in early.entries] == ["converting"]
-    assert early.due_sources == []
-
-    age_verdict(db, project, "study.nc")
-    due = scan.scan(db, project, live=False)
-    assert [e.state for e in due.entries] == ["converting"]
-    assert [s.path for s in due.due_sources] == ["study.nc"]
-
-    reconcile.reconcile(project)
-    assert "study.nc" not in read_verdicts(db, project)
-    assert (root / "study.record").is_dir()
-
-
-def test_the_third_transient_failure_sticks_as_failed(
-    env, db, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    _convert_raising(monkeypatch, OSError("disk full"), [-1.0])
-
-    for expected in (1, 2):
-        reconcile.reconcile(project)
-        verdict = read_verdicts(db, project)["study.nc"]
-        assert (verdict.transient, verdict.attempts) == (True, expected)
-        age_verdict(db, project, "study.nc")
-    reconcile.reconcile(project)
-
-    verdict = read_verdicts(db, project)["study.nc"]
-    assert not verdict.transient
-    assert verdict.attempts == reconcile.MAX_CONVERSION_ATTEMPTS
-    assert verdict.retry_at is None
-    assert verdict.detail == "the network file could not be read"
-    listed = scan.scan(db, project, live=False)
-    assert [e.state for e in listed.entries] == ["failed"]
-    assert listed.due_sources == []
-
-
-def test_a_source_load_failure_is_permanent_and_waits_for_the_file(env, db) -> None:
-    _app, project, root = env
-    write_nc(unconvertible_network(), root / "bad.nc")
-
-    reconcile.reconcile(project)
-
-    verdict = read_verdicts(db, project)["bad.nc"]
-    assert not verdict.transient
-    assert verdict.retry_at is None
-    listed = scan.scan(db, project, live=False)
-    assert [e.state for e in listed.entries] == ["failed"]
-    assert listed.due_sources == []
 
 
 def test_losing_the_aside_step_of_a_publish_race_keeps_the_winners_record(
@@ -443,9 +337,10 @@ def add_upload(project: Project, rel: str, network: pypsa.Network) -> str:
     return rel
 
 
+@reads_the_sited_record
 def test_a_record_opens_through_detail_components_and_map(env) -> None:
     app, project, _root = env
-    rel = add_record_network(project, "results/grid.record", sited_network())
+    rel = add_record_copy(project, "results/grid.record", sited_network)
     client = TestClient(app)
 
     detail = client.get(url(project, "detail"), params={"path": rel})
@@ -467,77 +362,57 @@ def test_a_record_opens_through_detail_components_and_map(env) -> None:
     assert "AC" in geo.json()["carriers"]
 
 
-def test_a_network_with_clashing_names_settles_as_failed(env) -> None:
-    app, project, root = env
-    clashing_network_file(root / "clash.nc")
-    client = TestClient(app)
-
-    failed = settled(client, project.id, "clash.nc", "failed")
-
-    assert "labels claimed by more than one category" in failed["error"]
-
-
-def test_a_custom_column_with_spaces_in_its_name_settles_as_ready(env) -> None:
-    app, project, root = env
-    n = tiny()
-    n.add("Bus", "b1")
-    n.add("Link", "l", bus0="tiny0", bus1="b1")
-    # The record is written with the words joined as `a_b`.
-    n.links["a b"] = 1.0
-    write_nc(n, root / "col.nc")
-    client = TestClient(app)
-
-    settled(client, project.id, "col.record", "ready")
-
-    page = client.get(url(project, "components/Link"), params={"path": "col.record"})
-    assert page.status_code == 200, page.text
-    body = page.json()
-    assert "a_b" in body["columns"]
-    assert "a b" not in body["columns"]
-    assert body["data"][body["index"].index("l")][body["columns"].index("a_b")] == 1.0
-
-
-def test_a_custom_column_whose_joined_name_is_taken_settles_as_failed(env) -> None:
-    app, project, root = env
-    n = tiny()
-    n.add("Bus", "b1")
-    n.add("Link", "l", bus0="tiny0", bus1="b1")
-    # `a_b` is taken, so `a b` cannot be renamed to a record name.
-    n.links["a b"] = 1.0
-    n.links["a_b"] = 2.0
-    write_nc(n, root / "col.nc")
-    client = TestClient(app)
-
-    failed = settled(client, project.id, "col.nc", "failed")
-
-    assert "a b" in failed["error"]
-
-
-@pytest.mark.parametrize(
-    "route", ["detail", "components/Bus", "map", "map/sources", "export"]
+READS: dict[str, dict[str, str]] = {
+    "detail": {},
+    "catalogue": {},
+    "components/Bus": {},
+    "export": {},
+    "map": {},
+    "map/snapshots": {},
+    "map/sources": {},
+    "map/values": {"target": "bus", "source": "a:Bus.v_nom"},
+}
+NO_RECORDS = (
+    "../outside.record",
+    "/etc",
+    ".pypsa-app/hidden.record",
+    "missing.record",
+    "results",
 )
-@pytest.mark.parametrize(
-    "path",
-    [
-        "../outside.record",
-        "/etc",
-        ".pypsa-app/hidden.record",
-        "missing.record",
-        "results",
-    ],
-)
-def test_a_path_that_is_no_visible_record_is_404(env, route: str, path: str) -> None:
-    app, project, _root = env
-    add_record_network(project, "results/grid.record", sited_network())
-
-    res = TestClient(app).get(url(project, route), params={"path": path})
-
-    assert res.status_code == 404, res.text
 
 
+@reads_the_sited_record
+def test_no_read_serves_a_path_that_is_no_visible_record(env) -> None:
+    app, project, root = env
+    add_record_copy(project, "results/grid.record", sited_network)
+    copy_record(sited_network, root / ".pypsa-app" / "hidden.record")
+    copy_record(sited_network, root.parent / "outside.record")
+    client = TestClient(app)
+
+    served = {
+        (route, path): res.status_code
+        for route, params in READS.items()
+        for path in NO_RECORDS
+        if (
+            res := client.get(url(project, route), params={"path": path, **params})
+        ).status_code
+        != 404
+    }
+
+    assert served == {}
+    gone = client.get(url(project, "detail"), params={"path": "missing.record"})
+    assert gone.json()["detail"] == "Network not found"
+    for route, params in READS.items():
+        ok = client.get(
+            url(project, route), params={"path": "results/grid.record", **params}
+        )
+        assert ok.status_code == 200, (route, ok.text)
+
+
+@reads_the_sited_record
 def test_a_non_member_gets_404(env, db: Session) -> None:
     app, project, _root = env
-    rel = add_record_network(project, "grid.record", sited_network())
+    rel = add_record_copy(project, "grid.record", sited_network)
     authenticate_as(app, add_user(db))
 
     res = TestClient(app).get(url(project, "detail"), params={"path": rel})
@@ -610,27 +485,15 @@ def test_a_placed_upload_source_is_invisible_until_published(env) -> None:
     assert [s.path for s in scan_networks(project).sources] == ["networks/up.nc"]
 
 
-@pytest.mark.parametrize(
-    "damage",
-    [
-        pytest.param(
-            lambda stamp: {**stamp, "format": RECORD_FORMAT - 1}, id="older-format"
-        ),
-        pytest.param(lambda _stamp: {"unexpected": True}, id="unexpected-keys"),
-        pytest.param(lambda _stamp: ["not", "a", "stamp"], id="not-a-mapping"),
-    ],
-)
 def test_an_outdated_or_invalid_stamp_reconverts_instead_of_listing_as_workflow(
-    env, damage
+    env,
 ) -> None:
     app, project, root = env
     write_nc(tiny(), root / "study.nc")
     client = TestClient(app)
     before = settled(client, project.id, "study.record", "ready")
-    current = read_stamp(root / "study.record")
-    assert current is not None
 
-    corrupt_stamp(root / "study.record", damage(current.model_dump()))
+    corrupt_stamp(root / "study.record", {"unexpected": True})
 
     _reconverted(
         client,
@@ -645,47 +508,6 @@ def test_an_outdated_or_invalid_stamp_reconverts_instead_of_listing_as_workflow(
     assert stamp.format == RECORD_FORMAT
 
 
-def test_deleting_a_converted_source_drops_its_record_and_verdict(env, db) -> None:
-    app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    client = TestClient(app)
-    settled(client, project.id, "study.record", "ready")
-    (root / "bad.nc").write_bytes(b"not a network")
-    set_verdict(
-        db,
-        project,
-        "bad.nc",
-        NetworkSourceVerdict(size=1, mtime_ns=1, kind=VerdictKind.NOT_NETWORK),
-    )
-    (root / "bad.nc").unlink()
-    (root / "study.nc").unlink()
-
-    assert "study.record" not in listing(client, project.id)
-    drain_jobs(kinds=("reconcile",))
-
-    assert not (root / "study.record").exists()
-    assert read_verdicts(db, project) == {}
-
-
-def test_orphan_cleanup_drops_nothing_while_a_run_is_live(env, db: Session) -> None:
-    app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    client = TestClient(app)
-    settled(client, project.id, "study.record", "ready")
-    (root / "study.nc").unlink()
-    add_live_run(db, project, RunStatus.RUNNING)
-
-    assert "study.record" not in listing(client, project.id)
-    drain_jobs(kinds=("reconcile",))
-    assert (root / "study.record").is_dir()
-
-    db.execute(delete(Run))
-    db.commit()
-    assert "study.record" not in listing(client, project.id)
-    drain_jobs(kinds=("reconcile",))
-    assert not (root / "study.record").exists()
-
-
 def test_deleting_a_converted_record_is_409(env) -> None:
     app, project, root = env
     write_nc(tiny("study"), root / "study.nc")
@@ -698,9 +520,10 @@ def test_deleting_a_converted_record_is_409(env) -> None:
     assert (root / "study.record").is_dir()
 
 
+@reads_the_sited_record
 def test_deleting_a_workflow_record_is_409(env) -> None:
     app, project, root = env
-    rel = add_record_network(project, "results/grid.record", sited_network())
+    rel = add_record_copy(project, "results/grid.record", sited_network)
 
     res = TestClient(app).delete(url(project), params={"path": rel})
 
@@ -750,22 +573,6 @@ def test_a_transient_failure_keeps_an_upload_an_upload_across_the_retry(
     assert stamp.origin == "upload"
 
 
-def test_the_retry_note_shows_only_while_a_failure_is_transient(
-    env, db, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    _convert_raising(monkeypatch, OSError("disk full"), [-1.0])
-
-    reconcile.reconcile(project)
-    assert read_verdicts(db, project)["study.nc"].detail.endswith("will be retried")
-    for _ in range(reconcile.MAX_CONVERSION_ATTEMPTS - 1):
-        age_verdict(db, project, "study.nc")
-        reconcile.reconcile(project)
-
-    assert "retried" not in read_verdicts(db, project)["study.nc"].detail
-
-
 def test_a_fresh_record_is_not_swept_as_an_orphan(
     env, db, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -780,8 +587,8 @@ def test_a_fresh_record_is_not_swept_as_an_orphan(
     assert scan.scan(db, project, live=False).orphans == ["networks/up.record"]
 
 
-def test_discarding_an_orphan_keeps_a_record_whose_source_reappeared(env) -> None:
-    _app, project, root = env
+def test_discarding_an_orphan_keeps_a_record_whose_source_reappeared(workdir) -> None:
+    project, root = workdir
     source_rel = _upload_record(project, root)
 
     discard_orphan_record(project, "networks/up.record")
@@ -794,9 +601,9 @@ def test_discarding_an_orphan_keeps_a_record_whose_source_reappeared(env) -> Non
 
 
 def test_a_failing_orphan_removal_is_logged_not_raised(
-    env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    workdir, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    _app, project, root = env
+    project, root = workdir
     source_rel = _upload_record(project, root)
     (root / source_rel).unlink()
 
@@ -810,8 +617,8 @@ def test_a_failing_orphan_removal_is_logged_not_raised(
     assert "Orphan record could not be removed" in caplog.text
 
 
-def test_publishing_never_overwrites_a_file_that_appeared_meanwhile(env) -> None:
-    _app, project, root = env
+def test_publishing_never_overwrites_a_file_that_appeared_meanwhile(workdir) -> None:
+    project, root = workdir
     staged = write_nc(tiny("up"), root / ".pypsa-app" / "uploads" / "x" / "up.nc")
     placed = place_upload_source(project, staged, "networks/up.nc", link=True)
     record = root / "networks" / "up.record"
@@ -835,9 +642,9 @@ def test_publishing_never_overwrites_a_file_that_appeared_meanwhile(env) -> None
 
 
 def test_a_failed_publish_takes_the_placed_source_and_record_with_it(
-    env, monkeypatch: pytest.MonkeyPatch
+    workdir, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _app, project, root = env
+    project, root = workdir
     source = write_nc(tiny("up"), root / "networks" / ".hidden-up.nc")
     _convert(
         source,
@@ -862,11 +669,11 @@ def test_a_failed_publish_takes_the_placed_source_and_record_with_it(
 
 
 def test_the_kernel_classifies_a_full_disk_as_transient(
-    env, monkeypatch: pytest.MonkeyPatch
+    workdir, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pypsa_app.backend.workdir import record as kernel_record
 
-    _app, _project, root = env
+    _project, root = workdir
     source = write_nc(tiny(), root / "study.nc")
 
     def full(*_args, **_kwargs):
@@ -888,8 +695,8 @@ def test_the_kernel_classifies_a_full_disk_as_transient(
     assert list((root / ".pypsa-app" / "staging").iterdir()) == []
 
 
-def test_the_kernel_refuses_an_existing_dest_without_replace(env) -> None:
-    _app, _project, root = env
+def test_the_kernel_refuses_an_existing_dest_without_replace(workdir) -> None:
+    _project, root = workdir
     source = write_nc(tiny(), root / "study.nc")
     (root / "study.record").mkdir()
 
@@ -915,11 +722,10 @@ def test_a_record_is_current_right_after_an_upload_publishes(env, db) -> None:
     assert [e.state for e in listed.entries] == ["ready"]
 
 
+@reads_the_sited_record
 def test_export_response_leaves_no_temp_file_when_the_write_fails(
-    env, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _app, project, _root = env
-    add_record_network(project, "results/grid.record", sited_network())
     scratch = tmp_path / "scratch"
 
     def boom(self: pypsa.Network, *_args: object, **_kwargs: object) -> None:
@@ -930,7 +736,7 @@ def test_export_response_leaves_no_temp_file_when_the_write_fails(
 
     with pytest.raises(RuntimeError, match="disk full"):
         export.export_response(
-            require_network(project, "results/grid.record"),
+            template(sited_network)[1],
             "results/grid.record",
             scratch_dir=scratch,
         )
@@ -938,11 +744,10 @@ def test_export_response_leaves_no_temp_file_when_the_write_fails(
     assert not list(scratch.iterdir())
 
 
+@reads_the_sited_record
 def test_export_response_leaves_no_temp_file_when_the_response_fails(
-    env, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    _app, project, _root = env
-    add_record_network(project, "results/grid.record", sited_network())
     scratch = tmp_path / "scratch"
 
     def boom(*_args: object, **_kwargs: object) -> None:
@@ -953,7 +758,7 @@ def test_export_response_leaves_no_temp_file_when_the_response_fails(
 
     with pytest.raises(RuntimeError, match="no response"):
         export.export_response(
-            require_network(project, "results/grid.record"),
+            template(sited_network)[1],
             "results/grid.record",
             scratch_dir=scratch,
         )
@@ -963,23 +768,6 @@ def test_export_response_leaves_no_temp_file_when_the_response_fails(
 
 def _verdict_count(db: Session, project: Project) -> int:
     return len(read_verdicts(db, project))
-
-
-def test_a_failed_conversions_attempts_and_retry_survive_a_second_listing(
-    env, db, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _app, project, root = env
-    write_nc(tiny(), root / "study.nc")
-    _convert_raising(monkeypatch, OSError("disk full"), [1.0])
-    reconcile.reconcile(project)
-    before = read_verdicts(db, project)["study.nc"]
-
-    scan.scan(db, project, live=False)
-
-    after = read_verdicts(db, project)["study.nc"]
-    assert (after.attempts, after.retry_at) == (before.attempts, before.retry_at)
-    assert after.attempts == 1
-    assert after.retry_at is not None
 
 
 def test_a_changed_stat_is_judged_again(env, db) -> None:

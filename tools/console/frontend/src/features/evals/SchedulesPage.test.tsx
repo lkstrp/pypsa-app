@@ -70,13 +70,6 @@ describe("SchedulesPage", () => {
     await screen.findByText(/no schedules/i)
   })
 
-  it("shows an empty message", async () => {
-    http.route("/api/schedules", [])
-    http.route("/api/batches", [])
-    renderPage()
-    expect(await screen.findByText(/no schedules/i)).toBeInTheDocument()
-  })
-
   it("shows the error state and retries", async () => {
     http.route("/api/schedules", { detail: "boom" }, 500)
     http.route("/api/batches", [])
@@ -121,6 +114,8 @@ describe("SchedulesPage", () => {
     expect(within(row).getByRole("link", { name: "b1" })).toHaveAttribute("href", "/evals/batches/b1")
     expect(within(row).getByText("Finished")).toBeInTheDocument()
     expect(await within(row).findByText("Gate failed")).toBeInTheDocument()
+    // The verdict comes from the last batch itself, however old it is.
+    expect(http.requests.some((r) => r.path === "/api/batches")).toBe(false)
   })
 
   it("shows the k from settings as the trial count of a schedule without its own", async () => {
@@ -131,15 +126,6 @@ describe("SchedulesPage", () => {
     const row = await screen.findByTestId("schedule-3")
     expect(await within(row).findByText("7")).toBeInTheDocument()
     expect(within(row).queryByText("k")).not.toBeInTheDocument()
-  })
-
-  it("reads the verdict from the last batch itself, however old it is", async () => {
-    http.route("/api/schedules", [SCHEDULE])
-    http.route("/api/batches/b1", BATCH)
-    renderPage()
-    const row = await screen.findByTestId("schedule-3")
-    expect(await within(row).findByText("Gate failed")).toBeInTheDocument()
-    expect(http.requests.some((r) => r.path === "/api/batches")).toBe(false)
   })
 
   it("shows a dash for the verdict when the last batch has no gate", async () => {

@@ -37,16 +37,12 @@ beforeEach(() => useShortcutStore.setState({ overrides: {} }))
 describe("tab right-click menu", () => {
   it("shows the Close shortcut and follows a rebind", async () => {
     const menu = await openMenu()
+    const items = within(menu).getAllByRole("menuitem")
+    expect(items.length).toBeGreaterThanOrEqual(4)
+    for (const item of items) expect(item.querySelector("svg")).not.toBeNull()
     const close = within(menu).getByRole("menuitem", { name: "Close" })
     expect(close).toHaveTextContent(formatBinding("Alt+W"))
     act(() => useShortcutStore.getState().setBinding("local", "tab.close", "Mod+Shift+X"))
     expect(close).toHaveTextContent(formatBinding("Mod+Shift+X"))
-  })
-
-  it("gives every item an icon", async () => {
-    const menu = await openMenu()
-    const items = within(menu).getAllByRole("menuitem")
-    expect(items.length).toBeGreaterThanOrEqual(4)
-    for (const item of items) expect(item.querySelector("svg")).not.toBeNull()
   })
 })

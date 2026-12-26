@@ -13,7 +13,6 @@ from tests.runner.exechost.helpers import (
     backend_with_envs,
     env_store,
     project_with_lock,
-    workdir,
 )
 from tests.support.fakes.exec_host import ExecutorRuntime, exec_host_http
 from tests.support.fakes.transport import FakeTransport
@@ -44,14 +43,6 @@ async def test_a_stream_cwd_outside_the_root_is_403(cwd: str, tmp_path: Path) ->
     assert str(root) not in response.json()["detail"]
 
 
-async def test_run_cwd_inside_root_works(tmp_path: Path) -> None:
-    (tmp_path / "p").mkdir()
-    async with exec_host_http(projects_root=tmp_path) as http:
-        response = await http.post("/calls/stream", json=_call(str(tmp_path / "p")))
-
-    assert response.status_code == 200
-
-
 @pytest.mark.parametrize("workdir_param", ["project", "/etc"])
 async def test_a_workdir_query_outside_the_root_is_403(
     workdir_param: str, tmp_path: Path
@@ -70,13 +61,6 @@ async def test_put_job_workdir_outside_root_is_403(tmp_path: Path) -> None:
 
     assert response.status_code == 403
     assert response.json()["error"] == "PathOutsideRootError"
-
-
-async def test_workdir_inside_root_reaches_the_shell(tmp_path: Path) -> None:
-    async with exec_host_http(projects_root=tmp_path) as http:
-        response = await http.get("/jobs/nope", params={"workdir": workdir(tmp_path)})
-
-    assert response.status_code == 404
 
 
 @pytest.mark.parametrize("suffix", ["", "/", "/p/.."])

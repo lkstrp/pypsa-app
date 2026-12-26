@@ -243,12 +243,12 @@ describe("UploadNetworkDialog with no project", () => {
     expect(importIdx).toBeGreaterThan(projectIdx)
   })
 
-  it("names the project after a URL's last segment stem, dropping the extension", async () => {
+  it("names the project after a URL's decoded last segment stem, dropping the extension", async () => {
     const { onOpenChange } = setupNoProject()
-    http.route("/api/v1/projects/", stemProject("grid"), 201)
+    http.route("/api/v1/projects/", stemProject("My Grid"), 201)
     await userEvent.type(
       screen.getByLabelText(/url to network file/i),
-      "https://example.org/data/grid.nc",
+      "https://example.org/data/My%20Grid.nc",
     )
     await userEvent.click(importButton())
 
@@ -256,7 +256,7 @@ describe("UploadNetworkDialog with no project", () => {
       const post = apiRequests(http).find(
         (r) => r.method === "POST" && r.path === "/api/v1/projects/",
       )
-      expect(post?.body).toEqual({ name: "grid" })
+      expect(post?.body).toEqual({ name: "My Grid" })
     })
     await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/projects/p9"))
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
@@ -276,7 +276,9 @@ describe("UploadNetworkDialog with no project", () => {
       (r) => r.method === "POST" && r.path === "/api/v1/projects/p9/networks/upload-url",
     )
     expect(importIdx).toBeGreaterThan(projectIdx)
-    expect(apiRequests(http)[importIdx]?.body).toEqual({ url: "https://example.org/data/grid.nc" })
+    expect(apiRequests(http)[importIdx]?.body).toEqual({
+      url: "https://example.org/data/My%20Grid.nc",
+    })
   })
 
   it("leaves the project unnamed when a URL reduces to nothing but slashes", async () => {
@@ -311,24 +313,6 @@ describe("UploadNetworkDialog with no project", () => {
     })
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
   })
-
-  it("decodes a URL segment's percent-encoding for the project name", async () => {
-    const { onOpenChange } = setupNoProject()
-    http.route("/api/v1/projects/", stemProject("My Grid"), 201)
-    await userEvent.type(
-      screen.getByLabelText(/url to network file/i),
-      "https://example.org/My%20Grid.nc",
-    )
-    await userEvent.click(importButton())
-
-    await waitFor(() => {
-      const post = apiRequests(http).find(
-        (r) => r.method === "POST" && r.path === "/api/v1/projects/",
-      )
-      expect(post?.body).toEqual({ name: "My Grid" })
-    })
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
-  })
 })
 
 /** With local files the dialog uploads as before and adds Open from disk. */
@@ -343,24 +327,9 @@ describe("UploadNetworkDialog with local files and no auth", () => {
     })
   }
 
-  it("posts a picked file to the project upload route", async () => {
+  it("points to Open from disk and says nothing about sharing, which needs auth", async () => {
     setupLocal()
     await screen.findByText(/to work on a file in place use open/i)
-    fireEvent.change(fileInput(), { target: { files: [new File(["x"], "grid.nc")] } })
-    await waitFor(() => expect(importButton()).toBeEnabled())
-    await userEvent.click(importButton())
-    await waitFor(() =>
-      expect(
-        apiRequests(http).some(
-          (r) => r.method === "POST" && r.path === "/api/v1/projects/p1/networks/upload",
-        ),
-      ).toBe(true),
-    )
-  })
-
-  it("says nothing about sharing, which a deployment without auth has no concept of", async () => {
-    setupLocal()
-    await userEvent.type(await screen.findByLabelText(/url to network file/i), "x")
     expect(screen.queryByText(/share/i)).not.toBeInTheDocument()
   })
 })

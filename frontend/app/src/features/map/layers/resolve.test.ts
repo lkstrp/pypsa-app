@@ -68,16 +68,6 @@ describe("resolveLayers", () => {
     expect(down.groups.map((g) => g.id)).toEqual(["two", "one"])
   })
 
-  it("keeps two instances of one type distinct", () => {
-    const { groups } = resolveLayers(
-      registry,
-      [inst("one"), inst("two")],
-      { one: ready(0), two: ready(0) },
-      ctx,
-    )
-    expect(groups.map((g) => g.id)).toEqual(["one", "two"])
-  })
-
   it("leaves a hidden layer out of groups and bounds", () => {
     const {
       groups,

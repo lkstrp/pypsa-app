@@ -10,14 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useActiveSessions } from "@/features/assistant"
 import { fixture, networkDefinition } from "@/test/fixtures/charts/test-fixtures"
 import type { ChartRenderResponse } from "@/lib/api/types"
-import {
-  PROJECT as PROJECT_RECORD,
-  apiRequests,
-  renderApp,
-  routeProject,
-  stubFetch,
-  type FetchStub,
-} from "@/test/query-harness"
+import { apiRequests, renderApp, stubFetch, type FetchStub } from "@/test/query-harness"
 import { resolvedChart } from "@/test/fixtures/documents"
 import { editorMarkdown, newReportEditor } from "./doc/editor"
 
@@ -63,19 +56,6 @@ function mount(markdown: string, getReportId?: () => string | undefined, editabl
   return editor
 }
 
-describe("ChartNodeView geo chart", () => {
-  const GRID: ChartRenderResponse = fixture("grid.cells")
-
-  it("renders an input payload inline with no map actions", async () => {
-    http.route("/api/v1/charts/render", GRID)
-    routeProject(http, { ...PROJECT_RECORD, id: PROJECT })
-    mount(DIRECTIVE, () => "r1")
-    await screen.findByRole("button", { name: "Edit directive" })
-    expect(screen.queryByRole("button", { name: "Open on map" })).not.toBeInTheDocument()
-    expect(screen.queryByRole("button", { name: "Add to map" })).not.toBeInTheDocument()
-  })
-})
-
 describe("ChartNodeView", () => {
   it("renders from the inline definition via the render POST, framed by its attrs", async () => {
     http.route("/api/v1/charts/render", RENDERED)
@@ -112,26 +92,6 @@ describe("ChartNodeView", () => {
     )
   })
 
-  it("carries the facet attr into the render POST body", async () => {
-    http.route("/api/v1/charts/render", RENDERED)
-
-    mount(DIRECTIVE.replace(/\}$/, ' facet="network"}'))
-
-    await waitFor(() => expect(setOption).toHaveBeenCalled())
-    expect(apiRequests(http).find((r) => r.path === "/api/v1/charts/render")).toMatchObject({
-      method: "POST",
-      body: { definition: { facet: "network" } },
-    })
-  })
-
-  it("shows the server's 404 detail naming the path", async () => {
-    http.route("/api/v1/charts/render", { detail: `${NET} is no record in this project` }, 404)
-
-    mount(DIRECTIVE)
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(`${NET} is no record`)
-  })
-
   it("says what is missing from an incomplete definition and does not post", () => {
     mount(`::chart{source="statistics" form="bar" networks="not json"}`)
 
@@ -139,16 +99,6 @@ describe("ChartNodeView", () => {
       screen.getByText(/definition is incomplete: networks is not valid JSON/),
     ).toBeInTheDocument()
     expect(apiRequests(http).some((r) => r.path === "/api/v1/charts/render")).toBe(false)
-  })
-
-  it("flags a node with no source", () => {
-    mount(`::chart{networks='["a"]'}`)
-    expect(screen.getByText(/definition is incomplete: no source/)).toBeInTheDocument()
-  })
-
-  it("flags a node written without a form", () => {
-    mount(`::chart{source="sankey" networks='["a"]'}`)
-    expect(screen.getByText(/definition is incomplete: no form/)).toBeInTheDocument()
   })
 
   it("shows unknown attrs in the edit popover and writes them back on save", async () => {

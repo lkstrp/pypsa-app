@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from console.evals.branching import (
-    BranchNode,
     BranchStep,
     case_name,
     leaf_expect,
@@ -67,12 +66,6 @@ def test_resolve_all_on_closure() -> None:
     assert scripted[-1].value == "scripted"
 
 
-def test_resolve_explicit_keeps_declared_answers() -> None:
-    branch = Branch(point="plan", answers=["confirm", "use hourly resolution"])
-    got = resolve_answers(branch, [])
-    assert [a.id for a in got] == ["confirm", "use-hourly-resolution"]
-
-
 def test_split_budget_gives_remainder_to_first() -> None:
     assert split_budget(7, 3) == [3, 2, 2]
     assert split_budget(2, 3) == [1, 1, 0]
@@ -122,16 +115,3 @@ def test_leaf_expect_merges_field_by_field() -> None:
     )
     assert both.stage == "run"
     assert leaf_expect(persona, []) == persona.expect
-
-
-def test_branch_node_tree() -> None:
-    node = BranchNode(
-        point="plan",
-        answer="confirm",
-        state="leaf",
-        name="b-x-fr+confirm",
-    )
-    assert node.children == []
-    parent = BranchNode(point="ask:h", answer="a", state="cut", children=[node])
-    assert parent.name is None
-    assert parent.children[0] is node

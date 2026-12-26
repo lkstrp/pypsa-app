@@ -62,7 +62,10 @@ def test_partial_facts_need_the_next_probe(facts: Facts, need: str) -> None:
     [
         (Facts(exit_text="0\n"), Verdict("exited", exit_code=0)),
         (Facts(exit_text="137"), Verdict("exited", exit_code=137)),
+        (Facts(exit_text="-15"), Verdict("exited", exit_code=-15)),
+        (Facts(exit_text=" 2\n"), Verdict("exited", exit_code=2)),
         (Facts(exit_text="garbage"), Verdict("exited", unreadable_exit=True)),
+        (Facts(exit_text="1\0"), Verdict("exited", unreadable_exit=True)),
         (Facts(exit_text=None, cancelled=True), Verdict("exited")),
         (
             Facts(exit_text=None, cancelled=False, heartbeat_age=FRESH),
@@ -140,7 +143,10 @@ def test_partial_facts_need_the_next_probe(facts: Facts, need: str) -> None:
     ids=[
         "exit-code",
         "exit-code-killed",
+        "exit-code-of-a-signal",
+        "exit-code-padded",
         "unreadable-exit",
+        "unreadable-torn-exit",
         "cancelled",
         "fresh-heartbeat",
         "stale-alive",

@@ -24,15 +24,20 @@ afterEach(() => {
 })
 
 describe("EChart", () => {
-  it("mounts, loads echarts and hands the live instance to onInit", async () => {
+  it("mounts, loads echarts, applies the whole option and hands the live instance to onInit", async () => {
     const onInit = vi.fn()
-    render(<EChart dataKey="k" option={{ series: [] }} onInit={onInit} />)
+    render(<EChart dataKey="k" option={{ title: { text: "kept" }, series: [] }} onInit={onInit} />)
 
     await waitFor(() => expect(init).toHaveBeenCalled())
     await waitFor(() => expect(onInit).toHaveBeenCalledWith(expect.objectContaining({ setOption })))
     await waitFor(() =>
       expect(setOption).toHaveBeenCalledWith(
-        expect.objectContaining({ aria: { enabled: true }, animationDuration: 0, series: [] }),
+        expect.objectContaining({
+          aria: { enabled: true },
+          animationDuration: 0,
+          title: { text: "kept" },
+          series: [],
+        }),
         true,
       ),
     )
@@ -46,14 +51,6 @@ describe("EChart", () => {
     expect(init.mock.calls[0]).toHaveLength(1)
   })
 
-  it("enables the aria text alternative by default", async () => {
-    render(<EChart dataKey="k" option={{ series: [] }} />)
-
-    await waitFor(() => expect(setOption).toHaveBeenCalled())
-    const [applied] = setOption.mock.calls[0] as [Record<string, unknown>]
-    expect(applied.aria).toEqual({ enabled: true })
-  })
-
   it("lets an option carrying its own aria win over the default", async () => {
     const aria = { enabled: true, label: { description: "Installed capacity by carrier" } }
     render(<EChart dataKey="k" option={{ aria, series: [] }} />)
@@ -61,14 +58,6 @@ describe("EChart", () => {
     await waitFor(() => expect(setOption).toHaveBeenCalled())
     const [applied] = setOption.mock.calls[0] as [Record<string, unknown>]
     expect(applied.aria).toEqual(aria)
-  })
-
-  it("passes the option through untouched, title included", async () => {
-    render(<EChart dataKey="k" option={{ title: { text: "kept" }, series: [] }} />)
-
-    await waitFor(() => expect(setOption).toHaveBeenCalled())
-    const [applied] = setOption.mock.calls[0] as [Record<string, unknown>]
-    expect(applied.title).toEqual({ text: "kept" })
   })
 
   it("tells onInit the instance is gone on unmount", async () => {
@@ -166,11 +155,6 @@ describe("EChart", () => {
     unmount()
 
     expect(calls).toEqual(["dispose", "chart.dispose"])
-  })
-
-  it("no longer takes onOptionSet", () => {
-    // @ts-expect-error onOptionSet was replaced by afterRender
-    render(<EChart dataKey="k" option={{ series: [] }} onOptionSet={() => {}} />)
   })
 
   describe("motion", () => {

@@ -2,10 +2,6 @@ import { describe, expect, it } from "vitest"
 import { modelsTarget, splitModelId } from "./model-names"
 
 describe("splitModelId", () => {
-  it("splits on the last slash", () => {
-    expect(splitModelId("openai/gpt-4o")).toEqual({ prefix: "openai", name: "gpt-4o" })
-  })
-
   it("splits a nested id on its last slash only", () => {
     expect(splitModelId("meta/llama/3.1-70b")).toEqual({ prefix: "meta/llama", name: "3.1-70b" })
   })

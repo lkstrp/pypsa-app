@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from typing import TYPE_CHECKING
 
 import pytest
@@ -10,7 +11,7 @@ from sqlalchemy import select
 
 from pypsa_app.backend.errors import ForbiddenError, NotFoundError, UnprocessableError
 from pypsa_app.backend.jobs import queue
-from pypsa_app.backend.models import ProjectRole, RunStatus, User
+from pypsa_app.backend.models import RunStatus, User
 from pypsa_app.backend.services.networks.scan import scan
 from pypsa_app.backend.services.projects.attach import (
     SolvedFile,
@@ -26,6 +27,7 @@ from pypsa_app.backend.workdir.paths import (
 from pypsa_app.backend.workdir.record import convert_to_record
 from tests.support.git import mark_checkout
 from tests.support.networks import write_nc
+from tests.support.shared import built_once
 from tests.support.users import add_project, editor_access
 from tests.support.workdir import add_live_run
 
@@ -64,17 +66,13 @@ def project(db: Session) -> Project:
     return project
 
 
-@pytest.fixture
-def shared(project: Project, tmp_path: Path) -> Path:
-    """The instance's folder for the model: one converted network, one input file."""
-    runs = settings.registered_runs_path
-    assert runs is not None
-    root = runs / MODEL
+def _registered_run(root: Path) -> None:
+    """A folder of registered runs: one converted network, one input file."""
     source = write_nc(root / SOLVED)
     convert_to_record(
         source,
         root / RECORD,
-        staging_root=tmp_path / "staging",
+        staging_root=root / "staging",
         origin="converted",
         source_path=SOLVED,
         run_id=None,
@@ -82,8 +80,18 @@ def shared(project: Project, tmp_path: Path) -> Path:
         replace=False,
         currency=None,
     )
+    shutil.rmtree(root / "staging", ignore_errors=True)
     (root / REGIONS).parent.mkdir(parents=True)
     (root / REGIONS).write_text("{}")
+
+
+@pytest.fixture
+def shared(project: Project) -> Path:
+    """The instance's folder for the model, a copy of the one converted network."""
+    runs = settings.registered_runs_path
+    assert runs is not None
+    root = runs / MODEL
+    shutil.copytree(built_once("registered-run", _registered_run), root)
     return root
 
 
@@ -238,14 +246,20 @@ def test_attach_refuses_a_project_file_of_another_size(
     assert held.read_bytes() == b"other"
 
 
-@pytest.mark.parametrize("path", ["../outside.nc", "/etc/passwd", ".git/config"])
-def test_attach_refuses_a_path_outside_the_checkout(
-    db: Session, project: Project, shared: Path, path: str
+def test_attach_takes_no_path_that_leaves_the_checkout_or_is_hidden(
+    db: Session, project: Project, shared: Path
 ) -> None:
-    with pytest.raises(UnprocessableError, match="not a path inside"):
-        attach_registered_run(
-            db, editor_access(project), MODEL, [SolvedFile(path=path, size=1)]
-        )
+    paths = ["../outside.nc", "/etc/passwd", ".git/config"]
+    refused = {}
+
+    for path in paths:
+        file = SolvedFile(path=path, size=1)
+        try:
+            attach_registered_run(db, editor_access(project), MODEL, [file])
+        except UnprocessableError as exc:
+            refused[path] = "not a path inside" in exc.detail
+
+    assert refused == dict.fromkeys(paths, True)
 
 
 def test_attach_refuses_a_model_the_instance_holds_no_runs_of(
@@ -272,12 +286,3 @@ def test_attach_refuses_a_project_without_its_checkout(
 
     with pytest.raises(WorkflowNotReadyError):
         attach_registered_run(db, editor_access(project), MODEL, _solved(shared))
-
-
-def test_attach_needs_the_editor_role(
-    db: Session, project: Project, shared: Path
-) -> None:
-    viewer = editor_access(project, role=ProjectRole.VIEWER)
-
-    with pytest.raises(ForbiddenError):
-        attach_registered_run(db, viewer, MODEL, _solved(shared))

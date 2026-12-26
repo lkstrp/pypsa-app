@@ -150,12 +150,6 @@ afterEach(() => {
 })
 
 describe("a turn's live layout steps", () => {
-  it("shows a tab before the message completes", async () => {
-    await mounted(view([row("m1", [])]))
-    await send(partFrame("m1", 0, upTo("b")))
-    expect(shown()).toEqual(["network:a,network:b"])
-  })
-
   it("applies each of two steps in order as it arrives", async () => {
     await mounted(view([row("m1", [])]))
     await send(partFrame("m1", 0, upTo("b")))
@@ -185,14 +179,41 @@ describe("a turn's live layout steps", () => {
     expect(shown()).toEqual(["network:a,network:c"])
   })
 
-  it("keeps the steps of an interrupted turn", async () => {
+  it.each(["interrupted", "error", "cancelled"] as const)(
+    "keeps the steps of a turn that ended %s",
+    async (status) => {
+      await mounted(view([row("m1", [])]))
+      await send(partFrame("m1", 0, upTo("b")))
+      await send({ event: "message", message: row("m1", [upTo("b", "c")], status) })
+      expect(shown()).toEqual(["network:a,network:b,network:c"])
+      expect(turnLedger(SESSION, "m1")?.applied).toBe(2)
+    },
+  )
+
+  it("applies only the last layout part of a settled message, which holds every step", async () => {
     await mounted(view([row("m1", [])]))
-    await send(partFrame("m1", 0, upTo("b")))
-    await send({
-      event: "message",
-      message: row("m1", [upTo("b", "c")], "interrupted"),
+    await send({ event: "message", message: row("m1", [upTo("b"), upTo("c")], "complete") })
+    expect(shown()).toEqual(["network:a,network:c"])
+    expect(turnLedger(SESSION, "m1")?.applied).toBe(1)
+  })
+
+  it("does not let replayed frames of older messages undo the snapshot's newest layout", async () => {
+    const [m1, m2] = [row("m1", [upTo("b")], "complete"), row("m2", [upTo("c")], "complete")]
+    await mounted(view([m1, m2], "100-0"))
+    expect(shown()).toEqual(["network:a,network:c"])
+    act(() => {
+      source().emit({ event: "message", message: m1 }, "50-0")
+      source().emit({ event: "message", message: m2 }, "60-0")
     })
-    expect(shown()).toEqual(["network:a,network:b,network:c"])
+    await flush()
+    expect(shown()).toEqual(["network:a,network:c"])
+  })
+
+  it("applies the steps of a turn first seen settled", async () => {
+    await mounted(view([row("m1", [], "complete")]))
+    await send({ event: "message", message: row("m2", [upTo("b")], "complete") })
+    expect(shown()).toEqual(["network:a,network:b"])
+    expect(turnLedger(SESSION, "m2")?.applied).toBe(1)
   })
 
   it("applies nothing when a version switch makes a settled attempt active", async () => {
@@ -201,8 +222,11 @@ describe("a turn's live layout steps", () => {
       event: "message",
       message: { ...row("m2", [upTo("b")], "complete"), version_count: 2, version_index: 1 },
     })
+    // Nor does a settled row that is not the active version.
+    await send({ event: "message", message: row("m3", [upTo("c")], "complete", false) })
     expect(shown()).toEqual(["network:a"])
     expect(turnLedger(SESSION, "m2")).toBeNull()
+    expect(turnLedger(SESSION, "m3")).toBeNull()
   })
 
   it("leaves the focused group and a focused composer where they are", async () => {

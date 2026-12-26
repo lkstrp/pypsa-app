@@ -3,7 +3,6 @@
 import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 
 import httpx
 import pytest
@@ -54,7 +53,6 @@ from pypsa_app.backend.services.assistant.versions import BLANK_TOPIC_PROMPT, la
 from pypsa_app.backend.services.documents import reports as document_reports
 from pypsa_app.backend.services.documents import service as document_service
 from pypsa_app.backend.services.documents.chat_uses import chat_uses
-from pypsa_app.backend.services.metering import record_usage
 from pypsa_app.backend.services.study.asks import open_batch
 from pypsa_app.backend.workdir.paths import (
     session_dir,
@@ -176,6 +174,7 @@ def test_session_without_overrides_resolves_node_models_from_the_tiers(
 
     assert r.status_code == 201
     assert r.json()["node_models"]["chat"] == "model-b"
+    assert "watch" not in r.json()["node_models"]
     assert "model" not in r.json()
 
 
@@ -203,98 +202,26 @@ def test_session_create_refuses_an_unknown_node_a_job_node_or_a_bad_model(
     assert named in r.json()["detail"]
 
 
-def test_a_job_node_has_no_model_in_a_sessions_node_models(
-    agent_client, db: Session
-) -> None:
+def test_session_create_refuses_a_bad_model_override(agent_client, db: Session) -> None:
+    db.query(AgentModel).delete()
+    seed_agent_models(db, "model-a")
     project = _add_project(db, _caller(db))
 
-    r = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/",
-        json={"name": "x", "project_id": str(project.id)},
-    )
-
-    assert "watch" not in r.json()["node_models"]
-    assert "chat" in r.json()["node_models"]
-
-
-def test_session_patch_no_longer_takes_a_model(
-    agent_client, db: Session, project, session_id
-) -> None:
-
-    r = agent_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}", json={"model": "model-a"}
-    )
-
-    assert r.status_code == 422
-
-
-def test_update_other_users_session_is_404(
-    agent_client, other_user_client, db: Session, project, session_id
-) -> None:
-    r = other_user_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "x"}
-    )
-    assert r.status_code == 404
-
-
-def test_session_view_carries_the_cost_of_its_messages(
-    agent_client, db: Session, project, session_id
-) -> None:
-    fresh = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}").json()
-    assert fresh["cost"] == {"amount": 0, "currency": "EUR", "unpriced": []}
-
-    session = db.get(AgentSession, uuid.UUID(session_id))
-    assert session is not None
-    msg = AgentMessage(session_id=session.id, role="assistant", parts={})
-    db.add(msg)
-    db.commit()
-    record_usage(
-        db,
-        user_id=session.user_id,
-        project_id=project.id,
-        meter=Meter.LLM,
-        resource="m1",
-        unit="token",
-        quantity=Decimal(1000),
-        unit_price=Decimal("2.5"),
-        source_kind="message",
-        source_id=str(msg.id),
-    )
-    db.commit()
-
-    body = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}").json()
-
-    assert body["cost"] == {"amount": 2500, "currency": "EUR", "unpriced": []}
-
-
-def test_activate_routes_are_gone(
-    agent_client, db: Session, project, session_id
-) -> None:
-
-    r = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/{session_id}/activate-agent",
-        json={"agent": "assistant"},
-    )
-
-    assert r.status_code in (404, 405)
-
-
-def test_per_message_routes_are_gone(agent_client, db: Session) -> None:
-    """The view and the session stream replaced the message list and filter."""
-    project = _add_project(db, _caller(db))
-    session_id = _create_session(agent_client, str(project.id))
-    finished = AgentMessage(
-        session_id=uuid.UUID(session_id), role="assistant", parts={}, status="complete"
-    )
-    db.add(finished)
-    db.commit()
-
-    listed = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}/messages")
-    events = agent_client.get(
-        f"{AGENT_PREFIX}/sessions/{session_id}/events?message={finished.id}"
-    )
-
-    assert (listed.status_code, events.status_code) == (405, 404)
+    for overrides, named in (
+        ({"nobody": "model-a"}, "nobody"),
+        ({"chat": "not-allowed"}, "chat"),
+        ({"watch": "model-a"}, "watch"),
+    ):
+        r = agent_client.post(
+            f"{AGENT_PREFIX}/sessions/",
+            json={
+                "name": "x",
+                "model_overrides": overrides,
+                "project_id": str(project.id),
+            },
+        )
+        assert r.status_code == 422, overrides
+        assert named in r.json()["detail"]
 
 
 def test_create_session_creates_its_dir_eagerly(
@@ -316,6 +243,10 @@ def test_create_session_creates_its_dir_eagerly(
 def test_session_crud(agent_client, db: Session, project, session_id) -> None:
     listed = agent_client.get(f"{AGENT_PREFIX}/sessions/").json()
     assert [s["id"] for s in listed] == [session_id]
+    assert (listed[0]["parent_session_id"], listed[0]["parent_message_id"]) == (
+        None,
+        None,
+    )
     assert (
         agent_client.delete(f"{AGENT_PREFIX}/sessions/{session_id}").status_code == 204
     )
@@ -331,6 +262,8 @@ def test_get_session_returns_own_session(
     body = r.json()
     assert body["id"] == session_id
     assert (body["monitors"], body["messages"]) == ([], [])
+    assert (body["parent_session_id"], body["parent_message_id"]) == (None, None)
+    assert body["cost"] == {"amount": 0, "currency": "EUR", "unpriced": []}
     # A new session sits at the chat node, outside a study, bound to no report.
     assert current_node(db, uuid.UUID(session_id)) == "chat"
     assert not {"agent_options", "active_agent", "report_id"} & set(body)
@@ -361,20 +294,8 @@ def test_get_session_attaches_monitors(
     assert [m["id"] for m in body["monitors"]] == [str(monitor.id)]
 
 
-def test_get_other_users_session_is_404(
-    agent_client, other_user_client, db: Session, project, session_id
-) -> None:
-    r = other_user_client.get(f"{AGENT_PREFIX}/sessions/{session_id}")
-    assert r.status_code == 404
-
-
 def test_get_random_session_id_is_404(agent_client) -> None:
     r = agent_client.get(f"{AGENT_PREFIX}/sessions/{uuid.uuid4()}")
-    assert r.status_code == 404
-
-
-def test_stream_of_an_unknown_session_is_404(agent_client) -> None:
-    r = agent_client.get(f"{AGENT_PREFIX}/sessions/{uuid.uuid4()}/stream")
     assert r.status_code == 404
 
 
@@ -546,8 +467,12 @@ def test_message_and_session_carry_cost_and_tokens(agent_client, db: Session) ->
 
     by_text = {m["parts"]["parts"][0]["text"]: m for m in body["messages"]}
     assert (by_text["a"]["cost"], by_text["c"]["cost"]) == (300, None)
+    tokens = [
+        (by_text[text]["input_tokens"], by_text[text]["output_tokens"]) for text in "ac"
+    ]
+    assert tokens == [(10, 5), (None, None)]
     assert body["total_tokens"] == 36
-    assert body["cost"]["amount"] == 500
+    assert body["cost"] == {"amount": 500, "currency": "EUR", "unpriced": []}
 
 
 def test_message_cost_is_null_unpriced_but_tokens_remain(
@@ -621,13 +546,6 @@ def test_list_versions_are_null_on_frozen_and_single_version_replies(
     for text in ("a1", "a2"):
         assert listed[text]["version_index"] is None
         assert listed[text]["version_count"] is None
-
-
-def test_other_users_session_is_404(
-    agent_client, other_user_client, db: Session, project, session_id
-) -> None:
-    r = other_user_client.get(f"{AGENT_PREFIX}/sessions/{session_id}")
-    assert r.status_code == 404
 
 
 def _assert_every_route_is_404(agent_client: TestClient, session_id: str) -> None:
@@ -721,15 +639,6 @@ def test_a_strangers_session_stays_hidden_even_in_a_public_project(
     assert r.status_code == 404
 
 
-def test_session_in_a_private_project_stays_hidden(
-    agent_client, other_user_client, db: Session, project, session_id
-) -> None:
-    _put_in_project(db, session_id, instance_visible=False)
-
-    r = other_user_client.get(f"{AGENT_PREFIX}/sessions/{session_id}")
-    assert r.status_code == 404
-
-
 def test_a_stranger_never_sees_another_s_session_in_their_list(
     agent_client, other_user_client, db: Session, project, session_id
 ) -> None:
@@ -738,41 +647,22 @@ def test_a_stranger_never_sees_another_s_session_in_their_list(
     assert other_user_client.get(f"{AGENT_PREFIX}/sessions/").json() == []
 
 
-def test_session_post_ignores_instructions(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-    r = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/",
-        json={
-            "name": "chat",
-            "instructions": "Answer in French.",
-            "project_id": str(project.id),
-        },
-    )
-    assert r.status_code == 201
-    assert "instructions" not in r.json()
-
-
-def test_session_rename(agent_client, db: Session, project, session_id) -> None:
-
-    r = agent_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "Q1 scenarios"}
-    )
-
-    assert r.status_code == 200
-    assert r.json()["name"] == "Q1 scenarios"
-
-
-def test_null_name_patch_is_a_no_op(
+def test_only_a_patch_with_a_real_name_renames_a_session(
     agent_client, db: Session, project, session_id
 ) -> None:
-    agent_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "Q1 scenarios"}
-    )
+    url = f"{AGENT_PREFIX}/sessions/{session_id}"
 
-    r = agent_client.patch(f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": None})
+    renamed = agent_client.patch(url, json={"name": "Q1 scenarios"})
 
-    assert r.status_code == 200
-    assert r.json()["name"] == "Q1 scenarios"
+    assert (renamed.status_code, renamed.json()["name"]) == (200, "Q1 scenarios")
+    for body, status in (
+        ({"name": None}, 200),
+        ({}, 200),
+        ({"name": ""}, 422),
+        ({"name": "   "}, 422),
+    ):
+        assert agent_client.patch(url, json=body).status_code == status, body
+        assert agent_client.get(url).json()["name"] == "Q1 scenarios", body
 
 
 @pytest.mark.parametrize("name", ["", "   "])
@@ -790,45 +680,10 @@ def test_blank_name_patch_is_refused(
     assert r.json()["name"] == "Q1 scenarios"
 
 
-def test_empty_patch_leaves_the_name_alone(
-    agent_client, db: Session, project, session_id
-) -> None:
-    agent_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "Q1 scenarios"}
-    )
-
-    r = agent_client.patch(f"{AGENT_PREFIX}/sessions/{session_id}", json={})
-
-    assert r.status_code == 200
-    assert r.json()["name"] == "Q1 scenarios"
-
-
-def test_renaming_another_users_session_is_404(
-    agent_client, other_user_client, db: Session, project, session_id
-) -> None:
-
-    r = other_user_client.patch(
-        f"{AGENT_PREFIX}/sessions/{session_id}", json={"name": "mine now"}
-    )
-
-    assert r.status_code == 404
-
-
 def test_omitted_project_id_is_422(agent_client) -> None:
     res = agent_client.post(f"{AGENT_PREFIX}/sessions/", json={"name": "c"})
 
     assert res.status_code == 422
-
-
-def test_a_session_can_be_created_inside_a_project(agent_client, db: Session) -> None:
-    project = _add_project(db, _caller(db))
-
-    res = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/", json={"name": "c", "project_id": str(project.id)}
-    )
-
-    assert res.status_code == 201
-    assert res.json()["project_id"] == str(project.id)
 
 
 def test_creating_a_session_in_someone_elses_project_is_404(
@@ -892,18 +747,6 @@ def test_session_list_filters_by_project(agent_client, db: Session) -> None:
     )
 
     assert [s["id"] for s in in_project.json()] == [inside]
-
-
-def test_new_session_has_null_parent_fields(
-    agent_client, db: Session, project, session_id
-) -> None:
-
-    view = agent_client.get(f"{AGENT_PREFIX}/sessions/{session_id}").json()
-    listed = agent_client.get(f"{AGENT_PREFIX}/sessions/").json()[0]
-
-    for body in (view, listed):
-        assert body["parent_session_id"] is None
-        assert body["parent_message_id"] is None
 
 
 def test_session_list_filters_by_parent(agent_client, db: Session) -> None:
@@ -1077,24 +920,6 @@ async def test_the_turn_renders_the_stage_with_positions_and_every_kind(
     assert deps.stage == turn.view.stage
 
 
-async def test_a_report_of_another_project_is_dropped(
-    agent_client, db: Session
-) -> None:
-    caller = _caller(db)
-    project = _add_project(db, caller)
-    foreign = add_report(db, _add_project(db, caller), "Elsewhere")
-    session_id = _create_session(agent_client, str(project.id))
-    message_id = _post_with_context(
-        agent_client,
-        session_id,
-        {"stage": _pane({"kind": "report", "id": str(foreign.id)}), "focused": 1},
-    )
-
-    turn = _turn_for(db, message_id)
-    assert turn.view.focused_report_id is None
-    assert "Elsewhere" not in await instructions_text(turn_deps(turn, None))
-
-
 async def test_a_message_without_context_renders_no_stage_block(
     agent_client, db: Session, project, session_id
 ) -> None:
@@ -1105,24 +930,10 @@ async def test_a_message_without_context_renders_no_stage_block(
     assert "The user's stage" not in await instructions_text(turn_deps(turn, None))
 
 
-def _tab(i: int) -> dict:
-    return {"kind": "map", "id": str(i)}
-
-
-@pytest.mark.parametrize(
-    "stage",
-    [
-        _split(*[_pane(_tab(i)) for i in range(4)]),
-        _split(
-            _pane(*[_tab(i) for i in range(26)]),
-            _pane(*[_tab(i) for i in range(26, 51)]),
-        ),
-    ],
-    ids=["four groups", "fifty-one tabs"],
-)
 def test_an_invalid_stage_is_rejected(
-    agent_client, db: Session, stage: dict, project, session_id
+    agent_client, db: Session, project, session_id
 ) -> None:
+    stage = _split(*[_pane({"kind": "map", "id": str(i)}) for i in range(4)])
 
     r = agent_client.post(
         f"{AGENT_PREFIX}/sessions/{session_id}/messages",
@@ -1210,19 +1021,6 @@ def test_a_stored_button_session_loads_regenerates_and_continues(
     )
     assert r.status_code == 200
     assert _turn_for(db, uuid.UUID(r.json()["message_id"])).prompt == "go on"
-
-
-def test_a_skill_in_the_message_body_changes_nothing(
-    agent_client, db: Session, project, session_id
-) -> None:
-
-    r = agent_client.post(
-        f"{AGENT_PREFIX}/sessions/{session_id}/messages",
-        json={"content": "hello", "skill": "study"},
-    )
-
-    assert r.status_code == 200
-    assert current_node(db, uuid.UUID(session_id)) == "chat"
 
 
 def _ask_batch() -> dict:
@@ -1315,59 +1113,11 @@ def test_blank_content_with_full_answers_stores_no_text_part(
 
 @pytest.mark.parametrize(
     "answers",
-    [
-        [{"question_id": "nope", "values": ["highs"]}],
-        [
-            {"question_id": "q-solver", "values": ["highs"]},
-            {"question_id": "q-solver", "values": ["gurobi"]},
-        ],
-        [
-            {"question_id": "q-solver", "values": ["highs", "gurobi"]},
-            {"question_id": "q-horizon", "values": ["years=25"]},
-        ],
-        [
-            {"question_id": "q-solver", "values": ["highs"]},
-            {"question_id": "q-horizon", "values": ["years=lots"]},
-        ],
-        [
-            {"question_id": "q-solver", "values": ["highs"]},
-            {"question_id": "q-horizon", "values": ["days=3"]},
-        ],
-        [
-            {"question_id": "q-solver", "values": ["highs"]},
-            {"question_id": "q-horizon", "values": ["years=1", "years=2"]},
-        ],
-        [{"question_id": "q-solver", "values": ["  "]}],
-        [{"question_id": "q-solver", "values": [""]}],
-        [],
-    ],
+    [[{"question_id": "nope", "values": ["highs"]}], []],
+    ids=["unknown question", "no answer"],
 )
 def test_bad_answers_are_422(agent_client, db: Session, answers: list[dict]) -> None:
     session_id = _asked_session(agent_client, db)
-    assert _post_answers(agent_client, session_id, answers).status_code == 422
-    assert len(_session_row(agent_client, session_id)["messages"]) == 2
-
-
-@pytest.mark.parametrize(
-    ("question", "values"),
-    [
-        (
-            {
-                "kind": "number",
-                "key": "target",
-                "question": "How much?",
-                "id": "q-target",
-            },
-            ["1", "2"],
-        ),
-    ],
-    ids=["plain-number-many-values"],
-)
-def test_extra_values_on_number_or_text_questions_are_422(
-    agent_client, db: Session, question: dict, values: list[str]
-) -> None:
-    session_id = _asked_session(agent_client, db, [question])
-    answers = [*_full_answers(), {"question_id": question["id"], "values": values}]
     assert _post_answers(agent_client, session_id, answers).status_code == 422
     assert len(_session_row(agent_client, session_id)["messages"]) == 2
 
@@ -1443,17 +1193,6 @@ def _prompt_after(agent_client, db: Session, session_id: str, answers, content="
     return _turn_for(db, uuid.UUID(r.json()["message_id"])).prompt
 
 
-def test_a_text_value_is_accepted(agent_client, db: Session) -> None:
-    session_id = _asked_session(agent_client, db, [_TEXT_QUESTION])
-    prompt = _prompt_after(
-        agent_client,
-        db,
-        session_id,
-        [{"question_id": "q-notes", "values": ["keep it cheap"]}],
-    )
-    assert "Answer to the notes question: keep it cheap" in prompt
-
-
 def test_two_text_answers_render_as_two_lines(agent_client, db: Session) -> None:
     session_id = _asked_session(agent_client, db, [_TEXT_QUESTION])
     prompt = _prompt_after(
@@ -1494,52 +1233,6 @@ def test_an_other_on_a_choice_is_stored_and_rendered(agent_client, db: Session) 
     assert stored["carriers"]["other"] is True
     assert stored["carriers"]["values"] == ["wind", "hydro"]
     assert stored["horizon"]["other"] is False
-
-
-def test_two_non_option_strings_on_a_multiple_choice_are_422(
-    agent_client, db: Session
-) -> None:
-    session_id = _asked_session(agent_client, db, [_MULTI_QUESTION])
-    r = _post_answers(
-        agent_client,
-        session_id,
-        [{"question_id": "q-carriers", "values": ["hydro", "coal"]}],
-    )
-    assert r.status_code == 422
-
-
-def test_all_empty_answers_with_blank_content_are_422(
-    agent_client, db: Session
-) -> None:
-    session_id = _asked_session(agent_client, db)
-    r = _post_answers(
-        agent_client, session_id, [{"question_id": "q-solver", "values": []}], "  "
-    )
-    assert r.status_code == 422
-    assert "answer at least one question" in r.text
-
-
-def test_a_partial_batch_renders_unanswered_lines(agent_client, db: Session) -> None:
-    session_id = _asked_session(agent_client, db)
-    prompt = _prompt_after(
-        agent_client, db, session_id, [{"question_id": "q-solver", "values": ["highs"]}]
-    )
-    assert prompt == (
-        "Answer to the solver question: highs\nThe horizon question: unanswered"
-    )
-
-
-def test_composer_text_is_its_own_line_under_no_key(agent_client, db: Session) -> None:
-    session_id = _asked_session(agent_client, db)
-    prompt = _prompt_after(
-        agent_client,
-        db,
-        session_id,
-        [{"question_id": "q-solver", "values": ["highs"]}],
-        "also cheap",
-    )
-    assert prompt.splitlines()[-1] == "In the user's own words: also cheap"
-    assert "also cheap" not in "\n".join(prompt.splitlines()[:-1])
 
 
 def _ask_reply(

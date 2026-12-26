@@ -390,14 +390,6 @@ def test_a_key_named_in_a_ladder_entry_config_passes(entry_key: str) -> None:
     assert "not-in-levers" not in _codes(verdict, "warn")
 
 
-def test_an_unresolvable_card_fails() -> None:
-    verdict = check_citations(
-        [make_change()], settled={}, cards=FakeCards(None), workflow_sha=None
-    )
-
-    assert fail_codes(verdict) == ["citation-unresolvable"]
-
-
 def test_a_mismatched_anchor_warns_and_a_prefix_is_silent() -> None:
     off = check_citations(
         [make_change()],
@@ -440,6 +432,7 @@ def test_a_resolver_over_the_fixture_knowledge_tree() -> None:
     )
 
     assert ok.failed is False
+    assert _codes(ok, "pass") == ["lever-match"]
     assert fail_codes(missing) == ["citation-unresolvable"]
 
 

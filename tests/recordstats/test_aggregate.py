@@ -30,6 +30,9 @@ if TYPE_CHECKING:
     import pandas as pd
     import pypsa
 
+# The network is solved and written once, in one worker.
+pytestmark = pytest.mark.xdist_group("recordstats-aggregate")
+
 WEIGHTING: Literal["generators"] = "generators"
 
 
@@ -90,15 +93,17 @@ def test_weighted_reduction_matches_pandas(
 def test_mean_divides_by_every_snapshot_not_the_rows_present(
     ctx: Computation, network: pypsa.Network
 ) -> None:
-    # Zero dispatch is not stored, so the rows present are a subset of the axis.
-    relation, _ = weight_time(
-        ctx, per_port_dispatch(ctx), weighting=WEIGHTING, mode="mean"
+    # Zero dispatch is not stored: keep the first three of the six snapshots.
+    stored = (
+        f"SELECT * FROM ({per_port_dispatch(ctx)}) "
+        "WHERE component = 'Generator' AND snapshot < TIMESTAMP '2024-01-01 03:00'"
     )
-    total = ctx.reader.query(f"SELECT sum(value) AS v FROM ({relation})")["v"].iloc[0]
-    sums, _ = weight_time(ctx, per_port_dispatch(ctx), weighting=WEIGHTING, mode="sum")
-    summed = ctx.reader.query(f"SELECT sum(value) AS v FROM ({sums})")["v"].iloc[0]
+    relation, _ = weight_time(ctx, stored, weighting=WEIGHTING, mode="mean")
+    mean = ctx.reader.query(f"SELECT sum(value) AS v FROM ({relation})")["v"].iloc[0]
     weights = network.snapshot_weightings[WEIGHTING]
-    assert total == pytest.approx(summed / weights.sum())
+    dispatch = network.c.generators.dynamic.p.sum(axis=1)
+    assert dispatch.iloc[:3].sum() > 0
+    assert mean == pytest.approx((weights * dispatch).iloc[:3].sum() / weights.sum())
 
 
 def test_none_keeps_every_snapshot_unweighted(

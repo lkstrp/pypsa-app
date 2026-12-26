@@ -47,28 +47,6 @@ async def test_prompt_of_ingested_turn(
     assert "## add" in document["text"]
 
 
-async def test_diff_of_identical_payload_params_is_empty(
-    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
-) -> None:
-    _app, http_client, _fake = console_app
-    session_id = str(uuid4())
-    message_a = str(uuid4())
-    message_b = str(uuid4())
-    await _post(http_client, await turn_payload(session_id, message_a))
-    await _post(http_client, await turn_payload(session_id, message_b))
-
-    response = await http_client.get(
-        "/api/prompt-diff",
-        params={"a": f"{session_id}/{message_a}", "b": f"{session_id}/{message_b}"},
-    )
-
-    assert response.status_code == httpx.codes.OK
-    body = response.json()
-    assert body["diff"] == ""
-    assert body["a"]["message_id"] == message_a
-    assert body["b"]["message_id"] == message_b
-
-
 async def test_diff_of_differing_instructions_shows_both_texts(
     console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
 ) -> None:
@@ -116,8 +94,12 @@ async def test_diff_across_two_sessions(
     assert response.status_code == httpx.codes.OK
     body = response.json()
     assert body["diff"] == ""
-    assert body["a"]["session_id"] == session_a
-    assert body["b"]["session_id"] == session_b
+    for side, session_id, message_id in (
+        ("a", session_a, message_a),
+        ("b", session_b, message_b),
+    ):
+        assert body[side]["session_id"] == session_id
+        assert body[side]["message_id"] == message_id
 
 
 async def test_unknown_pair_404s(

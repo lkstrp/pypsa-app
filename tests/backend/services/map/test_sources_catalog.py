@@ -40,6 +40,10 @@ if TYPE_CHECKING:
 # --- catalog section: network_map_sources -----------------------------------
 
 
+# One worker writes the records.
+pytestmark = pytest.mark.xdist_group("map_records")
+
+
 @pytest.mark.parametrize(
     ("name", "expected"),
     [

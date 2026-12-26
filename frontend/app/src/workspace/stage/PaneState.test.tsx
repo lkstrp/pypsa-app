@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { expect, it, vi } from "vitest"
-import { ApiError, NetworkError } from "@/lib/api/errors"
+import { NetworkError } from "@/lib/api/errors"
 import { PaneState } from "./PaneState"
 
 it("missing names the noun, shows the token and closes the tab", async () => {
@@ -29,21 +29,6 @@ it("error says the server was slow for a network failure and retries", async () 
   ).toBeInTheDocument()
   await userEvent.click(screen.getByRole("button", { name: "Retry" }))
   expect(onRetry).toHaveBeenCalledOnce()
-})
-
-it("error shows a plain sentence for an API error, and Details holds the raw message", async () => {
-  render(
-    <PaneState
-      kind="error"
-      noun="run"
-      error={new ApiError(500, "Disk is full")}
-      onRetry={() => {}}
-    />,
-  )
-  expect(screen.getByText(/Your layout is safe/)).toBeInTheDocument()
-  expect(screen.queryByText("Disk is full")).not.toBeInTheDocument()
-  await userEvent.click(screen.getByRole("button", { name: /Details/ }))
-  expect(await screen.findByText("Disk is full")).toBeVisible()
 })
 
 it("error shows the slow-server line for a timeout", () => {

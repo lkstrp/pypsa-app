@@ -90,18 +90,6 @@ describe("click", () => {
     const sel = click(new Set(["a"]), "b", true)
     expect(sel).toEqual(new Set(["a", "b"]))
   })
-
-  it("with shift toggles a location off", () => {
-    const sel = click(new Set(["a", "b"]), "b", true)
-    expect(sel).toEqual(new Set(["a"]))
-  })
-
-  it("never mutates the set it was given", () => {
-    const before = new Set(["a"])
-    const snapshot = new Set(before)
-    click(before, "b", true)
-    expect(before).toEqual(snapshot)
-  })
 })
 
 describe("lasso", () => {

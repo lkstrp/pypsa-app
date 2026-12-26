@@ -126,17 +126,6 @@ def test_a_cutout_does_not_reserve_the_record_path(env) -> None:
     assert [e.path for e in scan(db, project, live=False).entries] == ["foo.record"]
 
 
-def test_a_network_source_converts_and_clears_its_verdict(env) -> None:
-    db, project, root = env
-    write_nc(root / "study.nc")
-
-    reconcile(project)
-
-    assert (root / "study.record").is_dir()
-    assert "study.nc" not in verdicts(db, project)
-    assert [e.state for e in scan(db, project, live=False).entries] == ["ready"]
-
-
 def test_a_network_with_data_in_another_file_fails_with_the_reason(
     env, tmp_path: Path
 ) -> None:
@@ -216,6 +205,9 @@ def test_an_early_retry_waits_for_its_time(
     assert len(calls) == 1
     verdict = verdicts(db, project)["study.nc"]
     assert verdict.detail == "the network file could not be read; it will be retried"
+    waiting = scan(db, project, live=False)
+    assert [e.state for e in waiting.entries] == ["converting"]
+    assert waiting.due_sources == []
     monkeypatch.undo()
     age_verdict(db, project, "study.nc")
     monkeypatch.setattr(scan_module, "ORPHAN_GRACE_SECONDS", 0.0)
@@ -243,6 +235,7 @@ def test_a_crash_mid_conversion_leaves_the_claimed_transient_row(
 def test_an_orphan_past_grace_is_dropped_and_its_verdict_pruned(env) -> None:
     db, project, root = env
     rel = add_network(project, rel="networks/gone.record")
+    assert scan(db, project, live=False).entries == []  # hidden before it is dropped
     db.add(
         NetworkSourceVerdict(
             project_id=project.id,
@@ -526,6 +519,8 @@ def test_entry_closes_the_job_and_reconciles(env) -> None:
     assert entry(project.id) == 0
 
     assert (root / "study.record").is_dir()
+    assert verdicts(db, project) == {}
+    assert [e.state for e in scan(db, project, live=False).entries] == ["ready"]
     assert queue.open_job(db, "reconcile", project.id) is None
 
 

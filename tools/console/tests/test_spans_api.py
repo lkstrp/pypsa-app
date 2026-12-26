@@ -17,22 +17,6 @@ if TYPE_CHECKING:
 Harness = tuple["FastAPI", httpx.AsyncClient, "FakeApp"]
 
 
-async def test_span_detail_puts_the_tool_definitions_back(console_app: Harness) -> None:
-    _app, http_client, _fake = console_app
-    spans = load_fixture("content")
-    await post_spans(http_client, spans)
-    chat = next(s for s in spans if s.name.startswith("chat"))
-
-    response = await http_client.get(f"/api/spans/{chat.span_id}")
-
-    assert response.status_code == httpx.codes.OK
-    attributes = response.json()["attributes"]
-    definitions = attributes["gen_ai.tool.definitions"]
-    assert isinstance(definitions, list)
-    assert {d["name"] for d in definitions} >= {"settle_spec", "create_chart"}
-    assert "pypsa_console.tool_definitions_hash" not in attributes
-
-
 async def test_span_tree_nests_by_parent_and_unknown_pair_404s(
     console_app: Harness,
 ) -> None:
@@ -63,7 +47,7 @@ async def test_span_tree_nests_by_parent_and_unknown_pair_404s(
     assert missing.status_code == httpx.codes.NOT_FOUND
 
 
-async def test_span_detail_decodes_json_attributes_and_404s_on_a_missing_span(
+async def test_span_detail_decodes_json_and_puts_the_tool_definitions_back(
     console_app: Harness,
 ) -> None:
     _app, http_client, _fake = console_app
@@ -75,10 +59,14 @@ async def test_span_detail_decodes_json_attributes_and_404s_on_a_missing_span(
 
     assert response.status_code == httpx.codes.OK
     detail = response.json()
-    instructions = detail["attributes"]["gen_ai.system_instructions"]
+    attributes = detail["attributes"]
+    instructions = attributes["gen_ai.system_instructions"]
     assert isinstance(instructions, list)
     assert all(isinstance(item, dict) for item in instructions)
-    assert isinstance(detail["attributes"]["gen_ai.input.messages"], list)
+    assert isinstance(attributes["gen_ai.input.messages"], list)
+    definitions = attributes["gen_ai.tool.definitions"]
+    assert {d["name"] for d in definitions} >= {"settle_spec", "create_chart"}
+    assert "pypsa_console.tool_definitions_hash" not in attributes
     assert detail["input_tokens"] is not None
     missing = await http_client.get("/api/spans/does-not-exist")
     assert missing.status_code == httpx.codes.NOT_FOUND

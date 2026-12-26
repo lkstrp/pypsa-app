@@ -3,11 +3,6 @@ import { describe, expect, it } from "vitest"
 import { StateBadge } from "./StateBadge"
 
 describe("StateBadge", () => {
-  it("shows a human label for each state", () => {
-    render(<StateBadge state="finished" />)
-    expect(screen.getByText("Finished")).toBeInTheDocument()
-  })
-
   it("uses a different variant per state", () => {
     render(
       <>

@@ -72,7 +72,7 @@ def _state(db: Session, run: Run) -> Run:
     return db.get_one(Run, run.id)
 
 
-def test_the_delay_outlasts_the_monitors_grace_and_kill(db: Session) -> None:
+def test_the_delay_outlasts_the_monitors_grace_and_kill() -> None:
     assert REAL.done_grace + REAL.kill_after < ARCHIVE_LOG_DELAY.total_seconds()
 
 
@@ -145,17 +145,3 @@ def test_the_job_compacts_segments_when_the_local_file_is_gone(
     assert row.log_state is RunLogState.ARCHIVED
     assert b"".join(bucket.iter_blob(row.log_hash)) == b"hello\nworld\n"
     assert segment_rows(db, run.id) == []
-
-
-def test_a_retry_after_the_claim_drops_the_leftover_local_file(
-    db: Session, bucket: Bucket
-) -> None:
-    run = _settled(db)
-    install_fake_backend(_exited("hello\n"))
-    assert job.entry(run.id) == Outcome.SETTLED
-    # A child that died between the claim and the delete left the file behind.
-    console.append(run.id, "hello\n")
-
-    assert job.entry(run.id) == Outcome.SETTLED
-
-    assert not console.local_path(run.id).exists()

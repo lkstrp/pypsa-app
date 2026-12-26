@@ -72,10 +72,11 @@ describe("UsersTab", () => {
     await waitFor(() => expect(posted("/api/v1/admin/users/u1/disable")).toBeDefined())
   })
 
-  it("offers only Disable, not Approve or Enable, for an active user", async () => {
+  it("offers only Disable, not Approve or Enable, for an active user, and no Wallet without billing", async () => {
     setup("active")
     await openMenu()
     const disable = await screen.findByRole("menuitem", { name: /disable/i })
+    expect(screen.queryByRole("menuitem", { name: /wallet/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("menuitem", { name: /approve/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("menuitem", { name: /enable/i })).not.toBeInTheDocument()
     await userEvent.click(disable)
@@ -85,6 +86,7 @@ describe("UsersTab", () => {
   it("offers only Enable, not Approve or Disable, for a disabled user", async () => {
     setup("disabled")
     await openMenu()
+    expect(screen.getByText("Disabled")).toBeInTheDocument()
     const enable = await screen.findByRole("menuitem", { name: /enable/i })
     expect(screen.queryByRole("menuitem", { name: /approve/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("menuitem", { name: /disable/i })).not.toBeInTheDocument()
@@ -92,31 +94,13 @@ describe("UsersTab", () => {
     await waitFor(() => expect(posted("/api/v1/admin/users/u1/enable")).toBeDefined())
   })
 
-  it("hides the Wallet item while billing is off", async () => {
-    setup("active")
-    await openMenu()
-    await screen.findByRole("menuitem", { name: /reset password/i })
-    expect(screen.queryByRole("menuitem", { name: /wallet/i })).not.toBeInTheDocument()
-  })
-
-  it("offers the Wallet item when billing is on", async () => {
-    setup("active", "member", true)
-    await openMenu()
-    expect(await screen.findByRole("menuitem", { name: /wallet/i })).toBeInTheDocument()
-  })
-
-  it("shows the status badge", async () => {
-    setup("disabled")
-    await screen.findByText("maggie")
-    expect(screen.getByText("Disabled")).toBeInTheDocument()
-  })
-
-  it("shows the role as a badge, not an inline control", async () => {
+  it("shows the role as a badge, not an inline control, and no Balance column without billing", async () => {
     setup("active", "member")
     await screen.findByText("maggie")
     expect(screen.getByText("Member")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /^admin$/i })).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /^member$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole("columnheader", { name: "Balance" })).not.toBeInTheDocument()
   })
 
   it("promotes a member to admin from the row menu", async () => {
@@ -163,15 +147,11 @@ describe("UsersTab", () => {
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument()
   })
 
-  it("adds a toned Balance column when billing is on", async () => {
+  it("adds a toned Balance column and the Wallet item when billing is on", async () => {
     setup("active", "member", true)
     expect(await screen.findByRole("columnheader", { name: "Balance" })).toBeInTheDocument()
     expect(screen.getByText("-1.50 EUR")).toHaveClass("text-destructive")
-  })
-
-  it("has no Balance column when billing is off", async () => {
-    setup("active")
-    await screen.findByText("maggie")
-    expect(screen.queryByRole("columnheader", { name: "Balance" })).not.toBeInTheDocument()
+    await openMenu()
+    expect(await screen.findByRole("menuitem", { name: /wallet/i })).toBeInTheDocument()
   })
 })

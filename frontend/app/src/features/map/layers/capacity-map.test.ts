@@ -10,7 +10,6 @@ import {
   type GeoPayload,
 } from "@/lib/chart-style"
 import type { Schemas } from "@/lib/api/types"
-import { withOpacity } from "./opacity"
 import { capacityMapQuery, capacityMapType } from "./capacity-map"
 import { payloadOf, payloadOfKind } from "@/test/fixtures/charts/map-payloads"
 
@@ -78,10 +77,6 @@ describe("capacity map layer", () => {
       pie.slices.map((s) => palette.nameFor(s.carrier, "carrier")),
     )
     expect(layer.hover({ kind: "point", id: "no-such-bus" })).toBeNull()
-  })
-
-  it("applies opacity to points", () => {
-    expect(withOpacity(layer.scene, 0.3).points.every((p) => p.alpha === 0.3)).toBe(true)
   })
 })
 

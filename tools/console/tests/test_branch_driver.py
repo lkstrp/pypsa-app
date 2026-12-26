@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
@@ -22,7 +23,6 @@ from tests.test_interview import _cand, _config
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    import pytest
     from pydantic_ai.messages import ModelMessage
     from pydantic_ai.models.function import AgentInfo
 
@@ -154,8 +154,16 @@ async def test_two_points_with_a_budget_of_three_give_three_leaves() -> None:
     assert shared[1] is not shared[2]
 
 
-async def test_a_fork_that_hits_a_live_turn_gives_an_infra_leaf(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("error", "named"),
+    [
+        (TurnInProgress(409, "A turn is already in progress"), "409"),
+        (httpx.ReadTimeout("timed out"), "timed out"),
+    ],
+    ids=["live-turn", "transport"],
+)
+async def test_a_failed_fork_gives_an_infra_leaf_and_spares_its_sibling(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, named: str
 ) -> None:
     fake = FakeApp()
     config = _config(max_turns=2)
@@ -170,7 +178,7 @@ async def test_a_fork_that_hits_a_live_turn_gives_an_infra_leaf(
     async def flaky(session_id: UUID, message_id: UUID) -> dict[str, Any]:
         calls.append(1)
         if len(calls) == 1:
-            raise TurnInProgress(409, "A turn is already in progress")
+            raise error
         return await real(session_id, message_id)
 
     monkeypatch.setattr(trunk.client, "fork_session", flaky)
@@ -181,7 +189,7 @@ async def test_a_fork_that_hits_a_live_turn_gives_an_infra_leaf(
     assert eu_leaf.name == f"{trunk.name}+eu"
     assert eu_outcome.status == "infra"
     assert eu_outcome.session_id is None
-    assert "409" in (eu_outcome.error or "")
+    assert named in (eu_outcome.error or "")
     assert [s.answer.id for s in eu_outcome.branch_path] == ["eu"]
     assert de_leaf.name == f"{trunk.name}+de"
     assert de_outcome.status == "max-turns"
@@ -268,35 +276,6 @@ async def test_a_budget_cut_gives_a_cut_node_and_no_leaf() -> None:
     assert run.tree.children[1].name is None
     assert run.tree.children[1].reason
     assert len(fake.forks) == 1
-
-
-async def test_a_transport_error_on_fork_gives_an_infra_leaf(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake = FakeApp()
-    config = _config(max_turns=2)
-    persona = _persona([{"point": "ask:scope", "answers": ["eu", "de"]}], 2)
-    trunk, trunk_session = _trunk(fake, persona, config)
-    (de,) = _queue_ids(fake, 1)
-    fake.script(trunk_session, [_asking("scope", ["eu", "de"])])
-    fake.script(de, [FakeTurn(text="done")])
-    real = trunk.client.fork_session
-    calls: list[int] = []
-
-    async def flaky(session_id: UUID, message_id: UUID) -> dict[str, Any]:
-        calls.append(1)
-        if len(calls) == 1:
-            raise httpx.ReadTimeout("timed out")
-        return await real(session_id, message_id)
-
-    monkeypatch.setattr(trunk.client, "fork_session", flaky)
-
-    run = await run_tree(trunk, persona, 2)
-
-    (_, eu_outcome), (_, de_outcome) = run.leaves
-    assert eu_outcome.status == "infra"
-    assert "timed out" in (eu_outcome.error or "")
-    assert de_outcome.status == "max-turns"
 
 
 async def test_a_stop_ends_later_children_as_budget_and_reports_each_leaf() -> None:

@@ -240,15 +240,6 @@ class TestMaxDuration:
             lambda: _group_gone(t, pgid), timeout=15.0, message="group survived"
         )
 
-    async def test_graceful_terminate_leaves_no_group_members(self, tmp_path):
-        t = ProcessTransport(10.0, duration_grace=0.5)
-        pid_path, workdir = await _spawn(t, tmp_path, "sleep 60", max_duration=120)
-        pgid = os.getpgid(int(pid_path.read_text()))
-        assert await t.terminate(JOB_ID, workdir) is True
-        await async_wait_for(
-            lambda: _group_gone(t, pgid), timeout=15.0, message="watchdog survived"
-        )
-
     async def test_graceful_terminate_keeps_the_run_exit_code(self, tmp_path):
         t = ProcessTransport(10.0, duration_grace=0.5)
         ready = tmp_path / "ready"

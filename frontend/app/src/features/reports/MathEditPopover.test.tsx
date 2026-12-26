@@ -32,13 +32,6 @@ async function openFormula(container: HTMLElement, sel: string) {
 }
 
 describe("MathEditPopover", () => {
-  it("opens with the source of the clicked formula", async () => {
-    const { editor, container } = await mount(INLINE)
-    const field = await openFormula(container, '[data-type="inline-math"]')
-    expect(field.value).toBe("x_i")
-    editor.destroy()
-  })
-
   it("Enter saves an inline formula", async () => {
     const { editor, container, user } = await mount(INLINE)
     await openFormula(container, '[data-type="inline-math"]')

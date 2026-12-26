@@ -14,6 +14,7 @@ import os
 # OpenStreetMap context.
 os.environ["PYPSA_APP_APP_OSM_TILES_URL"] = "none"
 
+import gc
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -50,12 +51,14 @@ def _kvm_skip_reason() -> str | None:
 
 def pytest_configure(config: pytest.Config) -> None:
     """Start the session's real backends, or rebuild them from the controller's."""
-    from tests.support import backends
+    from tests.support import backends, shared
 
     workerinput = getattr(config, "workerinput", None)
     if workerinput is None:
+        shared.start()
         backends.start()
     else:
+        shared.install(workerinput[shared.WORKERINPUT_KEY])
         backends.install(
             backends.Backends.from_workerinput(workerinput[backends.workerinput_key()])
         )
@@ -63,18 +66,20 @@ def pytest_configure(config: pytest.Config) -> None:
 
 @pytest.hookimpl(optionalhook=True)
 def pytest_configure_node(node: Any) -> None:
-    """Hand the controller's backend set to an xdist worker."""
-    from tests.support import backends
+    """Hand the controller's backend set and shared folder to an xdist worker."""
+    from tests.support import backends, shared
 
+    node.workerinput[shared.WORKERINPUT_KEY] = str(shared.root())
     node.workerinput[backends.workerinput_key()] = backends.current().to_workerinput()
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
-    """Stop the containers the controller started."""
+    """Stop the containers the controller started and drop its shared folder."""
     if not hasattr(config, "workerinput"):
-        from tests.support import backends
+        from tests.support import backends, shared
 
         backends.stop()
+        shared.stop()
 
 
 def pytest_terminal_summary(terminalreporter: Any) -> None:
@@ -86,10 +91,20 @@ def pytest_terminal_summary(terminalreporter: Any) -> None:
         terminalreporter.write_line(line)
 
 
+def pytest_collection_finish() -> None:
+    """Take what imports and collection built out of every later garbage collection.
+
+    It lives until the session ends, and walking it again and again took a tenth
+    of the CPU.
+    """
+    gc.collect()
+    gc.freeze()
+
+
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     """Give `db_engine` its legs after `pytest_configure` has started the backends."""
     if "db_engine" in metafunc.fixturenames:
-        from tests.support.worlds import engine_params
+        from tests.support.backends import engine_params
 
         metafunc.parametrize("db_engine", engine_params(), indirect=True)
 
@@ -112,6 +127,29 @@ def _skip_or_fail(reason: str | None, require_env: str) -> None:
     pytest.skip(reason)
 
 
+# The settings `_install_test_settings` built last, with what they were built from.
+_test_settings: tuple[Any, dict[str, str], Any] | None = None
+
+
+def _install_test_settings(settings_module: Any) -> None:
+    """Install the settings a test starts on, rebuilt only when their base changed.
+
+    A build reads every bundled model manifest. The model is frozen, so the tests
+    of a worker can share one.
+    """
+    global _test_settings
+    base = settings_module.current()
+    env = {k: v for k, v in os.environ.items() if k.startswith("PYPSA_APP_")}
+    if (
+        _test_settings is None
+        or _test_settings[0] is not base
+        or _test_settings[1] != env
+    ):
+        built = settings_module.install_overrides(app={"knowledge_dir": None})
+        _test_settings = (base, env, built)
+    settings_module.install(_test_settings[2])
+
+
 @pytest.fixture(autouse=True)
 def _process_state() -> Iterator[None]:
     """Isolate every test from process state, such as settings and singletons.
@@ -130,7 +168,7 @@ def _process_state() -> Iterator[None]:
     from recordstats import set_record_link_roots, set_record_pin_dir
 
     instance = settings_module.current()
-    settings_module.install_overrides(app={"knowledge_dir": None})
+    _install_test_settings(settings_module)
     yield
     settings_module.install(instance)
     process_state.reset()

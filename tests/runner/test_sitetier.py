@@ -23,11 +23,6 @@ class TestPaths:
             == f"/data/cache/{STORAGE_SUBDIR}/j1"
         )
 
-    def test_storage_prefix_path_differs_per_job_id(self):
-        assert storage_prefix_path("/data/cache", "j1") != storage_prefix_path(
-            "/data/cache", "j2"
-        )
-
 
 def test_cache_query_carries_the_host() -> None:
     assert output_cache_url("app.example:8080") == "pypsa-app://app.example:8080"
@@ -46,6 +41,3 @@ class TestTierArgs:
             "--storage-pypsa-app-root",
             "/data/cache",
         ]
-
-    def test_two_job_ids_give_two_prefixes(self):
-        assert tier_args("/data/cache", "j1")[2] != tier_args("/data/cache", "j2")[2]

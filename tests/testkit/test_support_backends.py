@@ -89,7 +89,7 @@ def test_sqlite_pin_starts_nothing_and_prints_the_summary(child) -> None:
 
 _PARAMS_MODULE = """
 import os
-from tests.support.worlds import engine_params
+from tests.support.backends import engine_params
 
 def test_params():
     legs = [(p.id, bool(p.marks)) for p in engine_params()]

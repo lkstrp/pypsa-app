@@ -96,27 +96,25 @@ def test_an_admin_read_of_a_closed_project_is_audited_once(
     assert record.actor_id == str(admin.id)
 
 
-@pytest.mark.parametrize(
-    ("enabled", "write", "logged"),
-    [(True, False, 0), (False, False, 1), (True, True, 1)],
-    ids=["read-visible", "read-setting-off", "write-visible"],
-)
-def test_an_admin_on_an_instance_visible_project(
-    engine_db: Session,
-    caplog: pytest.LogCaptureFixture,
-    *,
-    enabled: bool,
-    write: bool,
-    logged: int,
+def test_an_admin_overrides_an_open_project_by_writing_or_once_sharing_is_off(
+    engine_db: Session, caplog: pytest.LogCaptureFixture
 ) -> None:
-    settings_override(mode="server", auth={"sharing_instance_visible_enabled": enabled})
     admin = add_user(engine_db, role=UserRole.ADMIN)
     project = add_project(engine_db, add_user(engine_db), instance_visible=True)
 
-    with caplog.at_level("INFO", logger=AUDIT_LOGGER):
-        resolve_access(admin, project, not_found="n", action="a", write=write)
+    for sharing, write, logged in (
+        (True, False, 0),
+        (False, False, 1),
+        (True, True, 1),
+    ):
+        settings_override(
+            mode="server", auth={"sharing_instance_visible_enabled": sharing}
+        )
+        caplog.clear()
+        with caplog.at_level("INFO", logger=AUDIT_LOGGER):
+            resolve_access(admin, project, not_found="n", action="a", write=write)
 
-    assert len(_overrides(caplog)) == logged
+        assert len(_overrides(caplog)) == logged, (sharing, write)
 
 
 def test_a_member_admin_is_not_audited(

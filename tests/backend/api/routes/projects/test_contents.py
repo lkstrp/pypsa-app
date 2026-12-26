@@ -119,66 +119,50 @@ def _contents(app: FastAPI, project: Project) -> dict:
     return res.json()
 
 
-def _report_network_paths(
-    app: FastAPI, project: Project, report: ReportDocumentResponse
-) -> list[str]:
-    [entry] = [
-        r for r in _contents(app, project)["reports"] if r["id"] == str(report.id)
-    ]
-    return entry["network_paths"]
-
-
-@pytest.mark.parametrize(
-    ("markdown", "paths"),
-    [
-        (
-            _chart(["networks/b.record", "networks/a.record"]) + "\n",
-            ["networks/b.record", "networks/a.record"],
-        ),
-        ('See :network{id="networks/a.record"} here.', ["networks/a.record"]),
-        (
-            (
-                f"{_chart(['a.record'])}\n\n"
-                ':network{id="a.record"} and :network{id="b.record"} '
-                ':network{id="b.record"}\n'
-            ),
-            ["a.record", "b.record"],
-        ),
-        (
-            (
-                "::chart{source=\"statistics\" networks='not json'}\n\n"
-                '::chart{source="statistics" networks=\'{"a":1}\'}\n\n'
-                '::chart{source="statistics"}\n\n'
-                f"{_chart(['ok.record'])}\n"
-            ),
-            ["ok.record"],
-        ),
-        (
-            _chart(["networks/it's, {odd}.record"]) + "\n",
-            ["networks/it's, {odd}.record"],
-        ),
-        (':network{id="gone.record"}', ["gone.record"]),
-        ("just prose\n", []),
-        (
-            f':network{{id="inline.record"}}\n\n{_chart(["figured.record"])}\n',
-            ["inline.record", "figured.record"],
-        ),
-    ],
-    ids=[
-        "chart-networks",
-        "inline-refs",
-        "union-without-duplicates",
-        "malformed-directives-skipped",
-        "json-punctuation",
-        "ref-whose-record-is-gone",
-        "no-networks",
-        "document-order",
-    ],
-)
-def test_contents_report_network_paths(
-    app: FastAPI, db: Session, markdown: str, paths: list[str]
+def test_contents_name_the_networks_each_report_shows(
+    app: FastAPI, db: Session
 ) -> None:
     project = add_project(db, admin_user(db))
-    report = _report_with(db, project, markdown)
+    shown = {
+        str(_report_with(db, project, markdown).id): paths
+        for markdown, paths in REPORT_NETWORKS
+    }
 
-    assert _report_network_paths(app, project, report) == paths
+    listed = {r["id"]: r["network_paths"] for r in _contents(app, project)["reports"]}
+
+    assert listed == shown
+
+
+# Chart networks in order, inline refs, a union, malformed directives, json
+# punctuation, a record that is gone, plain prose and document order.
+REPORT_NETWORKS: list[tuple[str, list[str]]] = [
+    (
+        _chart(["networks/b.record", "networks/a.record"]) + "\n",
+        ["networks/b.record", "networks/a.record"],
+    ),
+    ('See :network{id="networks/a.record"} here.', ["networks/a.record"]),
+    (
+        (
+            f"{_chart(['a.record'])}\n\n"
+            ':network{id="a.record"} and :network{id="b.record"} '
+            ':network{id="b.record"}\n'
+        ),
+        ["a.record", "b.record"],
+    ),
+    (
+        (
+            "::chart{source=\"statistics\" networks='not json'}\n\n"
+            '::chart{source="statistics" networks=\'{"a":1}\'}\n\n'
+            '::chart{source="statistics"}\n\n'
+            f"{_chart(['ok.record'])}\n"
+        ),
+        ["ok.record"],
+    ),
+    (_chart(["networks/it's, {odd}.record"]) + "\n", ["networks/it's, {odd}.record"]),
+    (':network{id="gone.record"}', ["gone.record"]),
+    ("just prose\n", []),
+    (
+        f':network{{id="inline.record"}}\n\n{_chart(["figured.record"])}\n',
+        ["inline.record", "figured.record"],
+    ),
+]

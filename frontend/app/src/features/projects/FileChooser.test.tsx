@@ -82,12 +82,14 @@ describe("FileChooser", () => {
     await waitFor(() => expect(useFileChooserStore.getState().lastDir).toBe(HOME))
   })
 
-  it("entering a folder writes it to the store and never calls onConfirm", async () => {
+  it("entering a folder persists it and never calls onConfirm", async () => {
     const { onConfirm } = setup()
     await userEvent.dblClick(await screen.findByRole("option", { name: /alpha/ }))
 
     await waitFor(() => expect(askedPaths()).toContain(ALPHA))
     await waitFor(() => expect(useFileChooserStore.getState().lastDir).toBe(ALPHA))
+    const stored = JSON.parse(localStorage.getItem("pypsa-file-chooser")!)
+    expect(stored.state).toEqual({ lastDir: ALPHA })
     expect(onConfirm).not.toHaveBeenCalled()
   })
 
@@ -107,12 +109,6 @@ describe("FileChooser", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /use this folder/i }))
     expect(onConfirm).toHaveBeenCalledWith({ path: HOME, kind: "dir" })
-  })
-
-  it("double click on a folder enters it", async () => {
-    setup()
-    await userEvent.dblClick(await screen.findByRole("option", { name: /beta/ }))
-    await waitFor(() => expect(askedPaths()).toContain(BETA))
   })
 
   it("keeps option rows out of the tab order, since focus belongs to the listbox", async () => {

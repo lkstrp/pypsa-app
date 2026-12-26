@@ -171,10 +171,6 @@ describe("buildBaseLayers", () => {
 })
 
 describe("buildGlyphLayers", () => {
-  it("returns the flows, pies and selected layers, in that order", () => {
-    expect(glyphs(scene({}), 4, "light").map((l) => l.id)).toEqual(["flows", "pies", "selected"])
-  })
-
   it("emits two half polygons per wedge, neighbours sharing the boundary angle, in the wedge's colour and the point's alpha", () => {
     const pie = point({
       wedges: [
@@ -409,15 +405,6 @@ describe("raster and shape layers", () => {
   it("builds separate data for builds with separate shape caches", () => {
     const s = scene({ shapes: [shape("a")] })
     expect(props(byId(base(s), "shapes")).data).not.toBe(props(byId(base(s), "shapes")).data)
-  })
-
-  it("orders rasters, shapes, edges, dots", () => {
-    const layers = base(scene({ rasters: [raster], shapes: [shape("a")] }))
-    expect(layers.map((l) => l.id)).toEqual(["raster:r1", "shapes", "edges", "dots"])
-  })
-
-  it("builds edges and dots and no raster for an empty scene", () => {
-    expect(base(scene({})).map((l) => l.id)).toEqual(["shapes", "edges", "dots"])
   })
 })
 

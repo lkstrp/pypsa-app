@@ -11,7 +11,6 @@ from console.client import AppCost, TokenTotals
 from console.evals.outcome import Outcome, RunRecord
 from console.evals.pins import Pins
 from console.evals.pricing import (
-    CostParts,
     ModelPrice,
     price_outcome,
     price_tokens,
@@ -103,6 +102,7 @@ def test_without_ledger_amounts_assistant_and_core_hours_are_none() -> None:
     parts = price_outcome(_outcome(runs=[_run(None)]), PINS, {})
     assert parts.assistant is None
     assert parts.core_hours is None
+    assert parts.total() is None
 
 
 def test_unpriced_unions_app_names_and_missing_local_rates_once() -> None:
@@ -114,12 +114,6 @@ def test_unpriced_unions_app_names_and_missing_local_rates_once() -> None:
     parts = price_outcome(outcome, PINS, {"judge": PRICE})
     assert parts.sim is None
     assert parts.unpriced == ["gpt-x", "shared", "backend-a", "sim"]
-
-
-def test_empty_table_makes_total_none() -> None:
-    parts = price_outcome(_outcome(), PINS, {})
-    assert parts.total() is None
-    assert CostParts().total() is None
 
 
 def test_unpriced_local_covers_only_sim_and_judge() -> None:

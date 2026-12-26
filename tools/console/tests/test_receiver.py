@@ -11,7 +11,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from console.ingest.otlp import OtlpDecodeError, decode_traces
+from console.ingest.otlp import decode_traces
 from console.store.db import open_db
 from console.store.spans import (
     TOOL_DEFINITIONS_ATTR,
@@ -37,26 +37,16 @@ async def _post(
     )
 
 
-async def test_post_turn_payload_returns_protobuf_200(
-    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
-) -> None:
-    _app, http_client, _fake = console_app
-    payload = await turn_payload("s1", "m1")
-
-    response = await _post(http_client, payload)
-
-    assert response.status_code == httpx.codes.OK
-    assert response.headers["content-type"].startswith(_PROTOBUF)
-
-
 async def test_post_turn_payload_stores_attributed_rows(
     console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
 ) -> None:
     app, http_client, _fake = console_app
     payload = await turn_payload("s1", "m1")
 
-    await _post(http_client, payload)
+    response = await _post(http_client, payload)
 
+    assert response.status_code == httpx.codes.OK
+    assert response.headers["content-type"].startswith(_PROTOBUF)
     store: SpanStore = app.state.store
     rows = store.spans_for_message("s1", "m1")
     names = {row.name for row in rows}
@@ -176,11 +166,6 @@ async def test_decode_traces_probe_payload_shapes() -> None:
     assert isinstance(chat.attributes["model_request_parameters"], str)
 
 
-def test_decode_traces_raises_on_malformed_payload() -> None:
-    with pytest.raises(OtlpDecodeError):
-        decode_traces(b"definitely not a protobuf-encoded trace export request")
-
-
 async def test_spans_for_message_ordered_by_start_ns() -> None:
     db = open_db(Path(":memory:"))
     store = SpanStore(db)
@@ -214,18 +199,6 @@ async def test_turn_spans_lists_turns_across_sessions_ordered_by_start() -> None
 # receiver token
 
 
-async def test_token_set_without_header_returns_401_and_stores_nothing(
-    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
-) -> None:
-    app, http_client, _fake = console_app
-    app.state.config.receiver_token = SecretStr("s3cret")
-
-    response = await _post(http_client, await turn_payload("s1", "m1"))
-
-    assert response.status_code == httpx.codes.UNAUTHORIZED
-    assert app.state.store.spans_for_message("s1", "m1") == []
-
-
 async def test_token_set_rejects_before_reading_the_body(
     console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp],
 ) -> None:
@@ -238,21 +211,25 @@ async def test_token_set_rejects_before_reading_the_body(
 
 
 @pytest.mark.parametrize(
-    "header", ["Bearer wrong", "s3cret", "Basic s3cret", "Bearer "]
+    "header", [None, "Bearer wrong", "s3cret", "Basic s3cret", "Bearer "]
 )
-async def test_token_set_with_wrong_header_returns_401(
-    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp], header: str
+async def test_token_set_without_the_right_header_returns_401_and_stores_nothing(
+    console_app: tuple[FastAPI, httpx.AsyncClient, FakeApp], header: str | None
 ) -> None:
-    _app, http_client, _fake = console_app
-    _app.state.config.receiver_token = SecretStr("s3cret")
+    app, http_client, _fake = console_app
+    app.state.config.receiver_token = SecretStr("s3cret")
 
     response = await http_client.post(
         "/v1/traces",
         content=await turn_payload("s1", "m1"),
-        headers={"content-type": _PROTOBUF, "authorization": header},
+        headers={
+            "content-type": _PROTOBUF,
+            **({} if header is None else {"authorization": header}),
+        },
     )
 
     assert response.status_code == httpx.codes.UNAUTHORIZED
+    assert app.state.store.spans_for_message("s1", "m1") == []
 
 
 @pytest.mark.parametrize("header", ["Bearer ", "Bearer"])

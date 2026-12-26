@@ -4,7 +4,9 @@ lifted from, and every write refuses a viewer."""
 
 from __future__ import annotations
 
+import inspect
 import uuid
+from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -25,12 +27,12 @@ from pypsa_app.backend.models import (
     User,
 )
 from pypsa_app.backend.services.assistant import turn_actions
-from pypsa_app.backend.services.study.submit import Submitted
 from tests.support.agent_monitors import add_run, add_session
 from tests.support.settings import settings_override
 from tests.support.users import add_project, add_user, editor_access
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from sqlalchemy.orm import Session
@@ -47,6 +49,21 @@ class _Turn:
         self.session: AgentSession = add_session(db, self.user, self.project)
         self.access: Access = editor_access(self.project, self.user)
         self.viewer: Access = editor_access(self.project, self.user, ProjectRole.VIEWER)
+
+
+async def _passed(
+    acts: dict[str, Callable[[], Any]], refusal: type[Exception], word: str = ""
+) -> dict[str, Any]:
+    """What each act not stopped by `refusal` answered, or a refusal without `word`."""
+    passed: dict[str, Any] = {}
+    for name, act in acts.items():
+        try:
+            answer = act()
+            passed[name] = await answer if inspect.isawaitable(answer) else answer
+        except refusal as e:
+            if word not in str(e):
+                passed[name] = str(e)
+    return passed
 
 
 @pytest.fixture
@@ -213,15 +230,31 @@ async def test_cancel_refuses_a_run_the_session_did_not_dispatch(
         )
 
 
-async def test_cancel_refuses_a_viewer(engine_db: Session, turn: _Turn) -> None:
+async def test_a_viewer_starts_stops_and_watches_nothing(
+    engine_db: Session, turn: _Turn
+) -> None:
     run = _own_run(engine_db, turn)
+    viewer = (engine_db, turn.viewer, turn.session)
+    acts: dict[str, Callable[[], Any]] = {
+        "cancel": lambda: turn_actions.cancel_session_run_action(*viewer, run.id),
+        "arm": lambda: turn_actions.arm_session_monitor(
+            *viewer, subject_id=run.id, timeout=None
+        ),
+        "start": lambda: turn_actions.start_session_run(
+            *viewer,
+            configfile="a.yaml",
+            targets=None,
+            snakemake_args=None,
+            backend=None,
+        ),
+        "submit": lambda: turn_actions.submit_session_bundle(
+            *viewer, backend=None, require_review=False
+        ),
+    }
 
-    with pytest.raises(ForbiddenError):
-        await turn_actions.cancel_session_run_action(
-            engine_db, turn.viewer, turn.session, run.id
-        )
+    assert await _passed(acts, ForbiddenError) == {}
 
-    engine_db.expire_all()
+    assert _monitors(engine_db, turn) == []
     assert engine_db.get(Run, run.id).status == RunStatus.QUEUED
 
 
@@ -270,17 +303,6 @@ def test_arm_monitor_honours_a_timeout(engine_db: Session, turn: _Turn) -> None:
     assert (monitor.deadline - monitor.created_at).total_seconds() == pytest.approx(
         60, abs=5
     )
-
-
-def test_arm_monitor_refuses_a_viewer(engine_db: Session, turn: _Turn) -> None:
-    run = add_run(engine_db, project=turn.project, status=RunStatus.RUNNING)
-
-    with pytest.raises(ForbiddenError):
-        turn_actions.arm_session_monitor(
-            engine_db, turn.viewer, turn.session, subject_id=run.id, timeout=None
-        )
-
-    assert _monitors(engine_db, turn) == []
 
 
 # start_session_run
@@ -357,105 +379,33 @@ async def test_start_run_without_targets_or_args_passes_none(
     assert captured[0].snakemake_args is None
 
 
-async def test_start_run_refuses_a_viewer(engine_db: Session, turn: _Turn) -> None:
-    with pytest.raises(ForbiddenError):
-        await turn_actions.start_session_run(
-            engine_db,
-            turn.viewer,
-            turn.session,
-            configfile="a.yaml",
-            targets=None,
-            snakemake_args=None,
-            backend=None,
-        )
-
-    assert _monitors(engine_db, turn) == []
-
-
-# submit_session_bundle
-
-
-async def test_submit_bundle_dispatches_and_arms_its_monitor(
-    engine_db: Session, turn: _Turn, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    run_id = uuid.uuid4()
-    picked: list[Any] = []
-
-    async def fake_submit(db, access, session, *, backend, require_review):
-        picked.append((access, session.id, backend))
-        run = SimpleNamespace(
-            id=run_id, status=RunStatus.QUEUED, configfile="config/b.yaml"
-        )
-        spec = SimpleNamespace(targets=["results/n.nc"])
-        return Submitted(run=run, spec=spec, ordinal=3)
-
-    monkeypatch.setattr(turn_actions, "submit_bundle", fake_submit)
-
-    response = await turn_actions.submit_session_bundle(
-        engine_db,
-        turn.access,
-        turn.session,
-        backend="local",
-        require_review=False,
-    )
-
-    assert picked == [(turn.access, turn.session.id, "local")]
-    assert response.run_id == run_id
-    assert response.name == "bundle-o3"
-    assert response.configfile == "config/b.yaml"
-    assert response.targets == ["results/n.nc"]
-    (monitor,) = _monitors(engine_db, turn)
-    assert response.monitor_id == monitor.id
-    assert (monitor.kind, monitor.subject_id, monitor.name) == (
-        MonitorKind.RUN,
-        run_id,
-        "bundle-o3",
-    )
-
-
-async def test_submit_bundle_refuses_a_viewer(engine_db: Session, turn: _Turn) -> None:
-    with pytest.raises(ForbiddenError):
-        await turn_actions.submit_session_bundle(
-            engine_db,
-            turn.viewer,
-            turn.session,
-            backend=None,
-            require_review=False,
-        )
-
-    assert _monitors(engine_db, turn) == []
-
-
 # argument limits
 
 
-@pytest.mark.parametrize("timeout", [0, 7201])
-def test_arm_monitor_refuses_a_timeout_out_of_range(
-    engine_db: Session, turn: _Turn, timeout: int
+async def test_an_argument_out_of_range_is_refused(
+    engine_db: Session, turn: _Turn, data_dir: None
 ) -> None:
-    with pytest.raises(UnprocessableError, match="timeout"):
-        turn_actions.arm_session_monitor(
-            engine_db,
-            turn.access,
-            turn.session,
-            subject_id=uuid.uuid4(),
-            timeout=timeout,
+    editor = (engine_db, turn.access, turn.session)
+
+    def arm(timeout: int) -> Any:
+        return turn_actions.arm_session_monitor(
+            *editor, subject_id=uuid.uuid4(), timeout=timeout
         )
 
-    assert _monitors(engine_db, turn) == []
-
-
-@pytest.mark.parametrize("configfile", ["", "x" * 513])
-async def test_start_run_refuses_a_configfile_out_of_range(
-    engine_db: Session, turn: _Turn, configfile: str
-) -> None:
-    with pytest.raises(UnprocessableError, match="configfile"):
-        await turn_actions.start_session_run(
-            engine_db,
-            turn.access,
-            turn.session,
+    def start(configfile: str) -> Any:
+        return turn_actions.start_session_run(
+            *editor,
             configfile=configfile,
             targets=None,
             snakemake_args=None,
             backend=None,
         )
+
+    for word, act, values in (
+        ("timeout", arm, (0, 7201)),
+        ("configfile", start, ("", "x" * 513)),
+    ):
+        acts = {f"{word} {value!r:.9}": partial(act, value) for value in values}
+        assert await _passed(acts, UnprocessableError, word) == {}
+
+    assert _monitors(engine_db, turn) == []

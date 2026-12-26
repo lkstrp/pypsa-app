@@ -67,7 +67,7 @@ def _outcome(**overrides: Any) -> Outcome:
 
 
 def test_record_round_trips_through_rows(store: BatchStore) -> None:
-    outcome = _outcome(tier="regression")
+    outcome = _outcome(tier="regression", error="boom")
     record(
         store,
         "b1",
@@ -76,6 +76,8 @@ def test_record_round_trips_through_rows(store: BatchStore) -> None:
         2,
         judges={"fidelity": {"leaked": "no"}},
         cost_eur=1.5,
+        judge_tokens=TokenTotals(input=7, output=8),
+        cost_parts=CostParts(assistant=1.0, judge=0.5),
         at=T0,
     )
 
@@ -93,18 +95,22 @@ def test_record_round_trips_through_rows(store: BatchStore) -> None:
     assert row.cost_eur == 1.5
     assert row.tokens == TokenTotals(input=100, output=50)
     assert row.sim_tokens == TokenTotals(input=10, output=5)
+    assert row.judge_tokens == TokenTotals(input=7, output=8)
+    assert row.cost_parts == CostParts(assistant=1.0, judge=0.5)
+    assert row.error == "boom"
     assert row.expectations == outcome.expectations
     assert row.judges == {"fidelity": {"leaked": "no"}}
     assert row.recorded_at == T0
 
 
-def test_a_none_passed_and_cost_stay_none(store: BatchStore) -> None:
+def test_a_none_passed_cost_and_error_stay_none(store: BatchStore) -> None:
     record(store, "b1", _outcome(status="infra", passed=None), "k", 0)
 
     [row] = trial_rows(store, "b1")
 
     assert row.passed is None
     assert row.cost_eur is None
+    assert row.error is None
 
 
 def test_rows_are_per_batch_and_recording_again_replaces(store: BatchStore) -> None:
@@ -125,7 +131,9 @@ def test_find_trial_window_edges(store: BatchStore) -> None:
     assert store.find_trial("other", T0 - timedelta(days=7)) is None
 
 
-def test_find_trial_skips_infra_and_takes_the_newest(store: BatchStore) -> None:
+def test_find_trial_skips_infra_and_budget_and_takes_the_newest(
+    store: BatchStore,
+) -> None:
     record(store, "b1", _outcome(name="old"), "k", 0, at=T0)
     record(
         store,
@@ -143,24 +151,19 @@ def test_find_trial_skips_infra_and_takes_the_newest(store: BatchStore) -> None:
         0,
         at=T0 + timedelta(2),
     )
+    record(
+        store,
+        "b4",
+        _outcome(name="capped", status="budget", passed=None),
+        "k",
+        0,
+        at=T0 + timedelta(3),
+    )
 
     found = store.find_trial("k", T0)
 
     assert found is not None
     assert found.interview == "mid"
-
-
-def test_find_trial_skips_cap_skipped_budget_trials(store: BatchStore) -> None:
-    record(
-        store,
-        "b1",
-        _outcome(status="budget", passed=None),
-        "k",
-        0,
-        at=T0 + timedelta(1),
-    )
-
-    assert store.find_trial("k", T0) is None
 
 
 def test_a_reused_interview_points_at_the_trial(store: BatchStore) -> None:
@@ -262,24 +265,6 @@ def test_expired_interviews_and_mark_deleted(store: BatchStore) -> None:
     assert [(r.batch, r.interview) for r in expired] == [("b1", "b1-old")]
 
 
-def test_record_keeps_judge_tokens_and_cost_parts(store: BatchStore) -> None:
-    outcome = _outcome()
-    parts = CostParts(assistant=1.0, judge=0.5)
-    record(
-        store,
-        "b1",
-        outcome,
-        None,
-        0,
-        judge_tokens=TokenTotals(input=7, output=8),
-        cost_parts=parts,
-        at=T0,
-    )
-    [row] = trial_rows(store, "b1")
-    assert row.judge_tokens == TokenTotals(input=7, output=8)
-    assert row.cost_parts == parts
-
-
 def _path(*ids: str) -> list[BranchStep]:
     return [
         BranchStep(point=f"ask:q{n}", answer=BranchAnswer(value=i, id=i, expect=None))
@@ -351,16 +336,6 @@ def test_the_gate_counts_per_leaf(store: BatchStore) -> None:
 
     assert (result.passing, result.cases) == (1, 2)
     assert result.failed
-
-
-def test_an_outcome_error_round_trips_through_rows(store: BatchStore) -> None:
-    record(store, "b1", _outcome(status="infra", passed=None, error="boom"), "k", 0)
-    record(store, "b1", _outcome(name="b1-ok", key="ok"), "k2", 0)
-
-    rows = {row.interview: row for row in trial_rows(store, "b1")}
-
-    assert rows["b1-case"].error == "boom"
-    assert rows["b1-ok"].error is None
 
 
 def _batch(

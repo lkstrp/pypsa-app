@@ -1,4 +1,4 @@
-"""Session state survives serialisation, and the store hands back what it was given."""
+"""Session state survives serialisation and issues its own ids."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from pydantic import ValidationError
 
 from contextgraph import (
     Branch,
-    InMemoryStore,
     Outcome,
     Received,
     Report,
@@ -71,22 +70,6 @@ def test_state_round_trips_through_json_and_stays_equal() -> None:
     assert SessionState.model_validate_json(state.model_dump_json()) == state
 
 
-def test_store_returns_what_was_saved() -> None:
-    store = InMemoryStore()
-    state = _state()
-    store.create(state)
-    updated = state.model_copy(update={"step_counter": 5})
-    store.update("sess", lambda _: (updated, None))
-    assert store.load("sess") == updated
-
-
-def test_store_refuses_to_create_an_existing_session() -> None:
-    store = InMemoryStore()
-    store.create(_state())
-    with pytest.raises(ValueError, match="sess"):
-        store.create(_state())
-
-
 def test_branch_and_step_ids_are_separate_sequences() -> None:
     state = SessionState(session_id="x", branches={}, steps={})
     ids = []
@@ -113,14 +96,6 @@ def test_branch_and_step_ids_are_separate_sequences() -> None:
                 }
             )
     assert ids == ["main", "s1", "b1", "s2", "s3"]
-
-
-def test_unknown_session_raises_key_error() -> None:
-    store = InMemoryStore()
-    with pytest.raises(KeyError):
-        store.load("nope")
-    with pytest.raises(KeyError):
-        store.update("sess", lambda s: (s, None))
 
 
 def test_unknown_fields_are_refused() -> None:

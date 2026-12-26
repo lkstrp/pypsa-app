@@ -71,35 +71,26 @@ const setup = (usage: AdminUsageResponse = USAGE) => {
 const rows = async () => (await screen.findAllByRole("row")).slice(1)
 
 describe("UsageTab", () => {
-  it("shows the two totals as metric blocks", async () => {
+  it("shows the two totals and a legend with the meter totals under the chart", async () => {
     setup()
     expect(await screen.findByText("Spent, all users")).toBeInTheDocument()
     expect(screen.getByText("9.00 EUR")).toBeInTheDocument()
     expect(screen.getByText("Outstanding credit")).toBeInTheDocument()
     expect(screen.getByText("4.00 EUR")).toBeInTheDocument()
     expect(screen.getByTestId("usage-chart")).toBeInTheDocument()
+    expect(screen.getByText("1.50 EUR · 5.2M tokens")).toBeInTheDocument()
   })
 
-  it("shows a legend with meter totals under the chart", async () => {
-    setup()
-    expect(await screen.findByText("1.50 EUR · 5.2M tokens")).toBeInTheDocument()
-  })
-
-  it("orders users by spend, highest first, with a none badge for no credit", async () => {
+  it("orders users by spend per meter column, tones a debt and badges no credit as none", async () => {
     setup()
     const [first, second] = await rows()
+    expect(screen.getByRole("columnheader", { name: "Assistant" })).toBeInTheDocument()
+    expect(screen.getByRole("columnheader", { name: "Compute" })).toBeInTheDocument()
+    expect(within(first).getByText("-2.00 EUR")).toHaveClass("text-destructive")
     expect(within(first).getByText("big")).toBeInTheDocument()
     expect(within(first).getByText("10.00 EUR")).toBeInTheDocument()
     expect(within(second).getByText("small")).toBeInTheDocument()
     expect(within(second).getByText("none")).toBeInTheDocument()
-  })
-
-  it("labels the meter columns and tones a negative balance destructive", async () => {
-    setup()
-    const [first] = await rows()
-    expect(screen.getByRole("columnheader", { name: "Assistant" })).toBeInTheDocument()
-    expect(screen.getByRole("columnheader", { name: "Compute" })).toBeInTheDocument()
-    expect(within(first).getByText("-2.00 EUR")).toHaveClass("text-destructive")
   })
 
   it("tones a balance under a tenth of the credit as a warning, not destructive", async () => {

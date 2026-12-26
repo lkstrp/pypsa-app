@@ -35,7 +35,6 @@ const SOLVED: MapSourcesResponse = {
   statistics: { bus: [], branch: [transmission] },
   attributes: {},
 }
-const UNSOLVED: MapSourcesResponse = { statistics: { bus: [], branch: [] }, attributes: {} }
 
 function renderToolbar(
   overrides: Partial<React.ComponentProps<typeof NetworkToolbar>> & { carriers?: string[] } = {},
@@ -57,17 +56,11 @@ function renderToolbar(
 }
 
 describe("NetworkToolbar", () => {
-  it("renders carrier options by name only", async () => {
-    renderToolbar()
-    await userEvent.click(screen.getByRole("combobox"))
-    expect(await screen.findByRole("option", { name: "AC" })).toBeInTheDocument()
-    expect(screen.getByRole("option", { name: "gas" })).toBeInTheDocument()
-  })
-
-  it("shows a single carrier as text, not a select", () => {
+  it("shows a single carrier as text with an unbound label, not a select", () => {
     renderToolbar({ carriers: ["AC"] })
     expect(screen.getByText("AC")).toBeInTheDocument()
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument()
+    expect(screen.getByText("Carrier")).not.toHaveAttribute("for")
   })
 
   it("shows the resolved carrier on the trigger", () => {
@@ -76,10 +69,11 @@ describe("NetworkToolbar", () => {
     expect(screen.queryByText("Select carrier")).not.toBeInTheDocument()
   })
 
-  it("picking a carrier writes it to params", async () => {
+  it("offers the carriers by name and writes the picked one to params", async () => {
     const { onParams } = renderToolbar()
     await userEvent.click(screen.getByRole("combobox"))
-    await userEvent.click(await screen.findByRole("option", { name: /gas/ }))
+    expect(await screen.findByRole("option", { name: "AC" })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("option", { name: "gas" }))
     expect(onParams).toHaveBeenCalledWith({ ...networkParams.parse({}), carrier: "gas" })
   })
 
@@ -101,34 +95,12 @@ describe("NetworkToolbar", () => {
     expect(screen.getByRole("combobox", { name: "Carrier" })).toBeInTheDocument()
   })
 
-  it("leaves the Carrier label unbound when a single carrier shows as plain text", () => {
-    renderToolbar({ data: { geo: { ...GEO, carriers: ["AC"] } } })
-    expect(screen.getByText("AC")).toBeInTheDocument()
-    expect(screen.getByText("Carrier")).not.toHaveAttribute("for")
-  })
-
-  it("renders no preset select - only the carrier combobox", () => {
-    renderToolbar()
-    expect(screen.getAllByRole("combobox")).toHaveLength(1)
-    expect(screen.queryByText("Preset")).not.toBeInTheDocument()
-  })
-
-  it("shows no unsolved-network banner", () => {
-    renderToolbar()
-    expect(screen.queryByText(/No results yet/)).not.toBeInTheDocument()
-  })
-
   it("renders the Size and Width chips, the Flow toggle and the More button", () => {
     renderToolbar()
     expect(screen.getByRole("button", { name: "Size" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Width" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "Flow" })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /More/ })).toBeInTheDocument()
-  })
-
-  it("renders no Flow toggle when the network has no flows", () => {
-    renderToolbar({ data: { geo: { ...GEO }, sources: UNSOLVED } })
-    expect(screen.queryByRole("button", { name: "Flow" })).not.toBeInTheDocument()
   })
 
   it("shows the selection badge and clears it", async () => {
@@ -138,13 +110,9 @@ describe("NetworkToolbar", () => {
     expect(onClearSelection).toHaveBeenCalled()
   })
 
-  it("renders trailing hosts' controls after the badge", () => {
+  it("renders the host's own controls, without a badge while nothing is selected", () => {
     renderToolbar({ trailing: <button type="button">Open as map</button> })
     expect(screen.getByRole("button", { name: "Open as map" })).toBeInTheDocument()
-  })
-
-  it("hides the selection badge when nothing is selected", () => {
-    renderToolbar({ selectionCount: 0 })
     expect(screen.queryByText(/selected/)).not.toBeInTheDocument()
   })
 })

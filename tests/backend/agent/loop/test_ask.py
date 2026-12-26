@@ -19,6 +19,8 @@ from tests.support.agent import collect_events, of
 from tests.support.agent_llm import patch_build_model
 from tests.support.agent_services import stub_service
 
+pytestmark = pytest.mark.usefixtures("rows")
+
 
 def _args(*keys: str, options: int = 2) -> str:
     return json.dumps(

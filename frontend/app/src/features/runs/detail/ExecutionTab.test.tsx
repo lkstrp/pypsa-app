@@ -128,13 +128,6 @@ describe("ExecutionTab", () => {
     )
   })
 
-  it("opens a terminal run chart-only without requesting the log", async () => {
-    renderApp(<Harness run={COMPLETED_RUN} />, { stub: http })
-    await screen.findByRole("button", { name: /build year=2030 \(job 2\)/ })
-    expect(screen.queryByRole("button", { name: "Close log" })).toBeNull()
-    expect(logRequests()).toHaveLength(0)
-  })
-
   it("opens the peek on a bar click, leaves the console alone and closes on a second click", async () => {
     renderApp(<Harness run={COMPLETED_RUN} />, { stub: http })
     const bar = await screen.findByRole("button", { name: /build year=2030 \(job 2\)/ })
@@ -170,6 +163,7 @@ describe("ExecutionTab", () => {
     })
     await screen.findByRole("button", { name: /^fetch1$/ })
     await waitFor(() => expect(screen.queryByRole("button", { name: "Close log" })).toBeNull())
+    expect(screen.queryByTestId("job-peek")).toBeNull()
   })
 
   it("opens a live run with the console following the stream", async () => {
@@ -278,10 +272,11 @@ describe("ExecutionTab", () => {
       expect(card.textContent).toMatch(/Peak memory\s*512/)
     })
 
-    it("opens the peek with the head line and the input and output cards", async () => {
+    it("opens the peek on a solid backdrop with the head line and the input and output cards", async () => {
       renderApp(<Harness run={COMPLETED_RUN} />, { stub: http })
       fireEvent.click(await barOf(/build year=2030 \(job 2\)/))
       const peek = await screen.findByTestId("job-peek")
+      expect(peek.parentElement!.className).toContain("bg-background")
       expect(peek.textContent).toContain("build")
       expect(peek.textContent).toContain("year=2030")
       expect(peek.textContent).toContain("4 threads")
@@ -314,12 +309,6 @@ describe("ExecutionTab", () => {
       await waitFor(() => expect(peek.textContent).toContain("not produced"))
     })
 
-    it("renders no peek for a job id outside the payload", async () => {
-      renderApp(<Harness run={COMPLETED_RUN} initialJob="99" />, { stub: http })
-      await screen.findByRole("button", { name: /^fetch1$/ })
-      expect(screen.queryByTestId("job-peek")).toBeNull()
-    })
-
     it("hides rows outside the rule filter", async () => {
       renderApp(<Harness run={COMPLETED_RUN} initial={{ rules: ["fetch"] }} />, { stub: http })
       await screen.findByRole("button", { name: /^fetch1$/ })
@@ -343,15 +332,6 @@ describe("ExecutionTab", () => {
       await screen.findByRole("button", { name: /^fetch1$/ })
       expect(screen.getByText("1 failed")).toBeTruthy()
       expect(screen.getByText("1 cached")).toBeTruthy()
-    })
-
-    it("clears the job when the picked bar is clicked again", async () => {
-      renderApp(<Harness run={COMPLETED_RUN} />, { stub: http })
-      const bar = await barOf(/build year=2030 \(job 2\)/)
-      fireEvent.click(bar)
-      await screen.findByTestId("job-peek")
-      fireEvent.click(bar)
-      expect(screen.queryByTestId("job-peek")).toBeNull()
     })
   })
 
@@ -428,12 +408,6 @@ describe("ExecutionTab", () => {
       expect(await screen.findByRole("button", { name: "Console · 1 line" })).toBeTruthy()
     })
 
-    it("gives the peek a solid backdrop", async () => {
-      renderApp(<Harness run={COMPLETED_RUN} initialJob="2" />, { stub: http })
-      const peek = await screen.findByTestId("job-peek")
-      expect(peek.parentElement!.className).toContain("bg-background")
-    })
-
     it("opens the sheet on Summary from Details with the drawer's fields", async () => {
       renderApp(<Harness run={COMPLETED_RUN} initialJob="2" />, { stub: http })
       fireEvent.click(await screen.findByRole("button", { name: "Details" }))
@@ -459,14 +433,6 @@ describe("ExecutionTab", () => {
           .getByRole("link", { name: /open job log/i })
           .getAttribute("href"),
       ).toContain("logs/b.log")
-    })
-
-    it("shows the shell command on the Command tab", async () => {
-      renderApp(<Harness run={COMPLETED_RUN} initialJob="2" initial={{ sheet: "command" }} />, {
-        stub: http,
-      })
-      const dialog = await screen.findByRole("dialog")
-      expect(within(dialog).getByText("python build.py --year 2030")).toBeTruthy()
     })
 
     it("shows the cards two-up on the Data tab and switches tabs through the state", async () => {

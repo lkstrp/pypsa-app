@@ -24,7 +24,6 @@ from pypsa_app.backend.api.error_handlers import install_exception_handlers
 from pypsa_app.backend.api.routes.auth import router as auth_router
 from pypsa_app.backend.api.routes.auth_oidc import router as oidc_router
 from pypsa_app.backend.database import new_session
-from pypsa_app.backend.migrations import run_migrations
 from pypsa_app.backend.models import (
     FederatedIdentity,
     Project,
@@ -49,6 +48,7 @@ from tests.support.oidc import mock_discovery as _mock_discovery
 from tests.support.oidc import mock_jwks as _mock_jwks
 from tests.support.oidc import mock_token as _mock_token
 from tests.support.oidc import sign as _sign
+from tests.support.schema import install_schema
 from tests.support.settings import merged, settings_override
 from tests.support.users import seed_user
 
@@ -89,7 +89,7 @@ def build_app(
                 overrides,
             )
         )
-        run_migrations()
+        install_schema()
 
         app = FastAPI()
         install_exception_handlers(app)
@@ -171,7 +171,8 @@ def test_login_redirect_carries_state_cookie_and_idp_url(
     set_cookie = res.headers["set-cookie"].lower()
     assert "httponly" in set_cookie
     assert "samesite=lax" in set_cookie
-    assert "max-age=600" in set_cookie
+    assert "max-age=600;" in set_cookie
+    assert f"state={res.cookies[STATE_COOKIE_NAME]}" in res.headers["location"]
 
 
 @respx.mock
@@ -209,44 +210,73 @@ def test_full_callback_signs_in_returning_user(
     seed_user(username="alice", email=DEFAULT_EMAIL, identity=(ISSUER, DEFAULT_SUBJECT))
 
     client = TestClient(app)
-    state = _login_and_get_state(client)
+    state = _login_and_get_state(client, next_path="/projects")
     res = _complete_callback(client, fake_session_store, state, rsa_key)
 
     assert res.status_code == 307
-    assert res.headers["location"] == "/"
+    assert res.headers["location"] == "/projects"
     assert SESSION_COOKIE_NAME in res.cookies
     _assert_state_cookie_cleared(res)
 
     me = client.get("/auth/me")
     assert me.status_code == 200
     assert me.json()["username"] == "alice"
+    assert me.json()["last_login"] is not None
+
+
+_LINKED = {"identity": (ISSUER, DEFAULT_SUBJECT)}
+_OTHER_CASE = DEFAULT_EMAIL.upper()
 
 
 @respx.mock
-def test_callback_for_a_disabled_user_redirects_with_account_disabled(
+@pytest.mark.parametrize(
+    ("auth", "stored", "claims", "error"),
+    [
+        ({"oidc_jit_enabled": False}, None, {}, "provisioning_disabled"),
+        ({}, None, {"email_verified": False}, "email_unverified"),
+        ({}, {**_LINKED, "status": UserStatus.DISABLED}, {}, "account_disabled"),
+        ({}, {**_LINKED, "status": UserStatus.PENDING}, {}, "account_pending"),
+        ({}, {"email": DEFAULT_EMAIL}, {}, "email_conflict"),
+        ({}, {"email": DEFAULT_EMAIL}, {"email": _OTHER_CASE}, "email_conflict"),
+        ({}, {"email": _OTHER_CASE}, {"email": _OTHER_CASE}, "email_conflict"),
+    ],
+    ids=[
+        "jit-off",
+        "unverified-email",
+        "disabled",
+        "pending",
+        "email-taken",
+        "email-taken-idp-case",
+        "email-taken-stored-case",
+    ],
+)
+def test_a_refused_callback_names_its_code_and_opens_nothing(
     build_app: Callable[..., FastAPI],
     fake_session_store: FakeSessionStore,
     rsa_key: Any,
     jwks: dict[str, Any],
+    auth: dict[str, Any],
+    stored: dict[str, Any] | None,
+    claims: dict[str, Any],
+    error: str,
 ) -> None:
     _mock_discovery()
     _mock_jwks(jwks)
-    app = build_app()
-    seed_user(
-        username="alice",
-        email=DEFAULT_EMAIL,
-        status=UserStatus.DISABLED,
-        identity=(ISSUER, DEFAULT_SUBJECT),
-    )
+    app = build_app(auth=auth)
+    if stored is not None:
+        seed_user(username="taken", **stored)
+    before = _user_count()
 
     client = TestClient(app)
     state = _login_and_get_state(client)
-    res = _complete_callback(client, fake_session_store, state, rsa_key)
+    res = _complete_callback(client, fake_session_store, state, rsa_key, **claims)
 
     assert res.status_code == 307
-    assert res.headers["location"] == "/login?error=account_disabled"
+    assert res.headers["location"] == f"/login?error={error}"
     _assert_state_cookie_cleared(res)
     assert SESSION_COOKIE_NAME not in res.cookies
+    assert not fake_session_store._sessions
+    assert _user_count() == before
 
 
 @respx.mock
@@ -292,152 +322,6 @@ def test_first_login_jit_provisions_pending_and_redirects_with_account_pending(
             )
         )
         assert owned is None
-
-
-@respx.mock
-def test_jit_disabled_redirects_provisioning_disabled(
-    build_app: Callable[..., FastAPI],
-    fake_session_store: FakeSessionStore,
-    rsa_key: Any,
-    jwks: dict[str, Any],
-) -> None:
-    _mock_discovery()
-    _mock_jwks(jwks)
-    app = build_app(auth={"oidc_jit_enabled": False})
-    before = _user_count()
-
-    client = TestClient(app)
-    state = _login_and_get_state(client)
-    res = _complete_callback(client, fake_session_store, state, rsa_key)
-
-    assert res.status_code == 307
-    assert res.headers["location"] == "/login?error=provisioning_disabled"
-    assert SESSION_COOKIE_NAME not in res.cookies
-    assert _user_count() == before
-
-
-@respx.mock
-def test_email_conflict_redirects_error_email_conflict_and_creates_no_user(
-    build_app: Callable[..., FastAPI],
-    fake_session_store: FakeSessionStore,
-    rsa_key: Any,
-    jwks: dict[str, Any],
-) -> None:
-    _mock_discovery()
-    _mock_jwks(jwks)
-    app = build_app()
-    seed_user(username="taken", email=DEFAULT_EMAIL, role=UserRole.MEMBER)
-    before = _user_count()
-
-    client = TestClient(app)
-    state = _login_and_get_state(client)
-    # A different subject asserting the same email as the existing account.
-    res = _complete_callback(
-        client, fake_session_store, state, rsa_key, sub="a-different-subject"
-    )
-
-    assert res.status_code == 307
-    assert res.headers["location"] == "/login?error=email_conflict"
-    assert SESSION_COOKIE_NAME not in res.cookies
-    assert _user_count() == before
-
-
-@respx.mock
-def test_unverified_idp_email_redirects_email_unverified_and_creates_no_user(
-    build_app: Callable[..., FastAPI],
-    fake_session_store: FakeSessionStore,
-    rsa_key: Any,
-    jwks: dict[str, Any],
-) -> None:
-    _mock_discovery()
-    _mock_jwks(jwks)
-    app = build_app()
-    before = _user_count()
-
-    client = TestClient(app)
-    state = _login_and_get_state(client)
-    res = _complete_callback(
-        client, fake_session_store, state, rsa_key, email_verified=False
-    )
-
-    assert res.status_code == 307
-    assert res.headers["location"] == "/login?error=email_unverified"
-    assert SESSION_COOKIE_NAME not in res.cookies
-    assert _user_count() == before
-
-
-@respx.mock
-def test_linked_identity_with_unverified_email_still_signs_in(
-    build_app: Callable[..., FastAPI],
-    fake_session_store: FakeSessionStore,
-    rsa_key: Any,
-    jwks: dict[str, Any],
-) -> None:
-    _mock_discovery()
-    _mock_jwks(jwks)
-    app = build_app()
-    seed_user(username="alice", email=DEFAULT_EMAIL, identity=(ISSUER, DEFAULT_SUBJECT))
-
-    client = TestClient(app)
-    state = _login_and_get_state(client)
-    res = _complete_callback(
-        client, fake_session_store, state, rsa_key, email_verified=False
-    )
-
-    assert res.headers["location"] == "/"
-    assert SESSION_COOKIE_NAME in res.cookies
-
-
-@respx.mock
-def test_jit_provisioning_lowercases_the_idp_email(
-    build_app: Callable[..., FastAPI],
-    fake_session_store: FakeSessionStore,
-    rsa_key: Any,
-    jwks: dict[str, Any],
-) -> None:
-    _mock_discovery()
-    _mock_jwks(jwks)
-    app = build_app()
-    seed_user(username="taken", email=DEFAULT_EMAIL, role=UserRole.MEMBER)
-
-    client = TestClient(app)
-    state = _login_and_get_state(client)
-    res = _complete_callback(
-        client,
-        fake_session_store,
-        state,
-        rsa_key,
-        sub="a-different-subject",
-        email=DEFAULT_EMAIL.upper(),
-    )
-
-    assert res.headers["location"] == "/login?error=email_conflict"
-
-
-@respx.mock
-def test_jit_provisioning_conflicts_with_a_mixed_case_stored_email(
-    build_app: Callable[..., FastAPI],
-    fake_session_store: FakeSessionStore,
-    rsa_key: Any,
-    jwks: dict[str, Any],
-) -> None:
-    _mock_discovery()
-    _mock_jwks(jwks)
-    app = build_app()
-    seed_user(username="taken", email=DEFAULT_EMAIL.upper(), role=UserRole.MEMBER)
-
-    client = TestClient(app)
-    state = _login_and_get_state(client)
-    res = _complete_callback(
-        client,
-        fake_session_store,
-        state,
-        rsa_key,
-        sub="a-different-subject",
-        email=DEFAULT_EMAIL.upper(),
-    )
-
-    assert res.headers["location"] == "/login?error=email_conflict"
 
 
 @respx.mock
@@ -510,6 +394,16 @@ def test_state_mismatch_rejected(
     assert res.status_code == 307
     assert res.headers["location"] == "/login?error=oidc_failed"
     assert SESSION_COOKIE_NAME not in res.cookies
+
+    # A cookie that agrees does not make up for a state the app never issued.
+    client = TestClient(app, cookies={STATE_COOKIE_NAME: "never-issued"})
+    res = client.get(
+        "/auth/oidc/callback?code=auth-code&state=never-issued", follow_redirects=False
+    )
+
+    assert res.status_code == 307
+    assert res.headers["location"] == "/login?error=oidc_failed"
+    assert SESSION_COOKIE_NAME not in res.cookies
     assert _user_count() == before
     _assert_state_cookie_cleared(res)
 
@@ -569,7 +463,7 @@ def test_absolute_next_url_is_ignored(
 
 
 @respx.mock
-def test_identity_keyed_on_issuer_subject_survives_changed_email(
+def test_a_linked_identity_wins_over_its_email(
     build_app: Callable[..., FastAPI],
     fake_session_store: FakeSessionStore,
     rsa_key: Any,
@@ -588,7 +482,12 @@ def test_identity_keyed_on_issuer_subject_survives_changed_email(
     client = TestClient(app)
     state = _login_and_get_state(client)
     res = _complete_callback(
-        client, fake_session_store, state, rsa_key, email="changed@example.com"
+        client,
+        fake_session_store,
+        state,
+        rsa_key,
+        email="changed@example.com",
+        email_verified=False,
     )
 
     assert res.status_code == 307

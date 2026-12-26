@@ -1,4 +1,4 @@
-"""The in-memory stores pass the contracts, and the engine writes through them."""
+"""The in-memory stores pass the contracts."""
 
 from __future__ import annotations
 
@@ -7,11 +7,8 @@ import threading
 import pytest
 
 from contextgraph import (
-    Engine,
     InMemoryStore,
     InMemoryThreads,
-    Refusal,
-    Refused,
     SessionState,
     SessionStore,
     ThreadStore,
@@ -43,30 +40,25 @@ def test_concurrent_updates_lose_none() -> None:
         )
     )
 
+    inside, overtaken = threading.Event(), threading.Event()
+
     def bump(state: SessionState) -> tuple[SessionState, None]:
         return state.model_copy(
             update={"branch_counter": state.branch_counter + 1}
         ), None
 
-    def work() -> None:
-        for _ in range(50):
-            store.update("a", bump)
+    def slow_bump(state: SessionState) -> tuple[SessionState, None]:
+        inside.set()
+        overtaken.wait(0.1)  # only a store without a lock lets the other one by
+        return bump(state)
 
-    workers = [threading.Thread(target=work) for _ in range(2)]
-    for worker in workers:
-        worker.start()
-    for worker in workers:
-        worker.join()
-    assert store.load("a").branch_counter == 100
+    def other() -> None:
+        inside.wait(5)
+        store.update("a", bump)
+        overtaken.set()
 
-
-def test_append_on_a_closed_step_is_refused_and_leaves_the_thread(
-    engine: Engine,
-) -> None:
-    session = engine.start("home")
-    session.append("s1", "kept")
-    session.take_next("s1", "home")
-    with pytest.raises(Refused) as caught:
-        session.append("s1", "late")
-    assert caught.value.refusal is Refusal.STEP_CLOSED
-    assert session.thread("s1") == ("kept",)
+    thread = threading.Thread(target=other)
+    thread.start()
+    store.update("a", slow_bump)
+    thread.join()
+    assert store.load("a").branch_counter == 2

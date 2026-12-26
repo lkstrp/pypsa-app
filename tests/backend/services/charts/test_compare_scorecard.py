@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from tests.recordstats.fixtures import FixtureStore
 
 _Reading = compare_scorecard._Reading
-pytestmark = group_of("scenarios")
 
 
 def scorecard(
@@ -42,6 +41,13 @@ def scorecard(
     return render_definition(
         definition, bound_over("records", dict(zip(ids, records, strict=True)))
     )
+
+
+@pytest.fixture(scope="module")
+def sweep_card(stats_fixtures: FixtureStore) -> ChartPayload:
+    """The default card of the sweep, which no test edits."""
+    f = stats_fixtures.get("scenarios")
+    return scorecard(f.networks, f.records)
 
 
 def frame(payload: ChartPayload) -> pd.DataFrame:
@@ -71,9 +77,12 @@ def test_the_indicator_table_is_fixed() -> None:
     }
 
 
-def test_scorecard_frame_and_encoding(stats_fixtures: FixtureStore) -> None:
+@group_of("scenarios", "scorecard")
+def test_scorecard_frame_and_encoding(
+    stats_fixtures: FixtureStore, sweep_card: ChartPayload
+) -> None:
     f = stats_fixtures.get("scenarios")
-    payload = scorecard(f.networks, f.records)
+    payload = sweep_card
     out = frame(payload)
     assert list(out.columns) == [
         "indicator",
@@ -100,11 +109,12 @@ def test_scorecard_frame_and_encoding(stats_fixtures: FixtureStore) -> None:
     assert payload.reference == f.networks[0]
 
 
+@group_of("scenarios", "scorecard")
 def test_change_is_the_percent_against_the_reference(
-    stats_fixtures: FixtureStore,
+    stats_fixtures: FixtureStore, sweep_card: ChartPayload
 ) -> None:
     f = stats_fixtures.get("scenarios")
-    out = frame(scorecard(f.networks, f.records))
+    out = frame(sweep_card)
     cost = out[out["indicator"] == "System cost"].reset_index(drop=True)
     assert pd.isna(cost["change"][0])
     expected = (cost["value"] - cost["value"][0]) / cost["value"][0] * 100
@@ -119,30 +129,12 @@ def test_change_is_the_percent_against_the_reference(
     )
 
 
-def test_nuclear_is_not_renewable(stats_fixtures: FixtureStore) -> None:
-    f = stats_fixtures.get("scenarios")
-    record = f.records[0]
-    query = StatisticsQuery(
-        metric="supply",
-        networks=["a"],
-        groupby=["carrier"],
-        filters={"bus_carrier": "AC", "components": ["Generator", "Link"]},
-    )
-    supply = compute_statistics(query, [record]).frame.groupby("carrier")["value"].sum()
-    assert supply["nuclear"] > 0
-    expected = supply[["onwind", "solar"]].sum() / supply.sum() * 100
-    share = frame(scorecard(f.networks, f.records))
-    share = share[share["indicator"] == "Renewable share of electricity"]
-    assert share["value"].iloc[0] == pytest.approx(expected)
-    with_nuclear = supply[["onwind", "solar", "nuclear"]].sum() / supply.sum() * 100
-    assert share["value"].iloc[0] < with_nuclear
-
-
+@group_of("scenarios", "scorecard")
 def test_an_indicator_measured_on_one_member_is_dropped(
     stats_fixtures: FixtureStore,
 ) -> None:
     f = stats_fixtures.get("scenarios")
-    c = stats_fixtures.get("comparison")
+    c = stats_fixtures.get("ac_dc_meshed")  # no hydrogen is made there
     ids = [f.networks[0], c.networks[0]]
     payload = scorecard(ids, [f.records[0], c.records[0]])
     shown = set(frame(payload)["indicator"])
@@ -151,6 +143,7 @@ def test_an_indicator_measured_on_one_member_is_dropped(
     assert any("Hydrogen production dropped" in n for n in payload.notes)
 
 
+@group_of("scenarios", "scorecard")
 def test_no_indicator_left_is_refused(stats_fixtures: FixtureStore) -> None:
     """Every indicator measured on the first member only leaves none to draw."""
     f = stats_fixtures.get("scenarios")
@@ -212,6 +205,7 @@ def test_a_same_carrier_link_is_no_production(tmp_path: Path) -> None:
     elec = _supply(records[0], "AC")
     h2 = _supply(records[0], "H2")
     assert elec["DC"] > 0
+    assert elec["nuclear"] > 0  # in the total, but not renewable
     assert h2["H2 pipeline"] > 0  # the engine counts the delivered end
     share = out[out["indicator"] == "Renewable share of electricity"]
     expected = elec[["onwind", "solar"]].sum() / elec.drop("DC").sum() * 100

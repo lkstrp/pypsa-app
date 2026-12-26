@@ -124,36 +124,25 @@ async def test_a_chart_part_becomes_evidence_whose_kind_grading_reads() -> None:
     assert outcome.charts == 2
 
 
-async def test_a_chart_ref_resolves_from_its_board_and_an_unknown_one_is_skipped() -> (
-    None
-):
-    fake = FakeApp()
-    turns = [
-        FakeTurn(
-            text="t1",
-            charts=[chart_ref_part("e1", title="Map"), chart_ref_part("gone")],
-        )
-    ]
-    fake.set_board("results", "network.nc", [("e1", "capacity_map", "Map")])
-    evidence, _, _ = await _interviewed(fake, turns)
-    assert [(c.kind, c.title) for c in evidence.charts] == [("capacity_map", "Map")]
-
-
-async def test_a_chart_ref_resolves_its_board_from_the_address_of_each_kind() -> None:
+async def test_a_chart_ref_resolves_from_its_kinds_board_and_skips_an_unknown() -> None:
     fake = FakeApp()
     turns = [
         FakeTurn(
             text="t1",
             charts=[
+                chart_ref_part("e1"),
+                chart_ref_part("gone"),
                 chart_ref_part("i1", scope_kind="inputs", scope_id="runs/test"),
                 chart_ref_part("c1", scope_kind="compare", scope_id="run-uuid"),
             ],
         )
     ]
+    fake.set_board("results", "network.nc", [("e1", "capacity_map", "Map")])
     fake.set_board("inputs", "runs/test", [("i1", "demand", "Demand")])
     fake.set_board("compare", "run-uuid", [("c1", "dispatch", "Dispatch")])
     evidence, _, _ = await _interviewed(fake, turns)
     assert [(c.kind, c.title) for c in evidence.charts] == [
+        ("capacity_map", "Map"),
         ("demand", "Demand"),
         ("dispatch", "Dispatch"),
     ]

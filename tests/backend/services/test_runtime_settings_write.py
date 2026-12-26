@@ -28,23 +28,27 @@ def _rows(db: Session) -> dict[str, str]:
     return {r.key: r.value for r in db.query(RuntimeSetting).all()}
 
 
-def test_override_wins_over_default(db: Session) -> None:
-    runtime_settings.write(db, {"store.lazy_min_bytes": 99}, actor=ACTOR)
+def test_a_stored_value_wins_until_it_is_unset_or_the_default(db: Session) -> None:
+    name = "store.lazy_min_bytes"
+    default = settings_module.field_default(name, "server")
 
+    report = runtime_settings.write(db, {name: 99, "runs.worker_runs": 3}, actor=ACTOR)
+
+    assert report.changed == {name: "live", "runs.worker_runs": "restart"}
     assert settings.store.lazy_min_bytes == 99
-    assert json.loads(_rows(db)["store.lazy_min_bytes"]) == 99
-    assert db.get(RuntimeSetting, "store.lazy_min_bytes").updated_by == ACTOR
+    assert json.loads(_rows(db)[name]) == 99
+    assert db.get(RuntimeSetting, name).updated_by == ACTOR
 
+    runtime_settings.unset(db, "runs.worker_runs", actor=ACTOR)
+    assert set(_rows(db)) == {name}
+    runtime_settings.unset(db, name, actor=ACTOR)
+    assert _rows(db) == {}
+    assert settings.store.lazy_min_bytes == default
 
-def test_report_carries_the_class(db: Session) -> None:
-    report = runtime_settings.write(
-        db, {"store.lazy_min_bytes": 99, "runs.worker_runs": 3}, actor=ACTOR
-    )
-
-    assert report.changed == {
-        "store.lazy_min_bytes": "live",
-        "runs.worker_runs": "restart",
-    }
+    runtime_settings.write(db, {name: 99}, actor=ACTOR)
+    runtime_settings.write(db, {name: default}, actor=ACTOR)
+    assert _rows(db) == {}
+    assert settings.store.lazy_min_bytes == default
 
 
 def test_env_pins_over_an_override_and_refuses_the_write(db: Session) -> None:
@@ -70,49 +74,6 @@ def test_stored_override_is_ignored_under_a_pin(db: Session) -> None:
     assert settings.store.lazy_min_bytes == 11
 
 
-def test_value_equal_to_default_clears_the_row(db: Session) -> None:
-    runtime_settings.write(db, {"store.lazy_min_bytes": 99}, actor=ACTOR)
-    default = settings_module.field_default("store.lazy_min_bytes", "server")
-
-    runtime_settings.write(db, {"store.lazy_min_bytes": default}, actor=ACTOR)
-
-    assert _rows(db) == {}
-    assert settings.store.lazy_min_bytes == default
-
-
-def test_unset_deletes_the_row(db: Session) -> None:
-    runtime_settings.write(db, {"store.lazy_min_bytes": 99}, actor=ACTOR)
-
-    runtime_settings.unset(db, "store.lazy_min_bytes", actor=ACTOR)
-
-    assert _rows(db) == {}
-    assert settings.store.lazy_min_bytes != 99
-
-
-def test_a_stored_subagent_models_row_is_skipped_at_boot(
-    db: Session, caplog: pytest.LogCaptureFixture
-) -> None:
-    db.add(RuntimeSetting(key="agent.subagent_models", value='{"a": "m"}'))
-    db.commit()
-
-    with caplog.at_level(logging.WARNING):
-        assert runtime_settings.load_overrides(db) == {}
-
-    assert "agent.subagent_models: unknown setting" in caplog.text
-
-
-def test_an_old_flat_key_row_is_ignored_at_boot(db: Session, caplog) -> None:
-    db.add(RuntimeSetting(key="store_lazy_min_bytes", value="99"))
-    db.commit()
-
-    with caplog.at_level(logging.WARNING):
-        assert runtime_settings.load_overrides(db) == {}
-
-    assert "store_lazy_min_bytes: unknown setting" in caplog.text
-    with pytest.raises(UnprocessableError, match="store_lazy_min_bytes: unknown"):
-        runtime_settings.write(db, {"store_lazy_min_bytes": 1}, actor=ACTOR)
-
-
 def test_unset_deletes_a_row_under_an_old_flat_key(db: Session) -> None:
     db.add(RuntimeSetting(key="store_lazy_min_bytes", value="99"))
     db.commit()
@@ -128,45 +89,34 @@ def test_unset_refuses_an_unknown_name_without_a_row(db: Session) -> None:
         runtime_settings.unset(db, "nope", actor=ACTOR)
 
 
-def test_a_type_error_in_a_multi_field_write_names_the_bad_field(
-    db: Session,
-) -> None:
-    with pytest.raises(UnprocessableError) as exc:
-        runtime_settings.write(
-            db,
-            {"store.lazy_min_bytes": 8, "runs.worker_runs": "many"},
-            actor=ACTOR,
-        )
+def test_a_refused_write_names_its_field_and_stores_nothing(db: Session) -> None:
+    before = settings.model_dump()
+    oidc = "auth.oidc_only"
 
-    assert exc.value.detail.startswith("runs.worker_runs: ")
-    assert _rows(db) == {}
-
-
-@pytest.mark.parametrize(
-    ("edits", "field", "reason"),
-    [
+    for edits, field, reason in (
         ({"runs.worker_runs": "many"}, "runs.worker_runs", "integer"),
+        (
+            {"store.lazy_min_bytes": 8, "runs.worker_runs": "many"},
+            "runs.worker_runs",
+            "integer",
+        ),
         ({"mode": "server"}, "mode", "set only by the environment at startup"),
         ({"nope": 1}, "nope", "unknown setting"),
+        ({"store_lazy_min_bytes": 1}, "store_lazy_min_bytes", "unknown setting"),
+        ({oidc: True}, oidc, "PYPSA_APP_AUTH_OIDC_ONLY requires"),
         (
-            {"auth.oidc_only": True},
-            "auth.oidc_only",
-            "PYPSA_APP_AUTH_OIDC_ONLY requires",
+            {"app.upstream_url": "http://up.example"},
+            "app.upstream_url",
+            "not valid in server mode",
         ),
-    ],
-)
-def test_refused_writes_name_the_field_and_store_nothing(
-    db: Session, edits: dict[str, object], field: str, reason: str
-) -> None:
-    before = settings.model_dump()
+    ):
+        with pytest.raises(UnprocessableError) as exc:
+            runtime_settings.write(db, edits, actor=ACTOR)
 
-    with pytest.raises(UnprocessableError) as exc:
-        runtime_settings.write(db, edits, actor=ACTOR)
-
-    assert exc.value.detail.startswith(f"{field}: ")
-    assert reason in exc.value.detail
-    assert _rows(db) == {}
-    assert settings.model_dump() == before
+        assert exc.value.detail.startswith(f"{field}: ")
+        assert reason in exc.value.detail
+        assert _rows(db) == {}
+        assert settings.model_dump() == before
 
 
 def test_a_knowledge_dir_with_a_broken_manifest_is_refused(
@@ -187,15 +137,6 @@ def test_a_knowledge_dir_with_a_broken_manifest_is_refused(
     assert "models/broken/model.yaml" in exc.value.detail
     assert _rows(db) == {}
     assert settings.model_dump() == before
-
-
-def test_out_of_scope_write_is_refused(db: Session) -> None:
-    with pytest.raises(
-        UnprocessableError, match=r"app\.upstream_url: not valid in server mode"
-    ):
-        runtime_settings.write(
-            db, {"app.upstream_url": "http://up.example"}, actor=ACTOR
-        )
 
 
 def test_list_dict_and_int_round_trip(db: Session) -> None:
@@ -231,27 +172,16 @@ def test_audit_record_has_actor_and_field_but_no_value(
     assert "sk-secret-1" not in caplog.text
 
 
-def test_base_url_change_wipes_the_catalogue_in_the_same_commit(db: Session) -> None:
-    db.add(AgentModel(id="m1"))
-    db.commit()
-
-    runtime_settings.write(
-        db, {"agent.llm_base_url": "http://other.example/v1"}, actor=ACTOR
-    )
-
-    assert db.query(AgentModel).count() == 0
-    assert settings.agent.llm_base_url == "http://other.example/v1"
-
-
-def test_base_url_change_clears_the_tier_map(db: Session) -> None:
+def test_a_new_base_url_drops_the_catalogue_and_its_tier_map(db: Session) -> None:
     db.add(AgentModel(id="m1"))
     db.commit()
     runtime_settings.write(db, {"agent.model_tiers": {"standard": "m1"}}, actor=ACTOR)
+    other = "http://other.example/v1"
 
-    runtime_settings.write(
-        db, {"agent.llm_base_url": "http://other.example/v1"}, actor=ACTOR
-    )
+    runtime_settings.write(db, {"agent.llm_base_url": other}, actor=ACTOR)
 
+    assert db.query(AgentModel).count() == 0
+    assert settings.agent.llm_base_url == other
     assert "agent.model_tiers" not in _rows(db)
     assert settings.agent.model_tiers == {}
 
@@ -275,18 +205,25 @@ def test_a_tier_map_outside_the_catalogue_is_refused_and_stores_nothing(
     assert settings.agent.model_tiers == {}
 
 
-def test_load_overrides_skips_bad_rows(db: Session) -> None:
+def test_load_overrides_skips_bad_rows(
+    db: Session, caplog: pytest.LogCaptureFixture
+) -> None:
     db.add_all(
         [
             RuntimeSetting(key="store.lazy_min_bytes", value="42"),
             RuntimeSetting(key="mode", value='"server"'),
-            RuntimeSetting(key="ghost", value="1"),
+            RuntimeSetting(key="store_lazy_min_bytes", value="99"),
+            RuntimeSetting(key="agent.subagent_models", value='{"a": "m"}'),
             RuntimeSetting(key="runs.worker_runs", value="{not json"),
         ]
     )
     db.commit()
 
-    assert runtime_settings.load_overrides(db) == {"store.lazy_min_bytes": 42}
+    with caplog.at_level(logging.WARNING):
+        assert runtime_settings.load_overrides(db) == {"store.lazy_min_bytes": 42}
+
+    assert "store_lazy_min_bytes: unknown setting" in caplog.text
+    assert "agent.subagent_models: unknown setting" in caplog.text
 
 
 def test_describe_reports_every_field(db: Session) -> None:
@@ -350,12 +287,6 @@ def _pending(name: str) -> bool:
     return {v.name: v for v in runtime_settings.describe()}[name].pending_restart
 
 
-def test_restart_override_written_after_boot_is_pending(db: Session) -> None:
-    runtime_settings.write(db, {"runs.worker_tasks": 5}, actor=ACTOR)
-
-    assert _pending("runs.worker_tasks")
-
-
 def test_resetting_a_restart_override_held_at_boot_is_pending(db: Session) -> None:
     runtime_settings.write(db, {"runs.worker_tasks": 5}, actor=ACTOR)
     runtime_settings.reload(db, at_boot=True)
@@ -364,12 +295,6 @@ def test_resetting_a_restart_override_held_at_boot_is_pending(db: Session) -> No
     runtime_settings.unset(db, "runs.worker_tasks", actor=ACTOR)
 
     assert _pending("runs.worker_tasks")
-
-
-def test_a_live_write_is_not_pending(db: Session) -> None:
-    runtime_settings.write(db, {"store.lazy_min_bytes": 99}, actor=ACTOR)
-
-    assert not _pending("store.lazy_min_bytes")
 
 
 @pytest.mark.parametrize(

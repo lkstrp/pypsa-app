@@ -22,9 +22,6 @@ from tests.recordstats.fixtures import (
 if TYPE_CHECKING:
     from _pytest.mark import ParameterSet
 
-# (metric, fixture, grouper) pairs deliberately left out, each with its reason.
-EXCLUDED_PAIRS: dict[tuple[str, str, str], str] = {}
-
 
 def _slow(param: ParameterSet) -> bool:
     return any(mark.name == "slow" for mark in param.marks)
@@ -79,7 +76,7 @@ def test_divergences_name_things_that_exist() -> None:
 def test_every_metric_pair_runs_on_the_pair_fixtures() -> None:
     """`[g, "carrier"]` for every non-carrier grouper, per pair fixture.
 
-    A registered divergence stands in; `EXCLUDED_PAIRS` names any other gap.
+    A registered divergence stands in.
     """
     covered: set[tuple[str, str, str]] = set()
     entries = [(c.metric, c.fixture, c.query(stand_in(c.fixture))) for c in CASES]
@@ -94,22 +91,9 @@ def test_every_metric_pair_runs_on_the_pair_fixtures() -> None:
         for metric in METRICS
         for fixture in PAIR_FIXTURES
         for grouper in GROUPERS
-        if grouper != "carrier"
-        and (metric, fixture, grouper) not in covered
-        and (metric, fixture, grouper) not in EXCLUDED_PAIRS
+        if grouper != "carrier" and (metric, fixture, grouper) not in covered
     ]
     assert not missing, f"(metric, fixture, grouper) pair uncovered: {missing}"
-
-
-def test_excluded_pairs_are_reasoned_and_not_covered() -> None:
-    covered = {
-        (c.metric, c.fixture, g)
-        for c in CASES
-        for g in [(c.query(stand_in(c.fixture)).get("groupby") or [None])[0]]
-        if len(c.query(stand_in(c.fixture)).get("groupby") or []) == 2
-    }
-    assert all(reason.strip() for reason in EXCLUDED_PAIRS.values())
-    assert covered.isdisjoint(EXCLUDED_PAIRS)
 
 
 def test_the_gate_keeps_one_default_case_per_metric_and_fixture() -> None:
@@ -132,18 +116,8 @@ def test_the_gate_keeps_every_focused_case() -> None:
             assert not _slow(param), case.id
 
 
-def test_every_slow_case_varies_an_option() -> None:
-    slow = [param[0][0] for param in case_params() if _slow(param)]
-    assert slow
-    assert all(case.slug != "default" for case in slow)
-
-
-def test_light_divergence_params_are_never_slow() -> None:
-    assert not any(_slow(param) for param in divergence_params(heavy=False))
-
-
-def test_heavy_divergence_params_mark_the_varied_queries_off_the_focus() -> None:
-    marked = {param.id for param in divergence_params(heavy=True) if _slow(param)}
+def test_divergence_params_mark_the_varied_queries_off_the_focus() -> None:
+    marked = {param.id for param in divergence_params() if _slow(param)}
     assert marked == {
         entry.slug
         for entry in DIVERGENCES

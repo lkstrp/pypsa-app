@@ -87,6 +87,7 @@ def _obs(evidence: Evidence | None = None, **overrides: Any) -> Observed:
 def test_stage_ladder() -> None:
     assert _obs().stage == "results"
     assert _obs(post_result_turns=0).stage == "run"
+    assert _obs(post_result_turns=0, closure="explore").stage == "run"
     assert _obs(runs=[], post_result_turns=0).stage == "bundle"
     assert _obs(runs=[], bundle_produced=False, post_result_turns=0).stage == "scoping"
     failed = _obs(runs=[_run("fail")])
@@ -101,6 +102,7 @@ def test_report_and_chart_kinds_from_evidence() -> None:
     observed = _obs(evidence)
     assert observed.report is True
     assert observed.chart_kinds == ["bar", "line"]
+    assert observed.charts == 2
     expect = Expect(report=True, charts=["bar", "line"], max_charts=2)
     assert _by_name(expect, observed) == {
         "report": "pass",
@@ -170,19 +172,3 @@ def test_passed_rules() -> None:
 def test_passed_is_none_for_an_ungraded_interview() -> None:
     assert passed("budget", []) is None
     assert passed("complete", []) is None
-
-
-def test_stage_ignores_closure_label_without_post_result_turns() -> None:
-    obs = _obs(post_result_turns=0, closure="explore")
-    assert obs.stage == "run"
-
-
-def test_charts_count_chart_evidence_and_report_directives() -> None:
-    evidence = Evidence(
-        report="::chart{source=x}\n",
-        charts=[
-            ChartEvidence(kind="dispatch", title="a"),
-            ChartEvidence(kind="map", title="b"),
-        ],
-    )
-    assert _obs(evidence).charts == 3

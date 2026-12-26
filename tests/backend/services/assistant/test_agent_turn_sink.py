@@ -194,8 +194,7 @@ def log() -> MemorySessionLog:
     return MemorySessionLog()
 
 
-@pytest.fixture
-def sink(turn: _Turn, log: MemorySessionLog) -> TurnSink:
+def _sink(log: MemorySessionLog, turn: _Turn) -> TurnSink:
     return TurnSink(
         log,
         turn.session.id,
@@ -204,6 +203,11 @@ def sink(turn: _Turn, log: MemorySessionLog) -> TurnSink:
         handover_line=handover_line,
         window=WINDOW,
     )
+
+
+@pytest.fixture
+def sink(turn: _Turn, log: MemorySessionLog) -> TurnSink:
+    return _sink(log, turn)
 
 
 async def _wire(log: MemorySessionLog, turn: _Turn) -> list[WireFrame]:
@@ -240,6 +244,8 @@ def test_place_is_the_identity_rule() -> None:
     assert place(parts, _ref("Renamed")) == 1
     assert place(parts, _chart(document=OTHER_ID)) == 3
     assert place(parts, TextPart(type="text", text="y")) == 3
+    parts.append(_layout("one"))
+    assert place(parts, _layout("one", "two")) == 3
 
 
 async def test_deltas_merge_into_one_frame_and_one_text_part(
@@ -359,21 +365,6 @@ def _layout(*maps: str) -> LayoutPart:
     return LayoutPart(type="layout", layout=pane, adds=[])
 
 
-async def test_a_second_layout_part_replaces_the_first_in_place(
-    turn: _Turn, sink: TurnSink, log: MemorySessionLog, engine_db: Session
-) -> None:
-    sink.put(NewPart(_layout("one")))
-    sink.put(NewPart(TextPart(type="text", text="x")))
-    sink.put(NewPart(_layout("one", "two")))
-
-    await sink.finish("complete")
-
-    stored = _stored(turn.row(engine_db))
-    assert [p for p in stored if isinstance(p, LayoutPart)] == [_layout("one", "two")]
-    indexes = [f.index for f in await _wire(log, turn) if isinstance(f, PartFrame)]
-    assert indexes == [0, 1, 0]
-
-
 async def test_a_tool_call_appends_and_its_result_patches_the_summary_by_id(
     turn: _Turn, sink: TurnSink, log: MemorySessionLog, engine_db: Session
 ) -> None:
@@ -475,36 +466,31 @@ async def test_finish_settles_the_row_and_its_job_in_one_commit(
     assert seen == [(MessageStatus.COMPLETE, True)]
 
 
-@pytest.mark.parametrize(
-    ("outcome", "status"),
-    [
-        ("complete", MessageStatus.COMPLETE),
-        ("error", MessageStatus.ERROR),
-        ("cancelled", MessageStatus.CANCELLED),
-        ("interrupted", MessageStatus.INTERRUPTED),
-    ],
-)
-async def test_finish_maps_the_outcome_to_the_terminal_status(
-    turn: _Turn,
-    sink: TurnSink,
-    log: MemorySessionLog,
-    engine_db: Session,
-    outcome: Any,
-    status: MessageStatus,
+async def test_each_outcome_settles_the_row_its_job_and_the_last_frame(
+    log: MemorySessionLog, engine_db: Session
 ) -> None:
-    sink.put(TextDelta("x"))
+    outcomes: dict[Any, MessageStatus] = {
+        "complete": MessageStatus.COMPLETE,
+        "error": MessageStatus.ERROR,
+        "cancelled": MessageStatus.CANCELLED,
+        "interrupted": MessageStatus.INTERRUPTED,
+    }
+    for outcome, status in outcomes.items():
+        turn = _Turn(engine_db)
+        sink = _sink(log, turn)
+        sink.put(TextDelta("x"))
 
-    await sink.finish(outcome)
+        await sink.finish(outcome)
 
-    row = turn.row(engine_db)
-    assert row.status == status
-    assert _stored(row) == [TextPart(type="text", text="x")]
-    assert turn.job_done(engine_db)
-    last = (await _wire(log, turn))[-1]
-    assert isinstance(last, MessageFrame)
-    assert last.message.status == status
-    assert last.message.completed_at is not None
-    assert last.message.failure is None
+        row = turn.row(engine_db)
+        assert row.status == status
+        assert _stored(row) == [TextPart(type="text", text="x")]
+        assert turn.job_done(engine_db), outcome
+        last = (await _wire(log, turn))[-1]
+        assert isinstance(last, MessageFrame)
+        assert last.message.status == status
+        assert last.message.completed_at is not None
+        assert last.message.failure is None
 
 
 async def test_the_settled_frame_is_last_and_carries_the_change_card(
@@ -1017,26 +1003,6 @@ async def test_only_a_study_call_that_went_through_notes_a_step(
     await note_changes(deps, result, study)
 
     assert changes.study_steps == noted
-
-
-async def test_a_run_started_mid_turn_emits_a_live_card(
-    turn: _Turn, engine_db: Session
-) -> None:
-    run = add_run(engine_db, project=turn.project, configfile="cfg.yaml")
-    changes = TurnChanges()
-    changes.note_run(run.id)
-    deps = deps_for(
-        engine_db, user=turn.user, project_row=turn.project, turn_changes=changes
-    )
-
-    out = await note_changes(deps, _returned("run_config"), None)
-
-    assert [type(o) for o in out] == [ChangesRecorded, NewPart]
-    card = out[1].part
-    assert isinstance(card, ChangeCardPart)
-    assert card.live is True
-    assert [(r.run_id, r.name) for r in card.runs] == [(run.id, "cfg.yaml")]
-    assert card.files == []
 
 
 def _edit_workdir(

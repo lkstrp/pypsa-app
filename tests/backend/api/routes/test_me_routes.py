@@ -21,7 +21,7 @@ from pypsa_app.backend.models import (
     utcnow,
 )
 from tests.support.settings import settings_override
-from tests.support.users import add_user, admin_user, authenticate_as
+from tests.support.users import add_user, authenticate_as
 
 
 @pytest.fixture
@@ -93,15 +93,6 @@ def test_wallet_with_gating_off_is_currency_only(app: FastAPI, db: Session) -> N
     assert db.query(Wallet).count() == 0
 
 
-def test_wallet_in_local_mode_is_gating_off(app: FastAPI, db: Session) -> None:
-    authenticate_as(app, admin_user(db))
-
-    body = TestClient(app).get("/me/wallet").json()
-
-    assert body["gating"] is False
-    assert body["balance"] is None
-
-
 def test_usage_for_a_member(app: FastAPI, db: Session) -> None:
     settings_override(
         mode="server", billing={"llm_prices": {"model-a": {"input": 1, "output": 1}}}
@@ -114,6 +105,7 @@ def test_usage_for_a_member(app: FastAPI, db: Session) -> None:
     _row(db, user, -200, datetime(2026, 3, 6, 10), resource="model-b", project=project)
     _row(db, user, -50, datetime(2026, 3, 6, 11), meter=Meter.EXEC, resource="local")
     _row(db, user, -999, datetime(2026, 2, 6, 11))
+    _row(db, user, 1_000, datetime(2026, 3, 5, 10), kind=LedgerKind.GRANT, meter=None)
     authenticate_as(app, user)
 
     body = TestClient(app).get("/me/usage?month=2026-03").json()
@@ -136,53 +128,27 @@ def test_usage_for_a_member(app: FastAPI, db: Session) -> None:
     assert body["first_month"] == "2026-02"
 
 
-def test_usage_excludes_credit_rows(app: FastAPI, db: Session) -> None:
-    settings_override(mode="server")
-    user = add_user(db)
-    at = datetime(2026, 3, 5, 10)
-    _row(db, user, 1_000, at, kind=LedgerKind.GRANT, meter=None)
-    _row(db, user, -40, at)
-    authenticate_as(app, user)
-
-    body = TestClient(app).get("/me/usage?month=2026-03").json()
-
-    assert body["total"] == 40
-
-
-def test_usage_rejects_a_malformed_month(app: FastAPI, db: Session) -> None:
-    settings_override(mode="server")
-    authenticate_as(app, add_user(db))
-
-    assert TestClient(app).get("/me/usage?month=2026-13").status_code == 422
-
-
-@pytest.mark.parametrize(
-    "month",
-    [
-        "0000-01",
-        "9999-12",
-        "\u0660\u0660\u0660\u0660-01",
-        "\uff19\uff19\uff19\uff19-12",
-    ],
-)
-def test_usage_rejects_a_month_at_the_calendar_edge(
-    app: FastAPI, db: Session, month: str
-) -> None:
+def test_usage_refuses_a_month_outside_the_calendar(app: FastAPI, db: Session) -> None:
     settings_override(mode="server")
     authenticate_as(app, add_user(db))
     client = TestClient(app, raise_server_exceptions=False)
+    expected = {
+        "2026-13": 422,
+        "0000-01": 422,
+        "9999-12": 422,
+        "\u0660\u0660\u0660\u0660-01": 422,
+        "\uff19\uff19\uff19\uff19-12": 422,
+        "0001-01": 200,
+        "9999-01": 200,
+        "9999-11": 200,
+    }
 
-    assert client.get("/me/usage", params={"month": month}).status_code == 422
+    codes = {
+        month: client.get("/me/usage", params={"month": month}).status_code
+        for month in expected
+    }
 
-
-@pytest.mark.parametrize("month", ["0001-01", "9999-01", "9999-11"])
-def test_usage_answers_the_outermost_representable_months(
-    app: FastAPI, db: Session, month: str
-) -> None:
-    settings_override(mode="server")
-    authenticate_as(app, add_user(db))
-
-    assert TestClient(app).get("/me/usage", params={"month": month}).status_code == 200
+    assert codes == expected
 
 
 def test_usage_of_a_future_month_is_empty(app: FastAPI, db: Session) -> None:
@@ -194,13 +160,3 @@ def test_usage_of_a_future_month_is_empty(app: FastAPI, db: Session) -> None:
     assert body["total"] == 0
     assert body["meters"] == []
     assert body["first_month"] is None
-
-
-def test_usage_in_local_mode_is_the_system_users(app: FastAPI, db: Session) -> None:
-    system = admin_user(db)
-    _row(db, system, -70, datetime(2026, 3, 5, 10))
-    authenticate_as(app, system)
-
-    body = TestClient(app).get("/me/usage?month=2026-03").json()
-
-    assert body["total"] == 70

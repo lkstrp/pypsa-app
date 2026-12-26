@@ -16,7 +16,7 @@ from botocore.exceptions import ClientError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from limits.aio.storage import MemoryStorage
-from sqlalchemy import event, false
+from sqlalchemy import event, false, select
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from pypsa_app.backend import settings as settings_module
@@ -28,6 +28,7 @@ from pypsa_app.backend.models import (
     RunStatus,
     StorePendingUpload,
     StorePointer,
+    StoreTier,
 )
 from pypsa_app.backend.models.base import utcnow
 from pypsa_app.backend.schemas.store import MAX_UPLOAD_PARTS
@@ -75,61 +76,23 @@ def _file(digest: str, size: int, path: str = "") -> dict[str, object]:
     return {"path": path, "hash": digest, "size": size}
 
 
-def test_lookup_404(client: TestClient) -> None:
-    assert client.get("/store/pointers/missing.nc").status_code == 404
-
-
-def test_file_pointer_round_trip(
-    client: TestClient, bkt: Bucket, auth: dict[str, str], run: Run
-) -> None:
-    digest, size = _put_blob(bkt, b"hello")
-
-    put = client.put(
-        "/store/pointers/k.nc", json={"files": [_file(digest, size)]}, headers=auth
-    )
-    got = client.get("/store/pointers/k.nc")
-
-    assert put.status_code == 200
-    assert put.json() == {"written": True}
-    body = got.json()
-    assert body["files"] == [_file(digest, size)]
-    assert body["created_at"]
-
-
 def test_tree_pointer_round_trip(
-    client: TestClient, bkt: Bucket, auth: dict[str, str]
+    client: TestClient, bkt: Bucket, auth: dict[str, str], run: Run, db: Session
 ) -> None:
     a, sa = _put_blob(bkt, b"a")
     b, sb = _put_blob(bkt, b"bb")
     files = [_file(a, sa, "x/a.txt"), _file(b, sb, "b.txt")]
 
-    assert (
-        client.put(
-            "/store/pointers/tree", json={"files": files}, headers=auth
-        ).status_code
-        == 200
-    )
+    put = client.put("/store/pointers/tree", json={"files": files}, headers=auth)
     got = client.get("/store/pointers/tree").json()
 
+    assert put.status_code == 200
+    assert put.json() == {"written": True}
     assert sorted(got["files"], key=lambda f: f["path"]) == sorted(
         files, key=lambda f: f["path"]
     )
-
-
-def test_write_records_the_producer_run(
-    client: TestClient, bkt: Bucket, auth: dict[str, str], run: Run, db: Session
-) -> None:
-    from pypsa_app.backend.models import StoreTier
-
-    digest, size = _put_blob(bkt, b"p")
-    client.put(
-        "/store/pointers/p.nc", json={"files": [_file(digest, size)]}, headers=auth
-    )
-
-    db.expire_all()
-    row = db.query(StorePointer).one()
-    assert row.producer_run_id == run.id
-    assert row.tier == StoreTier.PUBLIC
+    rows = db.scalars(select(StorePointer)).all()
+    assert {(r.producer_run_id, r.tier) for r in rows} == {(run.id, StoreTier.PUBLIC)}
 
 
 @pytest.mark.parametrize(
@@ -190,6 +153,7 @@ def test_pointer_write_leaves_an_index_object(
     raw = bkt.get_bytes("index/pointers/public/tree.json")
     assert raw is not None
     doc = json.loads(raw)
+    assert (doc["tier"], doc["key"]) == ("public", "tree")
     assert doc["run_id"] == str(run.id)
     assert doc["created_at"]
     assert sorted(doc["files"], key=lambda f: f["path"]) == sorted(
@@ -261,31 +225,20 @@ def test_object_is_404_for_an_unnamed_hash(client: TestClient, bkt: Bucket) -> N
     assert client.get(f"/store/objects/{digest}").status_code == 404
 
 
-def test_upload_present(client: TestClient, bkt: Bucket, auth: dict[str, str]) -> None:
-    digest, size = _put_blob(bkt, b"here")
-    r = client.post("/store/uploads", json={"hash": digest, "size": size}, headers=auth)
-    assert r.status_code == 200
-    assert r.json() == {"state": "present"}
-
-
 def test_upload_needs_a_token(app: FastAPI, client: TestClient) -> None:
     anonymous(app)
     r = client.post("/store/uploads", json={"hash": "a" * 64, "size": 1})
     assert r.status_code == 401
 
 
-def test_upload_single(client: TestClient, auth: dict[str, str]) -> None:
-    r = client.post("/store/uploads", json={"hash": "b" * 64, "size": 10}, headers=auth)
-    body = r.json()
-    assert body["state"] == "single"
-    assert "objects/" + "b" * 64 in body["url"]
-
-
 def test_upload_single_signs_the_checksum(
     client: TestClient, auth: dict[str, str]
 ) -> None:
     r = client.post("/store/uploads", json={"hash": "b" * 64, "size": 10}, headers=auth)
-    query = parse_qs(urlsplit(r.json()["url"]).query)
+    body = r.json()
+    assert body["state"] == "single"
+    assert "objects/" + "b" * 64 in body["url"]
+    query = parse_qs(urlsplit(body["url"]).query)
     assert "x-amz-checksum-sha256" in query["X-Amz-SignedHeaders"][0].split(";")
 
 
@@ -527,19 +480,6 @@ def test_single_put_with_the_checksum_lands_and_completes(
     assert bkt.head(digest) == len(data)
 
 
-def test_single_completion_succeeds_on_matching_size(
-    client: TestClient, bkt: Bucket, auth: dict[str, str]
-) -> None:
-    digest, size = _put_blob(bkt, b"ok")
-    r = client.post(
-        "/store/uploads/complete",
-        json={"hash": digest, "size": size},
-        headers=auth,
-    )
-    assert r.status_code == 200
-    assert r.json() == {"state": "present"}
-
-
 def _publish(client: TestClient, auth: dict[str, str], digest: str, size: int) -> None:
     r = client.put(
         "/store/pointers/pub.nc", json={"files": [_file(digest, size)]}, headers=auth
@@ -672,6 +612,7 @@ def test_a_refused_request_is_422(
 
     assert r.status_code == 422
     assert detail in str(r.json()["detail"])
+    assert client.get("/store/pointers/t").status_code == 404
     for digest, size in (blobs["plain"], blobs["published"]):
         assert bkt.head(digest) == size
 
@@ -750,16 +691,6 @@ def test_a_run_presign_records_the_digest_for_the_run(
     assert pending(db) == {("b" * 64, run.id)}
 
 
-def test_a_present_blob_is_recorded_for_the_run(
-    client: TestClient, bkt: Bucket, db: Session, run: Run, auth: dict[str, str]
-) -> None:
-    digest, size = _put_blob(bkt, b"here")
-
-    client.post("/store/uploads", json={"hash": digest, "size": size}, headers=auth)
-
-    assert pending(db) == {(digest, run.id)}
-
-
 @pytest.mark.usefixtures("small_parts")
 def test_part_presign_records_the_blob_and_each_part(
     client: TestClient, db: Session, run: Run, auth: dict[str, str]
@@ -796,18 +727,13 @@ def test_pending_rows_expire_with_the_run_token(db: Session, run: Run) -> None:
     run.completed_at = now
     db.commit()
     assert pending_upload_live(db, now) == {"a" * 64}  # inside the grace
-    assert pending_upload_live(db, now + timedelta(hours=2)) == set()
-    assert pending(db) == set()
-
-
-def test_an_unpublished_terminal_run_keeps_its_rows(db: Session, run: Run) -> None:
-    db.add(StorePendingUpload(digest="a" * 64, run_id=run.id))
-    run.status = RunStatus.COMPLETED
-    run.completed_at = utcnow()
     run.published = False
     db.commit()
-
-    assert pending_upload_live(db, utcnow() + timedelta(days=9)) == {"a" * 64}
+    assert pending_upload_live(db, now + timedelta(days=9)) == {"a" * 64}
+    run.published = None
+    db.commit()
+    assert pending_upload_live(db, now + timedelta(hours=2)) == set()
+    assert pending(db) == set()
 
 
 @pytest.mark.usefixtures("small_parts")
@@ -823,16 +749,6 @@ def test_a_blob_of_identical_parts_completes(
     assert r.json() == {"state": "present"}
     _publish(client, auth, digest, len(data))
     assert client.get(f"/store/objects/{digest}").content == data
-
-
-@pytest.mark.usefixtures("small_parts")
-def test_a_normal_chunked_completion_still_succeeds(
-    client: TestClient, auth: dict[str, str]
-) -> None:
-    data = bytes(range(25))
-    digest, hashes = _put_parts(client, auth, data)
-
-    assert _complete(client, auth, digest, len(data), hashes).status_code == 200
 
 
 @pytest.mark.usefixtures("small_parts")
@@ -887,83 +803,38 @@ def _limit_expensive(app: FastAPI) -> None:
 
 
 @pytest.mark.usefixtures("small_parts")
-def test_repro_a_refused_completion_spends_another_runs_budget(
-    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str]
-) -> None:
-    _limit_expensive(app)
-    foreign = str(_run(db).project_id)
-    other = mint_run_token(db, _run(db).id)
-    db.commit()
-    body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
-
-    refused = client.post(
-        "/store/uploads/complete", json={**body, "project_id": foreign}, headers=auth
-    )
-    victim = client.post(
-        "/store/uploads/complete",
-        json=body,
-        headers={"Authorization": f"Bearer {other}"},
-    )
-
-    assert refused.status_code == 403
-    assert "belongs to another project" in refused.json()["detail"]
-    assert victim.status_code != 429, (
-        "another run's refused call spent this run's budget"
-    )
-
-
-@pytest.mark.usefixtures("small_parts")
-def test_repro_a_refused_completion_of_another_run_spends_this_runs_budget(
-    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str], run: Run
-) -> None:
-    _limit_expensive(app)
-    other = _run(db)
-    other_auth = {"Authorization": f"Bearer {mint_run_token(db, other.id)}"}
-    db.commit()
-    body = {"hash": "c" * 64, "size": 1, "parts": ["a" * 64]}
-
-    foreign = client.post(
-        "/store/uploads/complete",
-        json={**body, "project_id": str(run.project_id)},
-        headers=other_auth,
-    )
-    own = client.post("/store/uploads/complete", json=body, headers=auth)
-
-    assert foreign.status_code == 403
-    assert "belongs to another project" in foreign.json()["detail"]
-    assert own.status_code != 429, "another run's refused request spent this budget"
-
-
-@pytest.mark.usefixtures("small_parts")
-def test_two_runs_from_one_ip_have_separate_parts_budgets(
-    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str]
+@pytest.mark.parametrize("route", ["parts", "complete"])
+def test_two_runs_from_one_ip_have_separate_budgets(
+    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str], route: str
 ) -> None:
     _limit_expensive(app)
     other_auth = {"Authorization": f"Bearer {mint_run_token(db, _run(db).id)}"}
     db.commit()
     body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
 
-    first = client.post("/store/uploads/parts", json=body, headers=auth)
-    second = client.post("/store/uploads/parts", json=body, headers=other_auth)
+    codes = [
+        client.post(f"/store/uploads/{route}", json=body, headers=h).status_code
+        for h in (auth, other_auth)
+    ]
 
-    assert first.status_code == 200, first.status_code
-    assert second.status_code == 200, second.status_code
+    assert codes == [{"parts": 200, "complete": 422}[route]] * 2
 
 
 @pytest.mark.usefixtures("small_parts")
-def test_a_refused_parts_call_spends_no_budget(
-    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str]
+@pytest.mark.parametrize("route", ["parts", "complete"])
+def test_a_refused_call_spends_no_budget(
+    app: FastAPI, client: TestClient, db: Session, auth: dict[str, str], route: str
 ) -> None:
     _limit_expensive(app)
     foreign = str(_run(db).project_id)
     db.commit()
     body = {"hash": "c" * 64, "size": 11, "parts": ["a" * 64, "b" * 64]}
 
-    refused = client.post(
-        "/store/uploads/parts", json={**body, "project_id": foreign}, headers=auth
-    )
-    allowed = client.post("/store/uploads/parts", json=body, headers=auth)
+    url = f"/store/uploads/{route}"
+
+    refused = client.post(url, json={**body, "project_id": foreign}, headers=auth)
+    allowed = client.post(url, json=body, headers=auth)
 
     assert refused.status_code == 403
     assert "belongs to another project" in refused.json()["detail"]
-    assert allowed.status_code == 200, allowed.status_code
+    assert allowed.status_code == {"parts": 200, "complete": 422}[route], allowed.text

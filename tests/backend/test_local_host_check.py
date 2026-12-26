@@ -19,37 +19,29 @@ def _status(
     return client.request(method, path, headers={"host": host}, json={}).status_code
 
 
-@pytest.mark.parametrize(
-    ("method", "path"),
-    [
+def test_local_mode_answers_loopback_names_only() -> None:
+    client = TestClient(build(mode="local"))
+
+    for host in (
+        "localhost:8000",
+        "127.0.0.1:8000",
+        "[::1]:8000",
+        "LOCALHOST:8000",
+        "localhost",
+    ):
+        assert _status(client, host) == 200, host
+    assert _status(client, "") == 400
+    for method, path in (
         ("POST", CONNECTION_TEST),
         ("PUT", INSTANCE_WRITE),
         ("GET", "/"),
         ("GET", OPENAPI),
-    ],
-)
-def test_foreign_host_is_refused_in_local_mode(method: str, path: str) -> None:
-    client = TestClient(build(mode="local"))
-    response = client.request(
-        method, path, headers={"host": FOREIGN}, json={"base_url": "http://x"}
-    )
-    assert response.status_code == 400
-    assert response.text == "Invalid host header"
-
-
-@pytest.mark.parametrize(
-    "host",
-    ["localhost:8000", "127.0.0.1:8000", "[::1]:8000", "LOCALHOST:8000", "localhost"],
-)
-def test_loopback_hosts_pass_in_local_mode(host: str) -> None:
-    client = TestClient(build(mode="local"))
-    assert _status(client, host) == 200
-
-
-def test_missing_host_is_refused() -> None:
-    client = TestClient(build(mode="local"))
-    response = client.get(OPENAPI, headers={"host": ""})
-    assert response.status_code == 400
+    ):
+        response = client.request(
+            method, path, headers={"host": FOREIGN}, json={"base_url": "http://x"}
+        )
+        assert response.status_code == 400, path
+        assert response.text == "Invalid host header"
 
 
 @pytest.mark.parametrize(

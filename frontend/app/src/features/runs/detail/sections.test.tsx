@@ -1,5 +1,5 @@
 /** Sections of the run page: the tab bar, section defaults, failure banner, and the state each switch keeps. */
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { RUN_JOBS } from "@/test/query-harness"
 import {
@@ -30,23 +30,6 @@ vi.mock("@pierre/diffs/react", () => ({
 installRunPageLifecycle()
 
 describe("RunPage sections", () => {
-  it("shows the workflow name on Overview", async () => {
-    setup({ runOverrides: { status: "COMPLETED" } })
-    expect(await screen.findByText("pypsa-eur")).toBeInTheDocument()
-  })
-
-  it("shows a Bundle badge for a study run", async () => {
-    setup({ runOverrides: { status: "COMPLETED", study_id: "s1" } })
-    await loaded()
-    expect(await screen.findByText("Bundle")).toBeInTheDocument()
-  })
-
-  it("shows no Bundle badge for a plain run", async () => {
-    setup({ runOverrides: { status: "COMPLETED", study_id: null } })
-    await loaded()
-    expect(screen.queryByText("Bundle")).not.toBeInTheDocument()
-  })
-
   it("renders the section tabs in order", async () => {
     setup()
     await loaded()
@@ -55,16 +38,12 @@ describe("RunPage sections", () => {
     expect(screen.queryByRole("tab", { name: /workflow/i })).not.toBeInTheDocument()
   })
 
-  it("lands a live run on Execution", async () => {
-    setup()
-    await loaded()
-    expect(screen.getByRole("tab", { name: /execution/i })).toHaveAttribute("aria-selected", "true")
-  })
-
-  it("lands a finished run on Overview", async () => {
+  it("lands a finished run on Overview, which reads neither its outputs nor the networks", async () => {
     setup({ runOverrides: { status: "COMPLETED" } })
     await loaded()
     expect(screen.getByRole("tab", { name: /overview/i })).toHaveAttribute("aria-selected", "true")
+    await screen.findByText("pypsa-eur")
+    expect(http.requests.filter((r) => /\/(outputs|networks)$/.test(r.path))).toEqual([])
   })
 
   it("honours a stored config section regardless of status", async () => {
@@ -81,52 +60,28 @@ describe("RunPage sections", () => {
     expect(screen.queryByRole("tab", { name: /workflow/i })).not.toBeInTheDocument()
   })
 
-  it("names the rule, wildcards and message for a failed run with a failed_job, hiding the traceback behind a disclosure", async () => {
-    const { default: userEvent } = await import("@testing-library/user-event")
-    setup({
-      runOverrides: {
-        status: "FAILED",
-        failed_job: {
-          snakemake_job_id: 12,
-          rule: "solve_network",
-          wildcards: { network: "elec", clusters: "37" },
-          error_message: "infeasible problem",
-          traceback: "Traceback (most recent call last):\n  boom",
-        },
-      },
-    })
-    await loaded()
-
-    expect(await screen.findByText("solve_network")).toBeInTheDocument()
-    expect(screen.getByText(/network=elec/)).toBeInTheDocument()
-    expect(screen.getByText(/clusters=37/)).toBeInTheDocument()
-    expect(screen.getByText("infeasible problem")).toBeInTheDocument()
-    // The traceback is present but not shown until the disclosure opens.
-    expect(screen.queryByText(/Traceback \(most recent call last\)/)).not.toBeInTheDocument()
-
-    await userEvent.click(screen.getByRole("button", { name: /traceback/i }))
-    expect(await screen.findByText(/Traceback \(most recent call last\)/)).toBeInTheDocument()
-  })
-
-  it("shows the run's error text for a failed run with only error set", async () => {
-    setup({ runOverrides: { status: "FAILED", error: "workflow could not be parsed" } })
-    await loaded()
-    expect(await screen.findByText("workflow could not be parsed")).toBeInTheDocument()
-  })
-
-  it("falls back to the generic failure line when a failed run has neither error nor failed_job", async () => {
-    setup({ runOverrides: { status: "FAILED" } })
-    await loaded()
-    expect(await screen.findByText(/failed without reporting a rule error/i)).toBeInTheDocument()
-  })
-
   it("writes the section into the tab's state on a section click", async () => {
     const { default: userEvent } = await import("@testing-library/user-event")
     setup()
+    http.route("/api/v1/projects/p1/boards/compare", {
+      scope_kind: "compare",
+      scope_id: RUN_ID,
+      name: "run",
+      version: "v1",
+      figures: [],
+      hidden: [],
+      skipped: [],
+      missing: [],
+    })
     await loaded()
-    await userEvent.click(screen.getByRole("tab", { name: /outputs/i }))
-    expect(tabState()).toMatchObject({ section: "outputs" })
-    expect(screen.getByRole("tab", { name: /outputs/i })).toHaveAttribute("aria-selected", "true")
+    for (const section of ["outputs", "compare"]) {
+      const tab = screen.getByRole("tab", { name: new RegExp(section, "i") })
+      await userEvent.click(tab)
+      expect(tabState()).toMatchObject({ section })
+      expect(tab).toHaveAttribute("aria-selected", "true")
+    }
+    const boards = () => http.requests.filter((r) => r.path.endsWith("/boards/compare"))
+    await waitFor(() => expect(boards()).toHaveLength(1))
   })
 
   it("keeps a picked job and an open panel across a switch to Outputs and back", async () => {

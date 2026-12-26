@@ -23,21 +23,15 @@ afterEach(() => vi.useRealTimers())
 describe("useClock", () => {
   const axes = { a: axisAt(0, 3), b: axisAt(1, 3) }
 
-  it("resolves each layer's time from the live value", () => {
-    const { result } = renderHook(() =>
-      useClock({ axes, value: { step: "snapshot", at: T0 + 2 * H }, onValue: () => {} }),
-    )
-    expect(result.current.times.a!.shown).toBe(T0 + 2 * H)
-    expect(result.current.times.b!.shown).toBe(T0 + H)
-  })
-
   it("keeps a scrub local and hands only the commit to the tab field", () => {
     const onValue = vi.fn()
     const { result } = renderHook(() =>
       useClock({ axes, value: { step: "snapshot", at: T0 }, onValue }),
     )
     act(() => result.current.setLive({ step: "snapshot", at: T0 + 4 * H }))
+    // b has no snapshot at 4 h, so it shows its own earlier one.
     expect(result.current.times.a!.shown).toBe(T0 + 4 * H)
+    expect(result.current.times.b!.shown).toBe(T0 + 3 * H)
     expect(onValue).not.toHaveBeenCalled()
     act(() => result.current.commit({ step: "snapshot", at: T0 + 4 * H }))
     expect(onValue).toHaveBeenCalledWith({ step: "snapshot", at: T0 + 4 * H })

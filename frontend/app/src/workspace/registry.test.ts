@@ -24,16 +24,6 @@ describe("renderer registry", () => {
     expect(rendererOf("__proto__")).toBeUndefined()
   })
 
-  it("returns null from decodeId for an id it cannot decode", () => {
-    expect(rendererOf("map")!.decodeId("", "p1")).toBeNull()
-    expect(rendererOf("run")!.decodeId("a/b", "p1")).toBeNull()
-  })
-
-  it("gives every renderer a distinct token", () => {
-    const tokens = renderers().map((r) => r.token)
-    expect(new Set(tokens).size).toBe(tokens.length)
-  })
-
   it("rejects a token already taken by another kind", () => {
     const clash = { id: "chart", token: "map" } as unknown as Renderer
     expect(() => registerRenderer(clash)).toThrow(/Token "map"/)

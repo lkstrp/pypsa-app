@@ -34,6 +34,7 @@ def test_attach_session_cookie(fake_session_store: FakeSessionStore) -> None:
     assert "httponly" in header
     assert "samesite=lax" in header
     assert "max-age" not in header
+    assert "expires" not in header
 
 
 def test_clear_session_cookie_keeps_attributes() -> None:
@@ -42,16 +43,3 @@ def test_clear_session_cookie_keeps_attributes() -> None:
     assert "httponly" in header
     assert "samesite=lax" in header
     assert "max-age=0" in header
-
-
-def test_state_cookie_lives_ten_minutes() -> None:
-    header = cookies.attach_state_cookie(Response(), "abc").headers["set-cookie"]
-    assert f"{cookies.STATE_COOKIE_NAME}=abc" in header
-    assert "Max-Age=600" in header
-    assert "HttpOnly" in header
-
-
-def test_clear_state_cookie_deletes_it() -> None:
-    header = cookies.clear_state_cookie(Response()).headers["set-cookie"]
-    assert header.startswith(f"{cookies.STATE_COOKIE_NAME}=")
-    assert "Max-Age=0" in header

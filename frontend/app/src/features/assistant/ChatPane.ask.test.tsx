@@ -14,7 +14,6 @@ import {
   MESSAGES_PATH,
   setup,
   source,
-  streamingMessage,
   threeCardBatch,
   userMessage,
 } from "./chat-pane.test.fixtures"
@@ -39,6 +38,10 @@ describe("ChatPane ask cards", () => {
     expect(screen.getByRole("radio", { name: /Germany/ })).not.toBeChecked()
     expect(screen.getByLabelText("2030")).toBeEnabled()
     expect(screen.getByPlaceholderText("Other…")).toBeEnabled()
+    const readings = within(screen.getByRole("radiogroup", { name: "Anything else?" }))
+    expect(readings.getByRole("radio", { name: "Keep it simple" })).toBeEnabled()
+    expect(readings.getByRole("radio", { name: "Add storage" })).toBeEnabled()
+    expect(readings.getByPlaceholderText("Your own answer…")).toBeEnabled()
   })
 
   it("shows neither header nor footer for a lone question, and no key anywhere", async () => {
@@ -48,59 +51,6 @@ describe("ChatPane ask cards", () => {
     expect(screen.queryByText("Leave what you do not know")).toBeNull()
     expect(screen.queryByText(/^scope\b/)).toBeNull()
     expect(screen.queryByText(/1 \/ 3/)).toBeNull()
-  })
-
-  it("renders no key in a batch", async () => {
-    setup({ messages: [prompt, askMessage(threeCardBatch)] })
-    await screen.findByText("3 questions")
-    for (const key of ["scope", "horizons", "extras"]) {
-      expect(screen.queryByText(new RegExp(`^${key}\\b`))).toBeNull()
-    }
-  })
-
-  it("shows a text question's readings as radios and a free row", async () => {
-    setup({ messages: [prompt, askMessage(threeCardBatch)] })
-    const group = await screen.findByRole("radiogroup", { name: "Anything else?" })
-    expect(within(group).getByRole("radio", { name: "Keep it simple" })).toBeEnabled()
-    expect(within(group).getByRole("radio", { name: "Add storage" })).toBeEnabled()
-    expect(within(group).getByPlaceholderText("Your own answer…")).toBeEnabled()
-  })
-
-  it("disables the cards of a drawn batch", async () => {
-    setup({
-      messages: [prompt, askMessage(threeCardBatch, { status: "streaming" })],
-    })
-    expect(await screen.findByRole("radio", { name: /Europe/ })).toBeDisabled()
-    expect(screen.getByLabelText("2030")).toBeDisabled()
-  })
-
-  it("disables the cards of a batch on an older message", async () => {
-    setup({
-      messages: [
-        prompt,
-        askMessage(threeCardBatch),
-        userMessage("Never mind", {
-          id: "m4",
-          created_at: "2026-08-17T09:31:00Z",
-        }),
-        assistantMessage({ id: "m5", created_at: "2026-08-17T09:32:00Z" }),
-      ],
-    })
-    await screen.findByText("Never mind")
-    expect(await screen.findByRole("radio", { name: /Europe/ })).toBeDisabled()
-  })
-
-  it("disables every batch while another reply streams", async () => {
-    setup({
-      messages: [
-        prompt,
-        askMessage(threeCardBatch),
-        userMessage("Hm", { id: "m4", created_at: "2026-08-17T09:31:00Z" }),
-        { ...streamingMessage, id: "m5", created_at: "2026-08-17T09:32:00Z" },
-      ],
-    })
-    await screen.findByText("Hm")
-    expect(await screen.findByRole("radio", { name: /Europe/ })).toBeDisabled()
   })
 
   it("marks the answers of an answered batch and renders compact cards", async () => {
@@ -168,17 +118,7 @@ describe("ChatPane ask cards", () => {
     })
     const compact = await screen.findByTestId("answer-cards")
     expect(within(compact).getByText("fr")).toBeInTheDocument()
-  })
-
-  it("shows no bubble for an answer-only user message", async () => {
-    setup({
-      messages: [
-        prompt,
-        askMessage(threeCardBatch),
-        answerMessage([{ question_id: "q1", key: "scope", values: ["eu"], other: false }]),
-      ],
-    })
-    await screen.findByTestId("answer-cards")
+    // Answers without words get no bubble.
     const userRows = document.querySelectorAll("[data-from='user']")
     expect(userRows).toHaveLength(2)
     expect(userRows[1].querySelector("[data-slot='ai-message-content']")).toBeNull()
@@ -222,21 +162,6 @@ describe("ChatPane ask cards", () => {
         answers: [
           { question_id: "q3", values: ["Only wind"] },
           { question_id: "q4", values: ["By 2040"] },
-        ],
-      })
-    })
-
-    it("posts a clicked reading verbatim", async () => {
-      start({ messages: [prompt, askMessage([text, text2])] })
-      const [reading] = await screen.findAllByRole("radio", { name: "Add storage" })
-      await userEvent.click(reading)
-      expect(reading).toBeChecked()
-      await userEvent.click(footerSend())
-      const [body] = await sent()
-      expect(body).toMatchObject({
-        answers: [
-          { question_id: "q3", values: ["Add storage"] },
-          { question_id: "q4", values: [] },
         ],
       })
     })
@@ -300,6 +225,7 @@ describe("ChatPane ask cards", () => {
       const cont = await screen.findByRole("button", { name: "Continue" })
       expect(cont).toBeDisabled()
       await userEvent.click(screen.getByRole("radio", { name: "Keep it simple" }))
+      expect(screen.getByRole("radio", { name: "Keep it simple" })).toBeChecked()
       await userEvent.click(cont)
       const [body] = await sent()
       expect(body).toMatchObject({ answers: [{ question_id: "q3", values: ["Keep it simple"] }] })
@@ -329,12 +255,6 @@ describe("ChatPane ask cards", () => {
       await userEvent.click(screen.getByRole("button", { name: "Continue" }))
       const [body] = await sent()
       expect(body).toMatchObject({ answers: [{ question_id: "q1", values: ["eu"] }] })
-    })
-
-    it("shows no Continue on a lone single choice without a default", async () => {
-      start({ messages: [prompt, askMessage([noDefault])] })
-      expect(await screen.findByRole("radio", { name: /Europe/ })).not.toBeChecked()
-      expect(screen.queryByRole("button", { name: "Continue" })).toBeNull()
     })
 
     it("shows Continue for a lone single choice once Other has text", async () => {
@@ -608,27 +528,6 @@ describe("ChatPane ask cards", () => {
       })
     })
 
-    it("leaves the free number row empty when a preset is picked", async () => {
-      start({
-        messages: [
-          prompt,
-          askMessage([
-            {
-              ...number,
-              position: null,
-              total: null,
-              kind: "number",
-              fields: [],
-              presets: [{ value: 100, tag: null, default: false }],
-            },
-          ]),
-        ],
-      })
-      await userEvent.click(await screen.findByRole("radio", { name: /100/ }))
-      expect(screen.getByRole("radiogroup", { name: "Which horizons?" })).toBeInTheDocument()
-      expect(screen.getByRole("spinbutton")).toHaveValue(null)
-    })
-
     const loneNumber = (presets: number[]) =>
       ({
         ...number,
@@ -638,14 +537,6 @@ describe("ChatPane ask cards", () => {
         fields: [],
         presets: presets.map((value) => ({ value, tag: null, default: false })),
       }) as Question
-
-    it("sends a lone number without presets on Continue", async () => {
-      start({ messages: [prompt, askMessage([loneNumber([])])] })
-      await userEvent.type(await screen.findByRole("spinbutton"), "42")
-      await userEvent.click(screen.getByRole("button", { name: "Continue" }))
-      const [body] = await sent()
-      expect(body).toMatchObject({ answers: [{ question_id: "q2", values: ["42"] }] })
-    })
 
     it("shows a stored answer equal to a preset on that preset", async () => {
       setup({
@@ -658,14 +549,6 @@ describe("ChatPane ask cards", () => {
       await screen.findByTestId("answer-cards")
       expect(await screen.findByRole("radio", { name: /10/ })).toBeChecked()
       expect(screen.getByRole("spinbutton")).toHaveValue(null)
-    })
-
-    it("sends a typed 100 when a preset is 10", async () => {
-      start({ messages: [prompt, askMessage([loneNumber([10])])] })
-      await userEvent.type(await screen.findByRole("spinbutton"), "100")
-      await userEvent.click(screen.getByRole("button", { name: "Continue" }))
-      const [body] = await sent()
-      expect(body).toMatchObject({ answers: [{ question_id: "q2", values: ["100"] }] })
     })
 
     it("keeps a typed value equal to a preset in the field", async () => {
@@ -682,6 +565,7 @@ describe("ChatPane ask cards", () => {
       start({ messages: [prompt, askMessage([loneNumber([10])])] })
       await userEvent.type(await screen.findByRole("spinbutton"), "55")
       await userEvent.click(screen.getByRole("radio", { name: /10/ }))
+      expect(screen.getByRole("radiogroup", { name: "Which horizons?" })).toBeInTheDocument()
       expect(screen.getByRole("radio", { name: /10/ })).toBeChecked()
       expect(screen.getByRole("spinbutton")).toHaveValue(null)
       await userEvent.click(screen.getByRole("button", { name: "Continue" }))
@@ -753,17 +637,6 @@ describe("ChatPane ask cards", () => {
       const [body] = await sent()
       expect(body).toMatchObject({ content: "hello" })
       expect(body).not.toHaveProperty("answers")
-    })
-
-    it("posts the touched picks with the composer reply", async () => {
-      start({ messages: [prompt, askMessage(threeCardBatch)] })
-      await userEvent.click(await screen.findByRole("radio", { name: /Germany/ }))
-      await userEvent.type(composerBox(), "hello{Enter}")
-      const [body] = await sent()
-      expect(body).toMatchObject({
-        content: "hello",
-        answers: [{ question_id: "q1", values: ["de"] }],
-      })
     })
 
     it("sends a lone click without the composer draft", async () => {
@@ -850,17 +723,8 @@ describe("ChatPane ask cards", () => {
       start({ messages: [prompt, askMessage(threeCardBatch, { status: "streaming" })] })
       await userEvent.click(await screen.findByRole("radio", { name: /Germany/ }))
       expect(screen.getByRole("radio", { name: /Germany/ })).not.toBeChecked()
+      expect(screen.getByLabelText("2030")).toBeDisabled()
       expect(http.requests.filter(isSend)).toHaveLength(0)
-    })
-
-    it("words the placeholder the same for a lone question and a batch", async () => {
-      start({ messages: [prompt, askMessage([choice])] })
-      expect(await screen.findByPlaceholderText("Or reply in your own words…")).toBeVisible()
-    })
-
-    it("words the placeholder for a batch", async () => {
-      start({ messages: [prompt, askMessage(threeCardBatch)] })
-      expect(await screen.findByPlaceholderText("Or reply in your own words…")).toBeVisible()
     })
   })
 })

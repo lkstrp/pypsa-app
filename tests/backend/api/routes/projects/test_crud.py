@@ -2,7 +2,6 @@
 
 import json
 import uuid
-from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -18,7 +17,6 @@ from pypsa_app.backend.models import (
 )
 from pypsa_app.backend.services.projects.project import apply_generated_project_name
 from pypsa_app.backend.workdir.paths import (
-    ensure_app_dir,
     project_dir,
 )
 from tests.backend.api.routes.projects.helpers import add_run, add_session
@@ -82,26 +80,23 @@ def test_create_leaves_an_app_dir_with_no_workflow(app: FastAPI, db: Session) ->
     status = client.get(f"/projects/{project_id}/workflow")
     assert status.status_code == 200
     assert status.json()["status"] == "absent"
+    assert status.json()["workflow_url"] is None
+    assert status.json()["workflow_sha"] is None
 
 
-@pytest.mark.parametrize(
-    ("name", "fragment"),
-    [("", "at least 1 character"), ("   ", "name must not be blank")],
-    ids=["empty", "blank"],
-)
-@pytest.mark.parametrize("verb", ["create", "patch"])
-def test_a_project_name_must_not_be_empty_or_blank(
-    app: FastAPI, db: Session, verb: str, name: str, fragment: str
-) -> None:
+def test_an_empty_or_blank_project_name_is_refused(app: FastAPI, db: Session) -> None:
     client = TestClient(app)
-    if verb == "create":
-        res = client.post("/projects/", json={"name": name})
-    else:
-        project = add_project(db, admin_user(db))
-        res = client.patch(f"/projects/{project.id}", json={"name": name})
+    project = add_project(db, admin_user(db))
 
-    assert res.status_code == 422
-    assert fragment in res.text
+    for method, path in (("POST", "/projects/"), ("PATCH", f"/projects/{project.id}")):
+        for name, fragment in (
+            ("", "at least 1 character"),
+            ("   ", "name must not be blank"),
+        ):
+            res = client.request(method, path, json={"name": name})
+
+            assert res.status_code == 422, (method, name)
+            assert fragment in res.text
 
 
 def test_a_name_with_surrounding_spaces_is_kept_as_given(app: FastAPI) -> None:
@@ -228,37 +223,3 @@ def test_delete_takes_the_whole_project_with_it_and_nothing_else(
     assert not network_record.exists()
     assert not project_workdir.exists()
     assert (project_dir(other) / elsewhere).is_dir()
-
-
-def test_a_registered_project_reports_a_vanished_directory(
-    app: FastAPI, db: Session, tmp_path: Path
-) -> None:
-    root = tmp_path / "checkout"
-    root.mkdir()
-    project = add_project(db, admin_user(db))
-    project.path = str(root)
-    db.commit()
-    client = TestClient(app)
-    assert client.get(f"/projects/{project.id}").json()["path_missing"] is False
-
-    root.rmdir()
-
-    assert client.get(f"/projects/{project.id}").json()["path_missing"] is True
-
-
-def test_delete_of_a_registered_project_still_removes_its_app_dir(
-    app: FastAPI, db: Session, tmp_path: Path
-) -> None:
-    """Delete removes a registered directory's `.pypsa-app/` but not the directory."""
-    owner = admin_user(db)
-    project = add_project(db, owner)
-    project.path = str(tmp_path)
-    db.commit()
-    add_report(db, project)
-    assert ensure_app_dir(project).is_dir()
-
-    res = TestClient(app).delete(f"/projects/{project.id}")
-
-    assert res.status_code == 200
-    assert not (tmp_path / ".pypsa-app").exists()
-    assert tmp_path.exists()

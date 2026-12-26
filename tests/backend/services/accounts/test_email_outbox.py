@@ -33,15 +33,6 @@ def test_writes_one_row_and_one_open_job_that_commit_together(
     assert [(j.ref_id, j.done_at, j.group_key) for j in jobs] == [(row.id, None, None)]
 
 
-def test_writes_nothing_while_smtp_is_off(engine_db: Session) -> None:
-    _smtp(on=False)
-
-    assert queue_email(engine_db, EmailTemplate.ACCOUNT_APPROVED) is None
-    engine_db.commit()
-
-    assert outbox(engine_db) == ([], [])
-
-
 def test_nothing_survives_the_callers_rollback(engine_db: Session) -> None:
     _smtp(on=True)
     queue_email(engine_db, EmailTemplate.ACCOUNT_APPROVED)

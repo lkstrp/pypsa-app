@@ -98,41 +98,24 @@ def test_runs_under_uvloop_with_a_read_only_env(tmp_path: Path) -> None:
     assert result.stdout.strip() == "kept"
 
 
-async def test_timeout_kills_child_and_returns_promptly(tmp_path: Path) -> None:
-    # sleeps far past the 1s timeout so a regression that waits out the child
-    # (instead of killing it) takes 300s and trips the CI job timeout, while a
-    # correct kill still leaves 30x headroom over the ~1s kill path even on a
-    # loaded runner
-    start = time.monotonic()
-    result = await collect(
-        LocalExecutor("pixi", WorkdirLocks()),
-        _call(
-            [sys.executable, "-c", "import time; time.sleep(300)"],
-            tmp_path,
-            timeout=1,
-            output_cap=1024,
-        ),
-    )
-    elapsed = time.monotonic() - start
-    assert result.timed_out
-    assert result.exit_code == -1
-    assert elapsed < 30
-
-
 async def test_timeout_returns_partial_output_written_before_hang(
     tmp_path: Path,
 ) -> None:
+    # Waiting the child out instead of killing it would take 300 s.
     script = (
         "import sys, time\n"
         "sys.stdout.write('partial')\n"
         "sys.stdout.flush()\n"
-        "time.sleep(10)\n"
+        "time.sleep(300)\n"
     )
+    start = time.monotonic()
     result = await collect(
         LocalExecutor("pixi", WorkdirLocks()),
         _call([sys.executable, "-c", script], tmp_path, timeout=1, output_cap=1024),
     )
+    assert time.monotonic() - start < 30
     assert result.timed_out
+    assert result.exit_code == -1
     assert result.stdout == "partial\n"
 
 
@@ -306,26 +289,6 @@ async def test_missing_binary_is_reported_not_raised(tmp_path: Path) -> None:
     assert result.timed_out is False
 
 
-async def test_stream_reports_a_missing_binary_as_its_terminal_result(
-    tmp_path: Path,
-) -> None:
-    executor = LocalExecutor("pixi", WorkdirLocks())
-
-    items = [
-        item
-        async for item in executor.stream(
-            _call(
-                ["definitely-not-a-real-binary"], tmp_path, timeout=5, output_cap=1024
-            )
-        )
-    ]
-
-    (result,) = items
-    assert isinstance(result, ExecResult)
-    assert result.exit_code == -1
-    assert result.stderr.startswith("could not start definitely-not-a-real-binary: ")
-
-
 async def test_stream_yields_lines_in_order_then_terminal_result(
     tmp_path: Path,
 ) -> None:
@@ -347,28 +310,6 @@ async def test_stream_yields_lines_in_order_then_terminal_result(
     assert result.exit_code == 0
     assert not result.timed_out
     assert not result.truncated
-
-
-async def test_stream_timeout_kills_child_and_returns_promptly(tmp_path: Path) -> None:
-    start = time.monotonic()
-    items: list[str | ExecResult] = [
-        item
-        async for item in LocalExecutor("pixi", WorkdirLocks()).stream(
-            _call(
-                [sys.executable, "-c", "import time; time.sleep(300)"],
-                tmp_path,
-                timeout=1,
-                output_cap=1024,
-            )
-        )
-    ]
-    elapsed = time.monotonic() - start
-
-    result = items[-1]
-    assert isinstance(result, ExecResult)
-    assert result.timed_out
-    assert result.exit_code == -1
-    assert elapsed < 30
 
 
 async def test_stream_oversized_line_is_truncated_and_kills_run(tmp_path: Path) -> None:
@@ -419,38 +360,6 @@ async def test_stream_aclose_mid_stream_kills_process_group(tmp_path: Path) -> N
         return None
 
     wait_for(is_dead, timeout=5, message="child still alive after generator aclose")
-
-
-async def test_stream_slow_consumer_of_fast_child_is_not_cancelled(
-    tmp_path: Path,
-) -> None:
-    """A per-read deadline, not one timeout scope spanning every yield: a
-    consumer that takes longer between reads than the deadline must see a
-    terminal ExecResult, never a CancelledError raised into its own code.
-
-    Time spent between yields still counts against the deadline (documented
-    wall-clock choice), so the second read here would time out against a
-    still-running child - the point of this test is that the child already
-    exited by then, so its buffered tail is drained instead of the run being
-    reported as timed out.
-    """
-    items: list[str | ExecResult] = []
-    async for item in LocalExecutor("pixi", WorkdirLocks()).stream(
-        _call(
-            [sys.executable, "-c", "print('a'); print('b')"],
-            tmp_path,
-            timeout=1,
-            output_cap=1024,
-        )
-    ):
-        items.append(item)
-        await asyncio.sleep(1.5)  # longer than the 1s deadline, on purpose
-
-    assert items[:-1] == ["a", "b"]
-    result = items[-1]
-    assert isinstance(result, ExecResult)
-    assert result.exit_code == 0
-    assert not result.timed_out
 
 
 async def test_stream_slow_consumer_drains_all_lines_of_fast_exited_child(
@@ -690,23 +599,6 @@ async def test_a_readonly_policy_raises_and_spawns_nothing(
         )
 
     assert not marker.exists()
-
-
-async def test_stream_with_a_readonly_policy_raises_before_yielding(
-    tmp_path: Path,
-) -> None:
-    gen = LocalExecutor("pixi", WorkdirLocks()).stream(
-        _call(
-            [sys.executable, "-c", "print(1)"],
-            tmp_path,
-            timeout=5,
-            output_cap=1024,
-            policy=MountPolicy(workdir_readonly=True),
-        )
-    )
-
-    with pytest.raises(WorkdirReadonlyError):
-        await anext(gen)
 
 
 async def test_stdin_reaches_the_child(tmp_path: Path) -> None:

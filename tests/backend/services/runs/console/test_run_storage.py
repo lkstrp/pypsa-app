@@ -32,115 +32,57 @@ def _run_id() -> uuid.UUID:
     return uuid.uuid4()
 
 
-def test_append_creates_dir_and_returns_new_size() -> None:
+def test_append_creates_the_run_dir_and_returns_the_size_so_far() -> None:
     run_id = _run_id()
-    assert not console.local_path(run_id).parent.exists()
+    log = console.local_path(run_id)
+    assert log.relative_to(settings_module.settings.runs_path).parts == (
+        str(run_id),
+        "stdout.log",
+    )
+    assert not log.parent.exists()
+    assert console.size(run_id) == 0
 
-    size = console.append(run_id, "hello\n")
+    assert console.append(run_id, "hello\n") == 6
+    assert console.append(run_id, "world\n") == 12
 
-    assert console.local_path(run_id).parent.is_dir()
-    assert size == len(b"hello\n")
-    assert console.local_path(run_id).read_bytes() == b"hello\n"
+    assert console.size(run_id) == 12
+    assert log.read_bytes() == b"hello\nworld\n"
 
 
-def test_append_appends_and_accumulates_size() -> None:
+def test_read_returns_the_slice_and_nothing_past_the_end() -> None:
     run_id = _run_id()
-    console.append(run_id, "hello\n")
-
-    size = console.append(run_id, "world\n")
-
-    assert size == len(b"hello\nworld\n")
-    assert console.local_path(run_id).read_bytes() == b"hello\nworld\n"
-
-
-def test_size_is_zero_when_absent() -> None:
-    assert console.size(_run_id()) == 0
-
-
-def test_size_matches_file_size_after_append() -> None:
-    run_id = _run_id()
-    console.append(run_id, "0123456789")
-
-    assert console.size(run_id) == 10
-
-
-def test_read_returns_requested_slice() -> None:
-    run_id = _run_id()
+    assert console.read(run_id, offset=0, limit=10) == b""
     console.append(run_id, "0123456789")
 
     assert console.read(run_id, offset=2, limit=3) == b"234"
-
-
-def test_read_past_the_end_is_empty() -> None:
-    run_id = _run_id()
-    console.append(run_id, "0123456789")
-
     assert console.read(run_id, offset=100, limit=10) == b""
 
 
-def test_read_is_empty_when_absent() -> None:
-    assert console.read(_run_id(), offset=0, limit=10) == b""
-
-
-def test_tail_returns_the_last_lines_cut_at_a_newline() -> None:
+def test_tail_starts_at_a_line_unless_the_whole_log_fits() -> None:
     run_id = _run_id()
-    # Each line is 10 bytes ("line-NN\n" style content, fixed width so the
-    # cut point is easy to reason about independently of the implementation).
+    assert console.tail(run_id, max_bytes=100) == ""
     lines = [f"line-{i:02d}\n" for i in range(20)]
     console.append(run_id, "".join(lines))
-    line_width = len(lines[0])
 
-    # Ask for a window that lands mid-line: the tail should start cleanly at
-    # the next full line rather than a truncated fragment.
-    tail = console.tail(run_id, max_bytes=line_width * 3 + 4)
-
-    assert tail == "".join(lines[-3:])
-    assert not tail.startswith("ne-")
+    # The window lands in the middle of the fourth line from the end.
+    assert console.tail(run_id, max_bytes=len(lines[0]) * 3 + 4) == "".join(lines[-3:])
+    assert console.tail(run_id, max_bytes=4096) == "".join(lines)
 
 
-def test_tail_returns_whole_file_when_it_fits() -> None:
+def test_reset_keeps_the_directory_and_delete_removes_it() -> None:
     run_id = _run_id()
-    console.append(run_id, "solo line, no trailing newline")
-
-    tail = console.tail(run_id, max_bytes=4096)
-
-    assert tail == "solo line, no trailing newline"
-
-
-def test_tail_is_empty_when_absent() -> None:
-    assert console.tail(_run_id(), max_bytes=100) == ""
-
-
-def test_delete_removes_the_directory() -> None:
-    run_id = _run_id()
+    log = console.local_path(run_id)
     console.append(run_id, "hello\n")
 
-    console.delete(run_id)
-
-    assert not console.local_path(run_id).parent.exists()
-
-
-def test_delete_of_an_absent_dir_is_a_no_op() -> None:
-    console.delete(_run_id())
-
-
-def test_paths_sit_under_settings_runs_path() -> None:
-    run_id = _run_id()
-
-    run_dir = console.local_path(run_id).parent
-
-    assert run_dir.parent == settings_module.settings.runs_path
-    assert console.local_path(run_id) == run_dir / "stdout.log"
-
-
-def test_reset_unlinks_the_log_and_keeps_the_directory() -> None:
-    run_id = _run_id()
+    # Twice each, an absent log is a no-op.
+    for _ in range(2):
+        console.reset(run_id)
+        assert not log.exists()
+        assert log.parent.is_dir()
     console.append(run_id, "hello\n")
-
-    console.reset(run_id)
-
-    assert not console.local_path(run_id).exists()
-    console.reset(run_id)  # absent is a no-op
+    for _ in range(2):
+        console.delete(run_id)
+        assert not log.parent.exists()
 
 
 def test_resume_is_the_recorded_backend_offset_else_the_size() -> None:

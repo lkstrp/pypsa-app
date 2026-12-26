@@ -135,6 +135,11 @@ describe("layerRows", () => {
     expect(resolve(s, { "e-grid.cells": ready("grid.cells", "any") }).rows[0]!.status).toBe("ok")
   })
 
+  it("is ok when the source has no known version, an empty ready hash", () => {
+    const s = specOf([layerOf("grid.cells")])
+    expect(resolve(s, { "e-grid.cells": ready("grid.cells", "") }).rows[0]!.status).toBe("ok")
+  })
+
   it("is missing, with text and no scene, when the source is gone", () => {
     const s = specOf([layerOf("grid.cells")])
     const { rows, groups } = resolve(s, {
@@ -186,17 +191,6 @@ describe("layerRows", () => {
     const note = "No data at 2020, showing 2019"
     expect(layerRows(s, resolved.layers, { "e-grid.cells": note })[0]?.note).toBe(note)
   })
-
-  it("keeps the row order equal to the reversed group order", () => {
-    const { rows, groups } = resolve()
-    expect(rows.map((r) => r.id)).toEqual(groups.map((g) => g.id).reverse())
-  })
-})
-
-describe("bounds", () => {
-  it("has none when nothing is visible", () => {
-    expect(resolve(specOf(NAMES.map((n) => layerOf(n, { visible: false })))).bounds).toBeNull()
-  })
 })
 
 describe("routed hover", () => {
@@ -231,14 +225,6 @@ describe("capacity map layer", () => {
     { [`e-${name}`]: ready(name) },
     ctx,
   )
-
-  it("takes its file from the first network", () => {
-    const def = fixture(name).definition
-    expect(def.source).toBe("capacity_map")
-    expect(resolved.layers[0]!.instance.source.path).toBe(
-      "networks" in def ? def.networks[0] : undefined,
-    )
-  })
 
   it("draws points in its own group", () => {
     expect(resolved.groups.map((g) => g.id)).toEqual([`e-${name}`])

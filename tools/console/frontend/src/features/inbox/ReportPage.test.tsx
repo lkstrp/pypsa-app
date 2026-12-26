@@ -74,6 +74,12 @@ describe("Report page", () => {
     expect(within(list).getByText("trusted")).toBeInTheDocument()
     expect(within(list).getByText("1.2.3")).toBeInTheDocument()
     expect(within(list).getByText("u-9f3a")).toBeInTheDocument()
+    expect(within(list).getByText("staff@example.org")).toBeInTheDocument()
+    expect(within(list).getByText("filed")).toBeInTheDocument()
+    expect(within(list).getByText("#42")).toBeInTheDocument()
+    expect(within(list).getByText("Tracked upstream")).toBeInTheDocument()
+    expect(within(list).queryByText("Origin")).not.toBeInTheDocument()
+    expect(screen.queryByRole("region", { name: "Assistant" })).not.toBeInTheDocument()
     expect(screen.getByText("The map does not load after login")).toBeInTheDocument()
     expect(within(screen.getByRole("region", { name: "Contact" })).getByText("me@example.org")).toBeInTheDocument()
     expect(within(screen.getByRole("region", { name: "Client errors" })).getByText("x is undefined")).toBeInTheDocument()
@@ -83,15 +89,6 @@ describe("Report page", () => {
     const imgs = screen.getAllByRole("img")
     expect(imgs.map((i) => i.getAttribute("src"))).toEqual(["/api/inbox/f1/images/0", "/api/inbox/f1/images/1"])
     expect(http.requests.some((r) => r.method === "PATCH")).toBe(false)
-  })
-
-  it("shows the reporter, status, issue and note", async () => {
-    renderAt("/inbox/f1")
-    const list = await screen.findByLabelText("Facts")
-    expect(within(list).getByText("staff@example.org")).toBeInTheDocument()
-    expect(within(list).getByText("filed")).toBeInTheDocument()
-    expect(within(list).getByText("#42")).toBeInTheDocument()
-    expect(within(list).getByText("Tracked upstream")).toBeInTheDocument()
   })
 
   it("shows a dash for a report without a user hash", async () => {
@@ -125,13 +122,6 @@ describe("Report page", () => {
     expect(within(section).getByText('{"q":1}')).toBeInTheDocument()
     expect(within(section).getByText("open_map")).toBeInTheDocument()
     expect(within(section).getByText("boom")).toBeInTheDocument()
-  })
-
-  it("shows no origin or assistant section without them", async () => {
-    renderAt("/inbox/f1")
-    const list = await screen.findByLabelText("Facts")
-    expect(within(list).queryByText("Origin")).not.toBeInTheDocument()
-    expect(screen.queryByRole("region", { name: "Assistant" })).not.toBeInTheDocument()
   })
 
   it("shows the client environment", async () => {

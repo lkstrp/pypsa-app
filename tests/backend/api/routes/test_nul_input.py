@@ -59,43 +59,24 @@ def psycopg2_strings(db_engine: Engine) -> Iterator[None]:
 
 
 @pytest.mark.usefixtures("psycopg2_strings")
-@pytest.mark.parametrize(
-    ("method", "path", "kwargs"),
-    [
-        ("POST", "/projects/", {"json": {"name": "a\x00b"}}),
-        (
-            "GET",
-            "/projects/",
-            {"params": {"filter_q": '{"type":"text","value":"a\\u0000b"}'}},
-        ),
-        (
-            "GET",
-            "/runs/",
-            {
-                "params": {
-                    "filter_q": (
-                        '{"type":"in","field":"workflow","values":["a\\u0000b"]}'
-                    )
-                }
-            },
-        ),
-        ("GET", "/projects/{project_id}/members/lookup", {"params": {"q": "a\x00b"}}),
-    ],
-    ids=["create-project", "text-filter", "in-filter", "member-lookup"],
-)
-def test_nul_in_text_input_answers_422(
-    app: FastAPI, method: str, path: str, kwargs: dict[str, Any]
-) -> None:
+def test_a_nul_in_text_input_answers_422(app: FastAPI) -> None:
+    """A body name, a text and an in filter, and a member lookup."""
     client = TestClient(app, raise_server_exceptions=False)
-    if "{project_id}" in path:
-        created = client.post("/projects/", json={"name": "plain"})
-        assert created.status_code == 201, created.text
-        path = path.format(project_id=created.json()["id"])
+    created = client.post("/projects/", json={"name": "plain"})
+    assert created.status_code == 201, created.text
+    text = '{"type":"text","value":"a\\u0000b"}'
+    among = '{"type":"in","field":"workflow","values":["a\\u0000b"]}'
 
-    response = client.request(method, path, **kwargs)
-
-    assert response.status_code == 422, response.text
-    assert _NUL_DETAIL in response.json()["detail"]
+    for response in (
+        client.post("/projects/", json={"name": "a\x00b"}),
+        client.get("/projects/", params={"filter_q": text}),
+        client.get("/runs/", params={"filter_q": among}),
+        client.get(
+            f"/projects/{created.json()['id']}/members/lookup", params={"q": "a\x00b"}
+        ),
+    ):
+        assert response.status_code == 422, response.request.url
+        assert _NUL_DETAIL in response.json()["detail"]
 
 
 @pytest.mark.usefixtures("psycopg2_strings")

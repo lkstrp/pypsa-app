@@ -37,25 +37,6 @@ def test_sse_frame_formats_one_data_line_per_message() -> None:
     assert console.sse_frame("hello") == b"data: hello\n\n"
 
 
-async def test_console_sse_yields_one_frame_per_line_and_ends_with_done(
-    db: Session, make_run: Callable[..., Run]
-) -> None:
-    run = make_run(status=RunStatus.COMPLETED)
-    console.append(run.id, "line one\nline two\n")
-
-    frames = [frame async for frame in console.console_sse(run.id)]
-
-    assert frames == [
-        console.sse_frame(
-            ConsoleLine(n=1, text="line one", job=None, error=False).model_dump_json()
-        ),
-        console.sse_frame(
-            ConsoleLine(n=2, text="line two", job=None, error=False).model_dump_json()
-        ),
-        b"event: done\ndata: \n\n",
-    ]
-
-
 async def test_console_sse_flushes_a_trailing_partial_line_at_the_end(
     db: Session, make_run: Callable[..., Run]
 ) -> None:
@@ -220,15 +201,6 @@ def test_line_tagger_holds_block_lines_until_jobid_and_flushes_an_open_block() -
     assert [(x.n, x.job, x.error) for x in tagger.flush()] == [(5, None, False)]
 
 
-async def test_console_json_matches_the_fixture(
-    db: Session, make_run: Callable[..., Run]
-) -> None:
-    run = make_run(status=RunStatus.COMPLETED)
-    console.append(run.id, CONSOLE)
-
-    assert _tuples(await console.console_json(run.id)) == EXPECTED
-
-
 async def test_console_json_tags_a_block_split_across_read_chunks(
     db: Session, make_run: Callable[..., Run]
 ) -> None:
@@ -258,6 +230,7 @@ async def test_console_sse_frames_parse_to_the_same_objects(
         for f in frames[:-1]
     ]
     assert _tuples(parsed) == EXPECTED
+    assert _tuples(await console.console_json(run.id)) == EXPECTED
 
 
 def test_console_lines_filters_by_job_then_keeps_the_tail(
@@ -271,14 +244,7 @@ def test_console_lines_filters_by_job_then_keeps_the_tail(
     assert [line.n for line in console.lines(run.id, job=3, tail=2)] == [6, 14]
     assert [line.n for line in console.lines(run.id, tail=1)] == [15]
     assert console.lines(run.id, job=99) == []
-
-
-def test_console_lines_of_a_run_without_a_log_is_empty(
-    db: Session, make_run: Callable[..., Run]
-) -> None:
-    run = make_run(status=RunStatus.RUNNING)
-
-    assert console.lines(run.id, job=1) == []
+    assert console.lines(make_run().id, job=1) == []
 
 
 def test_first_append_sets_live(db: Session, make_run: Callable[..., Run]) -> None:
@@ -290,28 +256,12 @@ def test_first_append_sets_live(db: Session, make_run: Callable[..., Run]) -> No
     assert console.state(run.id) is RunLogState.LIVE
 
 
-def test_a_later_append_leaves_the_state(
+def test_an_append_after_the_monitors_time_is_dropped(
     db: Session, make_run: Callable[..., Run]
 ) -> None:
-    run = make_run(status=RunStatus.RUNNING)
-    console.append(run.id, "first\n")
-    with new_session() as s:
-        s.get(Run, run.id).log_state = RunLogState.PARTIAL
-        s.commit()
+    for state in (RunLogState.ARCHIVING, RunLogState.PARTIAL):
+        run = make_run(status=RunStatus.COMPLETED, state=state)
 
-    console.append(run.id, "second\n")
+        assert console.append(run.id, "late\n") == 0, state
 
-    assert console.state(run.id) is RunLogState.PARTIAL
-
-
-def test_append_under_archiving_leaves_archiving(
-    db: Session, make_run: Callable[..., Run]
-) -> None:
-    run = make_run(status=RunStatus.COMPLETED)
-    with new_session() as s:
-        s.get(Run, run.id).log_state = RunLogState.ARCHIVING
-        s.commit()
-
-    console.append(run.id, "drained\n")
-
-    assert console.state(run.id) is RunLogState.ARCHIVING
+        assert console.state(run.id) is state

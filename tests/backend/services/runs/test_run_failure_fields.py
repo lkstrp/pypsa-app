@@ -12,8 +12,6 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-import pytest
-
 from pypsa_app.backend.models import (
     Project,
     Run,
@@ -116,19 +114,58 @@ async def _stored(
     return job.error_message, job.cause, job.cause_class, job.traceback
 
 
-async def _assert_stored(db: Session, case: Case) -> None:
-    assert await _stored(db, case) == (
-        case.error_message,
-        case.cause,
-        case.cause_class,
-        case.traceback,
-    )
-
-
 _SOLVER_LOG = [job_info(1), _job_error(log=["logs/a.log"])]
 
 _PLUGIN_TAIL = evidence.RULE_LOG_OOM
 _PLUGIN_SIZE = len(_PLUGIN_TAIL.encode())
+
+_WRAPPER = (
+    "CalledProcessError: Command 'python scripts/retrieve.py' "
+    "returned non-zero exit status 1."
+)
+_GATEWAY_TIMEOUT = (
+    "HTTPError: 504 Server Error: Gateway Time-out for url: "
+    "https://zenodo.org/api/records/4767098\n"
+)
+_GATEWAY_TRACEBACK = (
+    "Traceback (most recent call last):\n"
+    '  File "scripts/retrieve.py", line 9, in <module>\n'
+    f"requests.exceptions.{_GATEWAY_TIMEOUT}"
+)
+
+
+def _wrapped(tail: str) -> Case:
+    """A shell rule that failed, with the reason only in its log."""
+    size = len(tail.encode())
+    return Case(
+        batches=[
+            [
+                _job_error(
+                    exception=_WRAPPER,
+                    sections=[
+                        Section(kind="rule-log", path="a.log", size=size, tail=tail)
+                    ],
+                )
+            ]
+        ],
+        error_message=f"{_WRAPPER}\n{BARE}",
+        cause=_WRAPPER,
+        cause_class=RunJobCauseClass.EXTERNAL_TRANSIENT,
+        traceback=f"== tail of a.log (last {size} of {size} bytes) ==\n{tail}",
+    )
+
+
+_OOM_THEN_LOG = [job_info(1), _job_error(exception=OOM, log=["logs/a.log"])]
+
+
+_OOM_LOG = Case(
+    batches=[_SOLVER_LOG],
+    files={"logs/a.log": evidence.RULE_LOG_OOM},
+    error_message=None,
+    cause=None,
+    cause_class=None,
+    traceback=None,
+)
 
 CASES = {
     "exception-without-logs": Case(
@@ -236,66 +273,38 @@ CASES = {
         cause_class=None,
         traceback=None,
     ),
+    "exception-survives-a-tail-that-classifies-nothing": Case(
+        batches=[_OOM_THEN_LOG],
+        files={"logs/a.log": evidence.RULE_LOG_NOISE},
+        error_message=f"{OOM}\n{BARE}",
+        cause=OOM,
+        cause_class=RunJobCauseClass.UNKNOWN,
+        traceback=_enriched("logs/a.log", evidence.RULE_LOG_NOISE),
+    ),
+    "a-cause-in-the-tail-adds-no-second-head": Case(
+        batches=[_OOM_THEN_LOG],
+        files={"logs/a.log": evidence.RULE_LOG_SOLVER_INFEASIBLE},
+        error_message=f"{OOM}\n{BARE}",
+        cause=OOM,
+        cause_class=RunJobCauseClass.SOLVER,
+        traceback=_enriched("logs/a.log", evidence.RULE_LOG_SOLVER_INFEASIBLE),
+    ),
+    "wrapper-with-a-frameless-reason": _wrapped(_GATEWAY_TIMEOUT),
+    "wrapper-with-a-traceback": _wrapped(_GATEWAY_TRACEBACK),
 }
 
 
-@pytest.mark.parametrize("case", CASES.values(), ids=CASES.keys())
-async def test_stored_failure_fields(db: Session, case: Case) -> None:
-    await _assert_stored(db, case)
+async def test_every_failure_shape_stores_its_fields(db: Session) -> None:
+    for name, case in CASES.items():
+        expected = (case.error_message, case.cause, case.cause_class, case.traceback)
+        assert await _stored(db, case) == expected, name
 
 
-_OOM_THEN_LOG = [job_info(1), _job_error(exception=OOM, log=["logs/a.log"])]
-
-
-async def test_exception_survives_a_tail_that_classifies_nothing(
-    db: Session,
-) -> None:
-    await _assert_stored(
-        db,
-        Case(
-            batches=[_OOM_THEN_LOG],
-            files={"logs/a.log": evidence.RULE_LOG_NOISE},
-            error_message=f"{OOM}\n{BARE}",
-            cause=OOM,
-            cause_class=RunJobCauseClass.UNKNOWN,
-            traceback=_enriched("logs/a.log", evidence.RULE_LOG_NOISE),
-        ),
-    )
-
-
-async def test_a_wrapper_cause_in_the_tail_adds_no_second_head(db: Session) -> None:
-    await _assert_stored(
-        db,
-        Case(
-            batches=[_OOM_THEN_LOG],
-            files={"logs/a.log": evidence.RULE_LOG_SOLVER_INFEASIBLE},
-            error_message=f"{OOM}\n{BARE}",
-            cause=OOM,
-            cause_class=RunJobCauseClass.SOLVER,
-            traceback=_enriched("logs/a.log", evidence.RULE_LOG_SOLVER_INFEASIBLE),
-        ),
-    )
-
-
-@pytest.mark.parametrize(
-    ("kind", "cause_class"),
-    [
+async def test_only_a_slurm_backend_reads_the_oom_log_as_a_kill(db: Session) -> None:
+    for kind, cause_class in [
         ("slurm-ssh", RunJobCauseClass.RESOURCE_KILL),
         ("local", RunJobCauseClass.UNKNOWN),
         (None, RunJobCauseClass.UNKNOWN),
-    ],
-)
-async def test_the_run_backend_kind_decides_the_slurm_kill_reading(
-    db: Session, kind: str | None, cause_class: RunJobCauseClass
-) -> None:
-    case = Case(
-        batches=[[job_info(1), _job_error(log=["logs/a.log"])]],
-        files={"logs/a.log": evidence.RULE_LOG_OOM},
-        error_message=None,
-        cause=None,
-        cause_class=None,
-        traceback=None,
-    )
-    _, _, stored_class, _ = await _stored(db, case, kind)
-
-    assert stored_class == cause_class
+    ]:
+        _, _, stored_class, _ = await _stored(db, _OOM_LOG, kind)
+        assert stored_class == cause_class, kind

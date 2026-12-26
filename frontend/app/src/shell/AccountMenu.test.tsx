@@ -73,27 +73,7 @@ function renderMenu(path = "/projects/A", ui = <AccountMenu />) {
 const account = () => screen.findByRole("button", { name: /^Account/ }, { timeout: 5_000 })
 
 describe("AccountMenu", SLOW, () => {
-  it("holds theme, Admin and Sign out for an admin", async () => {
-    renderMenu()
-    await userEvent.click(await account())
-    const menu = await screen.findByRole("menu")
-    expect(within(menu).getByRole("button", { name: "Dark" })).toBeInTheDocument()
-    expect(within(menu).getByRole("menuitem", { name: "Admin" })).toBeInTheDocument()
-    expect(within(menu).getByRole("menuitem", { name: "Sign out" })).toBeInTheDocument()
-  })
-
-  it("lists Settings first, then feedback, Admin, the theme and Sign out in order", async () => {
-    routeSession(ADMIN, { feedback_enabled: true })
-    renderMenu()
-    await userEvent.click(await account())
-    const menu = await screen.findByRole("menu")
-    const names = within(menu)
-      .getAllByRole("menuitem")
-      .map((i) => i.textContent)
-    expect(names).toEqual(["Settings", "Send feedback", "Admin", "Sign out"])
-  })
-
-  it("shows an icon on each item and marks the avatar expanded while open", async () => {
+  it("lists Settings, feedback, Admin and Sign out in order, each with an icon, beside the theme", async () => {
     routeSession(ADMIN, { feedback_enabled: true })
     renderMenu()
     const trigger = await account()
@@ -101,9 +81,15 @@ describe("AccountMenu", SLOW, () => {
     await userEvent.click(trigger)
     const menu = await screen.findByRole("menu")
     expect(trigger).toHaveAttribute("aria-expanded", "true")
-    for (const item of within(menu).getAllByRole("menuitem")) {
-      expect(item.querySelector("svg"), item.textContent ?? "").not.toBeNull()
-    }
+    const items = within(menu).getAllByRole("menuitem")
+    expect(items.map((i) => i.textContent)).toEqual([
+      "Settings",
+      "Send feedback",
+      "Admin",
+      "Sign out",
+    ])
+    for (const item of items) expect(item.querySelector("svg"), item.textContent).not.toBeNull()
+    expect(within(menu).getByRole("button", { name: "Dark" })).toBeInTheDocument()
   })
 
   it("opens Settings", async () => {
