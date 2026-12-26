@@ -27,6 +27,7 @@ from recordstats import (
     StatisticsQuery,
     compute_statistics,
     open_record,
+    to_naive_utc,
 )
 
 if TYPE_CHECKING:
@@ -47,6 +48,7 @@ __all__ = [
     "members_of",
     "ordinal",
     "require_same_unit",
+    "zero_series",
 ]
 
 CAPITAL: Final = "capital"
@@ -232,6 +234,24 @@ def measure(  # noqa: PLR0913 one engine call's knobs, all keyword-only
     return Measured(rows, unit, notes, engine_notes=list(dict.fromkeys(engine_notes)))
 
 
+def zero_series(
+    member: Member, window: SnapshotWindow | None, time: Time
+) -> pd.DataFrame:
+    """Return a zero at each `time` step of the member's period inside `window`."""
+    with open_record(member.record) as reader:
+        axis = reader.weightings()
+    if member.period is not None:
+        axis = axis[axis["period"] == member.period]
+    steps = axis["snapshot"]
+    if window is not None and window.start is not None:
+        steps = steps[steps >= to_naive_utc(window.start)]
+    if window is not None and window.end is not None:
+        steps = steps[steps < to_naive_utc(window.end)]
+    if time == "month":
+        steps = pd.to_datetime(steps).dt.strftime("%b").drop_duplicates()
+    return pd.DataFrame({time: steps, VALUE: 0.0})
+
+
 def _empty(*, cost_type: bool, time: Time) -> pd.DataFrame:
     columns = ["carrier", "bus_carrier", SECTOR, VALUE]
     if cost_type:
@@ -273,7 +293,7 @@ def _call(
         window=window,
         storage=storage,
         direction=direction,
-        drop_zero=time != "snapshot",
+        drop_zero=time != "snapshot" and METRICS[metric].additive,
         **options,
     )
     result = compute_statistics(query, [member.record])
@@ -281,7 +301,9 @@ def _call(
     nonzero = data[VALUE].notna() & (data[VALUE] != 0)
     # the zeros a snapshot series keeps are summed away before anything is drawn
     require_within_row_limit(int(nonzero.sum()))
-    if time == "snapshot" and not METRICS[metric].additive:
+    # an unsolved record holds no prices and reads 0 at every bus
+    measured = member.profile.solved or bool(nonzero.any())
+    if measured and not METRICS[metric].additive:
         # averaged below, so a bus or carrier at 0 throughout counts too
         data = data[data[VALUE].notna()].reset_index(drop=True)
     elif time == "snapshot":
