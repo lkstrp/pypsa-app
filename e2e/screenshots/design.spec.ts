@@ -461,11 +461,34 @@ test("capture design reference screenshots", async ({ page, request }) => {
     await expect(page.getByText(label, { exact: true }).first()).toBeVisible()
   }
   await captureAll(page, "report-inspector", undefined, { viewports: [VIEWPORTS[0]] })
+
+  // The window closes the Explorer beside the open inspector, and its rail icon says so.
+  const explorerButton = rail(page).getByRole("button", { name: "Explorer", exact: true })
+  await explorerButton.click()
+  await expect(page.getByRole("region", { name: "Explorer", exact: true })).toHaveCount(0)
+  await captureAll(page, "view-closed-by-window", undefined, { viewports: [VIEWPORTS[0]] })
+  await explorerButton.click()
+
+  // A narrow window, where the inspector and the chat each open over the content.
+  const narrow = { width: 800, height: 800 }
+  await page.setViewportSize(narrow)
+  await expect(page.getByText("Properties", { exact: true })).toHaveCount(0)
+  await page.getByRole("button", { name: "Inspector" }).click()
+  await expect(page.getByText("Properties", { exact: true })).toBeVisible()
+  await captureAll(page, "inspector-floating", undefined, { viewports: [narrow] })
+  await page.getByRole("button", { name: "Inspector" }).click()
+  await page.keyboard.press("ControlOrMeta+J")
+  await expect(page.getByRole("button", { name: "Hide chat" })).toBeVisible()
+  await captureAll(page, "chat-floating", undefined, { viewports: [narrow] })
+  await page.keyboard.press("ControlOrMeta+J")
+  await expect(page.getByRole("button", { name: "Show chat" })).toBeVisible()
+
+  await page.setViewportSize(VIEWPORTS[0])
   await page.getByRole("button", { name: "Inspector" }).click()
   await expect(page.getByText("Properties", { exact: true })).toHaveCount(0)
   const stageUrl = page.url()
 
-  // Three groups, from a link, at a width that holds them. A third group needs 1440 px.
+  // A third group needs about 1532 px of window.
   const hash = new URL(stageUrl).hash
   const tokenOf = (id: string) => hash.match(new RegExp(`([a-z]+)\\.${id}`))?.[1]
   const [reportTok, runTok, mapTok] = [reportId, runId, mapId].map(tokenOf)
@@ -596,6 +619,8 @@ test("capture design reference screenshots", async ({ page, request }) => {
   for (const name of extraNames) {
     await page.getByRole("button", { name: "Add a tab to this group" }).click()
     await page.getByPlaceholder("Search commands").fill(name)
+    // The results load after the query, and an Enter before them does nothing.
+    await page.getByRole("option", { name }).waitFor()
     await page.keyboard.press("Enter")
     await expect(page.getByPlaceholder("Search commands")).toBeHidden()
   }

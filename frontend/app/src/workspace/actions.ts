@@ -10,7 +10,9 @@ import {
   refOf,
   useLayoutStore,
 } from "./layout/store"
+import { refKey } from "./layout/model"
 import { closeSurface } from "./stage/close"
+import { windowFit } from "./window-fit"
 
 /**
  * Open (or activate) a surface on the stage, in the group last interacted with
@@ -33,11 +35,25 @@ export function openExplorer(projectId: string, mobile = false): void {
 /** Bring the assistant forward on mobile, for non-hook intents. */
 export function showChat(): void {
   useLayoutStore.getState().showChat()
+  floatClosedChat()
 }
 
-/** Collapse or restore the desktop chat column, the non-hook counterpart of the key. */
+function chatClosedByWindow(): boolean {
+  return windowFit().closedByWindow.includes("chat")
+}
+
+function floatClosedChat(): void {
+  if (chatClosedByWindow()) useLayoutStore.getState().setFloating({ chat: true })
+}
+
+/** Hide, show or float the desktop chat column. */
 export function toggleChatHidden(): void {
-  useLayoutStore.getState().toggleChatHidden()
+  const s = useLayoutStore.getState()
+  // Closing a floating chat is not hiding it, so it returns when there is room.
+  if (s.floating.chat) return s.setFloating({ chat: false })
+  if (!s.frame.chatHidden && !chatClosedByWindow()) return s.setChatHidden(true)
+  s.setChatHidden(false)
+  floatClosedChat()
 }
 
 /** Swap the mobile view, the non-hook counterpart of the header toggle. */
@@ -76,13 +92,32 @@ export function newGroupFromFocused(): void {
   else openExplorer(s.activeProjectId!)
 }
 
-/** Mod+I and the palette entry: toggle the focused tab's inspector, a no-op without sections. */
-export function toggleInspector(): void {
-  const s = useLayoutStore.getState()
-  const group = focusedGroup(s)
+/** The focused tab when its kind has inspector sections. */
+function inspectable() {
+  const group = focusedGroup(useLayoutStore.getState())
   const tab = group?.tabs[group.active]
-  if (!tab || !rendererOf(tab.ref.kind)?.inspector.length) return
-  s.setInspector(tab.ref, !inspectorOpen(s, tab.ref))
+  return tab && rendererOf(tab.ref.kind)?.inspector.length ? tab : undefined
+}
+
+/** Open the focused tab's inspector, over the content when the window has no room beside it. */
+export function showInspector(): void {
+  const tab = inspectable()
+  if (!tab) return
+  useLayoutStore.getState().setInspector(tab.ref, true)
+  if (windowFit().closedByWindow.includes("inspector"))
+    useLayoutStore.getState().setFloating({ inspector: refKey(tab.ref) })
+}
+
+/** Toggle the focused tab's inspector, a no-op without sections. */
+export function toggleInspector(): void {
+  const tab = inspectable()
+  if (!tab) return
+  const s = useLayoutStore.getState()
+  if (!inspectorOpen(s, tab.ref)) return showInspector()
+  // The tab keeps its flag, so the panel returns when there is room.
+  if (s.floating.inspector === refKey(tab.ref)) s.setFloating({ inspector: null })
+  else if (windowFit().closedByWindow.includes("inspector")) showInspector()
+  else s.setInspector(tab.ref, false)
 }
 
 /** Alt+W and the Close editor command, closing the focused group's active tab, behind the dirty confirm. */

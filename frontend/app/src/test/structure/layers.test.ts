@@ -111,6 +111,8 @@ const DEBT: DebtLine[] = [
   { from: "workspace/stage/Group", to: "shell/store", unit: "group-scoped palette" },
   // Mod+\ on a lone tab opens the shell's Explorer view.
   { from: "workspace/actions", to: "shell/store", unit: "Explorer on Mod+\\" },
+  // The window fit rule reads the shell's open views to decide what a narrow window closes.
+  { from: "workspace/window-fit", to: "shell/store", unit: "window fit" },
 ]
 
 const STORES_ALLOWED = ["auth", "auth-provider", "dialogs"]

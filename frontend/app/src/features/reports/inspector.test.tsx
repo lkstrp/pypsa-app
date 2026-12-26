@@ -71,7 +71,7 @@ function Harness() {
       <QueryBoundary>
         <ReportTab />
       </QueryBoundary>
-      <Inspector desc={desc} sections={REPORT_KIND.inspector} />
+      <Inspector desc={desc} sections={REPORT_KIND.inspector} floating={false} />
     </TabProvider>
   )
 }

@@ -3,7 +3,7 @@ import * as React from "react"
 const MOBILE_BREAKPOINT = 768
 
 /** Non-hook check for the same breakpoint, for store actions and command handlers. */
-const isMobileViewport = (): boolean => window.innerWidth < MOBILE_BREAKPOINT
+export const isMobileViewport = (): boolean => window.innerWidth < MOBILE_BREAKPOINT
 
 export function useIsMobile() {
   const [isMobile, setIsMobile] = React.useState<boolean>(isMobileViewport)

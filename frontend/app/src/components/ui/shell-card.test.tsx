@@ -22,6 +22,11 @@ describe("ShellCard", () => {
     expect(screen.getByText("act")).toBeInTheDocument()
   })
 
+  it("is a card to its descendants while it floats", () => {
+    render(<ShellCard surface="floating">content</ShellCard>)
+    expect(screen.getByText("content")).toHaveAttribute("data-surface", "card")
+  })
+
   it("renders a path with the last segment emphasised", () => {
     render(<ShellCardPath segments={["Admin", "Users"]} />)
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" })

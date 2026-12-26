@@ -4,9 +4,9 @@ import { QueryBoundary } from "@/components/QueryBoundary"
 import type { RequestFailure } from "@/lib/api/errors"
 import { useIsMobile } from "@/lib/hooks/use-mobile"
 import { kindOf } from "../kinds"
-import { focusedGroup, inspectorOpen, useLayoutStore } from "../layout/store"
 import { TabProvider } from "../TabProvider"
 import { Inspector } from "./Inspector"
+import { useInspectorShowing } from "../window-fit"
 import { PaneSkeleton } from "./PaneSkeleton"
 import { PaneState } from "./PaneState"
 import type { DragSource, DropTarget } from "./resolve-drop"
@@ -137,15 +137,13 @@ function SurfaceRow({
   )
 }
 
-/** The inspector column, only for the focused group's tab with the flag set. */
+/** The inspector column, only for the focused group's tab with the flag set and room or a request for it. */
 function InspectorColumn({ groupId, surface }: { groupId: string; surface: ResolvedSurface }) {
   const mobile = useIsMobile()
-  const show = useLayoutStore(
-    (s) => focusedGroup(s)?.id === groupId && inspectorOpen(s, surface.ref),
-  )
+  const showing = useInspectorShowing(groupId, surface.ref)
   const sections = surface.renderer?.inspector
-  if (!show || mobile || !sections?.length || !surface.desc) return null
-  return <Inspector desc={surface.desc} sections={sections} />
+  if (!showing || mobile || !sections?.length || !surface.desc) return null
+  return <Inspector desc={surface.desc} sections={sections} floating={showing === "floating"} />
 }
 
 /** Reports a foreign surface once, from an effect rather than during render. */

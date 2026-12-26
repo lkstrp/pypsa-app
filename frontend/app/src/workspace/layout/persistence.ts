@@ -107,7 +107,7 @@ export interface FrameState {
   chatHidden: boolean
   mobileView: "editor" | "chat"
   /** The most groups the stage holds at this viewport width. Not persisted. */
-  maxGroups: 2 | 3
+  maxGroups: 1 | 2 | 3
 }
 
 export const DEFAULT_FRAME: FrameState = {

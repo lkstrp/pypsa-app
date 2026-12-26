@@ -31,6 +31,7 @@ function seedLayout(layout: Layout, focusedGroupId: string) {
         viewState: {},
         dirty: {},
         recent: [],
+        beforeFold: null,
       },
     },
   })

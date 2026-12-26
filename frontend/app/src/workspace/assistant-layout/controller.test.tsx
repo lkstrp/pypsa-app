@@ -90,6 +90,7 @@ function seedStage(layout: Layout, dirty: Record<string, true> = {}) {
         viewState: {},
         dirty,
         recent: [],
+        beforeFold: null,
       },
     },
   })

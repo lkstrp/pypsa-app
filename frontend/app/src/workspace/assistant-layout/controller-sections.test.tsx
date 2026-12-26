@@ -41,6 +41,7 @@ beforeEach(() => {
         viewState: { [KEY]: { fields: { section: "map" }, scratch: {} } },
         dirty: {},
         recent: [],
+        beforeFold: null,
       },
     },
   })

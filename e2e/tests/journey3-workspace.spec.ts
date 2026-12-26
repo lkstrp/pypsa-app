@@ -5,8 +5,8 @@ import { expect, test, type Page } from "@playwright/test"
 import { createDocument, fillFixtureWorkflow, importFixtureNetwork } from "../helpers/api"
 import { expectChatOnly, openPalette, openView } from "../helpers/shell"
 
-// Three groups need a viewport of 1440 px or more, the default 1280 caps the stage at two.
-test.use({ viewport: { width: 1600, height: 900 } })
+// Wide enough that the Explorer stays open beside two groups and the chat.
+test.use({ viewport: { width: 1920, height: 900 } })
 
 const hashOf = (page: Page) => new URL(page.url()).hash
 

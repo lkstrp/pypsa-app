@@ -88,7 +88,7 @@ build a report with `tests/support/documents.py::add_report`; the service cases 
 Playwright project (`e2e/screenshots/design.spec.ts`). It seeds a fresh project with the fixture
 network, the fixture workflow and one settled run, a map and a report, then stubs an assistant reply
 that opens them on the stage. It writes the start screen, workspace, run, projects, settings and
-admin screens as `<stem>-<width>-<scheme>.png` (1280 and 1920 wide, light and dark) into
+admin screens as `<stem>-<width>-<scheme>.png` (1280 and 1920 wide, the floating inspector and chat at 800, light and dark) into
 `frontend/screenshots/`, which is gitignored. CI does not run it. The stack stays up for warm reruns,
 so `make test-stack-down` afterwards. A visual check runs this exact command.
 
