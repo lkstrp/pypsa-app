@@ -17,6 +17,7 @@ from pypsa_app.backend.errors import (
     UnprocessableError,
 )
 from pypsa_app.backend.models import AgentMessage, AgentSession, Project
+from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.schemas.agent import (
     AgentMessageParts,
     MessageContext,
@@ -46,6 +47,7 @@ from pypsa_app.backend.services.assistant.resume import monitor_context
 from pypsa_app.backend.services.assistant.stage import TurnView, describe_stage
 from pypsa_app.backend.services.assistant.titles import title_plan
 from pypsa_app.backend.services.assistant.versions import prompt_text, text_of
+from pypsa_app.backend.services.assistant.walk import try_step_walk
 from pypsa_app.backend.services.llm import (
     allowed_models,
     node_model,
@@ -69,6 +71,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from contextgraph import Graph
+    from pypsa_app.backend.observability.telemetry import StepWalk
 
 
 @dataclass(frozen=True)
@@ -107,6 +110,8 @@ class TurnInput:
     answers: list[dict[str, Any]] = field(default_factory=list)
     # The composer text sent with the answers, the prompt renders it in prose.
     own_words: str = ""
+    # Where the turn starts in the walk, None with tracing off.
+    walk: StepWalk | None = None
 
 
 def _prompt_kind_and_answers(
@@ -191,7 +196,8 @@ def build_turn_input(
     exec_config = exec_payload()
     study = open_study_of(db, session.id)
     step_id = message.step_id
-    step = chat_engine(db).open(str(session.id)).step(step_id)
+    walked = chat_engine(db).open(str(session.id))
+    step = walked.step(step_id)
     node_id = step.node_id
     prompt_kind, answers = _prompt_kind_and_answers(prompt_row)
     return TurnInput(
@@ -254,6 +260,11 @@ def build_turn_input(
         own_words=text_of(prompt_row)
         if prompt_row is not None and prompt_kind == "answers"
         else "",
+        walk=(
+            try_step_walk(db, walked, chat_graph(), step_id)
+            if telemetry.enabled()
+            else None
+        ),
     )
 
 

@@ -34,7 +34,8 @@ from pydantic_ai.messages import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import UsageLimits
 
-from pypsa_app.backend.agent import ask_tools, calls, telemetry
+from pypsa_app.backend.agent import ask_tools, calls
+from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.schemas.charts import (
     ChartDefinition,
     ChartLint,

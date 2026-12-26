@@ -332,6 +332,20 @@ class Session:
         """Return the branch, or `KeyError` for an unknown id."""
         return self.state.branches[branch_id]
 
+    def entered(self, step_id: str) -> tuple[Via, str | None]:
+        """Return how this session reached the step, and from which step.
+
+        Read off the branch, as a fork copies `received.via` without the step behind it.
+        """
+        state = self.state
+        branch = state.branches[state.steps[step_id].branch_id]
+        position = branch.step_ids.index(step_id)
+        if position:
+            return Via.NEXT, branch.step_ids[position - 1]
+        if branch.spawning_step_id is None:
+            return Via.START, None
+        return Via.SPAWN, branch.spawning_step_id
+
     def _change[T](self, change: Callable[[SessionState], tuple[SessionState, T]]) -> T:
         return self._store.update(self._id, change)
 
@@ -341,6 +355,12 @@ class Session:
     def view(self, step_id: str) -> StepView:
         """Return a read-only copy of what the step sees, or `KeyError` if unknown."""
         return _view(self.state, step_id)
+
+    def facts(self, step_id: str) -> dict[str, JsonValue]:
+        """Return the current value of each fact the step's node declares."""
+        declared = self._node(self.state, step_id).facts
+        facts = Facts(declared, self._facts, self._id)
+        return {name: facts[name] for name in declared}
 
     def _require_active(self, state: SessionState, step_id: str) -> Step:
         step = state.steps[step_id]

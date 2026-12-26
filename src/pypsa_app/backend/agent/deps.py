@@ -14,6 +14,7 @@ from pypsa_app.backend.agent.events import (
     StreamEnd,
     TreeBudget,
 )
+from pypsa_app.backend.observability.telemetry import StepWalk
 from pypsa_app.backend.schemas.agent import StageNode
 from pypsa_app.backend.schemas.exec import ExecConfig
 from pypsa_app.backend.schemas.turn import (
@@ -62,6 +63,8 @@ class TurnDeps:
     halt: str | None = None
     # The node a Next tool took the session to this turn, which ends the turn.
     moved: str | None = None
+    # The walk of the step the hand-over closed, None with tracing off.
+    walk: StepWalk | None = None
     # What the step received when it was entered, rendered into its instructions.
     received: dict[str, JsonValue] = field(default_factory=dict)
     received_note: str | None = None

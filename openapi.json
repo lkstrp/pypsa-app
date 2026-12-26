@@ -5939,6 +5939,36 @@
     "title": "GraphData",
     "type": "object"
    },
+   "GraphDefinition": {
+    "description": "The loaded graph. `hash` leaves out each node's `model`.",
+    "properties": {
+     "edges": {
+      "items": {
+       "$ref": "#/components/schemas/GraphEdgeDefinition"
+      },
+      "title": "Edges",
+      "type": "array"
+     },
+     "hash": {
+      "title": "Hash",
+      "type": "string"
+     },
+     "nodes": {
+      "items": {
+       "$ref": "#/components/schemas/GraphNodeDefinition"
+      },
+      "title": "Nodes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "hash",
+     "nodes",
+     "edges"
+    ],
+    "title": "GraphDefinition",
+    "type": "object"
+   },
    "GraphEdge": {
     "description": "A directed edge between two node names, coloured by the bus carrier.",
     "properties": {
@@ -5961,6 +5991,80 @@
      "bus_carrier"
     ],
     "title": "GraphEdge",
+    "type": "object"
+   },
+   "GraphEdgeDefinition": {
+    "description": "One edge, `blocking` being None on a `next` edge.",
+    "properties": {
+     "blocking": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Blocking"
+     },
+     "condition": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Condition"
+     },
+     "source": {
+      "title": "Source",
+      "type": "string"
+     },
+     "target": {
+      "title": "Target",
+      "type": "string"
+     },
+     "type": {
+      "enum": [
+       "next",
+       "spawn"
+      ],
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "source",
+     "target",
+     "type",
+     "condition",
+     "blocking"
+    ],
+    "title": "GraphEdgeDefinition",
+    "type": "object"
+   },
+   "GraphFieldModel": {
+    "description": "A fields model a node accepts or reports, by name.",
+    "properties": {
+     "fields": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Fields",
+      "type": "array"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "fields"
+    ],
+    "title": "GraphFieldModel",
     "type": "object"
    },
    "GraphNode": {
@@ -5987,6 +6091,134 @@
      "title"
     ],
     "title": "GraphNode",
+    "type": "object"
+   },
+   "GraphNodeDefinition": {
+    "description": "One node as declared, `model` being what it resolves to right now.",
+    "properties": {
+     "accepts": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/GraphFieldModel"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "description": {
+      "title": "Description",
+      "type": "string"
+     },
+     "entry": {
+      "title": "Entry",
+      "type": "boolean"
+     },
+     "facts": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Facts",
+      "type": "array"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "enum": [
+       "interactive",
+       "autonomous",
+       "job"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "prose": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Prose"
+     },
+     "report": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/GraphFieldModel"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "tier": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Tier"
+     },
+     "title": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Title"
+     },
+     "tools": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Tools",
+      "type": "array"
+     },
+     "writes": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Writes",
+      "type": "array"
+     }
+    },
+    "required": [
+     "id",
+     "kind",
+     "entry",
+     "title",
+     "description",
+     "tier",
+     "model",
+     "accepts",
+     "report",
+     "facts",
+     "writes",
+     "tools",
+     "prose"
+    ],
+    "title": "GraphNodeDefinition",
     "type": "object"
    },
    "GraphSector": {
@@ -16666,6 +16898,28 @@
     "summary": "Grant User Credit",
     "tags": [
      "admin"
+    ]
+   }
+  },
+  "/api/v1/agent/graph": {
+   "get": {
+    "description": "Return the graph's nodes, edges and hash.",
+    "operationId": "get_graph_api_v1_agent_graph_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/GraphDefinition"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Graph",
+    "tags": [
+     "agent"
     ]
    }
   },

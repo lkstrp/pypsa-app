@@ -15,8 +15,8 @@ from pydantic_ai.messages import (
 )
 
 from pypsa_app.backend.agent import model as model_seam
-from pypsa_app.backend.agent import telemetry
 from pypsa_app.backend.agent.tree import TREE
+from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.schemas.turn import ModelConfig
 
 logger = logging.getLogger(__name__)

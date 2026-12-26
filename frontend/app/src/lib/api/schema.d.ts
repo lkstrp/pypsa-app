@@ -439,6 +439,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent/graph": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Graph
+         * @description Return the graph's nodes, edges and hash.
+         */
+        get: operations["get_graph_api_v1_agent_graph_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent/sessions/": {
         parameters: {
             query?: never;
@@ -4706,6 +4726,18 @@ export interface components {
             sectors?: components["schemas"]["GraphSector"][];
         };
         /**
+         * GraphDefinition
+         * @description The loaded graph. `hash` leaves out each node's `model`.
+         */
+        GraphDefinition: {
+            /** Edges */
+            edges: components["schemas"]["GraphEdgeDefinition"][];
+            /** Hash */
+            hash: string;
+            /** Nodes */
+            nodes: components["schemas"]["GraphNodeDefinition"][];
+        };
+        /**
          * GraphEdge
          * @description A directed edge between two node names, coloured by the bus carrier.
          */
@@ -4718,6 +4750,35 @@ export interface components {
             target: string;
         };
         /**
+         * GraphEdgeDefinition
+         * @description One edge, `blocking` being None on a `next` edge.
+         */
+        GraphEdgeDefinition: {
+            /** Blocking */
+            blocking: boolean | null;
+            /** Condition */
+            condition: string | null;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "next" | "spawn";
+        };
+        /**
+         * GraphFieldModel
+         * @description A fields model a node accepts or reports, by name.
+         */
+        GraphFieldModel: {
+            /** Fields */
+            fields: string[];
+            /** Name */
+            name: string;
+        };
+        /**
          * GraphNode
          * @description A node of the context graph, as the user sees it.
          */
@@ -4726,6 +4787,39 @@ export interface components {
             id: string;
             /** Title */
             title: string | null;
+        };
+        /**
+         * GraphNodeDefinition
+         * @description One node as declared, `model` being what it resolves to right now.
+         */
+        GraphNodeDefinition: {
+            accepts: components["schemas"]["GraphFieldModel"] | null;
+            /** Description */
+            description: string;
+            /** Entry */
+            entry: boolean;
+            /** Facts */
+            facts: string[];
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "interactive" | "autonomous" | "job";
+            /** Model */
+            model: string | null;
+            /** Prose */
+            prose: string | null;
+            report: components["schemas"]["GraphFieldModel"] | null;
+            /** Tier */
+            tier: string | null;
+            /** Title */
+            title: string | null;
+            /** Tools */
+            tools: string[];
+            /** Writes */
+            writes: string[];
         };
         /**
          * GraphSector
@@ -8978,6 +9072,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_graph_api_v1_agent_graph_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphDefinition"];
                 };
             };
         };

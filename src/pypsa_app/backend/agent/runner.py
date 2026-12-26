@@ -11,6 +11,7 @@ from collections.abc import AsyncGenerator, Mapping, Sequence
 from functools import cache
 from typing import Any, Protocol
 
+from opentelemetry.trace import Span
 from pydantic_ai import Agent, AgentRun
 from pydantic_ai.exceptions import ModelHTTPError, UsageLimitExceeded
 from pydantic_ai.messages import (
@@ -23,7 +24,7 @@ from pydantic_ai.toolsets import CombinedToolset
 from pydantic_ai.usage import UsageLimits
 
 from contextgraph import Autonomous, Graph, Interactive, Job, NodeKind
-from pypsa_app.backend.agent import ask_tools, model, telemetry
+from pypsa_app.backend.agent import ask_tools, calls, model
 from pypsa_app.backend.agent.deps import TurnDeps
 from pypsa_app.backend.agent.events import (
     StreamEnd,
@@ -47,8 +48,10 @@ from pypsa_app.backend.agent.primary import (
 )
 from pypsa_app.backend.agent.spawn import NodeBuildError, spawn_tools
 from pypsa_app.backend.agent.tree import TREE, Tree, TreeError
+from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.schemas.agent import MessageFailure
 from pypsa_app.backend.schemas.questions import AskPart
+from pypsa_app.backend.services.assistant import walk
 from pypsa_app.backend.services.assistant.graph import chat_graph
 from pypsa_app.backend.services.assistant.job_runner import JobRunner
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
@@ -175,6 +178,7 @@ def _build_agent(
     toolset = CombinedToolset[TurnDeps](held)
     if node.kind is NodeKind.INTERACTIVE:
         return Agent(
+            name=node_id,
             deps_type=TurnDeps,
             instructions=instructions,
             output_type=[str, ask_tools.ASK_OUTPUT],
@@ -184,6 +188,7 @@ def _build_agent(
         msg = "an autonomous node without a report"
         raise NodeBuildError(node_id, msg)
     return Agent(
+        name=node_id,
         deps_type=TurnDeps,
         instructions=instructions,
         output_type=node.report,
@@ -194,8 +199,33 @@ def _build_agent(
 class ModelRunner(StepRunner):
     """Runs model nodes, each on the agent built for it. The model comes per run."""
 
-    def __init__(self, agents: Mapping[str, Agent[TurnDeps, Any]]) -> None:
+    def __init__(
+        self, agents: Mapping[str, Agent[TurnDeps, Any]], graph: Graph
+    ) -> None:
         self.agents = agents
+        self.graph = graph
+
+    async def _end_walk(self, span: Span, turn: TurnInput, deps: TurnDeps) -> None:
+        """Put on `span` where the turn left the walk, else keep the start walk."""
+        ended = deps.walk
+        if ended is None:
+            try:
+                ended = await calls.call(
+                    deps,
+                    lambda db, access: walk.read_walk(
+                        db, access, deps.session_id, deps.step_id, self.graph
+                    ),
+                    action="read_walk",
+                    write=False,
+                )
+            except calls.CallError:
+                logger.warning(
+                    "The turn's last walk could not be read",
+                    extra={"message_id": str(turn.message_id)},
+                    exc_info=True,
+                )
+                return
+        telemetry.set_walk(span, ended)
 
     async def run(self, turn: TurnInput, deps: TurnDeps) -> AsyncGenerator[TurnSignal]:
         """Run one turn, yielding sink signals."""
@@ -208,6 +238,7 @@ class ModelRunner(StepRunner):
             prompt_kind=turn.prompt_kind,
             answers=turn.answers,
             own_words=turn.own_words,
+            walk=turn.walk,
         ) as span:
             try:
                 built = model.build_model(turn.model)
@@ -282,6 +313,9 @@ class ModelRunner(StepRunner):
                         status=e.status_code if isinstance(e, ModelHTTPError) else None,
                     )
                 )
+            finally:
+                if telemetry.enabled():
+                    await self._end_walk(span, turn, deps)
 
 
 def _check_family_texts(families: Sequence[Any], tree: Tree) -> None:
@@ -315,7 +349,7 @@ def build_runners(
             msg = "a job node's run is not callable"
             raise NodeBuildError(node_id, msg)
     _check_family_texts(families, tree)
-    runner = ModelRunner(agents)
+    runner = ModelRunner(agents, graph)
     return {
         NodeKind.INTERACTIVE: runner,
         NodeKind.AUTONOMOUS: runner,

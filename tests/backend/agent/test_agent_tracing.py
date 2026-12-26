@@ -6,8 +6,9 @@ every test.
 """
 
 import json
+import logging
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 
 import pytest
 from opentelemetry.sdk.trace import ReadableSpan
@@ -16,7 +17,7 @@ from opentelemetry.trace import StatusCode, get_current_span
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 
-from pypsa_app.backend.agent import telemetry
+from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.schemas.turn import ModelConfig
 from pypsa_app.backend.services.assistant.turn_input import TurnInput
 from pypsa_app.backend.services.assistant.turn_sink import Failed, History
@@ -25,16 +26,9 @@ from tests.backend.agent.loop.helpers import _exec_request, _stub_networks
 from tests.support.agent import collect_events, make_turn, of
 from tests.support.agent_llm import patch_build_model
 from tests.support.settings import settings_override
+from tests.support.tracing import finished, fresh_telemetry, tracing
 
-
-@pytest.fixture(autouse=True)
-def _reset_telemetry() -> Iterator[None]:
-    """Instrumentation and the singleton are process-global: reset both."""
-    telemetry.reset()
-    install_overrides(infra={"telemetry_salt": "test-salt"})
-    yield
-    telemetry.reset()
-
+_fresh_telemetry = pytest.fixture(autouse=True)(fresh_telemetry)
 
 SESSION_ID = uuid.uuid4()
 MESSAGE_ID = uuid.uuid4()
@@ -55,11 +49,6 @@ def _request(prompt: str = "list my networks") -> TurnInput:
 
 async def _drain(request: TurnInput) -> list[tuple[str, dict]]:
     return await collect_events(request)
-
-
-def _finished(exporter: InMemorySpanExporter) -> list[ReadableSpan]:
-    telemetry.configure().force_flush()
-    return list(exporter.get_finished_spans())
 
 
 def _by_name(spans: list[ReadableSpan], name: str) -> ReadableSpan:
@@ -95,13 +84,12 @@ async def _text_stream(messages: list, info: AgentInfo):
 async def test_configured_turn_emits_one_turn_span_with_correlation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level="content")
+    exporter = tracing("content")
     patch_build_model(
         monkeypatch, FunctionModel(_text_reply, stream_function=_text_stream)
     )
     await _drain(_request())
-    spans = _finished(exporter)
+    spans = finished(exporter)
     turns = [s for s in spans if s.name == telemetry.TURN_SPAN_NAME]
     assert len(turns) == 1
     turn = turns[0]
@@ -112,32 +100,30 @@ async def test_configured_turn_emits_one_turn_span_with_correlation(
 async def test_pydantic_ai_spans_nest_under_the_turn_span(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level="content")
+    exporter = tracing("content")
     patch_build_model(
         monkeypatch, FunctionModel(_text_reply, stream_function=_text_stream)
     )
     await _drain(_request())
-    spans = _finished(exporter)
+    spans = finished(exporter)
     turn = _by_name(spans, telemetry.TURN_SPAN_NAME)
     others = [s for s in spans if s.context.span_id != turn.context.span_id]
     assert others
     assert all(_has_ancestor(s, turn, spans) for s in others)
     names = {s.name for s in spans}
-    assert "invoke_agent agent" in names
+    assert "invoke_agent chat" in names
     assert any(n.startswith("chat ") for n in names)
 
 
 async def test_chat_span_carries_content_and_request_parameters(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level="content")
+    exporter = tracing("content")
     patch_build_model(
         monkeypatch, FunctionModel(_text_reply, stream_function=_text_stream)
     )
     await _drain(_request())
-    spans = _finished(exporter)
+    spans = finished(exporter)
     chat = next(s for s in spans if s.name.startswith("chat "))
     assert "gen_ai.system_instructions" in chat.attributes
     assert "gen_ai.tool.definitions" in chat.attributes
@@ -146,8 +132,7 @@ async def test_chat_span_carries_content_and_request_parameters(
 async def test_model_runs_inside_a_recording_span_sharing_the_turn_trace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level="content")
+    exporter = tracing("content")
     captured: dict = {}
 
     async def capturing(messages, info: AgentInfo) -> AsyncIterator[str]:
@@ -159,7 +144,7 @@ async def test_model_runs_inside_a_recording_span_sharing_the_turn_trace(
     patch_build_model(monkeypatch, FunctionModel(stream_function=capturing))
     await _drain(_request())
 
-    spans = _finished(exporter)
+    spans = finished(exporter)
     turn = _by_name(spans, telemetry.TURN_SPAN_NAME)
     assert captured["recording"] is True
     assert captured["trace_id"] == turn.context.trace_id
@@ -168,8 +153,7 @@ async def test_model_runs_inside_a_recording_span_sharing_the_turn_trace(
 async def test_raising_model_marks_turn_span_error_and_stream_still_ends(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level="content")
+    exporter = tracing("content")
 
     async def boom(messages, info: AgentInfo) -> AsyncIterator[str]:
         msg = "rate limited"
@@ -180,7 +164,7 @@ async def test_raising_model_marks_turn_span_error_and_stream_still_ends(
     events = await _drain(_request())
 
     assert isinstance(events[-1], Failed)
-    spans = _finished(exporter)
+    spans = finished(exporter)
     turn = _by_name(spans, telemetry.TURN_SPAN_NAME)
     assert turn.status.status_code == StatusCode.ERROR
 
@@ -189,8 +173,7 @@ async def test_budget_stop_marks_the_turn_span_with_its_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # The runner catches the budget stop inside the run, so no pydantic-ai span errors.
-    exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level="metadata")
+    exporter = tracing()
     _stub_networks(monkeypatch)
     settings_override(agent={"tool_call_budget": 2})
 
@@ -201,7 +184,7 @@ async def test_budget_stop_marks_the_turn_span_with_its_message(
     events = await _drain(_exec_request())
 
     assert of(events, Failed)[0].failure.kind == "budget"
-    turn = _by_name(_finished(exporter), telemetry.TURN_SPAN_NAME)
+    turn = _by_name(finished(exporter), telemetry.TURN_SPAN_NAME)
     assert turn.status.status_code == StatusCode.ERROR
     assert turn.status.description == (
         "UsageLimitExceeded: Tool-call budget of 2 exhausted for this turn"
@@ -295,15 +278,14 @@ async def _marked_turn(
     monkeypatch: pytest.MonkeyPatch, level: str, salt: str = "salt-a"
 ) -> tuple[list[ReadableSpan], TurnInput]:
     install_overrides(infra={"telemetry_level": level, "telemetry_salt": salt})
-    exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level=level)
+    exporter = tracing(level)
     patch_build_model(
         monkeypatch,
         FunctionModel(_tool_then_reply, stream_function=_tool_then_reply_stream),
     )
     request = _request(prompt=PROMPT_MARK)
     await _drain(request)
-    return _finished(exporter), request
+    return finished(exporter), request
 
 
 async def test_metadata_level_drops_content_and_keeps_names_counts_and_hashes(
@@ -376,8 +358,7 @@ async def test_metadata_error_records_only_the_exception_type(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     install_overrides(infra={"telemetry_level": "metadata", "telemetry_salt": "s"})
-    exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level="metadata")
+    exporter = tracing()
 
     async def boom(messages, info: AgentInfo) -> AsyncIterator[str]:
         raise RuntimeError(ERROR_MARK)
@@ -385,7 +366,7 @@ async def test_metadata_error_records_only_the_exception_type(
 
     patch_build_model(monkeypatch, FunctionModel(stream_function=boom))
     await _drain(_request())
-    spans = _finished(exporter)
+    spans = finished(exporter)
     turn = _by_name(spans, telemetry.TURN_SPAN_NAME)
     assert turn.status.status_code == StatusCode.ERROR
     assert turn.status.description is None
@@ -396,13 +377,12 @@ async def test_metadata_error_records_only_the_exception_type(
 
 def test_metadata_failing_role_span_exports_no_message() -> None:
     install_overrides(infra={"telemetry_level": "metadata", "telemetry_salt": "s"})
-    exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level="metadata")
+    exporter = tracing()
 
     with pytest.raises(ValueError, match=ERROR_MARK), telemetry.role_span("title"):
         raise ValueError(ERROR_MARK)
 
-    spans = _finished(exporter)
+    spans = finished(exporter)
     span = _by_name(spans, "title")
     assert span.status.status_code == StatusCode.ERROR
     assert span.status.description is None
@@ -413,13 +393,12 @@ def test_metadata_failing_role_span_exports_no_message() -> None:
 
 def test_content_failing_role_span_records_the_exception() -> None:
     install_overrides(infra={"telemetry_level": "content", "telemetry_salt": "s"})
-    exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level="content")
+    exporter = tracing("content")
 
     with pytest.raises(ValueError, match=ERROR_MARK), telemetry.role_span("title"):
         raise ValueError(ERROR_MARK)
 
-    span = _by_name(_finished(exporter), "title")
+    span = _by_name(finished(exporter), "title")
     assert span.status.status_code == StatusCode.ERROR
     event = next(e for e in span.events if e.name == "exception")
     assert event.attributes["exception.message"] == ERROR_MARK
@@ -428,13 +407,12 @@ def test_content_failing_role_span_records_the_exception() -> None:
 async def _turn_attributes(
     monkeypatch: pytest.MonkeyPatch, level: str, **fields
 ) -> dict:
-    exporter = InMemorySpanExporter()
-    telemetry.configure(exporter=exporter, level=level)
+    exporter = tracing(level)
     patch_build_model(
         monkeypatch, FunctionModel(_text_reply, stream_function=_text_stream)
     )
     await _drain(make_turn(model=_request().model, **fields))
-    spans = _finished(exporter)
+    spans = finished(exporter)
     return dict(_by_name(spans, telemetry.TURN_SPAN_NAME).attributes)
 
 
@@ -484,3 +462,123 @@ async def test_metadata_turn_span_omits_prompt_kind_answers_and_own_words(
     assert telemetry.ATTR_PROMPT_KIND not in attrs
     assert telemetry.ATTR_ANSWERS not in attrs
     assert telemetry.ATTR_OWN_WORDS not in attrs
+
+
+def _walk(**overrides: object) -> telemetry.StepWalk:
+    fields: dict = {
+        "session_id": "s",
+        "node_id": "diagnosis",
+        "step_id": "st",
+        "branch_id": "b",
+        "via": "spawn",
+        "entered_from": "st0",
+        "status": "done",
+        "graph_hash": "h",
+        "facts": {"specs_ready": False, "count": 2, "names": ["a", "b"], "gone": None},
+        "blocking": True,
+        "outcome": "fixed",
+        "received": {"goal": ERROR_MARK},
+        "received_note": "note in",
+        "report": {"summary": "x"},
+        "report_note": "note out",
+        "values": {},
+    }
+    return telemetry.StepWalk(**(fields | overrides))
+
+
+_SKELETON = {
+    "pypsa_app.node_id": "diagnosis",
+    "pypsa_app.step_id": "st",
+    "pypsa_app.branch_id": "b",
+    "pypsa_app.step_via": "spawn",
+    "pypsa_app.step_from": "st0",
+    "pypsa_app.step_status": "done",
+    "pypsa_app.graph_hash": "h",
+    "pypsa_app.fact.specs_ready": False,
+    "pypsa_app.fact.count": 2,
+    "pypsa_app.fact.names": '["a","b"]',
+    "pypsa_app.blocking": True,
+    "pypsa_app.outcome": "fixed",
+}
+_PAYLOAD = {
+    "pypsa_app.received": f'{{"goal":"{ERROR_MARK}"}}',
+    "pypsa_app.received_note": "note in",
+    "pypsa_app.report": '{"summary":"x"}',
+    "pypsa_app.report_note": "note out",
+    "pypsa_app.values": "{}",
+}
+
+
+@pytest.mark.parametrize(
+    ("level", "expected"),
+    [("metadata", _SKELETON), ("content", _SKELETON | _PAYLOAD)],
+)
+def test_node_spans_carry_the_walk_and_payload_only_at_content(
+    level: telemetry.Level, expected: dict
+) -> None:
+    exporter = tracing(level)
+
+    with telemetry.node_span(_walk()):
+        pass
+    telemetry.emit_node(_walk())
+
+    named = {
+        "pypsa_app.session_id": "s",
+        "pypsa_app.role": "node:diagnosis",
+    }
+    spans = finished(exporter)
+    assert [s.name for s in spans] == ["node:diagnosis", "node:diagnosis"]
+    assert [dict(s.attributes) for s in spans] == [expected | named] * 2
+
+
+def test_set_walk_adds_what_is_known_later_and_none_sets_nothing() -> None:
+    exporter = tracing()
+    open_walk = _walk(entered_from=None, blocking=None, outcome=None, facts={})
+
+    with telemetry.node_span(open_walk) as span:
+        assert "pypsa_app.outcome" not in span.attributes
+        telemetry.set_walk(span, _walk(status="failed"))
+
+    attrs = finished(exporter)[0].attributes
+    assert attrs["pypsa_app.step_status"] == "failed"
+    assert attrs["pypsa_app.outcome"] == "fixed"
+
+
+async def test_the_turn_span_carries_its_walk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    exporter = tracing()
+
+    with telemetry.turn_span(
+        "s",
+        "m",
+        uuid.uuid4(),
+        uuid.uuid4(),
+        prompt_kind="user",
+        answers=[],
+        own_words="",
+        walk=_walk(),
+    ):
+        pass
+
+    attrs = finished(exporter)[0].attributes
+    assert attrs[telemetry.ATTR_ROLE] == "chat"
+    assert {k: attrs[k] for k in _SKELETON} == _SKELETON
+
+
+def test_enabled_says_whether_a_provider_exists() -> None:
+    assert not telemetry.enabled()
+    telemetry.reset()
+    telemetry.configure(exporter=InMemorySpanExporter(), level="metadata")
+    assert telemetry.enabled()
+
+
+def test_enabled_is_false_when_the_provider_cannot_be_built(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    install_overrides(infra={"telemetry_level": "metadata", "telemetry_salt": "s"})
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "soon")
+
+    assert not telemetry.enabled()
+    assert any(r.levelno == logging.WARNING and r.exc_info for r in caplog.records)

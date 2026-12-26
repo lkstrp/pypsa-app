@@ -274,6 +274,18 @@ def test_a_commit_publishes_each_enqueued_kind_once_and_only_after_it(
     assert recorder.visible == [True, True]
 
 
+def test_a_released_savepoint_leaves_the_nudge_to_the_commit(
+    engine_db: Session, recorder: _RecordingNudge
+) -> None:
+    queue.enqueue(engine_db, "run", uuid.uuid4(), group_key=None)
+    with engine_db.begin_nested():
+        pass
+    assert recorder.published == []
+    engine_db.commit()
+
+    assert recorder.published == ["run"]
+
+
 def test_a_rolled_back_enqueue_publishes_nothing(
     engine_db: Session, recorder: _RecordingNudge
 ) -> None:

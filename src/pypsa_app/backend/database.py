@@ -8,12 +8,14 @@ is for stamps nobody compares across processes.
 
 import asyncio
 import enum
+import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import DateTime, Engine, Select, create_engine, event, text
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, SessionTransaction, sessionmaker
 from sqlalchemy.sql.expression import FunctionElement
 from sqlalchemy.sql.type_api import TypeEngine
 from sqlalchemy.sql.visitors import InternalTraversal
@@ -28,6 +30,10 @@ from pypsa_app.backend.settings import (
     DB_POOL_TIMEOUT,
     settings,
 )
+
+logger = logging.getLogger(__name__)
+
+_AFTER_COMMIT_KEY = "database.after_commit"
 
 
 def _enable_sqlite_foreign_keys(dbapi_connection: Any, _record: Any) -> None:
@@ -64,15 +70,56 @@ def get_engine() -> Engine:
     return engine.current()
 
 
+def after_commit(db: Session, fn: Callable[[], None]) -> None:
+    """Run ``fn`` once after ``db``'s next commit, or never if that rolls back.
+
+    ``fn`` must not use ``db``.
+    """
+    transaction = db.get_nested_transaction() or db.get_transaction()
+    db.info.setdefault(_AFTER_COMMIT_KEY, []).append((transaction, fn))
+
+
+def _run_after_commit(session: Session) -> None:
+    for _, fn in session.info.pop(_AFTER_COMMIT_KEY, ()):
+        try:
+            fn()
+        except Exception:
+            logger.warning("After-commit callback failed", exc_info=True)
+
+
+def _within(
+    transaction: SessionTransaction | None, ancestor: SessionTransaction
+) -> bool:
+    while transaction is not None:
+        if transaction is ancestor:
+            return True
+        transaction = transaction.parent
+    return False
+
+
 def _publish_pending(session: Session) -> None:
-    """Nudge the workers about the job kinds this commit enqueued."""
+    """Nudge the workers about this commit's jobs, then run its callbacks."""
+    # A released savepoint fires after_commit too, but nothing is durable yet.
+    if session.in_nested_transaction():
+        return
     for kind in sorted(session.info.pop(nudge.PENDING_KEY, ())):
         nudge.current().publish(kind)
+    _run_after_commit(session)
 
 
-def _drop_pending(session: Session, _previous_transaction: object) -> None:
-    """Nudge nobody for a rolled-back enqueue."""
+def _drop_pending(session: Session, previous_transaction: SessionTransaction) -> None:
+    """Forget what a rolled-back transaction enqueued."""
     session.info.pop(nudge.PENDING_KEY, None)
+    pending = session.info.pop(_AFTER_COMMIT_KEY, [])
+    # A failed flush reports only its own subtransaction, yet rolls back up to the
+    # nearest savepoint or the root, and no further event follows for that one.
+    rolled_back = previous_transaction
+    while not rolled_back.nested and rolled_back.parent is not None:
+        rolled_back = rolled_back.parent
+    if rolled_back.nested:
+        session.info[_AFTER_COMMIT_KEY] = [
+            entry for entry in pending if not _within(entry[0], rolled_back)
+        ]
 
 
 def _build_session_factory() -> sessionmaker[Session]:

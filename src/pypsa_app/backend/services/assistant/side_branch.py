@@ -5,16 +5,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from contextgraph import Engine, Refused
+from contextgraph import Engine, Refusal, Refused
 from pypsa_app.backend.database import begin_write
 from pypsa_app.backend.errors import UnavailableError
 from pypsa_app.backend.models import AgentMessage, AgentRun, MessageStatus, utcnow
+from pypsa_app.backend.observability import telemetry
 from pypsa_app.backend.services.assistant.graph_store import (
     DbSessionStore,
     MessageThreads,
 )
 from pypsa_app.backend.services.assistant.turn_input import node_model_config
 from pypsa_app.backend.services.assistant.turn_scope import load_turn_session
+from pypsa_app.backend.services.assistant.walk import record_branch, try_step_walk
 
 if TYPE_CHECKING:
     import uuid
@@ -24,6 +26,7 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
     from contextgraph import Fields, Graph
+    from pypsa_app.backend.observability.telemetry import StepWalk
     from pypsa_app.backend.schemas.turn import ModelConfig
 
 FAILURE_CAP = 500
@@ -36,6 +39,7 @@ class Opened:
     branch_id: str
     step_id: str
     config: ModelConfig
+    walk: StepWalk | None
 
 
 @dataclass(frozen=True)
@@ -43,6 +47,7 @@ class Closed:
     """How the closing ended the branch, `failure` is None when it reported."""
 
     failure: str | None
+    walk: StepWalk | None
 
 
 def write_transaction[T](db: Session, fn: Callable[[Session], T]) -> T:
@@ -61,6 +66,14 @@ def write_transaction[T](db: Session, fn: Callable[[Session], T]) -> T:
 def _session(graph: Graph, db: Session, session_id: uuid.UUID) -> Any:
     engine = Engine(graph, DbSessionStore(db), threads=MessageThreads(db))
     return engine.open(str(session_id))
+
+
+def _walk(db: Session, graph: Graph, session: Any, branch_id: str) -> StepWalk | None:
+    """Read the walk of the branch's last step, None with tracing off."""
+    if not telemetry.enabled():
+        return None
+    step_id = session.branch(branch_id).step_ids[-1]
+    return try_step_walk(db, session, graph, step_id, gates=False)
 
 
 def open_branch(
@@ -88,8 +101,14 @@ def open_branch(
         )
     except UnavailableError as e:
         session.fail(branch_id, str(e)[:FAILURE_CAP])
+        record_branch(db, session, graph, branch_id)
         return e.detail
-    return Opened(branch_id, session.branch(branch_id).step_ids[0], config)
+    return Opened(
+        branch_id,
+        session.branch(branch_id).step_ids[0],
+        config,
+        _walk(db, graph, session, branch_id),
+    )
 
 
 def close_branch(  # noqa: PLR0913 one closing, named by its parts
@@ -133,6 +152,8 @@ def close_branch(  # noqa: PLR0913 one closing, named by its parts
     if filed is None:
         failure = failure or "the node ended without a report"
         session.fail(opened.branch_id, failure)
+    # Read before the run row, so a refused row fails the commit, not this read.
+    walk = _walk(db, graph, session, opened.branch_id)
     db.add(
         AgentRun(
             session_id=session_id,
@@ -153,18 +174,27 @@ def close_branch(  # noqa: PLR0913 one closing, named by its parts
             finished_at=utcnow(),
         )
     )
-    return Closed(failure)
+    return Closed(failure, walk)
 
 
 def fail_branch(
     db: Session, graph: Graph, session_id: uuid.UUID, branch_id: str, reason: str
-) -> None:
+) -> StepWalk | None:
     """Close the branch with a failed report."""
-    _session(graph, db, session_id).fail(branch_id, reason[:FAILURE_CAP])
+    session = _session(graph, db, session_id)
+    session.fail(branch_id, reason[:FAILURE_CAP])
+    return _walk(db, graph, session, branch_id)
 
 
 def cancel_branch(
     db: Session, graph: Graph, session_id: uuid.UUID, branch_id: str
-) -> None:
-    """Close the branch with a cancelled report."""
-    _session(graph, db, session_id).cancel(branch_id, by=None)
+) -> StepWalk | None:
+    """Close the branch with a cancelled report, unless its close already committed."""
+    session = _session(graph, db, session_id)
+    try:
+        session.cancel(branch_id, by=None)
+    except Refused as e:
+        # Only the locked call knows whether a concurrent close just committed.
+        if e.refusal is not Refusal.BRANCH_CLOSED:
+            raise
+    return _walk(db, graph, session, branch_id)
