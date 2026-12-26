@@ -79,6 +79,32 @@ describe("RunPage outputs tab", () => {
     expect(screen.getByText("prep.csv")).toBeInTheDocument()
   })
 
+  it("lists results that a final rule all collects", async () => {
+    const { default: userEvent } = await import("@testing-library/user-event")
+    setup({ runOverrides: { status: "COMPLETED" } })
+    http.route(`/api/v1/runs/${RUN_ID}/jobs`, () => ({
+      jobs: [
+        job(0, "all", [1], ["results/output.txt"], []),
+        job(1, "write_output", [], [], ["results/output.txt"]),
+      ],
+      rules: [],
+      rulegraph: null,
+    }))
+    http.route(`/api/v1/projects/${PROJECT_ID}/networks`, { data: [] })
+    http.route(`/api/v1/projects/${PROJECT_ID}/files`, {
+      path: "",
+      at: "",
+      entries: [],
+      stale: false,
+      source: "current",
+      run_id: null,
+    })
+    await loaded()
+    await userEvent.click(screen.getByRole("tab", { name: /outputs/i }))
+    expect(await screen.findByText("output.txt")).toBeInTheDocument()
+    expect(screen.queryByText("No output files")).not.toBeInTheDocument()
+  })
+
   it("leads a stage with its networks", async () => {
     await openOutputs()
     const stage = (await screen.findByRole("heading", { name: "solve" })).closest("section")!

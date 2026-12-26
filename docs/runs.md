@@ -93,9 +93,9 @@ a download in progress shows its progress, and an output a failed job removed sa
 produced. Clicking a ready network opens it.
 
 The Outputs tab lists the files the run produced, meaning outputs no later job consumed, grouped
-by stage with the last stage first and networks leading each stage. Each card carries a "job N"
-chip that opens that job's sheet on the Execution tab. The project's full file tree lives on the
-project, not on the run.
+by stage with the last stage first and networks leading each stage. A job without outputs of its own,
+such as `rule all`, does not count as a consumer. Each card carries a "job N" chip that opens that
+job's sheet on the Execution tab. The project's full file tree lives on the project, not on the run.
 
 ## Bucket and snapshots
 
